@@ -3930,7 +3930,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         target.layout = outputPipelineLayout_;
         compilation->push_back(pipelines_->getAsync(outputVertex_, &outputFragment_, target));
         const auto texture = [&](const Texture* map) {
-            if (map && !map->volume && map->hasImage() && map->generateMipmaps && map->bytesPerTexel() == 4 &&
+            if (map && !map->volume && !map->compressed() && map->hasImage() && map->generateMipmaps &&
+                map->bytesPerTexel() == 4 &&
                 std::max(map->width, map->height) > 1)
                 copyPipeline(textureFormat(*map), 0, compilation);
         };
@@ -3941,7 +3942,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (item.background && item.map) {
                 const auto conversion = shader::buildEquirectangularCube();
                 const auto vs = shader::buildStage(conversion.vertex, 0), fs = shader::buildStage(conversion.fragment, 0);
-                PipelineTarget cube{textureFormat(*item.map), WGPUTextureFormat_Undefined, WGPUCullMode_None};
+                // Match backgroundCube's render attachment format even when its source is block-compressed.
+                PipelineTarget cube{rgbaTextureFormat(*item.map), WGPUTextureFormat_Undefined, WGPUCullMode_None};
                 compilation->push_back(pipelines_->getAsync(vs, &fs, cube));
             }
         }
