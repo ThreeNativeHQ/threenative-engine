@@ -360,8 +360,7 @@ describe("threenative build", () => {
         await tree(path.join(target, "vite-dist")),
       );
     }
-    // minimal and starter ship assets/sky.jpg, so their buildWeb pays a real texture cook, which
-    // is the bulk of this test's ~26 s. It was ~84 s before the sky was halved to 2048x1024.
+    // Minimal and starter ship assets/sky.jpg, so each build pays for a real texture cook.
   }, 240_000);
 
   it.each([

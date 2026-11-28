@@ -357,23 +357,33 @@ describe("the ktx2 texture pass", () => {
     expect(ktx2.pixelHeight % 4).toBe(0);
   });
 
-  it("stores standalone ASTC rows bottom-up, so an upload without flipY matches the PNG", async () => {
-    const size = 64;
-    const result = await texturePass({
-      astc: true,
-      overrides: [{ glob: "colour.png", codec: "uastc" }],
-    }).apply(quadrantPng(size), "colour.png");
-    if (Buffer.isBuffer(result)) throw new Error("texture was not encoded");
-    expect(result.entry?.format).toBe("astc4x4");
-    const decoded = await decodeAstcKtx2(result.buffer, size, size);
-    const red = (x: number, y: number) => decoded[(y * size + x) * 4] ?? Number.NaN;
-    // Decoded row y must hold source row size - 1 - y. A column flip or no flip fails these samples.
-    for (const y of [8, 56])
-      for (const x of [8, 56])
-        expect(Math.abs(red(x, y) - quadrantLevel(size, x, size - 1 - y))).toBeLessThanOrEqual(16);
-  });
+  it.each([
+    { codec: "etc1s", astc: false, format: "etc1s" },
+    { codec: "uastc", astc: false, format: "uastc" },
+    { codec: "uastc", astc: true, format: "astc4x4" },
+  ] as const)(
+    "stores standalone $format rows like an uploaded PNG",
+    async ({ astc, codec, format }) => {
+      const size = 64;
+      const result = await texturePass({
+        astc,
+        overrides: [{ glob: "colour.png", codec }],
+      }).apply(quadrantPng(size), "colour.png");
+      if (Buffer.isBuffer(result)) throw new Error("texture was not encoded");
+      expect(result.entry?.format).toBe(format);
+      const decode = astc ? decodeAstcKtx2 : decodeBasisKtx2;
+      const decoded = await decode(result.buffer, size, size);
+      const red = (x: number, y: number) => decoded[(y * size + x) * 4] ?? Number.NaN;
+      // Decoded row y must hold source row size - 1 - y. A column flip or no flip fails these samples.
+      for (const y of [8, 56])
+        for (const x of [8, 56])
+          expect(Math.abs(red(x, y) - quadrantLevel(size, x, size - 1 - y))).toBeLessThanOrEqual(
+            16,
+          );
+    },
+  );
 
-  it("keeps PNG orientation for codec none, retained PNG and non-ASTC output", async () => {
+  it("keeps PNG orientation for codec none and retained PNG", async () => {
     const size = 64;
     const input = quadrantPng(size, true);
     const none = await texturePass({
@@ -402,16 +412,6 @@ describe("the ktx2 texture pass", () => {
     for (const y of [8, 24])
       for (const x of [8, 24])
         expect(Math.abs(mean(x, y) - quadrantLevel(size, x * 2, y * 2))).toBeLessThanOrEqual(16);
-
-    // The Basis path keeps source row order. A row flip would move level 30 to level 170 here.
-    // The flat source keeps this single-pixel sample free of the hashed noise.
-    const basis = await texturePass({
-      overrides: [{ glob: "colour.png", codec: "uastc" }],
-    }).apply(quadrantPng(size), "colour.png");
-    if (Buffer.isBuffer(basis)) throw new Error("texture was not encoded");
-    const decodedBasis = await decodeBasisKtx2(basis.buffer, size, size);
-    const basisRed = decodedBasis[(8 * size + 8) * 4] ?? Number.NaN;
-    expect(Math.abs(basisRed - quadrantLevel(size, 8, 8))).toBeLessThanOrEqual(16);
   });
 
   it("should cap standalone colour and normal textures through the encoder decoder without upscaling or changing none bytes", async () => {
