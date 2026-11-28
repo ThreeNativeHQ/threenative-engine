@@ -360,7 +360,7 @@ describe("threenative build", () => {
         await tree(path.join(target, "vite-dist")),
       );
     }
-    // Each template ships assets/sky.jpg, so each buildWeb pays a real texture cook (~84 s total).
+    // Minimal and starter ship assets/sky.jpg, so each build pays for a real texture cook.
   }, 240_000);
 
   it.each([
