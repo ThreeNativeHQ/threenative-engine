@@ -1,0 +1,151 @@
+{
+  "name": "attack-chain-downs-sentry",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "by-sentry",
+      "press": "Digit6",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "jab",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "jab-landed",
+      "waitTicks": 13,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "cross",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "chained",
+      "waitTicks": 35,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "sentryDown",
+        "atSteps": [
+          {
+            "label": "jab-landed",
+            "equals": 0
+          },
+          {
+            "label": "chained",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hitsTaken",
+        "atSteps": [
+          {
+            "label": "chained",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "message",
+        "atSteps": [
+          {
+            "label": "chained",
+            "textIncludes": "Sentry down"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "sentry",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "jab-landed",
+            "equals": "staggered"
+          },
+          {
+            "label": "chained",
+            "equals": "down"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "jab-landed",
+            "equals": "jab"
+          },
+          {
+            "label": "chained",
+            "equals": "cross"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "swings",
+        "atSteps": [
+          {
+            "label": "chained",
+            "equals": 2
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "staggered",
+        "entity": "sentry",
+        "minCount": 1
+      },
+      {
+        "name": "down",
+        "entity": "sentry",
+        "minCount": 1
+      }
+    ]
+  }
+}

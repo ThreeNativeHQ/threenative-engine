@@ -1,0 +1,129 @@
+{
+  "name": "shortcut-backtracks-to-hub",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-ability",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "take",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "taken",
+      "waitTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "south",
+      "press": "ArrowDown",
+      "holdTicks": 30,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "dropped",
+      "press": "ArrowDown",
+      "holdTicks": 60,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "east",
+      "press": "ArrowRight",
+      "holdTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "hub",
+      "waitTicks": 10,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "zone",
+        "atSteps": [
+          {
+            "label": "taken",
+            "equals": "gallery"
+          },
+          {
+            "label": "dropped",
+            "equals": "hub"
+          },
+          {
+            "label": "hub",
+            "equals": "hub"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerY",
+        "atSteps": [
+          {
+            "label": "hub",
+            "lte": 0.1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "deaths",
+        "atSteps": [
+          {
+            "label": "hub",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "gait",
+        "atSteps": [
+          {
+            "label": "south",
+            "equals": "sprint"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1518,5 +1518,30 @@
       "action-clip-completes": "the rifle is hitscan and the weapon is a procedural viewmodel, so no skinned clip plays on a key press",
       "effect-follows-contact": "no skinned clip plays on a key press, so there is no contact window to sample"
     }
+  },
+  "metroidvania": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF", "KeyE"]
+    },
+    "actions": [{ "key": "KeyF", "clip": "Punch_Jab", "ticks": 27 }],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "health", "equals": 100 },
+        { "id": "state", "path": "maxHealth", "equals": 100 },
+        { "id": "state", "path": "glide", "equals": 0 },
+        { "id": "state", "path": "gateOpen", "equals": 0 },
+        { "id": "state", "path": "deaths", "equals": 0 },
+        { "id": "state", "path": "saves", "equals": 0 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "a swing lands only with the sentry in reach and inside the 85 degree cone, so no hit lands from the spawn; attack-chain-downs-sentry proves the contact frame",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
   }
 }
