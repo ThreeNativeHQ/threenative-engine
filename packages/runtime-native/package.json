@@ -112,10 +112,10 @@
   },
   "dependencies": {
     "pngjs": "catalog:",
-    "@babel/parser": "catalog:",
     "@threenative/core": "workspace:*",
     "@threenative/assets": "workspace:^",
     "@threenative/three-native": "workspace:*",
-    "esbuild": "catalog:"
+    "esbuild": "catalog:",
+    "typescript": "catalog:"
   }
 }

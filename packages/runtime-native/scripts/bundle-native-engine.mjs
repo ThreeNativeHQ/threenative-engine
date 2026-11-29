@@ -13,7 +13,7 @@ const repo = resolve(native, "../..");
 const player = resolve(native, "src/engine/player");
 const require = createRequire(resolve(native, "package.json"));
 const { build } = require("esbuild");
-const { parse } = require("@babel/parser");
+const ts = require("typescript");
 const core = dirname(require.resolve("@threenative/core/package.json"));
 // A core subpath bundles from the source its package export names: "./spells" -> dist/spells/index.js
 // -> src/spells/index.ts. Guessing src/<last segment>.ts missed the nested spells entries.
@@ -69,77 +69,56 @@ function rejectUpstream(metafile) {  const upstream = Object.keys(metafile.input
   if (upstream.length) throw new Error(`TN_NATIVE_ENGINE_UPSTREAM: ${upstream.join(", ")}`);
 }
 
-/**
- * The program a bundled module parses to (PRD-942). Babel's parser replaces the TypeScript 6
- * compiler: this scan reads import and export declarations only, and the compiler shipped 4.3 MB in
- * every scaffolded game to provide them. `errorRecovery` keeps the partial tree the compiler's own
- * parser also returned.
- */
-function parseProgram(source, file) {
-  return parse(source, { errorRecovery: true, plugins: ["typescript"], sourceType: "module" }).program;
-}
-
-/** The name a specifier carries: an identifier, or a quoted name. */
-function nameOf(node) {
-  if (node === null || node === undefined) return undefined;
-  return node.type === "StringLiteral" ? node.value : node.name;
-}
-
-/** Every AST node below `node`, parents included. */
-function forEachNode(node, visit) {
-  visit(node);
-  for (const value of Object.values(node)) {
-    if (Array.isArray(value)) {
-      for (const item of value) if (item && typeof item === "object" && typeof item.type === "string") forEachNode(item, visit);
-    } else if (value && typeof value === "object" && typeof value.type === "string") forEachNode(value, visit);
-  }
-}
-
-export function imports(source, specifier) {
-  const ast = parseProgram(source, "game.ts");
+function imports(source, specifier) {
+  const ast = ts.createSourceFile("game.ts", source, ts.ScriptTarget.Latest, true);
   const names = new Set();
   const namespaces = new Set();
-  const matches = (node) => node?.type === "StringLiteral" && node.value === specifier;
-  const typeOnly = (item) => (item.type === "ImportSpecifier" ? item.importKind : item.exportKind) === "type";
+  const matches = (node) => ts.isStringLiteral(node) && node.text === specifier;
   const bindings = (elements) => {
     for (const item of elements) {
-      if (typeOnly(item)) continue;
-      const name = nameOf(item.type === "ImportSpecifier" ? item.imported : item.type === "ExportSpecifier" ? item.local : item.key);
-      if (name !== undefined) names.add(name);
+      if (!item.isTypeOnly) names.add((item.propertyName ?? item.name).text);
     }
   };
   function importDeclaration(node) {
-    if (node.type !== "ImportDeclaration" || node.importKind === "type" || !matches(node.source)) return;
-    for (const item of node.specifiers) {
-      if (item.type === "ImportDefaultSpecifier") names.add("default");
-      else if (item.type === "ImportNamespaceSpecifier") namespaces.add(item.local.name);
-      else bindings([item]);
-    }
+    if (!ts.isImportDeclaration(node)) return;
+    if (!matches(node.moduleSpecifier) || node.importClause?.isTypeOnly) return;
+    const clause = node.importClause;
+    if (clause?.name) names.add("default");
+    const named = clause?.namedBindings;
+    if (named && ts.isNamedImports(named)) bindings(named.elements);
+    else if (named) namespaces.add(named.name.text);
   }
   function exportDeclaration(node) {
-    if (node.type !== "ExportNamedDeclaration" || node.exportKind === "type" || !matches(node.source)) return;
-    bindings(node.specifiers);
+    if (!ts.isExportDeclaration(node)) return;
+    if (node.isTypeOnly || !node.moduleSpecifier || !matches(node.moduleSpecifier)) return;
+    if (node.exportClause && ts.isNamedExports(node.exportClause)) bindings(node.exportClause.elements);
   }
-  // `const { a } = await import("…")` binds names; `const ns = await import("…")` reads members.
-  function declaration(node) {
-    if (node.type !== "VariableDeclarator") return;
-    const init = node.init?.type === "AwaitExpression" ? node.init.argument : node.init;
-    if (init?.type !== "CallExpression" || init.callee.type !== "Import" || !matches(init.arguments[0])) return;
-    if (node.id.type === "ObjectPattern") bindings(node.id.properties);
-    else if (node.id.type === "Identifier") namespaces.add(node.id.name);
+  function dynamicImport(node) {
+    if (!ts.isCallExpression(node) || node.expression.kind !== ts.SyntaxKind.ImportKeyword) return;
+    if (!matches(node.arguments[0])) return;
+    const expression = ts.isAwaitExpression(node.parent) ? node.parent : node;
+    const parent = expression.parent;
+    if (!ts.isVariableDeclaration(parent)) return;
+    if (ts.isObjectBindingPattern(parent.name)) bindings(parent.name.elements);
+    else if (ts.isIdentifier(parent.name)) namespaces.add(parent.name.text);
   }
-  // A namespace read is one name: `ns.Mesh` and `ns["Mesh"]` add Mesh, any other index names all.
-  function references(node) {
-    if (node.type !== "MemberExpression" && node.type !== "OptionalMemberExpression") return;
-    if (node.object.type !== "Identifier" || !namespaces.has(node.object.name)) return;
-    names.add(nameOf(node.property) ?? "*");
-  }
-  forEachNode(ast, (node) => {
+  function visit(node) {
     importDeclaration(node);
     exportDeclaration(node);
-    declaration(node);
-    references(node);
-  });
+    dynamicImport(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  function references(node) {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && namespaces.has(node.expression.text))
+      names.add(node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && namespaces.has(node.expression.text)) {
+      if (ts.isStringLiteral(node.argumentExpression)) names.add(node.argumentExpression.text);
+      else names.add("*");
+    }
+    ts.forEachChild(node, references);
+  }
+  references(ast);
   return [...names];
 }
 
@@ -209,26 +188,24 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   });
   rejectUpstream(game.metafile);
   const code = game.outputFiles[0].text;
-  const coreIndex = parseProgram(
-    await readFile(resolve(core, "src/index.ts"), "utf8"),
-    "index.ts",
-  );
+  const coreIndex = ts.createSourceFile("index.ts",
+    await readFile(resolve(core, "src/index.ts"), "utf8"), ts.ScriptTarget.Latest, true);
   const coreExports = imports(code, "@threenative/core").map((name) => {
-    const declaration = coreIndex.body.find((node) => node.type === "ExportNamedDeclaration" &&
-      node.exportKind !== "type" && node.source &&
-      node.specifiers.some((item) => item.exportKind !== "type" && nameOf(item.exported) === name));
+    const declaration = coreIndex.statements.find((node) => ts.isExportDeclaration(node) &&
+      !node.isTypeOnly && node.exportClause && ts.isNamedExports(node.exportClause) &&
+      node.exportClause.elements.some((item) => !item.isTypeOnly && item.name.text === name));
     // A value core declares in the barrel itself (`export const version`) re-exports from no
     // module, so reading it as unbound refused every game that names the engine version it runs.
-    const local = declaration === undefined && coreIndex.body.some((node) => {
-      if (node.type !== "ExportNamedDeclaration" || !node.declaration) return false;
-      const declared = node.declaration;
-      if (declared.type === "VariableDeclaration")
-        return declared.declarations.some((item) => item.id.type === "Identifier" && item.id.name === name);
-      return (declared.type === "FunctionDeclaration" || declared.type === "ClassDeclaration") && declared.id?.name === name;
+    const local = declaration === undefined && coreIndex.statements.some((node) => {
+      const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
+      if (!exported) return false;
+      if (ts.isVariableStatement(node))
+        return node.declarationList.declarations.some((item) => ts.isIdentifier(item.name) && item.name.text === name);
+      return (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name?.text === name;
     });
-    if (!local && !declaration?.source)
+    if (!local && !declaration?.moduleSpecifier)
       throw new Error(`TN_NATIVE_ENGINE_UNBOUND: @threenative/core:${name}`);
-    const source = JSON.stringify(resolve(core, "src", local ? "index.ts" : declaration.source.value));
+    const source = JSON.stringify(resolve(core, "src", local ? "index.ts" : declaration.moduleSpecifier.text));
     if (name === "defineGame") return `import { defineGame as coreDefineGame } from ${source};
       import { platform } from ${JSON.stringify(resolve(player, "core-host.mjs"))};
       export function defineGame(options) { return coreDefineGame({ ...options, platform: options.platform ?? platform }); }`;

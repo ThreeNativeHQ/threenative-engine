@@ -1,7 +1,5 @@
 import path from "node:path";
-import type { ExportSpecifier, ImportSpecifier, Program, Statement } from "@babel/types";
 import { loadConfig } from "./config.js";
-import { offset, parseProgram } from "./parse-program.js";
 import { upstreamRefusals } from "./web-engine.js";
 
 /**
@@ -50,45 +48,29 @@ export interface IEngineCatalogVitePlugin {
   transform(this: ITransformContext, code: string, id: string): Promise<null>;
 }
 
-/** The name a specifier imports or exports: an identifier, or a quoted name. */
-function specifierName(node: ImportSpecifier["imported"] | ExportSpecifier["local"] | null) {
-  return node === null || node === undefined
-    ? undefined
-    : node.type === "StringLiteral"
-      ? node.value
-      : node.name;
-}
+type Ts = typeof import("typescript");
 
 /** The `{ … }` list and source of a value import or re-export, or undefined for anything else. */
 function namedList(
-  statement: Statement,
-): { elements: readonly (ImportSpecifier | ExportSpecifier)[]; source: string } | undefined {
+  ts: Ts,
+  statement: import("typescript").Statement,
+):
+  | { elements: readonly import("typescript").ImportOrExportSpecifier[]; source: string }
+  | undefined {
   const declaration =
-    statement.type === "ImportDeclaration" && statement.importKind !== "type"
-      ? { bindings: statement.specifiers, specifier: statement.source }
-      : statement.type === "ExportNamedDeclaration" && statement.exportKind !== "type"
-        ? { bindings: statement.specifiers, specifier: statement.source }
+    ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly !== true
+      ? { bindings: statement.importClause?.namedBindings, specifier: statement.moduleSpecifier }
+      : ts.isExportDeclaration(statement) && !statement.isTypeOnly
+        ? { bindings: statement.exportClause, specifier: statement.moduleSpecifier }
         : undefined;
+  const bindings = declaration?.bindings;
   const specifier = declaration?.specifier;
-  if (declaration === undefined || specifier?.type !== "StringLiteral") return undefined;
-  if (!CHECKED_SOURCES.has(specifier.value)) return undefined;
-  // A default or namespace specifier names no list entry, so the compiler's parser returned none.
-  const elements = declaration.bindings.filter(
-    (binding): binding is ImportSpecifier | ExportSpecifier =>
-      binding.type === "ImportSpecifier" || binding.type === "ExportSpecifier",
-  );
-  return elements.length === 0 ? undefined : { elements, source: specifier.value };
-}
-
-/** The 1-based line and 0-based column of `offset`, as the compiler's own position did. */
-function lineColumn(code: string, offset: number) {
-  let line = 1;
-  let lineStart = 0;
-  for (let at = code.indexOf("\n"); at !== -1 && at < offset; at = code.indexOf("\n", at + 1)) {
-    line += 1;
-    lineStart = at + 1;
-  }
-  return { column: offset - lineStart, line };
+  if (bindings === undefined || specifier === undefined || !ts.isStringLiteral(specifier))
+    return undefined;
+  if (!CHECKED_SOURCES.has(specifier.text)) return undefined;
+  return ts.isNamedImports(bindings) || ts.isNamedExports(bindings)
+    ? { elements: bindings.elements, source: specifier.text }
+    : undefined;
 }
 
 /** Each statically imported name from a checked source that `refusals` holds, with its 1-based line. */
@@ -97,24 +79,20 @@ async function refusedImports(
   file: string,
   refusals: ReadonlyMap<string, string>,
 ): Promise<IRefusedImport[]> {
-  const program = parseProgram(code, file);
+  const ts = (await import("typescript")).default;
+  const sourceFile = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found: IRefusedImport[] = [];
-  for (const statement of program.body) {
-    const list = namedList(statement);
+  for (const statement of sourceFile.statements) {
+    const list = namedList(ts, statement);
     for (const element of list?.elements ?? []) {
-      // `import { type X }` and `export { type X }` bind a type, never a value the runtime refuses.
-      const kind = element.type === "ImportSpecifier" ? element.importKind : element.exportKind;
-      if (kind === "type") continue;
-      const name = specifierName(
-        element.type === "ImportSpecifier" ? element.imported : element.local,
-      );
-      const refusal = name === undefined ? undefined : refusals.get(name);
-      if (name === undefined || refusal === undefined || list === undefined) continue;
-      const position = lineColumn(code, offset(element, "start"));
+      const name = (element.propertyName ?? element.name).text;
+      const refusal = refusals.get(name);
+      if (element.isTypeOnly || refusal === undefined || list === undefined) continue;
+      const position = sourceFile.getLineAndCharacterOfPosition(element.getStart(sourceFile));
       found.push({
         code: refusal,
-        column: position.column,
-        line: position.line,
+        column: position.character,
+        line: position.line + 1,
         name,
         source: list.source,
       });

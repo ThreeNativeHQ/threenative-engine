@@ -526,6 +526,9 @@ export async function terrainTarballErrors(root: string): Promise<string[]> {
  * A packed-size ceiling on an engine package. PRD-942 measured the scaffold download at 160.9 MB;
  * kit assets are what make it that large, so the two tarballs the kits pull get a limit instead of
  * a later review noticing an 18 MB texture (PRD-929's asset strip is the one that changes the look).
+ * `create-threenative` packs 14 290 093 B on develop with a fresh `dist/` (the PRD's 14 MB came from a
+ * `--dry-run` against a 2026-11-24 `dist/`, which under-reported it), so 15 MB is the ceiling: an
+ * 18 MB texture still fails, and the package keeps 700 KB of ordinary growth.
  */
 async function packageTarballErrors(
   root: string,
@@ -550,7 +553,7 @@ async function packageTarballErrors(
 }
 
 export async function createThreenativeTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "create-threenative", "create-threenative", 14_000_000);
+  return await packageTarballErrors(root, "create-threenative", "create-threenative", 15_000_000);
 }
 
 export async function coreTarballErrors(root: string): Promise<string[]> {
