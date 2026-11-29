@@ -13737,6 +13737,23 @@
       ]
     },
     {
+      "blurb": "Grey-grid planetoids in the sky: gravity toward the nearest body, running round a small sphere, jumps between gravity fields, a spin attack, launch pads, shards and a fall-out reset.",
+      "name": "planet-platformer",
+      "title": "Planet platformer",
+      "words": [
+        "planet-platformer",
+        "super-mario-galaxy",
+        "super-mario-galaxy-2",
+        "mario-galaxy",
+        "smg",
+        "smg2",
+        "galaxy",
+        "planetoid",
+        "spherical-gravity",
+        "gravity-platformer"
+      ]
+    },
+    {
       "blurb": "A floating grid stage, two fighters and a CPU: damage percent, knockback by percent and weight, double jump, fast fall, shield and roll, ledges, blast zones and stocks.",
       "name": "platform-fighter",
       "title": "Platform fighter",
