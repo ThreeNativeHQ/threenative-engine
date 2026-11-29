@@ -1,0 +1,78 @@
+{
+  "name": "survives",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "p1",
+  "steps": [
+    {
+      "label": "fight",
+      "release": false,
+      "timeoutMs": 15000,
+      "waitForResource": {
+        "id": "state",
+        "path": "roundPhase",
+        "equals": "fight"
+      }
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 60,
+      "release": true,
+      "label": "walk"
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true,
+      "label": "sidestep"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 30,
+      "release": true,
+      "label": "settle"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true,
+      "noRuntimeDiagnostics": true
+    },
+    "movement": {
+      "entity": "p1",
+      "minDistance": 0.5
+    },
+    "visibility": [
+      {
+        "entity": "p1",
+        "minProjectedPixels": 20,
+        "allowTrivial": "The side-on duel camera frames both fighters at spawn."
+      },
+      {
+        "entity": "cpu",
+        "minProjectedPixels": 20,
+        "allowTrivial": "The side-on duel camera frames both fighters at spawn."
+      }
+    ],
+    "visual": [
+      {
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "minNonblankPixelRatio": 0.01
+        }
+      }
+    ]
+  }
+}

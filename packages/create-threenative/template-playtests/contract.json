@@ -108,6 +108,102 @@
       }
     }
   },
+  "arena-fighter": {
+    "subject": "p1",
+    "start": [
+      {
+        "label": "round-fight",
+        "release": false,
+        "timeoutMs": 15000,
+        "waitForResource": {
+          "id": "state",
+          "path": "roundPhase",
+          "equals": "fight"
+        }
+      },
+      {
+        "kind": "input",
+        "label": "still-opponent",
+        "press": "Digit1",
+        "holdTicks": 1,
+        "release": true
+      }
+    ],
+    "move": ["KeyD", "KeyA", "KeyS", "KeyQ"],
+    "explore": {
+      "actions": ["KeyJ", "KeyK", "KeyL", "KeyI", "KeyE"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "round",
+          "equals": 1
+        },
+        {
+          "id": "state",
+          "path": "p1.life",
+          "equals": 100
+        },
+        {
+          "id": "state",
+          "path": "cpu.life",
+          "equals": 100
+        },
+        {
+          "id": "state",
+          "path": "p1.wins",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "cpu.wins",
+          "equals": 0
+        }
+      ]
+    },
+    "actions": [
+      {
+        "key": "KeyJ",
+        "clip": "Punch_Jab",
+        "ticks": 28,
+        "contactTicks": 7,
+        "effect": {
+          "signal": "strike"
+        }
+      },
+      {
+        "key": "KeyK",
+        "clip": "Punch_Cross",
+        "ticks": 37
+      },
+      {
+        "key": "KeyL",
+        "clip": "PickUp_Table",
+        "ticks": 39
+      },
+      {
+        "key": "KeyI",
+        "clip": "Sword_Attack",
+        "ticks": 39
+      },
+      {
+        "key": "KeyE",
+        "clip": "Roll",
+        "ticks": 20
+      }
+    ],
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "board-party": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
