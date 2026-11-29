@@ -9,8 +9,11 @@ import { LANE_X } from "../track.js";
 
 type GameCtx = ICtx<GameState, RunnerPhysics>;
 
+/** Easing toward the lane centre: subway-surfers-unity lane-switch-eased-move, Scripts/PlayerController.cs:269 (3 lanes, one per press). The rate 12 is kit tuning. */
 const LANE_BLEND = 12;
 /**
+ * A jump only while grounded, by a fixed apex: subway-surfers-unity jump-from-height, Scripts/PlayerController.cs:187
+ * (the card sets speed from a height and gravity; this kit gives the take-off speed and gravity, both kit tuning).
  * Take-off speed, m/s: a 1.9 m apex, so the hitbox clears a 1.5 m block for 0.44 s (4.8 m at the
  * 11 m/s start speed). At 7.2 m/s the apex was 1.36 m and every jump over a block was a crash.
  */
@@ -86,6 +89,7 @@ export class Runner {
       position: { x: 0, y: HITBOX.lift, z: 0 },
       shape: CollisionShape3D.box(HITBOX.width, HITBOX.height, HITBOX.depth),
     });
+    // Any obstacle contact is a head-on crash: subway-surfers-unity side-bump-versus-head-on, Scripts/PlayerController.cs:323. The kit has no side bump, lives or roll.
     this.hitbox.on("bodyEntered", () => {
       if (this.#crashed) return;
       this.#crashed = true;

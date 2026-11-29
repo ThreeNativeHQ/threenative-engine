@@ -33,6 +33,8 @@ import { Track } from "../track.js";
 
 export type GameCtx = ICtx<GameState, RunnerPhysics>;
 
+// Run speed rises toward a cap: subway-surfers-unity speed-ramp-stretching-timer, Scripts/GameDifficultyManager.cs:7-12
+// (10 to 27 m/s in stepped gains there). The kit ramps smoothly, and 11, 26 and 0.25 are kit tuning.
 const START_SPEED = 11;
 const TOP_SPEED = 26;
 /** Metres per second gained per second run. Reach top speed at about a minute. */
@@ -175,6 +177,7 @@ export class Run extends Scene<GameState, RunnerPhysics> {
         distance += speed * dt;
         runner.update(frameCtx, dt, distance, touch);
         track.advance(chunkContext, distance);
+        // A head-on hit ends the run and stops forward motion: subway-surfers-unity end-of-run-lock, Scripts/GameManager.cs:51, Scripts/ForceReceiver.cs:91.
         if (runner.crashed) {
           status = "CRASHED";
           shake.trigger();

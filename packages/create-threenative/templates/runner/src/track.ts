@@ -17,6 +17,7 @@ import {
   trackSlab,
 } from "./render/shapes.js";
 
+/** Fixed-length chunks recycled ahead of the runner: subway-surfers-unity chunk-streaming-random, Scripts/ChunkSpawnerManager.cs:20, :27 (54 m there; 24 is kit tuning). */
 export const CHUNK_LENGTH = 24;
 /** How many chunks exist at once. The track is infinite; this many meshes are not. */
 export const RESIDENT_CHUNKS = 6;

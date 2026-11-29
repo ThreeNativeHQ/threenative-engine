@@ -28,6 +28,10 @@ export const WARDEN_SPAWN = { x: -4.2, y: 0.62, z: 2.35 } as const;
  * `pushesDynamicBodies` is the whole point of this class. Its default is `false`, which matches
  * Rapier — a character walks into a crate and the crate does not move, which on screen reads as a
  * broken collider rather than as a default someone chose.
+ *
+ * A shove moves every crate in the line ahead: buffalocat-sokoban-3d push-chain-resolution,
+ * src/horizontalstepprocessor.cpp:54, :64. The reference blocks the whole chain when one link is immovable;
+ * this kit lets the physics solver decide, so a wedged chain stalls by contact, not by rule.
  */
 export class Warden {
   readonly mesh: Group;

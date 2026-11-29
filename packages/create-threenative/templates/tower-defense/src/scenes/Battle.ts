@@ -145,6 +145,7 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
       toastText = text;
       toastSeq += 1;
     };
+    // A kill pays the enemy's bounty: casino-defender kill-bounty, scripts/game/battle_area.gd:366.
     const onDefeated = (enemy: Enemy): void => {
       kills += 1;
       economy.reward(ENEMIES[enemy.kind].reward);
@@ -155,6 +156,7 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
         4.5,
       );
     };
+    // A leak costs lives and pays no bounty: casino-defender leak-costs-one-life, scripts/game/battle_area.gd:360-362.
     const onLeak = (enemy: Enemy): void => {
       const lost = ENEMIES[enemy.kind].leak;
       leaks += lost;

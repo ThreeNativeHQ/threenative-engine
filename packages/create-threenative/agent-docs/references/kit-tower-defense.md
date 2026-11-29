@@ -4,6 +4,8 @@ Kit-specific facts moved out of the kit `AGENTS.md`. Shared conventions: `conven
 
 ## Ownership
 
+Reference game: casino-defender (waves, wave gate, targeting, three-level upgrades, bounty, leak costs lives). Cards: `engine_search_references {situation: "casino-defender"}`; each borrowed rule cites its card line in a source comment, and every number without one is kit tuning.
+
 This repository owns the road, pads, enemies, towers, economy, waves, HUD, and look; `src/game.ts` is portable and React mounts only from `src/main.ts`.
 
 

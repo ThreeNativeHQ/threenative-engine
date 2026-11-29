@@ -8,13 +8,18 @@ export type TargetMode = "first" | "strongest" | "nearest";
 export const TOWER_KINDS: readonly TowerKind[] = ["sentry", "mortar", "arc", "cryo"];
 export const TARGET_MODES: readonly TargetMode[] = ["first", "strongest", "nearest"];
 
+// Rules borrowed from casino-defender (KirsonWorks/Casino-Defender@a9b8fe2); every number below is kit tuning
+// unless a comment cites a card line.
+/** Opening credits: casino-defender wave-table-lane-pairs, scripts/game/battle_area.gd:60 (500 there; 360 is kit tuning). */
 export const START_CREDITS = 360;
+/** Opening lives: casino-defender leak-costs-one-life, scripts/game/battle_area.gd:61 (16 there; 25 is kit tuning). */
 export const START_LIVES = 25;
 export const TOTAL_WAVES = 12;
+/** Three levels per tower, every stat a function of kind and level: casino-defender upgrade-curve-tables, scripts/game/battle_area.gd:27-31. */
 export const MAX_LEVEL = 3;
 /** Seconds of game time between a cleared wave and the next launch when auto-send is on. */
 export const AUTO_SEND_DELAY = 7;
-/** Share of everything invested in a tower that recycling returns. */
+/** Share of everything invested in a tower that recycling returns (casino-defender upgrade-gate-and-refund pays a fixed table, scripts/game/battle_area.gd:32; the rate is kit tuning). */
 export const SELL_RATE = 0.65;
 
 export interface ITowerDef {
@@ -99,7 +104,11 @@ export function towerStats(kind: TowerKind, level: number): ITowerStats {
   };
 }
 
-/** Credits to raise a tower from `level` to the next, or undefined at the top. */
+/**
+ * Credits to raise a tower from `level` to the next, or undefined at the top. An upgrade needs a next level and
+ * the cash for its price (casino-defender upgrade-gate-and-refund, scripts/game/battle_area.gd:194, :259); the
+ * 0.85 and 1.3 price steps are kit tuning.
+ */
 export function upgradeCost(kind: TowerKind, level: number): number | undefined {
   if (level === 1) return Math.round(TOWERS[kind].cost * 0.85);
   if (level === 2) return Math.round(TOWERS[kind].cost * 1.3);
@@ -115,8 +124,9 @@ export interface IEnemyDef {
   readonly hp: number;
   /** Metres per second. */
   readonly speed: number;
+  /** Bounty stored on the enemy by its wave row: casino-defender kill-bounty, scripts/game/battle_area.gd:366. Values are kit tuning. */
   readonly reward: number;
-  /** Lives lost when it reaches the goal. */
+  /** Lives lost when it reaches the goal: casino-defender leak-costs-one-life, scripts/game/battle_area.gd:362 (1 there; 1/2/8 per kind is kit tuning). */
   readonly leak: number;
   readonly scale: number;
 }
@@ -135,6 +145,7 @@ export interface ISpawn {
   readonly delay: number;
 }
 
+/** Wave rows carry a kind, head count, hp pool and spawn gap that all rise with the wave: casino-defender wave-table-lane-pairs, scripts/game/battle_area.gd:65. One lane here, so no row pairing; the curves are kit tuning. */
 export function waveCount(wave: number): number {
   return 7 + 2 * wave;
 }

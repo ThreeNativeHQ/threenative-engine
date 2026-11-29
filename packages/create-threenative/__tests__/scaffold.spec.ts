@@ -193,7 +193,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   puzzle: {
     shared: "87e42d8351f3cd95b73f3b028cd5d1ef1c777c7fbbffda4bf8b39b77946ce9c7",
-    kit: "ec16b3c5f051de636c252db196290aab96260417d10e8ef85e29e776f3b5e550",
+    kit: "1e6660d7a748867ead94cc8bd6d792a3edcbea5cd38b4a714ca4d3f4e508ebbc",
   },
   racing: {
     shared: "f8eac7744606dbb15c498ccb16a05df96f87ede7f9368530d6af5a4b7b8da1b4",
@@ -220,8 +220,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "03d2635c7861e08ecd960cf8bbf8ff6f6e315c5cb0c2446de5e8cce43f6abc71",
   },
   runner: {
-    shared: "bf9621d13c850257f0e2d635233e26113d5574fa75b44b23d8c90238a8378028",
-    kit: "5d56cf351c8eb8b6737bc34c0d0abea45b4b289b4ae999dc9f067f90138d94ff",
+    shared: "6a20b2beb04942e9fd881bd7bf015391b88bc8d572cad21cfabd61cfd702ce44",
+    kit: "6deda93899dc56f9858ec9efb8e04ee06eae52b56a905a58ffb0a17d2c60bda6",
   },
   sailing: {
     shared: "55ef8ba0ac279412eb5c5e10a2b621b19809e9c954f34f3113dca206fc63ea79",
@@ -252,8 +252,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "56c6a37b258b33f1bcdfb9a018751ee25fbb50490b89157ec6d51f3dc71c2cf6",
   },
   "tower-defense": {
-    shared: "8780886ac05646ddfaea9a8d08eca8e24a209187567935ec23d538c503479f2b",
-    kit: "0f56cb20f6cca06305fc6c7e3437900f6031518550e5e58591e4842bf9598432",
+    shared: "f63fe241f9ad6fd4a8b9a86c925cde0658ab329101d323eccd7949cbf451b124",
+    kit: "9a3f43db9a563a5d5fb0851daae9eeee199a47dd8c2d96ab840febff537c63e3",
   },
   // scaffold-pin:end
 };

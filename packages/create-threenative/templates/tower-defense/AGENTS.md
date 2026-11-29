@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Tower defense, the tower-defense kit)
 
-Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves. Routing words: tower-defense, tower defense, tower defence, tower-defence, td. `CLAUDE.md` is a copy of this file.
+Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves. Routing words: tower-defense, casino-defender, tower defense, tower defence, tower-defence, td. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->

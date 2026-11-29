@@ -37,7 +37,7 @@ export class Economy {
     return true;
   }
 
-  /** A kill: the credits arrive at once and the score is ten times them. */
+  /** A kill pays its bounty at once (casino-defender kill-bounty, scripts/game/battle_area.gd:366). The score at ten times the credits is kit tuning. */
   reward(amount: number): void {
     positive(amount, "reward");
     this.#credits += amount;
@@ -57,6 +57,7 @@ export class Economy {
     this.#credits += amount;
   }
 
+  /** A leaked enemy costs lives and pays no bounty (casino-defender leak-costs-one-life, scripts/game/battle_area.gd:360-362). */
   leak(lives: number): void {
     positive(lives, "leak");
     this.#lives = Math.max(0, this.#lives - lives);

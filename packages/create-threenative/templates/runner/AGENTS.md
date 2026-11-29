@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Obstacle Runner, the runner kit)
 
-Switch lanes and jump over obstacles on a track that builds ahead of you. Routing words: endless-runner, runner, lane-runner. `CLAUDE.md` is a copy of this file.
+Switch lanes and jump over obstacles on a track that builds ahead of you. Routing words: endless-runner, subway-surfers, runner, lane-runner. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
