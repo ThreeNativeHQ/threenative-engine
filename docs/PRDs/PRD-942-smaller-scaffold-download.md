@@ -1,0 +1,129 @@
+---
+prd_contract: v1
+---
+
+# PRD-942 — A smaller scaffold download with the same agent tools and the same look
+
+**Status:** NOT STARTED
+**Priority:** P2 — the first `pnpm create threenative` downloads 160.9 MB (about 51 s at 25 Mbps); AC-1 sets 110 MB
+**Complexity:** 5 (MEDIUM) — 11+ kit `package.json` files (3), crosses the MCP server release boundary (+2); risk override: none
+**Owner:** João
+**Depends on:** None. Related: PRD-929 Phase 2 (kit asset strip), PR #806 (scaffold character assets on demand), PR #804 (0.3.28 cohort release)
+
+## Context
+
+Measured 2026-11-29 in [`docs/benchmark/npm-install-size-2026-11-29.md`](../benchmark/npm-install-size-2026-11-29.md):
+the README flow downloads **160.9 MB compressed in 466 tarballs** (Linux x64, empty pnpm store,
+`create-threenative@0.2.32`). `develop` already removes 19.1 MB with #798 and #803, which are not released yet.
+
+The remaining waste is not in the features. It is in:
+
+- **Duplicate copies.** Our MCP servers pin exact versions, so a game gets two copies of `three`
+  (0.185.1 and 0.187.0), `playwright`, `@threenative/playtest`, `zod` and `three-mesh-bvh`. Two
+  third-party pins add a second `lightningcss` and a second `rapier`.
+- **A tool nothing calls.** `@gltf-transform/cli` is a devDep in the starter and other kits (139 packages,
+  6.2 MB). No kit script runs it.
+- **Rare paths loaded eagerly.** `ag-psd` (5.0 MB) serves only Unity PSD import in the asset MCP.
+  TypeScript 6 (4.3 MB) ships next to TypeScript 7 for 3 AST call sites.
+- **Uncompressed geometry.** The shared character GLBs use only `KHR_mesh_quantization`.
+  `player-viewmodel.glb` is 3.3 MB and `mannequin-combat.glb` is 2.1 MB. Core already decodes
+  `EXT_meshopt_compression` (`packages/core/src/assets.ts:547`, decoder at `:1630`).
+
+## Solution
+
+Remove bytes only where the game, the CLI and the agent tools keep the same behavior and the same look.
+
+```mermaid
+flowchart LR
+  A[160.9 MB published] --> B[141.8 MB develop: #798, #803]
+  B --> C[Phase 1: kit pins and unused CLI, about -12 MB]
+  C --> D[Phase 2: MCP pins and lazy ag-psd, about -16 MB]
+  D --> E[Phase 3: TS6 parser swap, meshopt GLBs, about -5 MB or more]
+  E --> F[AC-1: 110 MB or less]
+```
+
+| Phase | Item | MB gz saved (measured package size) | Look or behavior change |
+|---|---|---|---|
+| 1 | Remove `@gltf-transform/cli` from kit devDeps | 6.24 | None. An agent that needs it runs `pnpm dlx @gltf-transform/cli`. The asset MCP `mesh_optimize` covers the common case |
+| 1 | Kit `pnpm.overrides`: `lightningcss` 1.33.0, `@types/three>@dimforge/rapier3d-compat` 0.19.3 | 5.91 | None (types only, CSS engine minor) |
+| 1 | Tarball budgets for `create-threenative` and `@threenative/core` | 0 | Stops the next 18 MB texture from shipping |
+| 2 | Asset MCP: `three`, `playwright`, `@threenative/playtest` as peer dependencies or caret ranges; `zod`, `three-mesh-bvh`, `sharp` caret ranges | ~10.7 | None. Same tools, one copy of each package |
+| 2 | Sculpt MCP: `zod` and `sharp` caret ranges | ~0.7 (7.7 more in a bare core install) | None |
+| 2 | Asset MCP: fetch `ag-psd` on the first Unity PSD import | 5.02 | One wait on the first PSD import |
+| 3 | TypeScript 6 AST calls move to `@babel/parser` (already installed) | 4.31 | None if the parse results match |
+| 3 | `EXT_meshopt_compression` on the shared character GLBs | unmeasured | Lossless geometry and animation encoding; a visual judge confirms NEUTRAL |
+
+The kit asset strip (racing grass, kit WAVs, `ship.glb`, `sky.jpg`, `mannequin.glb`, the `tex-*` and `bay-*`
+textures, about 8 MB on disk) belongs to PRD-929 Phase 2. That work changes the look on purpose, so this PRD
+does not delete kit assets.
+
+## Non-Goals
+
+- Removing any MCP server from `@threenative/core` dependencies.
+- Changing any kit's look, sound, mechanics or asset list (PRD-929 owns that).
+- Replacing TypeScript 7, Biome, ESLint, Vite or Playwright.
+- The player-facing browser bundle, the Chromium download that `pnpm test` starts, and platforms other than Linux x64.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: pending.
+- [ ] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: pending.
+- [ ] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: pending.
+
+## Blocked on
+
+- Release of #798 and #803 to npm (PR #804, 0.3.28 cohort): AC-1 counts them. Unblocked by the cohort release.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+|---|---|---|---|
+| Kit dependency set | `pnpm create threenative` → `packages/create-threenative/src/index.ts` scaffold → kit `package.json` → `pnpm install` | Kit devDeps and overrides edited in place | AC-1, AC-2 |
+| MCP servers in a game | core `dependencies` → `packages/core/scripts/ensure-mcp.mjs` → `.mcp.json` → `mcp/call.mjs` | Same servers, wider version ranges | AC-2, AC-3 |
+| Package size gate | `pnpm budgets` → `scripts/check-budgets.ts` (next to `terrainTarballErrors`, `:514`) | New tarball limits | Phase 1 box |
+| TS AST parse | `create-threenative/src/engine-catalog.ts`, `src/dashboard/config-editor.ts`, `runtime-native/scripts/bundle-native-engine.mjs:73` | `typescript` import → `@babel/parser` | Phase 3 box |
+
+## Decisions
+
+- 2026-11-29 (João): the MCP servers stay as `@threenative/core` dependencies, because removing them weakens agent behavior. This PRD removes only duplicate copies inside them.
+- 2026-11-29 (João): starter kits focus on mechanics (one mannequin, the lab grid floor, the procedural sky). The asset strip that follows from this is PRD-929 Phase 2, not this PRD.
+
+## Execution Phases
+
+#### Phase 1: Kit quick wins in this repo
+**Status:** NOT STARTED
+**Files:** `packages/create-threenative/templates/*/package.json` (devDeps and `pnpm.overrides`),
+`packages/create-threenative/agent-docs/references/finding-assets.md:61` (name `pnpm dlx @gltf-transform/cli`),
+`scripts/check-budgets.ts` (reuse `npmPackSizes` at `:500`).
+**Implementation:** remove the CLI devDep from every kit that has it. Add the two overrides beside the existing
+`sharp` override. Add tarball limits from the develop pack: `create-threenative` under 14 MB and `@threenative/core`
+under 4 MB. The failure names the package and its size.
+- [ ] No kit lists `@gltf-transform/cli`, and the starter and kart kits pass their playtests. proof: `TN_TEMPLATE_ONLY=starter pnpm exec tsx scripts/verify-template-playtests.ts` and the same with `kart` — covers AC-1.
+- [ ] The `lightningcss` and `rapier` overrides hold: the scaffolded starter builds and typechecks with one copy of each. proof: `pnpm build:web && pnpm typecheck` in the scaffold, then `pnpm why lightningcss` — covers AC-2.
+- [ ] `pnpm budgets` fails when the `create-threenative` or `@threenative/core` tarball passes its limit. proof: `pnpm budgets`, plus the spec for the new check in `scripts/__tests__/` — covers the regression class of #798.
+
+#### Phase 2: MCP servers keep every tool, with no duplicate packages
+**Status:** NOT STARTED
+**Files:** `threenative-asset-mcp` and `threenative-sculpt-mcp` repos (`package.json`, the Unity texture import
+module), then the pins in `packages/core/package.json`. Follow the `threenative-release-chain` skill:
+MCP merge and publish, then the engine pin bump.
+**Implementation:** in the asset MCP, make `three`, `playwright` and `@threenative/playtest` peer dependencies
+with ranges that accept the cohort (`three` 0.187, `playwright` 1.62.x, `@threenative/playtest` >=0.3.27). Use caret ranges for `zod`, `three-mesh-bvh` and `sharp`.
+In the sculpt MCP, use caret ranges for `zod` and `sharp`. Move `ag-psd` out of `dependencies`: the Unity PSD
+import downloads it on first use into the asset MCP cache. When the download fails, the error names
+the package and the install command.
+- [ ] The asset MCP 0.22.x release installs with no second `three`, `playwright`, `@threenative/playtest`, `zod` or `three-mesh-bvh`. proof: `pnpm why` in a fresh scaffold — covers AC-2, AC-3.
+- [ ] The sculpt MCP release installs with one `zod` and one `sharp`, also in a bare `npm install @threenative/core`. proof: `npm ls sharp zod` — covers AC-2.
+- [ ] A Unity PSD import works on a clean install with no `ag-psd` in the tree, and its first call fetches `ag-psd`. proof: the asset MCP Unity import test on a clean cache — covers AC-1.
+
+#### Phase 3: Same look, fewer bytes
+**Status:** NOT STARTED
+**Files:** `packages/create-threenative/src/engine-catalog.ts`, `src/dashboard/config-editor.ts`,
+`packages/runtime-native/scripts/bundle-native-engine.mjs`, both `package.json` files (drop `typescript`),
+`packages/create-threenative/template-assets/assets/{mannequin-combat,player-viewmodel}.glb`.
+**Implementation:** each call site only finds import declarations and string literals, so it swaps to
+`@babel/parser` with the `typescript` plugin. Re-encode the two GLBs with `EXT_meshopt_compression`. Keep
+the existing quantization, add no texture recompression, and leave clips and rig unchanged. If PR #806 has
+landed, encode the pinned on-demand files instead.
+- [ ] The 3 AST call sites return the same results with `@babel/parser`, and no package installs `typescript@6`. proof: red-green specs for each call site, `pnpm --filter create-threenative test`, `pnpm why typescript` in the scaffold — covers AC-1.
+- [ ] The meshopt GLBs load, animate and look the same in the starter and shooter kits. proof: their playtests, plus the visual judge (headed `--browser-recipe webgpu`, same pose, 2 runs per arm) returns NEUTRAL or IMPROVEMENT, verdict in the PR — covers AC-1.
