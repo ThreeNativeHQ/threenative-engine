@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-929 — Existing starter kits: test-lab look and reverse-engineered mechanics
 
-**Status:** PARTIAL — 2026-11-28. Audits 1 and 2 are done and hand-checked; audit 3 (mechanics to MCP cards) is running.
+**Status:** PARTIAL — 2026-11-28. Three audits done and hand-checked; Phase 2 (strip) not started.
 **Priority:** P1 — owner rule, 2026-11-28: "a starter kit cant look like a real game ... we care about mechanics"
 **Complexity:** 8 (HIGH) — 17 of 29 kits in `packages/create-threenative/templates/` need work
 **Owner:** João (a separate session from PRD-928, owner's split, 2026-11-28)
@@ -51,8 +51,35 @@ rail-shooter, rhythm, rpg, stealth, survival-horror, tomb-explorer.
 
 Systemic: the `sky.jpg` path ships a 282 KB photo in every scaffold that names it
 (`packages/create-threenative/src/index.ts:264-300`); old kits have no `aliases` and no `Keys:` line.
-Audit 3 (each kit's mechanics against MCP cards, and a 3D source for kits with none) fills the mechanics column
-when it lands.
+### Audit 3 — mechanics against reverse-engineer MCP cards
+
+"Citations" counts game-source `file:line` comments in `src/` (Unreal render citations excluded).
+
+| Kit | Reference (MCP id) | Mechanics | Citations | Missing reference mechanics a player feels |
+| --- | --- | --- | --- | --- |
+| platformer | `sm64`, `crash-bandicoot` | 8 | 0 | triple jump, long jump, ground pound, wall kick (it has a dash instead) |
+| puzzle | none fits (box push) | 6 | 0 | needs a 3D box-push source mapped, or a re-scope to `glportal`/`neverball` cards |
+| racing | `vdrift`, `need-for-speed-most-wanted`, `nascar-98` | 10 | 3 | slipstream, tyre wear (`librecorsa`), pit lane (`grand-prix-4`) |
+| rain | none | 5 | 0 | not a game (no player, no objective): merge with snow or drop `kit: true` |
+| rts | `warzone-2100`, `command-and-conquer-generals-zero-hour` | 12 | 0 | terrain and slope speed, research tree, group formation |
+| runner | none fits | 6 | 0 | needs a 3D runner source (lane switch, slide, collectible chain); nearest `crash-bandicoot` |
+| sailing | `the-legend-of-zelda-the-wind-waker`, `ryanship` | 7 | 0 | wind direction (points of sail, tacking); wind is a scalar today (`entities/Ship.ts:280`) |
+| shooter | `quake-iii-arena`, `counter-strike` | 10 | 2 | fall damage, crouch hull, a grenade or second weapon |
+| snow | none fits | 4 | 0 | not a game: re-scope to a snowboard run on `1080-snowboarding`/`snowboard-kids-2`, or merge with rain |
+| tower-defense | none fits | 8 | 0 | needs a 3D tower-defense source; upgrade curve, target priority, leak-to-life have no card |
+| starter, minimal | scaffolds | 4, 2 | 0 | templates, not games: no reference required |
+| action-rpg | `gothic-ii` | 7 | 0 | damage rolls (flat today, `entities/Enemy.ts:163`), armour mitigation |
+| adventure | `oot` | 9 | 0 | sword combo, spin attack, ledge climb |
+| collectathon | `sm64` | 10 | 6 | model kit for citations; swim only |
+| kart | `mario-kart-64` | 9 | 28 | model kit; draft, spin-out recovery, out-of-bounds respawn |
+
+Decisions for the owner: rain and snow are demos, not games (merge, re-scope or drop); puzzle, runner and
+tower-defense need a new 3D source in the MCP (3D only) before their mechanics can cite anything.
+
+## Blocked on
+
+- Owner: rain and snow (demo kits) — merge, re-scope to a game, or drop `kit: true`.
+- New 3D sources in `threenative-reverse-engineer-mcp` for puzzle (box push), runner and tower-defense (search first; 3D only).
 
 ## Phases
 
@@ -60,7 +87,7 @@ when it lands.
 
 - [x] Audit 1 (routing, mechanics depth, playtests, assets, code) triaged. proof: DeepSeek report; hand check 2026-11-28 of `rts/src/scenes/Play.ts:181`, `sailing/src/render/props.ts:295`, `shooter/src/render/surface.ts:47-50`, `puzzle/src/scenes/Play.ts:160-161`, `tower-defense/src/scenes/Battle.ts:89`
 - [x] Audit 2 (test-lab look, themed names) triaged into the table above. proof: DeepSeek report; hand check 2026-11-28: no `gridTexture` in kart, snow, tower-defense; `adventure/src/render/hero.ts` 1447 lines; collectathon title "Hop Garden"
-- [ ] Audit 3 maps each kit's mechanics to MCP cards and names a 3D source for each kit with none. proof: per-kit table added here
+- [x] Audit 3 maps each kit's mechanics to MCP cards and names the kits with no source. proof: table above; hand check 2026-11-28: `platformer/src` has 0 game citations, `ryanship` (18-20 sailing cards) exists only on the unpushed MCP branch `data/ryanship-naval` (133b4ca), not on `main`; landing it is the cheapest sailing fix
 
 ### Phase 2 — Strip to the test-lab look
 
