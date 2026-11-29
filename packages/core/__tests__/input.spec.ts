@@ -1123,6 +1123,31 @@ describe("InputMap", () => {
   // tick therefore dropped it entirely: down and up both landed between two ticks, `pressed`
   // was false at both samples, and `justPressed` never fired. In the FPS build that read as
   // "clicking does nothing", intermittently, while holding the button worked.
+  it("keeps touch contacts out of mouse bindings while a real mouse remains usable", () => {
+    const target = new EventTarget();
+    const input = new InputMap({ fire: { mouseButtons: [0] } }, target);
+    const touch = (type: string) =>
+      Object.assign(pointerEvent(type, 7, 10, 10), { pointerType: "touch" });
+
+    target.dispatchEvent(touch("pointerdown"));
+    input.tick();
+    expect(input.raw.pointers.get(7)?.pointerType).toBe("touch");
+    expect(input.justPressed("fire")).toBe(false);
+    expect(input.pressed("fire")).toBe(false);
+
+    target.dispatchEvent(pointerEvent("pointerdown", 1, 50, 50));
+    input.tick();
+    expect(input.justPressed("fire")).toBe(true);
+    expect(input.pressed("fire")).toBe(true);
+
+    target.dispatchEvent(pointerEvent("pointerup", 1, 50, 50));
+    input.tick();
+    expect(input.justReleased("fire")).toBe(true);
+    expect(input.pressed("fire")).toBe(false);
+    expect(input.raw.pointer.down).toBe(true);
+    input.dispose();
+  });
+
   it("should report justPressed for a click that starts and ends inside one frame", () => {
     const target = new EventTarget();
     const input = new InputMap({ fire: { mouseButtons: [0] } }, target);

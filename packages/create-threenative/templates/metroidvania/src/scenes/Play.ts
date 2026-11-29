@@ -202,9 +202,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         ? ctx.entities.add("touch-controls", new TouchControls(camera))
         : undefined;
 
-    if (touchControls !== undefined)
-      ctx.input.setBinding("attack", { buttons: [2], keys: ["KeyF", "KeyJ"] });
-
     // The map: floors, walls and rails collide; the pit floor far below does not.
     const world = createWorld();
     ctx.add(world.dressing);

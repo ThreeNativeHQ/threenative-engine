@@ -15,10 +15,13 @@ const MOVE_RADIUS = 72;
 const BUTTON_RADIUS = 58;
 const EDGE = 36;
 
+type TouchRole = "ability" | "attack" | "move" | "interact" | "idle";
+
 /** The knob's next point: `update` runs every frame, so it uses one instance. */
 const knobPosition = new Vector2();
 
 export interface ITouchPointer {
+  readonly pointerType?: string;
   readonly position: Vector2;
 }
 
@@ -60,8 +63,10 @@ function controlPoint(
   name: "ability" | "attack" | "move" | "interact",
 ): Vector2 {
   if (name === "move") return new Vector2(MOVE_RADIUS + EDGE, size.height - MOVE_RADIUS - EDGE);
-  const yOffset = name === "ability" ? BUTTON_RADIUS * 2 + EDGE : 0;
-  // The third ring sits left of the attack ring, clear of the move half on a landscape phone.
+  const compact = size.width < 484;
+  const yOffset =
+    name === "ability" || (compact && name === "interact") ? BUTTON_RADIUS * 2 + EDGE : 0;
+  // Put the third ring on the upper row when it would overlap the stick.
   const xOffset = name === "interact" ? BUTTON_RADIUS * 2 + EDGE : 0;
   return new Vector2(
     size.width - BUTTON_RADIUS - EDGE - xOffset,
@@ -90,6 +95,8 @@ export class TouchControls {
   #wasAttack = false;
   #wasInteract = false;
   #moveAnchor = new Vector2();
+  #movePointer: number | undefined;
+  #roles = new Map<number, TouchRole>();
   #resting = new Vector2();
   #abilityCenter = new Vector2();
   #attackCenter = new Vector2();
@@ -121,31 +128,39 @@ export class TouchControls {
 
   update(pointers: ReadonlyMap<number, ITouchPointer>, size: ITouchViewport): ITouchInput {
     this.#ensureLayout(size);
-    const attack = this.#at(pointers, this.#attackCenter, BUTTON_RADIUS);
-    const ability = this.#at(pointers, this.#abilityCenter, BUTTON_RADIUS);
-    const interact = this.#at(pointers, this.#interactCenter, BUTTON_RADIUS);
+    for (const id of this.#roles.keys()) {
+      if (!pointers.has(id)) this.#roles.delete(id);
+    }
+    let attack = false;
+    let ability = false;
+    let interact = false;
     let movement: ITouchPointer | undefined;
-    for (const pointer of pointers.values()) {
-      if (pointer.position.x < size.width * 0.5) {
+    let movePointer: number | undefined;
+    for (const [id, pointer] of pointers) {
+      if (pointer.pointerType !== "touch") continue;
+      const role = this.#roles.get(id) ?? this.#roleAt(pointer.position, size);
+      this.#roles.set(id, role);
+      if (role === "attack") attack = true;
+      if (role === "ability") ability = true;
+      if (role === "interact") interact = true;
+      if (role === "move" && movement === undefined) {
         movement = pointer;
-        break;
+        movePointer = id;
       }
     }
 
+    this.#hasMoveAnchor = movement !== undefined;
     if (movement === undefined) {
-      this.#hasMoveAnchor = false;
       this.#input.move.set(0, 0);
     } else {
-      if (!this.#hasMoveAnchor) {
-        this.#moveAnchor.copy(movement.position);
-        this.#hasMoveAnchor = true;
-      }
+      if (this.#movePointer !== movePointer) this.#moveAnchor.copy(movement.position);
       this.#input.move.set(
         MathUtils.clamp((movement.position.x - this.#moveAnchor.x) / MOVE_RADIUS, -1, 1),
         MathUtils.clamp((this.#moveAnchor.y - movement.position.y) / MOVE_RADIUS, -1, 1),
       );
     }
 
+    this.#movePointer = movePointer;
     const center = this.#hasMoveAnchor ? this.#moveAnchor : this.#resting;
     knobPosition.set(
       center.x + this.#input.move.x * MOVE_RADIUS,
@@ -205,11 +220,11 @@ export class TouchControls {
     place(this.#interact, this.#interactCenter);
   }
 
-  #at(pointers: ReadonlyMap<number, ITouchPointer>, center: Vector2, radius: number): boolean {
-    const radiusSquared = radius * radius;
-    for (const pointer of pointers.values()) {
-      if (pointer.position.distanceToSquared(center) <= radiusSquared) return true;
-    }
-    return false;
+  #roleAt(position: Vector2, size: ITouchViewport): TouchRole {
+    const radiusSquared = BUTTON_RADIUS ** 2;
+    if (position.distanceToSquared(this.#attackCenter) <= radiusSquared) return "attack";
+    if (position.distanceToSquared(this.#abilityCenter) <= radiusSquared) return "ability";
+    if (position.distanceToSquared(this.#interactCenter) <= radiusSquared) return "interact";
+    return position.x < size.width * 0.5 ? "move" : "idle";
   }
 }

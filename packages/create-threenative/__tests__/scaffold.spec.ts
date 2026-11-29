@@ -183,7 +183,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   metroidvania: {
     shared: "7d477c332fb1da8f1c6bdd77ec97e6ecc9d5cf1efc5548bb7e1fc68e62c3b473",
-    kit: "5811f337b86b99ebd3e3915afe9cb9cc2056882b3db1d1a53bd9cc083965f91f",
+    kit: "3e787b89fdf1d365cb750b0bcabbfbeafa43b49cea9524e1edf52d7c6211b6b8",
   },
   "military-shooter": {
     shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
@@ -211,7 +211,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "portal-puzzle": {
     shared: "52f57d1358f749fbf8f0835baaeec07c0a9815fe12bb4bddea2c6c6d1cd91d0f",
-    kit: "2efb4c8c33589762edd1ac1fb55d3579e2c4799573fa2c1d4c4dd7a4f2816d3e",
+    kit: "824fa41a94cb3011c9e03fe5800e59347e327194707e2c03c1f77604cb8b0f61",
   },
   puzzle: {
     shared: "fdbf7243aa35fdd7081133097aaa49a3d975410d9948e28160976ede18c54c77",

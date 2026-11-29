@@ -145,6 +145,7 @@ export interface IInputMapOptions {
 
 export interface IRawInputPointer {
   readonly id: number;
+  readonly pointerType?: string;
   buttons: number;
   readonly position: Vector2;
 }
@@ -354,6 +355,7 @@ export class InputMap {
   #scrollDelta = 0;
   #scrollSample = 0;
   #pointerButtons = 0;
+  #mouseButtons = 0;
   #pointers = new Map<number, IRawInputPointer>();
   #pointerEdges = new Map<number, readonly IRawInputPointerEdge[]>();
   #pendingPointerEdges = new Map<number, IRawInputPointerEdge[]>();
@@ -388,7 +390,7 @@ export class InputMap {
    * which reads as a broken game rather than a dropped edge.
    */
   #latchedKeys = new Set<string>();
-  #latchedPointerButtons = 0;
+  #latchedMouseButtons = 0;
   #latchedPointer = false;
   #pointerTarget: EventTarget;
   #source: InputPlatformSource;
@@ -701,7 +703,7 @@ export class InputMap {
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#pointerButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
+        if ((this.#mouseButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
           return true;
       }
     }
@@ -744,19 +746,20 @@ export class InputMap {
       this.#previousPressed.set(name, current);
     }
     this.#latchedKeys.clear();
-    this.#latchedPointerButtons = 0;
+    this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
   }
 
   clear(): void {
     this.#heldKeys.clear();
     this.#latchedKeys.clear();
-    this.#latchedPointerButtons = 0;
+    this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
     this.#pointerEdges.clear();
     this.#pendingPointerEdges.clear();
     this.#pointers.clear();
     this.#pointerButtons = 0;
+    this.#mouseButtons = 0;
     this.#pointerPosition.set(0, 0);
     this.#pointerRelative.set(0, 0);
     this.#relativeSample.set(0, 0);
@@ -943,7 +946,7 @@ export class InputMap {
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#latchedPointerButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
+        if ((this.#latchedMouseButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
           return true;
       }
     }
@@ -1078,12 +1081,22 @@ export class InputMap {
     const x = pointer.clientX ?? 0;
     const y = pointer.clientY ?? 0;
     this.#recordPointerEdge(id, buttons, x, y, edgeType);
-    if (buttons !== 0) this.#latchedPointerButtons |= buttons;
+    const phantomRelease =
+      edgeType === undefined && this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
+    if (pointer.pointerType !== "touch") {
+      if (!phantomRelease) this.#mouseButtons = buttons;
+      this.#latchedMouseButtons |= buttons;
+    }
     if (edgeType === "down") this.#latchedPointer = true;
     const tracked = this.#pointers.get(id);
     if (edgeType === "down") {
       if (tracked === undefined) {
-        this.#pointers.set(id, { buttons, id, position: new Vector2(x, y) });
+        this.#pointers.set(id, {
+          buttons,
+          id,
+          pointerType: pointer.pointerType,
+          position: new Vector2(x, y),
+        });
       } else {
         tracked.buttons = buttons;
         tracked.position.set(x, y);
@@ -1095,7 +1108,6 @@ export class InputMap {
       // with `buttons` 0 while a button is held, about every fifth frame: it released a held block
       // or lock button. Locked, the pointer cannot leave the page, so its pointerup still arrives.
       // Unlocked, the same move is what clears a button released outside the window.
-      const phantomRelease = this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
       if (!phantomRelease) tracked.buttons = buttons;
       tracked.position.set(x, y);
     }

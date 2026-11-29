@@ -156,12 +156,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         ? ctx.entities.add("touch-controls", new TouchControls(camera))
         : undefined;
 
-    if (touchControls !== undefined) {
-      ctx.input.setBinding("look", { pointerRelative: true, captureOnClick: false });
-      ctx.input.setBinding("portal1", { buttons: [7], keys: ["KeyQ"] });
-      ctx.input.setBinding("portal2", { buttons: [6], keys: ["KeyE"] });
-    }
-
     // The chamber: floors and walls collide, the marked panels and the button are paint on them.
     const chamber = createChamber();
     ctx.add(chamber.dressing);
@@ -393,9 +387,13 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
       // Any press on the surface buys the pointer, which is what makes the mouse turn the lens.
       const pointer = frameCtx.input.raw.pointer;
-      // A touch device has no pointer to capture: a captured pointer would stop the rings reading.
-      if (touchControls === undefined && pointer.down && !pointer.captured)
-        frameCtx.input.captureMouse();
+      if (!pointer.captured && frameCtx.input.raw.pointerEdges.size > 0) {
+        for (const [id, edges] of frameCtx.input.raw.pointerEdges) {
+          const held = frameCtx.input.raw.pointers.get(id);
+          if (held === undefined || held.pointerType === "touch") continue;
+          if (edges.some(({ type }) => type === "down")) frameCtx.input.captureMouse();
+        }
+      }
       if (pointer.captured) lens.turn(frameCtx.input.vector("look"));
       const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
       if (touch !== undefined) lens.turn(touch.look);

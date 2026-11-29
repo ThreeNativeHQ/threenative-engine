@@ -15,10 +15,13 @@ const MOVE_RADIUS = 72;
 const BUTTON_RADIUS = 58;
 const EDGE = 36;
 
+type TouchRole = "ability" | "attack" | "move" | "use" | "look";
+
 /** The knob's next point: `update` runs every frame, so it uses one instance. */
 const knobPosition = new Vector2();
 
 export interface ITouchPointer {
+  readonly pointerType?: string;
   readonly position: Vector2;
 }
 
@@ -56,8 +59,9 @@ function place(mesh: Mesh, point: Vector2): void {
 
 function controlPoint(size: ITouchViewport, name: "ability" | "attack" | "move" | "use"): Vector2 {
   if (name === "move") return new Vector2(MOVE_RADIUS + EDGE, size.height - MOVE_RADIUS - EDGE);
-  const yOffset = name === "ability" ? BUTTON_RADIUS * 2 + EDGE : 0;
-  // The third ring sits left of the attack ring, clear of the move half on a landscape phone.
+  const compact = size.width < 484;
+  const yOffset = name === "ability" || (compact && name === "use") ? BUTTON_RADIUS * 2 + EDGE : 0;
+  // Put the third ring on the upper row when it would overlap the stick.
   const xOffset = name === "use" ? BUTTON_RADIUS * 2 + EDGE : 0;
   return new Vector2(
     size.width - BUTTON_RADIUS - EDGE - xOffset,
@@ -86,6 +90,8 @@ export class TouchControls {
   #wasAttack = false;
   #wasUse = false;
   #moveAnchor = new Vector2();
+  #movePointer: number | undefined;
+  #roles = new Map<number, TouchRole>();
   #lookPointer: number | undefined;
   #lookPosition = new Vector2();
   #resting = new Vector2();
@@ -119,44 +125,51 @@ export class TouchControls {
 
   update(pointers: ReadonlyMap<number, ITouchPointer>, size: ITouchViewport): ITouchInput {
     this.#ensureLayout(size);
-    const attack = this.#at(pointers, this.#attackCenter, BUTTON_RADIUS);
-    const ability = this.#at(pointers, this.#abilityCenter, BUTTON_RADIUS);
-    const use = this.#at(pointers, this.#useCenter, BUTTON_RADIUS);
-    this.#input.look.set(0, 0);
-    const previousLook = this.#lookPointer;
-    if (previousLook !== undefined && !pointers.has(previousLook)) this.#lookPointer = undefined;
+    for (const id of this.#roles.keys()) {
+      if (!pointers.has(id)) this.#roles.delete(id);
+    }
+    let attack = false;
+    let ability = false;
+    let use = false;
     let movement: ITouchPointer | undefined;
+    let movePointer: number | undefined;
+    this.#input.look.set(0, 0);
+    if (this.#lookPointer !== undefined && !pointers.has(this.#lookPointer))
+      this.#lookPointer = undefined;
     for (const [id, pointer] of pointers) {
-      if (id === this.#lookPointer) {
-        this.#input.look.subVectors(pointer.position, this.#lookPosition);
-        this.#lookPosition.copy(pointer.position);
-      } else if (
-        pointer.position.distanceToSquared(this.#attackCenter) > BUTTON_RADIUS ** 2 &&
-        pointer.position.distanceToSquared(this.#abilityCenter) > BUTTON_RADIUS ** 2 &&
-        pointer.position.distanceToSquared(this.#useCenter) > BUTTON_RADIUS ** 2
-      ) {
-        if (pointer.position.x < size.width * 0.5) movement ??= pointer;
-        else if (this.#lookPointer === undefined) {
+      if (pointer.pointerType !== "touch") continue;
+      const role = this.#roles.get(id) ?? this.#roleAt(pointer.position, size);
+      this.#roles.set(id, role);
+      if (role === "attack") attack = true;
+      if (role === "ability") ability = true;
+      if (role === "use") use = true;
+      if (role === "move" && movement === undefined) {
+        movement = pointer;
+        movePointer = id;
+      }
+      if (role === "look") {
+        if (this.#lookPointer === id) {
+          this.#input.look.subVectors(pointer.position, this.#lookPosition);
+          this.#lookPosition.copy(pointer.position);
+        } else if (this.#lookPointer === undefined) {
           this.#lookPointer = id;
           this.#lookPosition.copy(pointer.position);
         }
       }
     }
 
+    this.#hasMoveAnchor = movement !== undefined;
     if (movement === undefined) {
-      this.#hasMoveAnchor = false;
       this.#input.move.set(0, 0);
     } else {
-      if (!this.#hasMoveAnchor) {
-        this.#moveAnchor.copy(movement.position);
-        this.#hasMoveAnchor = true;
-      }
+      if (this.#movePointer !== movePointer) this.#moveAnchor.copy(movement.position);
       this.#input.move.set(
         MathUtils.clamp((movement.position.x - this.#moveAnchor.x) / MOVE_RADIUS, -1, 1),
         MathUtils.clamp((this.#moveAnchor.y - movement.position.y) / MOVE_RADIUS, -1, 1),
       );
     }
 
+    this.#movePointer = movePointer;
     const center = this.#hasMoveAnchor ? this.#moveAnchor : this.#resting;
     knobPosition.set(
       center.x + this.#input.move.x * MOVE_RADIUS,
@@ -215,12 +228,11 @@ export class TouchControls {
     place(this.#use, this.#useCenter);
   }
 
-  #at(pointers: ReadonlyMap<number, ITouchPointer>, center: Vector2, radius: number): boolean {
-    const radiusSquared = radius * radius;
-    for (const [id, pointer] of pointers) {
-      if (id !== this.#lookPointer && pointer.position.distanceToSquared(center) <= radiusSquared)
-        return true;
-    }
-    return false;
+  #roleAt(position: Vector2, size: ITouchViewport): TouchRole {
+    const radiusSquared = BUTTON_RADIUS ** 2;
+    if (position.distanceToSquared(this.#attackCenter) <= radiusSquared) return "attack";
+    if (position.distanceToSquared(this.#abilityCenter) <= radiusSquared) return "ability";
+    if (position.distanceToSquared(this.#useCenter) <= radiusSquared) return "use";
+    return position.x < size.width * 0.5 ? "move" : "look";
   }
 }
