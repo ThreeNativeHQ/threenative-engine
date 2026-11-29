@@ -204,7 +204,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   rain: {
     shared: "1f915b11f645137c0a72d7e3d7347e7801030a885c738dd973d2eccfa6699304",
-    kit: "465e6d7aaf40d141b27810c00699c1649935c6d6cf091b22dfce2bcb3b01acdc",
+    kit: "d894cadb97bd6be7f97cda18802cac0b3df94ee1c02b5e1c5a1584c039fb032b",
   },
   rhythm: {
     shared: "38fbc7028bb330700d761a7518956c59dc64fe66c7a169c4d7897b2301c2d814",

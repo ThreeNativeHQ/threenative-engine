@@ -21,9 +21,9 @@ import config from "../templates/rain/threenative.config.js";
  * one the native host binds — so a wiring that needs a browser-only node fails here.
  *
  * The second half cooks the template's own clips through the shared audio pass with the config's
- * declarations, because the authored amplitudes are what the sound is: a peak above 1.0 and
- * Float32 samples are choices this storm made, and a pipeline that quietly normalised or
- * transcoded them would be as wrong as a mistuned constant.
+ * declarations, because the authored amplitudes are what the sound is: wind's peak above 1.0
+ * survives as a half-scale 16-bit file plus a play-time gain, and a pipeline that quietly
+ * normalised or transcoded the clips would be as wrong as a mistuned constant.
  */
 
 interface IFakeParam {
@@ -232,6 +232,12 @@ describe("the storm audio entity", () => {
       state({ weather: { cloud: 1, exposure: 1, fog: 1, rain: 0.5, wet: 1, wind: 0.5 } }),
     );
     expect([...new Set(ramps.map(([, tau]) => tau))].sort()).toEqual([0.25, 0.4]);
+    // Rain is stored at unity; wind at half scale, so its source gain plays back doubled.
+    expect(ramps.find(([, tau]) => tau === 0.25)?.[0]).toBeCloseTo(0.5 * 0.2, 9);
+    expect(ramps.find(([, tau]) => tau === 0.4)?.[0]).toBeCloseTo(
+      (0.02 + 0.5 * 0.18 * 0.78) * 2,
+      9,
+    );
     storm.dispose();
   });
 
@@ -273,16 +279,17 @@ interface IAuthoredWav {
   readonly sampleRate: number;
 }
 
-/** A Float32 WAV as authored, read by hand so the check needs no encoder to agree with itself. */
+/** A 16-bit PCM WAV as authored, read by hand so the check needs no encoder to agree with itself. */
 function authoredWav(bytes: Buffer): IAuthoredWav {
   expect(bytes.subarray(0, 4).toString("ascii")).toBe("RIFF");
-  expect(bytes.readUInt16LE(20)).toBe(3);
+  expect(bytes.readUInt16LE(20)).toBe(1);
+  expect(bytes.readUInt16LE(34)).toBe(16);
   const channels = bytes.readUInt16LE(22);
-  const frames = (bytes.length - 44) / (channels * 4);
+  const frames = (bytes.length - 44) / (channels * 2);
   let peak = 0;
   for (let frame = 0; frame < frames; frame += 1)
     for (let channel = 0; channel < channels; channel += 1) {
-      const value = Math.abs(bytes.readFloatLE(44 + (frame * channels + channel) * 4));
+      const value = Math.abs(bytes.readInt16LE(44 + (frame * channels + channel) * 2) / 32_768);
       if (value > peak) peak = value;
     }
   return { channels, frames, peak, sampleRate: bytes.readUInt32LE(24) };
@@ -302,7 +309,7 @@ describe("the storm clips through the shared audio pass", () => {
     expect(overrides.filter((override) => override.loop === true)).toHaveLength(2);
   });
 
-  it("should ship each clip byte for byte, Float32 samples and peak intact", async () => {
+  it("should ship each clip byte for byte, 16-bit samples and peak intact", async () => {
     const pass = audioPass({ overrides });
 
     for (const name of ["rain-loop.wav", "thunder.wav", "wind-loop.wav"]) {

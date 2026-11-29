@@ -28,18 +28,24 @@ import {
   thunderBody,
 } from "./storm-dsp.mjs";
 
-/** Committed at 44.1 kHz stereo, float32 — see `encodeWav` for why not 16-bit. */
+/** Committed at 44.1 kHz stereo, 16-bit PCM — see `encodeWav` for the headroom that allows it. */
 const SAMPLE_RATE = 44100;
 const CHANNELS = 2;
-const BITS = 32;
+const BITS = 16;
 const BYTES_PER_SAMPLE = BITS / 8;
 const BLOCK_ALIGN = CHANNELS * BYTES_PER_SAMPLE;
-const WAVE_FORMAT_IEEE_FLOAT = 3;
+const WAVE_FORMAT_PCM = 1;
+/** The full-scale divisor `@threenative/assets`' decoder and `decodeAudioData` both use. */
+const PCM_SCALE = 32768;
 
+/**
+ * `scale` is the gain the file stores the body at. Wind is `pink * 4` and peaks at 1.05 after its
+ * band, so it is stored at half amplitude and `WIND_FILE_GAIN` in `src/audio/storm.ts` puts it back.
+ */
 const ASSETS = {
-  rain: { file: "rain-loop.wav", label: "rain hiss" },
-  wind: { file: "wind-loop.wav", label: "wind bed" },
-  thunder: { file: "thunder.wav", label: "thunder" },
+  rain: { file: "rain-loop.wav", label: "rain hiss", scale: 1 },
+  wind: { file: "wind-loop.wav", label: "wind bed", scale: 0.5 },
+  thunder: { file: "thunder.wav", label: "thunder", scale: 1 },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -51,21 +57,19 @@ function usage() {
 }
 
 /**
- * Minimal float32 RIFF/WAVE writer: `fmt ` then `data`, which is what `THREE.AudioLoader` parses
+ * Minimal 16-bit PCM RIFF/WAVE writer: `fmt ` then `data`, which is what `THREE.AudioLoader` parses
  * and what the asset compiler re-conditions on cook. No LIST or timestamp chunk, so the bytes
  * depend on the samples and nothing else.
  *
- * **Float32, not 16-bit PCM.** The source ran these bodies in a `Float32Array` AudioBuffer and
- * mixed them through gain nodes afterwards, so a loop is allowed to peak above full scale: wind is
- * `pink * 4`, and after its 35..350 Hz band the committed loop still peaks at 1.05, which the
- * source's own `.02 + wind * .18 *` node then brought down to at most .2. A 16-bit file cannot hold
- * that — 0.012% of its samples were pinned to ±1.0 and the loudest transient of the loop was
- * flattened into a clipped plateau. Every consumer of these files reads the format rather than
- * guessing it: `@threenative/assets`' decoder takes `format 3` at 32 bits as `readFloatLE`, the
- * native host's `SDL_LoadWAV_IO` path takes the `SDL_AUDIO_F32` branch, and `decodeAudioData`
- * scales only integer PCM.
+ * **16-bit with headroom, not float32.** The source ran these bodies in a `Float32Array`
+ * AudioBuffer, so a loop may peak above full scale: wind peaks at 1.05, which the source's own
+ * `.02 + wind * .18 *` gain node brought down to at most .2. A unity 16-bit file clipped 0.012% of
+ * wind's samples. Storing wind at `scale` .5 and restoring the gain at play time keeps every sample
+ * (the self-check refuses a clipped one) at half the bytes of float32. The 16-bit noise floor sits
+ * near -90 dBFS under noise beds that are themselves the signal. `@threenative/assets`' decoder,
+ * the native host's `SDL_LoadWAV_IO` and `decodeAudioData` all read integer PCM as `n / 32768`.
  */
-function encodeWav(channels) {
+function encodeWav(channels, scale) {
   const frames = channels[0].length;
   const dataBytes = frames * BLOCK_ALIGN;
   const buffer = Buffer.alloc(44 + dataBytes);
@@ -74,7 +78,7 @@ function encodeWav(channels) {
   buffer.write("WAVE", 8, "ascii");
   buffer.write("fmt ", 12, "ascii");
   buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(WAVE_FORMAT_IEEE_FLOAT, 20);
+  buffer.writeUInt16LE(WAVE_FORMAT_PCM, 20);
   buffer.writeUInt16LE(CHANNELS, 22);
   buffer.writeUInt32LE(SAMPLE_RATE, 24);
   buffer.writeUInt32LE(SAMPLE_RATE * BLOCK_ALIGN, 28);
@@ -85,8 +89,11 @@ function encodeWav(channels) {
   let offset = 44;
   for (let i = 0; i < frames; i += 1) {
     for (let c = 0; c < CHANNELS; c += 1) {
-      buffer.writeFloatLE(channels[c][i], offset);
-      offset += 4;
+      const value = Math.round(channels[c][i] * scale * PCM_SCALE);
+      if (value < -PCM_SCALE || value > PCM_SCALE - 1)
+        fail(`a sample at ${channels[c][i]} clips a 16-bit file at scale ${scale}`);
+      buffer.writeInt16LE(value, offset);
+      offset += BYTES_PER_SAMPLE;
     }
   }
   return buffer;
@@ -110,9 +117,9 @@ function bake() {
       channels[c] = filterLoop(filterLoop(channels[c], highpass), lowpass);
   }
   return {
-    rain: { bytes: encodeWav(rain), samples: rain },
-    thunder: { bytes: encodeWav(thunder), samples: thunder },
-    wind: { bytes: encodeWav(wind), samples: wind },
+    rain: { bytes: encodeWav(rain, ASSETS.rain.scale), samples: rain },
+    thunder: { bytes: encodeWav(thunder, ASSETS.thunder.scale), samples: thunder },
+    wind: { bytes: encodeWav(wind, ASSETS.wind.scale), samples: wind },
   };
 }
 
@@ -178,31 +185,27 @@ function seamRatio(samples) {
 }
 
 /**
- * How much of the generated signal a float32 file is allowed to lose.
- *
- * Below half a ULP at 1.0, so a container that clamped or requantised the samples cannot pass it
- * by rounding: 16-bit would move a sample by up to 1.5e-5, and it fails here by two orders of
- * magnitude. It is a round-trip check, which is the strongest statement available about amplitude
- * — "no sample was altered" rather than "few samples were altered".
+ * How much of the generated signal a 16-bit file is allowed to lose, in file units: half a
+ * quantisation step plus float rounding. A clamped or lossy re-encode moves a sample far past it,
+ * so "no sample left its rounding step" is the round-trip claim.
  */
-const FLOAT32_TOLERANCE = 1e-7;
+const PCM_TOLERANCE = 0.5 / PCM_SCALE + 1e-9;
 
 /**
  * The header the runtime's loader, the asset compiler and the native decoder all read, asserted
- * before the samples. The format tag is the check that matters: it is what a 16-bit re-encode
- * would silently change, and what the three decoders above branch on.
+ * before the samples. The format tag and bit depth are what the three decoders above branch on.
  */
 function assertWavHeader(buffer) {
   assert("RIFF header", buffer.toString("ascii", 0, 4) === "RIFF");
   assert("WAVE header", buffer.toString("ascii", 8, 12) === "WAVE");
-  assert("IEEE float format tag", buffer.readUInt16LE(20) === WAVE_FORMAT_IEEE_FLOAT);
+  assert("PCM format tag", buffer.readUInt16LE(20) === WAVE_FORMAT_PCM);
   assert("channel count", buffer.readUInt16LE(22) === CHANNELS);
   assert("sample rate", buffer.readUInt32LE(24) === SAMPLE_RATE);
   assert("bit depth", buffer.readUInt16LE(34) === BITS);
 }
 
 /** One clip's own claims: right length, finite, unaltered, audible, and — for a loop — seamless. */
-function checkClip(key, label, channels, source) {
+function checkClip(key, label, scale, channels, source) {
   const seconds = channels[0].length / SAMPLE_RATE;
   const expected = key === "thunder" ? THUNDER_SECONDS : LOOP_SECONDS;
   assert(
@@ -219,17 +222,16 @@ function checkClip(key, label, channels, source) {
     );
     let moved = 0;
     for (let i = 0; i < channels[c].length; i += 1)
-      moved = Math.max(moved, Math.abs(channels[c][i] - source[c][i]));
+      moved = Math.max(moved, Math.abs(channels[c][i] * scale - source[c][i] * scale));
     assert(
       `${label} ch${c}: the file moved a sample by ${moved.toExponential(2)}`,
-      moved <= FLOAT32_TOLERANCE,
+      moved <= PCM_TOLERANCE,
     );
     rows.push({ key, channel: c, peak: m.peak, rms: m.rms });
   }
-  // The clip the 16-bit file could not hold. Wind's body is `pink * 4` and peaks above full scale,
-  // because the source's own gain node is what brought the loop down to at most .2 — so a peak over
-  // 1.0 in this file is the amplitude surviving, and a peak at or under it is a clip that lost the
-  // top of its transient to a container.
+  // The clip a unity 16-bit file could not hold. Wind's body is `pink * 4` and peaks above full
+  // scale, because the source's own gain node brought the loop down to at most .2 — so a decoded
+  // peak over 1.0 (file sample / scale) is the amplitude surviving the headroom round trip.
   if (key === "wind") {
     const peak = measure(channels[0]).peak;
     assert(`${label}: the file holds its ${peak.toFixed(3)} peak, above full scale`, peak > 1);
@@ -254,16 +256,17 @@ function selfCheck(baked) {
     for (let c = 0; c < CHANNELS; c += 1) channels.push(new Float64Array(frames));
     for (let i = 0; i < frames; i += 1)
       for (let c = 0; c < CHANNELS; c += 1)
-        channels[c][i] = bytes.readFloatLE(44 + (i * CHANNELS + c) * BYTES_PER_SAMPLE);
+        channels[c][i] = bytes.readInt16LE(44 + (i * CHANNELS + c) * BYTES_PER_SAMPLE) / PCM_SCALE;
     return channels;
   };
 
   const results = [];
   const decoded = {};
-  for (const [key, { label }] of Object.entries(ASSETS)) {
-    const channels = decode(baked[key].bytes);
+  for (const [key, { label, scale }] of Object.entries(ASSETS)) {
+    // Back to the source's amplitude, the way `storm.ts` plays it.
+    const channels = decode(baked[key].bytes).map((samples) => samples.map((v) => v / scale));
     decoded[key] = channels;
-    results.push(...checkClip(key, label, channels, baked[key].samples));
+    results.push(...checkClip(key, label, scale, channels, baked[key].samples));
   }
 
   // The filters, as heard: wind is correlated over its own band, rain is not correlated below its
@@ -363,9 +366,7 @@ for (const [key, { file, label }] of Object.entries(ASSETS)) {
   const bytes = first[key].bytes;
   writeFileSync(path.join(assetsDir, file), bytes);
   const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-  console.log(
-    `${file}  ${label}  ${(bytes.length / 1024).toFixed(0)} KiB  float32  sha256:${hash}`,
-  );
+  console.log(`${file}  ${label}  ${(bytes.length / 1024).toFixed(0)} KiB  int16  sha256:${hash}`);
 }
 for (const row of check.results) {
   if (row.seam !== undefined)
