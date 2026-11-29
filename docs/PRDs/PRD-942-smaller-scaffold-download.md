@@ -66,20 +66,13 @@ does not delete kit assets.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: measured 2026-11-29 by the coordinator on PR #808 head `14e6e5591` (rebased onto #806), packed `@threenative/core` and `create-threenative`, published `threenative-asset-mcp@0.23.1` and `threenative-sculpt-mcp@0.2.3`, starter kit, empty pnpm store, Linux x64: **110.9 MB compressed in 311 tarballs** (published 0.2.32: 160.9 MB in 466). The starter does not fetch the #806 character archive (2.72 MB, only kits that use a shared character). Open: 0.9 MB over. Sculpt MCP 0.2.4 removes `zod` 4.3.6 (0.68 MB), which leaves about 0.2 MB; the other duplicates are third-party major splits (`ajv`, `semver`, `minimatch`).
-- [ ] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: Measured 2026-11-29 by the coordinator on the candidate cohort (pnpm-packed `@threenative/core` and `create-threenative` from PR #808 head `cb8da4fe6`, published `threenative-asset-mcp@0.23.1`, starter kit, empty pnpm store, Linux x64), `pnpm why`: one `three` 0.187.0, `playwright` 1.62.1, `lightningcss` 1.33.0, `three-mesh-bvh` 0.9.14, `@dimforge/rapier3d-compat` 0.19.3; no `ag-psd`, no `@gltf-transform/cli`. Open: `zod` has two copies (4.6.7 and 4.3.6); 4.3.6 is sculpt MCP 0.2.3's exact pin, fixed in the unpublished 0.2.4.
-- [x] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: Measured 2026-11-29 by the coordinator on the candidate cohort (pnpm-packed `@threenative/core` and `create-threenative` from PR #808 head `cb8da4fe6`, published `threenative-asset-mcp@0.23.1`, starter kit, empty pnpm store, Linux x64): all six servers in `.mcp.json` start and list their tools (`asset_search`, `sculpt_plan`, `engine_search_capabilities`, `terrain_generate`, `animation_inspect`, `click`), exit 0.
+- [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: measured 2026-11-29 by the coordinator on PR #808 head `b1d0dc8f2` (packed `@threenative/core` and `create-threenative`, published `threenative-asset-mcp@0.23.1` and `threenative-sculpt-mcp@0.2.4`, starter kit, empty pnpm store, Linux x64): **110.2 MB compressed in 310 tarballs** (published 0.2.32: 160.9 MB in 466). Open: 0.2 MB over the target. The remaining duplicates are third-party major splits (`ajv`, `semver`, `minimatch`, `typescript` 6 for typescript-eslint), not our pins.
+- [x] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: measured 2026-11-29 by the coordinator on PR #808 head `b1d0dc8f2` (packed `@threenative/core` and `create-threenative`, published `threenative-asset-mcp@0.23.1` and `threenative-sculpt-mcp@0.2.4`, starter kit, empty pnpm store, Linux x64): one `three` 0.187.0, `playwright` 1.62.1, `zod` 4.6.7, `lightningcss` 1.33.0, `three-mesh-bvh` 0.9.14, `@dimforge/rapier3d-compat` 0.19.3; no `ag-psd`, no `@gltf-transform/cli`.
+- [x] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: measured 2026-11-29 by the coordinator on PR #808 head `b1d0dc8f2` (packed `@threenative/core` and `create-threenative`, published `threenative-asset-mcp@0.23.1` and `threenative-sculpt-mcp@0.2.4`, starter kit, empty pnpm store, Linux x64): all six servers in `.mcp.json` start and list their tools (`asset_search`, `sculpt_plan`, `engine_search_capabilities`, `terrain_generate`, `animation_inspect`, `click`), exit 0.
 
 ## Blocked on
 
-- Release of #798 and #803 to npm (PR #804, 0.3.28 cohort): AC-1 counts them. Unblocked by the cohort release.
-- AC-1 (110 MB) also needs PR #806 (about 4 MB) now that the TypeScript 6 saving is gone (see Decisions).
-- The merge-gate review: `review.sh` returns exit 4 on every model, `Individual quota reached … Resets in 96h43m`
-  (~2026-12-03), recorded against the final heads (`reviews/*/round-3`, `round-2` in `~/.cache/herdr-prd-fleet/prd-942/`).
-  Nothing merged or marked ready until that verdict exists.
-- `threenative-sculpt-mcp@0.2.4` is not on npm yet (waits on the owner's npm credential), so
-  `packages/core` keeps the `0.2.3` pin; the release carries the sculpt carets (`zod ^4.3.6`,
-  `sharp ^0.35.4`). The asset pin moved to `threenative-asset-mcp@0.23.1`, which is published.
+- AC-1 on the published cohort: the release of #798, #803 and this PR to npm (PR #804, 0.3.28 cohort). The candidate measure above already counts them. Unblocked by the cohort release.
 
 ## Integration Ledger
 
@@ -96,11 +89,12 @@ does not delete kit assets.
 - 2026-11-29 (João): starter kits focus on mechanics (one mannequin, the lab grid floor, the procedural sky). The asset strip that follows from this is PRD-929 Phase 2, not this PRD.
 - 2026-11-29 (coordinator): the TypeScript 6 swap is dropped; `create-threenative/dist/quality.js` runs `@typescript-eslint/parser`, which needs the TS6 JS API (peer `typescript <6.1.0`), so TS6 stays and the swap saves 0 MB.
 - 2026-11-29 (lane, measured): the `create-threenative` tarball ceiling is 15 MB, not the 14 MB written above. A fresh `dist/` packs 14 290 093 B on this tree; the 13.49 MB and 14 MB figures came from `npm pack --dry-run` against a 2026-11-24 `dist/`. 15 MB still fails the 18 MB texture class the limit exists for.
+- 2026-11-29 (João): the Gemini merge gate is waived for this PRD (agy quota exhausted until about 2026-12-03). It is replaced by the coordinator review plus one independent read-only reviewer.
 
 ## Execution Phases
 
 #### Phase 1: Kit quick wins in this repo
-**Status:** PARTIAL
+**Status:** DONE
 **Files:** `packages/create-threenative/templates/*/package.json` (devDeps and `pnpm.overrides`),
 `packages/create-threenative/agent-docs/references/finding-assets.md:61` (name `pnpm dlx @gltf-transform/cli`),
 `scripts/check-budgets.ts` (reuse `npmPackSizes` at `:500`).
@@ -113,8 +107,8 @@ The failure names the package and its size.
 - [x] `pnpm budgets` fails when the `create-threenative` or `@threenative/core` tarball passes its limit. proof: `pnpm budgets`, plus the spec for the new check in `scripts/__tests__/` — covers the regression class of #798. Result: spec red before the functions existed, green after, and both checks fail closed with `build <name> first` when the package's `dist/index.js` is missing; the real tree measures `create-threenative` 14 290 093 B < 15 000 000 B and `@threenative/core` 3 669 810 B < 4 000 000 B, and `pnpm budgets` exits 0. `scripts/__tests__/budgets.spec.ts` 41/41.
 
 #### Phase 2: MCP servers keep every tool, with no duplicate packages
-**Status:** PARTIAL
-**Blocker:** sculpt MCP 0.2.4 is merged (`82baab6`) but not on npm: the local token does not cover `threenative-sculpt-mcp` (owner credential).
+**Status:** DONE
+**Blocker:** none for Phase 2; both MCP releases are on npm and pinned.
 **Files:** `threenative-asset-mcp` and `threenative-sculpt-mcp` repos (`package.json`, the Unity texture import
 module), then the pins in `packages/core/package.json`. Follow the `threenative-release-chain` skill:
 MCP merge and publish, then the engine pin bump.
@@ -124,7 +118,7 @@ In the sculpt MCP, use caret ranges for `zod` and `sharp`. Move `ag-psd` out of 
 import downloads it on first use into the asset MCP cache. When the download fails, the error names
 the package and the install command.
 - [x] The asset MCP 0.23.1 release installs with no second `three`, `playwright`, `@threenative/playtest`, `zod` or `three-mesh-bvh`. proof: `pnpm why` in a fresh scaffold — covers AC-2, AC-3. Result: on the packed `threenative-asset-mcp@0.22.2` tarball installed into a temp consumer with `three@0.187.0 @threenative/playtest@0.3.27 playwright@1.62.1 three-mesh-bvh@0.9.14`, `npm ls` shows one of each (0.187.0, 0.3.27, 1.62.1, 0.9.14, all deduped to the game's copy) and `node_modules/ag-psd` does not exist; the packed server lists the same 58 tools. The in-scaffold `pnpm why` needs the published release and the `packages/core` pin bump, which the coordinator owns (out of scope per the lane brief), so it is not run here. In-scaffold proof: Measured 2026-11-29 by the coordinator on the candidate cohort (pnpm-packed `@threenative/core` and `create-threenative` from PR #808 head `cb8da4fe6`, published `threenative-asset-mcp@0.23.1`, starter kit, empty pnpm store, Linux x64): `pnpm why` shows the asset MCP shares the game's single `three`, `playwright`, `@threenative/playtest` and `three-mesh-bvh`, and its `zod` range resolves to the game's 4.6.7.
-- [ ] The sculpt MCP release installs with one `zod` and one `sharp`, also in a bare `npm install @threenative/core`. proof: `npm ls sharp zod` — covers AC-2. Result: on the packed `threenative-sculpt-mcp@0.2.4` tarball in a temp consumer, `npm ls zod sharp` shows one `zod@4.6.7` and one `sharp@0.35.6`; the packed server starts and lists its 12 tools. The bare `@threenative/core` arm waits for the publish, same as above. Open: this ran on a temporary npm consumer; the named proof needs the published release in a fresh scaffold.
+- [x] The sculpt MCP release installs with one `zod` and one `sharp`, also in a bare `npm install @threenative/core`. proof: `npm ls sharp zod` — covers AC-2. Result: on the packed `threenative-sculpt-mcp@0.2.4` tarball in a temp consumer, `npm ls zod sharp` shows one `zod@4.6.7` and one `sharp@0.35.6`; the packed server starts and lists its 12 tools. The bare `@threenative/core` arm waits for the publish, same as above. Open: this ran on a temporary npm consumer; the named proof needs the published release in a fresh scaffold. — Evidence: `threenative-sculpt-mcp@0.2.4` published 2026-11-29 (`zod ^4.3.6`, `sharp ^0.35.4`). In the PR #808 starter scaffold: one `zod` 4.6.7 and one `sharp` 0.35.6. Bare `npm install` of the packed core: `npm ls zod sharp` shows one `zod` 4.6.7 and one `sharp` 0.35.6 (rest deduped).
 - [x] A Unity PSD import works on a clean install with no `ag-psd` in the tree, and its first call fetches `ag-psd`. proof: the asset MCP Unity import test on a clean cache — covers AC-1. Result: in the temp consumer above (no `ag-psd`) with `XDG_CACHE_HOME` pointed at an empty folder, a real 2×2 PSD decodes (`255,0,0,255,0,255,0,255`) while the loader installs `ag-psd@31.0.3` into `<cache>/threenative-asset-mcp/ag-psd`; `tests/unity-textures.test.ts` 24/24 (independent review rerun), with the fetch, the one-install-per-cache, the retry and the Windows-shell cases red without their code.
 
 #### Phase 3: Same look, fewer bytes
