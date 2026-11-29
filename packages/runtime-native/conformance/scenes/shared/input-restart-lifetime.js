@@ -39,7 +39,7 @@ export function startScene(canvas, dimensions) {
       seen[3] === "second:document",
       `disposed document listener ghosted into the restart: ${seen[3]}`,
     );
-    const input = new InputMap({ fire: { mouseButtons: [0] } }, window, canvas, () => []);
+    const input = new InputMap({ fire: { mouseButtons: [0], strictMouseButtons: true } }, window, canvas, () => []);
     try {
       canvas.dispatchEvent(new PointerEvent("pointerdown", {
         buttons: 1, pointerId: 7, pointerType: "touch",

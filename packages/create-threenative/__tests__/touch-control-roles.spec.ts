@@ -10,17 +10,17 @@ describe.each([
   it("keeps a stick press as movement across the compact action ring", () => {
     const controls = new Controls(new PerspectiveCamera());
     const size = { height: 320, width: 390 };
-    const finger = { pointerType: "touch", position: new Vector2(108, 212) };
+    const finger = { pointerType: "touch", position: new Vector2(144, 74) };
     const pointers = new Map([[1, finger]]);
 
-    controls.update(pointers, size);
-    finger.position.set(144, 74);
-    const drag = controls.update(pointers, size);
+    const edges = new Map([[1, [{ position: new Vector2(108, 212), type: "down" }]]]);
+    const drag = controls.update(pointers, size, edges);
     expect(drag.move.y).toBeGreaterThan(0);
+    expect(controls.root.children[0]?.position.toArray()).toEqual([108, 212, 0]);
     expect("usePressed" in drag ? drag.usePressed : drag.interactPressed).toBe(false);
 
-    controls.update(new Map(), size);
-    const press = controls.update(pointers, size);
+    controls.update(new Map(), size, new Map());
+    const press = controls.update(pointers, size, new Map());
     expect("usePressed" in press ? press.usePressed : press.interactPressed).toBe(true);
     expect(press.move.lengthSq()).toBe(0);
     controls.dispose();

@@ -36,6 +36,8 @@ export interface IInputAction {
    * the pointer target, because a right-click binding is unusable while the menu eats it.
    */
   readonly mouseButtons?: readonly number[];
+  /** Use only a mouse for this binding when the game handles touch separately. */
+  readonly strictMouseButtons?: boolean;
   /**
    * Keyboard codes that press this action. Use this for a button — `jump`, `restart`, `fire`.
    * A key listed here never contributes to `vector`.
@@ -193,6 +195,7 @@ const BINDING_FLAG_FIELDS = [
   "pointer",
   "pointerRelative",
   "scroll",
+  "strictMouseButtons",
 ] as const;
 
 function describeValue(value: unknown): string {
@@ -390,6 +393,7 @@ export class InputMap {
    * which reads as a broken game rather than a dropped edge.
    */
   #latchedKeys = new Set<string>();
+  #latchedPointerButtons = 0;
   #latchedMouseButtons = 0;
   #latchedPointer = false;
   #pointerTarget: EventTarget;
@@ -702,9 +706,9 @@ export class InputMap {
       return true;
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
+      const held = binding.strictMouseButtons === true ? this.#mouseButtons : this.#pointerButtons;
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#mouseButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
-          return true;
+        if ((held & mouseButtonMask(mouseButtons[index] as number)) !== 0) return true;
       }
     }
     const gamepadButtons = binding.buttons;
@@ -746,6 +750,7 @@ export class InputMap {
       this.#previousPressed.set(name, current);
     }
     this.#latchedKeys.clear();
+    this.#latchedPointerButtons = 0;
     this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
   }
@@ -753,6 +758,7 @@ export class InputMap {
   clear(): void {
     this.#heldKeys.clear();
     this.#latchedKeys.clear();
+    this.#latchedPointerButtons = 0;
     this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
     this.#pointerEdges.clear();
@@ -945,9 +951,12 @@ export class InputMap {
       return true;
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
+      const latched =
+        binding.strictMouseButtons === true
+          ? this.#latchedMouseButtons
+          : this.#latchedPointerButtons;
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#latchedMouseButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
-          return true;
+        if ((latched & mouseButtonMask(mouseButtons[index] as number)) !== 0) return true;
       }
     }
     return false;
@@ -1083,7 +1092,8 @@ export class InputMap {
     this.#recordPointerEdge(id, buttons, x, y, edgeType);
     const phantomRelease =
       edgeType === undefined && this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
-    if (pointer.pointerType !== "touch") {
+    this.#latchedPointerButtons |= buttons;
+    if (!pointer.pointerType || pointer.pointerType === "mouse") {
       if (!phantomRelease) this.#mouseButtons = buttons;
       this.#latchedMouseButtons |= buttons;
     }

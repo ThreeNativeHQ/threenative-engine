@@ -355,7 +355,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         emitPlaytestEvent({ entity: "player", name });
       }
 
-      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
+      const touch = touchControls?.update(
+        frameCtx.input.raw.pointers,
+        frameCtx.viewport.size,
+        frameCtx.input.raw.pointerEdges,
+      );
       // The interact key: the nearest pickup in reach first, else a save point.
       const grounded = player.air === "ground" && !player.dead;
       const atAbility =

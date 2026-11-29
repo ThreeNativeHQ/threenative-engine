@@ -1125,7 +1125,13 @@ describe("InputMap", () => {
   // "clicking does nothing", intermittently, while holding the button worked.
   it("keeps touch contacts out of mouse bindings while a real mouse remains usable", () => {
     const target = new EventTarget();
-    const input = new InputMap({ fire: { mouseButtons: [0] } }, target);
+    const input = new InputMap(
+      {
+        fire: { mouseButtons: [0], strictMouseButtons: true },
+        legacyFire: { mouseButtons: [0] },
+      },
+      target,
+    );
     const touch = (type: string) =>
       Object.assign(pointerEvent(type, 7, 10, 10), { pointerType: "touch" });
 
@@ -1133,11 +1139,17 @@ describe("InputMap", () => {
     input.tick();
     expect(input.raw.pointers.get(7)?.pointerType).toBe("touch");
     expect(input.justPressed("fire")).toBe(false);
+    expect(input.justPressed("legacyFire")).toBe(true);
     expect(input.pressed("fire")).toBe(false);
 
     target.dispatchEvent(pointerEvent("pointerdown", 1, 50, 50));
     input.tick();
     expect(input.justPressed("fire")).toBe(true);
+    expect(input.pressed("fire")).toBe(true);
+
+    target.dispatchEvent(
+      Object.assign(pointerEvent("pointermove", 8, 10, 10, 0), { pointerType: "pen" }),
+    );
     expect(input.pressed("fire")).toBe(true);
 
     target.dispatchEvent(pointerEvent("pointerup", 1, 50, 50));

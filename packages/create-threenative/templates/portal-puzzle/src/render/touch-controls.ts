@@ -12,6 +12,7 @@ import {
 import { palette } from "./palette.js";
 
 const MOVE_RADIUS = 72;
+const KNOB_RADIUS = 28;
 const BUTTON_RADIUS = 58;
 const EDGE = 36;
 
@@ -23,6 +24,11 @@ const knobPosition = new Vector2();
 export interface ITouchPointer {
   readonly pointerType?: string;
   readonly position: Vector2;
+}
+
+interface ITouchPointerEdge {
+  readonly position: Vector2;
+  readonly type: string;
 }
 
 export interface ITouchViewport {
@@ -98,7 +104,6 @@ export class TouchControls {
   #abilityCenter = new Vector2();
   #attackCenter = new Vector2();
   #useCenter = new Vector2();
-  #hasMoveAnchor = false;
   #lastWidth = -1;
   #lastHeight = -1;
   #moveBase: Mesh;
@@ -114,7 +119,7 @@ export class TouchControls {
     this.#idleMaterial = overlayMaterial(palette.structure, 0.35);
     this.#activeMaterial = overlayMaterial(palette.accent, 0.6);
     this.#moveBase = ringMesh(MOVE_RADIUS, this.#idleMaterial);
-    this.#moveKnob = new Mesh(new CircleGeometry(28, 24), this.#activeMaterial);
+    this.#moveKnob = new Mesh(new CircleGeometry(KNOB_RADIUS, 24), this.#activeMaterial);
     this.#ability = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
     this.#attack = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
     this.#use = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
@@ -123,7 +128,11 @@ export class TouchControls {
     camera.add(this.root);
   }
 
-  update(pointers: ReadonlyMap<number, ITouchPointer>, size: ITouchViewport): ITouchInput {
+  update(
+    pointers: ReadonlyMap<number, ITouchPointer>,
+    size: ITouchViewport,
+    edges: ReadonlyMap<number, readonly ITouchPointerEdge[]>,
+  ): ITouchInput {
     this.#ensureLayout(size);
     for (const id of this.#roles.keys()) {
       if (!pointers.has(id)) this.#roles.delete(id);
@@ -138,7 +147,12 @@ export class TouchControls {
       this.#lookPointer = undefined;
     for (const [id, pointer] of pointers) {
       if (pointer.pointerType !== "touch") continue;
-      const role = this.#roles.get(id) ?? this.#roleAt(pointer.position, size);
+      const down = edges.get(id)?.find(({ type }) => type === "down");
+      const origin = down?.position ?? pointer.position;
+      const role =
+        down === undefined
+          ? (this.#roles.get(id) ?? this.#roleAt(origin, size))
+          : this.#roleAt(origin, size);
       this.#roles.set(id, role);
       if (role === "attack") attack = true;
       if (role === "ability") ability = true;
@@ -146,23 +160,23 @@ export class TouchControls {
       if (role === "move" && movement === undefined) {
         movement = pointer;
         movePointer = id;
+        if (down !== undefined || this.#movePointer !== id) this.#moveAnchor.copy(origin);
       }
       if (role === "look") {
+        if (this.#lookPointer === undefined || (this.#lookPointer === id && down !== undefined)) {
+          this.#lookPointer = id;
+          this.#lookPosition.copy(origin);
+        }
         if (this.#lookPointer === id) {
           this.#input.look.subVectors(pointer.position, this.#lookPosition);
-          this.#lookPosition.copy(pointer.position);
-        } else if (this.#lookPointer === undefined) {
-          this.#lookPointer = id;
           this.#lookPosition.copy(pointer.position);
         }
       }
     }
 
-    this.#hasMoveAnchor = movement !== undefined;
     if (movement === undefined) {
       this.#input.move.set(0, 0);
     } else {
-      if (this.#movePointer !== movePointer) this.#moveAnchor.copy(movement.position);
       this.#input.move.set(
         MathUtils.clamp((movement.position.x - this.#moveAnchor.x) / MOVE_RADIUS, -1, 1),
         MathUtils.clamp((this.#moveAnchor.y - movement.position.y) / MOVE_RADIUS, -1, 1),
@@ -170,11 +184,12 @@ export class TouchControls {
     }
 
     this.#movePointer = movePointer;
-    const center = this.#hasMoveAnchor ? this.#moveAnchor : this.#resting;
-    knobPosition.set(
-      center.x + this.#input.move.x * MOVE_RADIUS,
-      center.y - this.#input.move.y * MOVE_RADIUS,
-    );
+    knobPosition
+      .copy(this.#input.move)
+      .clampLength(0, 1)
+      .multiplyScalar(MOVE_RADIUS - KNOB_RADIUS);
+    knobPosition.y *= -1;
+    knobPosition.add(this.#resting);
     place(this.#moveKnob, knobPosition);
     this.#ability.material = ability ? this.#activeMaterial : this.#idleMaterial;
     this.#attack.material = attack ? this.#activeMaterial : this.#idleMaterial;
@@ -222,7 +237,7 @@ export class TouchControls {
     const pixels = worldHeight / Math.max(1, size.height);
     this.root.position.set(-(size.width * pixels) / 2, worldHeight / 2, -1);
     this.root.scale.set(pixels, -pixels, 1);
-    place(this.#moveBase, this.#hasMoveAnchor ? this.#moveAnchor : this.#resting);
+    place(this.#moveBase, this.#resting);
     place(this.#ability, this.#abilityCenter);
     place(this.#attack, this.#attackCenter);
     place(this.#use, this.#useCenter);

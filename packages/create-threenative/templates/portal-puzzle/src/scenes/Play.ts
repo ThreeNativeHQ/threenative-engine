@@ -390,12 +390,16 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (!pointer.captured && frameCtx.input.raw.pointerEdges.size > 0) {
         for (const [id, edges] of frameCtx.input.raw.pointerEdges) {
           const held = frameCtx.input.raw.pointers.get(id);
-          if (held === undefined || held.pointerType === "touch") continue;
+          if (held === undefined || (held.pointerType ?? "mouse") !== "mouse") continue;
           if (edges.some(({ type }) => type === "down")) frameCtx.input.captureMouse();
         }
       }
       if (pointer.captured) lens.turn(frameCtx.input.vector("look"));
-      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
+      const touch = touchControls?.update(
+        frameCtx.input.raw.pointers,
+        frameCtx.viewport.size,
+        frameCtx.input.raw.pointerEdges,
+      );
       if (touch !== undefined) lens.turn(touch.look);
 
       toCube.set(
