@@ -8,16 +8,16 @@
 @source not "./render";
 
 @theme {
-  --color-ink: #1d3a5c;
-  /* The loading cover's colour (`palette.skyLow`), so the page and the cover paint as one. */
-  --color-cover: #6aaaea;
-  --color-panel: #2a1a0e;
+  --color-ink: #26262a;
+  /* The loading cover's colour (`palette.horizon`), so the page and the cover paint as one. */
+  --color-cover: #c2def2;
+  --color-panel: #1e1e22;
   --color-line: #ffffff40;
-  --color-lume: #ffb35c;
+  --color-lume: #ffc93a;
   --color-warn: #f2b01e;
   --color-heart: #e5484d;
-  --color-text: #fff4dc;
-  --color-dim: #e9c98a;
+  --color-text: #f4f4f2;
+  --color-dim: #b4b1ae;
   --font-mono: ui-rounded, "Nunito", "Trebuchet MS", system-ui, sans-serif;
   /* The controls hint reads once, then gets out of the view. */
   --animate-hint-fade: hint-fade 1s ease-in 10s forwards;

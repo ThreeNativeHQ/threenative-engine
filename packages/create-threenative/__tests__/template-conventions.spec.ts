@@ -1,10 +1,11 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { GroundSnap } from "@threenative/core";
-import { Box3, BoxGeometry, Mesh, MeshBasicMaterial, type Object3D } from "three";
+import { BoxGeometry, Mesh, MeshBasicMaterial, type Object3D } from "three";
 import { describe, expect, it } from "vitest";
 import { preparePlayerConventions as prepareRpgConventions } from "../templates/action-rpg/src/conventions.js";
 import { createSword } from "../templates/action-rpg/src/render/props.js";
 import { preparePlayerConventions as prepareMinimalConventions } from "../templates/minimal/src/conventions.js";
-import { createFox } from "../templates/platformer/src/render/fox.js";
 import { prepareVehicleConventions } from "../templates/racing/src/conventions.js";
 import { createMaterials as createRacingMaterials } from "../templates/racing/src/render/materials.js";
 import { vehicle } from "../templates/racing/src/render/shapes.js";
@@ -74,22 +75,21 @@ describe("generated template conventions", () => {
     expect(model.position.y).toBe(beforeY);
   });
 
-  it("authors the platformer fox in metres, so it needs neither a scale nor a snap", () => {
-    // The platformer's applicability row is N/A for both generated conventions, and this is what
-    // makes that honest rather than a gap: the rig is built from primitives with its feet on
-    // y = 0, and the collider is the `CharacterBody3D` capsule the body already sits on. There is
-    // no imported scale to normalise and no visual offset from the body to snap back.
-    const fox = createFox();
-    const rig = fox.group;
-    rig.updateMatrixWorld(true);
-    const box = new Box3().setFromObject(rig);
-
-    expect(Number.isFinite(box.min.y)).toBe(true);
-    expect(box.min.y).toBeCloseTo(0, 5);
-    // A fox-sized character: under two metres, over one, and taller than it is long.
-    expect(box.max.y).toBeGreaterThan(1);
-    expect(box.max.y).toBeLessThan(2);
-    expect(box.max.y).toBeGreaterThan(box.max.x - box.min.x);
+  it("normalises the platformer runner to metres and seats its feet on the capsule", async () => {
+    // The platformer's applicability row is N/A for both generated conventions. It stopped being a
+    // primitive fox (PRD-929): the runner is the shared mannequin GLB, which cannot load in a node
+    // test, so this reads what keeps it honest. `normaliseToMetres` sets the rig to the height the
+    // capsule is built for, and the figure sits `FOOT_OFFSET` below the body, so no imported scale
+    // and no visual offset is left to snap back.
+    const runner = await readFile(
+      path.resolve("packages/create-threenative/templates/platformer/src/entities/Runner.ts"),
+      "utf8",
+    );
+    expect(runner).toMatch(
+      /normaliseToMetres\(this\.character\.root, \{ axis: "height", metres: /u,
+    );
+    expect(runner).toContain("export const FOOT_OFFSET = CAPSULE.halfHeight + CAPSULE.radius;");
+    expect(runner).toContain("this.#figure.position.y = -FOOT_OFFSET");
   });
 
   it("scales the racing vehicle", () => {

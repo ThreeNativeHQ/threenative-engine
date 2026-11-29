@@ -2,23 +2,23 @@ import type { Object3D } from "three";
 import type { ICourse } from "../track/Course.js";
 import { KART_FEEL, type Kart } from "./Kart.js";
 
-export type ItemKind = "burr" | "acorn" | "nitro";
+export type ItemKind = "trap" | "shot" | "boost";
 
 /**
  * The item roulette: per place, how many of 100 draws give each item. MK64 draws
  * `curve[rank·100 + rand%100]` (`mk64: src/update_objects.c:3665`); its curves are ROM data that
  * is not in the decompiled source, so these are the kit's: the leaders get defence, the back of
- * the field gets speed, and last place always gets a nitro can.
+ * the field gets speed, and last place always gets a boost item.
  */
 export const ITEM_CURVE: readonly Readonly<Record<ItemKind, number>>[] = [
-  { burr: 60, nitro: 5, acorn: 35 },
-  { burr: 45, nitro: 15, acorn: 40 },
-  { burr: 35, nitro: 25, acorn: 40 },
-  { burr: 25, nitro: 35, acorn: 40 },
-  { burr: 20, nitro: 50, acorn: 30 },
-  { burr: 15, nitro: 60, acorn: 25 },
-  { burr: 5, nitro: 80, acorn: 15 },
-  { burr: 0, nitro: 100, acorn: 0 },
+  { trap: 60, boost: 5, shot: 35 },
+  { trap: 45, boost: 15, shot: 40 },
+  { trap: 35, boost: 25, shot: 40 },
+  { trap: 25, boost: 35, shot: 40 },
+  { trap: 20, boost: 50, shot: 30 },
+  { trap: 15, boost: 60, shot: 25 },
+  { trap: 5, boost: 80, shot: 15 },
+  { trap: 0, boost: 100, shot: 0 },
 ];
 
 export const ITEM_FEEL = {
@@ -29,36 +29,36 @@ export const ITEM_FEEL = {
    * (`mk64: src/actors/item_box/update.inc.c:56`, `:42`), so a box is back before the next kart.
    */
   boxRespawn: 40 / 60,
-  /** Reach of a box, burr and acorn, in metres between centres on the ground plane. */
+  /** Reach of a box, trap and shot, in metres between centres on the ground plane. */
   boxReach: 1.7,
-  burrReach: 1.2,
-  acornReach: 1.3,
-  /** A burr lands this far behind the kart. */
-  burrBehind: 1.9,
-  /** Acorn speed: MK64 launches at 8 units a tick against a 5.89 top, 1.36 × top speed
+  trapReach: 1.2,
+  shotReach: 1.3,
+  /** A trap lands this far behind the kart. */
+  trapBehind: 1.9,
+  /** Shot speed: MK64 launches at 8 units a tick against a 5.89 top, 1.36 × top speed
    * (`mk64: src/actors/green_shell/update.inc.c:100`). */
-  acornSpeed: KART_FEEL.topSpeed["150cc"] * 1.36,
-  /** Seconds an acorn lives. MK64's thrown projectile lives until it hits something (kit guard). */
-  acornLife: 10,
+  shotSpeed: KART_FEEL.topSpeed["150cc"] * 1.36,
+  /** Seconds a shot lives. MK64's thrown projectile lives until it hits something (kit guard). */
+  shotLife: 10,
   /** Seconds the thrower is immune to its own item. */
   ownerGrace: 0.6,
-  /** Burrs on the course at once; the oldest goes first. */
-  maxBurrs: 10,
+  /** Traps on the course at once; the oldest goes first. */
+  maxTraps: 10,
 } as const;
 
 /** Draws an item for `place` (1-based) from one uniform `roll` in [0, 1). */
 export function drawItem(place: number, roll: number): ItemKind {
   const curve = ITEM_CURVE[Math.min(ITEM_CURVE.length, Math.max(1, place)) - 1] ?? {
-    burr: 60,
-    nitro: 5,
-    acorn: 35,
+    trap: 60,
+    boost: 5,
+    shot: 35,
   };
   let ticket = Math.floor(roll * 100);
-  for (const kind of ["burr", "acorn", "nitro"] as const) {
+  for (const kind of ["trap", "shot", "boost"] as const) {
     ticket -= curve[kind];
     if (ticket < 0) return kind;
   }
-  return "nitro";
+  return "boost";
 }
 
 /** A kart's item slot: empty, spinning, or holding. */
@@ -94,26 +94,26 @@ export class ItemSlot {
 }
 
 /**
- * A thrown or dropped item on the course. Pooled: `scenes/Race.ts` builds every burr and acorn
+ * A thrown or dropped item on the course. Pooled: `scenes/Race.ts` builds every trap and shot
  * at load and registers each as an entity, so a scenario can place one with `setup.place`.
  * Parked items sit far below the course and are inactive.
  */
 export class CourseItem {
   active = false;
   owner: Kart | undefined;
-  /** Seconds left of the owner's immunity, and of an acorn's life. */
+  /** Seconds left of the owner's immunity, and of a shot's life. */
   grace = 0;
   life = 0;
   index = 0;
   lateral = 0;
-  /** An acorn's heading on the ground plane, three's yaw convention. */
+  /** A shot's heading on the ground plane, three's yaw convention. */
   heading = 0;
   bounces = 0;
   hits = 0;
   static readonly parkedY = -50;
 
   constructor(
-    readonly kind: "burr" | "acorn",
+    readonly kind: "trap" | "shot",
     readonly mesh: Object3D,
   ) {
     mesh.position.set(0, CourseItem.parkedY, 0);
@@ -129,7 +129,7 @@ export class CourseItem {
     this.active = true;
     this.owner = owner;
     this.grace = owner === undefined ? 0 : ITEM_FEEL.ownerGrace;
-    this.life = ITEM_FEEL.acornLife;
+    this.life = ITEM_FEEL.shotLife;
     this.heading = heading;
     this.bounces = 0;
     const point = course.track(from, this.mesh.position.x, this.mesh.position.z);
@@ -145,12 +145,12 @@ export class CourseItem {
     this.mesh.position.set(0, CourseItem.parkedY, 0);
   }
 
-  /** An acorn runs straight along its heading, bounces off the walls and follows the ground. */
+  /** A shot runs straight along its heading, bounces off the walls and follows the ground. */
   update(course: ICourse, dt: number): void {
     if (!this.active) return;
     this.grace = Math.max(0, this.grace - dt);
     const at = this.mesh.position;
-    if (this.kind === "burr") {
+    if (this.kind === "trap") {
       at.y = course.heightAt(this.index, at.x, at.z) + 0.02;
       return;
     }
@@ -159,8 +159,8 @@ export class CourseItem {
       this.park();
       return;
     }
-    at.x += -Math.sin(this.heading) * ITEM_FEEL.acornSpeed * dt;
-    at.z += -Math.cos(this.heading) * ITEM_FEEL.acornSpeed * dt;
+    at.x += -Math.sin(this.heading) * ITEM_FEEL.shotSpeed * dt;
+    at.z += -Math.cos(this.heading) * ITEM_FEEL.shotSpeed * dt;
     const point = course.track(this.index, at.x, at.z);
     this.index = point.index;
     this.lateral = point.lateral;
@@ -186,7 +186,7 @@ export class CourseItem {
   touches(kart: Kart): boolean {
     if (!this.active || (kart === this.owner && this.grace > 0)) return false;
     const at = this.mesh.position;
-    const reach = this.kind === "burr" ? ITEM_FEEL.burrReach : ITEM_FEEL.acornReach;
+    const reach = this.kind === "trap" ? ITEM_FEEL.trapReach : ITEM_FEEL.shotReach;
     return (
       (at.x - kart.x) ** 2 + (at.z - kart.z) ** 2 < reach * reach && Math.abs(at.y - kart.y) < 2
     );

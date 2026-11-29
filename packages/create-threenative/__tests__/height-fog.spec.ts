@@ -80,14 +80,25 @@ describe("height fog", () => {
   });
 });
 
+// The platformer left this list for the atmosphere sky (PRD-929): like `stealth`, it has no
+// photo-sky eye-level haze to preserve, so there is no old FogExp2 value to match. What the two
+// cases above guarded is that fog stays height fog, so the test-lab equivalent is that its sky
+// installs the height fog node over a zero-density FogExp2 that only carries the colour.
+describe("platformer atmosphere fog", () => {
+  it("should install the height fog node over a zero-density distance term", async () => {
+    const { setupSky: setup } = await import("../templates/platformer/src/render/sky.js");
+    const scene = new Scene();
+    setup(scene, true);
+    expect((scene.fog as FogExp2 | null)?.density).toBe(0);
+    expect(scene.fogNode).toBeTruthy();
+  });
+});
+
 // Each remaining photo-sky kit (racing and sailing moved to the procedural sky, so they carry no
 // eye-level haze constant) keeps the eye-level haze its fog had before the height term: at the
 // `EYE_LEVEL` distance and camera height, the distance term and the height term together transmit
 // what the old FogExp2 did, within 2%.
-const FOG_KITS = ["platformer", "snow"] as const;
-
-/** The kits whose old fog was 0.003 at 150 m from 2 m up: height fog carries most of that haze. */
-const CONTRAST_KITS = ["platformer"] as const;
+const FOG_KITS = ["snow"] as const;
 
 async function loadKit(kit: string) {
   const root = path.join(import.meta.dirname, "..", "templates", kit, "src", "render");
@@ -150,15 +161,6 @@ it("keeps the RTS lab's distance haze within 2% at battlefield scale", () => {
   sky.dispose();
 });
 
-describe.each(CONTRAST_KITS)("%s ridge contrast", (kit) => {
-  it("should fog low ground at least 10 points more than a ridge 330 m away", async () => {
-    const k = await loadKit(kit);
-    const fog = (fragmentY: number) => {
-      const length = Math.hypot(330, fragmentY - 3);
-      const distanceFog = (k.distanceDensity * length) ** 2;
-      return 1 - Math.exp(-distanceFog) * 2 ** -k.depth(k.params, 3, fragmentY, length);
-    };
-    // A 30 m block on the ground (centre 15 m) against the same block 70 m higher (centre 85 m).
-    expect(fog(15) - fog(85)).toBeGreaterThanOrEqual(0.1);
-  });
-});
+// The per-kit ridge-contrast case had two kits, platformer and sailing; both moved to the procedural
+// atmosphere sky (PRD-929), so no kit keeps the old 0.003 FogExp2 haze it measured. The property
+// itself stays guarded by "should fog low ground more than a ridge at the same distance" above.

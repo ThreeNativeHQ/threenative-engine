@@ -18,6 +18,9 @@ const game = defineGame<GameState>({
     // The player's kart drives itself while this is on (the scenarios use it for whole laps).
     autopilot: { keys: ["KeyP"] },
     restart: { keys: ["KeyR"] },
+    // Playtest stations: 1 puts the player in a CPU's wake, 3 drops it out of bounds.
+    station1: { keys: ["Digit1"] },
+    station3: { keys: ["Digit3"] },
   },
   plugins: [playtest({ events })],
   display: config.display,

@@ -660,8 +660,11 @@ describe("template contracts", () => {
   });
 
   it("should decay the platformer coyote timer every update", async () => {
-    const fox = await readFile(path.join(templateRoot, "platformer/src/entities/Fox.ts"), "utf8");
-    expect(fox).toContain("this.#coyote = Math.max(0, this.#coyote - dt);");
+    const runner = await readFile(
+      path.join(templateRoot, "platformer/src/entities/Runner.ts"),
+      "utf8",
+    );
+    expect(runner).toContain("this.#coyote = Math.max(0, this.#coyote - dt);");
   });
 
   it("should make one atmosphere the background, the environment and the fog", async () => {
@@ -1347,7 +1350,7 @@ describe("template contracts", () => {
     const movementFiles = [
       ["starter", "src/entities/Player.ts"],
       ["minimal", "src/entities/Player.ts"],
-      ["platformer", "src/entities/Fox.ts"],
+      ["platformer", "src/entities/Runner.ts"],
     ] as const;
     for (const [template, relativePath] of movementFiles) {
       const source = await readFile(path.join(templateRoot, template, relativePath), "utf8");

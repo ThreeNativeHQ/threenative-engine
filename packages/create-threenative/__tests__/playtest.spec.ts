@@ -166,7 +166,7 @@ describe("starter playtest proof", () => {
     expect(player).toContain('ctx.input.vector("move")');
   });
 
-  it("should run the fox run-and-collect scenario in the platformer test chain", async () => {
+  it("should run the runner run-and-collect scenario in the platformer test chain", async () => {
     const scenario = JSON.parse(
       await readFile(
         path.resolve(
@@ -183,7 +183,7 @@ describe("starter playtest proof", () => {
       };
     };
 
-    // The coin line is the route's first real proof: the fox has to run, and the coins only count
+    // The coin line is the route's first real proof: the runner has to run, and the coins only count
     // if the pickup test and the reach both hold. Boot time decides how far it gets, so the
     // scenario asserts the smaller of the two rather than a distance the page's start time sets.
     expect(scenario.warmupFrames).toBe(20);

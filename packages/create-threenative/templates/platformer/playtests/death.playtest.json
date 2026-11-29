@@ -1,0 +1,94 @@
+{
+  "name": "platformer-death",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "setup": {
+    "place": [
+      {
+        "entity": "walker.0",
+        "at": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "frozen": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "station",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "run-into-it",
+      "press": "ArrowRight",
+      "holdTicks": 45,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "dying",
+      "waitTicks": 20,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "respawned",
+      "waitTicks": 120,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "dying",
+            "equals": "dead"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "dying",
+            "equals": "Death01"
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "respawns",
+        "gte": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "hearts",
+        "equals": 3,
+        "allowTrivial": "Out of hearts is a fall, not a lose screen: the full set is back once the death clip has played and the checkpoint took over."
+      }
+    ]
+  }
+}

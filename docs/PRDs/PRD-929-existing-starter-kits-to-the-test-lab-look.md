@@ -92,7 +92,7 @@ tower-defense need a new 3D source in the MCP (3D only) before their mechanics c
 ### Phase 2 — Strip to the test-lab look
 
 - [ ] The 11 real-game kits use only test-lab materials, primitives and mechanic names; each one's playtests pass. proof: `TN_TEMPLATE_ONLY=<kit> pnpm exec tsx scripts/verify-template-playtests.ts` per kit
-  - Done (merged into this PR, fresh Opus reviews, Gemini out of quota): `rts`, `tower-defense`, `adventure`, `shooter`, `action-rpg`, `farming`, `minimal`, `puzzle`, `runner`, `starter`, and `sailing`, `racing` (kit929/929-vehicles ad2493e76: no assets folder in sailing, generated sound only in racing, judges IMPROVEMENT, native glTF reference --check current with 11 files after ship.glb left the corpus). Registration tests 2580/2580. Left: collectathon, kart, platformer (lab-mario in review), rain, snow.
+  - Done (merged into this PR, fresh Opus reviews, Gemini out of quota): every kit in the audit except `rain` and `snow`: `rts`, `tower-defense`, `adventure`, `shooter`, `action-rpg`, `farming`, `minimal`, `puzzle`, `runner`, `starter`, `sailing`, `racing`, and `platformer`, `collectathon`, `kart` (kit929/929-mario 8e7737918). Registration tests 2571/2571. Left: `rain` and `snow`, which wait for the owner's decision (see Blocked on).
 - [x] The 6 mixed kits: `mannequin-combat.glb`, no `sky.jpg` branch, no extra asset. proof: `.claude/skills/starter-kit-development/scripts/check-kit-assets.sh <kept root>` per kit → `check-kit-assets.sh` over a scaffold of action-rpg, farming, minimal, puzzle, runner and starter on 5dbcdd20b: 6 `ok`, no FAIL
 
 ### Phase 3 — Mechanics, routing and review

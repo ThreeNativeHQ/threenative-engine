@@ -156,8 +156,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "94dabe3274fd6fde655a5c01016e6addcddf2e325dee102856c7fbda41161ec2",
   },
   collectathon: {
-    shared: "0a6362c44279ca6ab2f22afc27f226ffa5b5b58f4ca54bf3ff7b065724777df9",
-    kit: "0c7341c93eb5545c9023f1ce517f62332d062900d0484e5f485ec7bb034f8197",
+    shared: "f48383bca25958c57c655df11520151855faf925b1991f7a88f027653bbe77ea",
+    kit: "dc0d765b1bdade5f6c92bed5679edc81c7fd296d9f0cdb97fe25ec8feb1cae09",
   },
   farming: {
     shared: "69b0fe01255060e84cb97d975b2bab446743af1b0a14350117ddf1b0bfb0d860",
@@ -168,8 +168,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "7de374a17fa315876623a15c858a3dd27aadae1683633d4aa19f204194c95a5b",
   },
   kart: {
-    shared: "3b81d41a7c8bb6d67f03d06003c98b2661b19976d01d42b6efcc89194a69c30c",
-    kit: "3d7c8fd14a7d9674a9b3fbd8c75b8f0e97b2413c8bddbbc1caa0d73f13302350",
+    shared: "c72ba0e33160d39c0892a476decf18888f74880ac70e5c515ce6d51aedd2c612",
+    kit: "51d4e82f00794ef57b348897519ca3fd946cecc4bce6da7b5d4750395fe50032",
   },
   "military-shooter": {
     shared: "97c0acfaa9e544f12d98bf0514eea81de226c0fc452455b36297c9f41bf43bc7",
@@ -188,8 +188,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "2ef1ed024c796d46b779d401286f6dad17ff0d9ea0eacdcf8db4388e40db2a11",
   },
   platformer: {
-    shared: "0db9e60bfb7953ea23437da3468266f2730c1f0ccc5de17a3668a0bcc1644a7e",
-    kit: "581c64bc3e8f0f42fd64f13a7e1a8ad098619926583775f197af8c03b39dc30d",
+    shared: "92075536fb9390c082668a2f6dd00db46b2fab02abd6a71e31931a9fa9c11820",
+    kit: "1a4ea8009ece664185a037c66ed8bd976e90f18c811ecc2dcededd6f0f015ea1",
   },
   puzzle: {
     shared: "87e42d8351f3cd95b73f3b028cd5d1ef1c777c7fbbffda4bf8b39b77946ce9c7",
@@ -271,7 +271,7 @@ describe("create-threenative", () => {
       blurb: expect.any(String),
       genre: "platformer",
       kit: true,
-      title: "Fox Dash",
+      title: "3D platformer",
     });
     const help = cliHelp();
     expect(help).toContain("Templates:");
@@ -508,25 +508,12 @@ describe("create-threenative", () => {
         expect(files).toEqual(["mannequin-combat.glb"]);
       }
       if (template === "collectathon") {
-        // Hop Garden's geometry is procedural; its tiling surfaces are images (owner,
-        // 2026-10-24: "make sure it doesnt bloat the games with many mb"): at most 1.5 MB, each
-        // traced in PROVENANCE.md.
+        // The test-lab look is metre grids painted in code: the mannequin is the only asset.
         const files = await readdir(path.join(target, "assets"), { recursive: true });
-        const sizes = await Promise.all(
-          files.map(async (file) => {
-            const info = await stat(path.join(target, "assets", file));
-            return info.isFile() ? info.size : 0;
-          }),
-        );
-        expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(1_500_000);
-        // The textures ship once in `template-assets/assets/tex-*`; the licence record follows.
-        const provenance = await readFile(path.join(target, "assets", "tex-PROVENANCE.md"), "utf8");
-        const textures = files.filter((name) => name.endsWith(".webp"));
-        expect(textures).toHaveLength(12);
-        for (const file of textures) expect(provenance).toContain(path.basename(file).slice(4));
+        expect(files).toEqual(["mannequin-combat.glb"]);
       }
       if (template === "kart") {
-        // Clover Cup is all procedural (owner, 2026-10-24): no assets folder and
+        // The kart kit is all procedural (owner, 2026-10-24): no assets folder and
         // no image or model file but the shared icon, so every texture is painted in code.
         await expect(stat(path.join(target, "assets"))).rejects.toThrow(/ENOENT/u);
         const media = (await readdir(target, { recursive: true })).filter(
@@ -1335,8 +1322,8 @@ describe("create-threenative", () => {
       const packageJson = await readFile(path.join(result.target, "package.json"), "utf8");
       expect(packageJson).not.toContain("catalog:");
       await expect(
-        readFile(path.join(result.target, "src/entities/Fox.ts"), "utf8"),
-      ).resolves.toContain("FOX_FEEL");
+        readFile(path.join(result.target, "src/entities/Runner.ts"), "utf8"),
+      ).resolves.toContain("RUNNER_FEEL");
       await expect(
         readFile(path.join(result.target, "src/scenes/Play.ts"), "utf8"),
       ).resolves.toContain('ctx.entities.add("player"');

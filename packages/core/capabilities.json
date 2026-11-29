@@ -13657,10 +13657,10 @@
       ]
     },
     {
-      "blurb": "A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks.",
+      "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
       "name": "collectathon",
-      "title": "Hop Garden",
-      "words": ["collectathon", "mario", "sm64", "super-mario", "3d-platformer"]
+      "title": "Collectathon",
+      "words": ["collectathon", "mario", "sm64", "super-mario", "super-mario-64", "3d-platformer"]
     },
     {
       "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
@@ -13692,10 +13692,10 @@
       ]
     },
     {
-      "blurb": "Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band.",
+      "blurb": "After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band.",
       "name": "kart",
-      "title": "Clover Cup",
-      "words": ["kart-racer", "mario-kart", "mariokart", "mk64", "kart"]
+      "title": "Kart race",
+      "words": ["kart-racer", "mario-kart", "mariokart", "mario-kart-64", "mk64", "kart"]
     },
     {
       "blurb": "Inspired by modern military shooters: a grey-grid yard held by five soldiers: stances, a sprint budget, aim down sights, spread and recoil, a regenerating shield over health, grenades with a fuse, and cover that stops rounds.",
@@ -13743,10 +13743,19 @@
       ]
     },
     {
-      "blurb": "A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump.",
+      "blurb": "A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash.",
       "name": "platformer",
-      "title": "Fox Dash",
-      "words": ["platformer"]
+      "title": "3D platformer",
+      "words": [
+        "platformer",
+        "3d-platformer",
+        "mario",
+        "super-mario-64",
+        "sm64",
+        "crash",
+        "crash-bandicoot",
+        "jump-and-run"
+      ]
     },
     {
       "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",

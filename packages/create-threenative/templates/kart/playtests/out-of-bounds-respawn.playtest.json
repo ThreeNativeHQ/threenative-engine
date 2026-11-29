@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "name": "kart-out-of-bounds-respawn",
+  "steps": [
+    {
+      "label": "go",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "race"
+      },
+      "timeoutMs": 60000,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "autopilot-on",
+      "press": ["KeyP"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "past-a-checkpoint",
+      "waitTicks": 700,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "fall",
+      "press": ["Digit3"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "lifted",
+      "waitTicks": 150,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "retrieved",
+      "waitTicks": 420,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "retrievePassed",
+        "gte": 1,
+        "allowTrivial": "The kart had passed a checkpoint before it fell, so the last one is not the grid."
+      },
+      {
+        "entity": "player",
+        "component": "retrieveCount",
+        "equals": 1,
+        "allowTrivial": "Falling 60 m below the road triggered exactly one retrieval."
+      },
+      {
+        "entity": "player",
+        "component": "retrievePhase",
+        "atSteps": [
+          {
+            "label": "lifted",
+            "equals": "lift"
+          }
+        ],
+        "allowTrivial": "150 ticks after the fall the kart has been held for 60 ticks and is rising."
+      },
+      {
+        "entity": "player",
+        "component": "retrievePhase",
+        "equals": "none",
+        "allowTrivial": "The retrieval has finished and the kart drives again."
+      },
+      {
+        "entity": "player",
+        "component": "retrievedAtCheckpoint",
+        "equals": 1,
+        "allowTrivial": "The kart came back on the path sample of the last checkpoint it passed."
+      },
+      {
+        "entity": "player",
+        "component": "retrieveAlpha",
+        "equals": 255,
+        "allowTrivial": "The kart faded back in whole."
+      },
+      {
+        "entity": "player",
+        "component": "groundGap",
+        "gte": -0.05,
+        "lte": 0.6,
+        "allowTrivial": "The kart is on the road again, not under it or hanging over it."
+      },
+      {
+        "entity": "player",
+        "component": "lateral",
+        "gte": -10.2,
+        "lte": 10.2,
+        "allowTrivial": "The kart is between the walls after its return."
+      }
+    ]
+  }
+}

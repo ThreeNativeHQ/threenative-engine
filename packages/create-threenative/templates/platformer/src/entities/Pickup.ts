@@ -1,14 +1,14 @@
 import { type Group, Vector3 } from "three";
-import { C } from "../render/palette.js";
-import { coin, gem, star } from "../render/pickups.js";
+import { palette } from "../render/palette.js";
+import { bonus, coin, token } from "../render/pickups.js";
 
-export type PickupKind = "coin" | "gem" | "star";
+export type PickupKind = "bonus" | "coin" | "token";
 
-/** How close the fox's centre has to come, in metres, for each kind to count as taken. */
-const REACH: Record<PickupKind, number> = { coin: 1.15, gem: 1.4, star: 1.6 };
+/** How close the runner's centre has to come, in metres, for each kind to count as taken. */
+const REACH: Record<PickupKind, number> = { bonus: 1.6, coin: 1.15, token: 1.4 };
 
 /**
- * One collectible: spins, bobs, and reports the moment the fox is close enough to take it.
+ * One collectible: spins, bobs, and reports the moment the runner is close enough to take it.
  *
  * `home` is where it sits; the bob is measured from it, so a pickup taken mid-bob does not drag
  * the next frame's position with it. Nothing here allocates — the scene steps ninety of these a
@@ -22,16 +22,16 @@ export class Pickup {
 
   constructor(kind: PickupKind, x: number, y: number, z: number) {
     this.kind = kind;
-    this.mesh = kind === "coin" ? coin() : kind === "gem" ? gem() : star();
+    this.mesh = kind === "coin" ? coin() : kind === "token" ? token() : bonus();
     this.mesh.position.set(x, y, z);
     // A copy, not the live position: measuring the bob against the position it is writing is a
-    // random walk, and a coin that drifts a metre up its own arc is a coin the fox cannot collect.
+    // random walk, and a coin that drifts a metre up its own arc is a coin the runner cannot collect.
     this.#home = new Vector3(x, y, z);
   }
 
   /** The colour a pickup bursts in. */
   get burstColor(): number {
-    return this.kind === "coin" ? C.gold : this.kind === "gem" ? C.gem : C.gold;
+    return palette.accent;
   }
 
   get reach(): number {
@@ -41,7 +41,7 @@ export class Pickup {
   update(dt: number, time: number): void {
     if (this.taken) return;
     if (this.kind === "coin") this.mesh.rotation.y += dt * 3.2;
-    else if (this.kind === "gem") {
+    else if (this.kind === "token") {
       this.mesh.rotation.y += dt * 1.8;
       this.mesh.rotation.x = Math.sin(time * 2) * 0.2;
     } else this.mesh.rotation.y += dt * 1.4;

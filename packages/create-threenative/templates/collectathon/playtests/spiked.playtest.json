@@ -1,5 +1,5 @@
 {
-  "name": "collectathon-thornback",
+  "name": "collectathon-spiked",
   "target": "web",
   "schemaVersion": 1,
   "viewport": {
@@ -22,7 +22,7 @@
         }
       },
       {
-        "entity": "thornback.0",
+        "entity": "spiked.0",
         "at": {
           "x": 0,
           "y": 0,
@@ -135,7 +135,7 @@
         "id": "state",
         "path": "defeated",
         "equals": 0,
-        "allowTrivial": "A stomp must not defeat a thornback."
+        "allowTrivial": "A stomp must not defeat a spiked walker."
       }
     ],
     "signals": [
@@ -147,10 +147,10 @@
     ],
     "components": [
       {
-        "entity": "thornback.0",
+        "entity": "spiked.0",
         "component": "alive",
         "equals": true,
-        "allowTrivial": "The thornback is alive before the stomp; that it still is after is the rule under test."
+        "allowTrivial": "The spiked walker is alive before the stomp; that it still is after is the rule under test."
       }
     ]
   }
