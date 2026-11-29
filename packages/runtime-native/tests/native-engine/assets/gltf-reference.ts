@@ -33,7 +33,6 @@ export const CORPUS = [
   "examples/auto-lod/assets/hull.glb",
   "packages/assets/__tests__/fixtures/foliage-conifer.glb",
   "packages/create-threenative/template-assets/assets/mannequin.glb",
-  "packages/create-threenative/templates/sailing/assets/ship.glb",
   "test-support/fixtures/player-viewmodel.glb",
 ];
 

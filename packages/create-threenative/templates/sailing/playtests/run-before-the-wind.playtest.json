@@ -1,0 +1,45 @@
+{
+  "name": "running-keeps-the-full-sail-speed",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "input",
+      "label": "run-with-sheets-in",
+      "press": ["Digit1", "ArrowUp"],
+      "holdTicks": 240,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "headingFactor",
+        "gte": 0.99
+      },
+      {
+        "entity": "player",
+        "component": "angleOffWind",
+        "lte": 0.05,
+        "allowTrivial": "Digit1 puts the heading exactly downwind; the speed assertions below are what the angle buys."
+      },
+      {
+        "entity": "player",
+        "component": "groundSpeed",
+        "gte": 3,
+        "changed": true
+      }
+    ]
+  }
+}

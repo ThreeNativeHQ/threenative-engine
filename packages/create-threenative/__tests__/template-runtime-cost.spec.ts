@@ -86,6 +86,8 @@ vi.mock("@threenative/core", async (importOriginal) => {
   // The headless probe has no AudioContext; starter Play registers the bus and plays a
   // pickup buffer, so the fixture doubles exactly that surface — allocation is the target.
   class FixtureAudioBus {
+    // Racing writes its generated clips into the bus's own context, so the fixture hands it a
+    // buffer to write into; a scene that never reads `listener` is unaffected.
     readonly listener = {
       context: {
         sampleRate: 48000,

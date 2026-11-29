@@ -80,13 +80,14 @@ describe("height fog", () => {
   });
 });
 
-// Each remaining photo-sky kit keeps the eye-level haze its fog had before the height term: at the
+// Each remaining photo-sky kit (racing and sailing moved to the procedural sky, so they carry no
+// eye-level haze constant) keeps the eye-level haze its fog had before the height term: at the
 // `EYE_LEVEL` distance and camera height, the distance term and the height term together transmit
 // what the old FogExp2 did, within 2%.
-const FOG_KITS = ["platformer", "racing", "sailing", "snow"] as const;
+const FOG_KITS = ["platformer", "snow"] as const;
 
 /** The kits whose old fog was 0.003 at 150 m from 2 m up: height fog carries most of that haze. */
-const CONTRAST_KITS = ["platformer", "sailing"] as const;
+const CONTRAST_KITS = ["platformer"] as const;
 
 async function loadKit(kit: string) {
   const root = path.join(import.meta.dirname, "..", "templates", kit, "src", "render");

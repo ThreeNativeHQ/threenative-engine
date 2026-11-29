@@ -8,8 +8,8 @@ import { createFox } from "../templates/platformer/src/render/fox.js";
 import { prepareVehicleConventions } from "../templates/racing/src/conventions.js";
 import { createMaterials as createRacingMaterials } from "../templates/racing/src/render/materials.js";
 import { vehicle } from "../templates/racing/src/render/shapes.js";
-import { prepareShipConventions } from "../templates/sailing/src/conventions.js";
-import { createShipModel } from "../templates/sailing/src/render/props.js";
+import { measureHull, prepareShipConventions } from "../templates/sailing/src/conventions.js";
+import { createHullModel } from "../templates/sailing/src/render/props.js";
 import { preparePlayerConventions as prepareStarterConventions } from "../templates/starter/src/conventions.js";
 import { templatedRig } from "./templated-rig.js";
 
@@ -98,13 +98,15 @@ describe("generated template conventions", () => {
     expectFactor(prepareVehicleConventions(model));
   });
 
-  it("scales the sailing ship", () => {
-    // `createShipModel` now wraps the loaded `ship.glb` rather than building geometry from
-    // materials; a boxed stand-in gives it a real bounding box to normalise without a fixture GLB.
-    const scene = new Mesh(new BoxGeometry(4, 2, 12), new MeshBasicMaterial());
-    const model = createShipModel({ scene });
+  it("scales the sailing ship and measures its named hull", () => {
+    // The hull is built from primitives, so no fixture is needed; the named "hull" node is what
+    // `measureHull` reads, so a missing name would fall back to the whole rig and fail the draft.
+    const model = createHullModel();
 
     expectFactor(prepareShipConventions(model));
+    const hull = measureHull(model);
+    expect(hull.halfLength).toBeGreaterThan(0);
+    expect(hull.draft).toBeGreaterThan(0);
   });
 
   it("grounds and scales the starter player", () => {

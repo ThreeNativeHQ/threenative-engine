@@ -196,8 +196,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "ec16b3c5f051de636c252db196290aab96260417d10e8ef85e29e776f3b5e550",
   },
   racing: {
-    shared: "eb9f1837edcb11e7edb86740fa8cd6f35214fbca8f6250271d7bb4db7d33886b",
-    kit: "658c66f2dbea4c4782f882128d010f265d72a59c61ce1201bef47dd7ab89e113",
+    shared: "f8eac7744606dbb15c498ccb16a05df96f87ede7f9368530d6af5a4b7b8da1b4",
+    kit: "cb0ccad3559e88cb285a3d21e7c274d35d26f7771bd95c7174e73a34ceecf9c9",
   },
   "rail-shooter": {
     shared: "8a61286750feeca80fcbb4cc61c02bfb1ca4ff7964e62419824fd7fec7bb74c1",
@@ -224,8 +224,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "5d56cf351c8eb8b6737bc34c0d0abea45b4b289b4ae999dc9f067f90138d94ff",
   },
   sailing: {
-    shared: "82347e7fbdfbd8ea169ef1a1384bd1096f67eae379f8525fe83d08bcc65672bb",
-    kit: "c43be163541177853f336cb7a30e8930b4ef014248047c3e4f6c72e5ef8387a5",
+    shared: "55ef8ba0ac279412eb5c5e10a2b621b19809e9c954f34f3113dca206fc63ea79",
+    kit: "8284695171949682c10c4a3af1f58a0cfed129056b5232274e849b3f77463d0c",
   },
   shooter: {
     shared: "43530ee3b53af4b327967c0738e147c894245b84f85729926449ead87f4eee6f",

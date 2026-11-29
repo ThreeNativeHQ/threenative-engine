@@ -4,19 +4,22 @@ import { MathUtils } from "three";
  * The nitro tank: 0 to 1, burned while the nitro button is held, refilled by driving and faster
  * by drifting.
  *
- * The rules follow Need for Speed: Most Wanted (`EngineRacer.cpp:926-976`): nitro engages only
+ * The rules follow Need for Speed: Most Wanted (card `need-for-speed-most-wanted/nitrous-tank`): nitro engages only
  * at speed and stays on down to half that speed, the tank drains over a discharge time, a
  * disengage delay runs before the refill starts, and the refill time blends between a slow and a
  * fast value across a speed band.
  */
 export const NITRO = {
-  /** Seconds a full tank burns. */
+  /** Seconds a full tank burns: the tank drains by update time over the discharge time (`EngineRacer.cpp:958`). */
   dischargeSeconds: 2.6,
-  /** Engages at or above this, in m/s (NFS's 10 mph); stays engaged down to half of it. */
+  /**
+   * Engages at or above this, in m/s (NFS's 10 mph, `EngineRacer.cpp:926`); stays engaged down to
+   * half of it (`EngineRacer.cpp:950`).
+   */
   engageSpeed: 4.5,
-  /** Seconds after release before the tank starts to refill. */
+  /** Seconds after release before the tank starts to refill (`EngineRacer.cpp:973`). */
   disengageDelay: 1,
-  /** Seconds a passive refill takes at the low and the high end of the speed band, in m/s. */
+  /** Seconds a passive refill takes at the low and the high end of the speed band, in m/s (`EngineRacer.cpp:976`). */
   refillSlowSeconds: 40,
   refillFastSeconds: 18,
   refillBand: [6, 17] as const,
