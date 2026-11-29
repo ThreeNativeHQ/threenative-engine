@@ -13690,6 +13690,21 @@
       "words": ["kart-racer", "mario-kart", "mariokart", "mk64", "kart"]
     },
     {
+      "blurb": "A grey-grid map that opens up as you explore: an ability that opens a gate, a chasm only a glide crosses, a health upgrade, save points that take you back, and a sentry that makes health matter.",
+      "name": "metroidvania",
+      "title": "Metroidvania",
+      "words": [
+        "metroidvania",
+        "metroid",
+        "metroid-prime",
+        "castlevania",
+        "soul-reaver",
+        "legacy-of-kain",
+        "ability-gated",
+        "backtracking"
+      ]
+    },
+    {
       "blurb": "Inspired by modern military shooters: a grey-grid yard held by five soldiers: stances, a sprint budget, aim down sights, spread and recoil, a regenerating shield over health, grenades with a fuse, and cover that stops rounds.",
       "name": "military-shooter",
       "title": "Military shooter",

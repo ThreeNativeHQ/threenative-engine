@@ -170,6 +170,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "3b81d41a7c8bb6d67f03d06003c98b2661b19976d01d42b6efcc89194a69c30c",
     kit: "d3cf859f3d8ec56d6de877e94d2ba2c681801104ecbee5ee3216e0bbdadbf706",
   },
+  metroidvania: {
+    shared: "9ad41f2b288daee4646d975b978ad1f8ea3a4012ec57420ebe8dff119e21acf0",
+    kit: "152f0cfa96139731c96f60cf3508d4d6996f2f10bbb1bc2b1411f4f02dac4284",
+  },
   "military-shooter": {
     shared: "97c0acfaa9e544f12d98bf0514eea81de226c0fc452455b36297c9f41bf43bc7",
     kit: "e336573e87a12b524e92502419194cd418a68af33c12870bb58cc72dfb437516",
