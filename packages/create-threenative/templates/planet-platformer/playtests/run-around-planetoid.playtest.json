@@ -1,0 +1,192 @@
+{
+  "name": "run-around-planetoid",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowDown"],
+      "holdTicks": 18,
+      "release": true,
+      "label": "backward"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyR"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "ready-again",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 150,
+      "release": true,
+      "label": "run"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 1,
+      "release": true,
+      "label": "running"
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 50,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 1,
+      "release": true,
+      "label": "half-orbit"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 30,
+      "release": true,
+      "label": "stopped"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "player",
+      "minDistance": 3
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "facingZ",
+        "atSteps": [
+          {
+            "label": "backward",
+            "lte": -0.5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "positionZ",
+        "atSteps": [
+          {
+            "label": "backward",
+            "lte": -0.15
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "motion",
+        "atSteps": [
+          {
+            "label": "running",
+            "equals": "ground"
+          },
+          {
+            "label": "half-orbit",
+            "equals": "ground"
+          },
+          {
+            "label": "stopped",
+            "equals": "ground"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "ground",
+        "atSteps": [
+          {
+            "label": "running",
+            "equals": "home"
+          },
+          {
+            "label": "half-orbit",
+            "equals": "home"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "clip",
+        "atSteps": [
+          {
+            "label": "running",
+            "equals": "Jog_Fwd_Loop"
+          },
+          {
+            "label": "stopped",
+            "equals": "Idle_Loop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "walkRatio",
+        "atSteps": [
+          {
+            "label": "stopped",
+            "lte": 0.05
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "orbit",
+        "gte": 3.14
+      },
+      {
+        "id": "state",
+        "path": "altitude",
+        "atSteps": [
+          {
+            "label": "running",
+            "lte": 0.005
+          },
+          {
+            "label": "half-orbit",
+            "lte": 0.005
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "player",
+        "clip": "Jog_Fwd_Loop",
+        "atStep": "running"
+      }
+    ]
+  }
+}

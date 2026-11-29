@@ -1,0 +1,159 @@
+{
+  "name": "gravity-nearest-body",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit6"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "on-hop"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "hop"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "home"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit4"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "adrift"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit8"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "between"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 45,
+      "release": true,
+      "label": "landed-hop"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "gravity",
+        "atSteps": [
+          {
+            "label": "hop",
+            "equals": "hop"
+          },
+          {
+            "label": "home",
+            "equals": "home"
+          },
+          {
+            "label": "adrift",
+            "equals": ""
+          },
+          {
+            "label": "between",
+            "equals": "hop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "ground",
+        "atSteps": [
+          {
+            "label": "hop",
+            "equals": "hop"
+          },
+          {
+            "label": "home",
+            "equals": "home"
+          },
+          {
+            "label": "adrift",
+            "equals": ""
+          },
+          {
+            "label": "landed-hop",
+            "equals": "hop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "motion",
+        "atSteps": [
+          {
+            "label": "adrift",
+            "equals": "air"
+          },
+          {
+            "label": "between",
+            "equals": "air"
+          },
+          {
+            "label": "landed-hop",
+            "equals": "ground"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "adrift",
+        "atSteps": [
+          {
+            "label": "landed-hop",
+            "equals": 0
+          }
+        ]
+      }
+    ]
+  }
+}

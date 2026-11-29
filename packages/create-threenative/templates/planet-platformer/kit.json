@@ -1,0 +1,19 @@
+{
+  "name": "planet-platformer",
+  "title": "Planet platformer",
+  "blurb": "Grey-grid planetoids in the sky: gravity toward the nearest body, running round a small sphere, jumps between gravity fields, a spin attack, launch pads, shards and a fall-out reset.",
+  "genre": "planet-platformer",
+  "aliases": [
+    "super-mario-galaxy",
+    "super-mario-galaxy-2",
+    "mario-galaxy",
+    "smg",
+    "smg2",
+    "galaxy",
+    "planetoid",
+    "spherical-gravity",
+    "gravity-platformer",
+    "planet-platformer"
+  ],
+  "kit": true
+}

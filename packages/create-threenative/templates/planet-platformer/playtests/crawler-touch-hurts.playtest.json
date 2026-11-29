@@ -1,0 +1,99 @@
+{
+  "name": "crawler-touch-hurts",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit2"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "facing-crawler"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true,
+      "label": "touched"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true,
+      "label": "grace"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "hurts",
+        "atSteps": [
+          {
+            "label": "touched",
+            "equals": 1
+          },
+          {
+            "label": "grace",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "touched",
+            "equals": 2
+          },
+          {
+            "label": "grace",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "invulnerable",
+        "atSteps": [
+          {
+            "label": "touched",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "knockouts",
+        "atSteps": [
+          {
+            "label": "grace",
+            "equals": 0
+          }
+        ]
+      }
+    ]
+  }
+}

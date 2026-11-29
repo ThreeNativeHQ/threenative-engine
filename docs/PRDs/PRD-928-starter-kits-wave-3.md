@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-928 — Starter kits wave 3: eight genres on the test-lab look
 
-**Status:** IN PROGRESS — 2026-11-28. 1 of 8 kits merged (metroidvania).
+**Status:** IN PROGRESS — 2026-11-28. 2 of 8 kits merged (metroidvania, planet-platformer).
 **Priority:** P1 — owner request, 2026-11-28
 **Complexity:** 9 (HIGH) — eight new kits in `packages/create-threenative/templates/`, four on new MCP maps
 **Owner:** João
@@ -47,7 +47,7 @@ with no 3D source left moves to the report, never to an invented card.
 ### Phase 1 — Kits on mapped cards (one lane per kit, `.claude/worktrees/kit-<name>`)
 
 - [ ] `portal-puzzle` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=portal-puzzle pnpm exec tsx scripts/verify-template-playtests.ts`
-- [ ] `planet-platformer` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=planet-platformer pnpm exec tsx scripts/verify-template-playtests.ts`
+- [x] `planet-platformer` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=planet-platformer pnpm exec tsx scripts/verify-template-playtests.ts` on `010f0a459`: 11/11 scenarios, real-frame boot and the kit contract pass; p95 3.94 ms, 33 draws, 68,742 triangles; assets only `mannequin-combat.glb`; Gemini APPROVE round 2; fresh judge IMPROVEMENT
 - [ ] `squad-commander` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=squad-commander pnpm exec tsx scripts/verify-template-playtests.ts`
 - [x] `metroidvania` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=metroidvania pnpm exec tsx scripts/verify-template-playtests.ts` on `4822fa11f`: 12/12 scenarios, headed boot and the kit contract pass, exit 0; assets only `mannequin-combat.glb`; Gemini APPROVE round 2; fresh judge PASS
 

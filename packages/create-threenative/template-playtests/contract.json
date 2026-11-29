@@ -510,6 +510,36 @@
       }
     }
   },
+  "planet-platformer": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "lives", "equals": 3 },
+        { "id": "state", "path": "health", "equals": 3 },
+        { "id": "state", "path": "shards", "equals": 0 },
+        { "id": "state", "path": "fallOuts", "equals": 0 },
+        { "id": "state", "path": "time", "lte": 1 }
+      ]
+    },
+    "actions": [
+      {
+        "key": "KeyF",
+        "clip": "Sword_Attack",
+        "ticks": 30
+      }
+    ],
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "the spin has no contact frame: its hit window opens on the press and a knockout lands on any of its 25 updates; spin-attack proves the window",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "platform-fighter": {
     "subject": "p1",
     "move": ["KeyD", "KeyA", "Space", "KeyS"],
