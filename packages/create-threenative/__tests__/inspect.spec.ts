@@ -50,7 +50,7 @@ function viewOf(value: ArrayBufferView): Uint8Array {
   return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
 }
 
-function inspectionFixture(scale = 1): Uint8Array {
+function inspectionFixture(scale = 1, mixamo = false): Uint8Array {
   const positions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 4].map((value) => value * scale));
   const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
   const indices = new Uint16Array([0, 1, 2]);
@@ -99,7 +99,7 @@ function inspectionFixture(scale = 1): Uint8Array {
     animations: [
       {
         channels: [{ sampler: 0, target: { node: 1, path: "translation" } }],
-        name: "Walk",
+        name: mixamo ? "CustomWalk" : "Walk",
         samplers: [{ input: 6, interpolation: "LINEAR", output: 7 }],
       },
     ],
@@ -134,8 +134,8 @@ function inspectionFixture(scale = 1): Uint8Array {
     ],
     nodes: [
       { children: [1, 2], mesh: 0, name: "FixtureRoot", skin: 0 },
-      { name: "Hip" },
-      { name: "Hand", translation: [0, 1, 0] },
+      { name: mixamo ? "mixamorig:Hips" : "Hip" },
+      { name: mixamo ? "mixamorig:Head" : "Hand", translation: [0, scale, 0] },
     ],
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -231,6 +231,25 @@ describe("asset inspection", () => {
     expect(result.materials).toBe(1);
     expect(result.textures).toBe(0);
     expect(formatAssetInspection(result)).toContain("2.000 x 3.000 x 4.000");
+  });
+
+  it("compares Mixamo bone names, missing clips and the kit head height", async () => {
+    const kit = await temporaryAsset("kit.glb", inspectionFixture());
+    const model = await temporaryAsset("mixamo.glb", inspectionFixture(1, true));
+    try {
+      expect(await inspectCommand([model, "--against", kit], () => {})).toMatchObject({
+        comparison: {
+          boneMap: [{ from: "mixamorig:Hips", to: "Hip" }],
+          missingBones: ["Hand"],
+          missingClips: ["Walk"],
+          headHeight: { model: 1, kit: null },
+        },
+        pass: false,
+      });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+    }
   });
 
   it("prints JSON with every human-readable field", async () => {

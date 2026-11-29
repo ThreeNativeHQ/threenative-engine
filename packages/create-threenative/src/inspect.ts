@@ -40,6 +40,7 @@ export interface IAssetInspection {
   readonly forwardAxis: IAssetForwardAxis;
   readonly clips: readonly string[];
   readonly bones: readonly string[];
+  readonly headHeight: number | null;
   readonly meshes: number;
   readonly materials: number;
   readonly textures: number;
@@ -54,6 +55,7 @@ export interface IAssetInspection {
 
 export interface IInspectOptions {
   readonly file?: string;
+  readonly against?: string;
   readonly json: boolean;
   /** `--manifest [--project <dir>]`: audit the project's assets against its manifest. */
   readonly manifest?: { readonly project: string };
@@ -283,6 +285,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function countSceneResources(scene: import("three").Object3D): {
   bones: string[];
+  headY: number | null;
   materialNames: string[];
   materials: number;
   meshes: number;
@@ -303,6 +306,7 @@ function countSceneResources(scene: import("three").Object3D): {
     for (const child of Object.values(value)) collectTextures(child);
   };
   const bones: string[] = [];
+  let headY: number | null = null;
   let meshes = 0;
   let triangles = 0;
 
@@ -312,7 +316,12 @@ function countSceneResources(scene: import("three").Object3D): {
       isMesh?: boolean;
       material?: unknown;
     };
-    if (candidate.isBone === true) bones.push(candidate.name || "(unnamed)");
+    if (candidate.isBone === true) {
+      const name =
+        typeof candidate.userData.name === "string" ? candidate.userData.name : candidate.name;
+      bones.push(name || "(unnamed)");
+      if (boneRole(name) === "head") headY = candidate.matrixWorld.elements[13] ?? null;
+    }
     if (candidate.isMesh !== true) return;
     meshes += 1;
     const geometry = (candidate as import("three").Mesh).geometry;
@@ -333,6 +342,7 @@ function countSceneResources(scene: import("three").Object3D): {
   );
   return {
     bones,
+    headY,
     materialNames,
     materials: materials.size,
     meshes,
@@ -369,6 +379,7 @@ function inspectScene(
       largest === undefined
         ? { axis: "unknown", basis: "none", direction: "unknown" }
         : { axis: largest.axis, basis: "longest geometry axis", direction: "unknown" },
+    headHeight: resources.headY === null || box.isEmpty() ? null : resources.headY - box.min.y,
     materialNames: resources.materialNames,
     materials: resourceCounts.materials ?? resources.materials,
     maxY: box.isEmpty() ? 0 : box.max.y,
@@ -396,7 +407,7 @@ function inspectionFailure(file: string, error: unknown): Error {
 }
 
 const USAGE =
-  "Usage: npx create-threenative inspect <file.glb> [--json]\n       npx create-threenative inspect --manifest [--project <dir>] [--json]\n       npx create-threenative inspect --frame <image.png> [--sample role:u,v ...] [--json]";
+  "Usage: npx create-threenative inspect <file.glb> [--against <kit.glb>] [--json]\n       npx create-threenative inspect --manifest [--project <dir>] [--json]\n       npx create-threenative inspect --frame <image.png> [--sample role:u,v ...] [--json]";
 
 export function parseInspectArgs(argv: readonly string[]): IInspectOptions {
   const json = argv.includes("--json");
@@ -424,9 +435,10 @@ export function parseInspectArgs(argv: readonly string[]): IInspectOptions {
     if (rest.length > 0) throw new Error(USAGE);
     return { frame: { file: frame, samples }, json };
   }
+  const against = take("--against");
   const file = rest[0];
   if (rest.length !== 1 || file === undefined || file.startsWith("-")) throw new Error(USAGE);
-  return { file, json };
+  return { file, json, ...(against === undefined ? {} : { against }) };
 }
 
 export async function inspectAsset(file: string): Promise<IAssetInspection> {
@@ -476,11 +488,82 @@ export function formatAssetInspection(result: IAssetInspection): string {
     `  forward    ${forward}`,
     `  clips      ${listOrNone(result.clips)}`,
     `  bones      ${bones}`,
+    `  head       ${formatHeadHeight(result.headHeight)}`,
     `  meshes     ${result.meshes}   materials ${result.materials}   textures ${result.textures}`,
     `  height     minY ${result.minY.toFixed(3)}   maxY ${result.maxY.toFixed(3)}   triangles ${result.triangles}`,
     `  materials  ${listOrNone(result.materialNames)}`,
     `  extras     ${Object.keys(result.assetExtras).length === 0 ? "(none)" : JSON.stringify(result.assetExtras)}`,
   ].join("\n")}\n`;
+}
+
+// Mixamo and the shipped Unreal-style mannequin use different names for the same roles.
+const BONE_ROLES: Readonly<Record<string, string>> = {
+  hips: "pelvis",
+  hip: "pelvis",
+  spine: "spine01",
+  spine1: "spine02",
+  spine2: "spine03",
+  neck: "neck01",
+  shoulder: "clavicle",
+  arm: "upperarm",
+  forearm: "lowerarm",
+  upleg: "thigh",
+  leg: "calf",
+  toebase: "ball",
+  toeend: "ballleaf",
+};
+
+function boneRole(name: string): string {
+  const compact = name
+    .toLowerCase()
+    .replace(/^mixamorig[0-9]*:?/, "")
+    .replace(/[^a-z0-9]/g, "");
+  const side = compact.startsWith("left") ? "l" : compact.startsWith("right") ? "r" : "";
+  if (side === "") return BONE_ROLES[compact] ?? compact;
+  const limb = compact.slice(side === "l" ? 4 : 5);
+  const finger = /^hand(thumb|index|middle|ring|pinky)([1-4])$/.exec(limb);
+  if (finger !== null) {
+    return `${finger[1]}0${finger[2]}${finger[2] === "4" ? "leaf" : ""}${side}`;
+  }
+  return `${BONE_ROLES[limb] ?? limb}${side}`;
+}
+
+function compareAssets(model: IAssetInspection, kit: IAssetInspection) {
+  const boneMap: { from: string; to: string }[] = [];
+  const missingBones: string[] = [];
+  for (const bone of kit.bones) {
+    if (model.bones.includes(bone)) continue;
+    const role = boneRole(bone);
+    const matches = model.bones.filter((candidate) => boneRole(candidate) === role);
+    if (matches.length === 1 && matches[0] !== undefined)
+      boneMap.push({ from: matches[0], to: bone });
+    else missingBones.push(bone);
+  }
+  const missingClips = kit.clips.filter((clip) => !model.clips.includes(clip));
+  const headHeight = { model: model.headHeight, kit: kit.headHeight };
+  return {
+    ...model,
+    comparison: { kit: kit.file, boneMap, missingBones, missingClips, headHeight },
+    pass:
+      missingBones.length === 0 &&
+      missingClips.length === 0 &&
+      (kit.headHeight === null || model.headHeight !== null),
+  };
+}
+
+function formatHeadHeight(height: number | null): string {
+  return height === null ? "head joint unavailable" : `${height.toFixed(3)} above model minY`;
+}
+
+function formatComparison(comparison: ReturnType<typeof compareAssets>["comparison"]): string {
+  return [
+    `Against ${comparison.kit}`,
+    `  bone mappings  ${listOrNone(comparison.boneMap.map(({ from, to }) => `${from} → ${to}`))}`,
+    `  missing bones  ${listOrNone(comparison.missingBones)}`,
+    `  missing clips  ${listOrNone(comparison.missingClips)}`,
+    `  head height    model ${formatHeadHeight(comparison.headHeight.model)}, kit ${formatHeadHeight(comparison.headHeight.kit)}`,
+    "",
+  ].join("\n");
 }
 
 export function inspectHelp(): string {
@@ -492,6 +575,7 @@ export function inspectHelp(): string {
     "The command never modifies the asset.",
     "",
     "Options:",
+    "  --against <kit.glb>    Compare bone and clip names and the measured head joint height.",
     "  --json                 Print the same report as machine-readable JSON.",
     "  --manifest             Audit assets/** against public/assets.manifest.json: files the",
     "                         manifest lacks, entries without a file, leftover .zip archives and",
@@ -519,6 +603,18 @@ export async function inspectCommand(
       : options.frame
         ? formatFrameInspection(result as IFrameInspection)
         : formatAssetInspection(result as IAssetInspection);
+  if (options.against !== undefined) {
+    const model = result as IAssetInspection;
+    const kit = await inspectAsset(options.against);
+    const compared = compareAssets(model, kit);
+    write(
+      options.json
+        ? `${JSON.stringify(compared, null, 2)}\n`
+        : text + formatComparison(compared.comparison),
+    );
+    if (!compared.pass) process.exitCode = 1;
+    return compared;
+  }
   write(text);
   // A finding is a failed check, not a crash: the report is printed, then the process exits 1.
   if ((result as { pass?: boolean }).pass === false) process.exitCode = 1;

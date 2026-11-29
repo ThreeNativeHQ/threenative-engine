@@ -536,7 +536,7 @@ export function cliHelp(): string {
   const manifests = discoverKitManifests();
   return `${[
     "Usage: npx create-threenative <directory> [options]",
-    "       npx create-threenative inspect <file.glb> [--json]",
+    "       npx create-threenative inspect <file.glb> [--against <kit.glb>] [--json]",
     "",
     "Commands:",
     "  inspect <file>      Report the facts in a glTF asset (also: --manifest, --frame <image>).",
