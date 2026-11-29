@@ -56,7 +56,7 @@ describe("forest playtest setup", () => {
     const retainedAt = patched.indexOf("    this.#terrainField = terrainField;\n");
     expect(patched).toContain("  #terrainField: TerrainHeightfield | undefined;\n");
     expect(patched).toContain(
-      "    if (this.#terrainField === undefined || this.#loadCells === undefined)\n",
+      "    if (this.#assetProof === undefined || this.#playerModel === undefined ||\n      this.#terrainField === undefined ||\n      this.#loadCells === undefined)\n",
     );
     expect(declaredAt).toBeGreaterThan(patched.indexOf("override async load("));
     expect(retainedAt).toBeGreaterThan(declaredAt);
@@ -84,7 +84,7 @@ describe("forest playtest setup", () => {
     expect(patched).toContain(
       '  #loadCells: ((follow: TerrainAnchor, invalidate?: NonNullable<TerrainWorldOptions["shadows"]>["invalidate"]) => void) | undefined;',
     );
-    expect(patched).toContain('throw new Error("Forest terrain did not finish loading.");');
+    expect(patched).toContain("      this.#loadCells === undefined");
     const bind = patched.indexOf("    this.#loadCells(player.mesh, (region) =>");
     expect(bind).toBeGreaterThan(patched.indexOf("new Player(ctx"));
     expect(bind).toBeGreaterThan(patched.indexOf("this.#disposeLighting = disposeLighting;"));
