@@ -30,7 +30,7 @@
     "@tailwindcss/vite": "4.3.3",
     "@types/three": "0.187.0",
     "@vitejs/plugin-react": "6.0.5",
-    "@threenative/assets": ">=0.3.28",
+    "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
