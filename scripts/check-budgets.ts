@@ -522,6 +522,55 @@ export async function terrainTarballErrors(root: string): Promise<string[]> {
   return size < 2_000_000 ? [] : [`terrain packed tarball ${size} B must be < 2000000 B`];
 }
 
+/**
+ * A packed-size ceiling on an engine package. PRD-942 measured the scaffold download at 160.9 MB;
+ * kit assets are what make it that large, so the two tarballs the kits pull get a limit instead of
+ * a later review noticing an 18 MB texture (PRD-929's asset strip is the one that changes the look).
+ * `create-threenative` packs 14 290 093 B on develop with a fresh `dist/` (the PRD's 14 MB came from a
+ * `--dry-run` against a 2026-11-24 `dist/`, which under-reported it), so 15 MB is the ceiling: an
+ * 18 MB texture still fails, and the package keeps 700 KB of ordinary growth.
+ *
+ * An unbuilt package fails closed the way the terrain budget does: without `dist/` the packed size
+ * is smaller than what ships, so a green number would measure nothing.
+ */
+async function packageTarballErrors(
+  root: string,
+  directory: string,
+  name: string,
+  entry: string,
+  limit: number,
+): Promise<string[]> {
+  const cwd = path.join(root, "packages", directory);
+  const manifestPath = path.join(cwd, "package.json");
+  if (!existsSync(manifestPath)) return [];
+  // A fixture that only signals "the real tree" carries an empty manifest, and npm refuses to pack
+  // it: there is no tarball to budget. A malformed manifest still throws, so the gate fails closed.
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    name?: unknown;
+    version?: unknown;
+  };
+  if (typeof manifest.name !== "string" || typeof manifest.version !== "string") return [];
+  if (!existsSync(path.join(cwd, entry))) return [`${name} tarball budget: build ${name} first`];
+  const { size } = await npmPackSizes(cwd);
+  if (!isPositiveSize(size)) return [`${name} tarball budget: npm pack returned no valid size`];
+  console.log(`${name} packed tarball: ${size} B (limit < ${limit} B)`);
+  return size < limit ? [] : [`${name} packed tarball ${size} B must be < ${limit} B`];
+}
+
+export async function createThreenativeTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(
+    root,
+    "create-threenative",
+    "create-threenative",
+    "dist/index.js",
+    15_000_000,
+  );
+}
+
+export async function coreTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
+}
+
 async function releasePackSizes(cwd: string) {
   const directory = await mkdtemp(path.join(tmpdir(), "tn-procedural-pack-"));
   try {
@@ -569,6 +618,8 @@ export async function enforceBudgets(root: string): Promise<BudgetReport> {
   const errors = [
     ...budgetErrors(report),
     ...(await terrainTarballErrors(root)),
+    ...(await createThreenativeTarballErrors(root)),
+    ...(await coreTarballErrors(root)),
     ...(await proceduralTarballErrors(root)),
     ...(await buildMatrixErrors(root)),
     ...(await capabilityManifestErrors(root)),

@@ -146,119 +146,119 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   // scaffold-pin:begin
   "action-rpg": {
     shared: "1be439649f388e1b33bd4ff11acf0a8296bff2dea99b402824f0a12d9c149c85",
-    kit: "effe200d4ff3dd5598bc5e2c9dffc0801d3ee3976179565ed48c858c726c8c4f",
+    kit: "4512cd88ccf95ba8c94cd186d43eeec3e3e9308a3994f41cdfe9d2e7ae71b269",
   },
   adventure: {
     shared: "f9bd9c6667f0e4f867cb6f8b9ed398fd147e6bb8e8d60bdbdd5119fc4a98fb28",
-    kit: "12c570e4c3393a0bf2a8809158faf04d7206d0d57278c35cece2e224bf60a945",
+    kit: "ef8be9d2839aeb51e909c7daccdd07e1077ea02929df59708e3fb2b7b65d0942",
   },
   "board-party": {
     shared: "6429499394f0cc8699fd1f64cf4a68029032f0292575c477390acacd830dfcd1",
-    kit: "e7363b616b585a1d4e1e57497a3ec170698ed2189de0949dea93a9b9bce9d419",
+    kit: "b90bd2cbc1869c3254c82c3aee90131b35436021148de0eaefdbb8ea9fb0dcae",
   },
   "car-combat": {
     shared: "e56fdec86d3f7b135959559c74f46c6805f39fe392ea2691dc05c8e2733804e6",
-    kit: "94dabe3274fd6fde655a5c01016e6addcddf2e325dee102856c7fbda41161ec2",
+    kit: "ff8ab85426c4560e2c8596d72cd792cee72bccdaddff4c6a93b8a4fd50229117",
   },
   collectathon: {
     shared: "0a6362c44279ca6ab2f22afc27f226ffa5b5b58f4ca54bf3ff7b065724777df9",
-    kit: "0c7341c93eb5545c9023f1ce517f62332d062900d0484e5f485ec7bb034f8197",
+    kit: "aaf24a9c6c1d984a4d27661a682a6d0382066e70a7033a55c18fbf3b80880954",
   },
   farming: {
     shared: "e735fe96cd0c1f0d370b7e7bf771d47bd1fdbb96c84d911d310dbcf0fec39ae0",
-    kit: "e866a87aec1dc2289c96d3e9d4e2a84d466fd3a46238b76e1dd62dbb4df060c1",
+    kit: "e9de9cee6e877771e8e2cd714e24c4e246f4b7555e14f6d2c3fb036c9c7d4b57",
   },
   flight: {
     shared: "1cca6fe0125421ce9bc71fdee800818979c9adc5dad0c2fdfc992d5b4642c6e7",
-    kit: "7de374a17fa315876623a15c858a3dd27aadae1683633d4aa19f204194c95a5b",
+    kit: "00b08068d1815a314e133acbc659101f65d8c84643fb004b5abe0667769342b7",
   },
   kart: {
     shared: "3b81d41a7c8bb6d67f03d06003c98b2661b19976d01d42b6efcc89194a69c30c",
-    kit: "3d7c8fd14a7d9674a9b3fbd8c75b8f0e97b2413c8bddbbc1caa0d73f13302350",
+    kit: "d9e9f0ba57e6fe0885edb2cfd30105e0b6dac6f5dc1196ffb9dbb56c83a8c10c",
   },
   "military-shooter": {
     shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
-    kit: "d953e4d1b948f74043a7c903d2c30961abfc0d87c97404a73e5614cb53eb9e26",
+    kit: "dc7d129f26289e367f59bd454789a7e5f9124fcc00106e3416f8e5df695dd6da",
   },
   minimal: {
     shared: "a089e69ca4bbffddfabf3a8fd7dad81e42c915fa8a7c42f212ad592446a22398",
-    kit: "df81c177c5fb65c03f131f684bed0c1979df91fa6af51e9a6998f28e876f8a70",
+    kit: "9fb376a820e11c1f67063ec512a751bfefe016ea7c6962c3fd7f7d01b95bd92e",
   },
   "open-world": {
     shared: "c7a6e5243cf9566a7581ccf498e059266a05bca6432340e9c02d0e24c2ace4be",
-    kit: "1984964c4e8c18fe557c9fbc9ac4fe40f8eff54ebaf194805733948f429ed3a5",
+    kit: "88033ae01d6666837660c08318e2872172356f151aa1332bd3a8db8df958e1b4",
   },
   "platform-fighter": {
     shared: "65a0bbc4776fed0af66877155f401fd190e11c3e7da885c5bee5fbd5faea4fff",
-    kit: "2ef1ed024c796d46b779d401286f6dad17ff0d9ea0eacdcf8db4388e40db2a11",
+    kit: "63f2463232766fe1336f0f14e8b1910afd2a708e02ad69b66b7e1452d2067376",
   },
   platformer: {
     shared: "0db9e60bfb7953ea23437da3468266f2730c1f0ccc5de17a3668a0bcc1644a7e",
-    kit: "581c64bc3e8f0f42fd64f13a7e1a8ad098619926583775f197af8c03b39dc30d",
+    kit: "9131de7992e823ca92dc3c70c9546a8be0237eafa315c18f84dc21f78cc9e4ad",
   },
   puzzle: {
     shared: "48fb9836550132030d8f36c6157a077d50b43229a849de70b8e814ab92bb3e39",
-    kit: "65997733a7e32c6d06fcbc70623f2cab7d103a46f91f82c8072cc54f8673e24b",
+    kit: "661c711f054b26459533b02019219f510d55b900af0d8a979442ffc472db6243",
   },
   racing: {
     shared: "eb9f1837edcb11e7edb86740fa8cd6f35214fbca8f6250271d7bb4db7d33886b",
-    kit: "658c66f2dbea4c4782f882128d010f265d72a59c61ce1201bef47dd7ab89e113",
+    kit: "164b00f1951d53b106af6869963ebf1e0eb13125464deba5cec5dd5c9a078e43",
   },
   "rail-shooter": {
     shared: "c96f813845480343c5abaf94aee117fe3a11f0a0873f0011c291249a109571bb",
-    kit: "e12ee7fb28ddca40c6e1b9f736e79caf5f114c3a580a830a1dbcd06838a5feb6",
+    kit: "420e2ef91376eb07eb1bcdc70f3d4cf3b0460e74f15198bc8893ae0180e26c33",
   },
   rain: {
     shared: "1f915b11f645137c0a72d7e3d7347e7801030a885c738dd973d2eccfa6699304",
-    kit: "07e5c623d624745020cce9e64d2045a05c1b2870a86b26e102e2ca0c30f480f0",
+    kit: "7d1dcf12105f5ee9284695118097ffad2249c1fd375e96e86068125a18d5c60b",
   },
   rhythm: {
     shared: "f40f7de3cc112c62f7b05094e38fbf6a7603701fbc0e8c49742e8cf22e809045",
-    kit: "5619ef3743fbf13128cadcc43224317d96ca45e44fbd850f0b3bf2317e5bda58",
+    kit: "b63130615db76ac2b7ed482c88386936b6ac199f8e941f98b1de9442c050392f",
   },
   rpg: {
     shared: "2a3a88aa64ccd1b622596e9605085f11503ad986d8ea02dc118acd5b18182106",
-    kit: "631bc5e6ade9ccfa0e763f2109f579e098513f6c6967ca534337d3fe7499bf4c",
+    kit: "cad7bddfc50c5487ae75c0702002f08ae89ff75ef24d3d0e9eff16bc67e7b788",
   },
   rts: {
     shared: "d759bafd82cbaede042051a585ab2e50caf5052b960f7a44f3c39f52067ddc41",
-    kit: "91db88024f6747db44f1b2ec6a89c22d6d367998b4731bfc235bb844d73db66c",
+    kit: "d3476b9bdc55fab974e0f993ea8a142af4177496a6928d3a2aad83b713ccba0b",
   },
   runner: {
     shared: "4d5e13a84824824357d4331fe0822b21b51c55b2cfba03c5f6e7a22eca7cf412",
-    kit: "2e60389efcf8932ab398f98dfcf7799c9564f080ff827ad5c1b72e216fc2e692",
+    kit: "6cf13293829278775da6ef3200e71897ec8c3aa391b5d78f1fe0da3a0883216f",
   },
   sailing: {
     shared: "82347e7fbdfbd8ea169ef1a1384bd1096f67eae379f8525fe83d08bcc65672bb",
-    kit: "c43be163541177853f336cb7a30e8930b4ef014248047c3e4f6c72e5ef8387a5",
+    kit: "77e11b0f657ae903e5d74018c23b54967fbaff4185e44a9840e6b2e37a368976",
   },
   shooter: {
     shared: "107d67252351c8bf0cbde1283586ace5ff3b8ec8f52811a297e07f3d2d62bb45",
-    kit: "8a407099b2b3a669b24433289d2e6bd4770ef63eb5b87e3b3ed6d2cea63a186e",
+    kit: "63d54f311e91f3d0f106bb772467aeb0e6359f3c0fadd9305e4060f494da9811",
   },
   snow: {
     shared: "510fbef510c4dcf67482ba6f231010e7020df8d70d5031eff61e8fd089999275",
-    kit: "3ced3edcc7df833d4889e46d4c1de373d58016f9600f9c2bb34b112375df8c90",
+    kit: "8dac2e18d2ca79df82e6edee3064a4cf0292a02165e03c251cc2eb46ee52f42b",
   },
   starter: {
     shared: "13c58a10d927c3cdf3777f7a1c064b63625a4c248dc939f0eba90c62a1ad48bf",
-    kit: "d6a956e73460b4cc114d4fd2286e5f7e8b2ff9c87d9ee9e88aac5ecc2ec74ffc",
+    kit: "9a1522beeacc531192589923fefe06c63a2fa60a296c38ab721c2e1bd1840769",
   },
   stealth: {
     shared: "2ff08c3fc7a5f3922d573b4df39da0793dd0a93b558e1c4b5a3b351d5237a41e",
-    kit: "c6f5dcf332d1131ae6c01406ca1786f9f561d6407f04c0434756067768d33416",
+    kit: "4b9edc7c0ea3fdb2d1da45e408676cad1cb31ad6e40a73f40dd8bffbbcc3caba",
   },
   "survival-horror": {
     shared: "a225c33fbd931df55af038dd506010891ca2a25b375efcd9938971ed80c43df7",
-    kit: "e30a0f90245b375000e20f4e3496efcb5c6d9dcb5baa9f234a1b07b71959ee7d",
+    kit: "49b2bd8e471275df45c3d31ce8adc5f41be7ce1b67206f2cd7270a0586f14a8a",
   },
   "tomb-explorer": {
     shared: "20687df3eecfef55c5fac9e127b09418b52663aee17c2f4c8cf7562304c120ee",
-    kit: "56c6a37b258b33f1bcdfb9a018751ee25fbb50490b89157ec6d51f3dc71c2cf6",
+    kit: "caadbfdb3d6382ccfc8322359cc2235fe0cbc27e985881f223a5d211c2b3d0e2",
   },
   "tower-defense": {
     shared: "aea45857c6ae0239aae60171d2f29bc76ff3d43fab65c760cff7567ec92c25ad",
-    kit: "08ffca491858a383aab2cefe98d3e98fafdf0a37528b8a89b256f6efcf69a535",
+    kit: "3dbb552489edf51eca3198d93b7d46f6a88d3689d98d72f1d2562f5efb03ff0b",
   },
   // scaffold-pin:end
 };
@@ -1394,11 +1394,59 @@ describe("create-threenative", () => {
     expect(pins.every(({ asset, engine, sculpt }) => !asset && !engine && !sculpt)).toBe(true);
   });
 
+  it("should ship no glTF CLI in any template", async () => {
+    // The CLI brought 139 packages and 6.2 MB into every game, and no kit script calls it (PRD-942).
+    // `pnpm dlx @gltf-transform/cli` covers the one-off conversion `finding-assets.md` names.
+    const carrying = await Promise.all(
+      ALL_TEMPLATES.map(async (template) => {
+        const manifest = JSON.parse(
+          await readFile(path.join(TEMPLATE_ROOT, template, "package.json"), "utf8"),
+        ) as Partial<
+          Record<
+            "dependencies" | "devDependencies" | "optionalDependencies",
+            Record<string, string>
+          >
+        >;
+        const listed = (["dependencies", "devDependencies", "optionalDependencies"] as const).some(
+          (field) => manifest[field]?.["@gltf-transform/cli"] !== undefined,
+        );
+        return listed ? template : undefined;
+      }),
+    );
+    expect(carrying.filter((template) => template !== undefined)).toEqual([]);
+  });
+
+  it("collapses the duplicate lightningcss and rapier copies with a template override", async () => {
+    // `@tailwindcss/node` pins lightningcss 1.32 beside Vite's 1.33, and `@types/three` declares a
+    // runtime `@dimforge/rapier3d-compat` 0.12 beside physics' 0.19 — two copies of each, for types
+    // and CSS only (PRD-942). npm reads the nested form, pnpm the `parent>child` selector.
+    for (const template of ALL_TEMPLATES) {
+      const manifest = JSON.parse(
+        await readFile(path.join(TEMPLATE_ROOT, template, "package.json"), "utf8"),
+      ) as {
+        overrides?: Record<string, string | Record<string, string>>;
+        pnpm?: { overrides?: Record<string, string> };
+      };
+      expect(manifest.overrides?.lightningcss, `${template} npm lightningcss`).toBe("1.33.0");
+      expect(manifest.overrides?.["@types/three"], `${template} npm rapier`).toEqual({
+        "@dimforge/rapier3d-compat": "0.19.3",
+      });
+      expect(manifest.pnpm?.overrides?.lightningcss, `${template} pnpm lightningcss`).toBe(
+        "1.33.0",
+      );
+      expect(
+        manifest.pnpm?.overrides?.["@types/three>@dimforge/rapier3d-compat"],
+        `${template} pnpm rapier`,
+      ).toBe("0.19.3");
+    }
+  });
+
   it("forces the broken sharp 0.34 line off every template's dependency tree", async () => {
-    // `@gltf-transform/cli@4.4.2` drags `sharp ~0.34.5`, whose prebuilt does not load on modern
-    // glibc: a plain `npm install` of a scaffold then dies trying to build it from source. The
-    // same line is covered by GHSA-rgj7-g3m4-5g8c (`sharp <0.35.4`). PRD-445's root override
-    // does not reach a consumer's own project, so every template carries the pin for npm and pnpm.
+    // `sharp <0.35.4` is covered by GHSA-rgj7-g3m4-5g8c, and its prebuilt does not load on modern
+    // glibc, so an install then dies trying to build it from source. The kits no longer ship
+    // `@gltf-transform/cli`, the main source of a `sharp ~0.34.5` tree, but a game that adds a
+    // converter back must not reintroduce it. PRD-445's root override does not reach a consumer's
+    // own project, so every template carries the pin for npm and pnpm.
     for (const template of ALL_TEMPLATES) {
       const manifest = JSON.parse(
         await readFile(path.join(TEMPLATE_ROOT, template, "package.json"), "utf8"),
