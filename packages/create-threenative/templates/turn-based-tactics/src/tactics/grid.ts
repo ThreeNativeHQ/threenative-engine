@@ -19,16 +19,19 @@ const key = (col: number, row: number): number => row * COLS + col;
  * before a move is the number the move spends.
  */
 export function reachable(sim: Sim, unit: IUnit, budget: number): Map<number, IReach> {
-  const best = new Map<number, { cost: number; dir: number; path: number[] }>();
-  best.set(key(unit.col, unit.row), { cost: 0, dir: unit.dir, path: [] });
-  const open: [number, number][] = [[0, key(unit.col, unit.row)]];
+  // The next step's cost depends on the facing it arrives with, so the state is (cell, facing).
+  const state = (at: number, dir: number): number => at * DIRS.length + dir;
+  const best = new Map<number, { cost: number; at: number; dir: number; path: number[] }>();
+  const start = key(unit.col, unit.row);
+  best.set(state(start, unit.dir), { cost: 0, at: start, dir: unit.dir, path: [] });
+  const open: [number, number][] = [[0, state(start, unit.dir)]];
   while (open.length > 0) {
     open.sort((a, b) => a[0] - b[0]);
-    const [cost, at] = open.shift() as [number, number];
-    const here = best.get(at);
+    const [cost, id] = open.shift() as [number, number];
+    const here = best.get(id);
     if (here === undefined || cost > here.cost) continue;
-    const col = at % COLS;
-    const row = Math.floor(at / COLS);
+    const col = here.at % COLS;
+    const row = Math.floor(here.at / COLS);
     for (let dir = 0; dir < DIRS.length; dir += 1) {
       const probe: IUnit = { ...unit, col, dir: here.dir, row };
       if (sim.stepBlocked(probe, dir) !== undefined) continue;
@@ -36,14 +39,18 @@ export function reachable(sim: Sim, unit: IUnit, budget: number): Map<number, IR
       if (total > budget) continue;
       const [dc, dr] = DIRS[dir] ?? [0, 0];
       const next = key(col + dc, row + dr);
-      const known = best.get(next);
+      const nextId = state(next, dir);
+      const known = best.get(nextId);
       if (known !== undefined && known.cost <= total) continue;
-      best.set(next, { cost: total, dir, path: [...here.path, dir] });
-      open.push([total, next]);
+      best.set(nextId, { cost: total, at: next, dir, path: [...here.path, dir] });
+      open.push([total, nextId]);
     }
   }
   const out = new Map<number, IReach>();
-  for (const [cell, { cost, path }] of best) out.set(cell, { cost, path });
+  for (const { at, cost, path } of best.values()) {
+    const known = out.get(at);
+    if (known === undefined || cost < known.cost) out.set(at, { cost, path });
+  }
   return out;
 }
 

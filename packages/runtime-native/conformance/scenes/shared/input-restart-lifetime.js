@@ -1,3 +1,4 @@
+import { InputMap } from "../../../../core/src/input.js";
 import { assertCondition, startBehaviorScene } from "./scene-support.js";
 
 // PRD-177 phase 1: a game that stops and restarts must not receive ghost input from the
@@ -38,6 +39,23 @@ export function startScene(canvas, dimensions) {
       seen[3] === "second:document",
       `disposed document listener ghosted into the restart: ${seen[3]}`,
     );
+    const input = new InputMap({ fire: { mouseButtons: [0], strictMouseButtons: true } }, window, canvas, () => []);
+    try {
+      canvas.dispatchEvent(new PointerEvent("pointerdown", {
+        buttons: 1, pointerId: 7, pointerType: "touch",
+      }));
+      input.tick();
+      assertCondition(input.raw.pointers.get(7)?.pointerType === "touch", "touch contact lost");
+      assertCondition(!input.pressed("fire") && !input.justPressed("fire"), "touch fired mouse action");
+
+      canvas.dispatchEvent(new PointerEvent("pointerdown", {
+        buttons: 1, pointerId: 1, pointerType: "mouse",
+      }));
+      input.tick();
+      assertCondition(input.justPressed("fire"), "held touch blocked mouse action");
+    } finally {
+      input.dispose();
+    }
     return { events: seen };
   });
 }

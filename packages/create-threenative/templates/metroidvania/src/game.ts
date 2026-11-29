@@ -20,7 +20,7 @@ const game = defineGame<GameState, IPhysicsContext>({
     // Press to jump; press again in the air, and hold, to glide once the ability is taken.
     jump: { buttons: [0], keys: ["Space"] },
     // A second press during a swing chains the next one.
-    attack: { buttons: [2], keys: ["KeyF", "KeyJ"], mouseButtons: [0] },
+    attack: { buttons: [2], keys: ["KeyF", "KeyJ"], mouseButtons: [0], strictMouseButtons: true },
     // Take a pickup, or save at a save point.
     interact: { buttons: [3], keys: ["KeyE"] },
     restart: { buttons: [9], keys: ["KeyR"] },

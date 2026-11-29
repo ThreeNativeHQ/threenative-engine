@@ -24,7 +24,7 @@ pnpm dev
 ```
 
 Open the local URL that Vite prints. The default template is `starter`, a game with a React HUD.
-This guide uses `minimal`, which draws its HUD in the scene. Twenty-nine templates ship, and
+This guide uses `minimal`, which draws its HUD in the scene. 37 templates ship, and
 `pnpm create threenative --help` lists each one with its blurb. Name one with `--template`, or
 name a genre with `--genre`:
 
@@ -34,7 +34,7 @@ pnpm create threenative my-game --genre mario
 ```
 
 `--genre` matches a kit's `genre` or one of the words in its `kit.json` `aliases`, so `mario`
-scaffolds `collectathon` and `zelda` scaffolds `adventure`. A word no kit claims starts from
+scaffolds `platformer` and `zelda` scaffolds `adventure`. A word no kit claims starts from
 `minimal` rather than picking a near neighbour.
 
 If you use npm, pass template flags after `--`:

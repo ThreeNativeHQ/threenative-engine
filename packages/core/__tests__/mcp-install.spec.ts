@@ -586,7 +586,7 @@ describe("the sculpt server the engine ships", () => {
       '{"situation":"make me a game like super mario 64"}',
     );
     expect(found.status, found.stderr).toBe(0);
-    expect(JSON.parse(found.stdout).starterKits?.[0]?.name).toBe("collectathon");
+    expect(JSON.parse(found.stdout).starterKits?.[0]?.name).toBe("platformer");
     const unknown = call("engine_no_such_tool", "{}");
     expect(unknown.status).toBe(1);
     expect(unknown.stderr).toMatch(/engine_no_such_tool/u);

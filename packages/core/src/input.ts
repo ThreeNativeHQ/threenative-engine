@@ -36,6 +36,8 @@ export interface IInputAction {
    * the pointer target, because a right-click binding is unusable while the menu eats it.
    */
   readonly mouseButtons?: readonly number[];
+  /** Use only a mouse for this binding when the game handles touch separately. */
+  readonly strictMouseButtons?: boolean;
   /**
    * Keyboard codes that press this action. Use this for a button — `jump`, `restart`, `fire`.
    * A key listed here never contributes to `vector`.
@@ -145,12 +147,14 @@ export interface IInputMapOptions {
 
 export interface IRawInputPointer {
   readonly id: number;
+  readonly pointerType?: string;
   buttons: number;
   readonly position: Vector2;
 }
 
 export interface IRawInputPointerEdge {
   readonly buttons: number;
+  readonly pointerType?: string;
   readonly id: number;
   readonly position: Vector2;
   readonly type: "cancel" | "down" | "up";
@@ -192,6 +196,7 @@ const BINDING_FLAG_FIELDS = [
   "pointer",
   "pointerRelative",
   "scroll",
+  "strictMouseButtons",
 ] as const;
 
 function describeValue(value: unknown): string {
@@ -354,6 +359,7 @@ export class InputMap {
   #scrollDelta = 0;
   #scrollSample = 0;
   #pointerButtons = 0;
+  #mouseButtons = 0;
   #pointers = new Map<number, IRawInputPointer>();
   #pointerEdges = new Map<number, readonly IRawInputPointerEdge[]>();
   #pendingPointerEdges = new Map<number, IRawInputPointerEdge[]>();
@@ -389,6 +395,7 @@ export class InputMap {
    */
   #latchedKeys = new Set<string>();
   #latchedPointerButtons = 0;
+  #latchedMouseButtons = 0;
   #latchedPointer = false;
   #pointerTarget: EventTarget;
   #source: InputPlatformSource;
@@ -700,9 +707,9 @@ export class InputMap {
       return true;
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
+      const held = binding.strictMouseButtons === true ? this.#mouseButtons : this.#pointerButtons;
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#pointerButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
-          return true;
+        if ((held & mouseButtonMask(mouseButtons[index] as number)) !== 0) return true;
       }
     }
     const gamepadButtons = binding.buttons;
@@ -745,6 +752,7 @@ export class InputMap {
     }
     this.#latchedKeys.clear();
     this.#latchedPointerButtons = 0;
+    this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
   }
 
@@ -752,11 +760,13 @@ export class InputMap {
     this.#heldKeys.clear();
     this.#latchedKeys.clear();
     this.#latchedPointerButtons = 0;
+    this.#latchedMouseButtons = 0;
     this.#latchedPointer = false;
     this.#pointerEdges.clear();
     this.#pendingPointerEdges.clear();
     this.#pointers.clear();
     this.#pointerButtons = 0;
+    this.#mouseButtons = 0;
     this.#pointerPosition.set(0, 0);
     this.#pointerRelative.set(0, 0);
     this.#relativeSample.set(0, 0);
@@ -942,9 +952,12 @@ export class InputMap {
       return true;
     const mouseButtons = binding.mouseButtons;
     if (mouseButtons !== undefined) {
+      const latched =
+        binding.strictMouseButtons === true
+          ? this.#latchedMouseButtons
+          : this.#latchedPointerButtons;
       for (let index = 0; index < mouseButtons.length; index += 1) {
-        if ((this.#latchedPointerButtons & mouseButtonMask(mouseButtons[index] as number)) !== 0)
-          return true;
+        if ((latched & mouseButtonMask(mouseButtons[index] as number)) !== 0) return true;
       }
     }
     return false;
@@ -1077,13 +1090,24 @@ export class InputMap {
     const buttons = pointer.buttons ?? 0;
     const x = pointer.clientX ?? 0;
     const y = pointer.clientY ?? 0;
-    this.#recordPointerEdge(id, buttons, x, y, edgeType);
-    if (buttons !== 0) this.#latchedPointerButtons |= buttons;
+    this.#recordPointerEdge(id, buttons, x, y, edgeType, pointer.pointerType);
+    const phantomRelease =
+      edgeType === undefined && this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
+    this.#latchedPointerButtons |= buttons;
+    if (!pointer.pointerType || pointer.pointerType === "mouse") {
+      if (!phantomRelease) this.#mouseButtons = buttons;
+      this.#latchedMouseButtons |= buttons;
+    }
     if (edgeType === "down") this.#latchedPointer = true;
     const tracked = this.#pointers.get(id);
     if (edgeType === "down") {
       if (tracked === undefined) {
-        this.#pointers.set(id, { buttons, id, position: new Vector2(x, y) });
+        this.#pointers.set(id, {
+          buttons,
+          id,
+          pointerType: pointer.pointerType,
+          position: new Vector2(x, y),
+        });
       } else {
         tracked.buttons = buttons;
         tracked.position.set(x, y);
@@ -1095,7 +1119,6 @@ export class InputMap {
       // with `buttons` 0 while a button is held, about every fifth frame: it released a held block
       // or lock button. Locked, the pointer cannot leave the page, so its pointerup still arrives.
       // Unlocked, the same move is what clears a button released outside the window.
-      const phantomRelease = this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
       if (!phantomRelease) tracked.buttons = buttons;
       tracked.position.set(x, y);
     }
@@ -1133,6 +1156,7 @@ export class InputMap {
     x: number,
     y: number,
     edgeType: IRawInputPointerEdge["type"] | undefined,
+    pointerType: string | undefined,
   ): void {
     if (edgeType === undefined) return;
     let edges = this.#pendingPointerEdges.get(id);
@@ -1140,6 +1164,6 @@ export class InputMap {
       edges = [];
       this.#pendingPointerEdges.set(id, edges);
     }
-    edges.push({ buttons, id, position: new Vector2(x, y), type: edgeType });
+    edges.push({ buttons, id, pointerType, position: new Vector2(x, y), type: edgeType });
   }
 }
