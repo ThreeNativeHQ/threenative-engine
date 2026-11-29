@@ -66,7 +66,7 @@ does not delete kit assets.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: pending.
+- [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: pending on the coordinator's post-publish measurement — the local tarballs are not the published distribution, so no row can be written from this lane. What this branch does contribute: the `@gltf-transform/cli` subtree that no kit installs any more downloaded about 65 MB of the 160.9 MB (Phase 1 box above), and the scaffold's `pnpm why` is measured (AC-2).
 - [ ] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: `lightningcss` is one `1.33.0` and `@dimforge/rapier3d-compat` one `0.19.3` in the scaffold built on this branch (`node_modules/.pnpm`, and `pnpm why` shows no second version); `three`, `playwright`, `zod` and `three-mesh-bvh` still show the published cohort's two or three copies (`three@0.185.1` + `0.187.0_patch_hash`, `playwright@1.62.0` + `1.62.1`, `zod` 4.3.6/4.4.3/4.6.7, `three-mesh-bvh@0.9.14` + `0.9.18`) until the asset and sculpt releases publish and `@threenative/core`'s pins bump — the coordinator's follow-up, out of this lane's scope.
 - [x] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: run in the scaffold built on this branch (published server cohort, which this PR's kit-dependency change leaves alone). All six start and list tools: `threenative-assets` (`asset_search`), `threenative-sculpt` (`sculpt_plan`), `threenative-engine` (`engine_search_capabilities`), `threenative-terrain` (`terrain_generate`), `threenative-animation` (`animation_inspect`), `threenative-devtools` (`click`, `close_page`, …).
 
@@ -74,6 +74,9 @@ does not delete kit assets.
 
 - Release of #798 and #803 to npm (PR #804, 0.3.28 cohort): AC-1 counts them. Unblocked by the cohort release.
 - AC-1 (110 MB) also needs PR #806 (about 4 MB) now that the TypeScript 6 saving is gone (see Decisions).
+- The merge-gate review: `review.sh` returns exit 4 on every model, `Individual quota reached … Resets in 96h43m`
+  (~2026-12-03), recorded against the final heads (`reviews/*/round-3`, `round-2` in `~/.cache/herdr-prd-fleet/prd-942/`).
+  Nothing merged or marked ready until that verdict exists.
 
 ## Integration Ledger
 
