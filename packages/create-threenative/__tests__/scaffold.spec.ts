@@ -282,6 +282,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "aea45857c6ae0239aae60171d2f29bc76ff3d43fab65c760cff7567ec92c25ad",
     kit: "08ffca491858a383aab2cefe98d3e98fafdf0a37528b8a89b256f6efcf69a535",
   },
+  "turn-based-tactics": {
+    shared: "358efde6783a47a0b88b4c0b8575fff24452823a4227e5a4c96ba35011ed5577",
+    kit: "001bf702f7d277b355be02fee6954413b35aa9ea3aee70a65ff79d9154a592af",
+  },
   // scaffold-pin:end
 };
 

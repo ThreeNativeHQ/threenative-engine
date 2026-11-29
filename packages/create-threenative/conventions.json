@@ -246,7 +246,8 @@
         "stealth",
         "survival-crafting",
         "survival-horror",
-        "tomb-explorer"
+        "tomb-explorer",
+        "turn-based-tactics"
       ]
     },
     {
@@ -273,7 +274,8 @@
         "squad-commander",
         "stealth",
         "survival-crafting",
-        "survival-horror"
+        "survival-horror",
+        "turn-based-tactics"
       ]
     },
     {
@@ -308,7 +310,8 @@
         "stealth",
         "survival-crafting",
         "survival-horror",
-        "tomb-explorer"
+        "tomb-explorer",
+        "turn-based-tactics"
       ]
     },
     {

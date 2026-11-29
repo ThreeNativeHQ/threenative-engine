@@ -13976,6 +13976,23 @@
       "name": "tower-defense",
       "title": "Tower defense",
       "words": ["strategy"]
+    },
+    {
+      "blurb": "A grey-grid battlefield where squad units spend time units to move, turn and crouch, shoot through cover, hold overwatch and trade shots with an enemy team that takes its own turn.",
+      "name": "turn-based-tactics",
+      "title": "Turn-based tactics",
+      "words": [
+        "tactics",
+        "ufo",
+        "ufo-alien-invasion",
+        "x-com",
+        "xcom",
+        "turn-based-tactics",
+        "turn-based",
+        "squad-tactics",
+        "overwatch",
+        "fire-emblem"
+      ]
     }
   ],
   "version": 2
