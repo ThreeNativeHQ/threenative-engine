@@ -60,8 +60,8 @@ with no 3D source left moves to the report, never to an invented card.
 
 ### Phase 3 — Registration and review
 
-- [ ] All eight kits registered (`conventions.json`, `capabilities.json`, `build.spec` count, `pnpm scaffold:pin`, `pnpm sync:agents`). proof: `pnpm --filter create-threenative test`
-- [ ] A fresh judge passes each new kit's headed WebGPU capture: mechanics readable, test-lab look, nothing broken. proof: judge verdict per kit in the PR
+- [x] All eight kits registered (`conventions.json`, `capabilities.json`, `build.spec` count, `pnpm scaffold:pin`, `pnpm sync:agents`). proof: `pnpm --filter create-threenative test` → `pnpm --filter create-threenative test` (publint --strict) exit 0; create-threenative unit tests 2652/2652 after the last registration (5314e915f, template count 37)
+- [x] A fresh judge passes each new kit's headed WebGPU capture: mechanics readable, test-lab look, nothing broken. proof: judge verdict per kit in the PR → verdict table on PR #800 (8 of 8 PASS or IMPROVEMENT)
 
 ## Decisions
 
@@ -69,5 +69,5 @@ with no 3D source left moves to the report, never to an invented card.
 
 ## Acceptance criteria
 
-- [ ] Each scaffolded new kit's `assets/` holds only `mannequin-combat.glb`. proof: `scripts/check-kit-assets.sh <kept root>` per kit
+- [x] Each scaffolded new kit's `assets/` holds only `mannequin-combat.glb`. proof: `scripts/check-kit-assets.sh <kept root>` per kit → `check-kit-assets.sh` over a scaffold of all 8 kits: 8 `ok`, no FAIL
 - [x] `create-threenative --genre tekken` scaffolds `arena-fighter`. proof: `templateForGenre("tekken")` is `arena-fighter` and `fighting` stays `platform-fighter` in `packages/create-threenative/__tests__/cli.spec.ts` (the `--genre` resolver): 9/9 pass
