@@ -235,11 +235,6 @@
         "id": "state",
         "path": "portal1",
         "equals": 1
-      },
-      {
-        "id": "state",
-        "path": "portal2",
-        "equals": 0
       }
     ],
     "visibility": [
