@@ -247,6 +247,9 @@ export async function parseGltfAsset(
     const manager = new LoadingManager();
     manager.setURLModifier(await localResourceResolver(file, data));
     const loader = new GLTFLoader(manager);
+    // The asset cook writes EXT_meshopt_compression, so a cooked or squeezed GLB must parse too.
+    const { MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js");
+    loader.setMeshoptDecoder(MeshoptDecoder);
     const extension = path.extname(file).toLowerCase();
     const payload =
       extension === ".gltf"

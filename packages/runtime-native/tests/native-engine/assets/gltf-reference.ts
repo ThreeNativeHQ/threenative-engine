@@ -34,7 +34,7 @@ export const CORPUS = [
   "packages/assets/__tests__/fixtures/foliage-conifer.glb",
   "packages/create-threenative/template-assets/assets/mannequin.glb",
   "packages/create-threenative/templates/sailing/assets/ship.glb",
-  "packages/create-threenative/template-assets/assets/player-viewmodel.glb",
+  "test-support/fixtures/player-viewmodel.glb",
 ];
 
 const MAP_SLOTS = [

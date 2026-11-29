@@ -53,7 +53,7 @@ describe("shared character assets", () => {
       await readFile("packages/create-threenative/template-assets/assets/mannequin-combat.glb"),
     );
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-      "1b94f75c7d3b2339e0ab2d366527be54fcbb0d69a3280b21c90b95adea193110",
+      "d7f47bf7df061b25ff7230355a34fc572e6225f05793a6f9af03eb712af3fa15",
     );
     await expect(access(path.join(game.target, "assets/mannequin.glb"))).rejects.toThrow();
     await expect(
