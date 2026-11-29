@@ -234,7 +234,7 @@ function checkClip(key, label, scale, channels, source) {
   // peak over 1.0 (file sample / scale) is the amplitude surviving the headroom round trip.
   if (key === "wind") {
     const peak = measure(channels[0]).peak;
-    assert(`${label}: the file holds its ${peak.toFixed(3)} peak, above full scale`, peak > 1);
+    assert(`${label}: the decoded ${peak.toFixed(3)} peak survives, above full scale`, peak > 1);
   }
   if (key !== "thunder") {
     const wrap = seamRatio(channels[0]);

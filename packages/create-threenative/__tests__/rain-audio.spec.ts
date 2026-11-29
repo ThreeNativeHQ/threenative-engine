@@ -329,6 +329,8 @@ describe("the storm clips through the shared audio pass", () => {
       // one the source file was written with.
       const shipped = authoredWav(cooked.buffer);
       expect(shipped).toEqual(authored);
+      // Wind is stored at half scale, which `WIND_FILE_GAIN` = 2 in storm.ts restores.
+      if (name === "wind-loop.wav") expect(authored.peak).toBeLessThan(0.55);
     }
   });
 });
