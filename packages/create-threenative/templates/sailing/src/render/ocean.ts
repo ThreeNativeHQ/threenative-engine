@@ -54,7 +54,6 @@ import {
 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import { MeshStandardNodeMaterial } from "three/webgpu";
-import { palette } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";
 
 /**
@@ -79,7 +78,7 @@ export const SEA = {
   // reads back, over a 70 m patch: 0.026 measured **3.15 m** trough to crest, which threw the ship
   // bodily out of the water — the line of sight to its own keel cleared the sea half a metre astern
   // and the whole hull, rudder and all, hung above the surface in almost every frame. 0.0038
-  // measures about 1.3 m, against 0.7 m of freeboard: the caravel is thrown, its rail is awash on
+  // measures about 1.3 m, against 0.7 m of freeboard: the hull is thrown, its rail is awash on
   // the biggest crests, and its keel is under the water.
   amplitude: 0.0046,
   // Largest patch first, and the bands do not overlap. One cascade is a toy — the join between
@@ -226,6 +225,10 @@ export const SURFACE = {
  * path, coarse enough not to alias into sparkle noise as the camera moves.
  */
 const NORMAL_STEP = 0.7;
+
+/** Deep water in the troughs, and the crest water above it: neutral blue-greys, so the grid hull is the brightest thing. Not palette roles: the sea's look is owned here. */
+const SEA_DEEP = 0x0b1f2e;
+const SEA_CREST = 0x2f5870;
 
 /** Crest foam, whitecap and hull wash. Near-white, and not a seventh palette role: the sea's look is owned here. */
 const FOAM = 0xd6e6ea;
@@ -606,7 +609,7 @@ export function createWaterMesh(
   // horizon. Put the band where the crests are and the sea is deep water everywhere except its
   // tops, which is the only way a height ramp reads as a swell.
   const shade = smoothstep(float(-0.5), float(0.4), positionWorld.y);
-  const water = mix(color(palette.floor), color(palette.accent), shade);
+  const water = mix(color(SEA_DEEP), color(SEA_CREST), shade);
   // The light coming through a wave from behind, which is green and is the difference between a
   // crest and a ridge. It needs a face turned away from the sun and a height near the surface, so
   // it is the product of the two, and it is added rather than mixed so a deep trough stays deep.

@@ -2,14 +2,13 @@ import { type ICtx, SoftBody3D } from "@threenative/core";
 import { Area3D, CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
 import { type BufferGeometry, Matrix4, Mesh } from "three";
 import { platform } from "../render/arena.js";
-import { propMaterial } from "../render/materials.js";
+import { pennantMaterial, propMaterial } from "../render/materials.js";
 import { tessellatePennant } from "../render/pennant.js";
 import { tube } from "../render/shapes.js";
 import type { GameState } from "../state.js";
 
 /**
- * The far side of the gap: a fixed deck, a flagpole, and the pennant the packaged glTF
- * proof asset is cut from. Landing anywhere on it ends the run.
+ * A fixed deck, a flagpole, and a cloth pennant. Landing on the deck ends the run.
  *
  * The deck top sits below the ledge on purpose. A same-height landing has to be jumped
  * within a couple of frames of the edge; dropping 0.4 m widens that window to about half
@@ -28,7 +27,7 @@ export class Goal {
   readonly area: Area3D;
   readonly #bodies: RigidBody3D[] = [];
 
-  constructor(ctx: ICtx<GameState, IPhysicsContext>, pennant: Mesh) {
+  constructor(ctx: ICtx<GameState, IPhysicsContext>) {
     // Children carry world coordinates and the group stays at the origin: a physics body
     // reads its object's own transform, and a nested offset would silently desync them.
     const { base, plate: deck } = platform(
@@ -41,8 +40,7 @@ export class Goal {
     );
     const pole = tube(POLE.radius, POLE.radius, POLE.height, propMaterial);
     pole.position.set(POLE.x, ISLAND.top + POLE.height / 2, POLE.z);
-    // The proof triangle points +x once it is turned on its side, which is a pennant. Its
-    // hoist edge lands on the pole; the rest of it flies clear.
+    // Turn the triangle so its hoist lands on the pole and its tip points along +x.
     const transform = new Matrix4()
       .makeRotationZ(-Math.PI / 2)
       .premultiply(new Matrix4().makeScale(PENNANT_SCALE, PENNANT_SCALE, PENNANT_SCALE))
@@ -53,8 +51,8 @@ export class Goal {
           POLE.z + POLE.radius,
         ),
       );
-    const geometry = tessellatePennant(pennant.geometry).applyMatrix4(transform);
-    this.pennant = new SoftBody3D(new Mesh(geometry, pennant.material), {
+    const geometry = tessellatePennant().applyMatrix4(transform);
+    this.pennant = new SoftBody3D(new Mesh(geometry, pennantMaterial), {
       damping: 1.8,
       gravity: [0, 0, 0],
       pinned: pinnedHoist(geometry),

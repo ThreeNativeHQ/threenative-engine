@@ -1,7 +1,8 @@
 {
   "name": "minimal",
-  "title": "Minimal",
-  "blurb": "The smallest ThreeNative project for learning the framework and building from scratch.",
+  "title": "Movement Sandbox",
+  "blurb": "Walk and jump around a physics test arena.",
   "genre": "minimal",
-  "kit": false
+  "kit": false,
+  "aliases": ["movement-sandbox"]
 }

@@ -1,0 +1,17 @@
+{
+  "name": "arena-fighter",
+  "title": "Arena fighter",
+  "blurb": "Two fighters on a grid arena: a locked axis, sidesteps, high, mid and low attacks, guard by holding back, a launcher and juggles, hitlag, life bars, a round clock and best of three.",
+  "genre": "arena-fighter",
+  "aliases": [
+    "tekken",
+    "virtua-fighter",
+    "soulcalibur",
+    "bushido-blade",
+    "3d-fighter",
+    "arena-fighter",
+    "one-on-one",
+    "versus-fighter"
+  ],
+  "kit": true
+}

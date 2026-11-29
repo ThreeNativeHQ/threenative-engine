@@ -1,8 +1,8 @@
 import type { Group } from "three";
-import { C } from "../render/palette.js";
-import { mushroom, snail } from "../render/walkers.js";
+import { palette } from "../render/palette.js";
+import { crawler, hopper } from "../render/walkers.js";
 
-export type WalkerKind = "mushroom" | "snail";
+export type WalkerKind = "crawler" | "hopper";
 
 /**
  * The key `@threenative/playtest` sets on an entity a scenario placed with `frozen: true`.
@@ -24,7 +24,7 @@ export interface IWalkerOptions {
 }
 
 /**
- * A stompable walker: a mushroom that hops, or a snail that glides, patrolling between two x
+ * A stompable walker: a hopper that bounces, or a crawler that glides, patrolling between two x
  * positions. Purely kinematic — it is scenery that can be hit, not a physics body, so a stomp
  * costs one distance test and no query.
  */
@@ -45,13 +45,13 @@ export class Walker {
     this.#from = options.from;
     this.#to = options.to;
     this.#options = options;
-    this.mesh = kind === "mushroom" ? mushroom() : snail();
+    this.mesh = kind === "hopper" ? hopper() : crawler();
     this.mesh.position.set(x, options.y, options.z);
   }
 
-  /** The colour a stomp bursts in: the cap red, or the shell red. */
+  /** The colour a stomp bursts in: the hazard colour. */
   get burstColor(): number {
-    return this.kind === "mushroom" ? C.capRed : C.shellRed;
+    return palette.hazard;
   }
 
   get y(): number {
@@ -72,7 +72,7 @@ export class Walker {
     if (this.mesh.position.x > this.#to) this.#direction = -1;
     if (this.mesh.position.x < this.#from) this.#direction = 1;
     this.mesh.rotation.y = this.#direction > 0 ? 0 : Math.PI;
-    if (this.kind === "mushroom") {
+    if (this.kind === "hopper") {
       const hop = Math.abs(Math.sin(time * 4 + this.#from));
       this.mesh.position.y = this.#options.y + hop * 0.28;
       this.mesh.scale.y = 1 - hop * 0.1;

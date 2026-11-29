@@ -58,7 +58,8 @@ missing file rather than as an error. Serve that directory from `public/` and lo
 `ctx.assets.model()`.
 
 No tool packs those files into one self-contained GLB. If you want one, convert the downloaded
-`.gltf` in Blender or with `gltf-transform` in a build step, and report the triangle count and
+`.gltf` in Blender or with `pnpm dlx @gltf-transform/cli` in a build step (no kit ships the CLI, so
+`dlx` fetches it for that one run), and report the triangle count and
 per-texture dimensions yourself — `create-threenative inspect` does not read a Poly Haven listing,
 so those two numbers come from the conversion. Textures and HDRIs stay on `asset_download_file`.
 

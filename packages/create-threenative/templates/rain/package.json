@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@threenative/assets": ">=0.3.28",
+    "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
@@ -39,21 +39,26 @@
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vite": "8.2.0",
-    "@gltf-transform/cli": "4.4.2",
     "@typescript/typescript6": "6.0.2",
     "@biomejs/biome": "1.9.4",
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.27"
+    "@threenative/runtime-native": ">=0.3.28"
   },
   "overrides": {
     "sharp": ">=0.35.4",
+    "lightningcss": "1.33.0",
+    "@types/three": {
+      "@dimforge/rapier3d-compat": "0.19.3"
+    },
     "@vitejs/devtools": "0.4.1"
   },
   "pnpm": {
     "overrides": {
-      "sharp": ">=0.35.4"
+      "sharp": ">=0.35.4",
+      "lightningcss": "1.33.0",
+      "@types/three>@dimforge/rapier3d-compat": "0.19.3"
     },
     "supportedArchitectures": { "libc": ["current"] },
     "onlyBuiltDependencies": ["@threenative/core"],

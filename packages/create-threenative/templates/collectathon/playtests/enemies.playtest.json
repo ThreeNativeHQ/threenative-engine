@@ -31,7 +31,7 @@
         "frozen": true
       },
       {
-        "entity": "thornback.0",
+        "entity": "spiked.0",
         "at": {
           "x": 0,
           "y": 0,
@@ -40,7 +40,7 @@
         "frozen": true
       },
       {
-        "entity": "thornback.1",
+        "entity": "spiked.1",
         "at": {
           "x": 1.8,
           "y": 0,
@@ -281,12 +281,12 @@
         "equals": false
       },
       {
-        "entity": "thornback.0",
+        "entity": "spiked.0",
         "component": "alive",
         "equals": false
       },
       {
-        "entity": "thornback.1",
+        "entity": "spiked.1",
         "component": "alive",
         "equals": false
       }

@@ -9,7 +9,7 @@
 
 @theme {
   --color-ink: #1d3a5c;
-  /* The loading cover's colour (`palette.skyLow`), so the page and the cover paint as one. */
+  /* The loading cover's colour (`palette.horizon`), so the page and the cover paint as one. */
   --color-cover: #a9c4b8;
   --color-panel: #2a1a0e;
   --color-line: #ffffff40;

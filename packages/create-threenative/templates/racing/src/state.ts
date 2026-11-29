@@ -23,6 +23,12 @@ export type GameState = {
   boostPeakSpeed: number;
   speedAfterBoost: number;
   boostUses: number;
+  /** The slipstream: the tow from the car ahead now (0 to 1), its deepest reading, and the ticks spent in it. */
+  draft: number;
+  draftPeak: number;
+  draftTicks: number;
+  /** The deepest tow that reached the drive force (0 to 1). */
+  towPeak: number;
   /** The handbrake drift: in a scored slide, its slip angle in radians, and the banked score. */
   drifting: boolean;
   driftAngle: number;

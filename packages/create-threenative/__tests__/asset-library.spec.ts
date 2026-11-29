@@ -12,12 +12,13 @@ import ts from "typescript";
 import { type ViteDevServer, build, createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { sine, wavClip } from "../../assets/__tests__/audio-fixtures.js";
 import { createAssetLibraryPlugin, devShellScript } from "../src/asset-library.js";
 import { containedFile } from "../src/asset-library/project-source.js";
 import { inspectAsset } from "../src/inspect.js";
 import { WEB_ENGINE_ID } from "../src/web-engine.js";
 
-const STARTER = path.resolve("packages/create-threenative/templates/starter");
+const FIXTURES = path.resolve("test-support/fixtures");
 const fromHere = createRequire(path.resolve("packages/create-threenative/package.json"));
 
 /** A one-metre floor tile with one named material: what the bundler must not duplicate. */
@@ -76,18 +77,18 @@ beforeAll(async () => {
   await mkdir(path.join(root, "src/entities"), { recursive: true });
   await mkdir(path.join(root, "public"), { recursive: true });
   await copyFile(
-    path.join(STARTER, "assets/native-proof.glb"),
+    path.join(FIXTURES, "native-proof.glb"),
     path.join(root, "assets/props/crate.glb"),
   );
   await writeTile(path.join(root, "assets/props/tile.glb"));
-  await copyFile(
-    path.join(STARTER, "assets/native-proof.png"),
-    path.join(root, "assets/proof.png"),
+  await copyFile(path.join(FIXTURES, "native-proof.png"), path.join(root, "assets/proof.png"));
+  await writeFile(
+    path.join(root, "assets/test-tone.wav"),
+    wavClip({ frames: 4_410, sample: sine(440) }),
   );
-  await copyFile(path.join(STARTER, "assets/pickup.wav"), path.join(root, "assets/pickup.wav"));
   // A cooked copy and its manifest row, as `@threenative/assets` writes them.
   await copyFile(
-    path.join(STARTER, "assets/native-proof.glb"),
+    path.join(FIXTURES, "native-proof.glb"),
     path.join(root, "public/crate.cooked.glb"),
   );
   const bytes = (await stat(path.join(root, "public/crate.cooked.glb"))).size;
@@ -161,7 +162,7 @@ describe("asset library server", () => {
     const byId = Object.fromEntries(body.elements.map((e) => [e.id, e]));
     expect(byId["assets/props/crate.glb"]).toMatchObject({ kind: "model", category: "props" });
     expect(byId["assets/proof.png"]?.kind).toBe("texture");
-    expect(byId["assets/pickup.wav"]?.kind).toBe("audio");
+    expect(byId["assets/test-tone.wav"]?.kind).toBe("audio");
     expect(byId["src/entities/crate.story.ts"]).toMatchObject({
       kind: "story",
       category: "entities",
@@ -205,7 +206,7 @@ describe("asset library server", () => {
     );
     expect(texture.body.width).toBeGreaterThan(0);
     expect(texture.body.raw.vram).toBeGreaterThan(texture.body.width * texture.body.height * 4 - 1);
-    const audio = await get("api/project/file/assets/pickup.wav");
+    const audio = await get("api/project/file/assets/test-tone.wav");
     expect([audio.status, audio.type]).toEqual([200, "audio/wav"]);
   });
 

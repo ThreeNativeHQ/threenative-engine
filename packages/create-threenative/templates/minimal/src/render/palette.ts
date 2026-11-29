@@ -7,6 +7,6 @@ export const palette = {
   prop: 0x2a6cf0,
   /** Touch-control highlight. */
   accent: 0xffffff,
-  /** The sky photograph's own horizon, measured from its HDR: distance fades into this. */
+  /** Sky horizon: distance fades into this. */
   horizon: 0xacb1c1,
 } as const;

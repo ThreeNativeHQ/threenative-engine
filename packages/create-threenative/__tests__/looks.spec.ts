@@ -14,10 +14,15 @@ import {
   UnsignedByteType,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
-import { flat } from "../templates/platformer/src/render/materials.js";
+import {
+  floorMaterial,
+  hazardMaterial,
+  propMaterial,
+  runnerMaterial,
+  structureMaterial,
+} from "../templates/platformer/src/render/materials.js";
 import { palette } from "../templates/platformer/src/render/palette.js";
-import { setupSky, skyTexture } from "../templates/platformer/src/render/sky.js";
-import { skyEnvironment } from "../templates/platformer/src/render/skyEnvironment.js";
+import { setupSky } from "../templates/platformer/src/render/sky.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
 import { qualityPreset } from "../templates/starter/src/render/quality.js";
 
@@ -149,11 +154,11 @@ describe("starter visual floor", () => {
 
   it("should keep the metre grid on the same byte layout minimal ships", async () => {
     // Two kits now build the same arena, and a generated project must not get two subtly different
-    // grids. The three grid builders are compared function by function, so a change to one is a
+    // grids. The two grid builders are compared function by function, so a change to one is a
     // change to both.
     const definitions = async (root: string): Promise<string[]> => {
       const source = await readFile(path.join(root, "src/render/materials.ts"), "utf8");
-      return ["gridTexture", "grainNormalTexture", "worldGridUVs"].map((name) => {
+      return ["gridTexture", "worldGridUVs"].map((name) => {
         const start = source.indexOf(`function ${name}`);
         if (start < 0) throw new Error(`${root}/materials.ts has no ${name}.`);
         let depth = 0;
@@ -423,7 +428,7 @@ describe("starter visual floor", () => {
     expect(contrast?.compare?.minDelta).toBeGreaterThanOrEqual(80);
   });
 
-  it("should tell the generated project what the arena is and what replaced the coast", async () => {
+  it("should tell the generated project where the test arena and its grid live", async () => {
     const [arena, play, instructions, mirror] = await Promise.all([
       readFile(path.join(starter, "src/render/arena.ts"), "utf8"),
       readFile(path.join(starter, "src/scenes/Play.ts"), "utf8"),
@@ -431,7 +436,7 @@ describe("starter visual floor", () => {
       readFile(path.join(starter, "CLAUDE.md"), "utf8"),
     ]);
     // The generated instructions are the product: an agent editing this game has to be told the
-    // scene is a test arena and where its parts live, or it will go looking for the coast.
+    // scene is a test arena and where its parts live.
     for (const text of [instructions, mirror]) {
       expect(text).toContain("arena.ts");
       expect(text).toContain("test arena");
@@ -564,74 +569,59 @@ function cssDeclaration(rule: string | undefined, property: string): string | un
     ?.trim();
 }
 
-describe("platformer translucent surfaces and gradient sky", () => {
-  it("enables transparency only below full opacity and preserves material caching", () => {
-    expect(flat(0xffffff, { opacity: 0.55 }).transparent).toBe(true);
-    expect(flat(0xffffff, { opacity: 1 }).transparent).toBe(false);
-    expect(flat(0xffffff).transparent).toBe(false);
-    expect(flat(0xffffff, { opacity: 0.55 })).toBe(flat(0xffffff, { opacity: 0.55 }));
+// The platformer left the translucent flat materials and the gradient sky photograph-free bake for the
+// test-lab look (PRD-929): every surface is a metre-grid material coloured only from `palette.ts`,
+// and the sky is the generated atmosphere. These two cases keep what the old pair proved: the
+// materials stay opaque and cached singletons keyed on the palette, and the sky stays a filterable
+// linear-pipeline environment that the scene and its image-based light share.
+describe("platformer test-lab materials and procedural sky", () => {
+  it("colours every grid material from the palette and keeps them opaque singletons", () => {
+    for (const [material, color] of [
+      [propMaterial, palette.accent],
+      [runnerMaterial, palette.runner],
+      [hazardMaterial, palette.hazard],
+    ] as const) {
+      expect(material.color.getHex()).toBe(color);
+    }
+    // The floor and the structure take the palette through their grid texture, not a tint.
+    for (const material of [floorMaterial, structureMaterial]) {
+      expect(material.map).not.toBeNull();
+      expect(material.color.getHex()).toBe(0xffffff);
+    }
+    for (const material of [
+      floorMaterial,
+      structureMaterial,
+      propMaterial,
+      runnerMaterial,
+      hazardMaterial,
+    ])
+      expect(material.transparent).toBe(false);
   });
 
-  it("uses a filterable gradient background and a separately measured linear sky environment", () => {
-    const sky = skyTexture();
-    const { data, width, height } = sky.image;
-    if (!(data instanceof Uint8Array)) throw new Error("Sky texture must contain byte data.");
-    const colorAt = (row: number) => Array.from(data.slice(row * width * 4, row * width * 4 + 3));
-    const closeTo = (actual: number[], color: Color) => {
-      for (const [index, value] of color.clone().convertLinearToSRGB().toArray().entries()) {
-        expect(Math.abs((actual[index] ?? 0) - Math.round(value * 255))).toBeLessThanOrEqual(1);
-      }
-    };
-    expect(sky.mapping).toBe(EquirectangularReflectionMapping);
-    expect(sky.colorSpace).toBe(SRGBColorSpace);
-    expect(sky.type).toBe(UnsignedByteType);
-    expect(width).toBeGreaterThanOrEqual(64);
-    expect(width / 4).toBeGreaterThanOrEqual(16);
-    closeTo(colorAt(height - 1), new Color(palette.skyHigh));
-    closeTo(colorAt(Math.floor((height - 1) / 2)), new Color(palette.horizon));
-    closeTo(colorAt(0), new Color(palette.skyHigh).lerp(new Color(palette.horizon), 0.45));
-    expect(Array.from(data).every((value) => Number.isFinite(value) && value > 0)).toBe(true);
-    const environment = skyEnvironment();
-    expect(environment.type).toBe(HalfFloatType);
-    expect(environment.colorSpace).toBe(LinearSRGBColorSpace);
+  it("builds a filterable byte environment that the background and the light share", () => {
+    const scene = new Scene();
+    setupSky(scene, true);
+    const environment = scene.environment;
+    if (environment === null) throw new Error("setupSky must set scene.environment.");
+    expect(scene.background).toBe(environment);
     expect(environment.mapping).toBe(EquirectangularReflectionMapping);
+    expect(environment.colorSpace).toBe(SRGBColorSpace);
     expect(environment.minFilter).toBe(LinearFilter);
     expect(environment.magFilter).toBe(LinearFilter);
-    const image = environment.image;
-    expect(image.width).toBeGreaterThanOrEqual(64);
-    if (!(image.data instanceof Uint16Array))
-      throw new Error("Environment must contain half floats.");
-    for (const [upper, fill] of [
-      [true, [0.355, 0.423, 0.627]],
-      [false, [0.68, 0.67, 0.633]],
-    ] as const) {
-      const sums = [0, 0, 0];
-      let weights = 0;
-      for (let row = 0; row < image.height; row += 1) {
-        const elevation = (row / (image.height - 1) - 0.5) * Math.PI;
-        if (elevation >= 0 !== upper) continue;
-        const weight = Math.abs(Math.cos(elevation));
-        for (let column = 0; column < image.width; column += 1) {
-          weights += weight;
-          for (let channel = 0; channel < 3; channel += 1) {
-            const half = image.data[(row * image.width + column) * 4 + channel];
-            if (half === undefined) throw new Error("Missing environment sample.");
-            sums[channel] = (sums[channel] ?? 0) + DataUtils.fromHalfFloat(half) * weight;
-          }
-        }
-      }
-      for (const [channel, expected] of fill.entries()) {
-        expect(Math.abs((sums[channel] ?? 0) / weights - expected) / expected).toBeLessThan(0.02);
-      }
-    }
-    const scene = new Scene();
-    setupSky(scene, sky, environment);
-    expect(scene.background).toBe(sky);
-    expect(scene.environment).toBe(environment);
-    expect(scene.backgroundIntensity).toBe(1);
-    expect(scene.environmentIntensity).toBe(1);
-    expect(sky.colorSpace).toBe(SRGBColorSpace);
-    sky.dispose();
+    const { data, width, height } = environment.image as {
+      data: unknown;
+      width: number;
+      height: number;
+    };
+    expect(width).toBeGreaterThanOrEqual(64);
+    expect(height).toBeGreaterThanOrEqual(32);
+    if (!(data instanceof Uint8Array)) throw new Error("The sky bake must contain byte data.");
+    expect(Array.from(data).every((value) => Number.isFinite(value))).toBe(true);
+    // The bake stores radiance divided by 4, so the light and the background read it back at 4.
+    expect(scene.environmentIntensity).toBe(4);
+    expect(scene.backgroundIntensity).toBe(4);
+    // A software adapter draws the bake itself; a real adapter swaps in the atmosphere node.
+    expect(scene.backgroundNode).toBeNull();
     environment.dispose();
   });
 });

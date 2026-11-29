@@ -1269,11 +1269,11 @@ importers:
         specifier: 'catalog:'
         version: 0.9.14(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
       threenative-asset-mcp:
-        specifier: 0.22.0
-        version: 0.22.0(@types/node@20.19.43)
+        specifier: 0.23.1
+        version: 0.23.1(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
       threenative-sculpt-mcp:
-        specifier: 0.2.3
-        version: 0.2.3(@types/node@20.19.43)
+        specifier: 0.2.4
+        version: 0.2.4(@types/node@20.19.43)
       zustand:
         specifier: 'catalog:'
         version: 5.0.14(@types/react@19.2.0)(react@19.2.0)
@@ -3123,18 +3123,6 @@ packages:
       three:
         optional: true
 
-  '@threenative/playtest@0.3.2':
-    resolution: {integrity: sha512-v2ALGs+ZgWh2cZ9a2ekj8//UUz3D8UuMHTUfFJ5y5wln/0Q8+KDQrK+YsaIQhmAa538NXv2f3+IQOafUp+hK7g==}
-    hasBin: true
-    peerDependencies:
-      playwright: '>=1.60.0 <2'
-      three: 0.187.0
-    peerDependenciesMeta:
-      playwright:
-        optional: true
-      three:
-        optional: true
-
   '@threenative/runtime-native@0.2.0':
     resolution: {integrity: sha512-po6dPzNgWy/wBNO/0I3KwNuHlqxzBagtzbDnIMnDYqMdneyeBm0VAd0SK4WT/FXndyeNoHps7YOkTxR0FiN7nQ==}
 
@@ -3457,9 +3445,6 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
-  ag-psd@31.0.3:
-    resolution: {integrity: sha512-THDYK+WK1F5GOH4G0l4wkQRc0Cyq5tnxIwBezACKwa6idKygphnGgMISr4lmW6n0Q89ceoqpdPZQF3Y7TL1pgg==}
-
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
     peerDependencies:
@@ -3487,9 +3472,6 @@ packages:
   balanced-match@4.0.4:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
-
-  base64-js@1.5.1:
-    resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
 
   baseline-browser-mapping@2.11.30:
     resolution: {integrity: sha512-YJs6Pz17RMNv8HoyKREtCY38E3BV1nPkWVmIb+XN1uHC1Vqt3KZCH/uJH9ZKRoiKb/icZ6tvehyee6RZNbFfRA==}
@@ -4333,9 +4315,6 @@ packages:
   package-manager-detector@1.8.0:
     resolution: {integrity: sha512-yQA4H19AmPEoMUeavPMDIe1higySl/gH/yaQrkT/s07Qp+7pp2hYz30N3z2l5BkjVkF9Ow6o0wjJamm2y7Sn0A==}
 
-  pako@2.1.0:
-    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
-
   pako@2.2.0:
     resolution: {integrity: sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==}
 
@@ -4382,18 +4361,8 @@ packages:
   pkg-types@1.3.1:
     resolution: {integrity: sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==}
 
-  playwright-core@1.62.0:
-    resolution: {integrity: sha512-nsNRyq0r2zsG8AcRHWknc9QRA5XCueC7gWMrs+Gx2tlZn9hcl8zudfh00lhJPY1DE7NmZ6bDsT9g2yey8mXljA==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   playwright-core@1.62.1:
     resolution: {integrity: sha512-wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw==}
-    engines: {node: '>=20'}
-    hasBin: true
-
-  playwright@1.62.0:
-    resolution: {integrity: sha512-Z14dG305dgaLu6foB1TXQagFiW8JfSUIUaUuPaKQ6NtBPKF1P/qXcqfh6c6K/icPqdy37JmjbiBXf6JNg6Sylw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -4655,21 +4624,20 @@ packages:
     peerDependencies:
       three: 0.187.0
 
-  three-mesh-bvh@0.9.18:
-    resolution: {integrity: sha512-S76hOBnsSG4jsuEyCu98K63klONG4NwJANabPY1LUD5l7oUgu2xtKC0IwnX/XyPzo4YZ1D7ZU+gHVA479UdQmA==}
-    peerDependencies:
-      three: 0.187.0
-
   three@0.187.0:
     resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
 
-  threenative-asset-mcp@0.22.0:
-    resolution: {integrity: sha512-8yzW4gXJIctrACdWx0BLgVos1Uq47lfvqe0UYUlmqP/+fcZ1U7iFFYruzTtTK0DK3dtN/fFQo6Q7uWusZdrKVg==}
+  threenative-asset-mcp@0.23.1:
+    resolution: {integrity: sha512-zhj5FEmprv4PNdrJuIFG90DYmUlpezznUx8vVnSkhe6oOkQBXVYmJJwOAMt9+89JNbXPhv0eEhi536PHrK5cCw==}
     engines: {node: '>=20.19.0'}
     hasBin: true
+    peerDependencies:
+      '@threenative/playtest': '>=0.3.2 <0.4.0'
+      playwright: ^1.62.0
+      three: 0.187.0
 
-  threenative-sculpt-mcp@0.2.3:
-    resolution: {integrity: sha512-34FcQ/8zGbWZ90mqM6AkbMI318wQYk84JR2A6sqKob+emjaigvxa9n57b4hjmALuuGmjdfP+RahbhbzJfc6vDQ==}
+  threenative-sculpt-mcp@0.2.4:
+    resolution: {integrity: sha512-dcuxW+AjFH67O+z70IC0rjMjJcxVnfqYh3wWoBZLdM12PXPrdG+b/kEFYoQCPsJw8+VKmBA1ucPJN5PE7Q8OJA==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -4959,9 +4927,6 @@ packages:
     engines: {node: '>=18.0.0'}
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
-
-  zod@4.3.6:
-    resolution: {integrity: sha512-rftlrkhHZOcjDwkGlnUtZZkvaPHCsDATp4pGpuOOMDaTdDDXF91wuVDJoWoPsKX/3YPQ5fHuF3STjcYyKr+Qhg==}
 
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
@@ -5642,7 +5607,7 @@ snapshots:
     dependencies:
       zod: 4.4.3
 
-  '@modelcontextprotocol/sdk@1.31.0(zod@4.3.6)':
+  '@modelcontextprotocol/sdk@1.31.0(zod@4.4.3)':
     dependencies:
       '@hono/node-server': 2.1.1(hono@4.13.5)
       ajv: 8.20.0
@@ -5659,8 +5624,8 @@ snapshots:
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
       raw-body: 3.0.2
-      zod: 4.3.6
-      zod-to-json-schema: 3.25.2(zod@4.3.6)
+      zod: 4.4.3
+      zod-to-json-schema: 3.25.2(zod@4.4.3)
     transitivePeerDependencies:
       - supports-color
 
@@ -5992,13 +5957,6 @@ snapshots:
       playwright: 1.62.1
       three: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
 
-  '@threenative/playtest@0.3.2(playwright@1.62.0)(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))':
-    dependencies:
-      pngjs: 7.0.0
-    optionalDependencies:
-      playwright: 1.62.0
-      three: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
-
   '@threenative/runtime-native@0.2.0':
     dependencies:
       pngjs: 7.0.0
@@ -6313,11 +6271,6 @@ snapshots:
 
   acorn@8.18.0: {}
 
-  ag-psd@31.0.3:
-    dependencies:
-      base64-js: 1.5.1
-      pako: 2.1.0
-
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:
       ajv: 8.20.0
@@ -6347,8 +6300,6 @@ snapshots:
       js-tokens: 10.0.0
 
   balanced-match@4.0.4: {}
-
-  base64-js@1.5.1: {}
 
   baseline-browser-mapping@2.11.30: {}
 
@@ -7205,8 +7156,6 @@ snapshots:
 
   package-manager-detector@1.8.0: {}
 
-  pako@2.1.0: {}
-
   pako@2.2.0: {}
 
   parse-headers@2.0.6: {}
@@ -7237,15 +7186,7 @@ snapshots:
       mlly: 1.8.2
       pathe: 2.0.3
 
-  playwright-core@1.62.0: {}
-
   playwright-core@1.62.1: {}
-
-  playwright@1.62.0:
-    dependencies:
-      playwright-core: 1.62.0
-    optionalDependencies:
-      fsevents: 2.3.2
 
   playwright@1.62.1:
     dependencies:
@@ -7565,36 +7506,30 @@ snapshots:
     dependencies:
       three: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
 
-  three-mesh-bvh@0.9.18(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)):
-    dependencies:
-      three: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
-
   three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119): {}
 
-  threenative-asset-mcp@0.22.0(@types/node@20.19.43):
+  threenative-asset-mcp@0.23.1(@threenative/playtest@packages+playtest)(@types/node@20.19.43)(playwright@1.62.1)(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)):
     dependencies:
       '@gltf-transform/core': 4.4.2
       '@gltf-transform/extensions': 4.4.2
       '@gltf-transform/functions': 4.4.2(@types/node@20.19.43)
       '@modelcontextprotocol/server': 2.0.0
-      '@threenative/playtest': 0.3.2(playwright@1.62.0)(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
+      '@threenative/playtest': link:packages/playtest
       '@zip.js/zip.js': 2.8.34
-      ag-psd: 31.0.3
       meshoptimizer: 1.1.1
-      playwright: 1.62.0
+      playwright: 1.62.1
       sharp: 0.35.4(@types/node@20.19.43)
       three: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
-      three-mesh-bvh: 0.9.18(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
       yaml: 2.9.1
       zod: 4.4.3
     transitivePeerDependencies:
       - '@types/node'
 
-  threenative-sculpt-mcp@0.2.3(@types/node@20.19.43):
+  threenative-sculpt-mcp@0.2.4(@types/node@20.19.43):
     dependencies:
-      '@modelcontextprotocol/sdk': 1.31.0(zod@4.3.6)
+      '@modelcontextprotocol/sdk': 1.31.0(zod@4.4.3)
       sharp: 0.35.4(@types/node@20.19.43)
-      zod: 4.3.6
+      zod: 4.4.3
     transitivePeerDependencies:
       - '@cfworker/json-schema'
       - '@types/node'
@@ -7869,15 +7804,13 @@ snapshots:
       cookie: 1.1.1
       youch-core: 0.3.3
 
-  zod-to-json-schema@3.25.2(zod@4.3.6):
+  zod-to-json-schema@3.25.2(zod@4.4.3):
     dependencies:
-      zod: 4.3.6
+      zod: 4.4.3
 
   zod-validation-error@4.0.2(zod@4.4.3):
     dependencies:
       zod: 4.4.3
-
-  zod@4.3.6: {}
 
   zod@4.4.3: {}
 

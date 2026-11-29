@@ -4,6 +4,8 @@ export type Blip = { id: number; x: number; z: number; alive: boolean };
 export type GameState = {
   aiming: boolean;
   ammo: number;
+  /** Hand grenades left. */
+  grenades: number;
   distanceMoved: number;
   health: number;
   hitFlash: number;

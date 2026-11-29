@@ -15,7 +15,7 @@ import { CAR, type CarBody, FEEL } from "./CarBody.js";
  * and the same drift takes over. A sharp corner taken flat out steps the tail out; a wide one,
  * taken on part lock, does not.
  *
- * Detection and score follow VDrift (`src/game.cpp:2595-2637`, `src/timer.h:158,212`): an angle
+ * Detection and score follow VDrift (card `vdrift/drift-scoring`): an angle
  * with a wide hysteresis band, a spin past a right angle voids the chain, and a banked drift
  * scores its distance plus a peak speed and a peak angle bonus. The angle is the rear axle's
  * slip, not the chassis's: on this car's steering lock a tight turn on full grip already points
@@ -59,14 +59,17 @@ export const DRIFT = {
   kickTicks: 9,
   /** The brake impulse while the handbrake kicks: enough to load the nose, not to stop the car. */
   handbrake: 8,
-  /** Below this the handbrake is only a brake, in m/s. VDrift's 10 m/s, scaled to a 17 m/s car. */
+  /** Below this the handbrake is only a brake, in m/s. VDrift's 10 m/s (`src/game.cpp:2624`), scaled to a 17 m/s car. */
   minSpeed: 6,
-  /** VDrift's thresholds, radians of slip. */
+  /** VDrift's thresholds, radians of slip: enter 0.2 (`src/game.cpp:2634`), exit 0.1 (`src/game.cpp:2635`). */
   enterAngle: 0.2,
   exitAngle: 0.1,
   /** Past a right angle the slide is a spin, and it scores nothing. */
   spinAngle: Math.PI / 2,
-  /** VDrift's bank bonus weights, and the distance a drift must cover to be banked. */
+  /**
+   * VDrift's bank bonus weights (`src/timer.h:212`: half the peak speed, 40 per pi of peak angle), and
+   * the score a drift must reach to be banked (`src/timer.h:158`).
+   */
   speedBonus: 0.5,
   angleBonus: 40,
   bankThreshold: 5,

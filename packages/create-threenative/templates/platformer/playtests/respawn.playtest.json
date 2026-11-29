@@ -11,7 +11,7 @@
   "steps": [
     {
       "kind": "input",
-      "label": "off-the-meadow",
+      "label": "off-the-deck",
       "press": "ArrowRight",
       "holdTicks": 230,
       "release": true

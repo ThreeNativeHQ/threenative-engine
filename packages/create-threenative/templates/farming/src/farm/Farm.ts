@@ -2,9 +2,9 @@
 // decisions, no Three.js and no input. `scenes/Play.ts` feeds it what the farmer did and draws
 // what it says.
 //
-// Reference: harvest-moon-64 cards `shipping-income` (game.c:2492 and :2767: the bin is paid once,
-// in the end-of-day sequence, and clamped at a ceiling) and `stamina-budget` (game.c:2543: the
-// next morning restores stamina to its maximum).
+// Harvest Moon 64 `shipping-income`: src/game/game.c:2492 and src/game/game.c:2767
+// pay the bin once at the day boundary and clamp the balance.
+// `stamina-budget`: src/game/game.c:2543 restores stamina to its maximum the next morning.
 import { CROPS, CROP_IDS, type CropId } from "./crops.js";
 import { Field, type ITile, isRipe } from "./field.js";
 import {

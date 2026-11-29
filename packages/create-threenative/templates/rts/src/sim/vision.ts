@@ -13,13 +13,16 @@ export function updateVision(game: Game): void {
     // Over the live list rather than `own()`, which would filter a fresh array per player per tick.
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (e === undefined || e.team !== player.team || e.hp <= 0 || e.garrisonId) continue;
+      // Warzone 2100 sensor-range-circle: unbuilt structures withhold vision, src/visibility.cpp:548.
+      if (e === undefined || e.team !== player.team || e.hp <= 0 || e.garrisonId || !e.built)
+        continue;
       const radius = TYPES[e.type].sight;
       const cx = Math.floor((e.x + HALF) / game.cell);
       const cz = Math.floor((e.z + HALF) / game.cell);
       const rr = Math.ceil(radius / game.cell);
       for (let z = Math.max(0, cz - rr); z < Math.min(size, cz + rr + 1); z++) {
         for (let x = Math.max(0, cx - rr); x < Math.min(size, cx + rr + 1); x++) {
+          // Circular sensor reveal and persistent exploration. Warzone 2100: src/visibility.cpp:554.
           if ((x - cx) ** 2 + (z - cz) ** 2 > rr * rr) continue;
           player.visible[z * size + x] = 1;
           player.explored[z * size + x] = 1;

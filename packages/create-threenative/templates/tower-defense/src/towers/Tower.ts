@@ -33,7 +33,7 @@ export interface ITowerWorld {
 }
 
 const RANGE_QUERY_HEIGHT = 0.6;
-/** Towers are drawn a quarter larger than Bastion's, for the same reason the walkers are. */
+/** Towers are drawn larger so their silhouettes read from the overhead camera. */
 const SIZE = 1.25;
 
 export class Tower {

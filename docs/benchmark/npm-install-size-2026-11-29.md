@@ -213,3 +213,15 @@ This is not a supported path, because a game needs the kit toolchain. It is meas
 4. ⭐⭐⭐⭐ Lazy-load `ag-psd` in the asset MCP. Saves 5.0 MB.
 5. ⭐⭐⭐ Move the 3 TypeScript 6 call sites to `@babel/parser`. Saves 4.3 MB.
 6. ⭐⭐⭐ Add the `lightningcss` and `rapier` overrides to the kits. Saves 5.9 MB. Needs a Tailwind build and a typecheck.
+
+## 7. Re-measure: PR #808 candidate (2026-11-29)
+
+Same method as section 1, on the candidate cohort: `@threenative/core` and `create-threenative` packed with `pnpm pack` from PR #808 head `14e6e5591` (rebased onto #806), the published `threenative-asset-mcp@0.23.1`, the published `threenative-sculpt-mcp@0.2.3`, starter kit, empty pnpm store, Linux x64.
+
+| Stage | MB gz | Tarballs | 25 Mbps |
+|---|---|---|---|
+| Published 0.2.32 | 160.9 | 466 | 51 s |
+| PR #808 before #806 (`cb8da4fe6`) | 113.5 | 311 | 36 s |
+| PR #808 on #806 (`14e6e5591`) | **110.9** | **311** | 35 s |
+
+The starter fetches no #806 character archive. One copy each of `three`, `playwright`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. `zod` still has two copies, because sculpt MCP 0.2.3 pins 4.3.6. The TypeScript 6 cut in section 3.3 did not hold: `create-threenative/dist/quality.js` runs `@typescript-eslint/parser`, which needs the TypeScript 6 JS API (PRD-942 Decisions).

@@ -13617,16 +13617,39 @@
   ],
   "starterKits": [
     {
-      "blurb": "A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet.",
+      "blurb": "Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment.",
       "name": "action-rpg",
-      "title": "Action RPG",
-      "words": ["action-rpg", "diablo", "arpg", "hack-and-slash", "dungeon-crawler"]
+      "title": "Melee RPG",
+      "words": [
+        "action-rpg",
+        "diablo",
+        "arpg",
+        "hack-and-slash",
+        "dungeon-crawler",
+        "gothic-ii",
+        "gothic 2"
+      ]
     },
     {
-      "blurb": "Wren crosses a sunlit clearing and a three-room moss dungeon with lock-on sword combat, a shield, a block-and-switch puzzle, a small key and the Stone Warden mini-boss.",
+      "blurb": "A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time.",
       "name": "adventure",
-      "title": "Lantern Vale",
+      "title": "Action adventure",
       "words": ["adventure", "zelda", "ocarina", "action-adventure"]
+    },
+    {
+      "blurb": "Two fighters on a grid arena: a locked axis, sidesteps, high, mid and low attacks, guard by holding back, a launcher and juggles, hitlag, life bars, a round clock and best of three.",
+      "name": "arena-fighter",
+      "title": "Arena fighter",
+      "words": [
+        "arena-fighter",
+        "tekken",
+        "virtua-fighter",
+        "soulcalibur",
+        "bushido-blade",
+        "3d-fighter",
+        "one-on-one",
+        "versus-fighter"
+      ]
     },
     {
       "blurb": "A dice board for four: ring spaces, a shortcut junction, coin spaces, a moving star, three CPU rivals and a minigame after every turn.",
@@ -13649,15 +13672,15 @@
       ]
     },
     {
-      "blurb": "A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks.",
+      "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
       "name": "collectathon",
-      "title": "Hop Garden",
-      "words": ["collectathon", "mario", "sm64", "super-mario", "3d-platformer"]
+      "title": "Collectathon",
+      "words": ["collectathon", "mario", "sm64", "super-mario", "super-mario-64", "3d-platformer"]
     },
     {
-      "blurb": "A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep.",
+      "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
       "name": "farming",
-      "title": "Farm life",
+      "title": "Crop Cycle",
       "words": [
         "farming",
         "harvest-moon",
@@ -13684,10 +13707,25 @@
       ]
     },
     {
-      "blurb": "Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band.",
+      "blurb": "After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band.",
       "name": "kart",
-      "title": "Clover Cup",
-      "words": ["kart-racer", "mario-kart", "mariokart", "mk64", "kart"]
+      "title": "Kart race",
+      "words": ["kart-racer", "mario-kart", "mariokart", "mario-kart-64", "mk64", "kart"]
+    },
+    {
+      "blurb": "A grey-grid map that opens up as you explore: an ability that opens a gate, a chasm only a glide crosses, a health upgrade, save points that take you back, and a sentry that makes health matter.",
+      "name": "metroidvania",
+      "title": "Metroidvania",
+      "words": [
+        "metroidvania",
+        "metroid",
+        "metroid-prime",
+        "castlevania",
+        "soul-reaver",
+        "legacy-of-kain",
+        "ability-gated",
+        "backtracking"
+      ]
     },
     {
       "blurb": "Inspired by modern military shooters: a grey-grid yard held by five soldiers: stances, a sprint budget, aim down sights, spread and recoil, a regenerating shield over health, grenades with a fuse, and cover that stops rounds.",
@@ -13722,6 +13760,23 @@
       ]
     },
     {
+      "blurb": "Grey-grid planetoids in the sky: gravity toward the nearest body, running round a small sphere, jumps between gravity fields, a spin attack, launch pads, shards and a fall-out reset.",
+      "name": "planet-platformer",
+      "title": "Planet platformer",
+      "words": [
+        "planet-platformer",
+        "super-mario-galaxy",
+        "super-mario-galaxy-2",
+        "mario-galaxy",
+        "smg",
+        "smg2",
+        "galaxy",
+        "planetoid",
+        "spherical-gravity",
+        "gravity-platformer"
+      ]
+    },
+    {
       "blurb": "A floating grid stage, two fighters and a CPU: damage percent, knockback by percent and weight, double jump, fast fall, shield and roll, ledges, blast zones and stocks.",
       "name": "platform-fighter",
       "title": "Platform fighter",
@@ -13735,22 +13790,53 @@
       ]
     },
     {
-      "blurb": "A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump.",
+      "blurb": "A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash.",
       "name": "platformer",
-      "title": "Fox Dash",
-      "words": ["platformer"]
+      "title": "3D platformer",
+      "words": [
+        "platformer",
+        "3d-platformer",
+        "mario",
+        "super-mario-64",
+        "sm64",
+        "crash",
+        "crash-bandicoot",
+        "jump-and-run"
+      ]
     },
     {
-      "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
+      "blurb": "A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets.",
+      "name": "portal-puzzle",
+      "title": "Portal puzzle",
+      "words": [
+        "portal-puzzle",
+        "portal",
+        "portal-2",
+        "portal-gun",
+        "test-chamber",
+        "first-person-puzzle",
+        "physics-puzzle"
+      ]
+    },
+    {
+      "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
       "name": "puzzle",
-      "title": "Physics puzzle",
-      "words": ["physics-puzzle"]
+      "title": "Crate-Push Puzzle",
+      "words": ["physics-puzzle", "box-push", "crate-push", "sokoban-style"]
     },
     {
-      "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
+      "blurb": "A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow.",
       "name": "racing",
       "title": "Circuit racing",
-      "words": ["racing"]
+      "words": [
+        "racing",
+        "need-for-speed",
+        "nfs",
+        "most-wanted",
+        "vdrift",
+        "nascar-98",
+        "slipstream"
+      ]
     },
     {
       "blurb": "A ship flies a spline rail while you steer a bounded offset: boost and brake, a barrel roll that turns shots back, rapid lasers, a charged lock-on shot, enemy waves and a boss with weak points.",
@@ -13765,12 +13851,6 @@
         "space-shooter",
         "arwing-like"
       ]
-    },
-    {
-      "blurb": "A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer.",
-      "name": "rain",
-      "title": "Rain",
-      "words": ["rain"]
     },
     {
       "blurb": "A grid-material stage with a beat clock and a teacher who calls a line of button prompts: answer on the beat, graded cool, good, bad or miss, ride a rating meter up to freestyle or fall off the bottom.",
@@ -13788,6 +13868,20 @@
       ]
     },
     {
+      "blurb": "A grey-grid dungeon, one step per turn: monsters move only when you do, every descent is a new random floor, items lie on the floor, and a death sends the run back to floor 1 with nothing.",
+      "name": "roguelike",
+      "title": "Roguelike",
+      "words": [
+        "roguelike",
+        "roguelite",
+        "azure-dreams",
+        "dark-cloud",
+        "mystery-dungeon",
+        "turn-based-roguelike",
+        "permadeath"
+      ]
+    },
+    {
       "blurb": "A grey-grid camp and ruin: three-second combat rounds with a d20 roll against defense, a party of three that follows its leader, a conversation with a skill check, skills that rise with use and a quest log.",
       "name": "rpg",
       "title": "Party RPG",
@@ -13802,34 +13896,62 @@
       ]
     },
     {
-      "blurb": "Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/.",
+      "blurb": "Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders.",
       "name": "rts",
       "title": "Real-time strategy",
-      "words": ["rts"]
+      "words": [
+        "rts",
+        "real-time-strategy",
+        "warzone-2100",
+        "command-and-conquer-generals-zero-hour",
+        "command-and-conquer",
+        "generals",
+        "zero-hour"
+      ]
     },
     {
-      "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
+      "blurb": "Switch lanes and jump over obstacles on a track that builds ahead of you.",
       "name": "runner",
-      "title": "Endless runner",
-      "words": ["endless-runner"]
+      "title": "Obstacle Runner",
+      "words": ["endless-runner", "subway-surfers", "runner", "lane-runner"]
     },
     {
-      "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",
+      "blurb": "A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks.",
       "name": "sailing",
       "title": "Sailing",
-      "words": ["sailing"]
+      "words": [
+        "sailing",
+        "sail",
+        "wind-waker",
+        "the-legend-of-zelda-the-wind-waker",
+        "zelda-wind-waker",
+        "boat",
+        "ship",
+        "regatta",
+        "tacking"
+      ]
     },
     {
-      "blurb": "Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you.",
+      "blurb": "Counter-Strike and Quake III style arena shooter on a grey grid: patrolling soldiers, hold-to-fire rifle with recoil, aim down the sights, reload, crouch, stairs, decks and scoring plates.",
       "name": "shooter",
       "title": "First-person shooter",
-      "words": ["shooter"]
+      "words": ["shooter", "counter-strike", "cs", "quake", "fps", "first-person-shooter"]
     },
     {
-      "blurb": "Deformable snow that remembers every footstep, a ball that carves its own track, and weather you can turn into a blizzard.",
-      "name": "snow",
-      "title": "Snow glade",
-      "words": ["snow"]
+      "blurb": "A grey-grid field and a swarm of small followers: whistle to call them, throw them at a target, crews that carry loads home by count, a predator that eats them, and a day that ends at sunset.",
+      "name": "squad-commander",
+      "title": "Squad commander",
+      "words": [
+        "squad-commander",
+        "pikmin",
+        "pikmin-2",
+        "pikmin-3",
+        "swarm",
+        "squad",
+        "commander",
+        "followers",
+        "whistle-and-throw"
+      ]
     },
     {
       "blurb": "A grey-grid compound of patrolling guards: vision cones, suspicion, alert phases, noise, takedowns, bodies that raise the alarm, a radar and an extraction.",
@@ -13843,6 +13965,21 @@
         "splinter-cell",
         "tenchu",
         "infiltration"
+      ]
+    },
+    {
+      "blurb": "A block world you dig and build in: dig time per tool and block, a pack, a recipe grid, health with drowning and fall damage, and a night that sends prowlers.",
+      "name": "survival-crafting",
+      "title": "Survival Crafting",
+      "words": [
+        "survival-crafting",
+        "survival",
+        "crafting",
+        "minecraft",
+        "minetest",
+        "luanti",
+        "voxel",
+        "sandbox-survival"
       ]
     },
     {
@@ -13866,10 +14003,34 @@
       "words": ["tomb-explorer", "tomb-raider", "tombraider", "lara-croft", "tomb-exploration"]
     },
     {
-      "blurb": "Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama.",
+      "blurb": "Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves.",
       "name": "tower-defense",
       "title": "Tower defense",
-      "words": ["strategy"]
+      "words": [
+        "tower-defense",
+        "casino-defender",
+        "tower defense",
+        "tower defence",
+        "tower-defence",
+        "td"
+      ]
+    },
+    {
+      "blurb": "A grey-grid battlefield where squad units spend time units to move, turn and crouch, shoot through cover, hold overwatch and trade shots with an enemy team that takes its own turn.",
+      "name": "turn-based-tactics",
+      "title": "Turn-based tactics",
+      "words": [
+        "tactics",
+        "ufo",
+        "ufo-alien-invasion",
+        "x-com",
+        "xcom",
+        "turn-based-tactics",
+        "turn-based",
+        "squad-tactics",
+        "overwatch",
+        "fire-emblem"
+      ]
     }
   ],
   "version": 2

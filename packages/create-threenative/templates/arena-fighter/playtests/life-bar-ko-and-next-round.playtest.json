@@ -1,0 +1,172 @@
+{
+  "name": "life-bar-ko-and-next-round",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "p1",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 8000,
+      "waitForResource": {
+        "gte": 0.3,
+        "id": "state",
+        "path": "time"
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["Digit6"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyK"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "finisher"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 30,
+      "release": true,
+      "label": "ko"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 220,
+      "release": true,
+      "label": "next-round"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 130,
+      "release": true,
+      "label": "fight"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "cpu.life",
+        "atSteps": [
+          {
+            "label": "ko",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundPhase",
+        "atSteps": [
+          {
+            "label": "ko",
+            "equals": "ko"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.wins",
+        "atSteps": [
+          {
+            "label": "ko",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundWinner",
+        "atSteps": [
+          {
+            "label": "ko",
+            "equals": "p1"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "round",
+        "atSteps": [
+          {
+            "label": "next-round",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundPhase",
+        "atSteps": [
+          {
+            "label": "next-round",
+            "equals": "intro"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.life",
+        "atSteps": [
+          {
+            "label": "next-round",
+            "equals": 100
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.wins",
+        "atSteps": [
+          {
+            "label": "next-round",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundPhase",
+        "atSteps": [
+          {
+            "label": "fight",
+            "equals": "fight"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "atStep": "ko",
+        "entity": "cpu",
+        "clip": "Death01",
+        "entered": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "name": "enemy-turn-acts",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "KeyX",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "KeyT",
+      "holdTicks": 1,
+      "release": true,
+      "label": "ended"
+    },
+    {
+      "label": "acted",
+      "waitForResource": {
+        "id": "state",
+        "path": "hostileActions",
+        "gte": 1
+      },
+      "release": true,
+      "timeoutMs": 40000
+    },
+    {
+      "label": "shot",
+      "waitForResource": {
+        "id": "state",
+        "path": "shots",
+        "gte": 1
+      },
+      "release": true,
+      "timeoutMs": 40000
+    },
+    {
+      "label": "returned",
+      "waitForResource": {
+        "id": "state",
+        "path": "turn",
+        "equals": "squad"
+      },
+      "release": true,
+      "timeoutMs": 60000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "handed-back"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": "squad"
+          },
+          {
+            "label": "acted",
+            "equals": "hostile"
+          },
+          {
+            "label": "handed-back",
+            "equals": "squad"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "round",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 1
+          },
+          {
+            "label": "handed-back",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "shots",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hostileActions",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "hostile.1",
+        "clip": "Rifle_Shoot",
+        "atStep": "shot",
+        "entered": true
+      }
+    ]
+  }
+}

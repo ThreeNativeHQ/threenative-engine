@@ -23,7 +23,7 @@
       { "id": "state", "path": "jumps", "gte": 1, "changed": true },
       { "id": "state", "path": "coyoteJumps", "gte": 1, "changed": true },
       {
-        "allowTrivial": "The jump clears the four-metre gap at x=30, so the fox is still on the far side of it and was never respawned.",
+        "allowTrivial": "The jump clears the four-metre gap at x=30, so the runner is still on the far side of it and was never respawned.",
         "id": "state",
         "path": "respawns",
         "equals": 0

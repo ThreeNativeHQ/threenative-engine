@@ -279,6 +279,26 @@
         "entity": "player",
         "minCount": 1
       }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "tilled-swing",
+            "equals": "Sword_Attack"
+          },
+          {
+            "label": "planted-swing",
+            "equals": "PickUp_Table"
+          },
+          {
+            "label": "watered-swing",
+            "equals": "Interact"
+          }
+        ]
+      }
     ]
   }
 }

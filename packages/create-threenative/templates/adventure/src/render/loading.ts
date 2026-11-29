@@ -14,14 +14,14 @@ import { palette } from "./palette.js";
 /* BEGIN THREENATIVE LOADING APPEARANCE */
 /** The five authoring points for this screen stay in this generated file. */
 export const loading = {
-  backgroundColor: palette.skyLow,
+  backgroundColor: palette.horizon,
   backgroundImage: undefined as string | undefined,
   enabled: true,
   fillImage: undefined as string | undefined,
   logoImage: undefined as string | undefined,
   progressColor: palette.accent,
   showStatus: false,
-  trackColor: palette.skyHigh,
+  trackColor: palette.floor,
   bar: {
     anchorX: 0.5,
     anchorY: 0.72,

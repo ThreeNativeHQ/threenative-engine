@@ -1,0 +1,121 @@
+{
+  "name": "fall-from-the-tower-costs-health",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "on-tower",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "landed",
+      "waitForResource": {
+        "id": "state",
+        "path": "fallDamage",
+        "gte": 1
+      },
+      "release": true,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "settled-down",
+      "waitTicks": 20,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "on-tower",
+            "equals": 20
+          },
+          {
+            "label": "landed",
+            "equals": 17
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "fallDamage",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hurtBy",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": "fall"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "air",
+        "atSteps": [
+          {
+            "label": "settled-down",
+            "equals": "ground"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "on-tower",
+            "equals": "fall"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "on-tower",
+            "equals": "Jump_Loop"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -20,7 +20,9 @@
   "assert": {
     "diagnostics": {
       "consoleErrorsOptOutReason": "The scenario intentionally blocks the renderer adapter, whose boot failure is the message being surfaced.",
-      "noConsoleErrors": false
+      "noConsoleErrors": false,
+      "noRuntimeDiagnostics": false,
+      "runtimeDiagnosticsOptOutReason": "The injected renderer outage is expected to emit TN_START_FAILED. This scenario asserts the specific visible fallback message and its legibility."
     },
     "hud": [
       {

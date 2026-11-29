@@ -1,0 +1,157 @@
+{
+  "name": "ability-opens-the-gate",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-gate",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "gate-shut",
+      "press": "ArrowDown",
+      "holdTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "at-ability",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "take",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "taken",
+      "waitTicks": 10,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "opened",
+      "waitTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "back-at-gate",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "through",
+      "press": "ArrowDown",
+      "holdTicks": 50,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "gateOpen",
+        "atSteps": [
+          {
+            "label": "gate-shut",
+            "equals": 0
+          },
+          {
+            "label": "taken",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "glide",
+        "atSteps": [
+          {
+            "label": "gate-shut",
+            "equals": 0
+          },
+          {
+            "label": "taken",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "zone",
+        "atSteps": [
+          {
+            "label": "gate-shut",
+            "equals": "gallery"
+          },
+          {
+            "label": "through",
+            "equals": "shortcut"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerZ",
+        "atSteps": [
+          {
+            "label": "gate-shut",
+            "lte": -9.3
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "taken",
+            "equals": "take"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "open",
+        "entity": "gate",
+        "minCount": 1
+      }
+    ]
+  }
+}

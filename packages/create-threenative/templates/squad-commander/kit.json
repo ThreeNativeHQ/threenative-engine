@@ -1,0 +1,17 @@
+{
+  "name": "squad-commander",
+  "title": "Squad commander",
+  "blurb": "A grey-grid field and a swarm of small followers: whistle to call them, throw them at a target, crews that carry loads home by count, a predator that eats them, and a day that ends at sunset.",
+  "genre": "squad-commander",
+  "aliases": [
+    "pikmin",
+    "pikmin-2",
+    "pikmin-3",
+    "swarm",
+    "squad",
+    "commander",
+    "followers",
+    "whistle-and-throw"
+  ],
+  "kit": true
+}

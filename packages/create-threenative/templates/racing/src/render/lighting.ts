@@ -11,7 +11,7 @@ import {
   sunLightTransmittance,
   temperatureColour,
 } from "./atmosphere.js";
-import { SKY_OPTIONS, SUN_DIRECTION } from "./sky.js";
+import { SUN_DIRECTION } from "./sky.js";
 
 /** The sun as Unreal's default level has it: 6 lux at 6500 K, tinted by the air it crosses. */
 function atmosphereSun(): DirectionalLight {
@@ -38,14 +38,13 @@ export function setupLighting(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
 
-  // The photo sky keeps the warm white matched by eye to its photographed midday sun.
-  const key = SKY_OPTIONS.sky === "photo" ? new DirectionalLight(0xfff1e0, 4.5) : atmosphereSun();
+  const key = atmosphereSun();
   key.position.copy(SUN_DIRECTION).multiplyScalar(40);
   key.castShadow = true;
   // One map fitted to the whole circuit rather than a cascade that follows the car: the racing line
   // never leaves a 36 m square, so 30 m of extent covers the road, the kerbs and the tyre walls at
   // 4096² — a centimetre a texel, which is what keeps the car's own shadow on the road readable.
-  // The treeline at 42 m and beyond is deliberately outside it; a tree's shadow is not what says
+  // Anything past 42 m is deliberately outside it; a far shadow is not what says
   // where the track is.
   const size = mobile ? 2048 : 4096;
   key.shadow.mapSize.set(size, size);

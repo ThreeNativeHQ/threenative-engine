@@ -1,0 +1,70 @@
+{
+  "name": "touch-holds-and-releases",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 10,
+  "subject": "leader",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": { "id": "state", "path": "dayTime", "gte": 0.5 },
+      "release": false,
+      "timeoutMs": 5000
+    },
+    {
+      "kind": "input",
+      "label": "aimed",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "whistled",
+      "pointers": [{ "id": 1, "x": 0.927, "y": 0.658 }],
+      "holdTicks": 15,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "pointers": [{ "id": 2, "x": 0.927, "y": 0.869 }],
+      "holdTicks": 15,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "released",
+      "pointers": [],
+      "holdTicks": 3,
+      "release": false
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "visibility": [
+      {
+        "entity": "touch-controls",
+        "present": true,
+        "allowTrivial": "Touch controls are visible at spawn before their input changes the squad."
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "squad",
+        "atSteps": [{ "label": "aimed", "equals": 6 }, { "label": "whistled", "equals": 9 }]
+      },
+      {
+        "id": "state",
+        "path": "thrown",
+        "atSteps": [{ "label": "holding", "equals": 0 }, { "label": "released", "equals": 1 }]
+      }
+    ]
+  }
+}

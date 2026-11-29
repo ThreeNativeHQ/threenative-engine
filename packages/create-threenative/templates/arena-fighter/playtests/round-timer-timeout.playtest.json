@@ -1,0 +1,122 @@
+{
+  "name": "round-timer-timeout",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "p1",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 8000,
+      "waitForResource": {
+        "gte": 0.3,
+        "id": "state",
+        "path": "time"
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["Digit7"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "last-second"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 30,
+      "release": true,
+      "label": "counting"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 40,
+      "release": true,
+      "label": "time"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "clock",
+        "atSteps": [
+          {
+            "label": "counting",
+            "lte": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundPhase",
+        "atSteps": [
+          {
+            "label": "counting",
+            "equals": "fight"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundPhase",
+        "atSteps": [
+          {
+            "label": "time",
+            "equals": "timeup"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "roundWinner",
+        "atSteps": [
+          {
+            "label": "time",
+            "equals": "p1"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.wins",
+        "atSteps": [
+          {
+            "label": "time",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "clock",
+        "atSteps": [
+          {
+            "label": "time",
+            "equals": 0
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -53,7 +53,7 @@
       {
         "id": "state",
         "path": "notice",
-        "atSteps": [{ "label": "queued", "textIncludes": "Surveyor queued" }]
+        "atSteps": [{ "label": "queued", "textIncludes": "Worker queued" }]
       },
       { "id": "state", "path": "supplyUsed", "gte": 24 }
     ],

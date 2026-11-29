@@ -1,0 +1,19 @@
+{
+  "name": "turn-based-tactics",
+  "title": "Turn-based tactics",
+  "blurb": "A grey-grid battlefield where squad units spend time units to move, turn and crouch, shoot through cover, hold overwatch and trade shots with an enemy team that takes its own turn.",
+  "genre": "tactics",
+  "aliases": [
+    "ufo",
+    "ufo-alien-invasion",
+    "x-com",
+    "xcom",
+    "tactics",
+    "turn-based-tactics",
+    "turn-based",
+    "squad-tactics",
+    "overwatch",
+    "fire-emblem"
+  ],
+  "kit": true
+}

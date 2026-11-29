@@ -1,0 +1,220 @@
+{
+  "name": "monster-bump-attack-and-answer",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "monster-east",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "placed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "hit-1",
+      "press": "ArrowRight",
+      "holdTicks": 6,
+      "release": true,
+      "screenshot": "hit-1"
+    },
+    {
+      "kind": "wait",
+      "label": "answered-1",
+      "waitTicks": 70,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "hit-2",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "answered-2",
+      "waitTicks": 70,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "hit-3",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "answered-3",
+      "waitTicks": 70,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "nearestHp",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 12
+          },
+          {
+            "label": "answered-1",
+            "equals": 8
+          },
+          {
+            "label": "answered-2",
+            "equals": 4
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hp",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 30
+          },
+          {
+            "label": "answered-1",
+            "equals": 25
+          },
+          {
+            "label": "answered-2",
+            "equals": 20
+          },
+          {
+            "label": "answered-3",
+            "equals": 20
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "monsterStrikes",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 0
+          },
+          {
+            "label": "answered-1",
+            "equals": 1
+          },
+          {
+            "label": "answered-2",
+            "equals": 2
+          },
+          {
+            "label": "answered-3",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "monsters",
+        "atSteps": [
+          {
+            "label": "answered-2",
+            "equals": 5
+          },
+          {
+            "label": "answered-3",
+            "equals": 4
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "kills",
+        "atSteps": [
+          {
+            "label": "answered-2",
+            "equals": 0
+          },
+          {
+            "label": "answered-3",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "answered-1",
+            "equals": 1
+          },
+          {
+            "label": "answered-3",
+            "equals": 3
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "hit-1",
+            "equals": "Punch_Jab"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "atStep": "answered-1",
+        "clip": "Punch_Jab",
+        "entered": true,
+        "entity": "player",
+        "finished": true
+      }
+    ]
+  }
+}

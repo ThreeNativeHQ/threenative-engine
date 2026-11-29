@@ -1,7 +1,7 @@
 /** Ground navigation, separate flight layer and safe production exits. */
 
 import type { Game } from "./game.js";
-import { HALF, waterBlocked } from "./terrain.js";
+import { HALF, onLooseGround, terrainHeight, waterBlocked } from "./terrain.js";
 import {
   type EntityType,
   type IEntity,
@@ -12,6 +12,60 @@ import {
   clamp,
   dist,
 } from "./types.js";
+
+const LOOSE_TERRAIN_PERCENT: Partial<Record<EntityType, number>> = {
+  worker: 65,
+  ranger: 85,
+  tank: 70,
+  // Warzone 2100 terrain-speed-cap: data/base/stats/terraintable.json:9.
+  hover: 150,
+  flak: 70,
+  medic: 85,
+};
+
+function tracked(entity: IEntity): boolean {
+  return entity.type === "tank" || entity.type === "flak";
+}
+
+export function baseMoveSpeed(game: Game, entity: IEntity): number {
+  const speed = TYPES[entity.type].speed ?? 0;
+  return tracked(entity) && (game.players[entity.team]?.research.tier ?? 0) >= 1
+    ? speed * 1.2
+    : speed;
+}
+
+/** The kit treats the last third of HP as heavily damaged. */
+export function heavilyDamaged(entity: IEntity): boolean {
+  return entity.hp <= entity.maxHp / 3;
+}
+
+function groundSpeed(
+  game: Game,
+  entity: IEntity,
+  speed: number,
+  dx: number,
+  dz: number,
+  distance: number,
+): number {
+  const traction = onLooseGround(entity.x, entity.z)
+    ? (LOOSE_TERRAIN_PERCENT[entity.type] ?? 100)
+    : 100;
+  const limit = entity.type === "hover" ? 10 : speed;
+  // Warzone 2100 terrain-speed-cap: src/droid.cpp:1826 and src/droid.cpp:1829.
+  const terrainSpeed = Math.min(limit, (speed * traction) / 100);
+  const ahead = Math.min(1, distance);
+  const rise =
+    terrainHeight(entity.x + (dx / distance) * ahead, entity.z + (dz / distance) * ahead) -
+    terrainHeight(entity.x, entity.z);
+  // Warzone 2100 slope-speed-penalty: 60-degree cutoff, src/move.cpp:1690 and src/move.cpp:1695.
+  const pitchFraction = Math.atan2(Math.abs(rise), ahead) / (Math.PI / 3);
+  const suspension = tracked(entity) && (game.players[entity.team]?.research.tier ?? 0) >= 2;
+  const slopeSpeed = terrainSpeed * Math.max(0, 1 - pitchFraction * (suspension ? 0.5 : 1));
+  // Warzone 2100 slope-speed-penalty: one-third loss at heavy damage, src/move.cpp:1723.
+  const damagedSpeed = heavilyDamaged(entity) ? slopeSpeed * (2 / 3) : slopeSpeed;
+  // Warzone 2100's cliff guard is 10 world units/s (src/move.cpp:1725), tuned here to 0.1 m/s.
+  return Math.max(Math.min(0.1, terrainSpeed), damagedSpeed);
+}
 
 /**
  * A unit's own waypoint store, born empty and grown by `travelEntity` to the longest route that
@@ -44,6 +98,7 @@ export function travelEntity(
   z: number,
   dt: number,
   stop = 0.5,
+  pace = Number.POSITIVE_INFINITY,
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(dt) || dt <= 0) return false;
   const toX = x - entity.x;
@@ -53,11 +108,11 @@ export function travelEntity(
     entity.moving = false;
     return true;
   }
-  const speed = TYPES[entity.type].speed ?? 0;
+  const speed = baseMoveSpeed(game, entity);
   if (entity.air) {
     const dx = toX;
     const dz = toZ;
-    const step = Math.min(speed * dt, Math.max(0, distance - stop));
+    const step = Math.min(Math.min(speed, pace) * dt, Math.max(0, distance - stop));
     entity.x = clamp(entity.x + (dx / distance) * step, -HALF + entity.r + 1, HALF - entity.r - 1);
     entity.z = clamp(entity.z + (dz / distance) * step, -HALF + entity.r + 1, HALF - entity.r - 1);
     entity.angle = Math.atan2(dx, dz);
@@ -159,7 +214,7 @@ export function travelEntity(
     entity.path.shift();
     return entity.pathAdjusted || distance <= stop + 0.4;
   }
-  const move = Math.min(speed * dt, dd);
+  const move = Math.min(Math.min(groundSpeed(game, entity, speed, dx, dz, dd), pace) * dt, dd);
   const nx = entity.x + (dx / dd) * move;
   const nz = entity.z + (dz / dd) * move;
   if (game.blocked(nx, nz, entity.r) && !game.blocked(entity.x, entity.z, entity.r)) {

@@ -7,15 +7,16 @@ import {
   isMobile,
   isTouchscreenAvailable,
 } from "@threenative/core";
+import { PLAYTEST_RUNNER_EXPECTED_GLOBAL } from "@threenative/core/playtest";
 import type { IPhysicsContext } from "@threenative/physics";
 import { type Group, type PerspectiveCamera, Vector3 } from "three";
 import { Ship } from "../entities/Ship.js";
+import { WIND_HEADING, angleOffWind, pointOfSail } from "../entities/wind.js";
 import { followShip, setupCamera } from "../render/camera.js";
 import { loadedEnvironmentSample } from "../render/environmentSetup.js";
 import { followSun, setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
-import { createMaterials } from "../render/materials.js";
 import {
   SEA_MIRROR,
   createOcean,
@@ -24,7 +25,7 @@ import {
   surfaceHeight,
 } from "../render/ocean.js";
 import { setupPost } from "../render/postprocessing.js";
-import { createBuoy, createIsland, getShipModel } from "../render/props.js";
+import { createBuoy, createIsland } from "../render/props.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
 import { setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
@@ -64,6 +65,21 @@ const BUOY_DRAUGHT = 0.32;
 const TRANSOM = 2.1;
 /** The speed the wake is at its fullest, in metres per second. `Ship`'s own hull speed. */
 const MAX_WAKE_SPEED = 4.6;
+/**
+ * Playtest stations: Digit1..5 put the ship on a named point of sail in one tick, so a scenario
+ * proves the wind rule in seconds. Each is an angle off the wind (`wind.ts`), and the sign picks
+ * the tack. They answer only when a playtest runner launched the page.
+ */
+const UNDER_PLAYTEST =
+  (globalThis as Record<string, unknown>)[PLAYTEST_RUNNER_EXPECTED_GLOBAL] === true;
+const STATIONS: Record<string, number> = {
+  station1: WIND_HEADING, // running, straight downwind
+  station2: WIND_HEADING + Math.PI / 2, // beam reach
+  station3: WIND_HEADING + (3 * Math.PI) / 4, // close-hauled, one tack
+  station4: WIND_HEADING - (3 * Math.PI) / 4, // close-hauled, the other tack
+  station5: WIND_HEADING + Math.PI, // head to wind: in irons
+};
+
 /** Seconds of fair wind. Run out of it before the last mark and the passage is lost. */
 const WIND_DURATION = 120;
 
@@ -83,20 +99,19 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
     submergedFraction: 0,
     uiReady: false,
     wind: 1,
+    windBearing: 0,
+    pointOfSail: "beam reach",
+    headingFactor: 1,
   };
 
   #sea: ReturnType<typeof createWaterMesh> | undefined;
   #stopOceanReadiness: (() => void) | undefined;
 
-  // No `load()` here: `ship.glb` is fetched in `Boot.load()`, alongside the sky, so this scene's
-  // `enter()` stays synchronous — a playtest runner reads the registry the instant it returns, and
-  // `Boot.enter()` calls `goto("sailing")` without awaiting it, so an async load *here* would still
-  // leave the registry empty at that moment. `ship.glb` is Poly Haven's `dutch_ship_medium` (CC0;
-  // James Ray Cock, Rico Cilliers, Nicolò Zubbini); see `props.ts`.
+  // No `load()` here: the sky's cloud noise is generated in `Boot.load()`, so this scene's
+  // `enter()` stays synchronous — a playtest runner reads the registry the instant it returns.
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    const shipModel = getShipModel();
     const software = ctx.renderer.softwareAdapter !== undefined;
-    setupSky(ctx.scene, { software });
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const sun = setupLighting(ctx.scene, ctx.renderer.raw as Parameters<typeof setupLighting>[1]);
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -134,22 +149,21 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
     this.#sea = sea;
     ctx.add(sea.mesh);
 
-    const materials = createMaterials();
     // Everything the sea's mirror is allowed to draw, and nothing else. The mirrored pass is a
     // second draw of the world, and on this scene it is a draw-call bill rather than a pixel one,
     // so it is told what to draw: the silhouettes a player reads in the water. A layer, not a
     // second scene, because every one of these is also on layer 0 and the main camera is untouched.
-    markReflected(ctx.add(createIsland(materials)));
+    markReflected(ctx.add(createIsland()));
     const marks: Group[] = [];
     for (const mark of COURSE) {
-      const buoy = createBuoy(materials);
+      const buoy = createBuoy();
       buoy.position.set(mark.x, 0, mark.z);
       marks.push(buoy);
       markReflected(ctx.add(buoy));
       ctx.interpolate(buoy);
     }
 
-    const ship = new Ship(ctx, ocean, shipModel);
+    const ship = new Ship(ctx, ocean);
     // The ship is deliberately not in the sea's mirror: it is a second draw of the hull *and its
     // keel*, which the mirror sees from below as a black blot smeared under the stern.
     ctx.entities.add("player", ship);
@@ -264,6 +278,10 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
       // The ripple normals run on the game's clock rather than the engine's, so a paused game
       // has a still sea and a capture is reproducible.
       sea.advance(elapsed);
+      if (UNDER_PLAYTEST) {
+        for (const [action, heading] of Object.entries(STATIONS))
+          if (frameCtx.input.justPressed(action)) ship.setHeading(heading);
+      }
       const wind = Math.max(0, 1 - elapsed / WIND_DURATION);
       const sailing = status === "sailing";
       if (sailing && frameCtx.input.justPressed("capsize")) {
@@ -311,6 +329,9 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
         submergedFraction: ship.immersion,
         uiReady: state.uiReady,
         wind: runWind,
+        windBearing: ship.heading - WIND_HEADING,
+        pointOfSail: pointOfSail(angleOffWind(ship.heading)),
+        headingFactor: ship.headingFactor,
       });
       // The **visual**, not the body. `Ship` draws the hull from `ship.visual`, whose y is the sea
       // surface; `ship.mesh` is the physics body, whose y wanders on a throttled height copy and
@@ -319,7 +340,7 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
       // the ship read as bobbing out of the water and back into it.
       sea.follow(ship.visual.position.x, ship.visual.position.z);
       // The wake starts at the transom, not at the ship's centre, or the foam runs up under the
-      // hull and the caravel appears to be sitting in it rather than making it.
+      // hull and the ship appears to be sitting in it rather than making it.
       const bow = ship.forward;
       sea.wake(
         ship.visual.position.x - bow.x * TRANSOM,

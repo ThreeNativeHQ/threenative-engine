@@ -1,26 +1,25 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
-// One material per colour, cached: the vale and the Hollow are hundreds of primitives sharing a
-// few dozen colours, and a fresh material per mesh is a fresh shader per mesh. `lit` is the
-// standard surface; `glow` is for what carries its own light (the lantern, the Warden's runes,
-// the reticle), which an emissive keeps bright under any exposure the meter picks.
+// The test-lab look: a metre grid on neutral greys (`grid`), one saturated blue for what you can
+// touch, one red for what hurts. One material per colour, cached: the clearing and the dungeon are
+// hundreds of primitives sharing a few colours. `lit` is a flat-colour surface; `glow` is for what
+// carries its own light (the torches, the Warden's runes, the reticle), which an emissive keeps
+// bright under any exposure the meter picks.
 import {
-  BufferAttribute,
   type BufferGeometry,
   type ColorRepresentation,
   DataTexture,
   DoubleSide,
+  Float32BufferAttribute,
   FrontSide,
-  LinearFilter,
   LinearMipmapLinearFilter,
   type Material,
-  MathUtils,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  NoColorSpace,
-  RGBAFormat,
   RepeatWrapping,
+  SRGBColorSpace,
+  Vector3,
 } from "three";
 import { palette } from "./palette.js";
 
@@ -34,68 +33,94 @@ function cached<T extends Material>(key: string, make: () => T): T {
   return material;
 }
 
-let detailMap: DataTexture | undefined;
-
 /**
- * A tiling grey grain, 128² fractal value noise baked in code: multiplied over a surface's colour it
- * breaks a flat vertex-coloured face into soil, bark or stone grain. No image file. Values sit
- * between 0.62 and 1, so it only darkens.
+ * One metre of grid: a heavy line on the metre, faint lines every 25 cm, a faint per-texel grain so
+ * large areas do not band. Built from bytes rather than a canvas so it runs the same in the browser
+ * and in the native host.
  */
-export function detailTexture(): DataTexture {
-  if (detailMap !== undefined) return detailMap;
-  const size = 128;
-  const lattice = (cells: number, seed: number): ((x: number, y: number) => number) => {
-    const rng = (i: number): number => {
-      const s = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
-      return s - Math.floor(s);
-    };
-    return (x, y) => {
-      const fx = (x / size) * cells;
-      const fy = (y / size) * cells;
-      const x0 = Math.floor(fx);
-      const y0 = Math.floor(fy);
-      const tx = fx - x0;
-      const ty = fy - y0;
-      const at = (i: number, j: number): number => rng(((j % cells) * cells + (i % cells)) * 1.37);
-      const sx = MathUtils.smoothstep(tx, 0, 1);
-      const sy = MathUtils.smoothstep(ty, 0, 1);
-      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
-      const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
-      return top + (bottom - top) * sy;
-    };
-  };
-  const octaves = [lattice(4, 1), lattice(8, 2), lattice(16, 3), lattice(32, 4)];
+export function gridTexture(base: number, line: number, size = 256): DataTexture {
   const data = new Uint8Array(size * size * 4);
+  const minorEvery = size / 4;
+  let seed = 7;
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      const n = octaves.reduce((sum, octave, i) => sum + octave(x, y) / 2 ** i, 0) / 1.875;
-      const v = Math.round((0.62 + 0.38 * n) * 255);
-      data.set([v, v, v, 255], (y * size + x) * 4);
+      const major = x < 3 || y < 3;
+      const minor = x % minorEvery < 1 || y % minorEvery < 1;
+      const weight = major ? 0.92 : minor ? 0.22 : 0;
+      seed = (seed * 16807) % 2147483647;
+      const grain = 1 + (seed / 2147483647 - 0.5) * 0.04;
+      const index = (y * size + x) * 4;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const shift = 16 - channel * 8;
+        const from = ((base >> shift) & 0xff) * grain;
+        const to = (line >> shift) & 0xff;
+        data[index + channel] = Math.min(255, Math.round(from * (1 - weight) + to * weight));
+      }
+      data[index + 3] = 255;
     }
   }
-  detailMap = new DataTexture(data, size, size, RGBAFormat);
-  detailMap.wrapS = RepeatWrapping;
-  detailMap.wrapT = RepeatWrapping;
-  detailMap.magFilter = LinearFilter;
-  detailMap.minFilter = LinearMipmapLinearFilter;
-  detailMap.generateMipmaps = true;
-  detailMap.colorSpace = NoColorSpace;
-  detailMap.needsUpdate = true;
-  return detailMap;
+  const texture = new DataTexture(data, size, size);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.anisotropy = 16;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+const _normal = new Vector3();
+
+/**
+ * Rewrites a geometry's UVs as world metres, projected along each face's dominant axis, so one grid
+ * tile is one metre on every face of every prop regardless of its size. Call it after the geometry
+ * is translated into place (merged geometry included), before it is given to a mesh.
+ */
+export function worldGridUVs<T extends BufferGeometry>(geometry: T): T {
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const uv = new Float32Array(position.count * 2);
+  for (let index = 0; index < position.count; index += 1) {
+    _normal.fromBufferAttribute(normal, index);
+    const x = position.getX(index);
+    const y = position.getY(index);
+    const z = position.getZ(index);
+    const ax = Math.abs(_normal.x);
+    const ay = Math.abs(_normal.y);
+    const az = Math.abs(_normal.z);
+    const [u, v] = ay >= ax && ay >= az ? [x, z] : ax >= az ? [z, y] : [x, y];
+    uv[index * 2] = u;
+    uv[index * 2 + 1] = v;
+  }
+  geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  return geometry;
+}
+
+/** A metre-grid surface in `color`: the grid lines are `palette.gridLine`, the cells are `color`. */
+export function grid(
+  color: number,
+  options: { roughness?: number; metalness?: number } = {},
+): MeshStandardMaterial {
+  return cached(
+    `grid|${color}|${JSON.stringify(options)}`,
+    () =>
+      new MeshStandardMaterial({
+        map: gridTexture(color, palette.gridLine),
+        metalness: options.metalness ?? 0,
+        roughness: options.roughness ?? 0.7,
+      }),
+  );
 }
 
 /**
- * A lit, rough surface. `vertexColors` shows the baked variation `mottle` writes; `detail` adds the
- * tiling grain of `detailTexture` (the geometry needs uvs).
+ * A lit, rough surface in one flat colour: the prop blue and the hostile red, which need no grid.
  */
 export function lit(
   color: ColorRepresentation,
   options: {
     roughness?: number;
     metalness?: number;
-    vertexColors?: boolean;
-    flat?: boolean;
-    detail?: boolean;
     doubleSided?: boolean;
     /** A faint glow of the material's own, added in shade. */
     emissive?: ColorRepresentation;
@@ -107,12 +132,9 @@ export function lit(
       new MeshStandardMaterial({
         color,
         emissive: options.emissive ?? 0x000000,
-        flatShading: options.flat ?? false,
-        map: options.detail === true ? detailTexture() : null,
         metalness: options.metalness ?? 0,
         roughness: options.roughness ?? 0.85,
         side: options.doubleSided === true ? DoubleSide : FrontSide,
-        vertexColors: options.vertexColors ?? false,
       }),
   );
 }
@@ -150,31 +172,6 @@ export function flat(
   );
 }
 
-/**
- * Bakes a per-face brightness variation into vertex colours, so a box reads as cut stone and a
- * plane as uneven turf with no texture file. Two triangles share one tint: a quad stays a facet.
- */
-export function mottle(
-  geometry: BufferGeometry,
-  variance = 0.18,
-  rng: () => number = Math.random,
-): BufferGeometry {
-  const g = geometry.index === null ? geometry : geometry.toNonIndexed();
-  const count = g.attributes.position?.count ?? 0;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i += 6) {
-    const k = 1 - variance / 2 + rng() * variance;
-    for (let v = 0; v < 6 && i + v < count; v += 1) colors.fill(k, (i + v) * 3, (i + v) * 3 + 3);
-  }
-  g.setAttribute("color", new BufferAttribute(colors, 3));
-  return g;
-}
-
-/** The surfaces the world is built from, resolved once. */
-export function worldMaterials() {
-  return {
-    accent: lit(palette.accent, { metalness: 0.6, roughness: 0.4 }),
-    grass: lit(palette.grass, { vertexColors: true }),
-    stone: lit(palette.stone, { flat: true, vertexColors: true }),
-  };
-}
+/** The light grid for the ground, the dark grid for what is built, the one blue for what you can use. */
+export const floorMaterial = grid(palette.floor, { roughness: 0.62 });
+export const structureMaterial = grid(palette.structure);

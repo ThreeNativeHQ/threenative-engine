@@ -2,7 +2,7 @@
 //
 // The fight's feedback: ember sparks where the Ember Blade bites, cold white sparks where it
 // clanks off stone or a thorned plate, and a burst off the shield when it turns a hit. And the
-// vale's air: fireflies and motes round Wren, and the trail off her companion orb. Four pooled
+// vale's air: fireflies and motes round the hero, and the trail off her companion orb. Four pooled
 // emitters cover every effect. `GPUParticles3D` (built in `scenes/Play.ts`) owns the slots, the
 // dispatch, the birth stamps and the culling. Every look choice is this file's: life, drag,
 // gravity, size, colour, blend and sprite mask. A burst passes its shape as the request's
@@ -207,8 +207,8 @@ export function sparkEffect(): IEffectOptions {
 }
 
 /**
- * Fireflies and floating motes in the vale's air: soft green-gold specks that drift on a slow
- * wander and pulse, each living `life` seconds. `scenes/Play.ts` sprinkles a few round Wren every
+ * Fireflies and floating motes in the clearing's air: soft green-gold specks that drift on a slow
+ * wander and pulse, each living `life` seconds. `scenes/Play.ts` sprinkles a few round the hero every
  * quarter second; a request's `direction` is (unused, the height band, the radius).
  */
 export function moteEffect(): IEffectOptions {
@@ -326,7 +326,7 @@ export const BURSTS = {
   hit: { emitter: "ember", count: 28, shape: [3.2, 2.4, 0.2] },
   clank: { emitter: "spark", count: 20, shape: [3.6, 1.6, 0.15] },
   block: { emitter: "spark", count: 26, shape: [4, 1.2, 0.25] },
-  /** Fireflies sprinkled round Wren: a 3.2 m band up from her waist, out to 13 m. */
+  /** Fireflies sprinkled round the hero: a 3.2 m band up from her waist, out to 13 m. */
   motes: { emitter: "mote", count: 14, shape: [0, 3.2, 13] },
   /** One spark off the companion orb. */
   wisp: { emitter: "wisp", count: 1, shape: [0.08, 0.1, 0.03] },

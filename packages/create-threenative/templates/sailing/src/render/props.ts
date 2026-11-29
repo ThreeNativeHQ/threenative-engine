@@ -1,65 +1,23 @@
-// Generated for you. Geometry and surface choices for the sailing kit live in this file, and
-// ThreeNative does not read it.
-//
-// The ship is `assets/ship.glb` — Poly Haven's `dutch_ship_medium` (CC0; James Ray Cock, Rico
-// Cilliers, Nicolò Zubbini) — cooked to fit the android-decodable budget. This file only wraps it:
-// `createShipModel` orients the loaded scene to this game's -Z bow convention and enables its
-// shadows. The sail cloth below is unrelated to the model's own geometry and stays: `SHIP_SAILS`
-// is simulated canvas driven by `SoftBody3D`, and the source GLB's baked sail mesh is stripped at
-// cook time so the two never double up.
+// Generated for you. Geometry for the sailing kit lives in this file, and ThreeNative does not read
+// it. Everything here is a plain primitive on the test-lab materials in `materials.ts`: the hull is
+// one extruded outline, the rig is cylinders, and the sails are simulated canvas driven by
+// `SoftBody3D`. Change the vessel completely without touching `Ship.ts`; it only reads the node
+// named "hull" and the pivot named "rudder".
 import {
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  ConeGeometry,
   CylinderGeometry,
+  ExtrudeGeometry,
   Group,
   type Material,
   MathUtils,
   Mesh,
-  type Object3D,
+  Shape,
   SphereGeometry,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { ISailingMaterials } from "./materials.js";
-
-/**
- * A sail with a belly in it.
- *
- * A `PlaneGeometry` is the wrong shape for canvas under load and it shows: flat, it catches the
- * key light as one even value and reads as card. Bulging the grid on its own normal gives the
- * gradient across the cloth that says "this is full of wind", and it is one `sin` per axis.
- */
-function belliedSail(width: number, height: number, belly: number, taper = 1): BufferGeometry {
-  const columns = 8;
-  const rows = 6;
-  const positions: number[] = [];
-  const at = (u: number, v: number): [number, number, number] => {
-    // `taper` narrows the head, which is the difference between a square course and a lateen.
-    const spread = MathUtils.lerp(1, taper, v);
-    return [
-      (u - 0.5) * width * spread,
-      (v - 0.5) * height,
-      Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * belly,
-    ];
-  };
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const u0 = column / columns;
-      const u1 = (column + 1) / columns;
-      const v0 = row / rows;
-      const v1 = (row + 1) / rows;
-      const a = at(u0, v0);
-      const b = at(u1, v0);
-      const c = at(u1, v1);
-      const d = at(u0, v1);
-      positions.push(...a, ...b, ...c, ...a, ...c, ...d);
-    }
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
+import { floorMaterial, propMaterial, structureMaterial, worldGridUVs } from "./materials.js";
 
 /**
  * One sail, authored flat, ready for `SoftBody3D` to put the wind in it.
@@ -143,61 +101,28 @@ function sailCloth(
 }
 
 /**
- * Where each sail hangs in the ship model's own space, and how big it is.
+ * Where each sail hangs in the hull's own authored units, and how big it is.
  *
  * The cloth cannot be a child of the hull: `SoftBody3D` detaches itself permanently the moment it
- * is removed from the scene, and `ctx.add` is what attaches it to the renderer — so parenting it
- * to the ship after adding would tear it down on the same frame. It lives at the scene root and
- * `Ship` carries each one to its yard every frame instead. These are the yards.
- *
- * `ship.glb` is authored close to real-world scale (a ~22 m hull), unlike the caravel this
- * replaces (a ~6 m one), so every number here is in the *model's own* raw units, which
- * `Ship#trimSails` carries through `model.matrixWorld` — the same normalisation factor that
- * shrinks the hull to 4.6 m shrinks these to size. `x`/`y`/`z` were found by bucketing the source
- * mesh's own vertices along its length: the mainmast sits at raw x ≈ -1.5 (tallest, top ≈ 22.7),
- * the foremast at raw x ≈ 6.5 (top ≈ 20.2), both well inside the hull, with only a low, thin
- * bowsprit reaching past it at the +x end — so bow is +x there, and the +90° yaw in
- * `createShipModel` turns that into this game's -z bow, which is why a source +x becomes -z here.
- * There is no third mast in the source geometry the same scan could find, so the mizzen below is
- * placed proportionately aft of the mainmast, at the caravel's own mainmast-to-mizzen fraction of
- * the hull's remaining length, and wants the most visual re-checking of the three.
- *
- * `width`/`height`/`belly` are **not** the caravel's own numbers: `ship.glb`'s hull is half the
- * caravel's beam for its length (measured — see `measureHull`), and a sail sized for the wider
- * hull draped past the bow and covered the whole ship. Each is the caravel's final, on-screen size
- * rescaled by this hull's own beam ratio (0.51), then converted back to this model's raw units by
- * the same factor as `x`/`y`/`z`.
+ * is removed from the scene, and `ctx.add` is what attaches it to the renderer, so it lives at the
+ * scene root and `Ship` carries each one to its yard every frame. The hull is authored 6 units
+ * long and `normaliseToMetres` scales it to 4.6 m, so these are in that same raw space.
  */
 export const SHIP_SAILS = [
   // Fore course, bent to the fore yard.
-  { belly: 0.82, height: 4.4, pitch: 0, taper: 1, width: 5.75, x: 0, y: 13.7, yaw: 0, z: -6.5 },
-  // Main course, bent to the main yard. The deepest cut of the three, because it is the sail the
-  // chase camera looks at most and the one whose belly has to read as canvas under load.
-  { belly: 1.15, height: 5.6, pitch: 0, taper: 1, width: 7.4, x: 0, y: 15.2, yaw: 0, z: 1.5 },
-  // The mizzen lateen: fore-and-aft, so it is turned side-on and raked with its yard. Its wind
-  // therefore pushes it to leeward rather than aft, which falls out of the rotation for free —
-  // `SoftBody3D` takes wind in the cloth's own local space.
-  {
-    belly: 0.82,
-    height: 5.89,
-    pitch: 0.85,
-    taper: 0.24,
-    width: 4.25,
-    x: 0.2,
-    y: 12.4,
-    yaw: Math.PI / 2,
-    z: 6.8,
-  },
+  { belly: 0.5, height: 2.3, pitch: 0, taper: 1, width: 2.4, x: 0, y: 4.95, yaw: 0, z: -1.6 },
+  // Main course, bent to the main yard. The deepest cut, because the chase camera looks at it most.
+  { belly: 0.7, height: 2.9, pitch: 0, taper: 1, width: 3.1, x: 0, y: 5.75, yaw: 0, z: 0.5 },
 ] as const;
 
-/** The cloth meshes for `SHIP_SAILS`, in the same order. */
-export function createSails(materials: ISailingMaterials): {
+/** The cloth meshes for `SHIP_SAILS`, in the same order, each on the material the caller owns. */
+export function createSails(material: Material): {
   mesh: Mesh;
   pinned: number[];
 }[] {
   return SHIP_SAILS.map((sail) => {
     const { geometry, pinned } = sailCloth(sail.width, sail.height, sail.taper, sail.belly);
-    const mesh = new Mesh(geometry, materials.sail);
+    const mesh = new Mesh(geometry, material);
     mesh.castShadow = true;
     mesh.name = "sail-cloth";
     return { mesh, pinned };
@@ -207,12 +132,9 @@ export function createSails(materials: ISailingMaterials): {
 /**
  * Collects rigid pieces and emits one mesh per material.
  *
- * A ship authored as a hundred and thirty little meshes is a hundred and thirty draw calls, and
- * with the shadow pass that put the production-performance playtest at eight hundred against a
- * budget of a hundred and twenty. None of the hull, rig or trim ever moves relative to the ship,
- * so baking them costs nothing: the six materials stay separate and separately editable. Anything
- * a game might want to animate — the sails, the pennant — is added outside this and stays its own
- * transform.
+ * None of the rig or the headland moves relative to its parent, so baking them costs nothing and
+ * keeps the draw-call count under the production budget. The merged mesh gets its grid texture
+ * coordinates from world metres, so one grid tile is one metre on every face.
  */
 class RigidAssembly {
   readonly #byMaterial = new Map<Material, Mesh[]>();
@@ -228,8 +150,7 @@ class RigidAssembly {
       const geometry = mergeGeometries(
         meshes.map((mesh) => {
           mesh.updateMatrix();
-          // `mergeGeometries` refuses a mix of indexed and non-indexed inputs, and a lofted hull is
-          // non-indexed while every Three.js primitive is indexed.
+          // `mergeGeometries` refuses a mix of indexed and non-indexed inputs.
           const placed = mesh.geometry.clone().applyMatrix4(mesh.matrix);
           const cloned = placed.index === null ? placed : placed.toNonIndexed();
           for (const name of Object.keys(cloned.attributes)) {
@@ -239,8 +160,9 @@ class RigidAssembly {
         }),
         false,
       );
-      if (geometry === null) throw new Error("mergeGeometries returned null for a ship part.");
+      if (geometry === null) throw new Error("mergeGeometries returned null for a rigid part.");
       geometry.computeVertexNormals();
+      worldGridUVs(geometry);
       const merged = new Mesh(geometry, material);
       merged.castShadow = meshes[0]?.castShadow ?? true;
       merged.receiveShadow = true;
@@ -249,182 +171,128 @@ class RigidAssembly {
   }
 }
 
+/** Hull outline in the deck plane, bow at +y (turned to -Z below): stern square, pointed stem. */
+const HULL_HALF_BEAM = 0.95;
+const HULL_HALF_LENGTH = 3;
+
 /**
- * The hull and rig, oriented to this game's convention: bow at -Z, y = 0 at the design waterline.
+ * The vessel, oriented to this game's convention: bow at -Z, y = 0 at the design waterline.
  *
- * The source model is X-forward, with the bowsprit at +X — a bearing check on the raw vertex data
- * found the tallest mast at x ≈ -1.5 (the mainmast) and a second, shorter one at x ≈ 6.5 (the
- * foremast), both well inside the hull's -10.3..13.7 span, with a thin spar reaching past the hull
- * only at the +X end — a bowsprit, and nowhere else. Rotating +90° about Y turns that +X bow into
- * this game's -Z one, exactly the mapping `Ship.forward` already assumes.
- *
- * `y = 0` is the file's own origin, which Poly Haven ships at the design waterline for a model
- * meant to float — `Ship.ts` writes `Buoyancy3D` hull points against this origin unmoved, same as
- * the caravel this replaces.
- *
- * The GLB's own "sails" mesh never reaches this file: it is stripped at cook time (see the file
- * header), because `SHIP_SAILS` below is simulated canvas and a second, static sail baked into the
- * hull would double every course.
+ * A hull is one extruded outline, a deck plate sits on it, two masts carry yards, and a masthead
+ * vane shows which way the wind blows. The group named "hull" is what `measureHull` reads, and the
+ * group named "rudder" is the pivot the helm turns. The masthead vane is named "vane".
  */
-export function createShipModel(model: { readonly scene: Object3D }): Group {
+export function createHullModel(): Group {
   const ship = new Group();
-  const hull = model.scene;
-  hull.rotation.y = Math.PI / 2;
-  hull.traverse((child) => {
-    const mesh = child as Partial<Mesh> & { readonly isMesh?: boolean };
-    if (mesh.isMesh !== true) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-  });
+  const outline = new Shape();
+  outline.moveTo(-HULL_HALF_BEAM, -HULL_HALF_LENGTH);
+  outline.lineTo(HULL_HALF_BEAM, -HULL_HALF_LENGTH);
+  outline.lineTo(HULL_HALF_BEAM, 1.2);
+  outline.lineTo(0, HULL_HALF_LENGTH);
+  outline.lineTo(-HULL_HALF_BEAM, 1.2);
+  outline.closePath();
+  const hullGeometry = new ExtrudeGeometry(outline, { bevelEnabled: false, depth: 2.2 });
+  // Extrusion runs along +z and the outline's +y is the bow: lay it flat, bow towards -Z.
+  hullGeometry.rotateX(-Math.PI / 2);
+  hullGeometry.translate(0, -0.5, 0);
+  hullGeometry.computeVertexNormals();
+  worldGridUVs(hullGeometry);
+  const hull = new Mesh(hullGeometry, structureMaterial);
+  hull.name = "hull";
+  hull.castShadow = true;
+  hull.receiveShadow = true;
   ship.add(hull);
+
+  const rigid = new RigidAssembly();
+  const deck = new Mesh(new BoxGeometry(1.6, 0.06, 4.6), floorMaterial);
+  deck.position.set(0, 1.73, 0.3);
+  deck.receiveShadow = true;
+  rigid.add(deck);
+  const mast = (z: number, top: number): void => {
+    const pole = new Mesh(new CylinderGeometry(0.07, 0.09, top, 8), structureMaterial);
+    pole.position.set(0, top / 2 + 1.7, z);
+    pole.castShadow = true;
+    rigid.add(pole);
+  };
+  mast(-1.6, 3.4);
+  mast(0.5, 4.2);
+  for (const sail of SHIP_SAILS) {
+    const yard = new Mesh(new CylinderGeometry(0.04, 0.04, sail.width, 6), structureMaterial);
+    yard.rotation.z = Math.PI / 2;
+    yard.position.set(0, sail.y, sail.z);
+    yard.castShadow = true;
+    rigid.add(yard);
+  }
+  rigid.attachTo(ship);
+
+  // The blade hangs from the stern post and answers the helm.
+  const rudder = new Group();
+  rudder.name = "rudder";
+  rudder.position.set(0, 0.45, HULL_HALF_LENGTH);
+  const blade = new Mesh(new BoxGeometry(0.06, 0.7, 0.5), propMaterial);
+  blade.position.set(0, -0.35, 0.25);
+  blade.castShadow = true;
+  rudder.add(blade);
+  ship.add(rudder);
+
+  // The masthead vane: a thin accent bar that points the way the wind blows, so the player reads
+  // the wind without the HUD.
+  const vane = new Group();
+  vane.name = "vane";
+  vane.position.set(0, 6.05, 0.5);
+  const bar = new Mesh(new BoxGeometry(0.06, 0.06, 0.8), propMaterial);
+  bar.position.z = -0.3;
+  vane.add(bar);
+  ship.add(vane);
   return ship;
 }
 
-let loadedShipModel: { readonly scene: Object3D } | undefined;
-
-/**
- * Fetch `ship.glb`. Called from `Boot.load()`, alongside `loadSky`, and for exactly the same
- * reason: a scene that awaited its own load would still have no entities registered the instant
- * its `enter()` returns, which is when a playtest runner reads the registry — so every scenario
- * with a component assertion would abort on `runtime.components` before taking a frame. Keeping
- * the fetch in the *start* scene's `load()` is what keeps `Sailing.enter()` synchronous.
- */
-export async function loadShipModel(assets: {
-  model<T>(path: string): Promise<T>;
-}): Promise<void> {
-  loadedShipModel = await assets.model<{ scene: Object3D }>("ship.glb");
-}
-
-/** The cached `ship.glb`, read synchronously. Must run after `loadShipModel`. */
-export function getShipModel(): { readonly scene: Object3D } {
-  if (loadedShipModel === undefined) throw new Error("getShipModel must run after loadShipModel.");
-  return loadedShipModel;
-}
-
-/**
- * A spar buoy: a float, a mast and a flag, standing about three and a half metres out of the sea.
- *
- * It used to stand 1.2 m, which is the height of a real harbour mark and completely wrong for
- * this game. The course now runs a hundred and twenty metres around a headland, and at thirty
- * metres — the gap between two marks — a 1.2 m buoy was four pixels of red against a moving sea
- * and the player had nothing to steer towards. A mark you cannot see is not a mark.
- */
-export function createBuoy(materials: ISailingMaterials): Group {
+/** A course mark: an accent float, a pole and a flag, standing about three metres out of the sea. */
+export function createBuoy(): Group {
   const buoy = new Group();
   const rigid = new RigidAssembly();
-  const body = new Mesh(new CylinderGeometry(0.34, 0.44, 1.1, 12), materials.buoy);
+  const body = new Mesh(new CylinderGeometry(0.34, 0.44, 1.1, 12), propMaterial);
   body.position.y = 0.2;
   body.castShadow = true;
-  const band = new Mesh(new CylinderGeometry(0.37, 0.37, 0.22, 12), materials.trim);
-  band.position.y = 0.42;
-  band.castShadow = true;
-  const cap = new Mesh(new SphereGeometry(0.38, 12, 8), materials.buoy);
-  cap.position.y = 0.78;
-  cap.scale.y = 0.6;
-  cap.castShadow = true;
-  const pole = new Mesh(new CylinderGeometry(0.05, 0.06, 2.6, 6), materials.spar);
+  const pole = new Mesh(new CylinderGeometry(0.05, 0.06, 2.6, 6), structureMaterial);
   pole.position.y = 2.05;
   pole.castShadow = true;
-  const flag = new Mesh(belliedSail(1.05, 0.62, 0.12, 0.4), materials.trim);
-  flag.rotation.y = Math.PI / 2;
-  flag.position.set(0, 2.85, 0.44);
+  const flag = new Mesh(new BoxGeometry(0.06, 0.5, 0.9), propMaterial);
+  flag.position.set(0, 3.05, 0.45);
   flag.castShadow = true;
-  for (const part of [body, band, cap, pole, flag]) rigid.add(part);
+  for (const part of [body, pole, flag]) rigid.add(part);
   rigid.attachTo(buoy);
   return buoy;
 }
 
 /**
- * A headland: a beach that meets the water in a ring, a rock mass and a stand of palms.
- *
- * The island this replaces sat at y = -0.88 with a height of 1.5, so its crown was thirteen
- * centimetres *below* the waterline and the frame contained no land at all. The sea needs
- * something with a horizon behind it or there is no sense of a passage being sailed.
- *
- * The beach is the other half of that sentence. It used to be a 9.5 m sand **disc** lying flat with
- * its top face 40 cm proud of the water — a pale pancake floating beside the island, which is the
- * thing the owner pointed at. What a beach is, and what the frame needs, is a slope: a skirt that
- * starts as a dune under the palms and runs out under the surface, so the line where sand meets
- * water is a *ring* the swell runs over. The radius below is jittered per segment so the ring is a
- * shoreline and not a compass circle.
+ * A headland: a grid beach that meets the water in a ring, and two grid mounds. A skirt that runs
+ * out under the surface, so the line where land meets water is a ring the swell runs over.
  */
-export function createIsland(materials: ISailingMaterials): Group {
+export function createIsland(): Group {
   const island = new Group();
   const rigid = new RigidAssembly();
-  // A cone frustum from a 3.4 m dune at 0.6 m above the water out to a 8.6 m shelf 2.2 m below it,
-  // so the waterline sits about 5 m out and everything past that is under the sea. The first cut was
-  // twice this and read as a sandbank two boat-lengths across rather than as a beach.
-  const beach = new Mesh(new CylinderGeometry(3.4, 8.6, 2.8, 30, 1, true), materials.sand);
-  const shore = beach.geometry.getAttribute("position") as BufferAttribute;
-  // Jitter the rim only: the top ring is under the palms and the bottom ring is underwater, so the
-  // ring that shows is the one that moves. A seeded walk, so two captures frame the same island.
-  let seed = 7;
-  const jitter = (): number => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    return seed / 0x7fffffff;
-  };
-  for (let index = 0; index < shore.count; index += 1) {
-    const y = shore.getY(index);
-    if (y > 0.9) continue;
-    const stretch = 1 + (jitter() - 0.5) * 0.34;
-    shore.setX(index, shore.getX(index) * stretch);
-    shore.setZ(index, shore.getZ(index) * stretch);
-  }
-  shore.needsUpdate = true;
-  beach.geometry.computeVertexNormals();
-  // The dune's own cap, so the top is sand rather than a hole.
-  const dune = new Mesh(new CylinderGeometry(3.4, 3.9, 0.9, 30), materials.sand);
+  const beach = new Mesh(new CylinderGeometry(3.4, 8.6, 2.8, 30, 1, true), floorMaterial);
   beach.position.y = -0.2;
   beach.scale.z = 0.78;
   beach.receiveShadow = true;
   rigid.add(beach);
+  const dune = new Mesh(new CylinderGeometry(3.4, 3.9, 0.9, 30), floorMaterial);
   dune.position.y = 1.25;
   dune.scale.z = 0.78;
   dune.receiveShadow = true;
   rigid.add(dune);
-
-  const headland = new Mesh(new SphereGeometry(3.7, 14, 9), materials.island);
+  const headland = new Mesh(new SphereGeometry(3.7, 14, 9), structureMaterial);
   headland.position.set(-1.2, 1.1, -1.1);
   headland.scale.set(1, 0.72, 0.8);
   headland.castShadow = true;
   headland.receiveShadow = true;
   rigid.add(headland);
-  const knoll = new Mesh(new SphereGeometry(2.2, 12, 8), materials.island);
+  const knoll = new Mesh(new SphereGeometry(2.2, 12, 8), structureMaterial);
   knoll.position.set(2.6, 0.95, 1.1);
   knoll.scale.set(1, 0.58, 0.85);
   knoll.castShadow = true;
   rigid.add(knoll);
-  // A darker rock at the water's edge on one side, which is the half of an island the swell has
-  // been working on and the reason its silhouette is not a dome.
-  const stack = new Mesh(new SphereGeometry(1.3, 9, 7), materials.rock);
-  stack.position.set(-4.2, 0.1, 2.2);
-  stack.scale.set(1, 1.35, 0.9);
-  stack.castShadow = true;
-  rigid.add(stack);
-
-  // A stand of palms, placed by a seeded jitter so two captures frame the same headland.
-  seed = 41;
-  for (let index = 0; index < 9; index += 1) {
-    const angle = (index / 9) * Math.PI * 2 + jitter();
-    const radius = 0.9 + jitter() * 2.0;
-    const height = 1.9 + jitter() * 1.1;
-    const trunk = new Mesh(new CylinderGeometry(0.1, 0.17, height, 5), materials.spar);
-    trunk.position.set(Math.cos(angle) * radius, 1.55 + height / 2, Math.sin(angle) * radius * 0.7);
-    trunk.rotation.z = (jitter() - 0.5) * 0.24;
-    trunk.castShadow = true;
-    rigid.add(trunk);
-    for (let frond = 0; frond < 5; frond += 1) {
-      const blade = new Mesh(new ConeGeometry(0.22, 1.4, 4), materials.foliage);
-      blade.position.copy(trunk.position);
-      blade.position.y += height / 2 + 0.12;
-      blade.rotation.z = Math.PI / 2 - 0.5;
-      blade.rotation.y = (frond / 5) * Math.PI * 2;
-      blade.translateY(0.56);
-      blade.castShadow = true;
-      rigid.add(blade);
-    }
-  }
-
   rigid.attachTo(island);
   island.position.set(-15, 0, -19);
   return island;

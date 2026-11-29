@@ -1,15 +1,10 @@
-import { type IAssetLoader, WaveField, createRandom } from "@threenative/core";
 import {
   Box3,
   BoxGeometry,
   type BufferGeometry,
   CylinderGeometry,
   Group,
-  IcosahedronGeometry,
-  InstancedMesh,
   type Material,
-  MathUtils,
-  Matrix4,
   Mesh,
   type Object3D,
   PlaneGeometry,
@@ -18,45 +13,15 @@ import {
 } from "three";
 import { HERO_FEEL } from "../entities/Hero.js";
 import type { WalkerKind } from "../entities/Walker.js";
-import { buildCastle, buildSignpost, planarUv, wrapUv } from "../render/castle.js";
 import {
-  type IMeadow,
-  type IPlantingRecord,
-  type IPlantingSite,
-  buildPlanting,
-  checkedPlanting,
-  planPlanting,
-} from "../render/foliage.js";
-import { farHills, paintGround } from "../render/ground.js";
-import { mottle, patches } from "../render/materials.js";
-import {
-  type ISurfaces,
-  groundMaterial,
-  lawnMaterial,
-  masonryMaterial,
-  rockMaterial,
-  texturedMaterial,
-} from "../render/surface.js";
-import { seaMaterial } from "../render/water.js";
+  floorMaterial,
+  structureMaterial,
+  waterMaterial,
+  worldGridUVs,
+} from "../render/materials.js";
 import { TERRAIN_BOUNDS, buildTerrain } from "./terrain.js";
 
 type Point = readonly [number, number, number];
-
-/**
- * The sea's swell, in metres and seconds: wavelengths with no common multiple so the pattern never
- * repeats, each at the deep-water speed for its length (sqrt(g λ / 2π)). The two short ones are
- * detail and fade out where a pixel covers more sea than they are long.
- */
-const SWELL = new WaveField({
-  waves: [
-    { amplitude: 0.09, direction: [0.8, 0.6], speed: 5.2, wavelength: 17.1 },
-    { amplitude: 0.07, direction: [0.3, 0.95], speed: 4.3, wavelength: 11.9 },
-    { amplitude: 0.05, direction: [0.95, -0.3], speed: 3.4, wavelength: 7.3 },
-    { amplitude: 0.035, direction: [-0.4, 0.9], speed: 2.9, wavelength: 5.3 },
-    { amplitude: 0.02, detail: true, direction: [0.6, -0.8], speed: 2.1, wavelength: 2.9 },
-    { amplitude: 0.012, detail: true, direction: [-0.9, -0.45], speed: 1.6, wavelength: 1.7 },
-  ],
-});
 
 /**
  * One island course, laid out from `HERO_FEEL` rather than tuned the other way round. At full run a
@@ -67,6 +32,7 @@ const SWELL = new WaveField({
  */
 export const COURSE = {
   islandRadius: 36,
+  /** The water's surface: the hero swims when it falls through it (`HERO_FEEL.swim`). */
   seaLevel: -2.5,
   spawn: [0, 0, 14] as Point,
   /** Facing at spawn: -Z, toward the summit. */
@@ -87,8 +53,8 @@ export const COURSE = {
   platform: { radius: 5.5, low: 0.6, high: 7.2, period: 12, size: [3, 0.5, 3] as const },
   /** The practice yard: a grabbable 3 m ledge and a 4.5 m wall, 1.5 m higher, that is not. */
   yard: { ledge: [-20, 4] as const, wall: [-20, -6] as const, ledgeTop: 3, wallTop: 4.5 },
-  /** The castle's plateau on the northern headland, x, z, radius, height; the door faces south. */
-  castle: { pad: [2, -64, 14, 5] as const, door: [2, -56] as const },
+  /** The northern plateau, x, z, radius, height: a high flat the ground climbs to. */
+  plateau: [2, -64, 14, 5] as const,
   /**
    * Level ground, [x min, x max, z min, z max]: every scenario route runs on one of these, so the
    * terrain keeps them flat at y = 0 and the jumps measured in `HERO_FEEL` keep their meaning.
@@ -113,40 +79,24 @@ export interface ICourse {
   readonly checkpoints: readonly Vector3[];
   readonly coins: readonly Point[];
   readonly gems: readonly Point[];
-  readonly seeds: Readonly<Record<"summit" | "shaft", Point>>;
+  readonly stars: Readonly<Record<"summit" | "shaft", Point>>;
   /** Walker homes by kind, each far enough off every scenario's route that it never wanders onto one. */
   readonly walkers: Readonly<Record<WalkerKind, readonly Point[]>>;
   /** The orbiting platform's mesh, its origin at the deck's centre. */
   readonly platform: Mesh;
-  /** The grass's distance thinning; the scene calls `meadow.update` with the camera each frame. */
-  readonly meadow: IMeadow;
   /** Where the platform is at `time` seconds. */
   platformAt(time: number, target: Vector3): Vector3;
   /**
    * Layout self-checks, read by `playtests/survives.playtest.json`: solids that neither stand on the
-   * ground nor touch a solid that does, pickups within 1 m of a tree, rock, bush or hedge, and the
-   * world's shape and landmarks (relief, slope shares, castle, grass, pebbles, signpost).
+   * ground nor touch a solid that does, and the land's shape (relief and slope shares).
    */
-  readonly audit: { readonly floating: number; readonly crowded: number } & Readonly<
-    Record<
-      | "castleParts"
-      | "grassTufts"
-      | "levelShare"
-      | "pathPebbles"
-      | "reliefMetres"
-      | "signposts"
-      | "steepShare",
-      number
-    >
+  readonly audit: Readonly<
+    Record<"floating" | "levelShare" | "reliefMetres" | "steepShare", number>
   >;
 }
 
-/** Counts floating solids and crowded pickups in a built course group (see `ICourse.audit`). */
-function auditCourse(
-  group: Group,
-  pickups: readonly Point[],
-  ground: (x: number, z: number) => number,
-): { floating: number; crowded: number } {
+/** Counts floating solids in a built course group (see `ICourse.audit`). */
+function floatingSolids(group: Group, ground: (x: number, z: number) => number): number {
   group.updateMatrixWorld(true);
   // The terrain is the ground itself; every other solid must reach it, or a solid that does.
   const solids: Object3D[] = [];
@@ -167,116 +117,14 @@ function auditCourse(
       changed = true;
     });
   }
-  // Props are the shadow casters nobody walks on; the orbiting platform moves, so it is skipped.
-  const props: Box3[] = [];
-  const matrix = new Matrix4();
-  group.traverse((object) => {
-    if (!(object instanceof Mesh) || !object.castShadow || object.userData.solid === true) return;
-    if (object.name === "orbiting-platform") return;
-    if (!(object instanceof InstancedMesh)) {
-      props.push(new Box3().setFromObject(object));
-      return;
-    }
-    // `new Box3().copy`, not `clone`: the owned engine's Box3 has no `clone` (2026-10-24).
-    object.geometry.computeBoundingBox();
-    const local = object.geometry.boundingBox;
-    if (local === null) return;
-    for (let i = 0; i < object.count; i += 1) {
-      object.getMatrixAt(i, matrix);
-      matrix.premultiply(object.matrixWorld);
-      props.push(new Box3().copy(local).applyMatrix4(matrix));
-    }
-  });
-  const point = new Vector3();
-  const crowded = pickups.filter((at) =>
-    props.some((box) => box.distanceToPoint(point.set(...at)) < 1),
-  ).length;
-  return { crowded, floating: grounded.filter((g) => !g).length };
+  return grounded.filter((g) => !g).length;
 }
 
-/**
- * A boulder `size` metres across its middle: an icosphere pushed in and out by a few seeded waves and
- * flattened a little, smooth-shaded, so it reads as weathered rock and not as a faceted gem.
- */
-/**
- * `Math.hypot(dx, dz) < reach`, asked thousands of times by the planting: squared distances settle
- * every case more than a millionth from the edge, and the edge itself takes the same `hypot`.
- */
-function within(dx: number, dz: number, reach: number): boolean {
-  const squared = dx * dx + dz * dz;
-  const edge = reach * reach;
-  if (squared > edge * 1.000001) return false;
-  if (squared < edge * 0.999999 && reach > 0) return true;
-  return Math.hypot(dx, dz) < reach;
-}
-
-function boulderGeometry(size: number, rng: () => number): BufferGeometry {
-  const geometry = new IcosahedronGeometry(size, 2);
-  const position = geometry.attributes.position;
-  const waves = Array.from({ length: 4 }, () => [rng() * 6, rng() * 6, rng() * 6, 1.5 + rng() * 2]);
-  for (let i = 0; i < (position?.count ?? 0); i += 1) {
-    const x = (position?.getX(i) ?? 0) / size;
-    const y = (position?.getY(i) ?? 0) / size;
-    const z = (position?.getZ(i) ?? 0) / size;
-    let k = 1;
-    for (const [a = 0, b = 0, c = 0, f = 2] of waves)
-      k += 0.07 * Math.sin(x * f + a) * Math.sin(y * f + b) * Math.sin(z * f + c) * 2;
-    position?.setXYZ(i, x * size * k, y * size * k * 0.72, z * size * k);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-export function makeRng(seed: number): () => number {
-  return createRandom(seed);
-}
-/**
- * The island planted: drawn from `site` on a run that has nothing stored, and read back from
- * `memo` on the next run of this build, so `buildPlanting` has the same placements either way.
- */
-async function planted(
-  site: IPlantingSite,
-  memo: IAssetLoader["memo"] | undefined,
-): Promise<{ group: Group; meadow: IMeadow }> {
-  if (memo === undefined) return buildPlanting(planPlanting(site), site);
-  const record: IPlantingRecord = await memo("planting", () => planPlanting(site));
-  // The memo hands back flat arrays either way, so a hit costs a length check, not a rebuild.
-  return buildPlanting(checkedPlanting(record), site);
-}
-
-/**
- * `surfaces` are the loaded textures (`loadSurfaces` in surface.ts); `grassShare` is the share of
- * grass tufts the quality tier draws (`GRASS_SHARE` in `quality.ts`). `memo` keeps the planting
- * between runs; without one every run draws it.
- */
-export async function buildCourse(
-  rng: () => number,
-  surfaces: ISurfaces,
-  grassShare = 1,
-  memo?: IAssetLoader["memo"],
-): Promise<ICourse> {
+export function buildCourse(): ICourse {
   const group = new Group();
   group.name = "course";
-  const [doorX, doorZ] = COURSE.castle.door;
   const [sx, sz] = COURSE.summit.at;
   const [px, pz] = COURSE.pillar.at;
-  // The dirt paths: spawn along the coin line to the summit's ramp, and a branch up to the castle.
-  const paths = [
-    [
-      [0, 33],
-      [0, 12],
-      [-2.5, 2],
-      [-5.6, -7.6],
-    ],
-    [
-      [-2.5, 2],
-      [-1, -12],
-      [2.5, -24],
-      [3, -36],
-      [3, -46],
-      [doorX, doorZ + 1],
-    ],
-  ] as const;
   const terrain = buildTerrain({
     level: [
       ...COURSE.routes,
@@ -284,133 +132,63 @@ export async function buildCourse(
       [px, pz, COURSE.pillar.radius + COURSE.platform.radius + 1.5],
       [sx, sz, COURSE.summit.tiers[0][0] + 2],
     ],
-    pad: COURSE.castle.pad,
-    paths,
+    pad: COURSE.plateau,
     seaLevel: COURSE.seaLevel,
   });
   const ground = (x: number, z: number): number => terrain.ground(x, z);
   /** A point `above` metres over the ground at (x, z). */
   const onGround = (x: number, above: number, z: number): Point => [x, ground(x, z) + above, z];
-  const grass = lawnMaterial(surfaces);
-  // Blocks and drum cliffs are the castle's coursed stone, so the whole course is one masonry; its
-  // grime band sits on the level ground at y = 0.
-  const rock = masonryMaterial(surfaces, 0);
-  const boulder = rockMaterial(surfaces);
-  const wood = texturedMaterial(surfaces, "planks");
-  // A drum's turf edge is vertical: the lawn's top-down sampling would smear it into stripes.
-  const turfEdge = texturedMaterial(surfaces, "grass", { roughness: 0.94 });
   /** Walkable: `Play.ts` builds a fixed trimesh body from every mesh tagged `solid`. */
-  const solid = (
-    geometry: BufferGeometry,
-    material: Material,
-    variance = 0.12,
-    courses = 0,
-  ): Mesh => {
-    const mesh = new Mesh(
-      material === grass
-        ? patches(geometry)
-        : mottle(geometry, variance, rng, material === rock, courses),
-      material,
-    );
+  const solid = (geometry: BufferGeometry, material: Material): Mesh => {
+    const mesh = new Mesh(worldGridUVs(geometry), material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.solid = true;
     group.add(mesh);
     return mesh;
   };
-  /**
-   * A stone block cut into 1 m courses, each its own tint, with a faint per-block jitter, so a tower
-   * reads as masonry rows (a strong per-block tint read as a checkerboard).
-   */
-  const box = (min: Point, max: Point, material: Material = rock): Mesh => {
-    const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]] as const;
-    const geometry = new BoxGeometry(
-      size[0],
-      size[1],
-      size[2],
-      Math.ceil(size[0]),
-      Math.ceil(size[1]),
-      Math.ceil(size[2]),
-    );
+  /** A block from `min` to `max`, on the dark grid. */
+  const box = (min: Point, max: Point): Mesh => {
+    const geometry = new BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
     geometry.translate((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
-    return solid(planarUv(geometry, 4), material, 0.06);
+    return solid(geometry, structureMaterial);
   };
-  /** A grass-capped rock drum: the shape of every tier, islet and pillar. */
+  /** A drum: the shape of every tier, islet and pillar, a dark wall with a light grid on top. */
   const drum = (x: number, z: number, radius: number, top: number, bottom: number): void => {
     const segments = Math.max(16, Math.round(radius * 4));
-    const cliff = new CylinderGeometry(
-      radius,
-      radius * 0.92,
-      top - bottom - 0.3,
-      segments,
-      3,
-      true,
-    );
-    cliff.translate(x, (top - 0.3 + bottom) / 2, z);
-    solid(wrapUv(cliff, radius, 4), rock, 0.12);
-    const lip = new CylinderGeometry(radius + 0.15, radius + 0.15, 0.4, segments, 1, true);
-    lip.translate(x, top - 0.2, z);
-    solid(wrapUv(lip, radius, 2), turfEdge, 0);
-    // The lawn is a disc of concentric rings, not a cylinder's cap: a cap is one fan of long
-    // triangles from the centre, and any per-vertex tint on it reads as radial streaks.
-    const lawn = new RingGeometry(0, radius + 0.15, segments, Math.ceil(radius / 2.5));
-    lawn.rotateX(-Math.PI / 2);
-    lawn.translate(x, top, z);
-    solid(lawn, grass, 0);
+    const wall = new CylinderGeometry(radius, radius * 0.92, top - bottom, segments, 1, true);
+    wall.translate(x, (top + bottom) / 2, z);
+    solid(wall, structureMaterial);
+    const cap = new RingGeometry(0, radius, segments, Math.ceil(radius / 2.5));
+    cap.rotateX(-Math.PI / 2);
+    cap.translate(x, top, z);
+    solid(cap, floorMaterial);
   };
 
-  // The island: one terrain mesh, walkable, painted grass, path, sand and rock. Then the sea.
+  // The island: one terrain mesh, walkable, on the light grid. Then the water round it.
   const land = new Mesh(
-    paintGround(
+    worldGridUVs(
       terrain.field.toGeometry().translate(terrain.field.origin.x, 0, terrain.field.origin.z),
-      { ...terrain, seaLevel: COURSE.seaLevel },
     ),
-    groundMaterial(surfaces),
+    floorMaterial,
   );
   land.name = "terrain";
   land.receiveShadow = true;
   land.castShadow = true;
   land.userData.solid = true;
   group.add(land);
-  // The sea's depth map covers the island and the islet; a drum rising from the sea is land in it.
-  // The terrain stops at its bounds with the beach shelf still shallow, so the bed slopes down to
-  // the open sea's floor over the last 12 m or the shallows end on a straight line. The islet's
-  // beach rings reach 2 m past its cliff, and a shelf falls 1 m in 2 past them.
-  const [ix, iz] = COURSE.islet.at;
-  const { minX, maxX, minZ, maxZ } = TERRAIN_BOUNDS;
-  const openSea = ground(maxX + 1, 0);
-  const sea = new Mesh(
-    new PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2),
-    seaMaterial(
-      {
-        height: (x, z) => {
-          const beach = Math.hypot(x - ix, z - iz) - COURSE.islet.radius - 2;
-          if (beach <= 0) return COURSE.seaLevel + 1;
-          const edge = Math.min(x - minX, maxX - x, z - minZ, maxZ - z);
-          const bed = MathUtils.lerp(openSea, ground(x, z), MathUtils.smoothstep(edge, 0, 12));
-          return Math.max(bed, COURSE.seaLevel - beach * 0.5);
-        },
-        minX: -80,
-        minZ: -110,
-        seaLevel: COURSE.seaLevel,
-        size: 180,
-      },
-      SWELL,
-    ),
-  );
+  const sea = new Mesh(new PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2), waterMaterial);
+  sea.name = "water";
   sea.position.y = COURSE.seaLevel;
-  group.add(farHills(COURSE.seaLevel));
-  sea.receiveShadow = true;
   group.add(sea);
 
-  // The summit: three tiers, then the Sunseed on top.
+  // The summit: three tiers, then the star on top.
   for (const [radius, top] of COURSE.summit.tiers) drum(sx, sz, radius, top, -0.5);
-  // A plank ramp onto the first tier, so the climb has a walking start: planar UVs before the tilt
-  // lay the boards across it, 0.3 m each.
-  const ramp = planarUv(new BoxGeometry(3, 0.5, 8, 2, 1, 4), 2.4);
+  // A ramp onto the first tier, so the climb has a walking start.
+  const ramp = new BoxGeometry(3, 0.5, 8, 2, 1, 4);
   ramp.rotateX(Math.atan2(2.5, 7.5));
   ramp.translate(sx + 8, 1.15, sz + 9.5);
-  solid(ramp, wood);
+  solid(ramp, structureMaterial);
 
   // The east islet, past a gap only a long jump or a triple jump crosses.
   drum(COURSE.islet.at[0], COURSE.islet.at[1], COURSE.islet.radius, 0, -10);
@@ -430,8 +208,10 @@ export async function buildCourse(
 
   // The pillar the orbiting platform rises to.
   drum(px, pz, COURSE.pillar.radius, COURSE.pillar.top, -0.5);
-  const deck = planarUv(new BoxGeometry(...COURSE.platform.size), 2.4);
-  const platform = new Mesh(deck, wood);
+  const platform = new Mesh(
+    worldGridUVs(new BoxGeometry(...COURSE.platform.size)),
+    structureMaterial,
+  );
   platform.castShadow = true;
   platform.receiveShadow = true;
   platform.name = "orbiting-platform";
@@ -478,87 +258,13 @@ export async function buildCourse(
     [ledge[0], ledgeTop + 1.2, ledge[1]],
     onGround(-6, 1.2, 28),
   ];
-  const seeds = {
+  const stars = {
     shaft: [blockX + 2, blockTop + 1.4, (z[0] + z[1]) / 2] as Point,
     summit: [sx, COURSE.summit.tiers[2][1] + 1.4, sz] as Point,
   };
-  /** Every pickup: scenery keeps a clear metre round each, so none hangs inside a tree or a rock. */
-  const pickups = [...coins, ...gems, ...Object.values(seeds)];
-  const nearPickup = (x: number, zz: number, reach: number): boolean =>
-    pickups.some(([kx, , kz]) => within(x - kx, zz - kz, reach));
 
-  // Scenery: boulders where the ground breaks into a slope, never on a route and never inside a
-  // landmark (a rock through the shaft's wall, under the pillar's coin ring or in the castle).
-  const keepOut = [
-    [px, pz, COURSE.pillar.radius + 5],
-    [(slabX + blockX + 4) / 2, (z[0] + z[1]) / 2, 8],
-    [ledge[0], ledge[1], 5],
-    [wall[0], wall[1], 5],
-    [COURSE.castle.pad[0], COURSE.castle.pad[1], COURSE.castle.pad[2] + 2],
-    [sx, sz, COURSE.summit.tiers[0][0] + 1],
-  ] as const;
-  const onRoute = (x: number, zz: number, w: number): boolean =>
-    COURSE.routes.some(
-      ([x0, x1, z0, z1]) => x > x0 - w && x < x1 + w && zz > z0 - w && zz < z1 + w,
-    );
-  const boulders: [number, number, number][] = [];
-  for (let i = 0; i < 60 && boulders.length < 16; i += 1) {
-    const x = TERRAIN_BOUNDS.minX + rng() * (TERRAIN_BOUNDS.maxX - TERRAIN_BOUNDS.minX);
-    const zz = TERRAIN_BOUNDS.minZ + rng() * (TERRAIN_BOUNDS.maxZ - TERRAIN_BOUNDS.minZ);
-    const size = 0.7 + rng() * 1.1;
-    const slope = terrain.flatness(x, zz);
-    // A rock is up to 2 m across its middle: 3.5 m keeps a metre clear of every pickup.
-    if (slope > 0.93 || slope < 0.6 || ground(x, zz) < COURSE.seaLevel + 1) continue;
-    if (keepOut.some(([kx, kz, kr]) => Math.hypot(x - kx, zz - kz) < kr) || nearPickup(x, zz, 3.5))
-      continue;
-    if (onRoute(x, zz, 2) || terrain.pathDistance(x, zz) < size + 1.5) continue;
-    const stone = new Mesh(boulderGeometry(size, rng), boulder);
-    stone.position.set(x, ground(x, zz) + size * 0.2, zz);
-    stone.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-    stone.castShadow = true;
-    stone.receiveShadow = true;
-    group.add(stone);
-    boulders.push([x, zz, size + 0.3]);
-  }
-
-  // The castle on its plateau, its door at the end of the castle path; its stone is walkable.
-  const castle = buildCastle(surfaces, COURSE.castle.pad[3]);
-  castle.group.position.set(doorX, COURSE.castle.pad[3], doorZ);
-  castle.stone.userData.solid = true;
-  group.add(castle.group);
-  // The arrow sign beside the path near spawn, its board broadside to a camera behind the hero.
-  const sign = buildSignpost(surfaces);
-  sign.position.set(-4.2, ground(-4.2, 9.5), 9.5);
-  group.add(sign);
-
-  // Planting (`render/foliage.ts`): never on a route a scenario runs, a landmark or a boulder.
-  const taken = [...keepOut, ...boulders] as const;
-  const plantingSite: IPlantingSite = {
-    bounds: TERRAIN_BOUNDS,
-    clear: (x, zz, w) =>
-      !onRoute(x, zz, w) &&
-      !taken.some(([kx, kz, kr]) => within(x - kx, zz - kz, kr + w)) &&
-      !nearPickup(x, zz, w + 1),
-    flatness: terrain.flatness,
-    grassShare,
-    ground,
-    pathDistance: terrain.pathDistance,
-    lawns: [
-      ...COURSE.summit.tiers.map(([r, top]) => [sx, sz, r, top] as const),
-      [px, pz, COURSE.pillar.radius, COURSE.pillar.top] as const,
-      [COURSE.islet.at[0], COURSE.islet.at[1], COURSE.islet.radius, 0] as const,
-    ],
-    rng,
-    seaLevel: COURSE.seaLevel,
-    surfaces,
-    // The islet's drum cliff radius at the waterline: it narrows to 92% over its height.
-    shores: [[COURSE.islet.at[0], COURSE.islet.at[1], COURSE.islet.radius * 0.98]],
-  };
-  const planting = await planted(plantingSite, memo);
-  group.add(planting.group);
-
-  // The world's shape on a 1 m grid of land: the climb from the shore to the top, the share of
-  // ground too steep to walk, and the share left dead level for the routes.
+  // The land's shape on a 1 m grid: the climb from the shore to the top, the share of ground too
+  // steep to walk, and the share left dead level for the routes.
   let landCells = 0;
   let steep = 0;
   let level = 0;
@@ -575,27 +281,18 @@ export async function buildCourse(
       if (Math.abs(y) < 0.02) level += 1;
     }
   }
-  let castleParts = 0;
-  castle.group.traverse((object) => {
-    if (object instanceof Mesh) castleParts += 1;
-  });
-  const pebbles = planting.group.getObjectByName("path-pebbles");
-  const world = {
-    castleParts,
-    grassTufts: planting.meadow.total,
+  const shape = {
     levelShare: level / landCells,
-    pathPebbles: pebbles instanceof InstancedMesh ? pebbles.count : 0,
     reliefMetres: top - bottom,
-    signposts: group.getObjectByName("signpost") === undefined ? 0 : 1,
     steepShare: steep / landCells,
   };
 
   let audit: ICourse["audit"] | undefined;
   return {
     // Measured on first read, not on every load: only the debug snapshot and the layout
-    // playtests read it, and walking every solid's bounds cost a run ~0.1 s.
+    // playtests read it, and walking every solid's bounds costs a run ~0.1 s.
     get audit() {
-      audit ??= { ...auditCourse(group, pickups, ground), ...world };
+      audit ??= { floating: floatingSolids(group, ground), ...shape };
       return audit;
     },
     checkpoints: [
@@ -608,13 +305,12 @@ export async function buildCourse(
     gems,
     ground,
     group,
-    meadow: planting.meadow,
     platform,
     platformAt,
-    seeds,
+    stars,
     spawn: new Vector3(...onGround(COURSE.spawn[0], 0.85, COURSE.spawn[2])),
     walkers: {
-      bumblet: [
+      walker: [
         onGround(6, 0, 2),
         onGround(-8, 0, -4),
         [sx + 2, COURSE.summit.tiers[0][1], sz + 7],
@@ -622,10 +318,10 @@ export async function buildCourse(
         onGround(-12, 0, 12),
       ],
       hopper: [onGround(20, 0, 18), onGround(24, 0, -12)],
-      thornback: [onGround(-30, 0, -2), onGround(13, 0, 26)],
+      spiked: [onGround(-30, 0, -2), onGround(13, 0, 26)],
     },
   };
 }
 
-/** The fall that ends in the sea, from `HERO_FEEL`, for the scene's respawn test. */
+/** The fall that ends in a respawn, from `HERO_FEEL`, for the scene's respawn test. */
 export const KILL_PLANE = HERO_FEEL.killPlane;

@@ -11,7 +11,7 @@ export interface IInteractable {
 }
 
 /**
- * The one prompt picker. Each interactable gets an `Area3D` of `reach` metres; while Wren's body
+ * The one prompt picker. Each interactable gets an `Area3D` of `reach` metres; while the hero's body
  * is inside one or more, the nearest with a label is the prompt, and `interact` runs it. No engine
  * capability names an interaction, so the rule lives here and every chest, sign and door uses it.
  */

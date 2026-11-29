@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 
 import { promisify } from 'node:util';
 import { afterAll, afterEach, test, vi } from 'vitest';
-import { PNG } from 'pngjs';
 
 import {
   PARALLEL_RANGE_COUNT,
@@ -726,10 +725,9 @@ test.runIf(process.platform === 'linux')('an installed runtime verifier uses pac
   const runtimePackage = join(consumer, 'node_modules', '@threenative', 'runtime-native');
 
   const expectedScreenshot = join(root, 'expected.png');
-  const png = PNG.sync.read(
-    readFileSync(new URL('../../create-threenative/templates/starter/assets/native-proof.png', import.meta.url)),
-  );
-  writeFileSync(expectedScreenshot, PNG.sync.write(png));
+  writeFileSync(expectedScreenshot, readFileSync(
+    new URL('./fixtures/starter-desktop-real-capture.png', import.meta.url),
+  ));
 
   const artifactDirectory = join(consumer, 'dist-native');
   mkdirSync(artifactDirectory, { recursive: true });
@@ -746,7 +744,7 @@ test.runIf(process.platform === 'linux')('an installed runtime verifier uses pac
     '  esac',
     'done',
     'cp "$TN_TEST_SCREENSHOT" "$screenshot"',
-    "printf '%s\\n' 'TN_NATIVE_SMOKE_READY:webgpu' 'TN_NATIVE_STARTER_ASSETS_LOADED:texture,glb' 'TN_NATIVE_SMOKE_300_FRAMES:300' 'Rendered 300 frames in 1ms'",
+    "printf '%s\\n' 'TN_NATIVE_SMOKE_READY:webgpu' 'TN_NATIVE_STARTER_ASSETS_LOADED:mannequin-combat.glb' 'TN_NATIVE_SMOKE_300_FRAMES:300' 'Rendered 300 frames in 1ms'",
     '',
   ].join('\n');
   writeFileSync(artifact, artifactScript);

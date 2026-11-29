@@ -1,0 +1,152 @@
+{
+  "name": "death-respawns-at-full-health",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "two-hp",
+      "press": "KeyO",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "dead",
+      "waitForResource": {
+        "id": "state",
+        "path": "dead",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "lying",
+      "waitTicks": 20,
+      "release": true
+    },
+    {
+      "label": "up-again",
+      "waitForResource": {
+        "id": "state",
+        "path": "dead",
+        "equals": 0
+      },
+      "release": true,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "standing",
+      "waitTicks": 10,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "dead",
+        "atSteps": [
+          {
+            "label": "two-hp",
+            "equals": 0
+          },
+          {
+            "label": "dead",
+            "equals": 1
+          },
+          {
+            "label": "up-again",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "deaths",
+        "atSteps": [
+          {
+            "label": "dead",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "dead",
+            "equals": 0
+          },
+          {
+            "label": "standing",
+            "equals": 20
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "breath",
+        "atSteps": [
+          {
+            "label": "standing",
+            "equals": 10
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "lying",
+            "equals": "death"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "lying",
+            "equals": "Death01"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "death",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "name": "tacking-gains-ground-to-windward",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "input",
+      "label": "port-tack",
+      "press": ["Digit3", "ArrowUp"],
+      "holdTicks": 300,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "helm-through-the-wind",
+      "press": ["ArrowUp", "ArrowLeft"],
+      "holdTicks": 600,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "tacks",
+        "gte": 1,
+        "changed": true
+      },
+      {
+        "entity": "player",
+        "component": "windwardMade",
+        "gte": 4,
+        "changed": true
+      }
+    ]
+  }
+}

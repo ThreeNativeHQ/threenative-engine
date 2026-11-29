@@ -1,0 +1,128 @@
+{
+  "name": "tower-defense-enemy-animation",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 40,
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "preview",
+      "waitTicks": 6,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "launch",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "stride",
+      "waitTicks": 85,
+      "release": true,
+      "screenshot": "stride"
+    },
+    {
+      "kind": "wait",
+      "label": "approach",
+      "waitTicks": 155,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "arm",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "strike",
+      "pointers": [
+        {
+          "buttons": 1,
+          "id": 1,
+          "x": 0.36778,
+          "y": 0.36354
+        }
+      ],
+      "waitTicks": 2,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "lift",
+      "pointers": [],
+      "waitTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "wait",
+      "label": "defeated",
+      "waitTicks": 14,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "animation": [
+      {
+        "entity": "enemy.skitter.0",
+        "atStep": "preview",
+        "clip": "Idle_Loop",
+        "advancedFrames": 2,
+        "allowTrivial": "The untargetable wave preview plays Idle_Loop during warmup and must keep it until launch."
+      },
+      {
+        "entity": "enemy.skitter.0",
+        "atStep": "stride",
+        "clip": "Jog_Fwd_Loop",
+        "advancedFrames": 5,
+        "maxFootSlide": 0.06,
+        "strideSynced": true
+      },
+      {
+        "entity": "enemy.skitter.1",
+        "atStep": "defeated",
+        "clip": "Death01",
+        "advancedFrames": 5
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "kills",
+        "gte": 2,
+        "changed": true
+      }
+    ],
+    "components": [
+      {
+        "entity": "enemy.skitter.0",
+        "component": "hitClip",
+        "atSteps": [
+          {
+            "label": "stride",
+            "equals": ""
+          },
+          {
+            "label": "approach",
+            "equals": "Hit_Chest"
+          }
+        ]
+      }
+    ]
+  },
+  "artifacts": {
+    "screenshots": "after"
+  }
+}

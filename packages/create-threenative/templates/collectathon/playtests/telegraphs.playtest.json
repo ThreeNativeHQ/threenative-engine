@@ -30,7 +30,7 @@
         }
       },
       {
-        "entity": "thornback.1",
+        "entity": "spiked.1",
         "at": {
           "x": -5,
           "y": 0,
@@ -111,12 +111,12 @@
         "changed": true
       },
       {
-        "entity": "thornback.1",
+        "entity": "spiked.1",
         "component": "telegraphs",
         "gte": 1
       },
       {
-        "entity": "thornback.1",
+        "entity": "spiked.1",
         "component": "attacks",
         "gte": 1
       }

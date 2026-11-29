@@ -1,0 +1,142 @@
+{
+  "name": "craft-trunk-makes-planks",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "with-items",
+      "press": "Equal",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "open",
+      "press": "KeyC",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "put",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "matched",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "take",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "made",
+      "waitTicks": 6,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "craftOpen",
+        "atSteps": [
+          {
+            "label": "open",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "craftResult",
+        "atSteps": [
+          {
+            "label": "matched",
+            "equals": "plank:4"
+          },
+          {
+            "label": "made",
+            "equals": ""
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "crafted",
+        "atSteps": [
+          {
+            "label": "matched",
+            "equals": 0
+          },
+          {
+            "label": "made",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "made",
+            "equals": "trunk:1,plank:10,stick:4,rock:6,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "made",
+            "equals": "Interact"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "made",
+            "equals": "Interact"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "name": "guard-blocks-high-and-mid",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "p1",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 8000,
+      "waitForResource": {
+        "gte": 0.3,
+        "id": "state",
+        "path": "time"
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 4,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA", "Digit2"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 30,
+      "release": false,
+      "label": "blocked-mid"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA", "Digit1"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 4,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA", "Digit3"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 30,
+      "release": false,
+      "label": "blocked-high"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA", "Digit1"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 4,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA", "Digit4"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "press": ["KeyA"],
+      "holdTicks": 30,
+      "release": false,
+      "label": "low-hits"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "p1.blocks",
+        "atSteps": [
+          {
+            "label": "blocked-mid",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.life",
+        "atSteps": [
+          {
+            "label": "blocked-mid",
+            "equals": 100
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.blocks",
+        "atSteps": [
+          {
+            "label": "blocked-high",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.life",
+        "atSteps": [
+          {
+            "label": "blocked-high",
+            "equals": 100
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.blocks",
+        "atSteps": [
+          {
+            "label": "low-hits",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.life",
+        "atSteps": [
+          {
+            "label": "low-hits",
+            "equals": 95
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "atStep": "blocked-mid",
+        "entity": "p1",
+        "clip": "Sword_Idle",
+        "entered": true
+      }
+    ]
+  }
+}

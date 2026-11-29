@@ -41,7 +41,9 @@ function flatDistance(a: { x: number; z: number }, b: { x: number; z: number }):
 
 /**
  * The enemy a tower should shoot: of those within `range` (centre to centre, on the ground plane),
- * the one furthest along the road, the one with the most health, or the nearest.
+ * the one furthest along the road, the one with the most health, or the nearest. The in-reach test runs every scan
+ * (casino-defender target-first-in-reach, scripts/actors/turret.gd:90; it takes the oldest enemy, the kit takes the
+ * furthest along the road, and the strongest and nearest modes are kit additions).
  */
 export function pickTarget(
   candidates: Iterable<Enemy | undefined>,

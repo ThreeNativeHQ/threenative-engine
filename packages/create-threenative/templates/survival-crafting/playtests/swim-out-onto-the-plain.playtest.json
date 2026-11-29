@@ -1,0 +1,42 @@
+{
+  "name": "swim-out-onto-the-plain",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    { "kind": "input", "label": "submerged", "press": "Digit9", "holdTicks": 1, "release": true },
+    {
+      "kind": "input",
+      "label": "swim-north",
+      "press": ["Space", "ArrowUp"],
+      "holdTicks": 150,
+      "release": true
+    },
+    { "kind": "wait", "label": "on-the-plain", "waitTicks": 20 }
+  ],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "noNetworkErrors": true, "runtimeReady": true },
+    "resources": [
+      {
+        "id": "state",
+        "path": "air",
+        "atSteps": [
+          { "label": "submerged", "equals": "swim" },
+          { "label": "on-the-plain", "equals": "ground" }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerY",
+        "atSteps": [{ "label": "submerged", "equals": 1 }, { "label": "on-the-plain", "equals": 3 }]
+      },
+      {
+        "id": "state",
+        "path": "playerZ",
+        "atSteps": [{ "label": "on-the-plain", "lte": -7.3 }]
+      }
+    ]
+  }
+}

@@ -135,7 +135,7 @@ describe("platformer checkpoints", () => {
 
     state.restore();
     expect(state.hearts).toBe(2);
-    // Restoring is a transition, not a terminal state: the fox is invulnerable and playable again.
+    // Restoring is a transition, not a terminal state: the runner is invulnerable and playable again.
     expect(state.invulnerable).toBe(true);
   });
 
@@ -167,9 +167,9 @@ describe("platformer checkpoints", () => {
     // the body was. `afterPhysics` is the phase the engine owns.
     expect(play).toContain("afterPhysics(ctx, (dt) => {");
     expect(play).toContain(
-      "followCamera(camera, fox.mesh.position, fox.body.velocity.x, dt, lensObstruction)",
+      "followCamera(camera, runner.mesh.position, runner.body.velocity.x, dt, lensObstruction)",
     );
-    expect(play).toContain("lighting.follow(fox.mesh.position)");
+    expect(play).toContain("lighting.follow(runner.mesh.position)");
   });
 
   it("should ship touch controls as user-owned render source", async () => {
@@ -177,8 +177,8 @@ describe("platformer checkpoints", () => {
       path.resolve("packages/create-threenative/templates/platformer/src/render/touch-controls.ts"),
       "utf8",
     );
-    const fox = await readFile(
-      path.resolve("packages/create-threenative/templates/platformer/src/entities/Fox.ts"),
+    const runner = await readFile(
+      path.resolve("packages/create-threenative/templates/platformer/src/entities/Runner.ts"),
       "utf8",
     );
     const play = await readFile(
@@ -192,9 +192,9 @@ describe("platformer checkpoints", () => {
     expect(play).toContain("isMobile() && isTouchscreenAvailable()");
     expect(play).toContain('ctx.entities.add("touch-controls", new TouchControls(camera))');
     expect(play).toContain("touchControls?.update(frameCtx.input.raw.pointers");
-    expect(fox).toContain("ITouchInput");
-    expect(fox).toContain("touch?.jumpPressed === true");
-    expect(fox).toContain("touch?.dashPressed === true");
+    expect(runner).toContain("ITouchInput");
+    expect(runner).toContain("touch?.jumpPressed === true");
+    expect(runner).toContain("touch?.dashPressed === true");
   });
 
   it("keeps portrait movement and dash pointers in separate hit regions", () => {
@@ -297,18 +297,18 @@ describe("platformer checkpoints", () => {
       steps: Array<Record<string, unknown>>;
     };
 
-    // Measured off the running scene, 2026-09-28, at 1920x1080 on a discrete adapter with the
-    // high tier: 562 draw calls and 186,016 triangles for the whole 97 m route and its backdrop.
-    // That is what the fox route costs in objects, and it is what the collapse in
-    // `scenes/Play.ts` bought: the same scene un-collapsed is 2,128 draws, because a level
-    // authored out of primitives is one draw per primitive until something merges it.
+    // Measured off the running scene, 2026-11-29 (PRD-929), at 1920x1080 on a discrete adapter:
+    // 77 draw calls and 37,542 triangles for the whole 97 m route and its backdrop, with the test-lab
+    // primitives merged per material by `collapseStage` in `scenes/Play.ts`. The ceilings are 1.5x
+    // that, so a change that doubles the route's cost fails here. (The fox route they replace was
+    // 562 draw calls and 186,016 triangles.)
     //
     // The FPS floor deliberately did not move, and the scenario pins no frame time: the harness holds
     // every tier to 16.7 ms p95 (PRD-735). A cap raised to fit the work is a cap routed around; these numbers
     // are a guard against the next change that makes the frame worse, not a score.
     expect(scenario.assert.performance).toEqual({
-      maxDrawCalls: 600,
-      maxTriangles: 190_000,
+      maxDrawCalls: 120,
+      maxTriangles: 60_000,
       // PRD-222 Phase 1: the Tier 3 Floor lives in the shipped scenario, beside the ceilings.
       minFps: 30,
     });

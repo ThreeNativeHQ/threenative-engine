@@ -1,0 +1,152 @@
+{
+  "name": "hand-digs-soil",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-soil",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "digging",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "dug",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aim",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "soil"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digTime",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 0.7
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digs",
+        "atSteps": [
+          {
+            "label": "at-soil",
+            "equals": 0
+          },
+          {
+            "label": "dug",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "at-soil",
+            "equals": ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          },
+          {
+            "label": "dug",
+            "equals": "soil:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "dug",
+            "equals": "dig"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "dug",
+            "equals": "Punch_Jab"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "dug",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}
