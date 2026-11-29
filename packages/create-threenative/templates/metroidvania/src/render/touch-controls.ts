@@ -27,6 +27,7 @@ export interface ITouchPointer {
 }
 
 interface ITouchPointerEdge {
+  readonly pointerType?: string;
   readonly position: Vector2;
   readonly type: string;
 }
@@ -68,15 +69,16 @@ function controlPoint(
   size: ITouchViewport,
   name: "ability" | "attack" | "move" | "interact",
 ): Vector2 {
-  if (name === "move") return new Vector2(MOVE_RADIUS + EDGE, size.height - MOVE_RADIUS - EDGE);
+  const edge = MathUtils.clamp(size.width / 2 - MOVE_RADIUS - BUTTON_RADIUS, 0, EDGE);
+  if (name === "move") return new Vector2(MOVE_RADIUS + edge, size.height - MOVE_RADIUS - edge);
   const compact = size.width < 484;
   const yOffset =
     name === "ability" || (compact && name === "interact") ? BUTTON_RADIUS * 2 + EDGE : 0;
   // Put the third ring on the upper row when it would overlap the stick.
   const xOffset = name === "interact" ? BUTTON_RADIUS * 2 + EDGE : 0;
   return new Vector2(
-    size.width - BUTTON_RADIUS - EDGE - xOffset,
-    size.height - BUTTON_RADIUS - EDGE - yOffset,
+    size.width - BUTTON_RADIUS - edge - xOffset,
+    size.height - BUTTON_RADIUS - edge - yOffset,
   );
 }
 
@@ -191,6 +193,16 @@ export class TouchControls {
     this.#wasAttack = attack;
     this.#input.interactPressed = interact && !this.#wasInteract;
     this.#wasInteract = interact;
+    // A contact can start and end between input ticks. The down edge still presses its ring.
+    for (const batch of edges.values()) {
+      for (const edge of batch) {
+        if (edge.type !== "down" || edge.pointerType !== "touch") continue;
+        const role = this.#roleAt(edge.position, size);
+        if (role === "attack") this.#input.attackPressed = true;
+        if (role === "ability") this.#input.abilityPressed = true;
+        if (role === "interact") this.#input.interactPressed = true;
+      }
+    }
     this.#layout(size);
     return this.#input;
   }
@@ -235,6 +247,7 @@ export class TouchControls {
   }
 
   #roleAt(position: Vector2, size: ITouchViewport): TouchRole {
+    if (position.distanceToSquared(this.#resting) <= MOVE_RADIUS ** 2) return "move";
     const radiusSquared = BUTTON_RADIUS ** 2;
     if (position.distanceToSquared(this.#attackCenter) <= radiusSquared) return "attack";
     if (position.distanceToSquared(this.#abilityCenter) <= radiusSquared) return "ability";

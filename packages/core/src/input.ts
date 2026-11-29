@@ -154,6 +154,7 @@ export interface IRawInputPointer {
 
 export interface IRawInputPointerEdge {
   readonly buttons: number;
+  readonly pointerType?: string;
   readonly id: number;
   readonly position: Vector2;
   readonly type: "cancel" | "down" | "up";
@@ -1089,7 +1090,7 @@ export class InputMap {
     const buttons = pointer.buttons ?? 0;
     const x = pointer.clientX ?? 0;
     const y = pointer.clientY ?? 0;
-    this.#recordPointerEdge(id, buttons, x, y, edgeType);
+    this.#recordPointerEdge(id, buttons, x, y, edgeType, pointer.pointerType);
     const phantomRelease =
       edgeType === undefined && this.raw.pointer.captured && buttons === 0 && pointer.button === -1;
     this.#latchedPointerButtons |= buttons;
@@ -1155,6 +1156,7 @@ export class InputMap {
     x: number,
     y: number,
     edgeType: IRawInputPointerEdge["type"] | undefined,
+    pointerType: string | undefined,
   ): void {
     if (edgeType === undefined) return;
     let edges = this.#pendingPointerEdges.get(id);
@@ -1162,6 +1164,6 @@ export class InputMap {
       edges = [];
       this.#pendingPointerEdges.set(id, edges);
     }
-    edges.push({ buttons, id, position: new Vector2(x, y), type: edgeType });
+    edges.push({ buttons, id, pointerType, position: new Vector2(x, y), type: edgeType });
   }
 }
