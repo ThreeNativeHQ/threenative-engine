@@ -1,0 +1,74 @@
+---
+prd_contract: v1
+---
+
+# PRD-928 — Starter kits wave 3: eight genres on the test-lab look
+
+**Status:** IN PROGRESS — 2026-11-28.
+**Priority:** P1 — owner request, 2026-11-28
+**Complexity:** 9 (HIGH) — eight new kits in `packages/create-threenative/templates/`, four on new MCP maps
+**Owner:** João
+**Depends on:** PRD-922 (the classic-kit pattern; its loop stop rule names this wave). Related: PRD-929 (the same rules applied to the existing kits; a separate session and PR).
+
+## Context
+
+The owner, 2026-11-28, on a Tekken screenshot: "do we have starter kit for a game like this?". The answer was no:
+`platform-fighter` answers `--genre fighting` with Smash rules (percent, ring-outs), not one-on-one rules (life
+bars, rounds, block, sidestep). The owner then picked a batch: "lets do it all in a batch", and asked for a
+DeepSeek audit of what the existing kits need.
+
+Owner rule, same day: "a starter kit cant look like a real game ... we care about mechanics". The Mario kit
+(`collectathon`, "Hop Garden") was the example. Every kit, new or old, uses the look in
+`.claude/skills/starter-kit-development/SKILL.md` ("The two rules"): the mannequin, the metre-grid test-lab
+material, procedural primitives and the procedural sky, with neutral mechanic names.
+
+The reverse-engineer MCP maps **3D games only** (`threenative-reverse-engineer-mcp/AGENTS.md`). That rejects
+the 2D sources first proposed (Street Fighter III `3sx`, Ikemen-GO, Cave Story, Brogue, OpenXcom). The sources
+below are 3D.
+
+## Kits
+
+| Kit | Reference source (3D) | Card state | Core mechanics |
+| --- | --- | --- | --- |
+| `arena-fighter` | Bushido Blade decomp (`virtualonno/bushido`, PS1), fallback Power Stone decomp (`Subarasheese/powerstone-decomp`); hit-lag and hitstun from Smash (`super-smash-bros-vetritheretri`) | new map | 1v1 on a locked axis, sidestep off the axis, high/mid/low attacks, block by holding back, launcher and juggle, throw and throw break, life bars, round timer, best of three |
+| `portal-puzzle` | GlPortal (`glportal`) | mapped | two linked portals on marked walls, momentum kept through a portal, a carried cube, a floor button, an exit door, a fall that resets |
+| `planet-platformer` | Super Mario Galaxy 1+2 (`super-mario-galaxy`, `super-mario-galaxy-2`) | mapped | gravity toward the nearest body, run around a small sphere, jump between gravity fields, spin attack, launch star, star-piece pickups, fall-out reset |
+| `squad-commander` | Pikmin 1+2 (`pikmin`, `pikmin-2`) | mapped | followers in a swarm, whistle to call, throw to a target, carry an object back with a carry count, follower loss, a day timer |
+| `survival-crafting` | Luanti + Minetest Game (`luanti-org/luanti`, `luanti-org/minetest_game`) | new map | voxel dig and place with dig time per tool, inventory, a crafting grid recipe, health and drowning or fall damage, day/night with hostile spawns at night |
+| `metroidvania` | Legacy of Kain: Soul Reaver (`legacy-of-kain-soul-reaver`), Metroid Prime decomp if a 3D map is reachable | mapped (+ optional new) | an ability-gated map, an ability pickup that opens a gate, a health upgrade, save points that respawn you, backtracking route |
+| `roguelike` | Azure Dreams decomp (`thingstuffs/azure-dreams-decomp`, PS1), fallback Dark Cloud decomp (`TheMoonPeople/Chronicle`) | new map | turn-based grid steps, a random floor per descent, stairs down, items found on the floor, death resets the run to floor 1 |
+| `turn-based-tactics` | UFO: Alien Invasion (`ufoaiorg/ufoai`, GPL, 3D) | new map | time units per soldier, cover that cuts hit chance, line of sight, reaction fire (overwatch), enemy turn, mission win or loss |
+
+A source the scout cannot map to at least 10 grounded cards (scout brief guardrail) moves to its fallback; a genre
+with no 3D source left moves to the report, never to an invented card.
+
+## Phases
+
+### Phase 1 — Kits on mapped cards (one lane per kit, `.claude/worktrees/kit-<name>`)
+
+- [ ] `portal-puzzle` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=portal-puzzle pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `planet-platformer` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=planet-platformer pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `squad-commander` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=squad-commander pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `metroidvania` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=metroidvania pnpm exec tsx scripts/verify-template-playtests.ts`
+
+### Phase 2 — Kits on new maps (after the MCP release with the four new 3D maps)
+
+- [ ] `arena-fighter` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=arena-fighter pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `survival-crafting` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=survival-crafting pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `roguelike` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=roguelike pnpm exec tsx scripts/verify-template-playtests.ts`
+- [ ] `turn-based-tactics` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=turn-based-tactics pnpm exec tsx scripts/verify-template-playtests.ts`
+
+### Phase 3 — Registration and review
+
+- [ ] All eight kits registered (`conventions.json`, `capabilities.json`, `build.spec` count, `pnpm scaffold:pin`, `pnpm sync:agents`). proof: `pnpm --filter create-threenative test`
+- [ ] A fresh judge passes each new kit's headed WebGPU capture: mechanics readable, test-lab look, nothing broken. proof: judge verdict per kit in the PR
+
+## Blocked on
+
+- Phase 2 waits for the reverse-engineer MCP release that maps the four new 3D sources
+  (`threenative-reverse-engineer-mcp/docs/PRDs/`, then the engine pin bump by `threenative-release-chain`).
+
+## Acceptance criteria
+
+- [ ] Each scaffolded new kit's `assets/` holds only `mannequin-combat.glb`. proof: `scripts/check-kit-assets.sh <kept root>` per kit
+- [ ] `create-threenative --genre tekken` scaffolds `arena-fighter`. proof: `scaffold.spec.ts` doctor test
