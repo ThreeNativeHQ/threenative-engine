@@ -218,6 +218,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             native_engine_compressed_texture_bc7=bc7_draws
             native_engine_compressed_texture_refused=bc7_refused_without_feature
             native_engine_compressed_texture_finer_level=finer_level_writes_in_place)
+        # Native pipeline workers can return an error handle and report validation separately.
+        set_tests_properties(native_engine_compressed_texture_bc7 PROPERTIES
+            FAIL_REGULAR_EXPRESSION "Device error")
         target_link_libraries(tn-native-engine-compressed-texture-test PRIVATE tn_engine_renderer tn_engine_gltf tn_host_services)
         target_compile_definitions(tn-native-engine-compressed-texture-test PRIVATE
             TN_GLTF_KTX2_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/assets/ktx2-textured.glb")

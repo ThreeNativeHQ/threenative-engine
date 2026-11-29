@@ -580,9 +580,7 @@ Renderer::BackgroundCube& Renderer::backgroundCube(const Texture& texture) {
     cube = {};
     const auto* source = materialTexture(texture);
     if (!source->view) throw std::runtime_error("TN_NATIVE_BACKGROUND_UPLOAD_FAILED");
-    const auto format = texture.isFloat() ? WGPUTextureFormat_RGBA32Float
-        : texture.isHalfFloat() ? WGPUTextureFormat_RGBA16Float : texture.isSRGB()
-        ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+    const auto format = rgbaTextureFormat(texture);
     WGPUTextureDescriptor desc{};
     desc.dimension = WGPUTextureDimension_2D; desc.size = {texture.height, texture.height, 6};
     desc.format = format; desc.mipLevelCount = 1; desc.sampleCount = 1;

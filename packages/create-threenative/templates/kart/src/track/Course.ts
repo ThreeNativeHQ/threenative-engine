@@ -1,5 +1,5 @@
 /**
- * Clover Loop in track space: a closed centre line sampled every metre, and the road, kerb, grass
+ * The loop in track space: a closed centre line sampled every metre, and the road, kerb, grass
  * and wall lines measured sideways from it. This is how the reference keeps a kart on its course
  * (MK64 path points plus a surface under each wheel), so a kart needs no physics collider: where
  * it is along the line and how far off it says what it stands on and whether it hit a wall.
@@ -18,7 +18,7 @@ export const STEP = 1;
 export const PROFILE = {
   /** Half the asphalt's width: 13 m of road, about 7 karts abreast. */
   road: 6.5,
-  /** The red-and-white kerb strip outside the asphalt; it drives like road. */
+  /** The strip outside the asphalt; it drives like road. */
   kerb: 0.8,
   /** Where the wall stands, measured from the centre, on ordinary ground. */
   wall: 11,
@@ -45,7 +45,7 @@ export const LAYOUT = {
   /** The crossing's upper branch: level for `flat` metres each side of the crossing (where the two
    * roads overlap in plan), then a `ramp` down. The lower branch sinks `cut` metres under it. */
   bridge: { flat: 26, ramp: 42, height: 6.5, cut: 1.5 },
-  /** The jump: a kicker, a lip, then a creek dip the kart flies over. */
+  /** The jump: a kicker, a lip, then a water dip the kart flies over. */
   jump: { at: 0.42, kick: 10, rise: 1.4, drop: 3, depth: 2.2, floor: 9, climb: 7 },
   /** Boost pads: lap fraction and lateral offset of each, a 4 m x 3 m chevron. */
   pads: [
@@ -94,7 +94,7 @@ export interface ICourse {
   readonly checkpoints: readonly number[];
   readonly pads: readonly { readonly index: number; readonly lateral: number }[];
   readonly boxes: readonly number[];
-  /** First and last sample of the creek dip, whose floor is water. */
+  /** First and last sample of the water dip under the jump. */
   readonly creek: readonly [number, number];
   /** Wraps any integer onto the line. */
   wrap(index: number): number;

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "name": "kart-draft-wake",
+  "steps": [
+    {
+      "label": "go",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "race"
+      },
+      "timeoutMs": 60000,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "autopilot-on",
+      "press": ["KeyP"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "cruise",
+      "waitTicks": 240,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "into-the-wake",
+      "press": ["Digit1"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "drafting",
+      "waitTicks": 240,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "draftRaises",
+        "gte": 1,
+        "allowTrivial": "Sitting in a CPU's wake for 0x3D updates raised the draft flag at least once."
+      },
+      {
+        "entity": "player",
+        "component": "draftSeconds",
+        "gte": 0.2,
+        "allowTrivial": "The flag stayed up for a while once raised (measured 0.47 s) before the CPU pulled out of the wake."
+      },
+      {
+        "entity": "player",
+        "component": "draftForce",
+        "gte": 0.01,
+        "allowTrivial": "The draft eased drive force in toward 580/4096."
+      }
+    ]
+  }
+}

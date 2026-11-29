@@ -1,0 +1,17 @@
+{
+  "name": "metroidvania",
+  "title": "Metroidvania",
+  "blurb": "A grey-grid map that opens up as you explore: an ability that opens a gate, a chasm only a glide crosses, a health upgrade, save points that take you back, and a sentry that makes health matter.",
+  "genre": "metroidvania",
+  "aliases": [
+    "metroidvania",
+    "metroid",
+    "metroid-prime",
+    "castlevania",
+    "soul-reaver",
+    "legacy-of-kain",
+    "ability-gated",
+    "backtracking"
+  ],
+  "kit": true
+}

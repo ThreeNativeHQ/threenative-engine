@@ -1,0 +1,125 @@
+{
+  "name": "last-pack-slot-can-place-and-craft",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "input",
+      "label": "packed",
+      "press": "KeyU",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "last-slot",
+      "press": "KeyZ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "placed",
+      "press": "KeyG",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "grid-open",
+      "press": "KeyC",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "ingredient",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "runtimeReady": true,
+      "noConsoleErrors": true,
+      "noNetworkErrors": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "packSlots",
+        "atSteps": [
+          {
+            "label": "packed",
+            "equals": 32
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "slot",
+        "atSteps": [
+          {
+            "label": "last-slot",
+            "equals": 31
+          },
+          {
+            "label": "ingredient",
+            "equals": 31
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "held",
+        "atSteps": [
+          {
+            "label": "last-slot",
+            "equals": "rock"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "placed",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "placed",
+            "textIncludes": "rock:98"
+          },
+          {
+            "label": "ingredient",
+            "textIncludes": "rock:97"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "grid",
+        "atSteps": [
+          {
+            "label": "ingredient",
+            "equals": "rock,,,,,,,,"
+          }
+        ]
+      }
+    ]
+  }
+}

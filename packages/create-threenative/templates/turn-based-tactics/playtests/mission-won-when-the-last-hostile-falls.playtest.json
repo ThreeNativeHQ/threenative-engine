@@ -1,0 +1,123 @@
+{
+  "name": "mission-won-when-the-last-hostile-falls",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Digit9",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true,
+      "label": "fired"
+    },
+    {
+      "label": "killed",
+      "waitForResource": {
+        "id": "state",
+        "path": "kills",
+        "equals": 1
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "label": "won",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "won"
+      },
+      "release": true,
+      "timeoutMs": 15000
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": "playing"
+          },
+          {
+            "label": "killed",
+            "equals": "playing"
+          },
+          {
+            "label": "won",
+            "equals": "won"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "kills",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 0
+          },
+          {
+            "label": "killed",
+            "equals": 1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "hostile.1",
+        "component": "alive",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 1
+          },
+          {
+            "label": "killed",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "hostile.1",
+        "clip": "Death01",
+        "atStep": "killed",
+        "entered": true
+      }
+    ]
+  }
+}

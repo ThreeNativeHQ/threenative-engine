@@ -1,7 +1,8 @@
 {
   "name": "puzzle",
-  "title": "Physics puzzle",
-  "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
+  "title": "Crate-Push Puzzle",
+  "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
   "genre": "physics-puzzle",
-  "kit": true
+  "kit": true,
+  "aliases": ["box-push", "crate-push", "sokoban-style"]
 }

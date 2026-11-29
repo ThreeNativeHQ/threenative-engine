@@ -1,0 +1,157 @@
+{
+  "name": "stairs-take-the-exit-delay",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "stairs-east",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "placed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "onto-stairs",
+      "press": "ArrowRight",
+      "holdTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "descending",
+      "waitTicks": 40,
+      "release": true,
+      "screenshot": "descending"
+    },
+    {
+      "kind": "wait",
+      "label": "arrived",
+      "waitTicks": 110,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "floor",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 1
+          },
+          {
+            "label": "descending",
+            "equals": 1
+          },
+          {
+            "label": "arrived",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "gate",
+        "atSteps": [
+          {
+            "label": "descending",
+            "equals": "descending"
+          },
+          {
+            "label": "arrived",
+            "equals": "player"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "descents",
+        "atSteps": [
+          {
+            "label": "descending",
+            "equals": 0
+          },
+          {
+            "label": "arrived",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "descending",
+            "equals": 0
+          },
+          {
+            "label": "arrived",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hp",
+        "atSteps": [
+          {
+            "label": "arrived",
+            "equals": 30
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "descending",
+            "equals": "Interact"
+          }
+        ]
+      }
+    ]
+  }
+}

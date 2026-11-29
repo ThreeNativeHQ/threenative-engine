@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Physics puzzle, the puzzle kit)
+# AGENTS.md — __PROJECT_NAME__ (Crate-Push Puzzle, the puzzle kit)
 
-A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal. Routing words: physics-puzzle. `CLAUDE.md` is a copy of this file.
+Push solid crates, cross phase crates and trigger the pressure plate. Routing words: physics-puzzle, box-push, crate-push, sokoban-style. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -45,6 +45,10 @@ Kit notes: `node_modules/create-threenative/agent-docs/references/kit-puzzle.md`
 
 Forty-five dynamic bodies from seed 6132: 41 solid crates to shove, 4 phase crates to walk through and a seal to stand on. `src/scenes/Play.ts` authors the layout.
 This repository owns the vault, warden, crates, seal, HUD and look.
+
+Keys: WASD/arrows move; V replays; R resets.
+
+No mapped reverse-engineer card covers this mechanic.
 
 <!-- shared: kit-commands -->
 ## Commands

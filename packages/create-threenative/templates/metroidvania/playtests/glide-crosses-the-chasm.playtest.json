@@ -1,0 +1,155 @@
+{
+  "name": "glide-crosses-the-chasm",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-ability",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "take",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "taken",
+      "waitTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "at-rim",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "jumped",
+      "press": ["ArrowRight", "Space"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "rising",
+      "waitTicks": 12,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "gliding",
+      "press": "Space",
+      "holdTicks": 30,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "landed",
+      "press": "Space",
+      "holdTicks": 45,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled-east",
+      "waitTicks": 10,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "glide",
+        "atSteps": [
+          {
+            "label": "taken",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "air",
+        "atSteps": [
+          {
+            "label": "gliding",
+            "equals": "glide"
+          },
+          {
+            "label": "settled-east",
+            "equals": "ground"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "zone",
+        "atSteps": [
+          {
+            "label": "settled-east",
+            "equals": "east"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "deaths",
+        "atSteps": [
+          {
+            "label": "settled-east",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "gliding",
+            "equals": "Spell_Simple_Idle_Loop"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "ability",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

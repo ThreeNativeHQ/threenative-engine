@@ -6,14 +6,14 @@ Scaffold a ThreeNative game:
 pnpm create threenative my-game
 ```
 
-The default template is `starter`. Twenty-nine templates ship, and `pnpm create threenative --help`
+The default template is `starter`. 37 templates ship, and `pnpm create threenative --help`
 lists every one with its title, blurb and `--genre` aliases. Name one with `--template`, or name a
 genre with `--genre`:
 
 ```sh
 pnpm create threenative my-game --template minimal
 pnpm create threenative my-game --template tower-defense
-pnpm create threenative my-game --genre mario     # collectathon
+pnpm create threenative my-game --genre mario     # platformer
 pnpm create threenative my-game --genre zelda     # adventure
 ```
 

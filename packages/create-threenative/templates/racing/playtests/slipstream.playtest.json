@@ -1,0 +1,77 @@
+{
+  "name": "slipstream",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "grid",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "chase",
+      "press": ["ArrowUp"],
+      "holdTicks": 240,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "settle",
+      "press": ["ArrowUp"],
+      "holdTicks": 20,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "draft",
+        "atSteps": [
+          {
+            "label": "grid",
+            "equals": 0
+          }
+        ],
+        "allowTrivial": "A car standing on the grid sits 5 m behind a rival and gets no tow: the draft needs speed, and this is the held invariant the chase below departs from."
+      },
+      {
+        "id": "state",
+        "path": "draftTicks",
+        "gte": 30,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "towPeak",
+        "gte": 0.2,
+        "changed": true,
+        "allowTrivial": "Paired with draftPeak: the tow must reach the drive force, not only the readout. It stays 0 on the grid and rises only while the car holds a straight line without nitro, so a tow that is measured but never applied fails here."
+      },
+      {
+        "id": "state",
+        "path": "draftPeak",
+        "gte": 0.2,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "topSpeed",
+        "gte": 15,
+        "changed": true
+      }
+    ]
+  }
+}

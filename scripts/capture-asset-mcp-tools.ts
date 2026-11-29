@@ -180,6 +180,12 @@ async function capture(server: PublishedServer): Promise<void> {
       descriptions,
     };
     writeFileSync(SNAPSHOT, `${JSON.stringify(snapshot, null, 2)}\n`);
+    // Biome formats JSON arrays differently from JSON.stringify, and `pnpm lint` checks this file.
+    // Relative: Biome skips an absolute path that runs through a .claude/ worktree.
+    execFileSync("pnpm", ["exec", "biome", "format", "--write", path.relative(REPO, SNAPSHOT)], {
+      cwd: REPO,
+      stdio: "ignore",
+    });
     process.stdout.write(`${PACKAGE} surface: ${tools.length} tool(s) -> ${SNAPSHOT}\n`);
   } finally {
     client?.close();

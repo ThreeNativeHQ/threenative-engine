@@ -4,19 +4,15 @@
 // navigation grid and every click agree about where the ground is by construction. What the ground
 // *looks* like is `materials.ts`; this file is the ground itself, its water, and the one texture
 // the fog of war lives in.
-import {
-  Color,
-  DataTexture,
-  InstancedMesh,
-  LinearFilter,
-  Mesh,
-  MeshStandardMaterial,
-  Object3D,
-  PlaneGeometry,
-} from "three";
+import { DataTexture, InstancedMesh, LinearFilter, Mesh, Object3D, PlaneGeometry } from "three";
 import type { Game } from "../sim/game.js";
 import { MAP_CELL, POOLS, WORLD, terrainHeight } from "../sim/terrain.js";
-import { createTerrainMaterial, createWaterMaterial, waterDisc } from "./materials.js";
+import {
+  createTerrainMaterial,
+  createWaterMaterial,
+  gridMaterial,
+  waterDisc,
+} from "./materials.js";
 import { palette } from "./palette.js";
 
 /**
@@ -63,7 +59,7 @@ export function createTerrain(): ITerrain {
     position.setY(index, terrainHeight(position.getX(index), position.getZ(index), false));
   geometry.computeVertexNormals();
 
-  // How much ground shows through: 105 = never seen, 194 = remembered, 255 = in sight right now.
+  // How much ground shows through: 28 = never seen, 135 = remembered, 255 = in sight right now.
   const cells = WORLD / MAP_CELL;
   const fogBytes = new Uint8Array(cells * cells * 4);
   const fog = new DataTexture(fogBytes, cells, cells);
@@ -85,11 +81,9 @@ export function createTerrain(): ITerrain {
   // the background, sampled at the one direction every ray shares, filled the corner of the frame
   // with a flat grey wedge. One plane, two triangles, below the deepest pool bed so no water is
   // covered, and the battlefield reads as a plateau over a plain instead of a floating sheet.
-  const plain = new Mesh(
-    new PlaneGeometry(APRON, APRON).rotateX(-Math.PI / 2),
-    // AstraCraft's underlay is an `envStandard`, which decodes its hex from sRGB.
-    new MeshStandardMaterial({ color: new Color(palette.cliff), roughness: 1 }),
-  );
+  const apron = gridMaterial(palette.terrain.cliff);
+  apron.map?.repeat.set(APRON, APRON);
+  const plain = new Mesh(new PlaneGeometry(APRON, APRON).rotateX(-Math.PI / 2), apron);
   plain.position.y = APRON_Y;
   root.add(plain);
 
@@ -111,7 +105,7 @@ export function createTerrain(): ITerrain {
     updateFog: (game) => {
       const size = game.gridSize;
       for (let cell = 0; cell < size * size; cell += 1)
-        sheet[cell] = game.visible[cell] === 1 ? 255 : game.explored[cell] === 1 ? 194 : 105;
+        sheet[cell] = game.visible[cell] === 1 ? 255 : game.explored[cell] === 1 ? 135 : 28;
       // Separable: along x into `pass`, then along z back into `sheet`, clamped at the map's rim.
       blur(sheet, pass, size, 1);
       blur(pass, sheet, size, size);

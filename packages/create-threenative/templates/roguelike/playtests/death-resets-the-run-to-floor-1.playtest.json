@@ -1,0 +1,279 @@
+{
+  "name": "death-resets-the-run-to-floor-1",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "stairs-east",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "down",
+      "press": "ArrowRight",
+      "holdTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "floor-2",
+      "waitTicks": 150,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "herb",
+      "press": "Digit6",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "monster-east",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "one-hit-left",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "set-up",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "swing",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "fallen",
+      "waitTicks": 70,
+      "release": true,
+      "screenshot": "fallen"
+    },
+    {
+      "kind": "wait",
+      "label": "restarted",
+      "waitTicks": 200,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "floor",
+        "atSteps": [
+          {
+            "label": "floor-2",
+            "equals": 2
+          },
+          {
+            "label": "fallen",
+            "equals": 2
+          },
+          {
+            "label": "restarted",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "carried",
+        "atSteps": [
+          {
+            "label": "set-up",
+            "equals": 1
+          },
+          {
+            "label": "restarted",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "dead",
+        "atSteps": [
+          {
+            "label": "set-up",
+            "equals": 0
+          },
+          {
+            "label": "fallen",
+            "equals": 1
+          },
+          {
+            "label": "restarted",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "gate",
+        "atSteps": [
+          {
+            "label": "fallen",
+            "equals": "dead"
+          },
+          {
+            "label": "restarted",
+            "equals": "player"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hp",
+        "atSteps": [
+          {
+            "label": "set-up",
+            "equals": 1
+          },
+          {
+            "label": "fallen",
+            "equals": 0
+          },
+          {
+            "label": "restarted",
+            "equals": 30
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "monsterStrikes",
+        "atSteps": [
+          {
+            "label": "fallen",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "runs",
+        "atSteps": [
+          {
+            "label": "fallen",
+            "equals": 0
+          },
+          {
+            "label": "restarted",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "bestFloor",
+        "atSteps": [
+          {
+            "label": "fallen",
+            "equals": 2
+          },
+          {
+            "label": "restarted",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "descents",
+        "atSteps": [
+          {
+            "label": "floor-2",
+            "equals": 1
+          },
+          {
+            "label": "restarted",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "layout",
+        "atSteps": [
+          {
+            "label": "floor-2",
+            "equals": 21469
+          },
+          {
+            "label": "restarted",
+            "equals": 88350
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "restarted",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "fallen",
+            "equals": "Death01"
+          }
+        ]
+      }
+    ]
+  }
+}

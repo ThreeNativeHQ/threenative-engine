@@ -1,7 +1,16 @@
 {
   "name": "racing",
   "title": "Circuit racing",
-  "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
+  "blurb": "A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow.",
   "genre": "racing",
+  "aliases": [
+    "racing",
+    "need-for-speed",
+    "nfs",
+    "most-wanted",
+    "vdrift",
+    "nascar-98",
+    "slipstream"
+  ],
   "kit": true
 }

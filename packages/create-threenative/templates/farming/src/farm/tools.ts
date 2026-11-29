@@ -1,9 +1,9 @@
 // The hotbar, the stamina budget and what each costs.
 //
-// Reference: harvest-moon-64 card `stamina-budget` (player.c) and `tool-charge` (player.c:293).
+// Harvest Moon 64 cards `stamina-budget` and `tool-charge`.
 import { CROP_IDS, type CropId } from "./crops.js";
 
-/** Stamina ceiling, restored by sleep: player.h:8. */
+/** Stamina ceiling, restored by sleep: src/game/player.h:8. */
 export const STAMINA_MAX = 250;
 /** Water in the can: one use per tile. Game-owned. */
 export const WATER_MAX = 10;
@@ -14,8 +14,8 @@ export type ToolId = "hoe" | "can" | "sickle" | "hammer";
 
 /**
  * Stamina per swing. The card prices a light swing at 1 to 3 points and a heavy third-level
- * swing at 6 (player.c:293, :295): the hoe and the hammer are the heavy tools, the sickle sits at
- * the top of the light range, the can and a seed at the bottom.
+ * swing at 6 (src/game/player.c:293 and src/game/player.c:295). The hoe and hammer use the
+ * heavy cost, the sickle uses the top of the light range, and the can and seeds use its bottom.
  */
 export const TOOL_COST: Readonly<Record<ToolId | "seed", number>> = {
   can: 2,
@@ -40,7 +40,7 @@ export const HOTBAR: readonly HotbarSlot[] = [
 
 /**
  * The card splits the ceiling into quarters and reads the tier from how many are left
- * (player.c:1532): 0 and 1 are fresh, 2 is weary, 3 is spent.
+ * (src/game/player.c:1532): 0 and 1 are fresh, 2 is weary, 3 is spent.
  */
 export function staminaTier(stamina: number): 0 | 1 | 2 | 3 {
   const quarter = STAMINA_MAX / 4;

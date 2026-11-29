@@ -1,0 +1,214 @@
+{
+  "name": "floor-items-are-picked-up-by-stepping",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "item-east",
+      "press": "Digit4",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "placed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "onto-item",
+      "press": "ArrowRight",
+      "holdTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "taking",
+      "waitTicks": 40,
+      "release": true,
+      "screenshot": "taking"
+    },
+    {
+      "kind": "wait",
+      "label": "picked",
+      "waitTicks": 50,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "use-at-full",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "refused",
+      "waitTicks": 20,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "hurt",
+      "press": "Digit5",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "use",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "used",
+      "waitTicks": 90,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "carried",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 0
+          },
+          {
+            "label": "picked",
+            "equals": 1
+          },
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "used",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "herbs",
+        "atSteps": [
+          {
+            "label": "picked",
+            "equals": 1
+          },
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "used",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "itemsOnFloor",
+        "atSteps": [
+          {
+            "label": "placed",
+            "equals": 8
+          },
+          {
+            "label": "picked",
+            "equals": 7
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hp",
+        "atSteps": [
+          {
+            "label": "picked",
+            "equals": 30
+          },
+          {
+            "label": "refused",
+            "equals": 30
+          },
+          {
+            "label": "used",
+            "equals": 25
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "picked",
+            "equals": 1
+          },
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "used",
+            "equals": 2
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "taking",
+            "equals": "PickUp_Table"
+          },
+          {
+            "label": "picked",
+            "equals": "Idle_Loop"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -214,6 +214,10 @@ Run `pnpm create threenative my-game --template <name>`, or ask your agent for "
 | `open-world` | **Open-world crime**: a city on foot or by car: carjacking, traffic, five-star police pursuit and a timed job |
 | `stealth` | **Stealth infiltration**: vision cones, suspicion, noise, takedowns, bodies that raise the alarm, and an extraction |
 | `survival-horror` | **Survival horror**: fixed cameras, tank controls, scarce ammo, a six-slot case, herbs, keys and typewriter saves |
+| `arena-fighter` · `metroidvania` | One-on-one sidesteps, guards and juggles · ability-gated exploration with glide, upgrades and save points |
+| `planet-platformer` · `portal-puzzle` | Jumps between spherical gravity fields · momentum through linked portals with a cube-and-button puzzle |
+| `roguelike` · `squad-commander` | Turn-by-turn dungeon floors with permadeath · whistle for followers and send them to carry loads |
+| `survival-crafting` · `turn-based-tactics` | Dig, build and craft before nightfall · spend time units to move, use cover and set overwatch |
 | `starter` · `minimal` | Default project with HUD and physics · leanest starting point to learn from |
 
 Full kit guide in [`create-threenative`](packages/create-threenative/README.md).
@@ -229,7 +233,7 @@ six MCP servers into Claude Code, Codex, Cursor, Gemini CLI, VS Code, opencode a
 | MCP server | What your agent can do | What it unlocks |
 | --- | --- | --- |
 | 🔍 **Engine** (`threenative-engine-mcp`) | Search every shipped API with its signature, example and constraints. Look up mechanic references from real games, and watch a contact sheet of real gameplay footage | The agent reuses the engine instead of reinventing it, and builds a double jump or a power-slide that feels like the genre |
-| 🕹️ **Game references** ([reference library](https://github.com/ThreeNativeHQ/threenative-reverse-engineer-mcp), served by the engine MCP) | Look up how 56 classic 3D games (Super Mario 64, Mario Kart 64, GoldenEye 007, Halo, Resident Evil 4, Grand Theft Auto III and more) tune a mechanic: jump arcs, drift, camera, aim assist. Each card pins the exact source line it came from | Your agent combines the best feel of the major titles into your original game. It borrows numbers and algorithms only, never code, levels, names or art |
+| 🕹️ **Game references** ([reference library](https://github.com/ThreeNativeHQ/threenative-reverse-engineer-mcp), served by the engine MCP) | Look up how 129 3D games (classics such as Super Mario 64, GoldenEye 007 and Halo, plus survival, stealth, horror, MMO, naval and sports games) tune a mechanic: jump arcs, drift, camera, aim assist, hunger, stealth detection, threat, ball physics. Each card pins the exact source line it came from | Your agent combines the best feel of the major titles into your original game. It borrows numbers and algorithms only, never code, levels, names or art |
 | 🎒 **Assets** (`threenative-asset-mcp`) | Search Poly Haven, ambientCG, Sketchfab, Fab, Smithsonian and more. Convert owned Unreal and Unity packs to GLB, decimate heavy meshes behind a visual check, auto-rig and retarget characters, find or generate sound, AI-paint a gray blockout | Real art and audio in minutes, not placeholder cubes |
 | 🏔️ **Terrain** (`@threenative/terrain`) | Generate a world from a starter biome (forest, coastal, alpine, desert, tundra), patch it, or define a new biome, live in the browser editor | Open worlds with streaming and colliders, without a level editor |
 | 🗿 **Sculpt** (`threenative-sculpt-mcp`) | Plan a model from reference art, then pass a spec gate and an 8-pass visual gate, with rig gates for animated characters | Custom models and characters that match your reference, checked by image rather than by guesswork |

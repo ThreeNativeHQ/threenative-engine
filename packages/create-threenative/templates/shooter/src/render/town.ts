@@ -1,27 +1,15 @@
-// The Bayview town itself: an 84 m whitewashed Mediterranean block laid out
-// per docs/bayview-design.md — CT spawn north, T spawn south, A site west,
-// B site east, mid in the centre, raised decks (back plat, heaven, catwalk),
-// the waterfront dock, crates, barrels and palms between the lanes. The palms
-// themselves are geometry-heavy enough to own a file: see `palm.ts`.
+// The arena itself: an 84 m block laid out as a bomb-defusal map (a mechanic, not a world) - north
+// spawn, south spawn, A site west, B site east, mid in the centre, raised decks (back plat,
+// heaven, catwalk), the dock pier, crates and barrels between the lanes.
 //
-// Buildings form continuous street walls along every lane (the references are
-// dense white blocks, never scattered boxes), heights step between neighbours
-// 5–9.2 m with setback storeys and slim towers, every roofline carries a
-// parapet plus water tanks / AC boxes / antenna masts / vents, and every
-// lane-facing face gets blue doors, shutter pairs, balconies and striped
-// awnings from one deterministic hash so replays render identically.
-//
-// Everything solid goes into `hittable` (the raycast stops there) and gets a
-// collider; raised decks sit overhead so ground navigation ignores them while
-// their posts still block it. Site letters are built from boxes because
-// CanvasTexture samples black under WebGPURenderer.
+// Buildings are plain blocks on the dark metre grid; heights step between neighbours 5-9.2 m.
+// Everything solid goes into `hittable` (the raycast stops there) and gets a collider; raised decks
+// sit overhead so ground navigation ignores them while their posts still block it. Site letters
+// are built from boxes because CanvasTexture samples black under WebGPURenderer.
 import {
   BoxGeometry,
-  BufferGeometry,
-  CatmullRomCurve3,
   CylinderGeometry,
   Group,
-  Line,
   Mesh,
   PlaneGeometry,
   RingGeometry,
@@ -31,23 +19,10 @@ import type { TargetSpec } from "../entities/Target.js";
 // Impact surfaces are stamped here at construction so audio, VFX and any later
 // consumer read one tag off the mesh instead of re-deriving name tables.
 import { tagSurfaces } from "../surfaces.js";
-import {
-  BAYVIEW_ARCHES,
-  FACE_INDEX,
-  FACE_NORMAL,
-  type Face,
-  addArchGateway,
-  addDoorsAndShutters,
-  addRoofLife,
-  createFacade,
-  visibleFaces,
-} from "./facade.js";
 import { worldGridUVs } from "./materials.js";
-import { type PalmPlacement, addPalms } from "./palm.js";
 import { unitCylinder } from "./shapes.js";
 import { gridSolid } from "./townMaterials.js";
 import type { TownMaterials } from "./townMaterials.js";
-import { type BoatPlacement, type VanPlacement, addFishingBoat, addVan } from "./vehicles.js";
 
 import {
   A_SITE_MARK,
@@ -74,6 +49,15 @@ export {
   TOWN_HALF,
   WATER_X,
   townSchematic,
+};
+
+type Face = "n" | "s" | "e" | "w";
+/** Outward [x, z] normal of each face, for turning a floor letter toward its approach. */
+const FACE_NORMAL: Record<Face, readonly [number, number]> = {
+  n: [0, -1],
+  s: [0, 1],
+  e: [1, 0],
+  w: [-1, 0],
 };
 
 export const TOWN = 84;
@@ -118,71 +102,79 @@ type BuildingSpec = {
   readonly x: readonly [number, number];
   readonly z: readonly [number, number];
   readonly h: number;
-  readonly brick?: boolean;
-  /** Lane-facing faces that receive doors, shutters, balconies, awnings. */
-  readonly j?: readonly Face[];
-  readonly tank?: boolean;
-  readonly mast?: boolean;
-  readonly ac?: boolean;
-  /** Setback upper storey: `i` metres inset each side, `h` extra height. */
-  readonly top?: { readonly i: number; readonly h: number };
 };
 
 const BUILDINGS: readonly BuildingSpec[] = [
   // North band (z −42…−30): CT yard stays open at x −4…14.
   { x: [-42, -27], z: [-42, -30], h: 7.2 },
-  { x: [-27, -16], z: [-42, -30], h: 6.2, brick: true },
-  { x: [-16, -4], z: [-42, -30], h: 8.8, j: ["s"], tank: true, top: { i: 2, h: 1.6 } },
-  { x: [14, 29], z: [-42, -30], h: 6.4, j: ["w", "s"] },
-  { x: [29, 42], z: [-42, -30], h: 7.6, tank: true, top: { i: 2.5, h: 1.8 } },
+  { x: [-27, -16], z: [-42, -30], h: 6.2 },
+  { x: [-16, -4], z: [-42, -30], h: 8.8 },
+  { x: [14, 29], z: [-42, -30], h: 6.4 },
+  { x: [29, 42], z: [-42, -30], h: 7.6 },
 
   // Band z −30…−22: CT-ramp stair apron stays open around x 1.4…4.6.
-  { x: [-42, -24], z: [-30, -22], h: 5.6, j: ["e"] },
-  { x: [-24, -14], z: [-30, -22], h: 6.8, brick: true, j: ["e"] },
-  { x: [-14, -4], z: [-30, -22], h: 5.2, j: ["e"] },
-  { x: [12, 20], z: [-30, -22], h: 6.8, j: ["n", "w", "e"], ac: true, top: { i: 2, h: 1.5 } },
+  { x: [-42, -24], z: [-30, -22], h: 5.6 },
+  { x: [-24, -14], z: [-30, -22], h: 6.8 },
+  { x: [-14, -4], z: [-30, -22], h: 5.2 },
+  { x: [12, 20], z: [-30, -22], h: 6.8 },
 
   // Back-plat row z −22…−10: the plat itself rides overhead at x 0…12.
-  { x: [-42, -36], z: [-22, -10], h: 6.4, j: ["e"] },
-  { x: [-36, -20], z: [-22, -10], h: 5.4, brick: true, j: ["e"], tank: true },
-  { x: [12, 20], z: [-20, -10], h: 6.8, j: ["n", "w", "e"], ac: true, top: { i: 2, h: 1.5 } },
-  { x: [10, 16], z: [-8, -1], h: 5.4, j: ["n", "s", "w"] },
+  { x: [-42, -36], z: [-22, -10], h: 6.4 },
+  { x: [-36, -20], z: [-22, -10], h: 5.4 },
+  { x: [12, 20], z: [-20, -10], h: 6.8 },
+  { x: [10, 16], z: [-8, -1], h: 5.4 },
   // South and east faces both front the B-site plaza beside the catwalk stair,
   // so they carry joinery; an undressed face here reads as greybox from the site.
-  { x: [16, 20], z: [-8, -1], h: 7.5, j: ["s", "e"], mast: true },
+  { x: [16, 20], z: [-8, -1], h: 7.5 },
 
   // Mid-west wall between A site and mid, passage z 0…6 stays open.
-  { x: [-20, -8], z: [-8, 0], h: 5, j: ["n", "s", "e"] },
+  { x: [-20, -8], z: [-8, 0], h: 5 },
 
   // West perimeter behind A site, with the tall corner tower.
-  { x: [-42, -36], z: [-10, -4], h: 9.2, j: ["e"], mast: true },
-  { x: [-42, -36], z: [-4, 10], h: 5.8, brick: true, j: ["e"] },
-  { x: [-42, -36], z: [10, 26], h: 6.2, j: ["e"] },
-  { x: [-36, -20], z: [10, 16], h: 5.6, j: ["n"] },
-  { x: [-36, -20], z: [16, 28], h: 5.8, j: ["e"] },
+  { x: [-42, -36], z: [-10, -4], h: 9.2 },
+  { x: [-42, -36], z: [-4, 10], h: 5.8 },
+  { x: [-42, -36], z: [10, 26], h: 6.2 },
+  { x: [-36, -20], z: [10, 16], h: 5.6 },
+  { x: [-36, -20], z: [16, 28], h: 5.8 },
 
   // South-central: T main flows between TW and TE to the junction square.
   // Both flank the player's opening view, so they stay whitewashed plaster —
   // the reference frame is white walls with only rare exposed-brick accents.
-  { x: [2, 10], z: [13, 24], h: 6.5, j: ["n", "w"], tank: true, top: { i: 1.6, h: 1.8 } },
-  { x: [-20, -12], z: [16, 28], h: 6, j: ["n", "e"], top: { i: 1.5, h: 1.7 } },
+  { x: [2, 10], z: [13, 24], h: 6.5 },
+  { x: [-20, -12], z: [16, 28], h: 6 },
 
   // East flank of mid and the connector's street walls.
-  { x: [15, 30], z: [10, 26], h: 6.2, j: ["n", "w", "e"], ac: true },
+  { x: [15, 30], z: [10, 26], h: 6.2 },
   // The west face at x=15 is the whole right-hand wall of the T-spawn courtyard —
   // the wall beside the player on spawn, and the most-looked-at surface in the game.
-  { x: [15, 30], z: [32, 42], h: 5.6, j: ["n", "e", "w"] },
-  { x: [30, 42], z: [28, 42], h: 7, j: ["n", "w"], tank: true, mast: true },
-  { x: [37, 42], z: [4, 30], h: 5.8, j: ["w"], top: { i: 1.8, h: 1.6 } },
+  { x: [15, 30], z: [32, 42], h: 5.6 },
+  { x: [30, 42], z: [28, 42], h: 7 },
+  { x: [37, 42], z: [4, 30], h: 5.8 },
 
   // Waterfront rows: promenade and dock plaza stay open at x 30…42.
-  { x: [34, 42], z: [-16, -10], h: 5.4, j: ["w"] },
-  { x: [34, 42], z: [-2, 4], h: 6, j: ["w"], ac: true },
-  { x: [30, 42], z: [-30, -16], h: 6, tank: true },
+  { x: [34, 42], z: [-16, -10], h: 5.4 },
+  { x: [34, 42], z: [-2, 4], h: 6 },
+  { x: [30, 42], z: [-30, -16], h: 6 },
 
   // South band (z 26…42): T spawn courtyard x −9…9 stays open.
-  { x: [-42, -12], z: [28, 42], h: 6.4, j: ["e"] },
-  { x: [-9, 16], z: [38, 42], h: 5.5, j: ["n"] },
+  { x: [-42, -12], z: [28, 42], h: 6.4 },
+  { x: [-9, 16], z: [38, 42], h: 5.5 },
+];
+
+/** Passages through a building: the two lanes that run under a lintel. */
+const PASSAGES: readonly {
+  readonly x: readonly [number, number];
+  readonly z: readonly [number, number];
+  readonly height: number;
+  /** Axis the wall face spans: "x" for a wall seen from the z side, "z" for the x side. */
+  readonly along: "x" | "z";
+  readonly openWidth: number;
+  readonly openHeight: number;
+}[] = [
+  // South corridor, the spawn to outside-long artery: fills the 6 m gap between the two x 15-30 blocks.
+  { x: [19.2, 21.8], z: [26.04, 31.96], height: 6, along: "z", openWidth: 3.9, openHeight: 4 },
+  // Outside long, north end: spans the 7 m lane between the B-site block and the east perimeter.
+  { x: [30.04, 36.96], z: [21.5, 24.1], height: 6, along: "x", openWidth: 4.4, openHeight: 4.4 },
 ];
 
 /** The A site and mid-courtyard slabs are named because the minimap schematic
@@ -237,81 +229,6 @@ const BARRELS: readonly (readonly [number, number])[] = [
   [-4.3, -19.4], // back plat edge
   [26.6, -23.2], // heaven
   [36.2, -6.8],
-];
-
-/**
- * Palms, re-audited against the reference sheet and against playability.
- *
- * In the references the palms sit at the map's edges: the dock plaza, a plaza
- * corner, the back of a spawn — never mid-lane. The previous table had two
- * trees standing more than two metres INSIDE a building, one in the middle of
- * the six-metre south corridor, one 0.8 m off a patrol line and 3 m from the
- * plate the player shoots first, and one at the mouth of the A↔short-A route
- * where it filled the centre of the screen. A palm in a sightline on a bomb
- * map is a bug, so every entry here now hugs a building face or a plaza
- * corner, clears every wall, and stays out of the lanes.
- *
- * Palms carry no collider and are not `hittable`, unchanged from before: the
- * enemy nav grid and every committed ballistics scenario are written against
- * the solids, and a trunk is too slim to be worth changing that for.
- */
-const PALMS: readonly PalmPlacement[] = [
-  [39.5, -8.6], // dock plaza, north end of the quay walk
-  [39.6, -3.6], // dock plaza, south end of the quay walk
-  [33.1, -8.9], // dock plaza west corner, clear of the promenade mouth
-  [35.9, 6.2], // outside long, tight into the north-east corner
-  [21.6, -14.6], // quay-north pocket behind the catwalk
-  [17.2, 30.6], // south corridor, hard against the north street wall
-  [-34.3, 8.6], // A site south-west corner
-  [-21.9, -7.5], // A site north-east corner, in the building return
-  [-10.6, 27.2], // T main, tucked behind TW's south-east corner
-  [-7.6, 36.6], // T spawn south-west corner, behind the player
-  [7.4, 36.4], // T spawn south-east corner, behind the player
-  [-2.7, -38.4], // CT spawn, back corner
-  [12.6, -38.6], // CT spawn, back corner
-];
-
-/**
- * The yellow panel van, parked against a T MAIN street wall.
- *
- * Placement is not a matter of taste here, so the reasoning is written down.
- * The reference frame has the van against the lane's right-hand wall, which on
- * this map is TE's west face at x = 2 — and that is the one wall it cannot
- * have. The T-spawn opening view is a straight shot up x = 0 to the mid plate
- * at (0, 9.9); a 1.9 m van hugging x = 2 leaves five centimetres of that
- * sightline, which is a bug on a bomb map, not a prop. So it parks on the
- * lane's other continuous wall, TW's east face at x = −12, where:
- *
- *   * the body clears the wall by 0.47 m and the mirrors by 0.30 m, which is
- *     more than the 0.22 m a facade door surround stands proud;
- *   * the east flank stops at x = −9.2, so the mid-plate sightline is clear by
- *     over nine metres;
- *   * the T-main plate at (−11.9, 22) stays 1.2 m clear to the south, and the
- *     approach to it from T spawn never crosses the van;
- *   * the palm at (−10.6, 27.2) is four metres further south — the previous
- *     candidate spot was straight through it;
- *   * the nearest patrol leg, the west rover's (−16, 10) → (−7, 18), passes
- *     2.5 m from the van's centre and about 1.3 m from its nearest corner.
- *
- * Nose points +z, at the player walking up from T spawn, like the reference.
- */
-const VANS: readonly VanPlacement[] = [{ x: -10.25, z: 18.4, yaw: -Math.PI / 2 + 0.05 }];
-
-/**
- * The fishing boat, moored on the north flank of the dock pier's outer half.
- * Out over open water beyond the quay: no collider, nothing to snag, and every
- * committed ballistics scenario is unaffected. Its hull spans z −10.76…−8.65
- * against pier posts whose outer edge is at −8.12, so it clears them by half a
- * metre even at the top of its roll.
- */
-const BOATS: readonly BoatPlacement[] = [
-  {
-    x: 51.5,
-    z: -9.7,
-    yaw: 0.1,
-    waterY: -1.1,
-    moorTo: [53.5, 0.05, -7.9],
-  },
 ];
 
 function addSolid(
@@ -546,44 +463,6 @@ const SITE_MARKS: readonly {
   readonly approach: Face;
 }[] = [A_SITE_MARK, B_SITE_MARK];
 
-/** Rooftop power lines: thin dark catenary spans between neighbouring roofs,
- * purely visual — they never block a bullet or a sight line. */
-const WIRES: readonly (readonly [number, number, number, number, number, number])[] = [
-  // Across the CT yard: north band's tall setback storey to the north-east corner.
-  [-10, 9.4, -26, 20, 7.4, -36],
-  // Across mid: back-plat row's setback roof to the mid-west wall.
-  [16, 8.4, -15, -13, 6.0, -4],
-  // Across T main: the south-west block to TW's roofline.
-  [-16, 6.0, 22, 6, 7.5, 18],
-  // Across B site: the connector's street wall to outside-long's west face.
-  [22, 6.2, 18, 38, 6.8, 17],
-  // Along the waterfront: quay-north block to the B-site waterfront row.
-  [34, 6.0, -23, 36, 5.4, -13],
-];
-
-/** One sagging wire: a three-point curve dipped below the chord. */
-function addWire(
-  group: Group,
-  materials: TownMaterials,
-  wire: readonly [number, number, number, number, number, number],
-): void {
-  const [ax, ay, az, bx, by, bz] = wire;
-  const midX = (ax + bx) / 2;
-  const midY = (ay + by) / 2 - Math.hypot(bx - ax, bz - az) * 0.05 - 0.25;
-  const midZ = (az + bz) / 2;
-  const curve = new CatmullRomCurve3([
-    new Vector3(ax, ay, az),
-    new Vector3(midX, midY, midZ),
-    new Vector3(bx, by, bz),
-  ]);
-  const points = curve.getPoints(24);
-  const geometry = new BufferGeometry();
-  geometry.setFromPoints(points);
-  const wireLine = new Line(geometry, materials.steelMast);
-  wireLine.name = "roof-wire";
-  group.add(wireLine);
-}
-
 /**
  * Raised-deck footprints, stated once and read three times: the deck meshes
  * place themselves from these, the under-deck observation gets them as
@@ -630,17 +509,14 @@ export function buildTown(materials: TownMaterials): Town {
     hittable.push(slab);
   }
 
-  // Sea east of the quay, one huge plane well below street level, with pale
-  // shallows hugging the wall.
-  const water = new Mesh(new PlaneGeometry(220, 260), materials.water);
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(WATER_X + 108, -1.1, -10);
-  group.add(water);
-  const shallows = new Mesh(
-    gridSolid([5.5, 0.04, 260], [WATER_X + 2.75, -0.96, -10]),
-    materials.shallow,
+  // The void east of the quay: one huge dark grid plane well below street level.
+  const pit = new Mesh(
+    worldGridUVs(
+      new PlaneGeometry(220, 260).rotateX(-Math.PI / 2).translate(WATER_X + 108, -1.1, -10),
+    ),
+    materials.pit,
   );
-  group.add(shallows);
+  group.add(pit);
 
   // Quay wall along the east edge, with the dock gap z −10…−2 left open.
   addSolid(
@@ -706,12 +582,12 @@ export function buildTown(materials: TownMaterials): Town {
         [PIER.x1 - PIER.x0, 0.07, 0.07],
         [(PIER.x0 + PIER.x1) / 2, 1.16, PIER.z + side * 2.05],
       ),
-      materials.steelMast,
+      materials.steelPost,
     );
     railBeam.name = "pier-rail";
     group.add(railBeam);
     for (let index = 0; index < 5; index += 1) {
-      addCylinderProp(group, materials.steelMast, 0.04, 0.04, 0.95, 5, [
+      addCylinderProp(group, materials.steelPost, 0.04, 0.04, 0.95, 5, [
         PIER.x0 + 1.5 + index * 4.25,
         0.72,
         PIER.z + side * 2.05,
@@ -719,39 +595,53 @@ export function buildTown(materials: TownMaterials): Town {
     }
   }
 
-  // Buildings: continuous street walls with parapets, joinery and clutter.
-  // Every face piece is accumulated by `facade` and merged per material by
-  // `finishFacade` below, so ~900 small meshes cost a few dozen draw calls.
-  const facade = createFacade(group, hittable, colliders, materials, BUILDINGS);
-  BUILDINGS.forEach((spec, index) => {
+  // Buildings: continuous street walls, plain blocks on the dark grid.
+  for (const spec of BUILDINGS) {
     const [x0, x1] = spec.x;
     const [z0, z1] = spec.z;
-    const w = x1 - x0;
-    const d = z1 - z0;
-    const pool = spec.brick === true ? materials.brick : materials.plaster;
     addSolid(
       group,
       colliders,
       hittable,
-      pool(spec.brick === true ? d : w),
-      [w, spec.h, d],
+      materials.wall,
+      [x1 - x0, spec.h, z1 - z0],
       [(x0 + x1) / 2, spec.h / 2, (z0 + z1) / 2],
       "building",
     );
-    addRoofLife(facade, spec, index);
-    // `j` names the faces someone judged lane-facing; `visibleFaces` adds any
-    // other face a neighbouring block does not bury, because several walls a
-    // player stands right next to were missing from those lists.
-    for (const face of visibleFaces(facade, spec, spec.j ?? [])) {
-      addDoorsAndShutters(facade, spec, face, index * 8 + FACE_INDEX[face]);
-    }
-  });
+  }
 
-  // Round-headed passages through a building: the arcade of the CONNECTOR
-  // reference frame. Both sit in lanes no patrol route crosses, and only their
-  // piers and the mass over the opening carry colliders, so a player and a
-  // soldier walk straight through.
-  for (const gateway of BAYVIEW_ARCHES) addArchGateway(facade, gateway);
+  // Passages through a building: two piers and the mass over the opening carry colliders, the
+  // opening itself does not, so a player and a soldier both walk straight through it. Both sit in
+  // lanes no patrol route crosses.
+  for (const gap of PASSAGES) {
+    const { x, z, height, along, openWidth, openHeight } = gap;
+    const half = openWidth / 2;
+    const cx = (x[0] + x[1]) / 2;
+    const cz = (z[0] + z[1]) / 2;
+    const alongX = along === "x";
+    const piers: readonly (readonly [number, number, number, number, number, number])[] = alongX
+      ? [
+          [x[0], 0, z[0], cx - half, height, z[1]],
+          [cx + half, 0, z[0], x[1], height, z[1]],
+          [cx - half, openHeight, z[0], cx + half, height, z[1]],
+        ]
+      : [
+          [x[0], 0, z[0], x[1], height, cz - half],
+          [x[0], 0, cz + half, x[1], height, z[1]],
+          [x[0], openHeight, cz - half, x[1], height, cz + half],
+        ];
+    for (const [ax, ay, az, bx, by, bz] of piers) {
+      addSolid(
+        group,
+        colliders,
+        hittable,
+        materials.wall,
+        [bx - ax, by - ay, bz - az],
+        [(ax + bx) / 2, (ay + by) / 2, (az + bz) / 2],
+        "passage",
+      );
+    }
+  }
 
   // Raised decks: back plat y 2.4, heaven y 4.8, catwalk bridge y 2.4. Each
   // slab places itself from its footprint constant above, which the schematic
@@ -850,14 +740,11 @@ export function buildTown(materials: TownMaterials): Town {
     [[26.3, -16.3], [26.3, -1.7], 2.4],
   ];
   for (const [from, to, baseY] of RAILS) {
-    addRail(group, materials.steelMast, from, to, baseY);
+    addRail(group, materials.steelPost, from, to, baseY);
   }
 
   // Site markers.
   for (const mark of SITE_MARKS) addSiteMark(group, materials, mark);
-
-  // Rooftop power lines between neighbouring roofs; visual dressing only.
-  for (const wire of WIRES) addWire(group, materials, wire);
 
   // Crates and barrels: clusters against walls and on the sites.
   CRATES.forEach(([x, z, tiers], crateIndex) => {
@@ -891,15 +778,6 @@ export function buildTown(materials: TownMaterials): Town {
     hittable.push(barrel);
     colliders.push({ min: [x - 0.32, 0, z - 0.32], max: [x + 0.32, 0.92, z + 0.32] });
   }
-
-  // Palms: three prototype trees, instanced across the placement table.
-  addPalms(group, materials, PALMS);
-
-  // Vehicles: no CC0 asset for either exists, so both are sculpted in code.
-  // The van is a solid the player can hide behind; the boat is out at sea and
-  // gets no collider at all.
-  for (const van of VANS) colliders.push(addVan(group, hittable, materials, van));
-  for (const boat of BOATS) addFishingBoat(group, materials, boat);
 
   // Player spawns T spawn centre facing north into the town.
   const spawn: TownSpawn = { x: 0, z: 32, yaw: 0 };

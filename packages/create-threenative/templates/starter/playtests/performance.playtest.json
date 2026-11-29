@@ -1,0 +1,31 @@
+{
+  "name": "starter-production-performance",
+  "acceptanceId": "starter-production-performance",
+  "target": "web",
+  "schemaVersion": 1,
+  "clock": "wall-clock",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 60,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 600,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "runtimeReady": true,
+      "noConsoleErrors": true
+    },
+    "performance": {
+      "minFps": 30,
+      "maxDrawCalls": 65,
+      "maxTriangles": 42000
+    }
+  }
+}

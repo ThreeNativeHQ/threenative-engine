@@ -1,0 +1,76 @@
+{
+  "name": "grenade-splash-falloff",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "subject": "grenades",
+  "setup": {
+    "entities": [
+      {
+        "entity": "player",
+        "position": [0, 0.89, 4]
+      },
+      {
+        "entity": "enemy-frozen",
+        "position": [0, 0, -1]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "stand",
+      "waitTicks": 10,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "drop-grenade-ahead",
+      "press": "Digit1",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "blast",
+      "waitTicks": 20,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "enemy",
+        "component": "health",
+        "atSteps": [
+          {
+            "label": "blast",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "entity": "grenades",
+        "component": "playerDamage",
+        "gte": 55,
+        "lte": 70,
+        "allowTrivial": "the blast is 2.2 m from the player centre; linear falloff from the box surface (g_combat.c:1133) gives about 63 of the 100, so a flat or missing falloff fails both bounds"
+      },
+      {
+        "entity": "player",
+        "component": "health",
+        "lte": 45,
+        "allowTrivial": "starts at 100 health; one blast of about 63 damage at 2.2 m leaves it under 45, so it only passes if the splash reached the player"
+      }
+    ]
+  }
+}

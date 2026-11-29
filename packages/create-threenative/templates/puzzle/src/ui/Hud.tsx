@@ -19,7 +19,7 @@ export function Hud() {
       {/* What a player needs: their progress (the goal is the menu's line). The vault's physics telemetry (bodies,
           blocked ticks, seal contacts, replay drift) stays in the published state for scenarios. */}
       <div className="pointer-events-none absolute left-6 top-6 w-56 select-none">
-        <div className="text-[10px] uppercase tracking-[0.22em] text-dim">warden vault</div>
+        <div className="text-[10px] uppercase tracking-[0.22em] text-dim">crate-push puzzle</div>
 
         <dl className="mt-4 space-y-1 text-[11px] uppercase tracking-[0.12em]">
           <Row label="crates shoved" value={state.pushedCrates} />
@@ -31,8 +31,8 @@ export function Hud() {
 
       <div className="pointer-events-none absolute bottom-6 left-6 select-none text-[10px] uppercase leading-relaxed tracking-[0.14em] text-dim">
         <div>arrows or wasd — shove the crates</div>
-        <div>v — run the vault twice and compare</div>
-        <div>r — reset the vault</div>
+        <div>v — run the puzzle twice and compare</div>
+        <div>r — reset the puzzle</div>
       </div>
 
       {replaying ? (
@@ -45,9 +45,9 @@ export function Hud() {
 
       {won ? (
         <div className="pointer-events-none absolute inset-x-0 top-1/3 flex flex-col items-center gap-2">
-          <output className="text-5xl uppercase tracking-[0.2em] text-lume">seal broken</output>
+          <output className="text-5xl uppercase tracking-[0.2em] text-lume">plate triggered</output>
           <div className="text-[11px] uppercase tracking-[0.14em] text-dim">
-            reached by {state.sealedBy === "warden" ? "the warden" : "a shoved crate"} — press r to
+            reached by {state.sealedBy === "warden" ? "the player" : "a shoved crate"} — press r to
             reset
           </div>
         </div>

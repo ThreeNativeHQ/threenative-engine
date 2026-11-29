@@ -1,10 +1,10 @@
 import { type Group, Vector3 } from "three";
-import { coinModel, gemModel, seedModel } from "../render/props.js";
+import { coinModel, gemModel, starModel } from "../render/props.js";
 
-export type PickupKind = "coin" | "gem" | "seed";
+export type PickupKind = "coin" | "gem" | "star";
 
 /** How close the hero's waist has to come, in metres, for each kind to count as taken. */
-const REACH: Record<PickupKind, number> = { coin: 1.1, gem: 1.2, seed: 1.5 };
+const REACH: Record<PickupKind, number> = { coin: 1.1, gem: 1.2, star: 1.5 };
 
 /**
  * One collectible: it spins, bobs around its home, and is taken when the hero comes within reach.
@@ -14,18 +14,18 @@ const REACH: Record<PickupKind, number> = { coin: 1.1, gem: 1.2, seed: 1.5 };
 export class Pickup {
   readonly mesh: Group;
   readonly kind: PickupKind;
-  /** For a Sunseed, which of the three it is. */
-  readonly seed: string | undefined;
+  /** For a star, which of the three it is. */
+  readonly star: string | undefined;
   readonly tags: readonly string[];
   taken = false;
   readonly #home = new Vector3();
   #gone = 0;
 
-  constructor(kind: PickupKind, at: readonly [number, number, number], seed?: string) {
+  constructor(kind: PickupKind, at: readonly [number, number, number], star?: string) {
     this.kind = kind;
-    this.seed = seed;
+    this.star = star;
     this.tags = [kind];
-    this.mesh = kind === "coin" ? coinModel() : kind === "gem" ? gemModel() : seedModel();
+    this.mesh = kind === "coin" ? coinModel() : kind === "gem" ? gemModel() : starModel();
     this.mesh.position.set(at[0], at[1], at[2]);
     this.settle();
   }

@@ -13,7 +13,7 @@ export function AbilityBar() {
   return (
     <footer className="pointer-events-none absolute bottom-6 left-6 w-72 border border-line bg-panel/90 p-3 text-[10px] uppercase tracking-[0.14em]">
       <div className="flex justify-between text-amber">
-        <span>arcane surge</span>
+        <span>damage boost</span>
         <span className={ready ? "text-cyan" : "text-dim"}>
           {ready ? "ready" : cooldown.toFixed(1)}
         </span>
@@ -25,7 +25,7 @@ export function AbilityBar() {
         />
       </div>
       <div className="mt-2 text-dim">
-        Shift roll · E surge · G fireball · Q equip · U unequip · C save · uses {uses}
+        Shift roll · E damage boost · G fireball · Q equip · U unequip · C save · uses {uses}
       </div>
     </footer>
   );

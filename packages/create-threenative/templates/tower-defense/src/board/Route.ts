@@ -1,6 +1,6 @@
 import { Vector3 } from "three";
 
-/** Where the road runs, in metres on the ground plane. The reactor waits at the last point. */
+/** Where the road runs, in metres on the ground plane. The goal stands just past the last point. */
 export const WAYPOINTS: readonly (readonly [number, number])[] = [
   [-17, -7],
   [-10, -7],
@@ -12,7 +12,7 @@ export const WAYPOINTS: readonly (readonly [number, number])[] = [
   [15, 6],
 ];
 
-export const REACTOR = new Vector3(15.5, 0, 6);
+export const GOAL = new Vector3(15.5, 0, 6);
 
 /** The sixteen places a tower can stand. The road is the level design; these are its answers. */
 export const PADS: readonly (readonly [number, number])[] = [

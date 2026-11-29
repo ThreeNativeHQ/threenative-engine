@@ -9,15 +9,9 @@
 // **One `Group` per room.** The scene hands each one to `buildStaticColliders`, so a room is the
 // unit of both the look and the collision: a designer who cuts a fourth room out of this file gets
 // a fourth room that is solid, with nothing else to remember.
-import { Group, Mesh, type Object3D, PlaneGeometry, PointLight, SphereGeometry } from "three";
-import {
-  flameMaterial,
-  floorMaterial,
-  propMaterial,
-  structureMaterial,
-  worldGridUVs,
-} from "./materials.js";
-import { BEVEL, bakeByMaterial, solidBox } from "./props.js";
+import { Group, Mesh, type Object3D, PlaneGeometry, PointLight } from "three";
+import { floorMaterial, propMaterial, structureMaterial, worldGridUVs } from "./materials.js";
+import { BEVEL, solidBox } from "./props.js";
 
 /** Where each room starts, and how long it is. Room 1 is the spawn, room 3 holds the boss. */
 export const ROOM_LENGTH = 12;
@@ -42,21 +36,10 @@ export interface IDungeon {
   readonly rooms: Group[];
 }
 
-/**
- * A wall torch: a bracket, an emissive flame, and the point light that sells it. The light is
- * the only warm source in the frame, so it is what tells you which wall the room's other end is.
- */
-function addTorch(room: Group, x: number, wallZ: number, inward: number, mount = 2.25): void {
-  const bracket = solidBox([0.1, 0.1, 0.5], [x, mount, wallZ + inward * 0.25], structureMaterial);
-  bracket.name = "torch-bracket";
-  room.add(bracket);
-  const flame = new Mesh(new SphereGeometry(0.13, 8, 6), flameMaterial);
-  flame.name = "torch-flame";
-  flame.scale.y = 1.6;
-  flame.position.set(x, mount + 0.2, wallZ + inward * 0.45);
-  room.add(flame);
-  const light = new PointLight(0xffb066, 6, 9, 2);
-  light.position.set(x, mount + 0.25, wallZ + inward * 0.7);
+/** A fill light keeps the fighters readable next to the room walls. */
+function addRoomLight(room: Group, x: number, z: number, height: number): void {
+  const light = new PointLight(0xefefff, 6, 9, 2);
+  light.position.set(x, height, z);
   room.add(light);
 }
 
@@ -171,15 +154,8 @@ export function createDungeon(): IDungeon {
       cover.name = "line-of-sight-wall";
       room.add(cover);
     }
-    addTorch(room, centre - 2.5, -ROOM_HALF_DEPTH, 1);
-    addTorch(room, centre + 2.5, ROOM_HALF_DEPTH, -1, SOUTH_WALL + 0.05);
-    // Torches and brackets never move relative to their room, so they bake down to one mesh per
-    // material; the floor, walls, pillars and doorway stay separate objects, because those are the
-    // ones a playtest looks up by name and the ones a trimesh body is built from.
-    const dressing = room.children.filter(
-      (child): child is Mesh => child instanceof Mesh && child.name.startsWith("torch-"),
-    );
-    bakeByMaterial(dressing, room, "torch-dressing");
+    addRoomLight(room, centre - 2.5, -ROOM_HALF_DEPTH + 0.7, 2.5);
+    addRoomLight(room, centre + 2.5, ROOM_HALF_DEPTH - 0.7, SOUTH_WALL + 0.3);
     rooms.push(room);
     group.add(room);
   });
@@ -188,7 +164,5 @@ export function createDungeon(): IDungeon {
 
 /** Everything under `root` that a trimesh body should be built from. */
 export function isSolid(object: Object3D): boolean {
-  return (
-    object instanceof Mesh && !object.name.startsWith("torch-") && object.name !== "door-threshold"
-  );
+  return object instanceof Mesh && object.name !== "door-threshold";
 }

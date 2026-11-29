@@ -9,15 +9,15 @@
 
 @theme {
   --color-ink: #1d3a5c;
-  /* The loading cover's colour (`palette.skyLow`), so the page and the cover paint as one. */
-  --color-cover: #63a6e8;
-  --color-panel: #2a1a0e;
+  /* The loading cover's colour (`palette.horizon`), so the page and the cover paint as one. */
+  --color-cover: #bcdcf0;
+  --color-panel: #1d1f22;
   --color-line: #ffffff40;
-  --color-lume: #ffb35c;
+  --color-lume: #ffb21f;
   --color-warn: #f2b01e;
-  --color-heart: #e5484d;
-  --color-text: #fff4dc;
-  --color-dim: #e9c98a;
+  --color-heart: #d8302a;
+  --color-text: #f4f1ee;
+  --color-dim: #b4b1ae;
   --font-mono: ui-rounded, "Nunito", "Trebuchet MS", system-ui, sans-serif;
   /* The controls hint reads once, then gets out of the view. */
   --animate-hint-fade: hint-fade 1s ease-in 10s forwards;

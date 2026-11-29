@@ -29,8 +29,6 @@ const OVERRIDES: Readonly<Record<string, Partial<Record<LookKey, string>>>> = {
   runner: { key: PRD_747 },
   rts: {
     key: "PRD-765: the AstraCraft reference look (owner, 2026-10-28)",
-    tonemapMode: "PRD-765: ACES at a fixed 1.02 exposure; metering brightened the aprons to white",
-    autoExposureEnabled: "PRD-765: fixed exposure",
   },
   sailing: { key: PRD_747 },
   shooter: {

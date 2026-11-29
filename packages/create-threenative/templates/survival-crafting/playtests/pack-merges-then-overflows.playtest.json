@@ -1,0 +1,109 @@
+{
+  "name": "pack-merges-then-overflows",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-soil",
+      "press": "KeyY",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "two",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 2
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "at-soil",
+            "equals": "soil:98,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          },
+          {
+            "label": "two",
+            "equals": "soil:99,soil:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digs",
+        "atSteps": [
+          {
+            "label": "two",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "packSlots",
+        "atSteps": [
+          {
+            "label": "two",
+            "equals": 2
+          }
+        ]
+      }
+    ]
+  }
+}

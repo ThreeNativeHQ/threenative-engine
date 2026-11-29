@@ -6,7 +6,7 @@ import type { GameCtx } from "./Hero.js";
 
 /**
  * A floor switch: an `Area3D` over one grid cell. It is pressed while the push block's body rests
- * inside it, and `onChange` tells the grate. Wren standing on it does nothing: only stone is heavy
+ * inside it, and `onChange` tells the grate. The hero standing on it does nothing: only stone is heavy
  * enough, which is the puzzle.
  */
 export class Switch {

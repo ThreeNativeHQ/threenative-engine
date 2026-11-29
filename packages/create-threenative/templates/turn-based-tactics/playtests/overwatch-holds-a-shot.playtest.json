@@ -1,0 +1,205 @@
+{
+  "name": "overwatch-holds-a-shot",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Minus",
+      "holdTicks": 1,
+      "release": true,
+      "label": "alone"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "alone-read"
+    },
+    {
+      "kind": "input",
+      "press": "KeyO",
+      "holdTicks": 1,
+      "release": true,
+      "label": "toggled"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "toggled-read"
+    },
+    {
+      "kind": "input",
+      "press": "KeyO",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "off-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "reserved"
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "four-steps"
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true,
+      "label": "fifth"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "resolved"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "usable",
+        "atSteps": [
+          {
+            "label": "alone-read",
+            "equals": 39
+          },
+          {
+            "label": "toggled-read",
+            "equals": 31
+          },
+          {
+            "label": "off-read",
+            "equals": 39
+          },
+          {
+            "label": "reserved",
+            "equals": 31
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "reactionShots",
+        "atSteps": [
+          {
+            "label": "reserved",
+            "equals": 0
+          },
+          {
+            "label": "four-steps",
+            "equals": 0
+          },
+          {
+            "label": "resolved",
+            "equals": 1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "squad.1",
+        "component": "tu",
+        "atSteps": [
+          {
+            "label": "reserved",
+            "equals": 39
+          },
+          {
+            "label": "four-steps",
+            "equals": 39
+          },
+          {
+            "label": "resolved",
+            "equals": 31
+          }
+        ]
+      },
+      {
+        "entity": "hostile.1",
+        "component": "hp",
+        "atSteps": [
+          {
+            "label": "four-steps",
+            "equals": 100
+          }
+        ]
+      },
+      {
+        "entity": "hostile.1",
+        "component": "hp",
+        "lte": 63
+      }
+    ],
+    "animation": [
+      {
+        "entity": "squad.1",
+        "clip": "Rifle_Shoot",
+        "atStep": "resolved",
+        "entered": true
+      }
+    ]
+  }
+}

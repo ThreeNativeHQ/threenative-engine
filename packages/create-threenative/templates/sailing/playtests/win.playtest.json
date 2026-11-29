@@ -1,5 +1,5 @@
 {
-  "name": "round-four-course-buoys",
+  "name": "round-four-course-marks-on-reaches",
   "target": "web",
   "schemaVersion": 1,
   "viewport": {
@@ -11,121 +11,58 @@
   "steps": [
     {
       "kind": "input",
-      "label": "leg-0-ur",
+      "label": "leg-0-turn",
       "press": ["ArrowUp", "ArrowRight"],
-      "holdTicks": 60,
+      "holdTicks": 42,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-1-u",
+      "label": "leg-0-reach",
       "press": ["ArrowUp"],
-      "holdTicks": 168,
+      "holdTicks": 324,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-2-ul",
+      "label": "leg-1-turn",
       "press": ["ArrowUp", "ArrowLeft"],
-      "holdTicks": 60,
+      "holdTicks": 24,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-3-u",
+      "label": "leg-1-reach",
       "press": ["ArrowUp"],
-      "holdTicks": 48,
+      "holdTicks": 438,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-4-ul",
+      "label": "leg-2-turn",
       "press": ["ArrowUp", "ArrowLeft"],
-      "holdTicks": 12,
+      "holdTicks": 114,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-5-u",
+      "label": "leg-2-reach",
       "press": ["ArrowUp"],
-      "holdTicks": 180,
+      "holdTicks": 390,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-6-ur",
-      "press": ["ArrowUp", "ArrowRight"],
-      "holdTicks": 12,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-7-u",
-      "press": ["ArrowUp"],
-      "holdTicks": 96,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-8-ul",
+      "label": "leg-3-turn",
       "press": ["ArrowUp", "ArrowLeft"],
-      "holdTicks": 84,
+      "holdTicks": 120,
       "release": true
     },
     {
       "kind": "input",
-      "label": "leg-9-u",
+      "label": "leg-3-reach",
       "press": ["ArrowUp"],
-      "holdTicks": 156,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-10-ul",
-      "press": ["ArrowUp", "ArrowLeft"],
-      "holdTicks": 12,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-11-u",
-      "press": ["ArrowUp"],
-      "holdTicks": 144,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-12-ur",
-      "press": ["ArrowUp", "ArrowRight"],
-      "holdTicks": 12,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-13-u",
-      "press": ["ArrowUp"],
-      "holdTicks": 48,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-14-l",
-      "press": ["ArrowLeft"],
-      "holdTicks": 162,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-15-ul",
-      "press": ["ArrowUp", "ArrowLeft"],
-      "holdTicks": 102,
-      "release": true
-    },
-    {
-      "kind": "input",
-      "label": "leg-16-u",
-      "press": ["ArrowUp"],
-      "holdTicks": 490,
+      "holdTicks": 804,
       "release": true
     },
     {

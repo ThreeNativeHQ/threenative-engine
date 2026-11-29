@@ -1,26 +1,26 @@
 // Generated for you: every colour the race uses, in one place. ThreeNative does not read this file.
 //
-// Six named roles, and only one of them is saturated. That is the whole rule: a track read at
+// A handful of named roles, and only one of them is saturated. That is the whole rule: a track read at
 // speed is a grey circuit, a grey sky and one colour that means *this is the thing you are here
-// for* — the rival's nose, the boost chevrons, the finish banner. Every other surface is a value
+// for* — the player's car, the boost chevrons, the finish banner. Every other surface is a value
 // on the same neutral ramp, so the eye goes to the racing, not to the paint job.
 //
-// The two `sky*` roles are the loading screen's backdrop and progress track (`loading.ts` reads
-// them by name); `horizon` is the photographed sky's own haze, which is what distance fades into.
+// `horizon` is the sky's fog colour and the loading screen's backdrop (`sky.ts` and `loading.ts`
+// read it by name).
 import { MeshStandardMaterial } from "three";
 
 export const palette = {
-  /** Loading screen backdrop. */
-  skyLow: 0xb8bcc2,
-  /** Loading screen progress track. */
-  skyHigh: 0x2f3640,
-  /** The sky photograph's own horizon: distance fades into this rather than into grey. */
-  horizon: 0xacb1c1,
+  /** The sky's fog colour and the loading screen's backdrop. */
+  horizon: 0xb8bcc2,
   /** Light grid: the run-off apron and the infield, so the ground reads as a measured surface. */
-  floor: 0xb4b1ae,
-  /** Dark grid: grandstands, hoardings, tyre walls, the treeline. */
+  floor: 0x84827f,
+  /** Dark grid: the road, grandstands, hoardings, gantries. */
   structure: 0x747578,
-  /** The one saturated colour: the rival, the boost, the finish banner, a held touch control. */
+  /** Mid grid: the paved run-off beside the road. */
+  runoff: 0x94918e,
+  /** The metre line every grid is drawn in. */
+  gridLine: 0x3a3a3c,
+  /** The one saturated colour: the player's car, the boost, the finish banner, a held touch control. */
   accent: 0x2a6cf0,
 } as const;
 

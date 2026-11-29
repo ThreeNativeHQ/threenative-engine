@@ -1,0 +1,155 @@
+{
+  "name": "night-spawns-prowlers-day-removes-them",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "daytime",
+      "waitTicks": 240,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "dusk",
+      "press": "Digit0",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "prowling",
+      "waitForResource": {
+        "id": "state",
+        "path": "hostiles",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "a-while",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "dawn",
+      "press": "Minus",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "gone",
+      "waitForResource": {
+        "id": "state",
+        "path": "hostiles",
+        "equals": 0
+      },
+      "release": true,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "quiet",
+      "waitTicks": 120,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "night",
+        "atSteps": [
+          {
+            "label": "daytime",
+            "equals": 0
+          },
+          {
+            "label": "prowling",
+            "equals": 1
+          },
+          {
+            "label": "gone",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "spawned",
+        "atSteps": [
+          {
+            "label": "daytime",
+            "equals": 0
+          },
+          {
+            "label": "prowling",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "sunlight",
+        "atSteps": [
+          {
+            "label": "daytime",
+            "equals": 1
+          },
+          {
+            "label": "prowling",
+            "equals": 0.175
+          },
+          {
+            "label": "gone",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hostiles",
+        "atSteps": [
+          {
+            "label": "daytime",
+            "equals": 0
+          },
+          {
+            "label": "quiet",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "spawn",
+        "entity": "prowler",
+        "minCount": 1
+      }
+    ]
+  }
+}

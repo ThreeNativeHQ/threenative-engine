@@ -9,7 +9,7 @@ import {
   RingGeometry,
   Vector2,
 } from "three";
-import { C, palette } from "./palette.js";
+import { palette } from "./palette.js";
 import {
   BUTTON_RADIUS,
   type ITouchInput,
@@ -69,7 +69,7 @@ export class TouchControls {
   constructor(camera: PerspectiveCamera) {
     this.#camera = camera;
     // Ink, not white: the course is bright grass and sky almost everywhere a thumb lands.
-    this.#idleMaterial = overlayMaterial(C.ink, 0.3);
+    this.#idleMaterial = overlayMaterial(palette.gridLine, 0.3);
     this.#activeMaterial = overlayMaterial(palette.accent, 0.58);
     this.#moveBase = ringMesh(MOVE_RADIUS, this.#idleMaterial);
     this.#moveKnob = new Mesh(new CircleGeometry(28, 24), this.#activeMaterial);

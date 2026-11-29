@@ -38,11 +38,11 @@ const config: IThreeNativeConfig = {
   assets: {
     audio: {
       // The three storm clips are the authored waveform, not material to be conditioned. Each is
-      // a Float32 WAV baked by `tools/make-storm-audio.mjs` from the reference study's own maths,
-      // and the default pass would move them: a peak ceiling on the wind bed (which peaks above
-      // 1.0 by design) and a Vorbis round trip on all three. `conditioning: "none"` ships the bytes
-      // as committed — measurement, the receipt, and each loop's seam assertion all still run, so
-      // this buys preservation, not silence.
+      // a 16-bit WAV baked by `tools/make-storm-audio.mjs` from the reference study's own maths,
+      // and the default pass would move them: a peak ceiling on the wind bed (stored at half scale
+      // because it peaks above 1.0 by design) and a Vorbis round trip on all three.
+      // `conditioning: "none"` ships the bytes as committed — measurement, the receipt, and each
+      // loop's seam assertion all still run, so this buys preservation, not silence.
       overrides: [
         { conditioning: "none", glob: "rain-loop.wav", loop: true },
         { conditioning: "none", glob: "thunder.wav" },

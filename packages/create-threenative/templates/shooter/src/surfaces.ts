@@ -16,12 +16,7 @@ export type ImpactSurface = "plaster" | "wood" | "steel" | "stone";
 /** Every legal value, so a stale or foreign tag is checked before trusted. */
 const SURFACES: readonly ImpactSurface[] = ["plaster", "wood", "steel", "stone"];
 
-/**
- * What an untagged mesh answers: whitewash plaster — the dominant wall in the
- * town and the honest default. The plaster/brick building shells are
- * world-projected per-mesh materials, so they cannot be tabled by identity;
- * they land here rather than in a table row.
- */
+/** What an untagged mesh answers: plaster, the dominant wall in the arena and the honest default. */
 export const DEFAULT_SURFACE: ImpactSurface = "plaster";
 
 /**
@@ -32,39 +27,28 @@ export const DEFAULT_SURFACE: ImpactSurface = "plaster";
  */
 const NAME_RULES: readonly (readonly [RegExp, ImpactSurface])[] = [
   [/crate|deck|pier|rail|stair/, "wood"],
-  [/barrel|bollard|post|mast|tank|roller|shutter/, "steel"],
+  [/barrel|bollard|post/, "steel"],
   [/quay|plaza|ground/, "stone"],
 ];
 
 /**
  * Town-material member → what a bullet hears when it lands there. Used once,
  * at construction, to stamp the tag onto every mesh wearing the material —
- * shared palette materials mean one row covers hundreds of meshes. Members
- * left out (water, shallows, fronds) have no honest cue of their own and fall
- * through to the default.
+ * shared palette materials mean one row covers hundreds of meshes.
  */
 const PALETTE_SURFACES: Readonly<Record<string, ImpactSurface>> = {
   ground: "stone",
-  dadoBand: "plaster",
-  plasterTrim: "plaster",
-  brickTrim: "plaster",
-  doorBlue: "wood",
-  shutter: "wood",
-  rollerSteel: "steel",
-  awningCanvas: "plaster",
-  awningStripe: "plaster",
+  wall: "plaster",
+  pit: "stone",
   crate: "wood",
   deckWood: "wood",
   barrel: "steel",
-  palmTrunk: "wood",
   siteMark: "stone",
   plateFace: "steel",
   plateHit: "steel",
   plateFrame: "steel",
   steel: "steel",
   steelPost: "steel",
-  steelMast: "steel",
-  tankDark: "steel",
   quay: "stone",
   plazaWarm: "stone",
   plazaCool: "stone",
@@ -98,7 +82,7 @@ export const tagSurface = (object: Object3D, surface: ImpactSurface): void => {
 /**
  * Tag every hittable mesh with the surface it answers as. Called once by the
  * world builder after the last merge, when every mesh exists carrying its
- * final material — the merged facade batches included.
+ * final material — every merged batch included.
  *
  * Per mesh the priority is the one the old per-shot resolver used, so tags
  * match what hits resolved to before tagging existed: a name rule first (a

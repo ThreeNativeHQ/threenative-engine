@@ -1,0 +1,8 @@
+{
+  "name": "portal-puzzle",
+  "title": "Portal puzzle",
+  "blurb": "A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets.",
+  "genre": "portal-puzzle",
+  "aliases": ["portal", "portal-2", "portal-gun", "test-chamber", "first-person-puzzle"],
+  "kit": true
+}

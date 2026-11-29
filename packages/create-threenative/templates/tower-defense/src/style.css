@@ -8,15 +8,15 @@
 @source not "./render";
 
 @theme {
-  --color-ink: #14241e;
-  --color-panel: #182920;
+  --color-ink: #17212b;
+  --color-panel: #263545;
   --color-line: rgb(255 255 255 / 8%);
-  --color-accent: #e1ecae;
+  --color-accent: #c3e7ff;
   --color-gold: #e7c57c;
   --color-danger: #ef9b86;
   --color-win: #a8e06e;
-  --color-text: #eef0e4;
-  --color-muted: #8eaa98;
+  --color-text: #f1f5fa;
+  --color-muted: #a1b5c8;
   --color-sentry: #e9c46a;
   --color-mortar: #f18c6d;
   --color-arc: #b1a0ef;

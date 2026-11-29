@@ -1,0 +1,92 @@
+{
+  "name": "sentry-strike-costs-health",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "by-sentry",
+      "press": "Digit6",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "struck",
+      "waitTicks": 30,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "hitsTaken",
+        "atSteps": [
+          {
+            "label": "by-sentry",
+            "equals": 0
+          },
+          {
+            "label": "struck",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "by-sentry",
+            "equals": 100
+          },
+          {
+            "label": "struck",
+            "equals": 80
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "sentry",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "struck",
+            "equals": "strike"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "hit",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

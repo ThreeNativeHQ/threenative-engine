@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { createAssetLibraryPlugin } from "../src/asset-library.js";
 
-const STARTER = path.resolve("packages/create-threenative/templates/starter");
+const FIXTURES = path.resolve("test-support/fixtures");
 
 let server: ViteDevServer;
 let browser: Browser;
@@ -24,7 +24,7 @@ beforeAll(async () => {
   root = await makeTempDir("tn-asset-library-browser-");
   await mkdir(path.join(root, "assets/props"), { recursive: true });
   await copyFile(
-    path.join(STARTER, "assets/native-proof.glb"),
+    path.join(FIXTURES, "native-proof.glb"),
     path.join(root, "assets/props/crate.glb"),
   );
   await writeFile(

@@ -1,0 +1,175 @@
+{
+  "name": "sunset-strands-the-field",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "leader",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "dayTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 5000
+    },
+    {
+      "kind": "input",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true,
+      "label": "late"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 340,
+      "release": true,
+      "label": "dark",
+      "screenshot": "sunset.png"
+    },
+    {
+      "kind": "input",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true,
+      "label": "restarted"
+    },
+    {
+      "label": "new-day",
+      "waitForResource": {
+        "id": "state",
+        "path": "dayTime",
+        "gte": 0.3
+      },
+      "release": true,
+      "timeoutMs": 5000
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "late",
+            "equals": "playing"
+          },
+          {
+            "label": "dark",
+            "equals": "sunset"
+          },
+          {
+            "label": "new-day",
+            "equals": "playing"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "countdown",
+        "atSteps": [
+          {
+            "label": "late",
+            "equals": 5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "saved",
+        "atSteps": [
+          {
+            "label": "late",
+            "equals": 0
+          },
+          {
+            "label": "dark",
+            "equals": 8
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "stranded",
+        "atSteps": [
+          {
+            "label": "late",
+            "equals": 0
+          },
+          {
+            "label": "dark",
+            "equals": 8
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "field",
+        "atSteps": [
+          {
+            "label": "dark",
+            "equals": 8
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "dayTime",
+        "atSteps": [
+          {
+            "label": "new-day",
+            "lte": 1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "follower.6",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "late",
+            "equals": "idle"
+          },
+          {
+            "label": "dark",
+            "equals": "stranded"
+          }
+        ]
+      },
+      {
+        "entity": "follower.14",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "dark",
+            "equals": "idle"
+          }
+        ]
+      },
+      {
+        "entity": "follower.0",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "dark",
+            "equals": "follow"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "name": "pick-digs-rock-by-tool",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "with-wood",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed-wood",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "dug-wood",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": ["Digit4"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed-rock-pick",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding-2",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "dug-rock",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 2
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over-2",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release-2",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aim",
+        "atSteps": [
+          {
+            "label": "aimed-wood",
+            "equals": "rock"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digTime",
+        "atSteps": [
+          {
+            "label": "aimed-wood",
+            "equals": 1.6
+          },
+          {
+            "label": "aimed-rock-pick",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digs",
+        "atSteps": [
+          {
+            "label": "with-wood",
+            "equals": 0
+          },
+          {
+            "label": "dug-wood",
+            "equals": 1
+          },
+          {
+            "label": "dug-rock",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "dug-wood",
+            "equals": "wood-pick:1:2184,rock:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          },
+          {
+            "label": "dug-rock",
+            "equals": "rock-pick:1:1092,rock:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "dug-wood",
+            "equals": "dig"
+          }
+        ]
+      }
+    ]
+  }
+}

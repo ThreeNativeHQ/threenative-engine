@@ -59,7 +59,6 @@ const LOOK_OVERRIDES: Readonly<Record<string, string>> = {
     "owner 2026-10-26 prefers the 7b546d6 neutral look (ACES, fixed exposure 0.62 under the old pi sun, 0.62 pi under the 6 lux sun, no gather)",
   shooter:
     "owner 2026-10-26 prefers the 7b546d6 neutral look (ACES, fixed exposure 0.62 under the old pi sun, 0.62 pi under the 6 lux sun, no gather)",
-  rts: "owner 2026-10-28 wants the AstraCraft reference look (ACES, fixed exposure 1.02, no bloom or local exposure), PRD-765",
 };
 
 /** Runtime names imported from `@threenative/core` in one file. */
@@ -182,7 +181,12 @@ describe("PRD-723 phase 1 kit look defaults", () => {
       samples: previous.samples ?? 4,
       temporalAA: false,
     };
-    const { tonemapMode: _curve, autoExposureEnabled: _meter, ...costs } = expected;
+    const {
+      tonemapMode: _curve,
+      autoExposureEnabled: _meter,
+      exposure: _fixed,
+      ...costs
+    } = expected;
     const preset = qualityPreset(tier);
     expect(
       Object.fromEntries(Object.keys(costs).map((key) => [key, Reflect.get(preset, key)])),

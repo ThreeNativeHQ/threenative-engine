@@ -1,0 +1,231 @@
+{
+  "name": "spin-attack",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit2"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "facing-crawler"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "spin"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "spun"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "again"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "refused"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 25,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["Space"],
+      "holdTicks": 10,
+      "release": true,
+      "label": "jump"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "air-spin"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "lifted"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "second-air-spin"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "no-lift"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 15,
+      "release": true,
+      "label": "air-spin-finished"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 75,
+      "release": true,
+      "label": "landed"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "spinning",
+        "atSteps": [
+          {
+            "label": "spun",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "knockouts",
+        "atSteps": [
+          {
+            "label": "spun",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "clip",
+        "atSteps": [
+          {
+            "label": "spun",
+            "equals": "Sword_Attack"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "spinRefused",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "spins",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "lifted",
+            "equals": 2
+          },
+          {
+            "label": "no-lift",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "airSpins",
+        "atSteps": [
+          {
+            "label": "lifted",
+            "equals": 1
+          },
+          {
+            "label": "no-lift",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hurts",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "motion",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": "ground"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "player",
+        "clip": "Sword_Attack",
+        "atStep": "spun",
+        "entered": true
+      },
+      {
+        "entity": "player",
+        "clip": "Sword_Attack",
+        "atStep": "air-spin-finished",
+        "finished": true
+      }
+    ]
+  }
+}

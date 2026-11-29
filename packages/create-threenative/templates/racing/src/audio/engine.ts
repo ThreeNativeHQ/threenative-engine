@@ -1,13 +1,14 @@
 import { AudioBus } from "@threenative/core";
 import type { Audio, Object3D } from "three";
+import { synthClip } from "./synth.js";
 
 /**
  * The race's sound: an engine bed that pitches with the revs, a tyre squeal that opens with the
  * drift angle, and a nitro burst on the button press.
  *
- * Every clip is baked from maths by `tools/make-racing-audio.mjs` — an engine loop has to be
- * tonal and exactly periodic to be pitched live, and a recording of a real engine is neither. The
- * contested part of this file is the **pitch law**: `engineRate` is the single place the needle
+ * Every clip is generated from maths by `synth.ts` — an engine loop has to be tonal and exactly
+ * periodic to be pitched live, and a recording of a real engine is neither; no sound file ships.
+ * The contested part of this file is the **pitch law**: `engineRate` is the single place the needle
  * becomes a frequency, and the playtest asserts it rises with speed.
  *
  * One runtime gap, named rather than papered over. Pitch is a `playbackRate` write, and the native
@@ -28,12 +29,6 @@ export const ENGINE_SOUND = {
   squealAngle: 0.55,
   /** The burst's level. */
   burstVolume: 0.85,
-  /** Baked by `tools/make-racing-audio.mjs`, logical paths into `assets/`. */
-  clips: {
-    engine: "engine-loop.wav",
-    squeal: "tyre-squeal.wav",
-    nitro: "nitro-burst.wav",
-  },
 } as const;
 
 /** The bed's pitch for one needle reading, 0 to 1: geometric, because pitch is logarithmic. */
@@ -83,30 +78,28 @@ export class EngineAudio {
   #nitro: AudioBuffer | undefined;
   #nitroWasActive = false;
 
-  constructor(camera: Object3D, load: (name: string) => Promise<AudioBuffer>) {
+  constructor(camera: Object3D) {
     this.bus = new AudioBus({ camera });
     sounding = this;
-    const start = (name: keyof typeof ENGINE_SOUND.clips, cue: string, volume: number): void => {
-      void load(ENGINE_SOUND.clips[name])
-        .then((buffer) => {
-          if (name === "nitro") {
-            this.#nitro = buffer;
-            return;
-          }
-          const voice = this.bus.play(buffer, { cue, loop: true, volume });
-          if (name === "engine") this.#engine = voice;
-          else this.#squeal = voice;
-        })
-        .catch((error: unknown) => {
-          // Sound is not the race. A missing clip is reported once, by name, and the rest plays.
-          console.warn(
-            `TN_RACING_AUDIO_MISSING ${name}: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        });
-    };
-    start("engine", "engine", ENGINE_SOUND.volume);
-    start("squeal", "tyre-squeal", 0);
-    start("nitro", "nitro-burst", 0);
+    const context = this.bus.listener.context;
+    try {
+      this.#engine = this.bus.play(synthClip(context, "engine"), {
+        cue: "engine",
+        loop: true,
+        volume: ENGINE_SOUND.volume,
+      });
+      this.#squeal = this.bus.play(synthClip(context, "squeal"), {
+        cue: "tyre-squeal",
+        loop: true,
+        volume: 0,
+      });
+      this.#nitro = synthClip(context, "nitro");
+    } catch (error) {
+      // Sound is not the race: a runtime that cannot make a buffer is reported once, and the race runs.
+      console.warn(
+        `TN_RACING_AUDIO_MISSING: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   update(input: IEngineAudioInput): void {

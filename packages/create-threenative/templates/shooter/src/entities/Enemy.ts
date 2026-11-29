@@ -426,7 +426,7 @@ class EasedYaw {
  * clip change; `rightHandContact` and `leftHandContact` (engine `boneContact`) prove both fists
  * reach the gun.
  */
-function buildRifle(): Group {
+export function buildRifle(): Group {
   const rifle = new Group();
   rifle.name = "enemy-rifle";
   const part = (

@@ -1,0 +1,131 @@
+{
+  "name": "rock-pick-digs-ore",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-ore",
+      "press": "Digit6",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "dug",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aim",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "ore"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digTime",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "playing"
+          },
+          {
+            "label": "dug",
+            "equals": "won"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "dug",
+            "equals": "rock-pick:1:1092,ore:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "dug",
+            "equals": "Punch_Jab"
+          }
+        ]
+      }
+    ]
+  }
+}

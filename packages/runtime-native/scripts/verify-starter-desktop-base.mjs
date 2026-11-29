@@ -17,144 +17,97 @@ import { inspectContainerBrand } from './inspect-container-brand.mjs';
 import { inspectMacosIcon } from './inspect-macos-icon.mjs';
 
 const READY_MARKER = 'TN_NATIVE_SMOKE_READY:webgpu';
-const ASSET_MARKER = 'TN_NATIVE_STARTER_ASSETS_LOADED:texture,glb';
-// Measured: a drawn starter frame has ~17,000 distinct colours, a lost capture had 5.
+const ASSET_MARKER = 'TN_NATIVE_STARTER_ASSETS_LOADED:mannequin-combat.glb';
+// A drawn starter frame has thousands of distinct colours. A lost capture had five.
 const UNRENDERED_FRAME_COLOR_FLOOR = 64;
-// 64x64. Below this the frame is a fixture, not a capture.
 const UNRENDERED_FRAME_MIN_PIXELS = 4096;
-const ASSET_PIXEL_FLOOR = 100;
-// The packaged proof is a cyan/magenta checkerboard pennant, and it is identified by CHANNEL
-// MARGIN rather than by distance to the authored texture colour. The gate reads a lit, tonemapped
-// render, and the authored cyan never reaches the screen: measured on the CI capture of run
-// 34076016432, the pennant's cyan renders as rgb(86,180,189) — 103 away from the authored
-// [18,220,255] — while the ocean behind it sits at 149 and the sky at 140. Any absolute-distance
-// threshold wide enough to admit the asset also admits the sea, which is how a frame showing the
-// pennant plainly was rejected with 798,464 of 921,600 pixels classified as proof.
-//
-// Magenta is the discriminator, because an ocean world contains none: 521 magenta pixels on the
-// pennant, against 0 in the same frame with the pennant cropped away.
-const PROOF_MAGENTA_MIN_MARGIN = 40;
-// Corroborating cyan, counted only inside the magenta bounds so the background cannot supply it.
-// Under the Unreal default look (filmic tone curve, metered exposure; PRD-723) the pennant's cyan
-// renders pale: measured on the lavapipe capture of Actions run 40214259234 it is rgb(195,240,243),
-// a channel margin of 45, where the old look left 94 to 103. The magenta margin above is 40, and
-// a margin of 40 keeps 463 of the pennant's cyan pixels where a margin of 70 kept 40.
-const PROOF_CYAN_MIN_MARGIN = 40;
-const PROOF_CYAN_IN_BOUNDS_FLOOR = 50;
-// A proof region may occupy up to a quarter of a rendered frame; a wash that reaches almost every
-// part of the frame must not count as localized evidence.
-const MAX_ASSET_BOUNDS_FRACTION = 0.25;
-// Bounds alone cannot separate a small asset from magenta scattered thinly across the frame, since
-// scattered pixels share almost the same bounding box as a solid one. Density does: the pennant
-// fills 0.236 of its own bounds, scattered noise fills 0.04.
-const MIN_ASSET_BOUNDS_DENSITY = 0.1;
+const FLAG_PIXEL_FLOOR = 100;
+const MAX_FLAG_BOUNDS_FRACTION = 0.035;
+const MIN_FLAG_BOUNDS_DENSITY = 0.12;
 
-function isProofMagenta(data, offset) {
-  return (
-    data[offset + 3] > 0 &&
-    data[offset] > data[offset + 1] + PROOF_MAGENTA_MIN_MARGIN &&
-    data[offset + 2] > data[offset + 1] + PROOF_MAGENTA_MIN_MARGIN
-  );
-}
-
-function isProofCyan(data, offset) {
-  return (
-    data[offset + 3] > 0 &&
-    data[offset + 1] - data[offset] > PROOF_CYAN_MIN_MARGIN &&
-    data[offset + 2] - data[offset] > PROOF_CYAN_MIN_MARGIN
-  );
-}
-
-function countProofCyanInBounds(png, bounds) {
-  let cyan = 0;
-  for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
-    for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
-      if (isProofCyan(png.data, (y * png.width + x) * 4)) cyan += 1;
-    }
-  }
-  return cyan;
-}
-
-// Localization is a question about a capture, not about a texture, so only a capture-sized frame
-// reaches this. The distribution test feeds the packaged 16x16 proof itself, where the asset
-// legitimately fills the whole frame and asking where it sits has no meaning.
-function assertProofIsLocalized(png, bounds, magentaAssetPixels) {
-  const boundsArea = (bounds.maxX - bounds.minX + 1) * (bounds.maxY - bounds.minY + 1);
-  const boundsFraction = boundsArea / (png.width * png.height);
-  if (boundsFraction > MAX_ASSET_BOUNDS_FRACTION) {
-    throw new Error(
-      `TN_NATIVE_STARTER_ASSET_NOT_LOCALIZED: magenta spans ${(boundsFraction * 100).toFixed(1)}% of the frame, which is a wash, not the proof asset.`,
-    );
-  }
-  const density = magentaAssetPixels / boundsArea;
-  if (density < MIN_ASSET_BOUNDS_DENSITY) {
-    throw new Error(
-      `TN_NATIVE_STARTER_ASSET_NOT_LOCALIZED: magenta fills only ${(density * 100).toFixed(1)}% of its own bounds, which is scatter, not the proof asset.`,
-    );
-  }
-}
-
-// One pass over the frame: the colour census the unrendered-frame floor reads, and the magenta
-// pixel count with the bounds it occupies.
-function scanProofMagenta(png) {
+function scanStarterFrame(png) {
   const colors = new Set();
   const bounds = { maxX: -1, maxY: -1, minX: png.width, minY: png.height };
-  let magentaAssetPixels = 0;
-  for (let index = 0; index < png.data.length; index += 4) {
-    colors.add(
-      `${png.data[index]},${png.data[index + 1]},${png.data[index + 2]},${png.data[index + 3]}`,
-    );
-    if (!isProofMagenta(png.data, index)) continue;
-    magentaAssetPixels += 1;
-    const pixel = index / 4;
-    const x = pixel % png.width;
-    const y = Math.floor(pixel / png.width);
-    if (x < bounds.minX) bounds.minX = x;
-    if (x > bounds.maxX) bounds.maxX = x;
-    if (y < bounds.minY) bounds.minY = y;
-    if (y > bounds.maxY) bounds.maxY = y;
+  let flagPixels = 0;
+  // This region is tied to the starter's default spawn camera. The flag is clear of the sky,
+  // HUD, pickup and crate. Use channel margins to admit both the blue mast and the lit cloth.
+  const left = Math.floor(png.width * 0.78);
+  const right = Math.ceil(png.width * 0.98);
+  const top = Math.floor(png.height * 0.27);
+  const bottom = Math.ceil(png.height * 0.67);
+  for (let y = 0; y < png.height; y += 1) {
+    for (let x = 0; x < png.width; x += 1) {
+      const offset = (y * png.width + x) * 4;
+      colors.add(png.data.readUInt32BE(offset));
+      if (x < left || x >= right || y < top || y >= bottom) continue;
+      const red = png.data[offset];
+      const green = png.data[offset + 1];
+      const blue = png.data[offset + 2];
+      if (png.data[offset + 3] === 0 || blue - red < 35 || blue - green < 15 || green - red < 10)
+        continue;
+      flagPixels += 1;
+      bounds.minX = Math.min(bounds.minX, x);
+      bounds.maxX = Math.max(bounds.maxX, x);
+      bounds.minY = Math.min(bounds.minY, y);
+      bounds.maxY = Math.max(bounds.maxY, y);
+    }
   }
-  return { bounds, colors, magentaAssetPixels };
+  return { bounds, colors: colors.size, flagPixels };
+}
+
+function assertMannequinVisible(png) {
+  // The spawn camera frames the mannequin's head and torso against the grid wall. Measure
+  // horizontal edges using green as the luminance proxy, independent of the floor's brightness.
+  const left = Math.floor(png.width * 0.40);
+  const right = Math.floor(png.width * 0.449);
+  const top = Math.floor(png.height * 0.50);
+  const bottom = Math.floor(png.height * 0.62);
+  let edgePixels = 0;
+  for (let y = top; y < bottom; y += 1) {
+    for (let x = left + 1; x < right; x += 1) {
+      const offset = (y * png.width + x) * 4;
+      if (png.data[offset + 3] && png.data[offset - 1]
+          && Math.abs(png.data[offset + 1] - png.data[offset - 3]) >= 20) edgePixels += 1;
+    }
+  }
+  // The native fixture has 559 edges across 5,246 comparisons (10.7%). The neighboring
+  // grid wall is below 2.3%, and erasing the mannequin leaves no edges in this region.
+  const minimum = Math.max(1, Math.ceil((right - left - 1) * (bottom - top) * 0.04));
+  if (edgePixels < minimum) {
+    throw new Error(
+      `TN_NATIVE_STARTER_MANNEQUIN_NOT_VISIBLE: found ${edgePixels} mannequin edge pixels at spawn, expected at least ${minimum}.`,
+    );
+  }
+  return edgePixels;
 }
 
 export function inspectStarterScreenshot(path) {
   if (!existsSync(path)) throw new Error(`TN_NATIVE_STARTER_SCREENSHOT_MISSING: ${path}`);
   const png = PNG.sync.read(readFileSync(path));
-  const { bounds, colors, magentaAssetPixels } = scanProofMagenta(png);
-  if (colors.size < 2) throw new Error('TN_NATIVE_STARTER_SCREENSHOT_BLANK: one-color frame.');
-  // A one-colour guard is too weak to catch the capture this gate actually loses. A rendered
-  // starter frame carries roughly 17k distinct colours; an intermittent CI failure captured five —
-  // flat background, two flat shapes, thirteen pixels of the GLB — while the run log still showed
-  // TN_NATIVE_STARTER_ASSETS_LOADED and "Rendered 300 frames". That frame was never drawn, and
-  // reporting it as a missing asset sends the reader hunting for a texture that loaded fine.
-  // Only meaningful at capture resolution. A 16x16 synthetic fixture — what the installed-verifier
-  // distribution test feeds this function — is legitimately two colours, and judging it by the
-  // diversity a 1280x720 render carries would reject a frame that is exactly what it claims to be.
-  const rendered = png.width * png.height >= UNRENDERED_FRAME_MIN_PIXELS;
-  if (rendered && colors.size < UNRENDERED_FRAME_COLOR_FLOOR) {
+  const { bounds, colors, flagPixels } = scanStarterFrame(png);
+  if (colors < 2) throw new Error('TN_NATIVE_STARTER_SCREENSHOT_BLANK: one-color frame.');
+  const pixels = png.width * png.height;
+  if (pixels >= UNRENDERED_FRAME_MIN_PIXELS && colors < UNRENDERED_FRAME_COLOR_FLOOR) {
     throw new Error(
-      `TN_NATIVE_STARTER_FRAME_NOT_RENDERED: only ${colors.size} distinct colours in ${png.width}x${png.height}. The run log may still show every marker: this is the capture, not the scene.`,
+      `TN_NATIVE_STARTER_FRAME_NOT_RENDERED: only ${colors} distinct colours in ${png.width}x${png.height}. The run log may still show every marker.`,
     );
   }
-  if (magentaAssetPixels < ASSET_PIXEL_FLOOR) {
+  if (flagPixels < FLAG_PIXEL_FLOOR) {
     throw new Error(
-      `TN_NATIVE_STARTER_ASSET_NOT_VISIBLE: found ${magentaAssetPixels} magenta proof pixels in a frame of ${colors.size} colours.`,
+      `TN_NATIVE_STARTER_ASSET_NOT_VISIBLE: found ${flagPixels} blue finish-flag pixels in a frame of ${colors} colours.`,
     );
   }
-  if (rendered) assertProofIsLocalized(png, bounds, magentaAssetPixels);
-  const cyanAssetPixels = countProofCyanInBounds(png, bounds);
-  if (cyanAssetPixels < PROOF_CYAN_IN_BOUNDS_FLOOR) {
+  const width = bounds.maxX - bounds.minX + 1;
+  const height = bounds.maxY - bounds.minY + 1;
+  const area = width * height;
+  if (area > MAX_FLAG_BOUNDS_FRACTION * pixels || flagPixels < MIN_FLAG_BOUNDS_DENSITY * area
+      || width < 0.02 * png.width || height < 1.15 * width) {
     throw new Error(
-      `TN_NATIVE_STARTER_ASSET_NOT_VISIBLE: magenta found but only ${cyanAssetPixels} cyan proof pixels inside its bounds; the checkerboard needs both colours.`,
+      `TN_NATIVE_STARTER_ASSET_NOT_LOCALIZED: ${flagPixels} blue pixels in ${width}x${height} bounds lack the finish flag's mast and cloth shape.`,
     );
   }
-  return {
-    colors: colors.size,
-    cyanAssetPixels,
-    height: png.height,
-    magentaAssetPixels,
-    width: png.width,
-  };
+  const mannequinEdgePixels = assertMannequinVisible(png);
+  return { colors, flagPixels, height: png.height, mannequinEdgePixels, width: png.width };
 }
 
 export function analyzeStarterLog(log, frames = 300) {
@@ -539,7 +492,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     const brand = report.brand === undefined || report.brand === null
       ? 'brand NOT inspected (pass --config <resolved config json>)'
       : `brand ${report.brand.name?.name ?? 'unnamed'} verified`;
-    console.log(`starter desktop gate passed: ${report.frames} frames, ${report.image.colors} colors, ${report.image.cyanAssetPixels} asset pixels, ${brand}`);
+    console.log(`starter desktop gate passed: ${report.frames} frames, ${report.image.colors} colors, ${report.image.mannequinEdgePixels} mannequin edge pixels, ${report.image.flagPixels} finish-flag pixels, ${brand}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

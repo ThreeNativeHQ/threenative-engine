@@ -148,25 +148,16 @@ describe("the circuit", () => {
     expect(KERB_HEIGHT).toBeLessThan(RIDE - CAR.shape.height / 2);
   });
 
-  it("applies the sky photograph before the first frame, without waiting for the GPU sample", () => {
+  it("settles the cloud noise before the first frame, without waiting for the GPU sample", () => {
     const race = read("src/scenes/Race.ts");
     const load = race.slice(race.indexOf("override async load"), race.indexOf("async #sampleSky"));
-    // A sky swapped in from a promise after the first frame lands mid-frame on `engine: "threejs"`
-    // and is never drawn (engine parity scored racing 0.823), so the texture is awaited here.
-    expect(load).toContain(
-      'SKY_OPTIONS.sky === "photo" ? await ctx.assets.texture("sky.jpg") : undefined;',
-    );
-    expect(load.indexOf("await")).toBeLessThan(load.indexOf("setupSky(scene, texture"));
     // The environment measurement reads the GPU back; it starts here and is not awaited.
     expect(load).toContain("void this.#sampleSky(");
-    // Three: the photograph when the arm reads it, the grass textures the rendered grid and its
-    // Heightfield collider share (PRD-893), and the cloud noise the run keeps between visits
-    // (PRD-860) — all settle before the first frame, and none is the GPU sample. Each is named, so
-    // a fourth await fails here by name rather than by count alone.
-    expect(load).toContain('await ctx.assets.texture("sky.jpg")');
-    expect(load).toContain("await loadGrassTextures(ctx)");
+    // One await: the cloud noise the run keeps between visits (PRD-860). The sky is computed, so no
+    // photograph and no ground texture is fetched, and a second await fails here by name.
     expect(load).toContain('await ctx.assets.memo("clouds"');
-    expect(load.match(/\bawait\b/gu)).toHaveLength(3);
+    expect(load).not.toMatch(/sky\.jpg|Grass004|loadGrassTextures/u);
+    expect(load.match(/\bawait\b/gu)).toHaveLength(1);
   });
 });
 

@@ -1,0 +1,140 @@
+{
+  "name": "beacon-needs-every-shard",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit5"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "short-count"
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 25,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "refused"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit7"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "seven-held"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit6"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 25,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "all-held"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit5"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 25,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "won"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "beaconRefusals",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "won",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": "playing"
+          },
+          {
+            "label": "all-held",
+            "equals": "playing"
+          },
+          {
+            "label": "won",
+            "equals": "won"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "shards",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 0
+          },
+          {
+            "label": "all-held",
+            "equals": 8
+          }
+        ]
+      }
+    ]
+  }
+}

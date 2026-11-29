@@ -5,6 +5,8 @@
 #include "check.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/foundation/buffers.h"
+#include "engine/renderer/pipeline_cache.h"
+#include "engine/renderer/render_database.h"
 #include "engine/renderer/renderer.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/texture.h"
@@ -56,6 +58,21 @@ CameraState ortho() {
     return camera;
 }
 
+std::vector<uint8_t> readPixels(Renderer& renderer, EventQueue& events) {
+    std::vector<uint8_t> out;
+    bool done = false;
+    renderer.readPixels([&](GpuStatus status, std::vector<uint8_t> px) {
+        if (status == GpuStatus::Ok) out = std::move(px);
+        done = true;
+    });
+    for (int i = 0; i < 4000 && !done; ++i) {
+        renderer.poll();
+        events.drain();
+        if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return out;
+}
+
 std::vector<uint8_t> drawn(Renderer& renderer, EventQueue& events, const std::shared_ptr<const Texture>& map) {
     renderer.setSize(8, 8);
     const Plane plane;
@@ -71,18 +88,7 @@ std::vector<uint8_t> drawn(Renderer& renderer, EventQueue& events, const std::sh
     item.matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const std::vector<DrawItem> items{item};
     renderer.render(items, ortho(), LightState{}, {0, 0, 1, 1});
-    std::vector<uint8_t> out;
-    bool done = false;
-    renderer.readPixels([&](GpuStatus status, std::vector<uint8_t> px) {
-        if (status == GpuStatus::Ok) out = std::move(px);
-        done = true;
-    });
-    for (int i = 0; i < 4000 && !done; ++i) {
-        renderer.poll();
-        events.drain();
-        if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return out;
+    return readPixels(renderer, events);
 }
 
 bool rendersPixels(mystral::webgpu::Context& context) {
@@ -129,6 +135,38 @@ void bc7Draws() {
     const uint8_t* centre = &px[(4 * 8 + 4) * 4];
     std::printf("bc7 centre pixel: %u %u %u %u\n", centre[0], centre[1], centre[2], centre[3]);
     CHECK(centre[0] > 230 && centre[1] < 25 && centre[2] < 25);  // the fixture's red, not the blue clear
+
+    // A panorama samples BC7 but writes its six cube faces to a renderable format.
+    auto sky = std::make_shared<Texture>();
+    sky->width = map->width;
+    sky->height = map->height;
+    sky->mapping = 303;  // EquirectangularReflectionMapping
+    sky->colorSpace = TextureColorSpace::SRGB;
+    sky->mipmaps = map->mipmaps;
+    sky->imageSource->mipmapFormat = kTextureBC7Format;
+    sky->needsUpdate();
+    Scene scene;
+    scene.backgroundTexture = sky;
+    PerspectiveCamera camera(55, 1, 0.1, 100);
+    RenderDatabase database;
+    const auto compiled = database.compileAsync(renderer, scene, camera);
+    CHECK(!compiled.empty());
+    for (const auto& pipeline : compiled) {
+        for (int i = 0; i < 4000 && !pipeline->ready(); ++i) {
+            renderer.poll();
+            events.drain();
+            if (!pipeline->ready()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(pipeline->ready());
+        CHECK(pipeline->get() != nullptr);
+    }
+    CHECK(database.render(renderer, scene, camera, {0, 0, 1, 1}) != 0);
+    const auto panorama = readPixels(renderer, events);
+    CHECK(panorama.size() == 8 * 8 * 4);
+    if (panorama.size() == 8 * 8 * 4) {
+        const uint8_t* pixel = &panorama[(4 * 8 + 4) * 4];
+        CHECK(pixel[0] > 230 && pixel[1] < 25 && pixel[2] < 25);
+    }
 }
 
 // PRD-867 AC-7: a streamed texture holds its coarse level first, then one finer level is written into the GPU

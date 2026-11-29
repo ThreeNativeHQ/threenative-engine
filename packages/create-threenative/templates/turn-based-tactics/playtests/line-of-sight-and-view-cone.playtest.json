@@ -1,0 +1,166 @@
+{
+  "name": "line-of-sight-and-view-cone",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Digit4",
+      "holdTicks": 1,
+      "release": true,
+      "label": "wall"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "wall-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true,
+      "label": "open"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "open-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit5",
+      "holdTicks": 1,
+      "release": true,
+      "label": "away"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "away-read"
+    },
+    {
+      "kind": "input",
+      "press": "KeyQ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "KeyQ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "turned-twice"
+    },
+    {
+      "kind": "input",
+      "press": "KeyQ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "turned-thrice"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "hostilesVisible",
+        "atSteps": [
+          {
+            "label": "wall-read",
+            "equals": 0
+          },
+          {
+            "label": "open-read",
+            "equals": 1
+          },
+          {
+            "label": "away-read",
+            "equals": 0
+          },
+          {
+            "label": "turned-twice",
+            "equals": 0
+          },
+          {
+            "label": "turned-thrice",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "tu",
+        "atSteps": [
+          {
+            "label": "away-read",
+            "equals": 39
+          },
+          {
+            "label": "turned-thrice",
+            "equals": 36
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "hostile.1",
+        "component": "visible",
+        "atSteps": [
+          {
+            "label": "wall-read",
+            "equals": 0
+          },
+          {
+            "label": "open-read",
+            "equals": 1
+          },
+          {
+            "label": "away-read",
+            "equals": 0
+          },
+          {
+            "label": "turned-thrice",
+            "equals": 1
+          }
+        ]
+      }
+    ]
+  }
+}

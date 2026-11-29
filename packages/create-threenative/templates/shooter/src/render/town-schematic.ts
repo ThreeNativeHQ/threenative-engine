@@ -27,7 +27,7 @@ export type SchematicRect = readonly [number, number, number, number];
  * Plain JSON-safe map data for overhead views, so the HUD renders the town
  * without restating its numbers. Every field is derived from the same local
  * constants that place the corresponding geometry (see `townSchematic`), which
- * keeps geometry and its map one edit apart. Extents per docs/bayview-design.md:
+ * keeps geometry and its map one edit apart. Extents:
  * an 84 m playable square centred on the origin, open sea east of x = +42.
  */
 export interface ITownSchematic {

@@ -1,0 +1,156 @@
+{
+  "name": "prowler-strikes-and-punch-puts-it-down",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "meet",
+      "press": "KeyP",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "struck",
+      "waitForResource": {
+        "id": "state",
+        "path": "hitsTaken",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "punching",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "down",
+      "waitForResource": {
+        "id": "state",
+        "path": "kills",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 15000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "meet",
+            "equals": 20
+          },
+          {
+            "label": "struck",
+            "equals": 18
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hurtBy",
+        "atSteps": [
+          {
+            "label": "struck",
+            "equals": "prowler"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hitsTaken",
+        "atSteps": [
+          {
+            "label": "struck",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "kills",
+        "atSteps": [
+          {
+            "label": "meet",
+            "equals": 0
+          },
+          {
+            "label": "down",
+            "equals": 1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "down",
+            "equals": "punch"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "down",
+            "equals": "Punch_Cross"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "down",
+        "entity": "prowler",
+        "minCount": 1
+      }
+    ]
+  }
+}

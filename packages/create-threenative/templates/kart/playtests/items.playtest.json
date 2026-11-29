@@ -22,7 +22,7 @@
         }
       },
       {
-        "entity": "burr.0",
+        "entity": "trap.0",
         "at": {
           "x": 72.48,
           "y": 1.74,
@@ -30,7 +30,7 @@
         }
       },
       {
-        "entity": "acorn.0",
+        "entity": "shot.0",
         "at": {
           "x": 51.85,
           "y": 0.17,
@@ -76,10 +76,10 @@
     },
     "components": [
       {
-        "entity": "burr.0",
+        "entity": "trap.0",
         "component": "hits",
         "equals": 1,
-        "allowTrivial": "The burr on the grid's front row was run over once."
+        "allowTrivial": "The trap on the grid's front row was run over once."
       },
       {
         "entity": "cpu.1",
@@ -90,28 +90,28 @@
       {
         "entity": "cpu.1",
         "component": "hitSeconds",
-        "gte": 1.49,
-        "lte": 1.51,
-        "allowTrivial": "A burr spin lasts MK64's 90 ticks, 1.5 s."
+        "gte": 2.49,
+        "lte": 2.51,
+        "allowTrivial": "A trap spin lasts MK64's three turns at 12, 6 and 6 degrees a tick, 150 ticks, 2.5 s."
       },
       {
-        "entity": "acorn.0",
+        "entity": "shot.0",
         "component": "hits",
         "equals": 1,
-        "allowTrivial": "The acorn fired up the grid hit once."
+        "allowTrivial": "The shot fired up the grid hit once."
       },
       {
         "entity": "cpu.7",
         "component": "tumbles",
         "equals": 1,
-        "allowTrivial": "The CPU ahead of the acorn tumbled."
+        "allowTrivial": "The CPU ahead of the shot tumbled."
       },
       {
         "entity": "cpu.7",
         "component": "hitSeconds",
         "gte": 1.7,
         "lte": 1.73,
-        "allowTrivial": "An acorn tumble lasts MK64's 103 ticks, 1.72 s."
+        "allowTrivial": "An shot tumble lasts MK64's 103 ticks, 1.72 s."
       },
       {
         "entity": "player",
@@ -128,15 +128,15 @@
       {
         "entity": "player",
         "component": "used",
-        "equals": "nitro",
-        "allowTrivial": "Last place draws from the 8th-place curve, which is all nitro cans, and the can was used."
+        "equals": "boost",
+        "allowTrivial": "Last place draws from the 8th-place curve, which is all boost items, and the can was used."
       },
       {
         "entity": "player",
         "component": "boostSeconds",
         "gte": 1.3,
         "lte": 1.36,
-        "allowTrivial": "The nitro can's boost lasts 80 ticks, 1.33 s."
+        "allowTrivial": "The boost item's boost lasts 80 ticks, 1.33 s."
       }
     ]
   }

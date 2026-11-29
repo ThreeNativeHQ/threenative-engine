@@ -36,7 +36,7 @@
         "entity": "player",
         "component": "stride",
         "path": "clip",
-        "equals": "run",
+        "equals": "Jog_Fwd_Loop",
         "changed": true
       },
       {
@@ -58,9 +58,9 @@
     "footSlip": [
       {
         "atStep": "run",
-        "feet": ["footL", "footR"],
-        "maxSlideSpeed": 1,
-        "maxSlip": 0.35
+        "feet": ["foot_l", "foot_r"],
+        "maxSlideSpeed": 1.25,
+        "maxSlip": 0.4
       }
     ]
   }

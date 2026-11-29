@@ -17,6 +17,10 @@ export type GameState = {
   /** What the commander has spent and banked. */
   gathered: number;
   kills: number;
+  /** Faction-wide research, shown on completed vehicle factories. */
+  researchActive: string;
+  researchProgress: number;
+  researchTier: number;
   /** Whole 0.05 s steps since the match started. */
   simTime: number;
   /** "victory", "defeat", or "" while the match runs. */
@@ -81,13 +85,13 @@ export type GameState = {
   selectionTypes: string[];
   /** Up to 16 `"<id>:<type>:<hp tenths 0..10>"` entries, in selection order. */
   roster: string[];
-  /** The objective panel: a Skyport built, aircraft in the field, rivals eliminated (of 2). */
+  /** The objective panel: a Airfield built, aircraft in the field, rivals eliminated (of 2). */
   skyport: boolean;
   airWing: number;
   defeated: number;
   /** One line per rival commander: "NO CONTACT", "<n> CONTACTS" or "DEFEATED". */
   rivals: string[];
-  /** Surveyors with no order, for the IDLE button. */
+  /** workers with no order, for the IDLE button. */
   idleWorkers: number;
   /** Unit count in control groups 1-5. */
   groups: number[];
@@ -133,6 +137,9 @@ export const INITIAL_STATE: GameState = {
   primaryTeam: 0,
   primaryType: "",
   queue: [],
+  researchActive: "",
+  researchProgress: 0,
+  researchTier: 0,
   result: "",
   selection: 0,
   selectionOrder: "",

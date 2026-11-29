@@ -1,6 +1,6 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 //
-// The vale's hostiles, from primitives. Each returns its root (feet at y = 0, facing +Z) and the
+// The clearing's hostiles, from primitives in the one hostile red. Each returns its root (feet at y = 0, facing +Z) and the
 // one function that poses it, so the entity files never know a joint layout.
 import {
   BoxGeometry,
@@ -19,9 +19,8 @@ import {
   SphereGeometry,
   TorusGeometry,
 } from "three";
-import { flat, glow, lit } from "./materials.js";
-import { C } from "./palette.js";
-import { surfaced } from "./surface.js";
+import { flat, glow, grid, lit, worldGridUVs } from "./materials.js";
+import { C, palette } from "./palette.js";
 
 export interface ICreatureRig {
   readonly group: Group;
@@ -30,7 +29,7 @@ export interface ICreatureRig {
 }
 
 function part(geometry: BufferGeometry, material: Material, x = 0, y = 0, z = 0): Mesh {
-  const mesh = new Mesh(geometry, material);
+  const mesh = new Mesh("map" in material ? worldGridUVs(geometry) : geometry, material);
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -50,12 +49,12 @@ export function createMossling(): ICreatureRig {
   const root = new Group();
   const body = new Group();
   root.add(body, blob(0.36));
-  const ball = part(new IcosahedronGeometry(0.36, 2), lit(C.mossBody, { flat: true }), 0, 0.36);
+  const ball = part(new IcosahedronGeometry(0.36, 2), lit(palette.foe), 0, 0.36);
   body.add(ball);
-  body.add(part(new SphereGeometry(0.24, 10, 8), lit(C.mossBelly), 0, 0.3, 0.17));
+  body.add(part(new SphereGeometry(0.24, 10, 8), lit(palette.floor), 0, 0.3, 0.17));
   for (const side of [-1, 1]) {
-    body.add(part(new SphereGeometry(0.06, 8, 6), glow(C.eyeGlow, 3), 0.12 * side, 0.46, 0.3));
-    const leaf = part(new ConeGeometry(0.08, 0.32, 5), lit(C.leafLight), 0.07 * side, 0.78, -0.02);
+    body.add(part(new SphereGeometry(0.06, 8, 6), glow(C.eye, 3), 0.12 * side, 0.46, 0.3));
+    const leaf = part(new ConeGeometry(0.08, 0.32, 5), lit(palette.foe), 0.07 * side, 0.78, -0.02);
     leaf.rotation.z = -0.5 * side;
     body.add(leaf);
   }
@@ -70,7 +69,7 @@ export function createMossling(): ICreatureRig {
       const squash = phase === "windup" ? 1 - t * 0.3 : phase === "strike" ? 1.25 : 1 - hop * 0.08;
       body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
       body.rotation.x = phase === "strike" ? 0.5 : 0;
-      ball.material = flash > 0 ? glow(0xffffff, 2) : lit(C.mossBody, { flat: true });
+      ball.material = flash > 0 ? glow(0xffffff, 2) : lit(palette.foe);
       if (phase === "dead") {
         body.scale.setScalar(Math.max(0.01, 1 - t));
         body.position.y = 0;
@@ -79,14 +78,14 @@ export function createMossling(): ICreatureRig {
   };
 }
 
-/** The Stone Warden: a squat stone guardian with a rune core that glows while it is stunned. */
+/** The boss: a squat stone guardian with a rune core that glows while it is stunned. */
 export function createWarden(): ICreatureRig {
   const root = new Group();
   const body = new Group();
   root.add(body, blob(1));
-  const stone = surfaced(C.wardenStone, "rock", { flat: true, local: true });
-  const moss = lit(C.moss, { flat: true });
-  const rune = glow(C.wardenRune, 1.2);
+  const stone = grid(palette.structure);
+  const moss = lit(C.dark);
+  const rune = glow(C.rune, 1.2);
   const torso = part(new DodecahedronGeometry(0.85, 0), stone, 0, 1.25);
   torso.scale.set(1.2, 1, 1);
   body.add(torso);
@@ -117,9 +116,7 @@ export function createWarden(): ICreatureRig {
     body.add(stroke);
   }
   for (const side of [-1, 1]) {
-    body.add(
-      part(new BoxGeometry(0.12, 0.08, 0.04), glow(C.wardenRune, 3), 0.17 * side, 2.2, 0.41),
-    );
+    body.add(part(new BoxGeometry(0.12, 0.08, 0.04), glow(C.rune, 3), 0.17 * side, 2.2, 0.41));
     const arm = part(new BoxGeometry(0.42, 1.1, 0.5), stone, 1.15 * side, 1.1, 0);
     arm.rotation.z = 0.15 * side;
     body.add(arm);
@@ -147,7 +144,7 @@ export function createWarden(): ICreatureRig {
     point.scale.y = 1.6;
     daze.add(point);
   }
-  const halo = part(new TorusGeometry(0.62, 0.025, 6, 32), glow(C.wardenRune, 3));
+  const halo = part(new TorusGeometry(0.62, 0.025, 6, 32), glow(C.rune, 3));
   halo.rotation.x = Math.PI / 2;
   daze.add(halo);
   let time = 0;
@@ -158,7 +155,7 @@ export function createWarden(): ICreatureRig {
       body.position.y = phase === "charge" ? Math.abs(Math.sin(time * 14)) * 0.08 : 0;
       body.rotation.x = phase === "windup" ? -0.25 * t : phase === "charge" ? 0.22 : 0;
       body.rotation.z = phase === "stunned" ? Math.sin(time * 6) * 0.08 : 0;
-      core.material = phase === "stunned" || flash > 0 ? glow(C.wardenRune, 6) : runeOff;
+      core.material = phase === "stunned" || flash > 0 ? glow(C.rune, 6) : runeOff;
       daze.visible = phase === "stunned";
       daze.rotation.y = time * 3;
       daze.position.y = 2.75 + Math.sin(time * 5) * 0.06;
@@ -171,7 +168,7 @@ export function createWarden(): ICreatureRig {
 }
 
 const membrane = new MeshStandardMaterial({
-  color: C.flickerWing,
+  color: C.dark,
   roughness: 0.75,
   side: DoubleSide,
 });
@@ -185,13 +182,13 @@ export function createFlicker(): ICreatureRig {
   const root = new Group();
   const body = new Group();
   root.add(body);
-  const fur = lit(C.flickerFur, { flat: true });
+  const fur = lit(palette.foe);
   const ball = part(new IcosahedronGeometry(0.22, 1), fur);
   ball.scale.set(1, 0.9, 1.1);
   body.add(ball);
-  body.add(part(new SphereGeometry(0.13, 8, 6), lit(C.flickerBelly), 0, -0.05, 0.12));
-  const calm = glow(C.eyeGlow, 3);
-  const angry = glow(C.flickerTell, 8);
+  body.add(part(new SphereGeometry(0.13, 8, 6), lit(palette.floor), 0, -0.05, 0.12));
+  const calm = glow(C.eye, 3);
+  const angry = glow(C.tell, 8);
   const eyes: Mesh[] = [];
   const wings: Group[] = [];
   for (const side of [-1, 1]) {
@@ -201,7 +198,7 @@ export function createFlicker(): ICreatureRig {
     const eye = part(new SphereGeometry(0.045, 8, 6), calm, 0.08 * side, 0.05, 0.19);
     eyes.push(eye);
     body.add(eye);
-    const fang = part(new ConeGeometry(0.02, 0.06, 4), lit(C.thorn), 0.04 * side, -0.08, 0.2);
+    const fang = part(new ConeGeometry(0.02, 0.06, 4), lit(C.blade), 0.04 * side, -0.08, 0.2);
     fang.rotation.x = Math.PI;
     body.add(fang);
     // A wing: a scalloped half-disc fan on a pivot at the shoulder.
@@ -258,8 +255,8 @@ export function createThornback(): ICreatureRig {
   const root = new Group();
   const body = new Group();
   root.add(body, blob(0.75));
-  const shell = lit(C.thornShell, { flat: true });
-  const thorn = lit(C.thorn, { flat: true });
+  const shell = lit(palette.foe);
+  const thorn = lit(C.blade);
   const dome = part(
     new SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
     shell,
@@ -269,7 +266,7 @@ export function createThornback(): ICreatureRig {
   );
   dome.scale.set(1, 0.85, 1.25);
   body.add(dome);
-  body.add(part(new CylinderGeometry(0.5, 0.55, 0.22, 12), lit(C.thornBelly), 0, 0.18, -0.05));
+  body.add(part(new CylinderGeometry(0.5, 0.55, 0.22, 12), lit(palette.floor), 0, 0.18, -0.05));
   // The front plate, tilted back a little, its thorns pointing at whatever it faces.
   const plate = new Group();
   plate.position.set(0, 0.42, 0.68);
@@ -307,8 +304,8 @@ export function createThornback(): ICreatureRig {
     spike.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
     spikes.add(spike);
   }
-  const calm = glow(C.eyeGlow, 3);
-  const angry = glow(C.flickerTell, 8);
+  const calm = glow(C.eye, 3);
+  const angry = glow(C.tell, 8);
   const eyes = [-1, 1].map((side) => {
     const eye = part(new SphereGeometry(0.05, 8, 6), calm, 0.16 * side, 0.2, 0.72);
     body.add(eye);
@@ -317,7 +314,7 @@ export function createThornback(): ICreatureRig {
   // The weak spot on the rump: a soft sac that glows brighter while it recovers after a lunge.
   // One material, its intensity changed per tick: a fresh `glow` per tick grew the material cache
   // and the wrapper collector's work every second of a fight.
-  const sacMaterial = glow(C.thornWeak, 1.2).clone();
+  const sacMaterial = glow(C.weak, 1.2).clone();
   const sac = part(new SphereGeometry(0.2, 12, 10), sacMaterial, 0, 0.38, -0.78);
   body.add(sac);
   const legs: Mesh[] = [];
@@ -368,9 +365,9 @@ export function createDummy(): ICreatureRig {
   const root = new Group();
   const body = new Group();
   root.add(body, blob(0.3));
-  const post = surfaced(C.woodDark, "planks");
+  const post = grid(palette.structure);
   body.add(part(new CylinderGeometry(0.05, 0.06, 1.5, 6), post, 0, 0.75));
-  const straw = lit(C.straw);
+  const straw = lit(palette.floor);
   body.add(part(new CylinderGeometry(0.22, 0.2, 0.6, 10), straw, 0, 1.15));
   body.add(part(new SphereGeometry(0.17, 10, 8), straw, 0, 1.62));
   const bar = part(new CylinderGeometry(0.04, 0.04, 0.9, 6), post, 0, 1.3);

@@ -1,10 +1,11 @@
 import { useUiIntent } from "@threenative/ui";
 import { useState } from "react";
+import { RESEARCH, type ResearchTopic } from "../sim/research.js";
 import { type BuildingType, type EntityType, TYPES } from "../sim/types.js";
 import { useUiStateShown } from "./Hud.js";
 import { Icon } from "./icons.js";
 
-/** The construct deck, in AstraCraft's order. */
+/** Structures available in the construct deck. */
 const STRUCTURES: readonly BuildingType[] = [
   "barracks",
   "factory",
@@ -25,6 +26,7 @@ type ICommand = {
   readonly key?: string;
   readonly label: string;
   readonly payload?: string;
+  readonly research?: ResearchTopic;
   readonly testid: string;
 };
 
@@ -48,6 +50,9 @@ export function Commands() {
     s.gas,
     s.selection,
     s.selectionTypes,
+    s.researchActive,
+    s.researchProgress,
+    s.researchTier,
   ]);
   const send = useUiIntent();
   // The deck remembers which selection opened it, so a new selection opens on its orders.
@@ -106,6 +111,16 @@ export function Commands() {
                 testid: "order-rally",
               },
             ]),
+        ...(state.primaryType === "factory"
+          ? (["track-drives", "suspension"] as const).map((topic) => ({
+              icon: "factory",
+              intent: "research",
+              label: RESEARCH[topic].name,
+              payload: topic,
+              research: topic,
+              testid: `research-${topic}`,
+            }))
+          : []),
         ...base,
       ];
   } else {
@@ -182,15 +197,20 @@ export function Commands() {
       </div>
       <div className={`command-grid ${commands.length > 6 ? "expanded" : ""}`}>
         {commands.slice(0, 9).map((command) => {
-          const cost = command.cost === undefined ? undefined : TYPES[command.cost];
+          const research = command.research === undefined ? undefined : RESEARCH[command.research];
+          const cost = research ?? (command.cost === undefined ? undefined : TYPES[command.cost]);
           const afford = cost === undefined || (state.ore >= cost.ore && state.gas >= cost.gas);
           const active = command.intent === "place" && placing === command.payload;
+          const finished = research !== undefined && state.researchTier >= research.tier;
+          const progress =
+            command.research === state.researchActive ? `${state.researchProgress}%` : undefined;
           return (
             <button
               aria-label={command.label}
               className={`command ${afford ? "" : "unaffordable"} ${active ? "active" : ""}`}
               data-tn-interactive
               data-testid={command.testid}
+              disabled={finished}
               key={command.testid}
               onClick={() =>
                 command.intent === "construct"
@@ -203,7 +223,11 @@ export function Commands() {
               {command.key === undefined ? null : <kbd>{command.key}</kbd>}
               <Icon name={command.icon} />
               <span>{command.label}</span>
-              {cost === undefined ? null : (
+              {finished ? (
+                <small>Complete</small>
+              ) : progress !== undefined ? (
+                <small>{progress}</small>
+              ) : cost === undefined ? null : (
                 <small>
                   ◆ {cost.ore}
                   {cost.gas > 0 ? <em> ⬡ {cost.gas}</em> : null}
@@ -218,7 +242,7 @@ export function Commands() {
         {placing !== ""
           ? `PLACING ${TYPES[placing as BuildingType].name.toUpperCase()} · CLICK THE GROUND · ESC CANCELS`
           : construct
-            ? "SURVEYOR REQUIRED · DO NOT ABANDON THE SITE"
+            ? "WORKER REQUIRED · KEEP IT ON SITE"
             : "RIGHT-CLICK TO ISSUE AN ORDER"}
       </div>
     </section>
