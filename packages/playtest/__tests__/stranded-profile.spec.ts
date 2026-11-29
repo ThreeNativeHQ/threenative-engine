@@ -50,3 +50,21 @@ test("both playwright temporary directory spellings are reclaimable", () => {
     "/tmp/suite/playwright_chromiumdev_profile-izC2Lh",
   ]);
 });
+
+// A sibling runner that launched after this one holds a live browser. Its artifacts directory is
+// named by no process, so the old rule deleted it out from under the sibling's running capture.
+test("a live sibling's artifacts directory is not reclaimed", () => {
+  const before = ["/tmp/suite/tsx-1001"];
+  const after = [
+    "/tmp/suite/tsx-1001",
+    "/tmp/suite/playwright-artifacts-mine",
+    "/tmp/suite/playwright_chromiumdev_profile-mine",
+    "/tmp/suite/playwright-artifacts-sibling",
+    "/tmp/suite/playwright_chromiumdev_profile-sibling",
+  ];
+  const processes = "/opt/chromium --user-data-dir=/tmp/suite/playwright_chromiumdev_profile-sibling";
+  expect(reclaimableProfileDirectories(before, after, processes)).toEqual([
+    "/tmp/suite/playwright_chromiumdev_profile-mine",
+  ]);
+});
+
