@@ -22,7 +22,7 @@ export const MOSSLING_FEEL = {
   recover: 0.9,
   health: 2,
   knockback: 3.5,
-  /** A wall closer than this along the line to Wren turns the chase into a wall-follow. */
+  /** A wall closer than this along the line to the hero turns the chase into a wall-follow. */
   wallFollowDistance: 1.1,
 } as const;
 
@@ -37,7 +37,7 @@ export type MosslingState =
   | "dead";
 
 /**
- * A hopping chaser. It steers straight at Wren while it can see her, and around a wall when it
+ * A hopping chaser. It steers straight at the hero while it can see her, and around a wall when it
  * cannot: a ray from it to her names the wall's normal, and it slides along the wall on the side
  * that is shorter toward her, keeping that side until the ray clears. That is a ray-checked steer,
  * not a path search: navigation (`@threenative/physics/navigation`) is a Recast WASM boundary that
@@ -143,7 +143,7 @@ export class Mossling implements ITarget {
       case "windup":
         if (this.#timer >= feel.windup) {
           this.#set("strike");
-          // The bite lands if Wren is still in reach and in front of it.
+          // The bite lands if the hero is still in reach and in front of it.
           this.#aim.set(
             Math.sin(this.rig.group.rotation.y),
             0,

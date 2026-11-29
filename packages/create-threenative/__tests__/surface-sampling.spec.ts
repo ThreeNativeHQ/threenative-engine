@@ -7,14 +7,12 @@ type Sampling = {
 
 afterEach(() => vi.restoreAllMocks());
 
-for (const kit of ["collectathon", "adventure"] as const) {
+// adventure lost its authored textures (PRD-929), so its sampler is gone; collectathon follows its strip.
+for (const kit of ["collectathon"] as const) {
   describe(`${kit} authored surface sampling`, () => {
     const load = async () => {
       vi.resetModules();
-      const surface =
-        kit === "collectathon"
-          ? await import("../templates/collectathon/src/render/surface.js")
-          : await import("../templates/adventure/src/render/surface.js");
+      const surface = await import("../templates/collectathon/src/render/surface.js");
       expect(surface).toHaveProperty("updateSurfaceSampling");
       expect(surface).toHaveProperty("surfaceSampling");
       return surface as unknown as Sampling;

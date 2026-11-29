@@ -92,7 +92,7 @@ tower-defense need a new 3D source in the MCP (3D only) before their mechanics c
 ### Phase 2 — Strip to the test-lab look
 
 - [ ] The 11 real-game kits use only test-lab materials, primitives and mechanic names; each one's playtests pass. proof: `TN_TEMPLATE_ONLY=<kit> pnpm exec tsx scripts/verify-template-playtests.ts` per kit
-  - Done (merged into this PR, fresh Opus review, Gemini out of quota): `rts`, `tower-defense` (squash of `kit929/929-strategy` 36c3332f7; rts 14/14 and tower-defense 13/13 headed WebGPU scenarios, judge IMPROVEMENT, check-kit-assets pass, registration tests 2514/2514). Left: adventure, collectathon, kart, platformer, racing, rain, sailing, shooter, snow.
+  - Done (merged into this PR, fresh Opus reviews, Gemini out of quota): `rts`, `tower-defense` (kit929/929-strategy 36c3332f7), `adventure`, `shooter` (kit929/929-action a7ca4147c; headed judges IMPROVEMENT, 45 shooter and 20 adventure scenarios, check-kit-assets pass, native glTF and skeleton reference --check pass after the viewmodel moved to test-support/fixtures). Registration tests 2503/2503. Left: collectathon, kart, platformer, racing, rain, sailing, snow.
 - [ ] The 6 mixed kits: `mannequin-combat.glb`, no `sky.jpg` branch, no extra asset. proof: `.claude/skills/starter-kit-development/scripts/check-kit-assets.sh <kept root>` per kit
 
 ### Phase 3 — Mechanics, routing and review

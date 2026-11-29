@@ -56,6 +56,9 @@ const game = defineGame<GameState, IPhysicsContext>({
     // Playtests drive the keyboard: Space fires, KeyR reloads, Enter retries.
     fire: { keys: ["Space"], mouseButtons: [0] },
     reload: { keys: ["KeyR"] },
+    grenade: { keys: ["KeyG"] },
+    // Playtest-only: rests a primed grenade ahead of the player (answers only under a runner).
+    stationGrenade: { keys: ["Digit1"] },
     sprint: { keys: ["ShiftLeft", "ShiftRight"] },
     // Ctrl used to be a second aim key, which is why crouch "did not work": the bind existed,
     // it just aimed. Aim keeps KeyF and the right mouse button; Ctrl belongs to crouch, and KeyC

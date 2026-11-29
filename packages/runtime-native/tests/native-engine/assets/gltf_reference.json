@@ -12763,7 +12763,7 @@
    "animations": []
   },
   {
-   "file": "packages/create-threenative/template-assets/assets/player-viewmodel.glb",
+   "file": "test-support/fixtures/player-viewmodel.glb",
    "nodes": [
     {
      "name": "Sketchfab_Scene",

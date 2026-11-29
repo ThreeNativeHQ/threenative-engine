@@ -272,6 +272,7 @@
       "symbol": "normaliseToMetres",
       "kits": [
         "action-rpg",
+        "adventure",
         "board-party",
         "farming",
         "flight",

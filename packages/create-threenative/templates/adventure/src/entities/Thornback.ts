@@ -15,7 +15,7 @@ export const THORNBACK_FEEL = {
   aggroRange: 7,
   leash: 10,
   speed: 1.3,
-  /** Radians per second: slow enough that Wren can get round behind it. */
+  /** Radians per second: slow enough that the hero can get round behind it. */
   turnRate: 1.4,
   lungeRange: 2.6,
   /** It rears its plate and the thorns stand out: the tell before the lunge. */
@@ -42,7 +42,7 @@ export type ThornbackState =
   | "dead";
 
 /**
- * A shelled crawler that shows Wren its thorned plate. It turns slowly, so she gets round it; a
+ * A shelled crawler that shows the hero its thorned plate. It turns slowly, so she gets round it; a
  * cut into the plate clanks off and only a cut from the side or behind lands. It stalks her,
  * rears, lunges, and then stands still a moment: the opening.
  */

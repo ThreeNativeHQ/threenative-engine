@@ -318,7 +318,7 @@ function TopCentre() {
       </div>
       {playing === true ? (
         <div className="mt-1 text-[13px] font-bold tracking-[0.05em] text-white/85">
-          CLEAR THE TOWN · HIT {Math.max(0, TARGET_GOAL - (targetsHit ?? 0))} TARGETS
+          CLEAR THE ARENA · HIT {Math.max(0, TARGET_GOAL - (targetsHit ?? 0))} TARGETS
         </div>
       ) : null}
     </div>
@@ -329,6 +329,7 @@ function TopCentre() {
 function BottomCentre() {
   const health = useUiState<GameState, number>((state) => state.health) ?? 0;
   const ammo = useUiState<GameState, number>((state) => state.ammo) ?? 0;
+  const grenades = useUiState<GameState, number>((state) => state.grenades) ?? 0;
   const reserve = useUiState<GameState, number>((state) => state.reserve) ?? 0;
   const lowHealth = health < 35;
   return (
@@ -364,6 +365,7 @@ function BottomCentre() {
         <span className="text-[38px] font-bold leading-none text-white">{ammo}</span>
         <span className="text-[19px] font-semibold text-white/55">| {reserve}</span>
         <BulletsGlyph />
+        <span className="ml-3 text-[15px] font-semibold text-white/70">G x{grenades}</span>
       </div>
     </div>
   );
@@ -434,7 +436,7 @@ function EndCard() {
           phase === "complete" ? "text-[#3ddc6b]" : "text-[#ff5f4d]"
         }`}
       >
-        {phase === "complete" ? "TOWN CLEAR" : "RUN OVER"}
+        {phase === "complete" ? "ARENA CLEAR" : "RUN OVER"}
       </div>
       <div className="mt-2 text-[18px] font-bold tracking-[0.06em] text-white">
         SCORE {String(score).padStart(4, "0")} · {targetsHit} HITS
@@ -449,17 +451,6 @@ function EndCard() {
         >
           RUN IT AGAIN
         </TouchAction>
-      </div>
-      {/* Poly Haven's licence requires a visible credit wherever its API was
-          used to source assets, and "visible" means a player has to be able
-          to see it — CREDITS.md alone does not discharge that. The sky,
-          barrel, gutter, wall lamp and buoy all came from there. ambientCG
-          (the plaster, brick, flagstone, concrete, quaystone and steel) is
-          CC0 and asks for nothing; it is named here as courtesy, not duty. */}
-      <div className="mt-10 text-center text-[11px] leading-relaxed tracking-[0.06em] text-white/40">
-        Environment textures and props: Poly Haven (CC0) · ambientCG (CC0)
-        <br />
-        Audio: Kenney (CC0) · Sonniss
       </div>
     </div>
   );

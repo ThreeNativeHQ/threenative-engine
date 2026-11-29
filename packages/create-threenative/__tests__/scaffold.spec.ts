@@ -143,8 +143,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "effe200d4ff3dd5598bc5e2c9dffc0801d3ee3976179565ed48c858c726c8c4f",
   },
   adventure: {
-    shared: "f9bd9c6667f0e4f867cb6f8b9ed398fd147e6bb8e8d60bdbdd5119fc4a98fb28",
-    kit: "12c570e4c3393a0bf2a8809158faf04d7206d0d57278c35cece2e224bf60a945",
+    shared: "de762ef427f6d817cb125e80742b3200270927f304e66888e241e842816ab5bb",
+    kit: "eda8126a5de4ba50b10bc0815e805a99ed01fe522184731110abe3d2af542492",
   },
   "board-party": {
     shared: "ca6c152157f3fa1592a28e7d68fe87b24931a60e594997b89fc109e276edc2fc",
@@ -227,8 +227,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "c43be163541177853f336cb7a30e8930b4ef014248047c3e4f6c72e5ef8387a5",
   },
   shooter: {
-    shared: "c640dee5da971d7d4dd7d37df076ecc3471689b3d4557d854a8e968507990893",
-    kit: "8a407099b2b3a669b24433289d2e6bd4770ef63eb5b87e3b3ed6d2cea63a186e",
+    shared: "43530ee3b53af4b327967c0738e147c894245b84f85729926449ead87f4eee6f",
+    kit: "960c414ef7b8e28e7e2f6bbf15add7ccd87b4cb716afe2485cd1a469d79301c4",
   },
   snow: {
     shared: "510fbef510c4dcf67482ba6f231010e7020df8d70d5031eff61e8fd089999275",
@@ -498,8 +498,16 @@ describe("create-threenative", () => {
       if (template === "platformer") {
         await expect(stat(path.join(target, "assets/sky.jpg"))).rejects.toThrow(/ENOENT/u);
       }
-      if (template === "collectathon" || template === "adventure") {
-        // Hop Garden's and Lantern Vale's geometry is procedural; their tiling surfaces are images (owner,
+      if (template === "adventure") {
+        // The action-adventure kit is the test lab: primitives and metre-grid materials, with one
+        // asset, the shared mannequin its hero and every humanoid use (PRD-929).
+        const files = (await readdir(path.join(target, "assets"), { recursive: true })).filter(
+          (file) => /\.[a-z0-9]+$/u.test(file),
+        );
+        expect(files).toEqual(["mannequin-combat.glb"]);
+      }
+      if (template === "collectathon") {
+        // Hop Garden's geometry is procedural; its tiling surfaces are images (owner,
         // 2026-10-24: "make sure it doesnt bloat the games with many mb"): at most 1.5 MB, each
         // traced in PROVENANCE.md.
         const files = await readdir(path.join(target, "assets"), { recursive: true });
@@ -513,7 +521,7 @@ describe("create-threenative", () => {
         // The textures ship once in `template-assets/assets/tex-*`; the licence record follows.
         const provenance = await readFile(path.join(target, "assets", "tex-PROVENANCE.md"), "utf8");
         const textures = files.filter((name) => name.endsWith(".webp"));
-        expect(textures).toHaveLength(template === "collectathon" ? 12 : 5);
+        expect(textures).toHaveLength(12);
         for (const file of textures) expect(provenance).toContain(path.basename(file).slice(4));
       }
       if (template === "kart") {

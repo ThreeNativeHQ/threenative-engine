@@ -1,0 +1,86 @@
+{
+  "name": "adventure-ledge-step",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "setup": {
+    "spawn": {
+      "x": -12.5,
+      "y": 0.9,
+      "z": 9.5
+    }
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "push",
+      "press": ["KeyA"],
+      "holdTicks": 10,
+      "release": false
+    },
+    {
+      "label": "climbed",
+      "waitForResource": {
+        "id": "state",
+        "path": "stepUps",
+        "equals": 1
+      },
+      "timeoutMs": 8000,
+      "release": false
+    },
+    {
+      "kind": "wait",
+      "label": "settle",
+      "waitTicks": 60,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "stepUps",
+        "equals": 1
+      },
+      {
+        "id": "state",
+        "path": "ledgeHeight",
+        "gte": 0.84,
+        "lte": 0.86,
+        "allowTrivial": "The height of the ledge the hero met; the bounds are the ledge's own height."
+      },
+      {
+        "id": "state",
+        "path": "ledgeHops",
+        "equals": 0,
+        "allowTrivial": "The other two ledge kinds stay at zero: the height picks exactly one."
+      },
+      {
+        "id": "state",
+        "path": "pullUps",
+        "equals": 0,
+        "allowTrivial": "The other two ledge kinds stay at zero: the height picks exactly one."
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "feetY",
+        "gte": 0.8,
+        "lte": 0.95,
+        "allowTrivial": "The hero's feet end on top of the 0.85 m ledge, not beside it: the counters alone pass when the climb never rises."
+      }
+    ]
+  }
+}

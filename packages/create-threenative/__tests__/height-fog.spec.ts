@@ -104,7 +104,6 @@ const FOG_KITS = [
   "racing",
   "runner",
   "sailing",
-  "shooter",
   "snow",
   "starter",
 ] as const;
@@ -116,7 +115,6 @@ const CONTRAST_KITS = [
   "platformer",
   "runner",
   "sailing",
-  "shooter",
   "starter",
 ] as const;
 
