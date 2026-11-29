@@ -1269,8 +1269,8 @@ importers:
         specifier: 'catalog:'
         version: 0.9.14(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
       threenative-asset-mcp:
-        specifier: 0.22.0
-        version: 0.22.0(@types/node@20.19.43)
+        specifier: 0.22.1
+        version: 0.22.1(@types/node@20.19.43)
       threenative-sculpt-mcp:
         specifier: 0.2.3
         version: 0.2.3(@types/node@20.19.43)
@@ -4663,8 +4663,8 @@ packages:
   three@0.187.0:
     resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
 
-  threenative-asset-mcp@0.22.0:
-    resolution: {integrity: sha512-8yzW4gXJIctrACdWx0BLgVos1Uq47lfvqe0UYUlmqP/+fcZ1U7iFFYruzTtTK0DK3dtN/fFQo6Q7uWusZdrKVg==}
+  threenative-asset-mcp@0.22.1:
+    resolution: {integrity: sha512-2JJ4dAOY4oXm4m38R5mTMOSm+B3D+1J62YYidtT8RSSDoN5EGUzDndoQe1MT2ZiBN0VpuXGAb+raj9rd5Do+LA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
 
@@ -7571,7 +7571,7 @@ snapshots:
 
   three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119): {}
 
-  threenative-asset-mcp@0.22.0(@types/node@20.19.43):
+  threenative-asset-mcp@0.22.1(@types/node@20.19.43):
     dependencies:
       '@gltf-transform/core': 4.4.2
       '@gltf-transform/extensions': 4.4.2
