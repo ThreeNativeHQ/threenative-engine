@@ -13773,6 +13773,20 @@
       "words": ["platformer"]
     },
     {
+      "blurb": "A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets.",
+      "name": "portal-puzzle",
+      "title": "Portal puzzle",
+      "words": [
+        "portal-puzzle",
+        "portal",
+        "portal-2",
+        "portal-gun",
+        "test-chamber",
+        "first-person-puzzle",
+        "physics-puzzle"
+      ]
+    },
+    {
       "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
       "name": "puzzle",
       "title": "Physics puzzle",
