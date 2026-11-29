@@ -268,7 +268,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "survival-crafting": {
     shared: "4867872e69a15e83f8c843b0d3f17a5a43995e49b4f6d6edcf41df8f803fdfe8",
-    kit: "ac7889dfae4cd1073cb22ca56a45df49f3a9a72cec9f46ea9d8d11ea32ef79cb",
+    kit: "7fb8a6cdc47076694e6052fdce0b3f444abda2f33296225aee2bd2c5d19c2fb4",
   },
   "survival-horror": {
     shared: "f711a43f8c514a1ab25da6ac6b6b29644f59136f36b12abf7a17c023a805124f",

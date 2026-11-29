@@ -23,7 +23,7 @@ export interface IBlockDef {
 
 /**
  * Block table. Ratings: stone is cracky 3, iron ore cracky 2 (minetest-game `pickaxe-tiers`,
- * mods/default/nodes.lua:251,1134), a tree is choppy 2 with hand-breakable 1 so the hand takes 3.5 s (`hand-dig-times`,
+ * mods/default/nodes.lua:262,1215), a tree is choppy 2 with hand-breakable 1 so the hand takes 3.5 s (`hand-dig-times`,
  * tools.lua:16), planks are choppy 2 with hand-breakable 2, dirt is crumbly 3 (tools.lua:14).
  */
 export const BLOCKS: Readonly<Record<BlockKind, IBlockDef>> = {
