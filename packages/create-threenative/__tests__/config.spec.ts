@@ -1299,6 +1299,10 @@ const SEAM_SAMPLE = {
   budget: { uncooked: "none", total: 1000000 },
   concurrency: 2,
   exclude: ["*.glb"],
+  health: {
+    allow: ["grounding"],
+    overrides: [{ glob: "props/**", allow: ["scale"], maxTriangles: 70_000 }],
+  },
   lod: false,
   models: {
     compact: false,
@@ -1359,6 +1363,7 @@ it("accepts every assets.* key on both sides of the config/compiler seam", async
   await writeFile(path.join(root, "assets/keep.txt"), "kept");
   await config(root, `export default { assets: ${JSON.stringify(SEAM_SAMPLE)} };`);
   const loaded = await loadConfig(root);
+  expect(loaded.assets?.health).toEqual(SEAM_SAMPLE.health);
   await compileAssets({ cwd: root, config: loaded.assets });
   await compileAssets({ cwd: root, config: SEAM_SAMPLE as never });
 });

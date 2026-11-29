@@ -866,10 +866,8 @@ describe("create-threenative", () => {
     // Check the produced KTX2 headers rather than treating every KTX2 as Basis.
     const root = await makeTempDir("threenative-scaffold-mobile-");
     try {
-      await mkdir(path.join(root, "assets"), { recursive: true });
-      await cp(path.join(TEMPLATE_ROOT, "starter", "assets"), path.join(root, "assets"), {
-        recursive: true,
-      });
+      await createProject({ install: false, target: root, template: "starter" });
+      const config = (await loadConfig(root)).assets;
       // The web cook resolves three's Basis transcoder from the project, as a scaffold would.
       await mkdir(path.join(root, "node_modules"));
       await symlink(
@@ -895,6 +893,7 @@ describe("create-threenative", () => {
       );
 
       await compileAssets({
+        config,
         cwd: root,
         platform: "android",
         runtimeDecoders: { ktx2: false, meshopt: false },
@@ -930,7 +929,7 @@ describe("create-threenative", () => {
       }
 
       await rm(path.join(root, "public"), { force: true, recursive: true });
-      await compileAssets({ cwd: root, platform: "web" });
+      await compileAssets({ config, cwd: root, platform: "web" });
       const web = JSON.parse(
         await readFile(path.join(root, "public", "assets.manifest.json"), "utf8"),
       ) as { entries: Record<string, { output: string }> };
@@ -971,7 +970,7 @@ describe("create-threenative", () => {
           await readFile(path.join(repoRoot, source)),
         );
       }
-      // The whole point of the cut (PRD-449): a new game proves itself with four scenarios, and
+      // The whole point of the cut (PRD-449): a new game ships its essential scenarios, and
       // the engine's own guards live outside the template. The directories are the contract here;
       // the tree pin owns which files must exist.
       expect(
@@ -979,6 +978,7 @@ describe("create-threenative", () => {
           name.endsWith(".playtest.json"),
         ),
       ).toEqual([
+        "custom-character.playtest.json",
         "movement.playtest.json",
         "play.playtest.json",
         "production-readiness.playtest.json",
