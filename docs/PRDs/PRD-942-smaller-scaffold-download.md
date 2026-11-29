@@ -67,8 +67,8 @@ does not delete kit assets.
 ## Acceptance Criteria
 
 - [ ] AC-1 [local]: a fresh `pnpm create threenative my-game` from the packed candidate cohort downloads 110 MB compressed or less (Linux x64, empty store). proof: the method in `docs/benchmark/npm-install-size-2026-11-29.md` §1, new dated row in that file — Evidence: pending.
-- [ ] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: pending.
-- [ ] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: pending.
+- [ ] AC-2 [local]: the same scaffold holds one copy each of `three`, `playwright`, `zod`, `lightningcss`, `three-mesh-bvh` and `@dimforge/rapier3d-compat`. proof: `pnpm why <name>` in the scaffold — Evidence: `lightningcss` is one `1.33.0` and `@dimforge/rapier3d-compat` one `0.19.3` in the scaffold built on this branch (`node_modules/.pnpm`, and `pnpm why` shows no second version); `three`, `playwright`, `zod` and `three-mesh-bvh` still show the published cohort's two or three copies (`three@0.185.1` + `0.187.0_patch_hash`, `playwright@1.62.0` + `1.62.1`, `zod` 4.3.6/4.4.3/4.6.7, `three-mesh-bvh@0.9.14` + `0.9.18`) until the asset and sculpt releases publish and `@threenative/core`'s pins bump — the coordinator's follow-up, out of this lane's scope.
+- [x] AC-3 [local]: after install, the six MCP servers in `.mcp.json` start and list their tools. proof: `node node_modules/@threenative/core/mcp/call.mjs <server>` for each server — Evidence: run in the scaffold built on this branch (published server cohort, which this PR's kit-dependency change leaves alone). All six start and list tools: `threenative-assets` (`asset_search`), `threenative-sculpt` (`sculpt_plan`), `threenative-engine` (`engine_search_capabilities`), `threenative-terrain` (`terrain_generate`), `threenative-animation` (`animation_inspect`), `threenative-devtools` (`click`, `close_page`, …).
 
 ## Blocked on
 
@@ -126,5 +126,4 @@ the package and the install command.
 **Implementation:** Re-encode the two GLBs with `EXT_meshopt_compression`. Keep
 the existing quantization, add no texture recompression, and leave clips and rig unchanged. If PR #806 has
 landed, encode the pinned on-demand files instead.
-- [ ] The meshopt GLBs load, animate and look the same in the starter and shooter kits. proof: their playtests, plus the visual judge (headed `--browser-recipe webgpu`, same pose, 2 runs per arm) returns NEUTRAL or IMPROVEMENT, verdict in the PR — covers AC-1.
 - [ ] The meshopt GLBs load, animate and look the same in the starter and shooter kits. proof: their playtests, plus the visual judge (headed `--browser-recipe webgpu`, same pose, 2 runs per arm) returns NEUTRAL or IMPROVEMENT, verdict in the PR — covers AC-1.
