@@ -8,7 +8,7 @@
 
 [![npm](https://img.shields.io/npm/v/@threenative/core?label=%40threenative%2Fcore&color=cb3837)](https://www.npmjs.com/package/@threenative/core)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![three.js r187](https://img.shields.io/badge/three.js-r187-000000.svg)](https://threejs.org)
+[![three.js r185](https://img.shields.io/badge/three.js-r185-000000.svg)](https://threejs.org)
 
 <table>
   <tr>
@@ -46,8 +46,8 @@ pnpm create threenative my-game
 
 | | Plain Three.js | ThreeNative |
 | --- | --- | --- |
-| **First commit** | ❌ An empty canvas. Rewrite the loop, resize, input and physics glue in every project | ✅ 29 templates (27 playable genre starter kits plus `starter` and `minimal`). The ~170 lines (42%) of plumbing every game repeats are already written. [Kits](packages/create-threenative/templates) · [audit](docs/architecture/CHARTER.md) |
-| **AI agent cost** | ❌ The agent works from memory: it reinvents the loop, input and physics glue, and guesses APIs, every session | ✅ When your game matches one of the 29 templates, the agent starts from working code and searches 696 shipped capabilities over MCP before it writes a line. Your tokens go to your game, not to plumbing. [Manifest](packages/core/capabilities.json) · [engine MCP](packages/engine-mcp/src/index.ts) |
+| **First commit** | ❌ An empty canvas. Rewrite the loop, resize, input and physics glue in every project | ✅ 19 playable starter kits. The ~170 lines (42%) of plumbing every game repeats are already written. [Kits](packages/create-threenative/templates) · [audit](docs/architecture/CHARTER.md) |
+| **AI agent cost** | ❌ The agent works from memory: it reinvents the loop, input and physics glue, and guesses APIs, every session | ✅ When your game matches one of the 19 kits, the agent starts from working code and searches 696 shipped capabilities over MCP before it writes a line. Your tokens go to your game, not to plumbing. [Manifest](packages/core/capabilities.json) · [engine MCP](packages/engine-mcp/src/index.ts) |
 | **Physics** | ⚠️ Pick a library, write the bridge | ✅ Rapier (Rust, compiled to WebAssembly) built in, with Godot-style `RigidBody3D`, `CharacterBody3D`, `Area3D` and navigation. [RigidBody3D](packages/physics/src/RigidBody3D.ts) · [CharacterBody3D](packages/physics/src/CharacterBody3D.ts) · [navigation](packages/physics/src/navigation) |
 | **Graphics API** | ⚠️ WebGL by default. WebGPU is an opt-in renderer you wire yourself | ✅ WebGPU by default, with compute and node materials (TSL) ready. A browser without WebGPU falls back to WebGL2, and the game reports it. [Renderer](packages/core/src/renderer.ts) · [fallback check](packages/core/src/renderer-facts.ts) |
 | **Engine** | ⚠️ JavaScript issues every draw call | ✅ An owned C++ engine behind the same Three.js API: WebAssembly in the browser (multithreaded on cross-origin-isolated pages), native code on desktop. [Engine source](packages/runtime-native/src/engine) · [`wasm-threads` preset](packages/runtime-native/CMakePresets.json) · [decision](docs/architecture/NATIVE-ENGINE-DECISION.md) |
@@ -160,7 +160,7 @@ Three.js draws the frame. A real game still needs a fixed-timestep loop, input, 
 - 🧊 **Zero lock-in: it is still Three.js.** `ctx.scene` is a real `THREE.Scene` and `ctx.renderer` is a real `WebGPURenderer`. No serialized scene format, no editor-owned state; drop down to raw Three.js anytime.
 - 📦 **One codebase, native screens.** The same TypeScript runs on WebGPU in the browser and renders in an owned C++ host on Windows, macOS, Linux, and Android. The scene never runs inside a WebView.
 - 🎨 **You own the look.** New scenes start with a filmic, auto-exposed default look. Materials, lights, post-processing, and camera live as plain code in your repo under `src/render/`.
-- 🎮 **Playable in one command.** Start from 29 templates (27 genre starter kits plus `starter` and `minimal`: kart racer, 3D platformer, FPS, open-world crime, stealth, survival horror and more), each wired with real mechanics, Rapier physics, a React HUD, and passing playtests.
+- 🎮 **Playable in one command.** Start from 19 starter kits (kart racer, 3D platformer, FPS, open-world crime, stealth, survival horror and more), each wired with real mechanics, Rapier physics, a React HUD, and passing playtests.
 - 🤖 **Built for coding agents.** Six MCP servers come wired for Claude Code, Codex, Cursor, Gemini CLI, VS Code, opencode, and Zed.
 - ✅ **Verified, not just generated.** Scripted JSON playtests press keys, check game state, HUD, screenshots, and frame budgets. They fail closed, so the next edit cannot silently break your game.
 
@@ -305,7 +305,7 @@ Every number here links to the run that produced it: [current numbers](docs/veri
 | `@threenative/assets` | Build-time asset compile step: `assets/` in, hashed outputs and a manifest out |
 | `@threenative/backend` | Cloud saves, shared documents and online rooms for published games: a local-first client, the Cloudflare handler, the room Durable Object and the D1 schema |
 | `@threenative/core` | Bootstrap, scenes, lifecycle, input, and renderer integration |
-| `create-threenative` | Scaffold a readable game project from 29 templates |
+| `create-threenative` | Scaffold a readable game project from nineteen templates |
 | `@threenative/metahuman` | MetaHuman head expressions: checksum-verified OpenRigLogic WASM evaluator and the binding-metadata asset contract |
 | `@threenative/physics` | Rapier-backed Godot-shaped physics and navigation |
 | `@threenative/playtest` | Browser, native, and scenario assertion harness |
