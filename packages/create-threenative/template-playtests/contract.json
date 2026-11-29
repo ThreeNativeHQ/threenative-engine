@@ -1573,5 +1573,59 @@
       "effect-follows-contact": "a swing lands only with the sentry in reach and inside the 85 degree cone, so no hit lands from the spawn; attack-chain-downs-sentry proves the contact frame",
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
+  },
+  "portal-puzzle": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "feet": ["ball_l", "ball_r"],
+    "explore": {
+      "actions": ["KeyQ", "KeyE", "Space", "KeyF"]
+    },
+    "actions": [
+      {
+        "key": "KeyQ",
+        "clip": "Spell_Simple_Shoot",
+        "ticks": 36
+      }
+    ],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "portal1",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "portal2",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "passes",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "resets",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "carrying",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "effect-follows-contact": "no melee or timed hit with a contact window: a portal shot lands on the tick of the press, proven by portals-need-both-ends",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
   }
 }

@@ -46,7 +46,7 @@ with no 3D source left moves to the report, never to an invented card.
 
 ### Phase 1 — Kits on mapped cards (one lane per kit, `.claude/worktrees/kit-<name>`)
 
-- [ ] `portal-puzzle` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=portal-puzzle pnpm exec tsx scripts/verify-template-playtests.ts`
+- [x] `portal-puzzle` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=portal-puzzle pnpm exec tsx scripts/verify-template-playtests.ts` on `fa13e9173`: 8/8 scenarios, fresh boot and the kit contract pass (2 written opt-outs); assets only `mannequin-combat.glb`; Gemini APPROVE round 2; fresh judge IMPROVEMENT
 - [x] `planet-platformer` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=planet-platformer pnpm exec tsx scripts/verify-template-playtests.ts` on `010f0a459`: 11/11 scenarios, real-frame boot and the kit contract pass; p95 3.94 ms, 33 draws, 68,742 triangles; assets only `mannequin-combat.glb`; Gemini APPROVE round 2; fresh judge IMPROVEMENT
 - [ ] `squad-commander` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=squad-commander pnpm exec tsx scripts/verify-template-playtests.ts`
 - [x] `metroidvania` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=metroidvania pnpm exec tsx scripts/verify-template-playtests.ts` on `4822fa11f`: 12/12 scenarios, headed boot and the kit contract pass, exit 0; assets only `mannequin-combat.glb`; Gemini APPROVE round 2; fresh judge PASS
