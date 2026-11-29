@@ -48,6 +48,10 @@ describe("shared character assets", () => {
       dir,
     );
     const bytes = await readFile(path.join(game.target, "assets/mannequin-combat.glb"));
+    // The archive and the repository fixture are the same file, so neither can drift alone.
+    expect(bytes).toEqual(
+      await readFile("packages/create-threenative/template-assets/assets/mannequin-combat.glb"),
+    );
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
       "1b94f75c7d3b2339e0ab2d366527be54fcbb0d69a3280b21c90b95adea193110",
     );

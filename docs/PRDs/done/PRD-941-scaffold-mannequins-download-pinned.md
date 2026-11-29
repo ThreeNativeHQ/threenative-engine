@@ -32,6 +32,7 @@ from the installed package.
 ## Decisions
 
 - 2026-11-29 (coordinator): AC-1 narrowed to the character GLBs; the six floor GLBs (under 200 KB each) stay packaged.
+- 2026-11-29 (coordinator): the two character GLBs stay in git and leave only the npm package (`files` negations). `shooter-rig.spec.ts`, `shooter-hands.spec.ts` and the native glTF/skeleton reference corpus read them from the repository; CI failed with ENOENT when they were deleted. The scaffolder still takes them only from the pinned archive, and `shared-assets.spec.ts` asserts the archive bytes equal the repository file.
 - 2026-11-29 (coordinator): `mannequin.glb` (650 KB) stays packaged. Studio's runtime and seeder read it from the
   installed package, so moving it would break Studio's animation library at its next bump. The archive (v0.2.0,
   `124117fd…`) holds only `mannequin-combat.glb` and `player-viewmodel.glb`. A starter scaffold needs no network.

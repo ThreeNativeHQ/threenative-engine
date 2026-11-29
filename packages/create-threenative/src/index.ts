@@ -285,7 +285,14 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
   const characterNames = ["mannequin-combat.glb", "player-viewmodel.glb"];
   const named = (name: string): boolean => texts.some((text) => text.includes(`"${name}"`));
   const selectedCharacters = characterNames.filter(named);
-  const sources = [{ directory: shared, names: readdirSync(shared) }];
+  // The repository keeps the character GLBs as fixtures; the npm package leaves them out, so they
+  // always come from the pinned archive.
+  const sources = [
+    {
+      directory: shared,
+      names: readdirSync(shared).filter((name) => !characterNames.includes(name)),
+    },
+  ];
   if (selectedCharacters.length) {
     const directory = await characterAssetsDir(path.dirname(templateRootDirectory));
     sources.push({ directory, names: await readdir(directory) });

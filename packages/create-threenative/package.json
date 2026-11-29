@@ -33,6 +33,8 @@
     "!templates/AGENTS.md",
     "!templates/CLAUDE.md",
     "template-assets",
+    "!template-assets/assets/mannequin-combat.glb",
+    "!template-assets/assets/player-viewmodel.glb",
     "template-character-assets.json",
     "agent-docs",
     "agent-files",
