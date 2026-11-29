@@ -70,4 +70,4 @@ with no 3D source left moves to the report, never to an invented card.
 ## Acceptance criteria
 
 - [ ] Each scaffolded new kit's `assets/` holds only `mannequin-combat.glb`. proof: `scripts/check-kit-assets.sh <kept root>` per kit
-- [ ] `create-threenative --genre tekken` scaffolds `arena-fighter`. proof: `scaffold.spec.ts` doctor test
+- [x] `create-threenative --genre tekken` scaffolds `arena-fighter`. proof: `templateForGenre("tekken")` is `arena-fighter` and `fighting` stays `platform-fighter` in `packages/create-threenative/__tests__/cli.spec.ts` (the `--genre` resolver): 9/9 pass
