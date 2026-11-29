@@ -67,6 +67,12 @@ const WIND_GAIN = 0.18;
 const WIND_LFO_RATE = 0.37;
 const WIND_LFO_FLOOR = 0.78;
 const WIND_LFO_DEPTH = 0.22;
+/**
+ * Wind's body peaks at 1.05, past 16-bit full scale, so `tools/make-storm-audio.mjs` stores it at
+ * half amplitude (`scale: 0.5`). This puts the source's amplitude back. Rain and thunder are stored
+ * at unity.
+ */
+const WIND_FILE_GAIN = 2;
 /** The two time constants the source smoothed its own gain nodes with. */
 const RAIN_TAU = 0.25;
 const WIND_TAU = 0.4;
@@ -232,10 +238,11 @@ export function createStormAudio(ctx: ICtx<GameState>): IStormAudio {
     ramp(loops.rain, state.weather.rain * RAIN_GAIN, RAIN_TAU);
     ramp(
       loops.wind,
-      WIND_BASE +
-        state.weather.wind *
-          WIND_GAIN *
-          (WIND_LFO_FLOOR + WIND_LFO_DEPTH * Math.sin(state.elapsed * WIND_LFO_RATE)),
+      WIND_FILE_GAIN *
+        (WIND_BASE +
+          state.weather.wind *
+            WIND_GAIN *
+            (WIND_LFO_FLOOR + WIND_LFO_DEPTH * Math.sin(state.elapsed * WIND_LFO_RATE))),
       WIND_TAU,
     );
   }
