@@ -1496,7 +1496,7 @@ cpSync("public", out, { recursive: true });
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    expect(templates.length).toBe(34);
+    expect(templates.length).toBe(35);
     for (const template of templates) {
       const manifest = JSON.parse(
         await readFile(

@@ -13849,6 +13849,20 @@
       ]
     },
     {
+      "blurb": "A grey-grid dungeon, one step per turn: monsters move only when you do, every descent is a new random floor, items lie on the floor, and a death sends the run back to floor 1 with nothing.",
+      "name": "roguelike",
+      "title": "Roguelike",
+      "words": [
+        "roguelike",
+        "roguelite",
+        "azure-dreams",
+        "dark-cloud",
+        "mystery-dungeon",
+        "turn-based-roguelike",
+        "permadeath"
+      ]
+    },
+    {
       "blurb": "A grey-grid camp and ruin: three-second combat rounds with a d20 roll against defense, a party of three that follows its leader, a conversation with a skill check, skills that rise with use and a quest log.",
       "name": "rpg",
       "title": "Party RPG",

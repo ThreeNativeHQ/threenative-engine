@@ -226,6 +226,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "38fbc7028bb330700d761a7518956c59dc64fe66c7a169c4d7897b2301c2d814",
     kit: "74eaacef897e8c300746c6a40f78568543282e65a7d5850f75eeffacc23717e5",
   },
+  roguelike: {
+    shared: "34b8d619f504ede39095fb0c66b8d46aed4c86a64cabcd52b74e9be8a6ceba54",
+    kit: "6664c14224c0eca948c17cd306e42e3f065c575039c841360bb8faa43000f930",
+  },
   rpg: {
     shared: "698ee2e7dce46f47e56cffabe4fab44b898fcf54f4b919a1666724cc3e205019",
     kit: "df2c1796984d54cc735b85d6b9bd8b053dbc1f1c69e3011611a4bb513bde372d",
