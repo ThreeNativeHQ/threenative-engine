@@ -295,6 +295,7 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
   for (const name of names) {
     if (!copied(name)) continue;
     const destination = path.join(target, "assets", name);
+    if (existsSync(destination)) continue; // The template supplied its own variant of this asset.
     await mkdir(path.dirname(destination), { recursive: true });
     await cp(path.join(shared, name), destination, { errorOnExist: true, force: false });
   }

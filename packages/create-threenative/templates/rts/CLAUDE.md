@@ -3,7 +3,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Real-time strategy, the rts kit)
 
-Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/. Routing words: rts. `CLAUDE.md` is a copy of this file.
+Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders. Routing words: rts, real-time-strategy, warzone-2100, command-and-conquer-generals-zero-hour, command-and-conquer, generals, zero-hour. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -39,14 +39,15 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 ## This kit
 
 <!-- shared: kit-files -->
-Source in `src/`: `game.ts`, `main.ts`, `orders.ts`, `render/`, `scenes/`, `sim/`, `state.ts`, `ui/`.
-9 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+Source in `src/`: `entities/`, `game.ts`, `main.ts`, `orders.ts`, `render/`, `scenes/`, `sim/`, `state.ts`, `ui/`.
+14 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-rts.md`.
 <!-- /shared -->
 
-`src/sim/` is the whole ruleset (terrain, A*, economy, construction, production, combat, vision, a four-state AI): plain TypeScript with no renderer import, so it runs headless in `pnpm test`.
-The look is `src/render/`, the scene `src/scenes/`, the HUD `src/ui/`. `src/game.ts` is portable; React mounts from `src/main.ts`.
+`src/sim/` runs the rules headlessly. `src/render/` owns the grid lab. `src/entities/` owns infantry clips.
+
+Keys: arrows pan, wheel zoom, Space base, F2 army, F4 idle workers, A attack, M move, H hold, S stop, V retreat, Esc cancel.
 
 <!-- shared: kit-commands -->
 ## Commands

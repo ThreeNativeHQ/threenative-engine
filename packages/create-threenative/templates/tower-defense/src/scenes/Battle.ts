@@ -8,7 +8,7 @@ import {
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import type { IPhysicsContext } from "@threenative/physics";
-import { type Group, type Mesh, type PerspectiveCamera, type Texture, Vector3 } from "three";
+import { type Group, type Mesh, type PerspectiveCamera, Vector3 } from "three";
 import {
   ENEMIES,
   type EnemyKind,
@@ -31,7 +31,7 @@ import { SAFE_PADS, STARTING_PAD } from "../board/Route.js";
 import { CameraRig } from "../camera-rig.js";
 import { Economy } from "../economy.js";
 import { Effects } from "../effects/Effects.js";
-import { Enemy } from "../enemies/Enemy.js";
+import { Enemy, type IEnemyRig } from "../enemies/Enemy.js";
 import { drainIntents } from "../intents.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { setupCamera } from "../render/camera.js";
@@ -83,11 +83,11 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
   }
   static override readonly initialState = INITIAL_STATE;
 
-  #sky: Texture | undefined;
+  #mannequin: IEnemyRig | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    this.#sky = await ctx.assets.texture("sky.jpg");
-    setupSky(ctx.scene, this.#sky);
+    this.#mannequin = await ctx.assets.model<IEnemyRig>("mannequin-combat.glb");
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(
       ctx.renderer.raw,
       ctx.scene,
@@ -96,8 +96,9 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    if (this.#sky === undefined) throw new Error("Battle.enter ran before load() loaded sky.jpg.");
-    setupSky(ctx.scene, this.#sky);
+    const mannequin = this.#mannequin;
+    if (mannequin === undefined) throw new Error("Battle.enter ran before the mannequin loaded.");
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const { key } = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -160,21 +161,22 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
       economy.leak(lost);
       waves.markLeak();
       shake.trigger();
-      toast(`Reactor hit  -${lost}`);
+      toast(`Enemy leaked  −${lost} lives`);
       if (economy.lives <= 0) status = "LOST";
     };
-    const spawnEnemy = (spawn: ISpawn, wave: number): void => {
-      let pool = pools.get(spawn.kind);
+    const pooledEnemy = (kind: EnemyKind): Enemy => {
+      let pool = pools.get(kind);
       if (pool === undefined) {
         pool = [];
-        pools.set(spawn.kind, pool);
+        pools.set(kind, pool);
       }
       let enemy = pool.find((candidate) => !candidate.active);
       if (enemy === undefined) {
-        const entityId = `enemy.${spawn.kind}.${pool.length}`;
+        const entityId = `enemy.${kind}.${pool.length}`;
         enemy = new Enemy({
           id: entityId,
-          kind: spawn.kind,
+          kind,
+          mannequin,
           onDefeated,
           onLeak,
           physics: ctx.physics,
@@ -186,16 +188,19 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
         this.#materialLighting?.enroll(enemy.mesh);
         ctx.entities.add(entityId, enemy);
       }
-      enemy.reset(`${enemy.entityId}.w${wave}`, spawn.hp);
+      return enemy;
     };
     const waves = new WaveDirector({
       onCleared: (wave, leaked) => {
         const bonus = waveBonus(wave, leaked);
         economy.bonus(bonus);
-        toast(wave >= 12 ? "The line held" : `Wave ${wave} cleared  +${bonus}`);
+        toast(wave >= 12 ? "All waves cleared" : `Wave ${wave} cleared  +${bonus}`);
         if (waves.won) status = "WON";
       },
-      onSpawn: spawnEnemy,
+      onSpawn: (spawn: ISpawn, wave: number) => {
+        const enemy = pooledEnemy(spawn.kind);
+        enemy.reset(`${enemy.entityId}.w${wave}`, spawn.hp);
+      },
     });
 
     // ── towers ─────────────────────────────────────────────────────────────────────────────────
@@ -327,7 +332,7 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
         return;
       }
       if (armed === "") {
-        toast("Choose a tower from the armory");
+        toast("Choose a tower from the build menu");
         return;
       }
       const shift = ctx.input.raw.keys.has(LEFT_SHIFT) || ctx.input.raw.keys.has(RIGHT_SHIFT);
@@ -479,7 +484,6 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
       for (const enemy of enemies.values()) enemy.update(step);
       for (const tower of towers.values()) tower.update(step);
       effects.update(step);
-      board.update(step);
       let alive = 0;
       for (const enemy of enemies.values()) if (enemy.active) alive += 1;
       waves.update(step, alive, effects.inFlight);
@@ -570,6 +574,7 @@ export class Battle extends Scene<GameState, IPhysicsContext> {
         this.#environmentSample,
       );
     }
+    pooledEnemy("skitter").preview();
 
     return (frameCtx, rawDt) => {
       loading.update();

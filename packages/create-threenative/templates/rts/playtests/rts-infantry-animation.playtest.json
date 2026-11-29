@@ -1,0 +1,30 @@
+{
+  "name": "rts-infantry-animation",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 30,
+  "steps": [
+    { "kind": "wait", "label": "posted", "waitTicks": 30, "release": true },
+    { "kind": "input", "label": "retreat", "press": "KeyV", "holdTicks": 1, "release": true },
+    { "kind": "wait", "label": "running", "waitTicks": 30, "release": true }
+  ],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "components": [
+      {
+        "entity": "selection",
+        "component": "infantryClip",
+        "atSteps": [
+          { "label": "posted", "equals": "Idle_Loop" },
+          { "label": "running", "equals": "Jog_Fwd_Loop" }
+        ]
+      },
+      {
+        "entity": "selection",
+        "component": "infantryStrideSynced",
+        "atSteps": [{ "label": "running", "equals": true }]
+      }
+    ]
+  }
+}

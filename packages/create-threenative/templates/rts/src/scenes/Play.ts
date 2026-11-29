@@ -3,12 +3,15 @@ import {
   type IRawInputPointerEdge,
   Scene,
   type SceneFrame,
+  type SkeletalMesh3D,
   getPlatform,
   isMobile,
   lodPixelScale,
 } from "@threenative/core";
+import { PLAYTEST_RUNNER_EXPECTED_GLOBAL } from "@threenative/core/playtest";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { Object3D, type OrthographicCamera, type Texture, Vector2, Vector3 } from "three";
+import type { IMannequin } from "../entities/Infantry.js";
 import { onSceneIntent } from "../orders.js";
 import { createArmy } from "../render/army.js";
 import {
@@ -41,6 +44,8 @@ import { setupSky } from "../render/sky.js";
 import { createTerrain } from "../render/terrain.js";
 import { unloadGarrison } from "../sim/combat.js";
 import { Game } from "../sim/game.js";
+import { RtsMechanicProbe } from "../sim/playtest-stations.js";
+import { researchFraction, startResearch } from "../sim/research.js";
 import { HALF, WORLD, terrainHeight } from "../sim/terrain.js";
 import {
   type BuildingType,
@@ -59,6 +64,12 @@ export type GameCtx = ICtx<GameState, undefined>;
 
 /** The engine ticks at 60 Hz; the rules advance on their own 0.05 s clock, collected here. */
 const STEP = SIM_STEP;
+const PLAYTEST_STATIONS = [
+  ["stationTerrain", "terrain"],
+  ["stationFormation", "formation"],
+  ["stationResearch", "research"],
+  ["stationFog", "fog"],
+] as const;
 /** Never run more than a quarter second of catch-up: a tab that was backgrounded must not spend a
  * second of catch-up stalling the frame it came back on. */
 const MAX_CATCH_UP = 0.25;
@@ -81,9 +92,9 @@ const ORDER_KINDS = [
 const REFUSALS: Readonly<Record<string, string>> = {
   attack: "Those units cannot attack that target. Check the air and ground tables.",
   attackMove: "Those units cannot advance under fire.",
-  garrison: "Select Vanguards and a friendly bunker with free slots.",
-  repair: "Select a Surveyor and a completed friendly structure.",
-  follow: "Select a Mender and a friendly ground unit.",
+  garrison: "Select rifle infantry and a friendly bunker with free slots.",
+  repair: "Select a worker and a completed friendly structure.",
+  follow: "Select a repair unit and a friendly ground unit.",
 };
 
 /** One drag, one canvas pointer. Reused, because a drag is a press, a move and a release. */
@@ -105,10 +116,14 @@ class SelectionAnchor {
   readonly object = new Object3D();
   count = 0;
   order = "";
+  infantry: () => SkeletalMesh3D | undefined = () => undefined;
 
-  debug(): Record<string, number | string> {
+  debug(): Record<string, number | string | boolean> {
+    const rig = this.infantry();
     return {
       count: this.count,
+      infantryClip: rig?.current ?? "",
+      infantryStrideSynced: rig?.stride.synced ?? false,
       order: this.order,
       x: Math.round(this.object.position.x * 100) / 100,
       z: Math.round(this.object.position.z * 100) / 100,
@@ -132,6 +147,8 @@ export class Play extends Scene<GameState, undefined> {
   static override readonly initialState: GameState = INITIAL_STATE;
 
   #sky: Texture | undefined;
+  #mannequin: IMannequin | undefined;
+  #mechanicProbe: RtsMechanicProbe | undefined;
   #sim: Game | undefined;
   #view: IRtsView | undefined;
   #sun: ISun | undefined;
@@ -178,8 +195,8 @@ export class Play extends Scene<GameState, undefined> {
   #rivals: string[] = ["NO CONTACT", "NO CONTACT"];
 
   override async load(ctx: GameCtx): Promise<void> {
-    this.#sky = await ctx.assets.texture("sky.jpg");
-    setupSky(ctx.scene, this.#sky);
+    this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
+    this.#sky = setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(
       ctx.renderer.raw,
       ctx.scene,
@@ -188,18 +205,17 @@ export class Play extends Scene<GameState, undefined> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, undefined> {
-    if (this.#sky === undefined) throw new Error("Play.enter ran before load() loaded sky.jpg.");
+    const mannequin = this.#mannequin;
+    if (mannequin === undefined) throw new Error("Infantry mannequin did not load.");
     const camera = ctx.camera as OrthographicCamera;
     // The world is seeded from the engine's own stream rather than from a constant, so two
     // projects built from this template open on different maps — and one project's map is still
     // reproducible from the `seed` in src/game.ts.
     const sim = new Game({ seed: Math.floor(ctx.random.range(1, 1_000_000)) });
     this.#sim = sim;
-    // AstraCraft opens on (-66, 57): the same frame beside it (PRD-765 judge round 2).
     const view = createRtsView(-66, 57);
     this.#view = view;
 
-    setupSky(ctx.scene, this.#sky);
     const sun = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -221,21 +237,33 @@ export class Play extends Scene<GameState, undefined> {
     const loading = createLoadingScreen(ctx);
     this.#terrain = createTerrain();
     this.#models = createUnitModels();
-    this.#army = createArmy(this.#models, {
+    this.#army = createArmy(this.#models, mannequin, {
       added: (mesh) => this.#materialLighting?.enroll(mesh),
       removed: (mesh) => this.#materialLighting?.release(mesh),
     });
+    this.#army.prepareInfantry(sim);
     this.#resources = createResources();
     const world = new Object3D();
     world.add(
       this.#terrain.root,
-      createEnvironment(sim).root,
+      createEnvironment(sim),
       this.#resources.root,
       this.#army.root,
       this.#anchor.object,
     );
     ctx.add(world);
+    this.#anchor.infantry = () => {
+      for (const id of this.#selection) {
+        const rig = this.#army?.rig(id);
+        if (rig !== undefined) return rig;
+      }
+      return undefined;
+    };
     ctx.entities.add("selection", this.#anchor);
+    if ((globalThis as Record<string, unknown>)[PLAYTEST_RUNNER_EXPECTED_GLOBAL] === true) {
+      this.#mechanicProbe = new RtsMechanicProbe(sim);
+      ctx.entities.add("rts-mechanics", this.#mechanicProbe);
+    }
     applyRtsCamera(camera, view, ctx.viewport.size, STEP);
     // The commander opens on their own base with their army already selected: a strategy game that
     // starts with an empty selection teaches the click by making the player guess.
@@ -270,12 +298,14 @@ export class Play extends Scene<GameState, undefined> {
       this.#eyeFrom.copy(camera.position);
       this.#readInput(frameCtx, dt);
       this.#accumulator = Math.min(this.#accumulator + dt * this.#speed, MAX_CATCH_UP);
+      const stepped = this.#accumulator >= STEP;
       while (this.#accumulator >= STEP) {
         this.#army?.step(sim);
         sim.update(STEP);
         this.#accumulator -= STEP;
       }
       this.#drain(sim);
+      if (stepped) this.#army?.prepareInfantry(sim);
       this.#prune(sim);
       applyRtsCamera(camera, view, frameCtx.viewport.size, dt);
       sun.follow(view.target.x, view.target.z, camera);
@@ -326,6 +356,10 @@ export class Play extends Scene<GameState, undefined> {
 
     onSceneIntent(() => undefined);
     ctx.entities.remove("selection");
+    if (this.#mechanicProbe !== undefined) ctx.entities.remove("rts-mechanics");
+    this.#mechanicProbe = undefined;
+    this.#sky?.dispose();
+    this.#sky = undefined;
     this.#army?.dispose();
     this.#models?.dispose();
     this.#resources?.dispose();
@@ -403,6 +437,10 @@ export class Play extends Scene<GameState, undefined> {
         }
       }
 
+    if (this.#mechanicProbe !== undefined) {
+      for (const [action, station] of PLAYTEST_STATIONS)
+        if (ctx.input.justPressed(action)) this.#selectIds(this.#mechanicProbe.start(station));
+    }
     if (ctx.input.justPressed("cancel")) this.#mode = "";
     if (ctx.input.justPressed("army")) this.#selectIds(sim.army().map((entity) => entity.id));
     if (ctx.input.justPressed("base")) this.#focusBase(sim);
@@ -476,7 +514,7 @@ export class Play extends Scene<GameState, undefined> {
         this.#noticeError = true;
         return;
       }
-      this.#notice = `${TYPES[type].name} ordered. Its Surveyor must stay on site.`;
+      this.#notice = `${TYPES[type].name} ordered. Its worker must stay on site.`;
       this.#noticeError = false;
       this.#army?.marker(ground.x, ground.z, false);
       this.#mode = "";
@@ -553,13 +591,19 @@ export class Play extends Scene<GameState, undefined> {
 
   /**
    * A UI button, or a key that only names a mode. One door, so the two can never disagree about
-   * what "retreat" or "place a Skyport" means.
+   * what "retreat" or "place a airfield" means.
    */
   #intent(intent: string, payload?: unknown): void {
     const sim = this.#sim;
     if (sim === undefined) return;
     const value = typeof payload === "string" ? payload : "";
     switch (intent) {
+      case "research": {
+        const result = startResearch(sim, this.#primary()?.id, value);
+        this.#notice = result.message ?? "Research started.";
+        this.#noticeError = !result.ok;
+        break;
+      }
       case "army":
         this.#selectIds(sim.army().map((entity) => entity.id));
         break;
@@ -632,9 +676,7 @@ export class Play extends Scene<GameState, undefined> {
         const first = idle[0];
         if (first !== undefined && this.#view !== undefined) focusRts(this.#view, first.x, first.z);
         this.#notice =
-          idle.length > 0
-            ? `${idle.length} idle Surveyors selected.`
-            : "All Surveyors are working.";
+          idle.length > 0 ? `${idle.length} idle workers selected.` : "All workers are working.";
         this.#noticeError = false;
         break;
       }
@@ -643,17 +685,17 @@ export class Play extends Scene<GameState, undefined> {
         if (bunker === undefined || bunker.type !== "bunker") break;
         const result = unloadGarrison(sim, bunker.id, 0);
         this.#notice = result.ok
-          ? `${result.count ?? 0} Vanguards deployed.`
+          ? `${result.count ?? 0} rifle infantry deployed.`
           : (result.message ?? "No infantry inside.");
         this.#noticeError = !result.ok;
         break;
       }
       case "builder": {
-        // The site's own Surveyor, selected and framed, so a stalled build has a clickable cause.
+        // The site's own worker, selected and framed, so a stalled build has a clickable cause.
         const site = this.#primary();
         const builder = site?.builderId == null ? undefined : sim.get(site.builderId);
         if (builder === undefined) {
-          this.#notice = "No Surveyor is assigned to this site.";
+          this.#notice = "No worker is assigned to this site.";
           this.#noticeError = true;
           break;
         }
@@ -735,7 +777,9 @@ export class Play extends Scene<GameState, undefined> {
   #drain(sim: Game): void {
     for (const event of sim.drainEvents()) {
       const team = Number(event.team ?? -1);
-      if (event.type === "trained" && team === 0) {
+      if (event.type === "death") {
+        this.#army?.fallen(event.id, team === 0 || sim.visibleAt(event.x, event.z));
+      } else if (event.type === "trained" && team === 0) {
         this.#notice = `${String(event.name)} ready.`;
         this.#noticeError = false;
       } else if (event.type === "complete" && team === 0) {
@@ -797,6 +841,11 @@ export class Play extends Scene<GameState, undefined> {
 
     const supply = sim.supply(0);
     const patch = this.#patch;
+    const research = sim.players[0]?.research;
+    patch.researchActive = research?.active ?? "";
+    patch.researchProgress =
+      research === undefined ? 0 : Math.floor(researchFraction(research) * 100);
+    patch.researchTier = research?.tier ?? 0;
     patch.cameraX = Math.round(view.target.x * 10) / 10;
     patch.cameraZoom = Math.round(view.zoom * 10) / 10;
     patch.cameraZ = Math.round(view.target.z * 10) / 10;

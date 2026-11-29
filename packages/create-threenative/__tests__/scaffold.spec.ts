@@ -215,8 +215,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "631bc5e6ade9ccfa0e763f2109f579e098513f6c6967ca534337d3fe7499bf4c",
   },
   rts: {
-    shared: "d759bafd82cbaede042051a585ab2e50caf5052b960f7a44f3c39f52067ddc41",
-    kit: "91db88024f6747db44f1b2ec6a89c22d6d367998b4731bfc235bb844d73db66c",
+    shared: "b4ff43f60a6bd60788686863659536b427b2c02bfde3e1ffd1c1561e9c440d69",
+    kit: "03d2635c7861e08ecd960cf8bbf8ff6f6e315c5cb0c2446de5e8cce43f6abc71",
   },
   runner: {
     shared: "7e8ecbf3b6cfae216cd3b61cccda8953389240b4ef8e9fa7372e45c12c93f66c",
@@ -251,8 +251,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "56c6a37b258b33f1bcdfb9a018751ee25fbb50490b89157ec6d51f3dc71c2cf6",
   },
   "tower-defense": {
-    shared: "aea45857c6ae0239aae60171d2f29bc76ff3d43fab65c760cff7567ec92c25ad",
-    kit: "08ffca491858a383aab2cefe98d3e98fafdf0a37528b8a89b256f6efcf69a535",
+    shared: "8780886ac05646ddfaea9a8d08eca8e24a209187567935ec23d538c503479f2b",
+    kit: "0f56cb20f6cca06305fc6c7e3437900f6031518550e5e58591e4842bf9598432",
   },
   // scaffold-pin:end
 };

@@ -838,11 +838,11 @@
         "maxPerFrame": {
           "bridgeCrossings": 1734,
           "buffers": 3,
-          "childrenReads": 8,
+          "childrenReads": 14,
           "contentClassOf": 176,
           "contentVersionKeys": 138,
           "hierarchyMoves": 1,
-          "matrixEvaluations": 200,
+          "matrixEvaluations": 790,
           "share": 92,
           "shareMints": 5,
           "textures": 2,
@@ -852,16 +852,16 @@
           "walkVisits": 300
         }
       },
-      "source": "rts after-values, 2026-10-27, 2 NVIDIA runs of this row at the PRD-748 head, per-frame means: still bridgeCrossings 1128.4, buffers 0.0, childrenReads 2, contentClassOf 119.8, contentVersionKeys 89.1, hierarchyMoves 0, matrixEvaluations 133.4, share 58.7, shareMints 0, textures 0, walkVisits 0; moving bridgeCrossings 1155.4, buffers 0.0, childrenReads 2.2, contentClassOf 117.3, contentVersionKeys 87.2, hierarchyMoves 0, matrixEvaluations 132.7, share 61.1, shareMints 0, textures 0, walkVisits 0; moving walkVisits frame max 0; bound = max(1.5x, value + floor)",
+      "source": "PRD-929: eight visible skeletal infantry add 558 matrix evaluations per frame to the PRD-748 scene. This row allows 790 matrix evaluations and 14 children reads per frame. NVIDIA reported 12.47 children reads, including 10 for filmic rendering. The other counter bounds come from rts after-values, 2026-10-27, 2 NVIDIA runs of this row at the PRD-748 head, per-frame means: still bridgeCrossings 1128.4, buffers 0.0, childrenReads 2, contentClassOf 119.8, contentVersionKeys 89.1, hierarchyMoves 0, matrixEvaluations 133.4, share 58.7, shareMints 0, textures 0, walkVisits 0; moving bridgeCrossings 1155.4, buffers 0.0, childrenReads 2.2, contentClassOf 117.3, contentVersionKeys 87.2, hierarchyMoves 0, matrixEvaluations 132.7, share 61.1, shareMints 0, textures 0, walkVisits 0; moving walkVisits frame max 0; bound = max(1.5x, value + floor)",
       "still": {
         "maxPerFrame": {
           "bridgeCrossings": 1693,
           "buffers": 3,
-          "childrenReads": 7,
+          "childrenReads": 14,
           "contentClassOf": 180,
           "contentVersionKeys": 140,
           "hierarchyMoves": 1,
-          "matrixEvaluations": 201,
+          "matrixEvaluations": 790,
           "share": 89,
           "shareMints": 5,
           "textures": 2,
@@ -1378,34 +1378,34 @@
         "maxPerFrame": {
           "bridgeCrossings": 797,
           "buffers": 3,
-          "childrenReads": 39,
+          "childrenReads": 85,
           "contentClassOf": 239,
           "contentVersionKeys": 149,
           "hierarchyMoves": 1,
-          "matrixEvaluations": 300,
-          "physicsForceResets": 10,
-          "physicsTransformReads": 18,
+          "matrixEvaluations": 670,
+          "methodCalls": 455,
           "share": 25,
           "shareMints": 6,
           "textures": 2,
           "walkVisits": 51
         },
         "maxInFrame": {
+          "animationTickBatches": 4,
           "walkVisits": 576
         }
       },
-      "source": "tower-defense after-values, 2026-10-27, 2 NVIDIA runs of this row at the PRD-748 head, per-frame means: still bridgeCrossings 521.2, buffers 0.0, childrenReads 25.1, contentClassOf 161.6, contentVersionKeys 100.6, hierarchyMoves 0.1, matrixEvaluations 206.1, physicsForceResets 0, physicsTransformReads 5.7, share 4.9, shareMints 0.0, textures 0, walkVisits 0.9; moving bridgeCrossings 530.8, buffers 0.0, childrenReads 25.5, contentClassOf 159.2, contentVersionKeys 98.2, hierarchyMoves 0, matrixEvaluations 199.9, physicsForceResets 0, physicsTransformReads 7.2, share 4.8, shareMints 0.4, textures 0, walkVisits 0.9; moving walkVisits frame max 276; bound = max(1.5x, value + floor)",
+      "source": "PRD-929 tower-defense, 2026-11-29. The production NVIDIA Turing row observed 78.84/78.49 still/moving children reads per frame, led by the high-tier TSL post graph, and 556.42/646.63 matrix evaluations with animated walkers. The SwiftShader row with parked rig detachment and fewer camera writes observed 494.42/584.51 matrix evaluations and 20.84/20.63 children reads. The native runner publishes neither legacy JS Rapier counter, including on the unchanged baseline. It observed up to 421.63 method calls per frame and 3 animation tick batches in a moving frame, now bounded alongside the other retained limits.",
       "still": {
         "maxPerFrame": {
+          "animationTickBatches": 1.2,
           "bridgeCrossings": 782,
           "buffers": 3,
-          "childrenReads": 38,
+          "childrenReads": 85,
           "contentClassOf": 243,
           "contentVersionKeys": 151,
           "hierarchyMoves": 2,
-          "matrixEvaluations": 310,
-          "physicsForceResets": 10,
-          "physicsTransformReads": 16,
+          "matrixEvaluations": 600,
+          "methodCalls": 455,
           "share": 25,
           "shareMints": 6,
           "textures": 2,

@@ -745,8 +745,8 @@ export class CommanderAI {
       }
       const factoryReserve = !count("factory") && game.time > 12 ? TYPES.factory.ore : 0;
       const airReserve = airTech ? TYPES.starport.ore : 0;
-      const idleSkyport = building.type !== "starport" && this.hasIdle(structures, "starport");
-      const aircraft = idleSkyport ? TYPES[this.aircraftChoice(own, queued, airThreat)] : null;
+      const idleAirfield = building.type !== "starport" && this.hasIdle(structures, "starport");
+      const aircraft = idleAirfield ? TYPES[this.aircraftChoice(own, queued, airThreat)] : null;
       const aircraftReserve = aircraft?.ore ?? 0;
       const gasReserve = Math.max(airTech ? TYPES.starport.gas : 0, aircraft?.gas ?? 0);
       const preferred: EntityType = team === 2 ? "hover" : "tank";
@@ -1044,7 +1044,7 @@ export class CommanderAI {
       this.tryBuild(game, "core", expansion.x, expansion.z, ready.id)
     ) {
       this.stats.expansions++;
-      // Do not stop the Surveyor now bound to the new core. Other escorts may mine.
+      // Do not stop the Worker now bound to the new core. Other escorts may mine.
       for (const worker of builders) {
         if (worker.id !== ready.id) _one[0] = worker.id;
         game.command(_one, "stop", {}, this.team, false, this.result);

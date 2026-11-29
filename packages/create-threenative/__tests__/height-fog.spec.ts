@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { type FogExp2, Scene, Texture } from "three";
+import { FogExp2, Scene, Texture } from "three";
 import { describe, expect, it } from "vitest";
+import { setupSky as setupRtsSky } from "../templates/rts/src/render/sky.js";
 import {
   HEIGHT_FOG,
   type HeightFogParams,
@@ -101,7 +102,6 @@ const FOG_KITS = [
   "platformer",
   "puzzle",
   "racing",
-  "rts",
   "runner",
   "sailing",
   "shooter",
@@ -165,6 +165,20 @@ describe.each(FOG_KITS)("%s height fog", (kit) => {
     const before = Math.exp(-((k.old * k.distance) ** 2));
     expect(Math.abs(total - before)).toBeLessThan(0.02 * before);
   });
+});
+
+it("keeps the RTS lab's distance haze within 2% at battlefield scale", () => {
+  const scene = new Scene();
+  const sky = setupRtsSky(scene);
+  expect(scene.fog).toBeInstanceOf(FogExp2);
+  const fog = scene.fog as FogExp2;
+  const transmission = (density: number, distance: number) =>
+    Math.exp(-((density * distance) ** 2));
+  for (const distance of [60, 150, Math.hypot(224, 224)]) {
+    const expected = transmission(0.0016, distance);
+    expect(Math.abs(transmission(fog.density, distance) - expected)).toBeLessThan(0.02 * expected);
+  }
+  sky.dispose();
 });
 
 describe.each(CONTRAST_KITS)("%s ridge contrast", (kit) => {

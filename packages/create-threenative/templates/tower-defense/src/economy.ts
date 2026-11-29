@@ -5,7 +5,7 @@ function positive(amount: number, what: string): void {
     throw new Error(`Economy.${what} requires a positive amount.`);
 }
 
-/** Credits, reactor lives and score. Nothing here ticks: money moves only when the game says so. */
+/** Credits, lives and score. Nothing here ticks: money moves only when the game says so. */
 export class Economy {
   #credits = START_CREDITS;
   #lives = START_LIVES;

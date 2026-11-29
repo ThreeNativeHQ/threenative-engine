@@ -30,6 +30,8 @@ const config: IThreeNativeConfig = {
   nativeEntry: "src/game.ts",
   renderer: {
     preferWebGPU: true, // Use WebGPU when the host exposes it.
+    // Pads already share instances. The remaining shapes produced zero saved batches.
+    projection: false,
     // The engine holds the `display.maxFps` budget by scaling the 3D drawing buffer, and reports
     // the scale it settled on in every `TN_FRAME_BUDGET` window. Replace with a number in (0, 1]
     // to pin it — the loop stops and the reporting does not. CSS, UI and camera framing never move.

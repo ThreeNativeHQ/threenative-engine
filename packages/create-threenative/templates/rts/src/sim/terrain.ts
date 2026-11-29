@@ -38,9 +38,9 @@ export interface IPool {
 }
 
 export const STARTS: readonly IStart[] = [
-  { team: 0, x: -70, z: 66, name: "Astra", color: 0x69e9ec, css: "#70e6df", pad: 1.1 },
-  { team: 1, x: 70, z: -68, name: "Dominion", color: 0xff8756, css: "#ff8756", pad: 1.5 },
-  { team: 2, x: -70, z: -72, name: "Eclipse", color: 0xba8cff, css: "#bb95ff", pad: 2.2 },
+  { team: 0, x: -70, z: 66, name: "Player", color: 0x69e9ec, css: "#70e6df", pad: 1.1 },
+  { team: 1, x: 70, z: -68, name: "Orange Rival", color: 0xff8756, css: "#ff8756", pad: 1.5 },
+  { team: 2, x: -70, z: -72, name: "Purple Rival", color: 0xba8cff, css: "#bb95ff", pad: 2.2 },
 ];
 
 export const RESOURCE_SITES: readonly IResourceSite[] = [
@@ -127,6 +127,17 @@ export function onBridge(x: number, z: number, margin = 0): boolean {
   return Math.abs(z + 20) <= 3.35 - margin && x >= -33.5 && x <= 9.5;
 }
 
+/** Loose basin margin, aligned to the bank where terrainHeight starts dipping. */
+export const LOOSE_GROUND_LIMIT = 1.28;
+
+export function onLooseGround(x: number, z: number): boolean {
+  if (onBridge(x, z)) return false;
+  for (const p of POOLS) {
+    if (((x - p.x) / p.rx) ** 2 + ((z - p.z) / p.rz) ** 2 < LOOSE_GROUND_LIMIT ** 2) return true;
+  }
+  return false;
+}
+
 export function waterBlocked(
   x: number,
   z: number,
@@ -157,7 +168,7 @@ export function terrainHeight(x: number, z: number, bridge = true): number {
   }
   for (const p of POOLS) {
     const d = Math.sqrt(((x - p.x) / p.rx) ** 2 + ((z - p.z) / p.rz) ** 2);
-    if (d < 1.28) {
+    if (d < LOOSE_GROUND_LIMIT) {
       const w = 1 - smooth01((d - 0.65) / 0.63);
       h = h * (1 - w) - 1.6 * w;
     }

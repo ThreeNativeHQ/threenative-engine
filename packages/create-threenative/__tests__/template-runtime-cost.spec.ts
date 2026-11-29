@@ -21,7 +21,7 @@ import { createRandom } from "../../core/src/random.js";
 import { rapier } from "../../physics/src/index.js";
 import type { IPhysicsContext } from "../../physics/src/plugin.js";
 import type { Player } from "../templates/starter/src/entities/Player.js";
-import { templatedRig } from "./templated-rig.js";
+import { loadCombatMannequin, templatedRig } from "./templated-rig.js";
 
 /** The clips the packaged `mannequin.glb` ships, by the name `Player.ts` plays them under. */
 const MANNEQUIN_CLIPS = [
@@ -810,7 +810,11 @@ describe("generated template ordinary-frame runtime cost", () => {
     try {
       const context = sceneContext(defensePhysics.physics, defense.Battle.initialState);
       const scene = new defense.Battle();
-      await scene.load(context as never);
+      const mannequin = await loadCombatMannequin();
+      await scene.load({
+        ...context,
+        assets: { ...context.assets, model: async <T>(): Promise<T> => mannequin as T },
+      } as never);
       const frame = scene.enter(context as never);
       const reduceSpy = vi.spyOn(Array.prototype, "reduce");
       let patchHighWater = 0;

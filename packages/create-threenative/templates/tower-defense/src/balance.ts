@@ -116,16 +116,16 @@ export interface IEnemyDef {
   /** Metres per second. */
   readonly speed: number;
   readonly reward: number;
-  /** Lives lost when it reaches the reactor. */
+  /** Lives lost when it reaches the goal. */
   readonly leak: number;
   readonly scale: number;
 }
 
 export const ENEMIES: Readonly<Record<EnemyKind, IEnemyDef>> = {
-  skitter: { name: "Skitter", hp: 58, speed: 2.65, reward: 10, leak: 1, scale: 0.82 },
+  skitter: { name: "Standard", hp: 58, speed: 2.65, reward: 10, leak: 1, scale: 0.82 },
   runner: { name: "Runner", hp: 40, speed: 4.2, reward: 9, leak: 1, scale: 0.67 },
-  bulwark: { name: "Bulwark", hp: 210, speed: 1.55, reward: 24, leak: 2, scale: 1.14 },
-  titan: { name: "Titan", hp: 1000, speed: 1.02, reward: 180, leak: 8, scale: 1.65 },
+  bulwark: { name: "Heavy", hp: 210, speed: 1.55, reward: 24, leak: 2, scale: 1.14 },
+  titan: { name: "Boss", hp: 1000, speed: 1.02, reward: 180, leak: 8, scale: 1.65 },
 };
 
 export interface ISpawn {

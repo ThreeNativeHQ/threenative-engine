@@ -4,10 +4,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { type DataTexture, type FogExp2, Scene, Texture } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setupSky as setupRtsSky } from "../templates/rts/src/render/sky.js";
 import { bakeSkyRadiance } from "../templates/starter/src/render/atmosphere.js";
 import { cloudTextures } from "../templates/starter/src/render/clouds.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
 import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../templates/starter/src/render/sky.js";
+import { setupSky as setupTowerSky } from "../templates/tower-defense/src/render/sky.js";
 
 // The spy wraps the real bake: it counts the ray marches and changes none of them.
 vi.mock("../templates/starter/src/render/atmosphere.js", async (importOriginal) => {
@@ -131,19 +133,23 @@ describe("atmosphere CPU bake cost", () => {
 });
 
 describe("atmosphere model copies", () => {
-  it("ships the starter's model files byte for byte in every kit that has them", () => {
+  it("ships the starter's model files byte for byte, with CPU-only skies using just the atmosphere", () => {
     const root = path.join(import.meta.dirname, "..", "templates");
     const kits = readdirSync(root).filter((kit) =>
       existsSync(path.join(root, kit, "src/render/atmosphere.ts")),
     );
     expect(kits.length).toBeGreaterThan(1);
-    for (const file of ["atmosphere.ts", "clouds.ts", "gpuSky.ts"]) {
-      const starter = readFileSync(path.join(root, "starter/src/render", file), "utf8");
-      for (const kit of kits)
-        expect(
-          readFileSync(path.join(root, kit, "src/render", file), "utf8"),
-          `${kit}/${file}`,
-        ).toBe(starter);
+    for (const kit of kits) {
+      const render = path.join(root, kit, "src/render");
+      const sky = readFileSync(path.join(render, "sky.ts"), "utf8");
+      const cpuOnly = kit === "rts" || kit === "tower-defense";
+      if (cpuOnly) expect(sky, kit).not.toMatch(/\.\/(?:clouds|gpuSky)\.js/u);
+      for (const file of ["atmosphere.ts", "clouds.ts", "gpuSky.ts"]) {
+        const copy = path.join(render, file);
+        if (cpuOnly && file !== "atmosphere.ts" && !existsSync(copy)) continue;
+        const starter = readFileSync(path.join(root, "starter/src/render", file), "utf8");
+        expect(readFileSync(copy, "utf8"), `${kit}/${file}`).toBe(starter);
+      }
     }
   });
 });
@@ -167,4 +173,20 @@ describe("atmosphere kits on a software adapter", () => {
     expect(calls.length).toBeGreaterThan(10);
     for (const call of calls) expect(call, call).toMatch(/softwareAdapter/u);
   });
+
+  it.each([
+    ["rts", setupRtsSky, 128],
+    ["tower-defense", setupTowerSky, 64],
+  ] as const)(
+    "%s lights the software scene with a smaller CPU-baked texture",
+    (_, setup, width) => {
+      const hardware = new Scene();
+      const software = new Scene();
+      setup(hardware, false);
+      setup(software, true);
+      expect(hardware.environment?.image).toMatchObject({ width, height: width / 2 });
+      expect(software.environment?.image).toMatchObject({ width: width / 2, height: width / 4 });
+      expect(software.background).toBe(software.environment);
+    },
+  );
 });

@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Tower defense, the tower-defense kit)
 
-Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama. Routing words: strategy. `CLAUDE.md` is a copy of this file.
+Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves. Routing words: tower-defense, tower defense, tower defence, tower-defence, td. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -38,13 +38,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `balance.ts`, `board/`, `camera-rig.ts`, `economy.ts`, `effects/`, `enemies/`, `game.ts`, `intents.ts`, `main.ts`, `physics.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `towers/`, `ui/`, `waves.ts`.
-12 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+13 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-tower-defense.md`.
 <!-- /shared -->
 
-`src/balance.ts` holds every number (costs, ranges, wave rules) with no engine import; `src/waves.ts` and `src/economy.ts` are pure, so a unit test pins them without a renderer.
-This repository owns the road, pads, enemies, towers, economy, waves, HUD and look.
+`src/balance.ts` owns costs, ranges and wave rules. This kit owns the route, pads, enemies, towers, economy and HUD.
+Keys: 1–4 arm, B build, Space launch, U upgrade, X recycle, F strike, P pause, Q/E orbit, arrows pan, R restart.
 
 <!-- shared: kit-commands -->
 ## Commands

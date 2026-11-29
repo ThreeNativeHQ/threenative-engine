@@ -13802,10 +13802,18 @@
       ]
     },
     {
-      "blurb": "Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/.",
+      "blurb": "Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders.",
       "name": "rts",
       "title": "Real-time strategy",
-      "words": ["rts"]
+      "words": [
+        "rts",
+        "real-time-strategy",
+        "warzone-2100",
+        "command-and-conquer-generals-zero-hour",
+        "command-and-conquer",
+        "generals",
+        "zero-hour"
+      ]
     },
     {
       "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
@@ -13866,10 +13874,10 @@
       "words": ["tomb-explorer", "tomb-raider", "tombraider", "lara-croft", "tomb-exploration"]
     },
     {
-      "blurb": "Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama.",
+      "blurb": "Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves.",
       "name": "tower-defense",
       "title": "Tower defense",
-      "words": ["strategy"]
+      "words": ["tower-defense", "tower defense", "tower defence", "tower-defence", "td"]
     }
   ],
   "version": 2
