@@ -1,30 +1,25 @@
+import { createHash } from "node:crypto";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProject } from "../src/index.js";
 
 const temp: string[] = [];
-const originalCache = process.env.XDG_CACHE_HOME;
-const originalUrl = process.env.THREENATIVE_TEMPLATE_ASSETS_URL;
 afterEach(async () => {
-  if (originalCache === undefined) delete process.env.XDG_CACHE_HOME;
-  else process.env.XDG_CACHE_HOME = originalCache;
-  if (originalUrl === undefined) delete process.env.THREENATIVE_TEMPLATE_ASSETS_URL;
-  else process.env.THREENATIVE_TEMPLATE_ASSETS_URL = originalUrl;
+  vi.unstubAllEnvs();
   await Promise.all(temp.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 async function root() {
   const dir = await mkdtemp(path.join(tmpdir(), "tn-character-assets-"));
   temp.push(dir);
-  process.env.XDG_CACHE_HOME = path.join(dir, "cache");
+  vi.stubEnv("XDG_CACHE_HOME", path.join(dir, "cache"));
   return dir;
 }
 describe("shared character assets", () => {
   it("fails by name and removes the scaffold when the archive is unreachable", async () => {
     const dir = await root();
-    process.env.THREENATIVE_TEMPLATE_ASSETS_URL = "http://127.0.0.1:1/missing";
+    vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", "http://127.0.0.1:1/missing");
     await expect(
       createProject({ target: "game", template: "action-rpg", install: false }, dir),
     ).rejects.toThrow(/TN_TEMPLATE_ASSETS_/u);
@@ -41,7 +36,7 @@ describe("shared character assets", () => {
     bytes[bytes.length - 1] ^= 1;
     const corrupt = path.join(dir, "corrupt.tar.gz");
     await writeFile(corrupt, bytes);
-    process.env.THREENATIVE_TEMPLATE_ASSETS_URL = new URL(`file://${corrupt}`).href;
+    vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${corrupt}`).href);
     await expect(
       createProject({ target: "game", template: "action-rpg", install: false }, dir),
     ).rejects.toThrow("TN_TEMPLATE_ASSETS_SHA256");
@@ -50,7 +45,7 @@ describe("shared character assets", () => {
   it("copies the pinned combat mannequin into action-rpg", async () => {
     const dir = await root();
     const archive = process.env.TN_CHARACTER_TEST_ARCHIVE;
-    if (archive) process.env.THREENATIVE_TEMPLATE_ASSETS_URL = new URL(`file://${archive}`).href;
+    if (archive) vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${archive}`).href);
     const game = await createProject(
       { target: "game", template: "action-rpg", install: false },
       dir,
@@ -63,7 +58,7 @@ describe("shared character assets", () => {
     await expect(
       access(path.join(game.target, "assets/mannequin-PROVENANCE.md")),
     ).resolves.toBeUndefined();
-    process.env.THREENATIVE_TEMPLATE_ASSETS_URL = "http://127.0.0.1:1/missing";
+    vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", "http://127.0.0.1:1/missing");
     const cached = await createProject(
       { target: "cached", template: "action-rpg", install: false },
       dir,
@@ -73,7 +68,7 @@ describe("shared character assets", () => {
   it("still copies all adventure floor models", async () => {
     const dir = await root();
     const archive = process.env.TN_CHARACTER_TEST_ARCHIVE;
-    if (archive) process.env.THREENATIVE_TEMPLATE_ASSETS_URL = new URL(`file://${archive}`).href;
+    if (archive) vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${archive}`).href);
     const game = await createProject(
       { target: "adventure", template: "adventure", install: false },
       dir,
