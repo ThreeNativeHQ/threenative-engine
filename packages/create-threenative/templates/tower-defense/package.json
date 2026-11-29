@@ -28,7 +28,7 @@
   "devDependencies": {
     "@gltf-transform/cli": "4.4.2",
     "@tailwindcss/vite": "4.3.3",
-    "@threenative/assets": ">=0.3.28",
+    "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",

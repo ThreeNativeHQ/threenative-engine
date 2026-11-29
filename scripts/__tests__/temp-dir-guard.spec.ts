@@ -7,6 +7,10 @@ const tempCreatorPattern = /\bmkdtemp(?:Sync)?\s*\(/u;
 
 const allowedProductionCreators = new Map<string, string>([
   [
+    "packages/create-threenative/src/character-assets.ts",
+    "The character-asset archive extracts into a sibling scratch directory renamed into the cache and removed in finally.",
+  ],
+  [
     "packages/terrain/src/cook/cook.ts",
     "A cook bakes its Arbor tree GLBs into one scratch folder, which the cooked world copies and the cook removes in finally.",
   ],

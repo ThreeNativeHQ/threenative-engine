@@ -1,18 +1,15 @@
 import { createHash } from "node:crypto";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { createProject } from "../src/index.js";
 
-const temp: string[] = [];
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
-  await Promise.all(temp.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 async function root() {
-  const dir = await mkdtemp(path.join(tmpdir(), "tn-character-assets-"));
-  temp.push(dir);
+  const dir = await makeTempDir("tn-character-assets-");
   vi.stubEnv("XDG_CACHE_HOME", path.join(dir, "cache"));
   return dir;
 }
