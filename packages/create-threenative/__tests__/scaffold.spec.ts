@@ -236,7 +236,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   starter: {
     shared: "50288fb3633d164cfbc57d001ddad523762193a92b2fffbb2dbfa71188847bfd",
-    kit: "648c89e1525ab7b9ecb0f8fa262432060823879a3e7f6cbcd66ecdcd454b845d",
+    kit: "176ebfb86b1e6ce0ebf00558f5437425fda7e41378efc3678d29b2e0f579df95",
   },
   stealth: {
     shared: "f7fb4a3639bb645510bb89aae8aa923509146ac4de140ffad1c67741b4ff4f3d",

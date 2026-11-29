@@ -43,11 +43,14 @@ Paths: `refs/` = `packages/create-threenative/agent-docs/references/`, `template
 ## Execution Phases
 
 #### Phase 1: Swap the kit character for your own
-**Status:** PARTIAL
+**Status:** DONE
 **Files:** `packages/create-threenative/src/inspect.ts`, `refs/finding-assets.md`, `refs/rigging-characters.md`,
 `refs/kit-starter.md`, a playtest scenario in `templates/starter/`.
 - [x] `threenative inspect <model> --against <kit model>` lists the bones, clips and head height that the kit code needs and the user model lacks, and maps `mixamorig:` names. Red test first: a Mixamo-boned fixture reports "ok" today. proof: `pnpm exec vitest run packages/create-threenative/__tests__/inspect.spec.ts` — 20 passed, including the red/green Mixamo comparison.
-- [ ] `refs/finding-assets.md` gains "Bring your own asset": the free sources per kind (Poly Haven, ambientCG, Quaternius, KayKit, Kenney, Mixamo with its licence note), the swap recipe, retarget through the asset MCP, and CC-BY attribution. A starter scenario swaps in a Mixamo-boned fixture and walks. proof: `pnpm check:docs` plus `node packages/playtest/dist/runner/cli.js templates/starter/playtests/custom-character.playtest.json --browser-recipe webgpu`
+- [x] `refs/finding-assets.md` gains "Bring your own asset": the free sources per kind (Poly Haven, ambientCG, Quaternius, KayKit, Kenney, Mixamo with its licence note), the swap recipe, retarget through the asset MCP, and CC-BY attribution. A starter scenario swaps in a Mixamo-boned fixture and walks. proof: `pnpm check:docs` plus `node packages/playtest/dist/runner/cli.js templates/starter/playtests/custom-character.playtest.json --browser-recipe webgpu` — docs and WebGPU passed (NVIDIA Turing). The generated CC0 fixture walked 1.039 m in `Walk_Loop` with 0 m measured clearance and no diagnostics. Ran from the scaffold against its Vite preview.
+
+Generate the replacement with `node scripts/fixtures/prd932-mixamo-mannequin.mjs <scaffold>/assets/mannequin.glb`.
+Build the scaffold, then run its `playtests/custom-character.playtest.json` against the built app with `--browser-recipe webgpu`.
 
 #### Phase 2: Import checks on by default
 **Status:** NOT STARTED

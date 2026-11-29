@@ -43,9 +43,10 @@ without optional preview dependencies while a complete preview/check loop may no
    and write to the directories `.mcp.json` sets** (`public/assets/<provider>/<sha>/` and
    `public/audio/<source>/<pack>/`); without that config they would write to `~/Downloads` and
    never reach the game.
-5. Append the file, its source, its license and its URL to `CREDITS.md` **before the turn
-   ends**. Poly Haven requires a visible Poly Haven credit when its API is used, ambientCG is
-   CC0 per asset page, and audio and bundle licenses are per pack.
+5. Keep the download's `<file>.license.json` beside the source asset. The cook generates
+   `public/CREDITS.md` from the manifest. Add any required visible credits to the game.
+   Poly Haven requires a visible Poly Haven credit when its API is used, ambientCG is CC0 per
+   asset page, and audio and bundle licences are per pack.
 
 **A Poly Haven *model* takes one extra step, and no tool does it for you.** Poly Haven publishes
 models as a `.gltf` beside a `.bin` and loose texture files and **never as a `.glb`**, so the file
@@ -282,3 +283,40 @@ pinned version, and they change between versions.
 Load what you downloaded the ordinary way — `ctx.assets.model("crate.glb")`,
 `ctx.assets.texture(...)`, `ctx.assets.audio(...)` — and write your own material and lighting
 around it in `src/render/`. The framework ships no asset and picks none for you.
+
+## Bring your own asset
+
+- **Models:** Poly Haven has scanned props. Quaternius, KayKit and Kenney have game-ready
+  low-poly models. Check the licence on the individual pack.
+- **Textures and HDRIs:** Poly Haven and ambientCG publish CC0 downloads. Keep the material maps
+  together and use the build's texture compression.
+- **Animation:** Quaternius has CC0 rigs and clips. Mixamo is free with an Adobe ID and permits
+  royalty-free use in games. Keep raw Mixamo downloads out of public asset packs and check the
+  terms for redistribution. [Adobe Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html)
+- **Audio:** Kenney has sound effects. Check the pack's terms before importing.
+
+1. Place the source in `assets/`. GLB is the simplest model and clip format. Pack a loose glTF
+   with its adjacent dependencies into a self-contained GLB before compiling. Use PNG, JPEG or WebP textures and
+   WAV or Ogg audio. The build can convert FBX, OBJ, DAE and Blender files when Blender is installed.
+2. For a character, run `threenative inspect assets/custom.glb --against assets/mannequin.glb`.
+   Review the missing bones, clips, suggested Mixamo aliases and both measured head heights.
+   Check the actual clip roles in `src/entities/Player.ts` and bone names at each attachment site.
+3. Bake missing clips onto the new rig with the asset MCP retarget workflow, then point the
+   player load in `src/scenes/Play.ts` at the new GLB. Set `CLIPS` to the baked names and update
+   attachment bone names. In `src/conventions.ts`, set the target height and, if needed, pass
+   the loaded head bone to `normaliseToMetres` as `top`. Keep `GroundSnap` on.
+   [Rigging and retargeting](rigging-characters.md)
+4. Build and run `playtests/custom-character.playtest.json` on the starter. Check that the walk
+   clip plays, the player moves and the feet meet the floor. Open the captured frame.
+
+For CC-BY, credit the creator and supplied attribution parties, keep the source and licence
+links and supplied notices, and describe your changes (for example, retargeted and recoloured).
+Keep this information beside the imported file in its licence sidecar and in the game's credits.
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+A licence sidecar records attribution, origin and source for models, textures and audio. The
+manifest carries the sidecar's licence and origin. A model without a sidecar uses glTF
+`asset.copyright` when present. The release cook refuses NC, ND and editorial assets unless
+the sidecar carries the acquisition tool's explicit `allowNonCommercial` override. The
+build reports restricted overrides and unknown licences. Keep hand-written credits in the
+project root and generated credits under the configured asset output directory.

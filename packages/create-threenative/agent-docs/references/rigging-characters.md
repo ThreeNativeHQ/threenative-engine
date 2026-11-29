@@ -29,6 +29,12 @@ returns a correction request with the measured landmarks instead of a bad rig; p
 
 ## 3. Select and retarget motion
 
+For a local replacement, compare the target with the current player model using
+`threenative inspect <target.glb> --against <kit.glb>`. Mixamo aliases are suggestions for mapping
+rig roles. Use the loaded bone names at runtime, and bake animation onto the target rig before
+using its clips in `SkeletalMesh3D`. For a local donor GLB or FBX, check the installed asset MCP
+retarget tool schema for local donor support. The pinned-donor workflow below works with a local target.
+
 `asset_retarget_animations` fetches only the donor clips you select from the pinned release and
 bakes them onto the target: `{ "id": "ual1/Walk_Loop", "variant": "in_place" }`. In-place is the
 normal game-controlled locomotion output; root motion explicitly uses the matching `root_motion`

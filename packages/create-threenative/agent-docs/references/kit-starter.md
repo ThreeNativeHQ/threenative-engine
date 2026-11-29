@@ -4,8 +4,15 @@ Kit-specific facts moved out of the kit `AGENTS.md`. Shared conventions: `conven
 
 ## Ownership
 
-This repository owns gameplay and every visible choice in `src/render/`, `src/entities/`, `src/scenes/`, and `src/ui/`; `src/game.ts` is portable and React mounts from `src/main.ts`. The look ships as Unreal's default sky and a rigged figure: `src/render/sky.ts` draws an atmosphere sky with clouds (`atmosphere.ts`, `clouds.ts`, `gpuSky.ts`) that is the background, the environment light and the height-fog colour, `lighting.ts` adds the one sun at `SUN_DIRECTION`, tinted by the air it crosses, and `Player.ts` drives `assets/mannequin.glb` (Quaternius, CC0) through `SkeletalMesh3D`. Move `SUN_DIRECTION` and the sky, sun colour and fog follow; `SKY_OPTIONS` in `sky.ts` takes `sky: "photo"` (the `assets/sky.jpg` photograph, Poly Haven, CC0) or `clouds: false`, and `ground: false` once the game has its own global illumination (the sunlit ground under the horizon stands in for the bounce); swap the rig and edit `CLIPS`. Imported foliage (Fab/Megascans cutouts) draws with its own albedo, normal map and alpha cutoff under the environment light `src/render/sky.ts` makes — never tint it, fake its emission or flatten its normals to make up for missing light; `TN_UNLIT_FOLIAGE` names cutout materials drawn with no environment.
+This repository owns gameplay and every visible choice in `src/render/`, `src/entities/`, `src/scenes/`, and `src/ui/`; `src/game.ts` is portable and React mounts from `src/main.ts`. The look ships as Unreal's default sky and a rigged figure: `src/render/sky.ts` draws an atmosphere sky with clouds (`atmosphere.ts`, `clouds.ts`, `gpuSky.ts`) that is the background, the environment light and the height-fog colour, `lighting.ts` adds the one sun at `SUN_DIRECTION`, tinted by the air it crosses, and `Player.ts` drives `assets/mannequin.glb` (Quaternius, CC0) through `SkeletalMesh3D`. Move `SUN_DIRECTION` and the sky, sun colour and fog follow; `SKY_OPTIONS` in `sky.ts` takes `sky: "photo"` (the `assets/sky.jpg` photograph, Poly Haven, CC0) or `clouds: false`, and `ground: false` once the game has its own global illumination (the sunlit ground under the horizon stands in for the bounce). Imported foliage (Fab/Megascans cutouts) draws with its own albedo, normal map and alpha cutoff under the environment light `src/render/sky.ts` makes — never tint it, fake its emission or flatten its normals to make up for missing light; `TN_UNLIT_FOLIAGE` names cutout materials drawn with no environment.
 
+
+## Replace the player model
+
+Use the [bring-your-own-asset recipe](finding-assets.md#bring-your-own-asset). The starter loads
+its player model in `src/scenes/Play.ts`, maps the six required clips in `Player.ts`, and sets
+the 1.545 m head-joint height in `src/conventions.ts`. The reference mannequin also carries
+`Sprint_Loop`, which the starter does not use.
 
 ## Start every change
 
