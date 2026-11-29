@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@threenative/assets": ">=0.3.28",
+    "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
@@ -45,7 +45,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.27"
+    "@threenative/runtime-native": ">=0.3.28"
   },
   "overrides": {
     "sharp": ">=0.35.4",

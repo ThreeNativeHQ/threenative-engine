@@ -24,7 +24,7 @@
     "three": "0.187.0"
   },
   "devDependencies": {
-    "@threenative/assets": ">=0.3.28",
+    "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
     "@types/three": "0.187.0",
     "create-threenative": "0.2.32",
@@ -37,7 +37,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.27"
+    "@threenative/runtime-native": ">=0.3.28"
   },
   "overrides": {
     "sharp": ">=0.35.4",
