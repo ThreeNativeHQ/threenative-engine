@@ -47,7 +47,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.27"
+    "@threenative/runtime-native": ">=0.3.28"
   },
   "overrides": {
     "sharp": ">=0.35.4",
