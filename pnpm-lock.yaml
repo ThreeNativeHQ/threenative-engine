@@ -1587,7 +1587,7 @@ importers:
   packages/runtime-native:
     dependencies:
       '@threenative/assets':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../assets
       '@threenative/core':
         specifier: workspace:*
