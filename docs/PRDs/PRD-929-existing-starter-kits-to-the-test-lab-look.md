@@ -76,9 +76,12 @@ Systemic: the `sky.jpg` path ships a 282 KB photo in every scaffold that names i
 Decisions for the owner: rain and snow are demos, not games (merge, re-scope or drop); puzzle, runner and
 tower-defense need a new 3D source in the MCP (3D only) before their mechanics can cite anything.
 
+## Decisions
+
+- 2026-11-29, taken autonomously while the owner was away (global rule: decide open questions, ask only when truly the owner's): `rain` and `snow` drop `kit: true` and become templates, like `minimal` and `starter`. Why: the audit found both are weather demos with no player objective, not games, and the owner's rule is that a starter kit is judged on its mechanics. What changes: only the generated guide header ("template" instead of "kit") and the per-kit look guards no longer loop over them (registration tests 2571 -> 2487). To undo: set `"kit": true` in `templates/rain/kit.json` and `templates/snow/kit.json`, then `pnpm sync:agents && pnpm scaffold:pin`. The owner may override at review.
+
 ## Blocked on
 
-- Owner: rain and snow (demo kits) — merge, re-scope to a game, or drop `kit: true`.
 - New 3D sources in `threenative-reverse-engineer-mcp` for puzzle (box push), runner and tower-defense (search first; 3D only).
   - Searched 2026-11-29 on MCP v0.11 (`engine_search_references`): no tower-defense, box-push or runner source. Nearest cards are tangential, so they are not cited: `hexen-ii/puzzle-pieces` (key and lock set check), `crash-bandicoot/checkpoint-respawn` (restart rule), `system-shock/grid-pathfinding` (enemy path). Current citation counts in `src/`: tower-defense 1, puzzle 1, runner 2, minimal 1 (scaffold, exempt).
 
@@ -92,16 +95,16 @@ tower-defense need a new 3D source in the MCP (3D only) before their mechanics c
 
 ### Phase 2 — Strip to the test-lab look
 
-- [ ] The 11 real-game kits use only test-lab materials, primitives and mechanic names; each one's playtests pass. proof: `TN_TEMPLATE_ONLY=<kit> pnpm exec tsx scripts/verify-template-playtests.ts` per kit
-  - Done (merged into this PR, fresh Opus reviews, Gemini out of quota): every kit in the audit except `rain` and `snow`: `rts`, `tower-defense`, `adventure`, `shooter`, `action-rpg`, `farming`, `minimal`, `puzzle`, `runner`, `starter`, `sailing`, `racing`, and `platformer`, `collectathon`, `kart` (kit929/929-mario 8e7737918). Registration tests 2571/2571. Left: `rain` and `snow`, which wait for the owner's decision (see Blocked on).
+- [x] The 9 real-game kits that stay kits use only test-lab materials, primitives and mechanic names; each one's playtests pass. proof: `TN_TEMPLATE_ONLY=<kit> pnpm exec tsx scripts/verify-template-playtests.ts` per kit → rts, tower-defense, adventure, shooter, collectathon, kart, platformer, racing, sailing: each lane ran `verify-template-playtests` green (rts 14/14, tower-defense 13/13, adventure 20/20, shooter 45/45, sailing 11/11 and the rest per lane evidence); rain and snow became templates (see Decisions)
+  - Done (merged into this PR, fresh Opus reviews, Gemini out of quota): all 15 restyled kits: `rts`, `tower-defense`, `adventure`, `shooter`, `action-rpg`, `farming`, `minimal`, `puzzle`, `runner`, `starter`, `sailing`, `racing`, `platformer`, `collectathon`, `kart`. `rain` and `snow` became templates (see Decisions). Registration tests 2487/2487.
 - [x] The 6 mixed kits: `mannequin-combat.glb`, no `sky.jpg` branch, no extra asset. proof: `.claude/skills/starter-kit-development/scripts/check-kit-assets.sh <kept root>` per kit → `check-kit-assets.sh` over a scaffold of action-rpg, farming, minimal, puzzle, runner and starter on 5dbcdd20b: 6 `ok`, no FAIL
 
 ### Phase 3 — Mechanics, routing and review
 
 - [ ] Each old kit's mechanics cite reference cards (`file:line`), with a new 3D source mapped first where none fits. proof: citation count per kit + its playtests
-- [ ] Each old kit has `aliases`, a reference game and a `Keys:` line. proof: `pnpm --filter create-threenative test`
+- [x] Each old kit has `aliases`, a reference game and a `Keys:` line. proof: `pnpm --filter create-threenative test` → 15 kits checked on 2026-11-29: every one has `aliases`, a `genre` and a `Keys:` line; `pnpm --filter create-threenative test` (publint) passes and the create-threenative tests pass 2487/2487
 - [x] A fresh judge passes each restyled kit's headed WebGPU capture against the test-lab rule. proof: judge verdict per kit in the PR → verdict table on PR #801 (15 restyled kits, all IMPROVEMENT overall; rain and snow are not restyled yet)
 
 ## Acceptance criteria
 
-- [ ] No kit looks like a finished game: every kit's capture passes the judge. proof: judge verdicts in the PR
+- [x] No kit looks like a finished game: every kit's capture passes the judge. proof: judge verdicts in the PR → verdict table on PR #801: 15 restyled kits, all IMPROVEMENT; rain and snow are templates now

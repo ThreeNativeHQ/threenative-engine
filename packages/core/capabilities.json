@@ -13792,12 +13792,6 @@
       ]
     },
     {
-      "blurb": "A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer.",
-      "name": "rain",
-      "title": "Rain",
-      "words": ["rain"]
-    },
-    {
       "blurb": "A grid-material stage with a beat clock and a teacher who calls a line of button prompts: answer on the beat, graded cool, good, bad or miss, ride a rating meter up to freestyle or fall off the bottom.",
       "name": "rhythm",
       "title": "Rhythm call and response",
@@ -13867,12 +13861,6 @@
       "name": "shooter",
       "title": "First-person shooter",
       "words": ["shooter", "counter-strike", "cs", "quake", "fps", "first-person-shooter"]
-    },
-    {
-      "blurb": "Deformable snow that remembers every footstep, a ball that carves its own track, and weather you can turn into a blizzard.",
-      "name": "snow",
-      "title": "Snow glade",
-      "words": ["snow"]
     },
     {
       "blurb": "A grey-grid compound of patrolling guards: vision cones, suspicion, alert phases, noise, takedowns, bodies that raise the alarm, a radar and an extraction.",

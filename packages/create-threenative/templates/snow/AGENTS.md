@@ -1,5 +1,5 @@
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Snow glade, the snow kit)
+# AGENTS.md — __PROJECT_NAME__ (Snow glade, the snow template)
 
 Deformable snow that remembers every footstep, a ball that carves its own track, and weather you can turn into a blizzard. Routing words: snow. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->

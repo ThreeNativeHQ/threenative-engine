@@ -204,7 +204,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "e12ee7fb28ddca40c6e1b9f736e79caf5f114c3a580a830a1dbcd06838a5feb6",
   },
   rain: {
-    shared: "1f915b11f645137c0a72d7e3d7347e7801030a885c738dd973d2eccfa6699304",
+    shared: "9ff84983c6e89a871cb38a2362db476dc02638463609150fc26c252a6bc86f0e",
     kit: "07e5c623d624745020cce9e64d2045a05c1b2870a86b26e102e2ca0c30f480f0",
   },
   rhythm: {
@@ -232,7 +232,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "960c414ef7b8e28e7e2f6bbf15add7ccd87b4cb716afe2485cd1a469d79301c4",
   },
   snow: {
-    shared: "510fbef510c4dcf67482ba6f231010e7020df8d70d5031eff61e8fd089999275",
+    shared: "08e9f9d6f9b8783d24be002019e3b69fec667350c7a52ca5474a57e355c1dad3",
     kit: "3ced3edcc7df833d4889e46d4c1de373d58016f9600f9c2bb34b112375df8c90",
   },
   starter: {
