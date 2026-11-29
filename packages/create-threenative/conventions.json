@@ -244,6 +244,7 @@
         "squad-commander",
         "starter",
         "stealth",
+        "survival-crafting",
         "survival-horror",
         "tomb-explorer"
       ]
@@ -271,6 +272,7 @@
         "shooter",
         "squad-commander",
         "stealth",
+        "survival-crafting",
         "survival-horror"
       ]
     },
@@ -304,6 +306,7 @@
         "squad-commander",
         "starter",
         "stealth",
+        "survival-crafting",
         "survival-horror",
         "tomb-explorer"
       ]

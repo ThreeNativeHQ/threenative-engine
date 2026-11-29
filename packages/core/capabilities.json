@@ -13937,6 +13937,21 @@
       ]
     },
     {
+      "blurb": "A block world you dig and build in: dig time per tool and block, a pack, a recipe grid, health with drowning and fall damage, and a night that sends prowlers.",
+      "name": "survival-crafting",
+      "title": "Survival Crafting",
+      "words": [
+        "survival-crafting",
+        "survival",
+        "crafting",
+        "minecraft",
+        "minetest",
+        "luanti",
+        "voxel",
+        "sandbox-survival"
+      ]
+    },
+    {
       "blurb": "A grey-grid mansion wing under fixed cameras: tank controls, aimed shots, scarce ammo, grabbing zombies, a six-slot case, herbs, keys and typewriter saves.",
       "name": "survival-horror",
       "title": "Survival horror",
