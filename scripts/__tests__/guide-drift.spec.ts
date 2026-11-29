@@ -150,7 +150,7 @@ describe("the guides cover what ships", () => {
       const stated = /([\w-]+) templates ship/u.exec(text)?.[1];
       expect(stated, `${relative} states no template count`).toBeDefined();
       expect(
-        NUMBER_WORDS[(stated ?? "").toLowerCase()],
+        NUMBER_WORDS[(stated ?? "").toLowerCase()] ?? Number(stated),
         `${relative} states "${stated}" templates`,
       ).toBe(shipped);
     }

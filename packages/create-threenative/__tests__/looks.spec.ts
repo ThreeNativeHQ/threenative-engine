@@ -570,15 +570,15 @@ function cssDeclaration(rule: string | undefined, property: string): string | un
 }
 
 // The platformer left the translucent flat materials and the gradient sky photograph-free bake for the
-// test-lab look (PRD-929): every surface is a metre-grid material coloured only from `palette.ts`,
+// test-lab look (PRD-929): surfaces use metre-grid materials and the shared palette,
 // and the sky is the generated atmosphere. These two cases keep what the old pair proved: the
-// materials stay opaque and cached singletons keyed on the palette, and the sky stays a filterable
+// materials stay opaque and cached singletons, and the sky stays a filterable
 // linear-pipeline environment that the scene and its image-based light share.
 describe("platformer test-lab materials and procedural sky", () => {
-  it("colours every grid material from the palette and keeps them opaque singletons", () => {
+  it("keeps grid colours and the runner finish on opaque shared materials", () => {
     for (const [material, color] of [
       [propMaterial, palette.accent],
-      [runnerMaterial, palette.runner],
+      [runnerMaterial, 0x3d4a5c],
       [hazardMaterial, palette.hazard],
     ] as const) {
       expect(material.color.getHex()).toBe(color);

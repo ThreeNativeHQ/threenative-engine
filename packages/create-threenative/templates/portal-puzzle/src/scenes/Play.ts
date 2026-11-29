@@ -249,6 +249,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // is a marked panel, and refuses it otherwise (glportal `portal-shot-raycast`).
     const view = new Vector3();
     const shoot = (slot: PortalSlot): void => {
+      lens.update(player.mesh.position, probe);
       // The shot fires on every press; only the arm clip waits for a running one to finish.
       player.tryShoot(lens.yaw);
       // The lens rig's own solved pose, not the drawn camera, which physics interpolation smooths.
@@ -386,9 +387,20 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
       // Any press on the surface buys the pointer, which is what makes the mouse turn the lens.
       const pointer = frameCtx.input.raw.pointer;
-      if (pointer.down && !pointer.captured) frameCtx.input.captureMouse();
+      if (!pointer.captured && frameCtx.input.raw.pointerEdges.size > 0) {
+        for (const [id, edges] of frameCtx.input.raw.pointerEdges) {
+          const held = frameCtx.input.raw.pointers.get(id);
+          if (held === undefined || (held.pointerType ?? "mouse") !== "mouse") continue;
+          if (edges.some(({ type }) => type === "down")) frameCtx.input.captureMouse();
+        }
+      }
       if (pointer.captured) lens.turn(frameCtx.input.vector("look"));
-      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
+      const touch = touchControls?.update(
+        frameCtx.input.raw.pointers,
+        frameCtx.viewport.size,
+        frameCtx.input.raw.pointerEdges,
+      );
+      if (touch !== undefined) lens.turn(touch.look);
 
       toCube.set(
         cube.mesh.position.x - player.mesh.position.x,
@@ -402,7 +414,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         time += dt;
         if (frameCtx.input.justPressed("portal1") || touch?.attackPressed === true) shoot(1);
         if (frameCtx.input.justPressed("portal2") || touch?.abilityPressed === true) shoot(2);
-        if (frameCtx.input.justPressed("use")) {
+        if (frameCtx.input.justPressed("use") || touch?.usePressed === true) {
           if (cube.held) cube.drop();
           else if (cubeNear && canCarry(CUBE_MASS, CUBE_SIZE)) {
             cube.held = true;

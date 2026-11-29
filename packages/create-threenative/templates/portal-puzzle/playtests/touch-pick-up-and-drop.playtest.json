@@ -1,0 +1,248 @@
+{
+  "name": "touch-pick-up-and-drop",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "time",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "far-from-cube",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "landed-far-from-cube",
+      "waitTicks": 12,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "tap-nothing",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.8078,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "refused",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "beside-cube",
+      "press": "Digit5",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "landed-beside-cube",
+      "waitTicks": 12,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "tap-pick-up",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.8078,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "carried",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "tap-drop",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.8078,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "dropped",
+      "waitTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "aim-at-marked-wall",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "fire-portal-one",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.9265,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "start-aim-drag",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.6,
+          "y": 0.3
+        }
+      ],
+      "holdTicks": 3,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "aim-away-from-wall",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.95,
+          "y": 0.3
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "fire-portal-two",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.9265,
+          "y": 0.6583
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed-shot-misses",
+      "waitTicks": 4,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "refusedPickups",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "carrying",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 0
+          },
+          {
+            "label": "carried",
+            "equals": 1
+          },
+          {
+            "label": "dropped",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "placedShots",
+        "atSteps": [
+          {
+            "label": "dropped",
+            "equals": 0
+          },
+          {
+            "label": "aimed-shot-misses",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "refusedShots",
+        "atSteps": [
+          {
+            "label": "dropped",
+            "equals": 0
+          },
+          {
+            "label": "aimed-shot-misses",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal1",
+        "equals": 1
+      }
+    ],
+    "visibility": [
+      {
+        "entity": "touch-controls",
+        "present": true,
+        "allowTrivial": "Touch-primary lane: the authored controls stay visible while state assertions prove the button is live."
+      }
+    ]
+  }
+}

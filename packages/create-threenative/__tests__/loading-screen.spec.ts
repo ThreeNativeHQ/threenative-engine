@@ -197,6 +197,10 @@ describe("template loading screen", () => {
     });
     // The authoring stamp records the package version (PRD-829).
     await cp(path.join(templateRoot, "..", "package.json"), path.join(root, "package.json"));
+    await cp(
+      path.join(templateRoot, "..", "template-character-assets.json"),
+      path.join(root, "template-character-assets.json"),
+    );
 
     const canonicalPath = path.join(root, "template-assets", "loading.ts");
     const canonical = await readFile(canonicalPath, "utf8");

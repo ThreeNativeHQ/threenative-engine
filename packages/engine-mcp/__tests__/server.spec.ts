@@ -84,7 +84,7 @@ describe("threenative-engine-mcp stdio contract", async () => {
         capabilities: { tools: { listChanged: false } },
         instructions: expect.stringContaining("threenative-capabilities"),
         protocolVersion: "2025-06-18",
-        serverInfo: { name: "threenative-engine-mcp", version: "0.2.27" },
+        serverInfo: { name: "threenative-engine-mcp", version: "0.2.28" },
       },
     });
   });
@@ -389,7 +389,7 @@ describe("threenative-engine-mcp stdio contract", async () => {
         io,
       ),
     ).toBe(0);
-    expect(JSON.parse(out.join("")).starterKits?.[0]?.name).toBe("collectathon");
+    expect(JSON.parse(out.join("")).starterKits?.[0]?.name).toBe("platformer");
     expect(await runCli(["engine_search_capabilities", "{not json"], manifestFile, io)).toBe(1);
     expect(await runCli(["engine_no_such_tool", "{}"], manifestFile, io)).toBe(1);
     expect(err.join("")).toMatch(/engine_no_such_tool/u);
