@@ -1211,6 +1211,64 @@
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   },
+  "squad-commander": {
+    "subject": "leader",
+    "move": [
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD"
+    ],
+    "explore": {
+      "actions": [
+        "ShiftLeft",
+        "KeyE",
+        "KeyF"
+      ]
+    },
+    "feet": ["leader-ball-l", "leader-ball-r"],
+    "actions": [
+      {
+        "key": "KeyF",
+        "clip": "Spell_Simple_Shoot",
+        "ticks": 27
+      }
+    ],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "squad",
+          "equals": 6
+        },
+        {
+          "id": "state",
+          "path": "thrown",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "delivered",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "eaten",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "effect-follows-contact": "no melee hit with a contact window: a throw lands by its flight time, proven by throw-lands-at-cursor, and a clinger's strike by thrown-follower-strikes-predator",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "stealth": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],

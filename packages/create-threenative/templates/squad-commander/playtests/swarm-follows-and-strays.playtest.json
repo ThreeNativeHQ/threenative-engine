@@ -1,0 +1,152 @@
+{
+  "name": "swarm-follows-and-strays",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "leader",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "dayTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 5000
+    },
+    {
+      "kind": "input",
+      "press": "ArrowLeft",
+      "holdTicks": 50,
+      "release": true,
+      "label": "ran"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 100,
+      "release": true,
+      "label": "regrouped"
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true,
+      "label": "far"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "strayed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "label": "camera-settled"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "squad",
+        "atSteps": [
+          {
+            "label": "regrouped",
+            "equals": 6
+          },
+          {
+            "label": "strayed",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "squadSpread",
+        "atSteps": [
+          {
+            "label": "regrouped",
+            "lte": 0.5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "strayed",
+        "atSteps": [
+          {
+            "label": "regrouped",
+            "equals": 0
+          },
+          {
+            "label": "strayed",
+            "equals": 6
+          }
+        ]
+      }
+    ],
+    "visibility": [
+      {
+        "entity": "leader",
+        "maxOffscreenRatio": 0,
+        "allowTrivial": "The leader must be fully framed both at spawn and after the distant station."
+      }
+    ],
+    "components": [
+      {
+        "entity": "follower.0",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "ran",
+            "equals": "follow"
+          },
+          {
+            "label": "regrouped",
+            "equals": "follow"
+          },
+          {
+            "label": "strayed",
+            "equals": "idle"
+          }
+        ]
+      },
+      {
+        "entity": "follower.0",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "ran",
+            "equals": "Sprint_Loop"
+          },
+          {
+            "label": "regrouped",
+            "equals": "Idle_Loop"
+          }
+        ]
+      },
+      {
+        "entity": "follower.0",
+        "component": "height",
+        "atSteps": [
+          {
+            "label": "ran",
+            "equals": 0.6
+          }
+        ]
+      }
+    ]
+  }
+}

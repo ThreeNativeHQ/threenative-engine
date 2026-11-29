@@ -1,0 +1,158 @@
+{
+  "name": "throw-lands-at-cursor",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "leader",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "dayTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 5000
+    },
+    {
+      "kind": "input",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true,
+      "label": "aimed"
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "released"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 72,
+      "release": true,
+      "label": "landed"
+    },
+    {
+      "kind": "input",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true,
+      "label": "alone"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true,
+      "label": "empty"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "after-empty"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "thrown",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 0
+          },
+          {
+            "label": "landed",
+            "equals": 1
+          },
+          {
+            "label": "after-empty",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "squad",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 6
+          },
+          {
+            "label": "landed",
+            "equals": 5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "landingError",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": -1
+          },
+          {
+            "label": "landed",
+            "lte": 0.8
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "emptyThrows",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": 0
+          },
+          {
+            "label": "after-empty",
+            "equals": 1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "leader",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "idle"
+          },
+          {
+            "label": "released",
+            "equals": "throw"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "name": "carry-delivers-home",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "leader",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "dayTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 5000
+    },
+    {
+      "kind": "input",
+      "press": "Digit4",
+      "holdTicks": 1,
+      "release": true,
+      "label": "aimed"
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 100,
+      "release": true,
+      "label": "lifted"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 420,
+      "release": true,
+      "label": "home"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "cargo.pellet",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "resting"
+          },
+          {
+            "label": "lifted",
+            "equals": "moving"
+          },
+          {
+            "label": "home",
+            "equals": "delivered"
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "delivered",
+        "atSteps": [
+          {
+            "label": "lifted",
+            "equals": 0
+          },
+          {
+            "label": "home",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "objectives",
+        "atSteps": [
+          {
+            "label": "home",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "field",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 16
+          },
+          {
+            "label": "home",
+            "equals": 18
+          }
+        ]
+      }
+    ]
+  }
+}
