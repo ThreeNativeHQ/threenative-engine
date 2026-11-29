@@ -3,12 +3,6 @@
   "title": "Tower defense",
   "blurb": "Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama.",
   "genre": "tower-defense",
-  "aliases": [
-    "casino-defender",
-    "tower defense",
-    "tower defence",
-    "tower-defence",
-    "td"
-  ],
+  "aliases": ["casino-defender", "tower defense", "tower defence", "tower-defence", "td"],
   "kit": true
 }
