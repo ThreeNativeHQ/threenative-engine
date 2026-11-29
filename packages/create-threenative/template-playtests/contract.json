@@ -1404,6 +1404,30 @@
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   },
+  "survival-crafting": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF", "KeyG"]
+    },
+    "actions": [{ "key": "KeyF", "clip": "Punch_Jab", "ticks": 36 }],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "health", "equals": 20 },
+        { "id": "state", "path": "deaths", "equals": 0 },
+        { "id": "state", "path": "digs", "equals": 0 },
+        { "id": "state", "path": "placed", "equals": 0 },
+        { "id": "state", "path": "packSlots", "equals": 0 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "a dig has no single contact frame: the block breaks when the held dig time ends, and the dig scenarios prove that timing",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "survival-horror": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],

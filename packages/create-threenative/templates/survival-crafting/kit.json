@@ -1,0 +1,17 @@
+{
+  "name": "survival-crafting",
+  "title": "Survival Crafting",
+  "blurb": "A block world you dig and build in: dig time per tool and block, a pack, a recipe grid, health with drowning and fall damage, and a night that sends prowlers.",
+  "genre": "survival-crafting",
+  "aliases": [
+    "survival-crafting",
+    "survival",
+    "crafting",
+    "minecraft",
+    "minetest",
+    "luanti",
+    "voxel",
+    "sandbox-survival"
+  ],
+  "kit": true
+}

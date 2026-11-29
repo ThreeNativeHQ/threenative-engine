@@ -1,0 +1,115 @@
+{
+  "name": "hand-cannot-dig-rock",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-rock",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "wait",
+      "label": "held",
+      "waitTicks": 150,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aim",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": "rock"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digTime",
+        "atSteps": [
+          {
+            "label": "aimed",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "refusal",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": "no tool"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digs",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ]
+  }
+}

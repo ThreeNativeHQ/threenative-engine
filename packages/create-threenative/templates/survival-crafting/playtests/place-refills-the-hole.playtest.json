@@ -1,0 +1,158 @@
+{
+  "name": "place-refills-the-hole",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-soil",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "place-empty",
+      "press": "KeyG",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "kind": "wait",
+      "label": "refused",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "dug",
+      "waitForResource": {
+        "id": "state",
+        "path": "digs",
+        "gte": 1
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "wait",
+      "label": "hold-over",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "release": true,
+      "press": [],
+      "holdTicks": 1
+    },
+    {
+      "kind": "input",
+      "label": "place-soil",
+      "press": "KeyG",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "placed-wait",
+      "waitTicks": 6,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "refusal",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": "nothing to place"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "placed",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 0
+          },
+          {
+            "label": "placed-wait",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "dug",
+            "equals": "soil:1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          },
+          {
+            "label": "placed-wait",
+            "equals": ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "placed",
+        "entity": "player",
+        "minCount": 1
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "placed-wait",
+            "equals": "PickUp_Table"
+          }
+        ]
+      }
+    ]
+  }
+}
