@@ -101,6 +101,26 @@ describe("config editor edge cases", () => {
     expect(next).not.toContain("// note,");
   });
 
+  it("keeps comments and edits a config written with satisfies and as const", async () => {
+    const config = `import type { IThreeNativeConfig } from "@threenative/core";
+
+const config = {
+  app: { name: "Fox" }, // keep this comment
+} as const;
+
+export default config satisfies IThreeNativeConfig;
+`;
+    const next = await applyConfigChanges(config, {
+      "app.name": "Fox Two",
+      "renderer.preferWebGPU": false,
+    });
+    expect(next).toContain("// keep this comment");
+    expect(next).toContain('name: "Fox Two"');
+    expect(next).toMatch(/renderer:\s*\{\s*preferWebGPU:\s*false/u);
+    expect(next).toContain("as const");
+    expect(next).toContain("satisfies IThreeNativeConfig");
+  });
+
   it("keeps both of two overlapping saves", async () => {
     const file = path.join(root, "threenative.config.ts");
     await writeFile(file, CONFIG);

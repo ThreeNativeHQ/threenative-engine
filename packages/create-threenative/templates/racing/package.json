@@ -27,7 +27,6 @@
     "three": "0.187.0"
   },
   "devDependencies": {
-    "@gltf-transform/cli": "4.4.2",
     "@tailwindcss/vite": "4.3.3",
     "@threenative/assets": ">=0.3.29",
     "@threenative/playtest": ">=0.3.27",
@@ -49,11 +48,17 @@
   },
   "overrides": {
     "sharp": ">=0.35.4",
+    "lightningcss": "1.33.0",
+    "@types/three": {
+      "@dimforge/rapier3d-compat": "0.19.3"
+    },
     "@vitejs/devtools": "0.4.1"
   },
   "pnpm": {
     "overrides": {
-      "sharp": ">=0.35.4"
+      "sharp": ">=0.35.4",
+      "lightningcss": "1.33.0",
+      "@types/three>@dimforge/rapier3d-compat": "0.19.3"
     },
     "supportedArchitectures": { "libc": ["current"] },
     "onlyBuiltDependencies": ["@threenative/core"],

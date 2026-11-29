@@ -86,6 +86,7 @@
     "sync:patches": "node scripts/sync-patches.mjs"
   },
   "dependencies": {
+    "@babel/parser": "catalog:",
     "@gltf-transform/core": "catalog:",
     "@gltf-transform/extensions": "catalog:",
     "@gltf-transform/functions": "catalog:",
@@ -113,6 +114,7 @@
     "publint": "0.3.22",
     "tailwindcss": "catalog:",
     "@threenative/blender-bridge": "workspace:*",
+    "@babel/types": "7.29.8",
     "tsup": "8.5.1",
     "vite": "catalog:",
     "@typescript/native": "catalog:",

@@ -164,6 +164,25 @@ describe("createEngineCatalogPlugin", () => {
     expect({ error, warning }).toEqual({});
   });
 
+  it("refuses a re-export in a file whose own syntax is TypeScript-only", async () => {
+    // `satisfies`, `as const` and a re-export are the forms a game writes and Babel's TypeScript
+    // plugin has to parse for the scan to reach the refused name (PRD-942).
+    const root = await game();
+    const { error } = await transform(
+      root,
+      "src/c.ts",
+      [
+        'import { Mesh } from "three";',
+        'export const settings = { engine: "webgpu", shadows: true } as const satisfies Record<string, unknown>;',
+        'export { TetrahedronGeometry as Tet } from "three";',
+        "",
+      ].join("\n"),
+    );
+    expect(error?.message).toContain("TN_NATIVE_UNCATALOGUED_TETRAHEDRONGEOMETRY");
+    expect(error?.message).toContain("src/c.ts:3:10");
+    expect(error?.loc).toEqual({ file: path.join(root, "src/c.ts"), line: 3, column: 9 });
+  });
+
   it("checks only the game's own files, not a linked engine package outside its root", async () => {
     const root = await game();
     const source = 'import { TetrahedronGeometry } from "three";\n';

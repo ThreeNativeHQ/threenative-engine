@@ -1,11 +1,12 @@
 // The Dev Dashboard's `threenative.config.ts` writer (PRD-918). It edits the authored object
-// literal in place through TypeScript's own parser, so comments, imports and every key it was not
+// literal in place through Babel's TypeScript parser, so comments, imports and every key it was not
 // asked about stay byte for byte; the candidate text runs through `loadConfig` before anything is
 // written, and the write is a rename, so a crash never leaves half a config on disk.
 import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type * as Typescript from "typescript";
+import type { Node, ObjectExpression, ObjectProperty, Program } from "@babel/types";
 import { loadConfig } from "../config.js";
+import { offset, parseProgram } from "../parse-program.js";
 import {
   CONFIG_FIELDS,
   CRASH_REPORTS_PATH,
@@ -14,13 +15,6 @@ import {
 } from "./config-fields.js";
 
 const CONFIG_FILE = "threenative.config.ts";
-
-type Ts = typeof Typescript;
-let typescript: Ts | undefined;
-async function ts(): Promise<Ts> {
-  typescript ??= (await import("typescript")).default;
-  return typescript;
-}
 
 export interface IConfigView {
   /** The value written in the file, per editable path; absent = not authored (default applies). */
@@ -43,64 +37,58 @@ export class ConfigEditError extends Error {
 const EDITABLE = [...CONFIG_FIELDS.map((field) => field.path), CRASH_REPORTS_PATH];
 
 /** The config's root object literal: `export default {…}`, or `const config = {…}` it names. */
-function rootObject(
-  ts: Ts,
-  file: Typescript.SourceFile,
-): Typescript.ObjectLiteralExpression | undefined {
-  const unwrap = (node: Typescript.Expression | undefined): Typescript.Expression | undefined => {
+function rootObject(file: Program): ObjectExpression | undefined {
+  const unwrap = (node: Node | null | undefined): Node | null | undefined => {
     let current = node;
-    while (
-      current &&
-      (ts.isSatisfiesExpression(current) ||
-        ts.isAsExpression(current) ||
-        ts.isParenthesizedExpression(current))
-    )
+    // Parentheses carry no node of their own here, so only the two type wrappers need unwrapping.
+    while (current?.type === "TSSatisfiesExpression" || current?.type === "TSAsExpression")
       current = current.expression;
     // `defineConfig({…})`-shaped wrappers: the first argument is the object.
-    if (current && ts.isCallExpression(current)) return unwrap(current.arguments[0]);
+    if (current?.type === "CallExpression") return unwrap(current.arguments[0]);
     return current;
   };
-  let exported: Typescript.Expression | undefined;
-  for (const statement of file.statements)
-    if (ts.isExportAssignment(statement)) exported = unwrap(statement.expression);
-  if (exported && ts.isIdentifier(exported)) {
-    const name = exported.text;
-    for (const statement of file.statements) {
-      if (!ts.isVariableStatement(statement)) continue;
-      for (const declaration of statement.declarationList.declarations)
-        if (ts.isIdentifier(declaration.name) && declaration.name.text === name)
-          exported = unwrap(declaration.initializer);
+  let exported: Node | null | undefined;
+  for (const statement of file.body)
+    if (statement.type === "ExportDefaultDeclaration") exported = unwrap(statement.declaration);
+  if (exported?.type === "Identifier") {
+    const name = exported.name;
+    for (const statement of file.body) {
+      if (statement.type !== "VariableDeclaration") continue;
+      for (const declaration of statement.declarations)
+        if (declaration.id.type === "Identifier" && declaration.id.name === name)
+          exported = unwrap(declaration.init);
     }
   }
-  return exported && ts.isObjectLiteralExpression(exported) ? exported : undefined;
+  return exported?.type === "ObjectExpression" ? exported : undefined;
 }
 
-function propertyName(ts: Ts, property: Typescript.ObjectLiteralElementLike): string | undefined {
-  if (!ts.isPropertyAssignment(property)) return undefined;
-  const name = property.name;
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+function propertyName(property: Node): string | undefined {
+  if (property.type !== "ObjectProperty" || property.computed) return undefined;
+  const name = property.key;
+  if (name.type === "Identifier") return name.name;
+  if (name.type === "StringLiteral") return name.value;
   return undefined;
 }
 
-function findProperty(ts: Ts, object: Typescript.ObjectLiteralExpression, key: string) {
-  return object.properties.find((property) => propertyName(ts, property) === key) as
-    | Typescript.PropertyAssignment
+function findProperty(object: ObjectExpression, key: string) {
+  return object.properties.find((property) => propertyName(property) === key) as
+    | ObjectProperty
     | undefined;
 }
 
 /** A literal's value, or `undefined` for anything that is not a plain literal. */
-function literalValue(ts: Ts, node: Typescript.Expression): { value: unknown } | undefined {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-    return { value: node.text };
-  if (ts.isNumericLiteral(node)) return { value: Number(node.text) };
-  if (node.kind === ts.SyntaxKind.TrueKeyword) return { value: true };
-  if (node.kind === ts.SyntaxKind.FalseKeyword) return { value: false };
+function literalValue(node: Node): { value: unknown } | undefined {
+  if (node.type === "StringLiteral") return { value: node.value };
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0)
+    return { value: node.quasis[0]?.value.cooked };
+  if (node.type === "NumericLiteral") return { value: node.value };
+  if (node.type === "BooleanLiteral") return { value: node.value };
   if (
-    ts.isPrefixUnaryExpression(node) &&
-    node.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(node.operand)
+    node.type === "UnaryExpression" &&
+    node.operator === "-" &&
+    node.argument.type === "NumericLiteral"
   )
-    return { value: -Number(node.operand.text) };
+    return { value: -node.argument.value };
   return undefined;
 }
 
@@ -113,36 +101,34 @@ function read(object: unknown, dotted: string): unknown {
   return current;
 }
 
-async function parse(source: string) {
-  const t = await ts();
-  const file = t.createSourceFile(CONFIG_FILE, source, t.ScriptTarget.Latest, true);
-  const object = rootObject(t, file);
+function parse(source: string) {
+  const file = parseProgram(source, CONFIG_FILE);
+  const object = rootObject(file);
   if (!object)
     throw new ConfigEditError(
       `${CONFIG_FILE} must default-export an object literal (or a const holding one) for the Dashboard to edit it.`,
     );
-  return { t, file, object };
+  return { file, object };
 }
 
 /** Authored literals, the expression paths, and the resolved config, for every editable path. */
 export async function readConfigView(root: string): Promise<IConfigView> {
   const file = path.join(root, CONFIG_FILE);
   const source = await readFile(file, "utf8").catch(() => "export default {};\n");
-  const { t, object } = await parse(source);
+  const { object } = parse(source);
   const authored: Record<string, unknown> = {};
   const expressions: string[] = [];
   for (const dotted of EDITABLE) {
-    let node: Typescript.ObjectLiteralExpression | undefined = object;
+    let node: ObjectExpression | undefined = object;
     const keys = dotted.split(".");
     for (const [index, key] of keys.entries()) {
-      const property: Typescript.PropertyAssignment | undefined =
-        node && findProperty(t, node, key);
+      const property: ObjectProperty | undefined = node && findProperty(node, key);
       if (!property) break;
       if (index === keys.length - 1) {
-        const literal = literalValue(t, property.initializer);
+        const literal = literalValue(property.value);
         if (literal) authored[dotted] = literal.value;
         else expressions.push(dotted);
-      } else if (t.isObjectLiteralExpression(property.initializer)) node = property.initializer;
+      } else if (property.value.type === "ObjectExpression") node = property.value;
       else {
         expressions.push(dotted);
         break;
@@ -183,41 +169,39 @@ function nestedText(keys: readonly string[], value: unknown, indent: string, ste
 }
 
 function editFor(
-  t: Ts,
   source: string,
-  object: Typescript.ObjectLiteralExpression,
+  object: ObjectExpression,
   keys: readonly string[],
   value: unknown,
 ): IEdit | undefined {
   const [key, ...rest] = keys as [string, ...string[]];
-  const property = findProperty(t, object, key);
+  const property = findProperty(object, key);
   if (property && rest.length > 0) {
-    if (!t.isObjectLiteralExpression(property.initializer))
+    if (property.value.type !== "ObjectExpression")
       throw new ConfigEditError(
         `${keys.join(".")} sits under an expression the Dashboard will not rewrite.`,
       );
-    return editFor(t, source, property.initializer, rest, value);
+    return editFor(source, property.value, rest, value);
   }
   if (property) {
     if (value === null) {
       // Remove the property, its trailing comma and the rest of its line (a trailing comment).
-      let end = property.end;
+      let end = offset(property, "end");
       if (source[end] === ",") end += 1;
       const lineEnd = source.indexOf("\n", end);
       const tail = lineEnd === -1 ? "" : source.slice(end, lineEnd);
       if (lineEnd !== -1 && /^\s*(\/\/.*)?$/u.test(tail)) end = lineEnd;
       // A property on the file's first line has no newline before it.
-      const start = Math.max(0, source.lastIndexOf("\n", property.getStart()));
-      const lead = source.slice(start + 1, property.getStart());
-      return /^\s*$/u.test(lead)
-        ? { start, end, text: "" }
-        : { start: property.getStart(), end, text: "" };
+      const begin = offset(property, "start");
+      const start = Math.max(0, source.lastIndexOf("\n", begin));
+      const lead = source.slice(start + 1, begin);
+      return /^\s*$/u.test(lead) ? { start, end, text: "" } : { start: begin, end, text: "" };
     }
-    if (!literalValue(t, property.initializer))
+    if (!literalValue(property.value))
       throw new ConfigEditError(`${keys.join(".")} is an expression; edit it in ${CONFIG_FILE}.`);
     return {
-      start: property.initializer.getStart(),
-      end: property.initializer.end,
+      start: offset(property.value, "start"),
+      end: offset(property.value, "end"),
       text: print(value),
     };
   }
@@ -226,16 +210,17 @@ function editFor(
   const last = object.properties[object.properties.length - 1];
   const step = "  ";
   if (!last) {
-    const indent = indentAt(source, object.getStart());
-    const open = object.getStart() + 1;
+    const begin = offset(object, "start");
+    const indent = indentAt(source, begin);
+    const open = begin + 1;
     return {
       start: open,
-      end: object.end - 1,
+      end: offset(object, "end") - 1,
       text: `\n${indent}${step}${nestedText(keys, value, indent + step, step)},\n${indent}`,
     };
   }
-  const indent = indentAt(source, last.getStart());
-  let at = last.end;
+  const indent = indentAt(source, offset(last, "start"));
+  let at = offset(last, "end");
   const hasComma = source[at] === ",";
   if (hasComma) at += 1;
   // Keep a trailing `// comment` on the previous line with that line.
@@ -243,9 +228,9 @@ function editFor(
   if (lineEnd !== -1 && /^[ \t]*\/\/.*$/u.test(source.slice(at, lineEnd))) at = lineEnd;
   // The missing comma goes right after the last property, never after its trailing comment.
   return {
-    start: hasComma ? at : last.end,
+    start: hasComma ? at : offset(last, "end"),
     end: at,
-    text: `${hasComma ? "" : `,${source.slice(last.end, at)}`}\n${indent}${nestedText(keys, value, indent, step)},`,
+    text: `${hasComma ? "" : `,${source.slice(offset(last, "end"), at)}`}\n${indent}${nestedText(keys, value, indent, step)},`,
   };
 }
 
@@ -271,8 +256,8 @@ export async function applyConfigChanges(
   if (Object.keys(fields).length > 0) throw new ConfigEditError("Invalid config change", fields);
   let text = source;
   for (const [dotted, value] of parsed) {
-    const { t, object } = await parse(text);
-    const edit = editFor(t, text, object, dotted.split("."), value);
+    const { object } = parse(text);
+    const edit = editFor(text, object, dotted.split("."), value);
     if (edit) text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
   }
   return text;

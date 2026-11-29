@@ -11,6 +11,8 @@ import {
   budgetTriggers,
   capabilityManifestErrors,
   collectBudgets,
+  coreTarballErrors,
+  createThreenativeTarballErrors,
   enforceBudgets,
   measureNativeCensusAreas,
   nativeCensusDrift,
@@ -769,6 +771,45 @@ it("caps the compressed terrain tarball at 2 MB and requires a build", async () 
   expect(await terrainTarballErrors(root)).toEqual([
     expect.stringMatching(/terrain packed tarball .* must be < 2000000 B/u),
   ]);
+});
+
+it("caps the create-threenative tarball at 14 MB and the core tarball at 4 MB", async () => {
+  const root = await fixtureRoot();
+  // Both ceilings ride the same helper, so one fixture per package proves the name, the size and
+  // the limit in the message that a future 18 MB asset would have to fail (PRD-942).
+  const cases = [
+    {
+      check: createThreenativeTarballErrors,
+      directory: "packages/create-threenative",
+      limit: 14_000_000,
+      name: "create-threenative",
+    },
+    {
+      check: coreTarballErrors,
+      directory: "packages/core",
+      limit: 4_000_000,
+      name: "@threenative/core",
+    },
+  ];
+  for (const { check, directory, limit, name } of cases) {
+    expect(await check(root)).toEqual([]);
+    const packageRoot = path.join(root, directory);
+    await mkdir(path.join(packageRoot, "dist"), { recursive: true });
+    await writeFile(
+      path.join(packageRoot, "package.json"),
+      JSON.stringify({ name, version: "0.1.0", files: ["dist"] }),
+    );
+    expect(await check(root)).toEqual([]);
+    await writeFile(path.join(packageRoot, "dist/large.bin"), randomBytes(limit));
+    const size = Number((await stat(path.join(packageRoot, "dist/large.bin"))).size);
+    expect(size).toBe(limit);
+    const errors = await check(root);
+    expect(errors).toEqual([
+      expect.stringMatching(
+        new RegExp(`^${name} packed tarball \\d+ B must be < ${limit} B$`, "u"),
+      ),
+    ]);
+  }
 });
 
 it("caps the procedural asset package at 6 MB packed and 10 MB unpacked", async () => {

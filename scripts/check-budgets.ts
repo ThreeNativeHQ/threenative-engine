@@ -522,6 +522,41 @@ export async function terrainTarballErrors(root: string): Promise<string[]> {
   return size < 2_000_000 ? [] : [`terrain packed tarball ${size} B must be < 2000000 B`];
 }
 
+/**
+ * A packed-size ceiling on an engine package. PRD-942 measured the scaffold download at 160.9 MB;
+ * kit assets are what make it that large, so the two tarballs the kits pull get a limit instead of
+ * a later review noticing an 18 MB texture (PRD-929's asset strip is the one that changes the look).
+ */
+async function packageTarballErrors(
+  root: string,
+  directory: string,
+  name: string,
+  limit: number,
+): Promise<string[]> {
+  const cwd = path.join(root, "packages", directory);
+  const manifestPath = path.join(cwd, "package.json");
+  if (!existsSync(manifestPath)) return [];
+  // A fixture that only signals "the real tree" carries an empty manifest, and npm refuses to pack
+  // it: there is no tarball to budget. A malformed manifest still throws, so the gate fails closed.
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    name?: unknown;
+    version?: unknown;
+  };
+  if (typeof manifest.name !== "string" || typeof manifest.version !== "string") return [];
+  const { size } = await npmPackSizes(cwd);
+  if (!isPositiveSize(size)) return [`${name} tarball budget: npm pack returned no valid size`];
+  console.log(`${name} packed tarball: ${size} B (limit < ${limit} B)`);
+  return size < limit ? [] : [`${name} packed tarball ${size} B must be < ${limit} B`];
+}
+
+export async function createThreenativeTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(root, "create-threenative", "create-threenative", 14_000_000);
+}
+
+export async function coreTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(root, "core", "@threenative/core", 4_000_000);
+}
+
 async function releasePackSizes(cwd: string) {
   const directory = await mkdtemp(path.join(tmpdir(), "tn-procedural-pack-"));
   try {
@@ -569,6 +604,8 @@ export async function enforceBudgets(root: string): Promise<BudgetReport> {
   const errors = [
     ...budgetErrors(report),
     ...(await terrainTarballErrors(root)),
+    ...(await createThreenativeTarballErrors(root)),
+    ...(await coreTarballErrors(root)),
     ...(await proceduralTarballErrors(root)),
     ...(await buildMatrixErrors(root)),
     ...(await capabilityManifestErrors(root)),
