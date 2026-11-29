@@ -51,7 +51,7 @@ with no 3D source left moves to the report, never to an invented card.
 - [ ] `squad-commander` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=squad-commander pnpm exec tsx scripts/verify-template-playtests.ts`
 - [ ] `metroidvania` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=metroidvania pnpm exec tsx scripts/verify-template-playtests.ts`
 
-### Phase 2 — Kits on new maps (after the MCP release with the four new 3D maps)
+### Phase 2 — Kits on new maps (MCP release v0.10)
 
 - [ ] `arena-fighter` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=arena-fighter pnpm exec tsx scripts/verify-template-playtests.ts`
 - [ ] `survival-crafting` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=survival-crafting pnpm exec tsx scripts/verify-template-playtests.ts`
@@ -63,10 +63,9 @@ with no 3D source left moves to the report, never to an invented card.
 - [ ] All eight kits registered (`conventions.json`, `capabilities.json`, `build.spec` count, `pnpm scaffold:pin`, `pnpm sync:agents`). proof: `pnpm --filter create-threenative test`
 - [ ] A fresh judge passes each new kit's headed WebGPU capture: mechanics readable, test-lab look, nothing broken. proof: judge verdict per kit in the PR
 
-## Blocked on
+## Decisions
 
-- Phase 2 waits for the reverse-engineer MCP release that maps the four new 3D sources
-  (`threenative-reverse-engineer-mcp/docs/PRDs/`, then the engine pin bump by `threenative-release-chain`).
+- 2026-11-28: the four Phase 2 sources are mapped in reverse-engineer MCP release v0.10 (PR ThreeNativeHQ/threenative-reverse-engineer-mcp#15, Gemini APPROVE round 2): `bushido-blade` 16 cards, `luanti` 19, `minetest-game` 14, `azure-dreams` 17, `ufo-alien-invasion` 17. No fallback was needed. The engine reads `releases/latest`, so no pin bump. Bushido Blade has no grab throw; the arena-fighter throw needs another card or is reported as a shortfall.
 
 ## Acceptance criteria
 
