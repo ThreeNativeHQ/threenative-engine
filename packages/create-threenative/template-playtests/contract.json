@@ -1213,18 +1213,9 @@
   },
   "squad-commander": {
     "subject": "leader",
-    "move": [
-      "KeyW",
-      "KeyA",
-      "KeyS",
-      "KeyD"
-    ],
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
     "explore": {
-      "actions": [
-        "ShiftLeft",
-        "KeyE",
-        "KeyF"
-      ]
+      "actions": ["ShiftLeft", "KeyE", "KeyF"]
     },
     "feet": ["leader-ball-l", "leader-ball-r"],
     "actions": [
