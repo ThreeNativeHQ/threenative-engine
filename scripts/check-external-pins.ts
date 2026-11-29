@@ -12,12 +12,18 @@ import { type RegistryLookup, npmLookup } from "./check-publish-state.js";
 const REPO = path.resolve(import.meta.dirname, "..");
 const EXACT = /^\d+\.\d+\.\d+$/u;
 
-/** One line per pinned external package that npm has moved past. Unreachable npm throws. */
-export function externalPinFindings(repo: string, lookup: RegistryLookup): readonly string[] {
+export interface IStalePin {
+  readonly name: string;
+  readonly pinned: string;
+  readonly latest: string;
+}
+
+/** Each pinned external package that npm has moved past. Unreachable npm throws. */
+export function stalePins(repo: string, lookup: RegistryLookup): readonly IStalePin[] {
   const core = JSON.parse(
     fs.readFileSync(path.join(repo, "packages", "core", "package.json"), "utf8"),
   ) as { dependencies?: Record<string, string> };
-  const findings: string[] = [];
+  const stale: IStalePin[] = [];
   for (const [name, pinned] of Object.entries(core.dependencies ?? {})) {
     if (!name.startsWith("threenative-") || !EXACT.test(pinned)) continue;
     const facts = lookup(name);
@@ -25,12 +31,41 @@ export function externalPinFindings(repo: string, lookup: RegistryLookup): reado
       throw new Error(
         `TN_EXTERNAL_PIN_REGISTRY_UNREACHABLE: could not read the npm latest version of ${name}.`,
       );
-    if (facts.state === "present" && facts.version !== pinned)
-      findings.push(
-        `${name} is pinned at ${pinned}, npm latest is ${facts.version}. Bump the pin in packages/core/package.json, then run pnpm install and pnpm tsx scripts/capture-asset-mcp-tools.ts.`,
-      );
+    if (facts.state === "present" && facts.version !== undefined && facts.version !== pinned)
+      stale.push({ name, pinned, latest: facts.version });
   }
-  return findings;
+  return stale;
+}
+
+/** One line per pinned external package that npm has moved past. Unreachable npm throws. */
+export function externalPinFindings(repo: string, lookup: RegistryLookup): readonly string[] {
+  return stalePins(repo, lookup).map(
+    ({ name, pinned, latest }) =>
+      `${name} is pinned at ${pinned}, npm latest is ${latest}. Bump the pin in packages/core/package.json, then run pnpm install and pnpm tsx scripts/capture-asset-mcp-tools.ts.`,
+  );
+}
+
+/** `release:prepare` moves each stale pin to npm latest, so an MCP release reaches the next cohort
+ * without anybody being told. It rewrites the dependency and the `MCP_PACKAGES` fallback version. */
+export function bumpExternalPins(repo: string, lookup: RegistryLookup): readonly IStalePin[] {
+  const stale = stalePins(repo, lookup);
+  const files = [
+    path.join(repo, "packages", "core", "package.json"),
+    path.join(repo, "packages", "core", "mcp", "servers.mjs"),
+  ];
+  for (const file of files) {
+    if (!fs.existsSync(file)) continue;
+    let text = fs.readFileSync(file, "utf8");
+    for (const { name, pinned, latest } of stale) {
+      const at = (prefix: string) =>
+        new RegExp(`(${prefix.replaceAll(".", "\\.")})"${pinned.replaceAll(".", "\\.")}"`, "u");
+      text = text
+        .replace(at(`"${name}"\\s*:\\s*`), `$1"${latest}"`)
+        .replace(at(`name: "${name}", version: `), `$1"${latest}"`);
+    }
+    fs.writeFileSync(file, text);
+  }
+  return stale;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
