@@ -13617,10 +13617,18 @@
   ],
   "starterKits": [
     {
-      "blurb": "A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet.",
+      "blurb": "Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment.",
       "name": "action-rpg",
-      "title": "Action RPG",
-      "words": ["action-rpg", "diablo", "arpg", "hack-and-slash", "dungeon-crawler"]
+      "title": "Melee RPG",
+      "words": [
+        "action-rpg",
+        "diablo",
+        "arpg",
+        "hack-and-slash",
+        "dungeon-crawler",
+        "gothic-ii",
+        "gothic 2"
+      ]
     },
     {
       "blurb": "A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time.",
@@ -13655,9 +13663,9 @@
       "words": ["collectathon", "mario", "sm64", "super-mario", "3d-platformer"]
     },
     {
-      "blurb": "A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep.",
+      "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
       "name": "farming",
-      "title": "Farm life",
+      "title": "Crop Cycle",
       "words": [
         "farming",
         "harvest-moon",
@@ -13741,10 +13749,10 @@
       "words": ["platformer"]
     },
     {
-      "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
+      "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
       "name": "puzzle",
-      "title": "Physics puzzle",
-      "words": ["physics-puzzle"]
+      "title": "Crate-Push Puzzle",
+      "words": ["physics-puzzle", "box-push", "crate-push", "sokoban-style"]
     },
     {
       "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
@@ -13816,10 +13824,10 @@
       ]
     },
     {
-      "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
+      "blurb": "Switch lanes and jump over obstacles on a track that builds ahead of you.",
       "name": "runner",
-      "title": "Endless runner",
-      "words": ["endless-runner"]
+      "title": "Obstacle Runner",
+      "words": ["endless-runner", "runner", "lane-runner"]
     },
     {
       "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",

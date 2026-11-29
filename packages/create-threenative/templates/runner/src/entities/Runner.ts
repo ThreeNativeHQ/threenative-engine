@@ -21,8 +21,9 @@ export const HITBOX = { depth: 0.7, height: 1.3, lift: 0.7, width: 0.7 } as cons
 /** Within this many metres of an obstacle's centre and still alive: a near miss. */
 const NEAR_MISS = 1.5;
 
-/** The clips `assets/mannequin.glb` ships, by the name this file plays them under. */
+/** The clips `assets/mannequin-combat.glb` ships, by the name this file plays them under. */
 const CLIPS = {
+  crash: "Death01",
   jog: "Jog_Fwd_Loop",
   jumpStart: "Jump_Start",
   jumpLoop: "Jump_Loop",
@@ -42,7 +43,7 @@ export interface IRunnerModel {
  * that scans the obstacle layer, so a hit is an overlap the engine reports rather than a distance
  * check this file would have to keep in sync with the obstacle geometry.
  *
- * The figure is `assets/mannequin.glb`, the same CC0 mannequin the `minimal` arena opens on.
+ * The figure is `assets/mannequin-combat.glb`, the same CC0 mannequin the `minimal` arena opens on.
  * Swap in any rigged glTF with the same clip roles by editing `CLIPS`; `requiredClips` fails the
  * load, by name, if one is missing.
  */
@@ -86,7 +87,9 @@ export class Runner {
       shape: CollisionShape3D.box(HITBOX.width, HITBOX.height, HITBOX.depth),
     });
     this.hitbox.on("bodyEntered", () => {
+      if (this.#crashed) return;
       this.#crashed = true;
+      this.character.play(CLIPS.crash, { fade: 0.06, mode: "once" });
     });
   }
 
@@ -150,10 +153,14 @@ export class Runner {
     });
   }
 
+  updateCrashPose(dt: number): void {
+    this.character.update(dt);
+  }
+
   /** Picks a clip from what the runner is doing: run, take off, hang, land, run again. */
   #animate(jumped: boolean, wasAirborne: boolean): void {
     if (jumped) this.character.play(CLIPS.jumpStart, { fade: 0.08, mode: "once" });
-    else if (this.airborne && this.character.finished)
+    else if (this.airborne && this.#vertical <= 0)
       this.character.play(CLIPS.jumpLoop, { fade: 0.15 });
     else if (wasAirborne && !this.airborne)
       this.character.play(CLIPS.jumpLand, { fade: 0.06, mode: "once" });
@@ -171,6 +178,7 @@ export class Runner {
     return {
       airborne: this.airborne,
       crashed: this.#crashed,
+      clip: this.character.current,
       groundClearance: this.#conventions.groundSnap.clearance,
       lane: this.#lane,
       nearMisses: this.#nearMisses,

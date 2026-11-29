@@ -324,10 +324,7 @@ describe("the ktx2 texture pass", () => {
 
   it("should not grow the starter's 150-byte source image unless its codec is overridden", async () => {
     const input = await readFile(
-      new URL(
-        "../../create-threenative/templates/starter/assets/native-proof.png",
-        import.meta.url,
-      ),
+      new URL("../../../test-support/fixtures/native-proof.png", import.meta.url),
     );
     expect(input.byteLength).toBe(150);
     const { outputBytes } = await compileOne("threenative-tiny-default-", "proof.png", input);

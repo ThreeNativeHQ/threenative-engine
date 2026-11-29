@@ -1,8 +1,17 @@
 {
   "name": "action-rpg",
-  "title": "Action RPG",
-  "blurb": "A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet.",
+  "title": "Melee RPG",
+  "blurb": "Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment.",
   "genre": "action-rpg",
-  "aliases": ["diablo", "arpg", "hack-and-slash", "dungeon-crawler", "action-rpg"],
-  "kit": true
+  "aliases": [
+    "diablo",
+    "arpg",
+    "hack-and-slash",
+    "dungeon-crawler",
+    "action-rpg",
+    "gothic-ii",
+    "gothic 2"
+  ],
+  "kit": true,
+  "referenceGame": "gothic-ii"
 }

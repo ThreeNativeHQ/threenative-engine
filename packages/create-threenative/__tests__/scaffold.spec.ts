@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  copyFile,
   cp,
   lstat,
   mkdir,
@@ -139,8 +140,8 @@ const PACK_GENERATED_PAGES: readonly string[] = ["capability-reference.md"];
 const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   // scaffold-pin:begin
   "action-rpg": {
-    shared: "5ed820a6cc2837418d48324574a5407b258da0647056d95463002c4566119900",
-    kit: "effe200d4ff3dd5598bc5e2c9dffc0801d3ee3976179565ed48c858c726c8c4f",
+    shared: "09660c8f8cab30f29c818c901e847a745222efe7cf358ddbfbe9c68be899bbab",
+    kit: "c337a6b82da937464f4d688aa5e2e7f7a66d4a23c9ac62f82d74de978734972d",
   },
   adventure: {
     shared: "de762ef427f6d817cb125e80742b3200270927f304e66888e241e842816ab5bb",
@@ -159,8 +160,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "0c7341c93eb5545c9023f1ce517f62332d062900d0484e5f485ec7bb034f8197",
   },
   farming: {
-    shared: "5e3afef49987132d10ccc1a7d65a745e85e988d441b15ba0c9f233bdefe20ed0",
-    kit: "e866a87aec1dc2289c96d3e9d4e2a84d466fd3a46238b76e1dd62dbb4df060c1",
+    shared: "69b0fe01255060e84cb97d975b2bab446743af1b0a14350117ddf1b0bfb0d860",
+    kit: "29fa6270f16bc5a87a63dbd61e811fb2aaa868fcf65b1f7c2ac289f0f7e86cd2",
   },
   flight: {
     shared: "4c2b73541bd688bc310b9c80c8020e20a9d4962657db032dacae000852b36407",
@@ -175,8 +176,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "d953e4d1b948f74043a7c903d2c30961abfc0d87c97404a73e5614cb53eb9e26",
   },
   minimal: {
-    shared: "a32fd2570304078f76ace52c3b0be0a6ba109fd91558c4622f477ffda02b1b08",
-    kit: "df81c177c5fb65c03f131f684bed0c1979df91fa6af51e9a6998f28e876f8a70",
+    shared: "edf2789f5251fb5224e6a2eef1357d64125d239ee3ceb0df0bb608cf91e90e84",
+    kit: "b96ecca27553ed18b947a61e9e926deb6f28782fea225f67b50081db1a05c365",
   },
   "open-world": {
     shared: "0384563bd4aa4afc2076c4f6475388afa34d2e47eb7bafa23c72e1ae92925e57",
@@ -191,8 +192,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "581c64bc3e8f0f42fd64f13a7e1a8ad098619926583775f197af8c03b39dc30d",
   },
   puzzle: {
-    shared: "48fb9836550132030d8f36c6157a077d50b43229a849de70b8e814ab92bb3e39",
-    kit: "65997733a7e32c6d06fcbc70623f2cab7d103a46f91f82c8072cc54f8673e24b",
+    shared: "87e42d8351f3cd95b73f3b028cd5d1ef1c777c7fbbffda4bf8b39b77946ce9c7",
+    kit: "ec16b3c5f051de636c252db196290aab96260417d10e8ef85e29e776f3b5e550",
   },
   racing: {
     shared: "eb9f1837edcb11e7edb86740fa8cd6f35214fbca8f6250271d7bb4db7d33886b",
@@ -219,8 +220,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "03d2635c7861e08ecd960cf8bbf8ff6f6e315c5cb0c2446de5e8cce43f6abc71",
   },
   runner: {
-    shared: "7e8ecbf3b6cfae216cd3b61cccda8953389240b4ef8e9fa7372e45c12c93f66c",
-    kit: "2e60389efcf8932ab398f98dfcf7799c9564f080ff827ad5c1b72e216fc2e692",
+    shared: "bf9621d13c850257f0e2d635233e26113d5574fa75b44b23d8c90238a8378028",
+    kit: "5d56cf351c8eb8b6737bc34c0d0abea45b4b289b4ae999dc9f067f90138d94ff",
   },
   sailing: {
     shared: "82347e7fbdfbd8ea169ef1a1384bd1096f67eae379f8525fe83d08bcc65672bb",
@@ -235,8 +236,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "3ced3edcc7df833d4889e46d4c1de373d58016f9600f9c2bb34b112375df8c90",
   },
   starter: {
-    shared: "50288fb3633d164cfbc57d001ddad523762193a92b2fffbb2dbfa71188847bfd",
-    kit: "d6a956e73460b4cc114d4fd2286e5f7e8b2ff9c87d9ee9e88aac5ecc2ec74ffc",
+    shared: "545ee099af21d4707a27aaffd458ddca4f949999ca8fb479f19b080e981d724d",
+    kit: "b6ad2de5d5b478da5fbf101f12a88b6c551768dda551fce06fc6d0062277595a",
   },
   stealth: {
     shared: "f7fb4a3639bb645510bb89aae8aa923509146ac4de140ffad1c67741b4ff4f3d",
@@ -872,12 +873,16 @@ describe("create-threenative", () => {
   it("keeps the starter's shipped assets mobile-shippable", async () => {
     // Decoder-free mobile cooking may emit raw ASTC, while Basis and Meshopt still need decoders.
     // Check the produced KTX2 headers rather than treating every KTX2 as Basis.
-    const root = await makeTempDir("threenative-scaffold-mobile-");
+    const temporary = await makeTempDir("threenative-scaffold-mobile-");
     try {
-      await mkdir(path.join(root, "assets"), { recursive: true });
-      await cp(path.join(TEMPLATE_ROOT, "starter", "assets"), path.join(root, "assets"), {
-        recursive: true,
-      });
+      const { target: root } = await createProject(
+        { install: false, target: "game", template: "starter" },
+        temporary,
+      );
+      await copyFile(
+        path.resolve("test-support/fixtures/native-proof.png"),
+        path.join(root, "assets/native-proof.png"),
+      );
       // The web cook resolves three's Basis transcoder from the project, as a scaffold would.
       await mkdir(path.join(root, "node_modules"));
       await symlink(
@@ -942,10 +947,11 @@ describe("create-threenative", () => {
       const web = JSON.parse(
         await readFile(path.join(root, "public", "assets.manifest.json"), "utf8"),
       ) as { entries: Record<string, { output: string }> };
+      expect(web.entries["mannequin-combat.glb"]?.output).toMatch(/\.glb$/u);
       expect(web.entries["native-proof.png"]?.output).toMatch(/\.png$/u);
       expect(web.entries["web-codec-proof.png"]?.output).toMatch(/\.ktx2$/u);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(temporary, { recursive: true, force: true });
     }
   });
 
@@ -979,25 +985,20 @@ describe("create-threenative", () => {
           await readFile(path.join(repoRoot, source)),
         );
       }
-      // The whole point of the cut (PRD-449): a new game proves itself with four scenarios, and
-      // the engine's own guards live outside the template. The directories are the contract here;
-      // the tree pin owns which files must exist.
+      // The starter ships its gameplay and performance scenarios. Engine guards live in the harness.
       expect(
         (await readdir(path.join(result.target, "playtests"))).filter((name) =>
           name.endsWith(".playtest.json"),
         ),
       ).toEqual([
         "movement.playtest.json",
+        "performance.playtest.json",
         "play.playtest.json",
         "production-readiness.playtest.json",
         "restart-loading.playtest.json",
         "survives.playtest.json",
       ]);
-      // A scaffolded project must land with audio every target can decode, WAV included, or its
-      // first `--target android` build installs and shows nothing.
-      const pickupAudio = await readFile(path.join(result.target, "assets/pickup.wav"));
-      expect(pickupAudio.subarray(0, 4).toString("ascii")).toBe("RIFF");
-      expect(pickupAudio.subarray(8, 12).toString("ascii")).toBe("WAVE");
+      expect(await readdir(path.join(result.target, "assets"))).toEqual(["mannequin-combat.glb"]);
       const agents = await readFile(path.join(result.target, "AGENTS.md"), "utf8");
       expect(agents).toContain("my-game");
       expect(agents).not.toContain("__PROJECT_NAME__");
@@ -1033,9 +1034,8 @@ describe("create-threenative", () => {
         { install: false, target: "my-game", template: "starter" },
         root,
       );
-      await expect(
-        readFile(path.join(result.target, "assets/native-proof.glb")),
-      ).resolves.toBeTruthy();
+      const model = await readFile(path.join(result.target, "assets/mannequin-combat.glb"));
+      expect(model.subarray(0, 4).toString("ascii")).toBe("glTF");
       const gitignore = await readFile(path.join(result.target, ".gitignore"), "utf8");
       expect(gitignore).toContain("public/assets.manifest.json");
       for (const absent of ["assets/.gitkeep", "public/assets.manifest.json"]) {

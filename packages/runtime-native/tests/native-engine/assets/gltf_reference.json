@@ -2,7 +2,7 @@
  "three": "0.185.1",
  "files": [
   {
-   "file": "packages/create-threenative/templates/starter/assets/native-proof.glb",
+   "file": "test-support/fixtures/native-proof.glb",
    "nodes": [
     {
      "name": "",

@@ -2,10 +2,16 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { type DataTexture, type FogExp2, Scene, Texture } from "three";
+import { DataTexture, FogExp2, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setupSky as setupRtsSky } from "../templates/rts/src/render/sky.js";
-import { bakeSkyRadiance } from "../templates/starter/src/render/atmosphere.js";
+import {
+  SUN_ILLUMINANCE,
+  SUN_KELVIN,
+  bakeSkyRadiance,
+  temperatureColour,
+  viewDistanceSkyLight,
+} from "../templates/starter/src/render/atmosphere.js";
 import { cloudTextures } from "../templates/starter/src/render/clouds.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
 import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../templates/starter/src/render/sky.js";
@@ -32,14 +38,14 @@ function row(texture: DataTexture, y: number): number[] {
 
 describe("starter atmosphere sky", () => {
   afterEach(() => {
-    SKY_OPTIONS.sky = "atmosphere";
+    SKY_OPTIONS.clouds = true;
     SKY_OPTIONS.ground = true;
     SUN_DIRECTION.copy(defaultSun);
   });
 
-  it("lights the scene with a blue sky computed from the atmosphere, not the photograph", () => {
+  it("lights the scene with the clear Rayleigh atmosphere", () => {
     const scene = new Scene();
-    setupSky(scene, undefined, false, true, false);
+    setupSky(scene, false, true, false);
     const environment = scene.environment as DataTexture;
     expect(environment.image.width).toBe(64);
     const height = environment.image.height;
@@ -55,16 +61,24 @@ describe("starter atmosphere sky", () => {
     const nadir = row(environment, 0);
     expect(Math.min(...nadir)).toBeGreaterThan(40);
     expect(nadir[0]).toBeGreaterThanOrEqual(nadir[2] ?? 0);
-    // The fog has no colour of its own: it takes the sky's, a blue-grey, not the photo palette grey.
-    const fog = (scene.fog as FogExp2).color;
-    expect(fog.b).toBeGreaterThan(fog.r);
+    // The same distant atmosphere lights the height fog.
+    expect(scene.fog).toBeInstanceOf(FogExp2);
+    const fog = scene.fog as FogExp2;
+    const tint = temperatureColour(SUN_KELVIN);
+    const distantLight = viewDistanceSkyLight(SUN_DIRECTION);
+    for (const [index, channel] of fog.color.toArray().entries()) {
+      expect(channel).toBeCloseTo(
+        (distantLight[index] ?? 0) * (tint[index] ?? 0) * SUN_ILLUMINANCE,
+      );
+    }
+    expect(scene.fogNode).not.toBeNull();
     expect(scene.backgroundNode).not.toBeNull();
   });
 
   it("draws Unreal's dark nadir when the game turns the ground stand-in off", () => {
     SKY_OPTIONS.ground = false;
     const scene = new Scene();
-    setupSky(scene, undefined, false, true, false);
+    setupSky(scene, false, true, false);
     expect(Math.max(...row(scene.environment as DataTexture, 0))).toBeLessThan(8);
   });
 
@@ -77,15 +91,18 @@ describe("starter atmosphere sky", () => {
     expect(low.g / low.r).toBeLessThan(high.g / high.r);
   });
 
-  it("keeps the photograph as the named override", () => {
-    SKY_OPTIONS.sky = "photo";
-    const scene = new Scene();
-    const photo = new Texture();
-    setupSky(scene, photo);
-    expect(scene.background).toBe(photo);
-    expect(scene.environment).toBe(photo);
-    expect(setupLighting(new Scene(), renderer).key.color.getHex()).toBe(0xfff1e0);
-    expect(() => setupSky(new Scene())).toThrow(/sky\.jpg/u);
+  it("draws clouds by default and honours the named clear-sky override", () => {
+    const cloudy = new Scene();
+    const clear = new Scene();
+    setupSky(cloudy, true);
+    SKY_OPTIONS.clouds = false;
+    setupSky(clear, true);
+    expect(cloudy.background).toBe(cloudy.environment);
+    expect(clear.background).toBe(clear.environment);
+    expect(cloudy.environment).toBeInstanceOf(DataTexture);
+    expect((cloudy.environment as DataTexture).image.data).not.toEqual(
+      (clear.environment as DataTexture).image.data,
+    );
   });
 });
 
@@ -100,23 +117,27 @@ describe("atmosphere CPU bake cost", () => {
     const bakes = vi.mocked(bakeSkyRadiance);
     SUN_DIRECTION.set(0.31, 0.62, 0.72).normalize();
     const before = bakes.mock.calls.length;
-    setupSky(new Scene(), undefined, true, true, false);
-    setupSky(new Scene(), undefined, true, true, false);
+    setupSky(new Scene(), true, true, false);
+    setupSky(new Scene(), true, true, false);
     expect(bakes.mock.calls.length - before).toBe(1);
     SUN_DIRECTION.set(0.31, 0.64, 0.72).normalize();
-    setupSky(new Scene(), undefined, true, true, false);
+    setupSky(new Scene(), true, true, false);
     expect(bakes.mock.calls.length - before).toBe(2);
   });
 
   it("keeps a cached bake apart from a sky with other inputs", () => {
     SUN_DIRECTION.set(0.2, 0.7, 0.4).normalize();
+    const bakes = vi.mocked(bakeSkyRadiance);
+    const before = bakes.mock.calls.length;
     const clear = new Scene();
     const cloudy = new Scene();
-    setupSky(clear, undefined, true, true, false);
-    setupSky(cloudy, undefined, true, true, true);
-    const clearPixels = (clear.environment as DataTexture).image.data as Uint8Array;
-    const cloudyPixels = (cloudy.environment as DataTexture).image.data as Uint8Array;
-    expect(Buffer.from(cloudyPixels).equals(Buffer.from(clearPixels))).toBe(false);
+    setupSky(clear, true, true, false);
+    setupSky(cloudy, true, true, true);
+    setupSky(new Scene(), true, true, true);
+    expect(bakes.mock.calls.length - before).toBe(2);
+    expect((cloudy.environment as DataTexture).image.data).not.toEqual(
+      (clear.environment as DataTexture).image.data,
+    );
   });
 
   // Captured from the code before the noise loops were hoisted: the same bytes are the same pixels.

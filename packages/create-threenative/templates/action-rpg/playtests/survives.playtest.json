@@ -14,12 +14,13 @@
       "label": "move",
       "press": "ArrowUp",
       "holdTicks": 60,
-      "release": true
+      "release": false
     },
     {
-      "kind": "wait",
+      "kind": "input",
       "label": "settle",
-      "waitTicks": 10,
+      "press": [],
+      "holdTicks": 11,
       "release": true
     }
   ],
@@ -31,6 +32,11 @@
       "runtimeReady": true
     },
     "components": [
+      {
+        "component": "strideSynced",
+        "entity": "player",
+        "atSteps": [{ "label": "move", "equals": true }]
+      },
       {
         "allowTrivial": "GroundSnap settles the player before this movement observation; the finite near-zero clearance is the generated call-site proof.",
         "component": "groundClearance",

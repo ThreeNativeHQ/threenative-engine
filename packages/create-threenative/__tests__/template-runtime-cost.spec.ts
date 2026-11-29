@@ -86,6 +86,14 @@ vi.mock("@threenative/core", async (importOriginal) => {
   // The headless probe has no AudioContext; starter Play registers the bus and plays a
   // pickup buffer, so the fixture doubles exactly that surface — allocation is the target.
   class FixtureAudioBus {
+    readonly listener = {
+      context: {
+        sampleRate: 48000,
+        createBuffer: (_channels: number, length: number) => ({
+          getChannelData: () => new Float32Array(length),
+        }),
+      },
+    };
     play(_buffer: unknown): void {}
     dispose(): void {}
   }
@@ -302,11 +310,11 @@ function sceneContext(
   );
   const assets = {
     audio: (name: string) => Promise.resolve({ name }),
-    // PRD-470: `starter` and `minimal` both load the packaged mannequin, and `Player` refuses a rig
-    // missing one of its five named clips, so the stub hands back a rig for that name and the
-    // proof scene for everything else.
+    // Both mannequin asset names need the clips Player requires. Other models use the proof mesh.
     model: async <T>(name: string): Promise<T> =>
-      (name === "mannequin.glb" ? templatedRig(MANNEQUIN_CLIPS) : { scene: proofScene }) as T,
+      (name === "mannequin.glb" || name === "mannequin-combat.glb"
+        ? templatedRig(MANNEQUIN_CLIPS)
+        : { scene: proofScene }) as T,
     // The no-cache host (dev server, native): the content is built every run, so a scene that keeps
     // generated content through `memo` measures the same work here as it did before PRD-860.
     memo: async <T>(_key: string, build: () => T | Promise<T>): Promise<T> => await build(),

@@ -6,8 +6,7 @@ import {
 export type { IExposureSettings } from "@threenative/core";
 export const exposureSettings: Readonly<IExposureSettings> = {
   ...coreExposureSettings,
-  // A dark room lit by three lanterns: the meter would open about three stops on the black void and
-  // turn the vault into a pale box. It may open half a stop and close two, so the lanterns stay the light.
+  // Limit brightening over the darker grid surfaces and leave room for the meter to dim the sky.
   maxStops: 0.5,
   minStops: -2,
 };

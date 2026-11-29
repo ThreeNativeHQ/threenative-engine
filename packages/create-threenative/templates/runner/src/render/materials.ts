@@ -9,11 +9,9 @@ import {
   DataTexture,
   Float32BufferAttribute,
   LinearMipmapLinearFilter,
-  MathUtils,
   MeshStandardMaterial,
   RepeatWrapping,
   SRGBColorSpace,
-  Vector2,
   Vector3,
 } from "three";
 import { palette } from "./palette.js";
@@ -31,7 +29,7 @@ function gridTexture(base: number, line: number, size = 256): DataTexture {
     for (let x = 0; x < size; x += 1) {
       const major = x < 3 || y < 3;
       const minor = x % minorEvery < 1 || y % minorEvery < 1;
-      const weight = major ? 0.92 : minor ? 0.22 : 0;
+      const weight = major ? 0.92 : minor ? 0.36 : 0;
       seed = (seed * 16807) % 2147483647;
       const grain = 1 + (seed / 2147483647 - 0.5) * 0.04;
       const index = (y * size + x) * 4;
@@ -56,66 +54,6 @@ function gridTexture(base: number, line: number, size = 256): DataTexture {
 }
 
 const _normal = new Vector3();
-
-/**
- * A faint cast-concrete grain as a tangent-space normal map: two octaves of smoothed value noise,
- * tiling every metre like the grid. It is what stops a large flat face reading as an untextured
- * blockout under a low sun — the light breaks up across it instead of sliding off in one tone.
- * Bytes, not a file, so it costs nothing to ship and runs on every target.
- */
-function grainNormalTexture(size = 128): DataTexture {
-  const cells = [8, 32];
-  const lattice = cells.map((count) => {
-    const values = new Float32Array(count * count);
-    let seed = count * 7919;
-    for (let index = 0; index < values.length; index += 1) {
-      seed = (seed * 16807) % 2147483647;
-      values[index] = seed / 2147483647;
-    }
-    return { count, values };
-  });
-  const height = (x: number, y: number): number => {
-    let total = 0;
-    for (const [octave, { count, values }] of lattice.entries()) {
-      const u = (x / size) * count;
-      const v = (y / size) * count;
-      const x0 = Math.floor(u);
-      const y0 = Math.floor(v);
-      const fx = u - x0;
-      const fy = v - y0;
-      const sx = MathUtils.smoothstep(fx, 0, 1);
-      const sy = MathUtils.smoothstep(fy, 0, 1);
-      const at = (i: number, j: number): number =>
-        values[(((j % count) + count) % count) * count + (((i % count) + count) % count)] ?? 0;
-      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
-      const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
-      total += (top + (bottom - top) * sy) * (octave === 0 ? 1 : 0.5);
-    }
-    return total;
-  };
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = height(x + 1, y) - height(x - 1, y);
-      const dy = height(x, y + 1) - height(x, y - 1);
-      _normal.set(-dx * 4, -dy * 4, 1).normalize();
-      const index = (y * size + x) * 4;
-      data[index] = Math.round((_normal.x * 0.5 + 0.5) * 255);
-      data[index + 1] = Math.round((_normal.y * 0.5 + 0.5) * 255);
-      data[index + 2] = Math.round((_normal.z * 0.5 + 0.5) * 255);
-      data[index + 3] = 255;
-    }
-  }
-  const texture = new DataTexture(data, size, size);
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-const grain = grainNormalTexture();
 
 /**
  * Rewrites a geometry's UVs as world metres, projected along each face's dominant axis, so one grid
@@ -145,8 +83,6 @@ export function worldGridUVs<T extends BufferGeometry>(geometry: T): T {
 /** Light grid: the track surface and the ground the arena stands on. */
 export const floorMaterial = new MeshStandardMaterial({
   map: gridTexture(palette.floor, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
   roughness: 0.62,
   metalness: 0,
 });
@@ -154,15 +90,13 @@ export const floorMaterial = new MeshStandardMaterial({
 /** Dark grid: the rails and anything structural. */
 export const structureMaterial = new MeshStandardMaterial({
   map: gridTexture(palette.structure, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
   roughness: 0.7,
   metalness: 0,
 });
 
 /** The one saturated colour: the obstacle. Glossy, so it reflects the sky the track does not. */
 export const propMaterial = new MeshStandardMaterial({
-  color: palette.accent,
+  map: gridTexture(palette.accent, palette.gridLine),
   roughness: 0.45,
   metalness: 0,
 });

@@ -21,7 +21,6 @@ import {
   Mesh,
   type PerspectiveCamera,
   PlaneGeometry,
-  type Texture,
   type Vector3,
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -39,7 +38,7 @@ import {
 } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import type { GameState } from "../state.js";
 
@@ -52,20 +51,15 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   };
 
   #model: IPlayerModel | undefined;
-  #sky: Texture | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
   #post: ReturnType<typeof setupPost> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    [this.#model, this.#sky] = await Promise.all([
-      ctx.assets.model<IPlayerModel>("mannequin.glb"),
-      // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
-      SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
-    ]);
+    this.#model = await ctx.assets.model<IPlayerModel>("mannequin-combat.glb");
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -77,9 +71,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
     if (this.#model === undefined)
-      throw new Error("Play.enter ran before load() loaded mannequin.glb.");
+      throw new Error("Play.enter ran before load() loaded mannequin-combat.glb.");
     const showTouchControls = isMobile() && isTouchscreenAvailable();
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],

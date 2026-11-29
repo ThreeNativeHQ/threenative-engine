@@ -149,11 +149,11 @@ describe("starter visual floor", () => {
 
   it("should keep the metre grid on the same byte layout minimal ships", async () => {
     // Two kits now build the same arena, and a generated project must not get two subtly different
-    // grids. The three grid builders are compared function by function, so a change to one is a
+    // grids. The two grid builders are compared function by function, so a change to one is a
     // change to both.
     const definitions = async (root: string): Promise<string[]> => {
       const source = await readFile(path.join(root, "src/render/materials.ts"), "utf8");
-      return ["gridTexture", "grainNormalTexture", "worldGridUVs"].map((name) => {
+      return ["gridTexture", "worldGridUVs"].map((name) => {
         const start = source.indexOf(`function ${name}`);
         if (start < 0) throw new Error(`${root}/materials.ts has no ${name}.`);
         let depth = 0;
@@ -423,7 +423,7 @@ describe("starter visual floor", () => {
     expect(contrast?.compare?.minDelta).toBeGreaterThanOrEqual(80);
   });
 
-  it("should tell the generated project what the arena is and what replaced the coast", async () => {
+  it("should tell the generated project where the test arena and its grid live", async () => {
     const [arena, play, instructions, mirror] = await Promise.all([
       readFile(path.join(starter, "src/render/arena.ts"), "utf8"),
       readFile(path.join(starter, "src/scenes/Play.ts"), "utf8"),
@@ -431,7 +431,7 @@ describe("starter visual floor", () => {
       readFile(path.join(starter, "CLAUDE.md"), "utf8"),
     ]);
     // The generated instructions are the product: an agent editing this game has to be told the
-    // scene is a test arena and where its parts live, or it will go looking for the coast.
+    // scene is a test arena and where its parts live.
     for (const text of [instructions, mirror]) {
       expect(text).toContain("arena.ts");
       expect(text).toContain("test arena");

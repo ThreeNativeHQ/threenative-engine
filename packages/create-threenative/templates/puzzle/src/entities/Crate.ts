@@ -62,13 +62,9 @@ export class Crate {
   /** Where the drop left it, filled in once the vault has settled. */
   readonly rest = new Vector3();
 
-  constructor(
-    ctx: ICtx<GameState, IPhysicsContext>,
-    material: Material | readonly Material[],
-    options: ICrateOptions,
-  ) {
+  constructor(ctx: ICtx<GameState, IPhysicsContext>, material: Material, options: ICrateOptions) {
     this.kind = options.kind ?? "solid";
-    this.mesh = new Mesh(crateGeometry(), material as Material | Material[]);
+    this.mesh = new Mesh(crateGeometry(), material);
     this.mesh.position.set(options.x, options.y, options.z);
     if (options.quaternion === undefined) this.mesh.rotation.y = options.rotationY ?? 0;
     else this.mesh.quaternion.copy(options.quaternion);
@@ -78,8 +74,6 @@ export class Crate {
     this.rest.copy(this.spawn);
     ctx.add(this.mesh);
     this.body = new RigidBody3D({
-      // A box shape, not `fromMesh`: the merged brace planks would become a convex hull a
-      // centimetre proud of the crate on every face, and a stack of those never sits flush.
       collisionLayer: this.kind === "phase" ? PHASE_LAYER : SOLID_LAYER,
       collisionMask: this.kind === "phase" ? PHASE_MASK : SOLID_MASK,
       // Without a name every body is reported as `physics.body.<n>`, and a `settled` assertion can

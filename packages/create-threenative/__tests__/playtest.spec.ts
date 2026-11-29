@@ -396,8 +396,9 @@ describe("starter playtest proof", () => {
       path.resolve("packages/create-threenative/template-playtests/starter/seed.playtest.json"),
       "utf8",
     );
-    const pickupAudio = await readFile(
-      path.resolve("packages/create-threenative/templates/starter/assets/pickup.wav"),
+    const play = await readFile(
+      path.resolve("packages/create-threenative/templates/starter/src/scenes/Play.ts"),
+      "utf8",
     );
 
     expect(game).toContain("seed: 90210");
@@ -406,10 +407,9 @@ describe("starter playtest proof", () => {
     expect(menu).toContain('send(paused ? "resume" : "pause")');
     expect(game).toContain("game.pause()");
     expect(seed).toContain('"path": "levelX"');
-    // WAV, not OGG. The Android runtime decodes RIFF/WAVE only, so a starter shipping OGG hands
-    // every scaffolded project an `--target android` build that installs and black-screens.
-    expect(pickupAudio.subarray(0, 4).toString("ascii")).toBe("RIFF");
-    expect(pickupAudio.subarray(8, 12).toString("ascii")).toBe("WAVE");
+    expect(play).toContain("makePickupTone(audio.listener.context)");
+    expect(play).toContain("context.createBuffer(1, samples.length, context.sampleRate)");
+    expect(play).toContain('audio.play(pickupAudio, { cue: "pickup" })');
   });
 
   it("should assert the seeded level range instead of a generator draw", async () => {
@@ -459,22 +459,17 @@ describe("starter playtest proof", () => {
     expect(play).not.toContain("ctx.after(0.25,");
   });
 
-  it("should load the packaged texture and GLB through the starter scene", async () => {
+  it("should load and report the packaged combat mannequin through the starter scene", async () => {
     const play = await readFile(
       path.resolve("packages/create-threenative/templates/starter/src/scenes/Play.ts"),
       "utf8",
     );
-    const texture = await readFile(
-      path.resolve("packages/create-threenative/templates/starter/assets/native-proof.png"),
-    );
     const model = await readFile(
-      path.resolve("packages/create-threenative/templates/starter/assets/native-proof.glb"),
+      path.resolve("packages/create-threenative/template-assets/assets/mannequin-combat.glb"),
     );
 
-    expect(play).toContain('ctx.assets.texture("native-proof.png")');
-    expect(play).toContain('ctx.assets.model<{ scene: Group }>("native-proof.glb")');
-    expect(play).toContain("TN_NATIVE_STARTER_ASSETS_LOADED:texture,glb");
-    expect(texture.subarray(1, 4).toString("ascii")).toBe("PNG");
+    expect(play).toContain('await ctx.assets.model<IPlayerModel>("mannequin-combat.glb")');
+    expect(play).toContain("TN_NATIVE_STARTER_ASSETS_LOADED:mannequin-combat.glb");
     expect(model.subarray(0, 4).toString("ascii")).toBe("glTF");
   });
 

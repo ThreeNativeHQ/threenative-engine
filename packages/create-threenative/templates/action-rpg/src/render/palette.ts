@@ -10,7 +10,7 @@ export const palette = {
   gridLine: 0x3a3a3c,
   /** The one saturated colour: chests, dropped loot, and anything else you can touch. */
   accent: 0x2a6cf0,
-  /** The sky photograph's own horizon: distance fades into this, and it is the loading backdrop. */
+  /** Sky horizon: distance fades into this, and it is the loading backdrop. */
   horizon: 0xacb1c1,
 } as const;
 

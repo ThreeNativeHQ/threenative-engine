@@ -3,6 +3,7 @@ import {
   Scene,
   type SceneFrame,
   afterPhysics,
+  createRandom,
   getPlatform,
   isMobile,
   isTouchscreenAvailable,
@@ -10,7 +11,7 @@ import {
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { CastPool, SpellWorld, createFireball } from "@threenative/core/spells";
 import { CollisionShape3D, type IPhysicsContext, buildStaticColliders } from "@threenative/physics";
-import { type PerspectiveCamera, type Texture, Vector3 } from "three";
+import { type PerspectiveCamera, Vector3 } from "three";
 import { Ability } from "../abilities/Ability.js";
 import { Enemy } from "../entities/Enemy.js";
 import type { GameCtx, IMannequin } from "../entities/Fighter.js";
@@ -32,7 +33,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import {
   type IActionRpgVfxOptions,
@@ -97,7 +98,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   };
 
   #mannequin: IMannequin | undefined;
-  #sky: Texture | undefined;
 
   #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
@@ -109,15 +109,13 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // is a constructor call and never a second file to cook.
     // Cloud progress is read beside the models and awaited here, so it is in place before enter()
     // seeds ctx.state from the local cache hydrateProgress left behind.
-    [this.#mannequin, this.#sky] = await Promise.all([
+    [this.#mannequin] = await Promise.all([
       ctx.assets.model<IMannequin>("mannequin-combat.glb"),
-      // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
-      SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
       hydrateProgress(Play.initialState),
     ]);
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -136,7 +134,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     ctx.state.flush();
 
     const camera = ctx.camera as PerspectiveCamera;
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -258,6 +256,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     };
 
     const enemies = new Map<number, Enemy>();
+    // Separate the melee stream from the room and loot so their authoring does not change hit rolls.
+    const meleeRandom = createRandom(ctx.random.state ^ 0x4d454c45);
     const damageStats = new StatBlock(Play.initialState.baseDamage);
     let elapsed = 0;
     let saveRequested = false;
@@ -394,7 +394,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const addEnemy = (
       id: string,
       position: Vector3,
-      options: { readonly boss?: boolean; readonly health?: number } = {},
+      options: { readonly armour?: number; readonly boss?: boolean; readonly health?: number } = {},
     ): Enemy => {
       const enemy = new Enemy(ctx, mannequin, position, player.body.body, {
         ...options,
@@ -406,15 +406,21 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       return enemy;
     };
 
-    const visibleEnemy = addEnemy("enemy.visible", new Vector3(-6.3, 0.78, 0.8), { health: 60 });
+    const visibleEnemy = addEnemy("enemy.visible", new Vector3(-6.3, 0.78, 0.8), {
+      health: 60,
+      armour: 2,
+    });
     const wallEnemy = addEnemy("enemy.behind-wall", new Vector3(-8, 0.78, -3), { health: 30 });
     addEnemy("enemy.room-two", new Vector3(3, 0.78, 0), { health: 24 });
     addEnemy("enemy.room-three", new Vector3(11.5, 0.78, 0), { health: 30 });
-    const boss = addEnemy("boss", new Vector3(16, 0.78, 0), { boss: true, health: 64 });
+    const boss = addEnemy("boss", new Vector3(16, 0.78, 0), { boss: true, health: 64, armour: 4 });
 
     /** The damage half of a swing. The clip is the caller's: a spell and a sword do not play the
      * same animation, and both of them reach this function. */
-    const strike = (amount: number): void => {
+    const strike = (amount: number, melee = false): void => {
+      // Gothic II melee-damage-rolls: one 0–99 roll per swing, common/game/damagecalculator.cpp:139.
+      // 50% talent is this kit's starting value.
+      const glancing = melee && Math.floor(meleeRandom() * 100) >= 50;
       burst(attackVfx, player.attackOrigin(), "vfx-attack");
       const hits = ctx.physics.directSpaceState.intersectShape({
         collisionMask: HOSTILE_LAYER,
@@ -423,19 +429,23 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         shape: ATTACK_SHAPE,
       });
       let hitCount = 0;
+      let lastDamage = 0;
       for (const hit of hits) {
         const enemy = enemies.get(hit.body.id);
-        if (enemy === undefined) continue;
-        enemy.takeDamage(amount);
+        if (enemy === undefined || !enemy.alive) continue;
+        const damage = melee ? enemy.meleeDamage(amount, glancing) : amount;
+        if (damage === 0) continue;
+        enemy.takeDamage(damage);
+        lastDamage = Math.max(lastDamage, damage);
         if (hit.position !== undefined) burst(hitVfx, hit.position, "vfx-hit");
         hitCount += 1;
       }
       const state = ctx.state.getState();
       ctx.state.set({
         damageHits: state.damageHits + hitCount,
-        lastDamage: Math.round(amount),
+        lastDamage,
       });
-      emitPlaytestEvent({ amount: Math.round(amount), entity: "player", name: "attack" });
+      emitPlaytestEvent({ amount: lastDamage, entity: "player", name: "attack" });
     };
 
     const ability = new Ability({
@@ -537,7 +547,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       // A fallen hero swings, casts and rolls no more: the run is over, not the input.
       if (!player.dead) {
         if (frameCtx.input.justPressed("attack") || touch?.attackPressed === true)
-          player.strike(() => strike(Math.round(damageStats.value(elapsed))));
+          player.strike(() => strike(Math.round(damageStats.value(elapsed)), true));
         if (frameCtx.input.justPressed("ability") || touch?.abilityPressed === true) ability.cast();
         if (frameCtx.input.justPressed("dodge") && player.dodge())
           emitPlaytestEvent({ entity: "player", name: "dodged" });

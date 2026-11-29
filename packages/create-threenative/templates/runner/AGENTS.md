@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Endless runner, the runner kit)
+# AGENTS.md — __PROJECT_NAME__ (Obstacle Runner, the runner kit)
 
-Three lanes, a track that builds itself ahead of you, and obstacles that end the run. Routing words: endless-runner. `CLAUDE.md` is a copy of this file.
+Switch lanes and jump over obstacles on a track that builds ahead of you. Routing words: endless-runner, runner, lane-runner. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -38,13 +38,17 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `physics.ts`, `render/`, `scenes/`, `state.ts`, `track.ts`, `ui/`.
-5 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+6 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-runner.md`.
 <!-- /shared -->
 
 `src/track.ts` is a ring of six chunks moved and rewritten, never rebuilt: each chunk's obstacle `InstancedMesh` is built once at a fixed slot count and its matrices are rewritten on recycle.
 This repository owns the track, runner, obstacles, dust and HUD.
+
+Keys: A/D or left/right switch lanes; Space jumps; R restarts.
+
+No mapped reverse-engineer card covers this mechanic.
 
 <!-- shared: kit-commands -->
 ## Commands

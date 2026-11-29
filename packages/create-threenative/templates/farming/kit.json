@@ -1,7 +1,7 @@
 {
   "name": "farming",
-  "title": "Farm life",
-  "blurb": "A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep.",
+  "title": "Crop Cycle",
+  "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
   "genre": "farming",
   "aliases": [
     "harvest-moon",
@@ -12,5 +12,6 @@
     "farm-sim",
     "life-sim"
   ],
-  "kit": true
+  "kit": true,
+  "referenceGame": "harvest-moon-64"
 }
