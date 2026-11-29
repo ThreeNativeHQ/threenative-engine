@@ -88,7 +88,7 @@ catalogs:
       specifier: 0.8.3
       version: 0.8.3
     jspeg:
-      specifier: https://codeload.github.com/Alpaq92/JsPeg/tar.gz/a816a3999a6fa87a2b5f0ca86d17303a21a556f5
+      specifier: npm:@threenative/jspeg@0.1.0
       version: 0.1.0
     pngjs:
       specifier: 7.0.0
@@ -1155,7 +1155,7 @@ importers:
         version: 0.4.4
       jspeg:
         specifier: 'catalog:'
-        version: https://codeload.github.com/Alpaq92/JsPeg/tar.gz/a816a3999a6fa87a2b5f0ca86d17303a21a556f5
+        version: '@threenative/jspeg@0.1.0'
       ktx-parse:
         specifier: ^1.1.0
         version: 1.1.0
@@ -1587,7 +1587,7 @@ importers:
   packages/runtime-native:
     dependencies:
       '@threenative/assets':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../assets
       '@threenative/core':
         specifier: workspace:*
@@ -3107,6 +3107,10 @@ packages:
   '@threenative/core@0.2.0':
     resolution: {integrity: sha512-lU48NtvdoLveV3AP6XcVwCHgGvjXOUPmG4BGvPn9cb1JQUBlPZi8ZRKqRLgghCQ/cejyEdeA7WcWpLbvkBCWaA==}
 
+  '@threenative/jspeg@0.1.0':
+    resolution: {integrity: sha512-dZIpAs+F6cXT+Lp0UCt/D/IkuNXYmi5JYAQXM89zE7l6hYhsAgl2kdiiHxeAP9qCcDUGCtUvSeoaNMtLP34UQw==}
+    engines: {node: '>=16'}
+
   '@threenative/playtest@0.2.0':
     resolution: {integrity: sha512-k44rk+aIeNDs+cGJHnuzVGiS7arXH+/ul1KPEKDz5NEIYghKCG9TQ40k6FdqPouNTxByRjJOPyQ7tIFyz0QJ5A==}
     hasBin: true
@@ -4024,11 +4028,6 @@ packages:
     resolution: {integrity: sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==}
     engines: {node: '>=6'}
     hasBin: true
-
-  jspeg@https://codeload.github.com/Alpaq92/JsPeg/tar.gz/a816a3999a6fa87a2b5f0ca86d17303a21a556f5:
-    resolution: {tarball: https://codeload.github.com/Alpaq92/JsPeg/tar.gz/a816a3999a6fa87a2b5f0ca86d17303a21a556f5}
-    version: 0.1.0
-    engines: {node: '>=16'}
 
   keyv@5.6.0:
     resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}
@@ -5984,6 +5983,8 @@ snapshots:
       - react
       - use-sync-external-store
 
+  '@threenative/jspeg@0.1.0': {}
+
   '@threenative/playtest@0.2.0(playwright@1.62.1)(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))':
     dependencies:
       pngjs: 7.0.0
@@ -6935,8 +6936,6 @@ snapshots:
   json-stable-stringify-without-jsonify@1.0.1: {}
 
   json5@2.2.3: {}
-
-  jspeg@https://codeload.github.com/Alpaq92/JsPeg/tar.gz/a816a3999a6fa87a2b5f0ca86d17303a21a556f5: {}
 
   keyv@5.6.0:
     dependencies:

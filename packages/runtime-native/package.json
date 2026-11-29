@@ -1,6 +1,6 @@
 {
   "name": "@threenative/runtime-native",
-  "version": "0.3.27",
+  "version": "0.3.28",
   "description": "ThreeNative-owned native host for desktop and Android",
   "keywords": [
     "threenative",
@@ -113,7 +113,7 @@
   "dependencies": {
     "pngjs": "catalog:",
     "@threenative/core": "workspace:*",
-    "@threenative/assets": "workspace:*",
+    "@threenative/assets": "workspace:^",
     "@threenative/three-native": "workspace:*",
     "esbuild": "catalog:",
     "typescript": "catalog:"
