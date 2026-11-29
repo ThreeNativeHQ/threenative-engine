@@ -1,0 +1,231 @@
+{
+  "name": "grid-step-moves-one-tile-and-walls-block",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "corner",
+      "press": "Digit9",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "at-corner",
+      "waitTicks": 10,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "push-west",
+      "press": "ArrowLeft",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "pushed-west",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "push-north",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "pushed-north",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "stepping",
+      "press": "ArrowRight",
+      "holdTicks": 6,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "in-stride",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "stepped",
+      "waitTicks": 66,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "step-south",
+      "press": "ArrowDown",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "stepped-south",
+      "waitTicks": 70,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "tileX",
+        "atSteps": [
+          {
+            "label": "at-corner",
+            "equals": 1
+          },
+          {
+            "label": "pushed-north",
+            "equals": 1
+          },
+          {
+            "label": "stepped",
+            "equals": 2
+          },
+          {
+            "label": "stepped-south",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "tileY",
+        "atSteps": [
+          {
+            "label": "at-corner",
+            "equals": 2
+          },
+          {
+            "label": "pushed-north",
+            "equals": 2
+          },
+          {
+            "label": "stepped",
+            "equals": 2
+          },
+          {
+            "label": "stepped-south",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "bumps",
+        "atSteps": [
+          {
+            "label": "at-corner",
+            "equals": 0
+          },
+          {
+            "label": "pushed-west",
+            "equals": 1
+          },
+          {
+            "label": "pushed-north",
+            "equals": 2
+          },
+          {
+            "label": "stepped-south",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "steps",
+        "atSteps": [
+          {
+            "label": "pushed-north",
+            "equals": 0
+          },
+          {
+            "label": "stepped",
+            "equals": 1
+          },
+          {
+            "label": "stepped-south",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "pushed-north",
+            "equals": 0
+          },
+          {
+            "label": "stepped",
+            "equals": 1
+          },
+          {
+            "label": "stepped-south",
+            "equals": 2
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "in-stride",
+            "equals": "Jog_Fwd_Loop"
+          },
+          {
+            "label": "stepped-south",
+            "equals": "Idle_Loop"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1694,6 +1694,49 @@
       "effect-follows-contact": "no skinned clip plays on a key press, so there is no contact window to sample"
     }
   },
+  "roguelike": {
+    "subject": "player",
+    "move": ["KeyD", "KeyA", "KeyW", "KeyS"],
+    "explore": {
+      "actions": ["Space", "KeyE"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "floor",
+          "equals": 1
+        },
+        {
+          "id": "state",
+          "path": "hp",
+          "equals": 30
+        },
+        {
+          "id": "state",
+          "path": "turn",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "carried",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "runs",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "action-clip-completes": "a strike is a bump into a monster, not a key press, so no key plays a clip from the spawn. The melee playtest checks Punch_Jab at the strike.",
+      "effect-follows-contact": "there is no effect object: the strike resolves on the turn, and monster-bump-attack-and-answer proves the contact",
+      "engine-cost": "Bridge, traversal and transform counters need their own measured bounds. The performance scenario covers frame time, draws and triangles."
+    },
+    "feet": ["ball_l", "ball_r"]
+  },
   "metroidvania": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],

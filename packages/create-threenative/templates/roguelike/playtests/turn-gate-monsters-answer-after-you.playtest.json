@@ -1,0 +1,166 @@
+{
+  "name": "turn-gate-monsters-answer-after-you",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "monster-near",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "quiet",
+      "waitTicks": 90,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "wait-1",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "answered-1",
+      "waitTicks": 70,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "wait-2",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "mid-turn",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "ignored",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "answered-2",
+      "waitTicks": 70,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "quiet",
+            "equals": 0
+          },
+          {
+            "label": "answered-1",
+            "equals": 1
+          },
+          {
+            "label": "answered-2",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "nearest",
+        "atSteps": [
+          {
+            "label": "monster-near",
+            "equals": 4
+          },
+          {
+            "label": "quiet",
+            "equals": 4
+          },
+          {
+            "label": "answered-1",
+            "equals": 3
+          },
+          {
+            "label": "answered-2",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "monsterSteps",
+        "atSteps": [
+          {
+            "label": "quiet",
+            "equals": 0
+          },
+          {
+            "label": "answered-1",
+            "equals": 1
+          },
+          {
+            "label": "answered-2",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "gate",
+        "atSteps": [
+          {
+            "label": "mid-turn",
+            "equals": "acting"
+          },
+          {
+            "label": "answered-2",
+            "equals": "player"
+          }
+        ]
+      }
+    ]
+  }
+}

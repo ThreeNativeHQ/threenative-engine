@@ -1,0 +1,116 @@
+{
+  "name": "monster-spawn-timer-adds-a-far-monster",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "timer-one",
+      "press": "Digit8",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "set",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "pass",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "passed",
+      "waitTicks": 70,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "monsters",
+        "atSteps": [
+          {
+            "label": "set",
+            "equals": 5
+          },
+          {
+            "label": "passed",
+            "equals": 6
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "spawnTimer",
+        "atSteps": [
+          {
+            "label": "set",
+            "equals": 1
+          },
+          {
+            "label": "passed",
+            "equals": 62
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "lastSpawnDistance",
+        "atSteps": [
+          {
+            "label": "passed",
+            "equals": 24
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "passed",
+            "equals": 1
+          }
+        ]
+      }
+    ]
+  }
+}

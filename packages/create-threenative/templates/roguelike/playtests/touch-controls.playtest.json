@@ -1,0 +1,54 @@
+{
+  "name": "touch-controls-retap-after-a-turn",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": { "id": "state", "path": "runTime", "gte": 0.5 },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "first-tap",
+      "pointers": [{ "id": 7, "x": 0.9266, "y": 0.6583 }],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "label": "can-act-again",
+      "waitForResource": { "id": "state", "path": "gate", "equals": "player" },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "second-tap",
+      "pointers": [{ "id": 8, "x": 0.9266, "y": 0.6583 }],
+      "holdTicks": 2,
+      "release": true
+    },
+    { "kind": "wait", "label": "settled", "waitTicks": 25, "release": true }
+  ],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "noNetworkErrors": true, "runtimeReady": true },
+    "resources": [
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [{ "label": "can-act-again", "equals": 1 }, { "label": "settled", "equals": 2 }]
+      }
+    ],
+    "visibility": [
+      {
+        "entity": "touch-controls",
+        "present": true,
+        "allowTrivial": "The turn counter proves both touches reached the authored controls."
+      }
+    ]
+  }
+}

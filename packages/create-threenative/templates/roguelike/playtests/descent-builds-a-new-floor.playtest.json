@@ -1,0 +1,182 @@
+{
+  "name": "descent-builds-a-new-floor",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "gate",
+        "equals": "player"
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "stairs-1",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "down-1",
+      "press": "ArrowRight",
+      "holdTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "floor-2",
+      "waitTicks": 150,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "stairs-2",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "down-2",
+      "press": "ArrowRight",
+      "holdTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "floor-3",
+      "waitTicks": 150,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "layout",
+        "atSteps": [
+          {
+            "label": "ready",
+            "equals": 1475
+          },
+          {
+            "label": "floor-2",
+            "equals": 21469
+          },
+          {
+            "label": "floor-3",
+            "equals": 25689
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "floor",
+        "atSteps": [
+          {
+            "label": "ready",
+            "equals": 1
+          },
+          {
+            "label": "floor-2",
+            "equals": 2
+          },
+          {
+            "label": "floor-3",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "itemsOnFloor",
+        "atSteps": [
+          {
+            "label": "ready",
+            "equals": 8
+          },
+          {
+            "label": "floor-2",
+            "equals": 7
+          },
+          {
+            "label": "floor-3",
+            "equals": 8
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "monsters",
+        "atSteps": [
+          {
+            "label": "ready",
+            "equals": 5
+          },
+          {
+            "label": "floor-2",
+            "equals": 5
+          },
+          {
+            "label": "floor-3",
+            "equals": 5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "tileX",
+        "atSteps": [
+          {
+            "label": "ready",
+            "equals": 3
+          },
+          {
+            "label": "floor-2",
+            "equals": 2
+          },
+          {
+            "label": "floor-3",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "bestFloor",
+        "atSteps": [
+          {
+            "label": "floor-3",
+            "equals": 3
+          }
+        ]
+      }
+    ]
+  }
+}

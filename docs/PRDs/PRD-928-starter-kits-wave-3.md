@@ -55,7 +55,7 @@ with no 3D source left moves to the report, never to an invented card.
 
 - [x] `arena-fighter` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=arena-fighter pnpm exec tsx scripts/verify-template-playtests.ts` on `d32375286`: 13/13 scenarios, real-frame boot and 7/7 declared contract rows pass; Gemini APPROVE round 2; throw and throw break not built (no 3D card grounds a grab throw, `bushido-blade` `sub-weapon-throw`)
 - [ ] `survival-crafting` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=survival-crafting pnpm exec tsx scripts/verify-template-playtests.ts`
-- [ ] `roguelike` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=roguelike pnpm exec tsx scripts/verify-template-playtests.ts`
+- [x] `roguelike` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=roguelike pnpm exec tsx scripts/verify-template-playtests.ts` on `cef05071f`: 12/12 scenarios, real-frame boot and 6/6 enabled contract rows pass (headed NVIDIA WebGPU, exit 0); assets only `mannequin-combat.glb`; fresh Opus review APPROVE (Gemini out of quota)
 - [ ] `turn-based-tactics` passes its playtests and the kit contract. proof: `TN_TEMPLATE_ONLY=turn-based-tactics pnpm exec tsx scripts/verify-template-playtests.ts`
 
 ### Phase 3 — Registration and review
