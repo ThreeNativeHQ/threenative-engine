@@ -116,6 +116,49 @@ describe("the game boots at the device's real density by default", () => {
     }
   });
 
+  it("leaves a CSS-sized canvas free to follow its page at ratio 1", async () => {
+    // At ratio 1 and scale 1 the buffer equals the layout, so a real layout reads exactly like an
+    // echo. Pinning it froze Midway's canvas at its boot size: fullscreen left a band below it.
+    const devicePixelRatio = globalThis.devicePixelRatio;
+    const observer = globalThis.ResizeObserver;
+    const callbacks: (() => void)[] = [];
+    Object.defineProperty(globalThis, "devicePixelRatio", { configurable: true, value: 1 });
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      value: class {
+        constructor(callback: () => void) {
+          callbacks.push(callback);
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    });
+    try {
+      let layout: [number, number] = [1280, 640];
+      const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
+      Object.defineProperties(canvas, {
+        clientWidth: { configurable: true, get: () => layout[0] },
+        clientHeight: { configurable: true, get: () => layout[1] },
+        parentElement: { configurable: true, value: null },
+        style: { configurable: true, value: { width: "", height: "" } },
+      });
+      const booted = await bootGame({}, canvas as HTMLCanvasElement);
+      // The observer's first report after `observe` carries the same size.
+      for (const callback of callbacks) callback();
+      expect(canvas.style).toMatchObject({ width: "", height: "" });
+      layout = [1600, 900];
+      for (const callback of callbacks) callback();
+      expect(booted.setSizeCalls.at(-1)?.slice(0, 2)).toEqual([1600, 900]);
+      await booted.stop();
+    } finally {
+      Object.defineProperty(globalThis, "devicePixelRatio", {
+        configurable: true,
+        value: devicePixelRatio,
+      });
+      Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: observer });
+    }
+  });
+
   it("multiplies the logical canvas by devicePixelRatio without being told", async () => {
     const devicePixelRatio = globalThis.devicePixelRatio;
     Object.defineProperty(globalThis, "devicePixelRatio", { configurable: true, value: 2 });
