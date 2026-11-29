@@ -58,7 +58,7 @@ export const KART_FEEL = {
    * (`player_controller.c:1123-1140`, `:3094`). */
   miniTurboTicks: 31,
   miniTurbo: 580 / 4096,
-  /** The boost item and the boost pad: 80 ticks at +400/4096, eased in at 50% a tick, then −10% a
+  /** The nitro can and the boost pad: 80 ticks at +400/4096, eased in at 50% a tick, then −10% a
    * tick (`effects.c:547`, `player_controller.c:1120`, `:3117`). */
   boostTicks: 80,
   boost: 400 / 4096,
@@ -69,26 +69,9 @@ export const KART_FEEL = {
   wallThrottle: 18,
   /** Half the kart's width, for the wall line. */
   halfWidth: 0.85,
-  /** A shot tumble, in ticks (`effects.c:197-224`). */
+  /** A burr spin and an acorn tumble, in ticks (`effects.c:375-394`, `:197-224`). */
+  spinTicks: 90,
   tumbleTicks: 103,
-  /** The spin-out: yaw per tick by table index (`mk64: src/effects.c:324`), the index it starts at
-   * (`:274`), and the degrees of one full turn, 0x168 (`:343`). Each completed turn drops the
-   * index; below zero the spin ends and the saved heading comes back. 12°, 6°, 6° is 150 ticks. */
-  spinSteps: [6, 6, 12, 9, 10],
-  spinStart: 2,
-  spinTurn: 360,
-  /** The draft: it needs 50 of 70.7 display units of speed (`mk64: src/player_controller.c:1716`),
-   * a wake kart inside a 70-unit reach at 10° with a 10-unit near edge at 40° (`src/render_player.c:155`,
-   * `:159`), 0x3D updates in it (`player_controller.c:1734`), then 580/4096 of drive force eased in
-   * at 1% a tick (`:3101`). A unit is 24 m/s / (5.89 units a tick · 60): the kit's speed scale. */
-  draftMinFraction: 50 / 70.7,
-  draftReach: 70 * (24 / (5.89 * 60)),
-  draftHalfAngle: (10 * Math.PI) / 180,
-  draftNearReach: 10 * (24 / (5.89 * 60)),
-  draftNearAngle: (40 * Math.PI) / 180,
-  draftTicks: 0x3d,
-  draft: 580 / 4096,
-  draftEase: 0.01,
 } as const;
 
 export type EngineClass = keyof typeof KART_FEEL.topSpeed;
@@ -171,27 +154,9 @@ export class Kart {
   catchUp = 0;
   /** A CPU behind the pace sets this each tick. */
   catchingUp = false;
-  /** The spin-out's table index (2, 1, 0), or −1 when not spinning; the heading it will restore. */
-  spinStage = -1;
-  spinHeading = 0;
-  #spinTurned = 0;
-  /** The index of each stage a spin finished, newest last (kept short), and spins restored. */
-  readonly spinStages: number[] = [];
-  spinRestores = 0;
-  /** How far the heading was from the saved one when the spin ended, radians. */
-  restoreGap = 0;
+  spinTicks = 0;
   tumbleTicks = 0;
-  /** True for the player's kart only: the draft is a human-kart rule (`player_controller.c:3101`). */
-  human = false;
-  /** Set by the race each tick: another kart sits in this kart's wake. */
-  inWake = false;
-  /** Updates spent in the wake, the flag it raises at 0x3D, the drive force it adds, and the log. */
-  draftTicks = 0;
-  drafting = false;
-  draft = 0;
-  draftRaises = 0;
-  draftSeconds = 0;
-  /** Seconds the last trap spin or shot tumble lasted. */
+  /** Seconds the last burr spin or acorn tumble lasted. */
   hitSeconds = 0;
   /** Visual spin angle while hit, radians. */
   spinAngle = 0;
@@ -235,7 +200,7 @@ export class Kart {
   }
 
   get hit(): boolean {
-    return this.spinStage >= 0 || this.tumbleTicks > 0;
+    return this.spinTicks > 0 || this.tumbleTicks > 0;
   }
 
   /** Slip angle in radians: where the nose points against where the kart goes. */
@@ -263,7 +228,7 @@ export class Kart {
     this.#roadVy = 0;
   }
 
-  /** The boost item, a boost pad or a rocket start: throttle pinned to top for 80 ticks. */
+  /** The nitro can, a boost pad or a rocket start: throttle pinned to top for 80 ticks. */
   startBoost(): void {
     this.boostTicks = KART_FEEL.boostTicks;
     this.counts.boosts += 1;
@@ -271,12 +236,10 @@ export class Kart {
     this.boostPeak = this.speed;
   }
 
-  /** A trap: the staged spin-out, 2.5 s. Saves the heading, ends any drift and boost. */
+  /** A burr: a 1.5 s spin. Ends any drift and boost. */
   spinOut(): void {
     if (this.hit) return;
-    this.spinStage = KART_FEEL.spinStart;
-    this.#spinTurned = 0;
-    this.spinHeading = this.yaw;
+    this.spinTicks = KART_FEEL.spinTicks;
     this.counts.spins += 1;
     this.hitSeconds = 0;
     this.#endDrift(false);
@@ -284,7 +247,7 @@ export class Kart {
     this.miniTurboTicks = 0;
   }
 
-  /** A shot: a 1.7 s tumble that brings the kart to a stop. */
+  /** An acorn: a 1.7 s tumble that brings the kart to a stop. */
   tumble(): void {
     if (this.hit) return;
     this.tumbleTicks = KART_FEEL.tumbleTicks;
@@ -311,9 +274,10 @@ export class Kart {
     let brake = input.brake;
     let steer = Math.max(-1, Math.min(1, input.steer));
     if (this.hit) this.hitSeconds += dt;
-    if (this.spinStage >= 0) {
-      this.#spin(ticks);
-      // A human kart loses 1 a tick of speed while it spins (`effects.c:332`); the pedal drains by it.
+    if (this.spinTicks > 0) {
+      this.spinTicks = Math.max(0, this.spinTicks - ticks);
+      // 360° at 12°/tick, then 360° at 6°/tick.
+      this.spinAngle += (this.spinTicks > 60 ? 12 : 6) * DEG * ticks;
       this.throttle = Math.max(0, this.throttle - f.coast * ticks);
       throttle = false;
       brake = false;
@@ -338,7 +302,7 @@ export class Kart {
     // Drag: the surface plus slip, eased in at 5% a tick.
     const slipDeg = Math.abs(this.slip) / DEG;
     let dragTarget = this.grounded ? SURFACE_DRAG[this.surface] : 0;
-    if (Math.abs(this.speed) > this.#topSpeed * 0.11 && this.spinStage < 0)
+    if (Math.abs(this.speed) > this.#topSpeed * 0.11)
       dragTarget += slipDeg * (this.drifting ? f.driftDrag : f.turnDrag);
     this.drag += (dragTarget - this.drag) * (1 - (1 - f.dragEase) ** ticks);
 
@@ -354,16 +318,15 @@ export class Kart {
     if (this.catchingUp) this.catchUp += (f.catchUp - this.catchUp) * (1 - 0.5 ** ticks);
     else this.catchUp *= 0.9 ** ticks;
 
-    this.#updateDraft(ticks, dt);
     // Speed chases the throttle's terminal speed: ∝ throttle², less drag, plus the boosts. The
-    // boost item skips the drag (`player_controller.c:3117`). In the air the speed holds.
+    // nitro can skips the drag (`player_controller.c:3117`). In the air the speed holds.
     if (this.grounded) {
       const resist = this.boostTicks > 0 ? 0 : this.drag;
       let target =
         this.#topSpeed *
         (this.throttle / top) ** 2 *
         Math.max(0, 1 - resist) *
-        (1 + this.boost + this.miniTurbo + this.catchUp + this.draft);
+        (1 + this.boost + this.miniTurbo + this.catchUp);
       if (brake && this.throttle === 0 && this.speed < 0.5) target = -f.reverse;
       this.speed = MathUtils.damp(this.speed, target, 1 / f.lagTicks, ticks);
     }
@@ -417,15 +380,12 @@ export class Kart {
     // Positive steer is right; three's positive yaw turns left.
     this.yaw = wrapAngle(this.yaw - yawRate * DEG * dt);
 
-    // The velocity's heading follows the nose at 1/12 a tick, at most 40° behind it. A spinning
-    // kart keeps sliding the way it was going while its nose turns.
-    if (this.spinStage < 0) {
-      const lag = wrapAngle(this.yaw - this.velocityYaw);
-      let next = this.velocityYaw + lag * (1 - (1 - f.slipFollow) ** ticks);
-      const behind = wrapAngle(this.yaw - next);
-      if (Math.abs(behind) > f.slipMax) next = this.yaw - Math.sign(behind) * f.slipMax;
-      this.velocityYaw = wrapAngle(next);
-    }
+    // The velocity's heading follows the nose at 1/12 a tick, at most 40° behind it.
+    const lag = wrapAngle(this.yaw - this.velocityYaw);
+    let next = this.velocityYaw + lag * (1 - (1 - f.slipFollow) ** ticks);
+    const behind = wrapAngle(this.yaw - next);
+    if (Math.abs(behind) > f.slipMax) next = this.yaw - Math.sign(behind) * f.slipMax;
+    this.velocityYaw = wrapAngle(next);
 
     // Move on the ground plane.
     if (this.miniTurboTicks > 0) this.turboPeak = Math.max(this.turboPeak, this.speed);
@@ -441,77 +401,6 @@ export class Kart {
     const steady = this.grounded && this.throttle >= top && Math.abs(steer) < 0.1 && !this.drifting;
     this.#settling = steady && surface === this.surface ? this.#settling + dt : 0;
     if (this.#settling >= 1) this.settled[this.surface] = this.speed;
-  }
-
-  /** Stops the kart where it is, for a retrieval: no speed, no pedal, no boost, no slide. */
-  halt(): void {
-    this.#endDrift(false);
-    this.speed = 0;
-    this.throttle = 0;
-    this.boostTicks = 0;
-    this.miniTurboTicks = 0;
-    this.boost = 0;
-    this.miniTurbo = 0;
-    this.catchUp = 0;
-    this.draft = 0;
-    this.draftTicks = 0;
-    this.drafting = false;
-    this.vy = 0;
-    this.airborne = false;
-    this.#hopping = false;
-    this.#gravity = KART_FEEL.gravity;
-    this.#roadVy = 0;
-  }
-
-  /**
-   * One spin-out step. The nose turns by the table entry for the current index; a full 360° drops
-   * the index, and below zero the saved heading comes back (`mk64: src/effects.c:296-343`). A step
-   * that crosses a turn's end spends only the ticks that turn needs, so 150 ticks is 150 ticks at
-   * any frame rate.
-   */
-  #spin(ticks: number): void {
-    const f = KART_FEEL;
-    let left = ticks;
-    while (left > 0 && this.spinStage >= 0) {
-      const rate = f.spinSteps[this.spinStage] ?? 6;
-      const used = Math.min(left, (f.spinTurn - this.#spinTurned) / rate);
-      this.yaw = wrapAngle(this.yaw + rate * used * DEG);
-      this.#spinTurned += rate * used;
-      left -= used;
-      if (this.#spinTurned < f.spinTurn - 1e-9) continue;
-      this.spinStages.push(this.spinStage);
-      if (this.spinStages.length > 6) this.spinStages.shift();
-      this.spinStage -= 1;
-      this.#spinTurned = 0;
-    }
-    if (this.spinStage >= 0) return;
-    this.restoreGap = Math.abs(wrapAngle(this.yaw - this.spinHeading));
-    this.yaw = this.spinHeading;
-    this.spinRestores += 1;
-  }
-
-  /**
-   * The draft: 0x3D updates in another kart's wake at speed raise the flag, and the flag eases in
-   * 580/4096 of drive force at 1% a tick (`mk64: src/player_controller.c:1706-1734`, `:3101`).
-   * Leaving the wake, or slowing below the threshold, resets the count and drops the flag.
-   */
-  #updateDraft(ticks: number, dt: number): void {
-    const f = KART_FEEL;
-    const fast = this.speed >= this.#topSpeed * f.draftMinFraction;
-    if (!(this.human && fast && this.inWake)) {
-      this.draftTicks = 0;
-      this.drafting = false;
-    } else {
-      this.draftTicks += ticks;
-      if (!this.drafting && this.draftTicks >= f.draftTicks) {
-        this.drafting = true;
-        this.draftRaises += 1;
-      }
-    }
-    if (this.drafting) {
-      this.draftSeconds += dt;
-      this.draft += (f.draft - this.draft) * (1 - (1 - f.draftEase) ** ticks);
-    } else this.draft *= 0.99 ** ticks;
   }
 
   /** The track-space half of the step: where on the course, what surface, the wall and the ground. */
@@ -626,26 +515,4 @@ export class Kart {
     this.driftStage = 0;
     this.#driftCounter = 0;
   }
-}
-
-/**
- * True when `other` sits in `kart`'s wake: a four-sided area ahead of the nose, 10 units out at
- * 40° either side and 70 units out at 10° (`mk64: src/render_player.c:141-159`, a triangle with
- * its tip cut off at the near edge). In metres at the kit's speed scale.
- */
-export function inWake(kart: Kart, other: Kart): boolean {
-  const f = KART_FEEL;
-  const dx = other.x - kart.x;
-  const dz = other.z - kart.z;
-  const forward = -Math.sin(kart.yaw) * dx - Math.cos(kart.yaw) * dz;
-  const side = Math.cos(kart.yaw) * dx - Math.sin(kart.yaw) * dz;
-  if (forward < f.draftNearReach * Math.cos(f.draftNearAngle) || forward > f.draftReach)
-    return false;
-  // Half-width grows from the near edge's to the far edge's, along the straight sides.
-  const near = f.draftNearReach * Math.sin(f.draftNearAngle);
-  const far = f.draftReach * Math.sin(f.draftHalfAngle);
-  const from = f.draftNearReach * Math.cos(f.draftNearAngle);
-  const to = f.draftReach * Math.cos(f.draftHalfAngle);
-  const half = near + ((far - near) * (forward - from)) / (to - from);
-  return Math.abs(side) <= half && Math.abs(kart.y - other.y) < 1.5;
 }

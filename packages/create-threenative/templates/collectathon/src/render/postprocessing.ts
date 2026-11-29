@@ -29,7 +29,7 @@ interface IPostEnvironment {
   tier?: QualityTier;
 }
 
-/** The tier `setupPost` will run, for scenery that scales with it. */
+/** The tier `setupPost` will run, for scenery that scales with it (the meadow's grass). */
 export function postTier(environment: IPostEnvironment = {}): QualityTier {
   // The native production collector explicitly marks a software-only hosted smoke run; that run
   // takes the `low` look so its screenshot settles on a CPU adapter. An ordinary desktop is `high`.

@@ -1,8 +1,10 @@
 {
   "name": "starter",
-  "title": "Physics Sandbox",
-  "blurb": "Run, jump, collect pickups and reach the finish platform.",
+  "title": "Starter",
+  "blurb": "A polished default project with a React HUD, physics, and a ready-to-edit scene.",
   "genre": "starter",
-  "kit": false,
-  "aliases": ["physics-sandbox"]
+  "aliases": [
+    "physics-sandbox"
+  ],
+  "kit": false
 }

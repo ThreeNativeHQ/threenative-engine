@@ -33,6 +33,11 @@
         "entity": "player"
       }
     ],
+    "performance": {
+      "maxDrawCalls": 128,
+      "maxTriangles": 80000,
+      "minFps": 30
+    },
     "renderChain": {
       "tier": "high",
       "perAdapter": {

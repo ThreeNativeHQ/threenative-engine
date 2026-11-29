@@ -7,17 +7,15 @@ import {
   isTouchscreenAvailable,
   qualityTiers,
 } from "@threenative/core";
-import { PLAYTEST_RUNNER_EXPECTED_GLOBAL } from "@threenative/core/playtest";
 import { type DataTexture, Euler, type PerspectiveCamera, Vector3 } from "three";
 import { Driver } from "../entities/Driver.js";
 import { CourseItem, ITEM_FEEL, ItemSlot, drawItem } from "../entities/Items.js";
-import { type IKartInput, Kart, idleInput, inWake } from "../entities/Kart.js";
-import { Retrieval } from "../entities/Retrieval.js";
+import { type IKartInput, Kart, idleInput } from "../entities/Kart.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createChaseCamera } from "../render/camera.js";
 import { buildCourseView, makeRng } from "../render/course.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
-import { ItemBoxes, shotMesh, trapMesh } from "../render/items.js";
+import { ItemBoxes, acornMesh, burrMesh } from "../render/items.js";
 import { KartModel, LIVERIES } from "../render/kart.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -39,7 +37,7 @@ const GO_AT = RACE.ready + RACE.light * RACE.lights;
 const BUMP = { length: 2.2, width: 1.5 } as const;
 /** Effects are drawn for karts within this many metres of the camera. */
 const EFFECT_RANGE = 90;
-const POOL = { traps: ITEM_FEEL.maxTraps, shots: 6 } as const;
+const POOL = { burrs: ITEM_FEEL.maxBurrs, acorns: 6 } as const;
 
 /** A per-frame shake meter: the previous two samples and the worst frame-to-frame step this run. */
 interface IShake {
@@ -68,8 +66,6 @@ interface IEntrant {
   readonly racer: Racer;
   readonly driver: Driver;
   readonly slot: ItemSlot;
-  /** Out-of-bounds retrieval: while it is active the kart is held, not stepped. */
-  readonly retrieval: Retrieval;
   readonly player: boolean;
   /** CPU: seconds until it uses the item in hand. */
   useIn: number;
@@ -163,7 +159,6 @@ export class Race extends Scene<GameState> {
       const player = i === 0;
       const slot = player ? 7 : i - 1;
       const kart = new Kart(course);
-      kart.human = player;
       kart.place(
         course.count - 5 - Math.floor(slot / 2) * 6 - (slot % 2) * 3,
         slot % 2 === 0 ? -3 : 3,
@@ -185,7 +180,6 @@ export class Race extends Scene<GameState> {
         padHits: 0,
         player,
         racer: new Racer(livery.name, kart, course.checkpoints),
-        retrieval: new Retrieval(),
         shake: {
           air: 0,
           maxOffset: 0,
@@ -223,24 +217,6 @@ export class Race extends Scene<GameState> {
           driftEntrySpeed: kart.driftEntrySpeed,
           stageLog: kart.driftStages.join(","),
           drifting: kart.drifting,
-          draftForce: kart.draft,
-          draftRaises: kart.draftRaises,
-          draftSeconds: kart.draftSeconds,
-          draftTicks: kart.draftTicks,
-          drafting: kart.drafting,
-          inWake: kart.inWake,
-          restoreGap: kart.restoreGap,
-          retrieveAlpha: entrant.retrieval.alpha,
-          retrieveCount: entrant.retrieval.count,
-          retrievedAtCheckpoint: entrant.retrieval.atCheckpoint,
-          retrievePassed: entrant.retrieval.passedBefore,
-          retrievePhase: entrant.retrieval.phase,
-          retrieveTo: entrant.retrieval.placedAt,
-          spinHeading: kart.spinHeading,
-          spinRestores: kart.spinRestores,
-          spinStage: kart.spinStage,
-          spinStages: kart.spinStages.join(","),
-          yaw: kart.yaw,
           finished: entrant.racer.finished,
           groundGap: kart.y - course.heightAt(kart.index, kart.x, kart.z),
           finishTime: entrant.racer.finishTime,
@@ -287,11 +263,11 @@ export class Race extends Scene<GameState> {
     });
     this.#field = field;
 
-    // Every trap and shot is built now and parked under the course, so a scenario can place one.
+    // Every burr and acorn is built now and parked under the course, so a scenario can place one.
     const items: CourseItem[] = [];
-    const pool = (kind: "trap" | "shot", count: number): void => {
+    const pool = (kind: "burr" | "acorn", count: number): void => {
       for (let i = 0; i < count; i += 1) {
-        const item = new CourseItem(kind, kind === "trap" ? trapMesh() : shotMesh());
+        const item = new CourseItem(kind, kind === "burr" ? burrMesh() : acornMesh());
         ctx.add(item.mesh);
         ctx.entities.add(`${kind}.${i}`, {
           debug: () => ({
@@ -305,8 +281,8 @@ export class Race extends Scene<GameState> {
         items.push(item);
       }
     };
-    pool("trap", POOL.traps);
-    pool("shot", POOL.shots);
+    pool("burr", POOL.burrs);
+    pool("acorn", POOL.acorns);
     this.#items = items;
   }
 
@@ -462,8 +438,6 @@ export class Race extends Scene<GameState> {
     }
     mapPath += "Z";
 
-    const stations =
-      (globalThis as Record<string, unknown>)[PLAYTEST_RUNNER_EXPECTED_GLOBAL] === true;
     const random = makeRng(91);
     let elapsed = 0;
     let goTime = -1;
@@ -480,13 +454,13 @@ export class Race extends Scene<GameState> {
       finishRankMismatches: 0,
       phase: "countdown" as GameState["phase"],
       rocket: false,
-      thrown: { trap: 0, boost: 0, shot: 0 },
+      thrown: { burr: 0, nitro: 0, acorn: 0 },
     };
     ctx.entities.add("race", {
       debug: () => ({
         ...race,
         elapsed,
-        itemsUsed: race.thrown.trap + race.thrown.boost + race.thrown.shot,
+        itemsUsed: race.thrown.burr + race.thrown.nitro + race.thrown.acorn,
         lapsTimed: lapTimes.length,
         order: rank(field.map((e) => e.racer)).map((r) => r.name),
         raceTime: goTime < 0 ? 0 : elapsed - goTime,
@@ -510,7 +484,7 @@ export class Race extends Scene<GameState> {
       entrant.used.push(kind);
       race.thrown[kind] += 1;
       const kart = entrant.kart;
-      if (kind === "boost") {
+      if (kind === "nitro") {
         kart.startBoost();
         return;
       }
@@ -519,19 +493,19 @@ export class Race extends Scene<GameState> {
       if (free === undefined) return;
       const fx = -Math.sin(kart.yaw);
       const fz = -Math.cos(kart.yaw);
-      const reach = kind === "trap" ? -ITEM_FEEL.trapBehind : 1.8;
+      const reach = kind === "burr" ? -ITEM_FEEL.burrBehind : 1.8;
       free.mesh.position.set(kart.x + fx * reach, kart.y, kart.z + fz * reach);
       free.activate(course, kart.index, kart.yaw, kart);
       emitPlaytestEvent({ entity: entrant.name, item: kind, name: "item-used" });
     };
 
-    const hitKart = (entrant: IEntrant, kind: "trap" | "shot"): void => {
+    const hitKart = (entrant: IEntrant, kind: "burr" | "acorn"): void => {
       if (entrant.kart.hit) return;
-      if (kind === "trap") entrant.kart.spinOut();
+      if (kind === "burr") entrant.kart.spinOut();
       else entrant.kart.tumble();
       burst("hit", { x: entrant.kart.x, y: entrant.kart.y + 0.8, z: entrant.kart.z });
       emitPlaytestEvent({ entity: entrant.name, item: kind, name: "hit" });
-      if (entrant.player) toast(kind === "trap" ? "SPUN OUT!" : "SHOT HIT!", 1.2);
+      if (entrant.player) toast(kind === "burr" ? "SPUN OUT!" : "ACORN HIT!", 1.2);
     };
 
     return (frameCtx, rawDt) => {
@@ -596,29 +570,8 @@ export class Race extends Scene<GameState> {
       playerInput.drift = input.pressed("drift") || touch?.driftHeld === true;
       playerInput.item = input.justPressed("item") || touch?.itemPressed === true;
 
-      // ---- Playtest stations: one key sets up one mechanic in one tick ---------------------------
-      if (stations) {
-        const lead = field.find((e) => e.name === "cpu.7");
-        if (frameCtx.input.justPressed("station1") && lead !== undefined) {
-          // Two and a half metres behind a CPU, same heading, speed and lane: the draft's wake.
-          const k = player.kart;
-          k.place(lead.kart.index - 2, lead.kart.lateral);
-          k.yaw = lead.kart.yaw;
-          k.velocityYaw = lead.kart.velocityYaw;
-          k.speed = lead.kart.speed;
-          k.throttle = lead.kart.throttle;
-          player.driver.lane = lead.driver.lane;
-          player.racer.resync();
-        }
-        // The kart falls 60 m below the road: out of bounds.
-        if (frameCtx.input.justPressed("station3")) player.kart.y -= 60;
-      }
-
       // ---- Drive every kart --------------------------------------------------------------
       const leader = player.racer.progress;
-      player.kart.inWake =
-        racing &&
-        field.some((e) => e !== player && !e.retrieval.active && inWake(player.kart, e.kart));
       for (const entrant of field) {
         const { kart, racer, driver, slot } = entrant;
         slot.update(dt);
@@ -639,22 +592,13 @@ export class Race extends Scene<GameState> {
             if (entrant.useIn <= 0) control.item = true;
           }
         } else control = playerInput;
-        const retrieval = entrant.retrieval;
-        if (racing && !retrieval.active && retrieval.outOfBounds(kart))
-          retrieval.begin(kart, racer.passed);
-        if (retrieval.active) {
-          const back = racer.next === 0 ? 0 : (course.checkpoints[racer.next - 1] ?? 0);
-          if (retrieval.update(kart, course, back, dt)) racer.resync();
-        } else if (racing) {
+        if (racing) {
           kart.step(control, dt);
           if (control.item) useItem(entrant);
         }
         if (!racing) continue;
-        // Stuck: a CPU slower than 1.5 m/s while racing and not hit or retrieved.
-        entrant.stuck =
-          !racer.finished && kart.speed < 1.5 && !kart.hit && !retrieval.active
-            ? entrant.stuck + dt
-            : 0;
+        // Stuck: a CPU slower than 1.5 m/s while racing and not hit.
+        entrant.stuck = !racer.finished && kart.speed < 1.5 && !kart.hit ? entrant.stuck + dt : 0;
         entrant.stuckWorst = Math.max(entrant.stuckWorst, entrant.stuck);
       }
 
@@ -721,20 +665,20 @@ export class Race extends Scene<GameState> {
         if (racing) item.update(course, dt);
         if (!item.active) continue;
         for (const entrant of field) {
-          if (entrant.retrieval.active || !item.touches(entrant.kart)) continue;
+          if (!item.touches(entrant.kart)) continue;
           item.hits += 1;
           hitKart(entrant, item.kind);
           item.park();
           break;
         }
       }
-      for (const shot of items) {
-        if (shot.kind !== "shot" || !shot.active) continue;
-        for (const trap of items) {
-          if (trap.kind !== "trap" || !trap.active) continue;
-          if (shot.mesh.position.distanceToSquared(trap.mesh.position) < 1.2) {
-            shot.park();
-            trap.park();
+      for (const acorn of items) {
+        if (acorn.kind !== "acorn" || !acorn.active) continue;
+        for (const burr of items) {
+          if (burr.kind !== "burr" || !burr.active) continue;
+          if (acorn.mesh.position.distanceToSquared(burr.mesh.position) < 1.2) {
+            acorn.park();
+            burr.park();
             break;
           }
         }
@@ -776,10 +720,6 @@ export class Race extends Scene<GameState> {
         const steering =
           entrant.player && !autopilot ? playerInput.steer : entrant.driver.input.steer;
         model.update(kart, steering, dt);
-        // A retrieval fades the kart out and back in: shrunk to nothing and grown again.
-        const shown = entrant.retrieval.alpha / 255;
-        model.root.visible = shown > 0;
-        model.root.scale.setScalar(Math.max(shown, 1e-3));
         if (!racing) continue;
         if (
           (kart.x - camera.position.x) ** 2 + (kart.z - camera.position.z) ** 2 >

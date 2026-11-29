@@ -57,6 +57,6 @@ export class CameraRig {
       PAN_LIMIT.z,
     );
     placeCamera(camera, this.yaw, this.zoom, this.panX, this.panZ);
-    if (shake !== undefined && shake.lengthSq() > 0) camera.position.add(shake);
+    if (shake !== undefined) camera.position.add(shake);
   }
 }

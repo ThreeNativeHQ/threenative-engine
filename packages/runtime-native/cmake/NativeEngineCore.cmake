@@ -400,7 +400,7 @@ if(EXISTS ${TN_CGLTF_DIR}/cgltf.h)
         endforeach()
     endif()
     add_test(NAME native_engine_asset_fuzz_gltf COMMAND tn-native-engine-fuzz-gltf
-        ${TN_REPO}/test-support/fixtures/native-proof.glb
+        ${TN_REPO}/packages/create-threenative/templates/starter/assets/native-proof.glb
         ${TN_REPO}/packages/core/__tests__/fixtures/world-v1/assets/rock.glb
         ${TN_REPO}/examples/csg-doorway/assets/doorway.glb
         ${TN_REPO}/packages/create-threenative/__tests__/fixtures/bounded-decals/public/receiver.glb

@@ -25,7 +25,7 @@ export interface ICropSpec {
 }
 
 export const CROPS: Readonly<Record<CropId, ICropSpec>> = {
-  // src/game/items.c:1097: the lowest root crop value.
+  // items.c:1097: the lowest root crop value.
   turnip: {
     id: "turnip",
     label: "Turnip",

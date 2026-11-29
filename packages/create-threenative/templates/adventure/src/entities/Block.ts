@@ -7,7 +7,7 @@ import { type GameCtx, type Hero, LAYER } from "./Hero.js";
 export const BLOCK_FEEL = { pushTime: 0.4, rayHeight: 1.25, slideSpeed: 1.2, step: 1 } as const;
 
 /**
- * A 1 m stone block on a 1 m grid. The hero leans on one face for 0.4 s and it slides one cell away
+ * A 1 m stone block on a 1 m grid. Wren leans on one face for 0.4 s and it slides one cell away
  * from her. One ray across the cell ahead checks it first: a wall, a door or a grate there and it
  * does not move. The ray runs just above the block's top, because a ray that starts inside the
  * block hits the block, and one that starts inside a wall's trimesh sees no face; anything that
@@ -31,8 +31,9 @@ export class Block {
   constructor(
     readonly id: string,
     at: Vector3,
+    rng: () => number,
   ) {
-    this.mesh = createBlock();
+    this.mesh = createBlock(rng);
     this.mesh.position.copy(at);
   }
 
@@ -48,7 +49,7 @@ export class Block {
     });
   }
 
-  /** Returns true while the hero is leaning on it this step (for her pushing pose). */
+  /** Returns true while Wren is leaning on it this step (for her pushing pose). */
   update(ctx: GameCtx, dt: number, hero: Hero, wish: Vector3): boolean {
     if (this.state === "sliding") {
       const step = Math.min(BLOCK_FEEL.slideSpeed * dt, BLOCK_FEEL.step - this.#travelled);
@@ -89,7 +90,7 @@ export class Block {
     return true;
   }
 
-  /** The hero is against one face, pushing straight into it: that face's axis is the push direction. */
+  /** Wren is against one face, pushing straight into it: that face's axis is the push direction. */
   #leaning(hero: Hero, wish: Vector3): boolean {
     if (wish.lengthSq() < 0.25 || !hero.body?.grounded) return false;
     const dx = this.mesh.position.x - hero.mesh.position.x;

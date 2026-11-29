@@ -7,7 +7,6 @@
 // metre UVs (`worldGridUVs`) keep one grid tile one metre on every face however a chunk is resized.
 import { Group, Mesh, type MeshStandardMaterial, PlaneGeometry } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { floorMaterial, propMaterial, structureMaterial, worldGridUVs } from "./materials.js";
 
 export const LANE_WIDTH = 2.4;
@@ -54,14 +53,7 @@ export function trackSlab(length: number): Group {
     floorMaterial,
   );
   plate.receiveShadow = true;
-  const markers = mergeGeometries(
-    [-LANE_WIDTH / 2, LANE_WIDTH / 2].map((x) =>
-      new PlaneGeometry(0.09, length).rotateX(-Math.PI / 2).translate(x, 0.006, 0),
-    ),
-  );
-  const boundaries = new Mesh(worldGridUVs(markers), structureMaterial);
-  boundaries.receiveShadow = true;
-  group.add(base, plate, boundaries);
+  group.add(base, plate);
   return group;
 }
 
@@ -86,14 +78,12 @@ export function obstacleShape(): {
   material: MeshStandardMaterial;
 } {
   return {
-    geometry: worldGridUVs(
-      new RoundedBoxGeometry(
-        OBSTACLE_SIZE.width,
-        OBSTACLE_SIZE.height,
-        OBSTACLE_SIZE.depth,
-        2,
-        BEVEL,
-      ),
+    geometry: new RoundedBoxGeometry(
+      OBSTACLE_SIZE.width,
+      OBSTACLE_SIZE.height,
+      OBSTACLE_SIZE.depth,
+      2,
+      BEVEL,
     ),
     material: propMaterial,
   };

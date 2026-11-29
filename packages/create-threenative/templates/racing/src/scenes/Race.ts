@@ -9,12 +9,18 @@ import {
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import type { IPhysicsContext } from "@threenative/physics";
-import { MathUtils, type Object3D, type PerspectiveCamera, Vector3 } from "three";
+import {
+  MathUtils,
+  type Object3D,
+  type PerspectiveCamera,
+  RepeatWrapping,
+  type Texture,
+  Vector3,
+} from "three";
 import { EngineAudio } from "../audio/engine.js";
 import { type CarCtx, FEEL } from "../entities/CarBody.js";
 import { RacingCar } from "../entities/RacingCar.js";
 import { RIVALS, Rival } from "../entities/Rival.js";
-import { draftShare } from "../entities/Slipstream.js";
 import { Gauges } from "../gauges.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { BASE_FOV, cameraBank, chaseCamera, setupCamera } from "../render/camera.js";
@@ -23,6 +29,7 @@ import { BURSTS, EFFECTS } from "../render/effects.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
+import type { IGrassMaps } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import {
   type QualityTier,
@@ -31,7 +38,7 @@ import {
 } from "../render/quality.js";
 import { EXHAUST } from "../render/shapes.js";
 import { SkidMarks } from "../render/skids.js";
-import { SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, type RaceStatus, resolveRaceStatus } from "../state.js";
 import { Lap } from "../track/Lap.js";
@@ -127,10 +134,6 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     autopilot: false,
     boostActive: false,
     boostPeakSpeed: 0,
-    draft: 0,
-    draftPeak: 0,
-    draftTicks: 0,
-    towPeak: 0,
     boostUses: 0,
     drifting: false,
     driftAngle: 0,
@@ -174,6 +177,20 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     reverseRejects: 0,
   };
 
+  #sky: Texture | undefined;
+  #grass: IGrassMaps | undefined;
+
+  /**
+   * The sky photograph, **awaited** before the scene enters.
+   *
+   * It used to be fetched without waiting and swapped in when it decoded. On `engine: "threejs"`
+   * that swap lands in the middle of a frame (WebGPU rendering yields between its awaits), next to
+   * the shadow pass, which clears `scene.background` and puts it back. A swap after the first frame
+   * was never drawn: the sky stayed the fallback colour on a fast GPU, and the engine-parity guard
+   * scored the template 0.823 against the correct `threenative` frame, passing only when a slow
+   * adapter let the photograph land before the first render. Applied before the first frame the
+   * same texture draws, and parity scores 0.001.
+   */
   #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
@@ -182,11 +199,16 @@ export class Race extends Scene<GameState, IPhysicsContext> {
 
   override async load(ctx: GameCtx): Promise<void> {
     const generation = ++this.#lightingGeneration;
+    // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
+    const texture = SKY_OPTIONS.sky === "photo" ? await ctx.assets.texture("sky.jpg") : undefined;
+    this.#grass = await loadGrassTextures(ctx);
+    if (generation !== this.#lightingGeneration) return;
+    this.#sky = texture;
     const scene = ctx.scene;
     if (scene === undefined) return;
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(scene, texture, ctx.renderer.softwareAdapter !== undefined);
     // The measurement is not awaited: it reads the GPU back and must not hold the first frame.
     void this.#sampleSky(ctx, scene, generation);
   }
@@ -222,6 +244,8 @@ export class Race extends Scene<GameState, IPhysicsContext> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
+    if (this.#sky === undefined && SKY_OPTIONS.sky === "photo")
+      setupSky(ctx.scene, undefined, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -255,12 +279,12 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     const touchControls = showTouchControls
       ? ctx.entities.add("touch-controls", new TouchControls(camera))
       : undefined;
-    const track = buildTrack(ctx);
+    const track = buildTrack(ctx, this.#grass);
     const car = new RacingCar(ctx, SPAWN, gridHeading(PLAYER_SLOT));
     // Display only, both of them: the rev counter's needle and the engine note it pitches. Neither
     // touches the chassis, so a wrong needle is a wrong gauge and never a wrong lap.
     const gauges = new Gauges();
-    this.#audio = new EngineAudio(camera);
+    this.#audio = new EngineAudio(camera, (name) => ctx.assets.audio(name));
     // The field, each car on its own grid slot projected onto the circuit it drives. The pole car
     // is the entity `rival`, the car to beat; the others are `rival-2` to `rival-5`.
     const rivals = RIVALS.map((_, index) => new Rival(ctx, index));
@@ -352,10 +376,8 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     sector.update(SPAWN, car.forward, 0, 0);
     chaseCamera(camera, car.body.position, car.forward, 1, undefined);
 
-    const leaderPositions = rivals.map((rival) => rival.mesh.position);
     const advanceRace = (frameCtx: GameCtx, dt: number): void => {
       if (status !== "RACING") return;
-      car.draft = draftShare(car.body.position, car.forward, car.speed, leaderPositions);
       lap.observe(observedPosition, car.body.position);
       observedPosition.copy(car.body.position);
       car.update(
@@ -535,10 +557,6 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       statePatch.boostActive = car.boosting;
       statePatch.boostPeakSpeed = boostPeakSpeed;
       statePatch.boostUses = car.boost.uses + car.nitro.uses;
-      statePatch.draft = quantize(car.draft, 1000);
-      statePatch.draftPeak = quantize(car.draftPeak, 1000);
-      statePatch.draftTicks = car.draftTicks;
-      statePatch.towPeak = quantize(car.towPeak, 1000);
       statePatch.drifting = car.drift.drifting;
       statePatch.driftAngle = quantize(car.drift.angle, 1000);
       statePatch.driftScore = Math.round(car.drift.score);
@@ -589,4 +607,28 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     this.#lightingGeneration += 1;
     super.exit(ctx);
   }
+}
+
+/** The real ground PBR set (Poly Haven/ambientCG Grass004, CC0), configured for the 9 m ground UVs. */
+async function loadGrassTextures(ctx: GameCtx): Promise<IGrassMaps> {
+  const [color, normal, roughness] = await Promise.all([
+    ctx.assets.texture("grass/Grass004_color.jpg", {
+      anisotropy: 8,
+      repeat: 6.43,
+      wrap: RepeatWrapping,
+    }),
+    ctx.assets.texture("grass/Grass004_normal.jpg", {
+      anisotropy: 8,
+      data: true,
+      repeat: 6.43,
+      wrap: RepeatWrapping,
+    }),
+    ctx.assets.texture("grass/Grass004_roughness.jpg", {
+      anisotropy: 8,
+      data: true,
+      repeat: 6.43,
+      wrap: RepeatWrapping,
+    }),
+  ]);
+  return { color, normal, roughness };
 }

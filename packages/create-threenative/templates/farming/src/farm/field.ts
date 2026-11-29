@@ -5,7 +5,7 @@
 // The card keeps a dry and a watered twin of every soil and plant id. A watered plant holds the
 // advance bit, so one pass at the day boundary moves it up one stage, and the night then dries it:
 // a field needs water every day. At a month start a seasonal pass kills the crops that do not
-// belong to the new season (src/game/groundObjects.c:1253). This file keeps both rules.
+// belong to the new season (groundObjects.c:1253). This file keeps both rules.
 import { FIELD, OBSTACLES } from "../level.js";
 import { CROPS, type CropId } from "./crops.js";
 import type { Season } from "./time.js";

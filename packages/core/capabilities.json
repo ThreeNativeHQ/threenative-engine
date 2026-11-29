@@ -13617,9 +13617,9 @@
   ],
   "starterKits": [
     {
-      "blurb": "Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment.",
+      "blurb": "A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet.",
       "name": "action-rpg",
-      "title": "Melee RPG",
+      "title": "Action RPG",
       "words": [
         "action-rpg",
         "diablo",
@@ -13631,9 +13631,9 @@
       ]
     },
     {
-      "blurb": "A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time.",
+      "blurb": "Wren crosses a sunlit clearing and a three-room moss dungeon with lock-on sword combat, a shield, a block-and-switch puzzle, a small key and the Stone Warden mini-boss.",
       "name": "adventure",
-      "title": "Action adventure",
+      "title": "Lantern Vale",
       "words": ["adventure", "zelda", "ocarina", "action-adventure"]
     },
     {
@@ -13672,15 +13672,15 @@
       ]
     },
     {
-      "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
+      "blurb": "A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks.",
       "name": "collectathon",
-      "title": "Collectathon",
+      "title": "Hop Garden",
       "words": ["collectathon", "super-mario"]
     },
     {
-      "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
+      "blurb": "A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep.",
       "name": "farming",
-      "title": "Crop Cycle",
+      "title": "Farm life",
       "words": [
         "farming",
         "harvest-moon",
@@ -13707,9 +13707,9 @@
       ]
     },
     {
-      "blurb": "After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band.",
+      "blurb": "Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band.",
       "name": "kart",
-      "title": "Kart race",
+      "title": "Clover Cup",
       "words": ["kart-racer", "mario-kart", "mariokart", "mario-kart-64", "mk64", "kart"]
     },
     {
@@ -13790,9 +13790,9 @@
       ]
     },
     {
-      "blurb": "A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash.",
+      "blurb": "A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump.",
       "name": "platformer",
-      "title": "3D platformer",
+      "title": "Fox Dash",
       "words": [
         "platformer",
         "3d-platformer",
@@ -13818,13 +13818,13 @@
       ]
     },
     {
-      "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
+      "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
       "name": "puzzle",
-      "title": "Crate-Push Puzzle",
+      "title": "Physics puzzle",
       "words": ["physics-puzzle", "box-push", "crate-push", "sokoban-style"]
     },
     {
-      "blurb": "A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow.",
+      "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
       "name": "racing",
       "title": "Circuit racing",
       "words": [
@@ -13850,6 +13850,12 @@
         "space-shooter",
         "arwing-like"
       ]
+    },
+    {
+      "blurb": "A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer.",
+      "name": "rain",
+      "title": "Rain",
+      "words": ["rain"]
     },
     {
       "blurb": "A grid-material stage with a beat clock and a teacher who calls a line of button prompts: answer on the beat, graded cool, good, bad or miss, ride a rating meter up to freestyle or fall off the bottom.",
@@ -13895,7 +13901,7 @@
       ]
     },
     {
-      "blurb": "Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders.",
+      "blurb": "Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/.",
       "name": "rts",
       "title": "Real-time strategy",
       "words": [
@@ -13909,13 +13915,13 @@
       ]
     },
     {
-      "blurb": "Switch lanes and jump over obstacles on a track that builds ahead of you.",
+      "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
       "name": "runner",
-      "title": "Obstacle Runner",
+      "title": "Endless runner",
       "words": ["endless-runner", "subway-surfers", "runner", "lane-runner"]
     },
     {
-      "blurb": "A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks.",
+      "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",
       "name": "sailing",
       "title": "Sailing",
       "words": [
@@ -13931,10 +13937,16 @@
       ]
     },
     {
-      "blurb": "Counter-Strike and Quake III style arena shooter on a grey grid: patrolling soldiers, hold-to-fire rifle with recoil, aim down the sights, reload, crouch, stairs, decks and scoring plates.",
+      "blurb": "Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you.",
       "name": "shooter",
       "title": "First-person shooter",
       "words": ["shooter", "counter-strike", "cs", "quake", "fps", "first-person-shooter"]
+    },
+    {
+      "blurb": "Deformable snow that remembers every footstep, a ball that carves its own track, and weather you can turn into a blizzard.",
+      "name": "snow",
+      "title": "Snow glade",
+      "words": ["snow"]
     },
     {
       "blurb": "A grey-grid field and a swarm of small followers: whistle to call them, throw them at a target, crews that carry loads home by count, a predator that eats them, and a day that ends at sunset.",
@@ -14002,7 +14014,7 @@
       "words": ["tomb-explorer", "tomb-raider", "tombraider", "lara-croft", "tomb-exploration"]
     },
     {
-      "blurb": "Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves.",
+      "blurb": "Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama.",
       "name": "tower-defense",
       "title": "Tower defense",
       "words": [

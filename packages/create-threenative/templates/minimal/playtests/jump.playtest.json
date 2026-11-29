@@ -39,20 +39,6 @@
         "entity": "player",
         "component": "jumps",
         "gte": 1
-      },
-      {
-        "entity": "player",
-        "component": "clip",
-        "atSteps": [
-          {
-            "label": "landed",
-            "equals": "Idle_Loop"
-          },
-          {
-            "label": "jump",
-            "equals": "Jump_Start"
-          }
-        ]
       }
     ]
   }

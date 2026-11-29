@@ -58,18 +58,6 @@ default branch and dispatched.
 
 ## Scaffolded starter artifact proof — 2026-08-09
 
-The test-lab starter now ships one model, `mannequin-combat.glb`. The legacy desktop verifier
-requires `TN_NATIVE_STARTER_ASSETS_LOADED:mannequin-combat.glb` after the load resolves, checks
-300-frame completion and startup readiness, and checks two regions in the spawn view. Localized
-luminance edges verify the mannequin draws. Blue finish-flag pixels verify the arena draws.
-The 1280×720 fixture from Linux x64, Dawn/Vulkan and llvmpipe has 14,035 distinct colours,
-559 mannequin edge pixels and 1,335 flag pixels. Erasing the mannequin or desaturating the flag
-fails the corresponding check.
-The owned-engine player continues to use the native playtest completion window.
-
-The following August 2026 results describe the historical checkerboard fixture. Its GLB and PNG
-now live under `test-support/fixtures/` for asset pipeline tests.
-
 The proof subject is a freshly scaffolded `starter`, not `examples/native-smoke`. Its
 declared `src/game.ts` entry was bundled with its texture, GLB and existing public assets,
 then packaged with the rebuilt Linux host.

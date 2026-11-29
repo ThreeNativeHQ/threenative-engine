@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -39,7 +39,7 @@ describe("shared character assets", () => {
     ).rejects.toThrow("TN_TEMPLATE_ASSETS_SHA256");
     await expect(access(path.join(dir, "game"))).rejects.toThrow();
   });
-  it("copies the pinned combat mannequin into action-rpg and into starter from cache", async () => {
+  it("copies the pinned combat mannequin into action-rpg", async () => {
     const dir = await root();
     const archive = process.env.TN_CHARACTER_TEST_ARCHIVE;
     if (archive) vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${archive}`).href);
@@ -61,18 +61,26 @@ describe("shared character assets", () => {
     ).resolves.toBeUndefined();
     vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", "http://127.0.0.1:1/missing");
     const cached = await createProject(
-      { target: "cached", template: "starter", install: false },
+      { target: "cached", template: "action-rpg", install: false },
       dir,
     );
     expect(await readFile(path.join(cached.target, "assets/mannequin-combat.glb"))).toEqual(bytes);
   });
-  it("keeps the packaged mannequin that Studio reads directly", async () => {
-    const packaged = await readFile(
-      "packages/create-threenative/template-assets/assets/mannequin.glb",
+  it("scaffolds the starter mannequin from the package with no network", async () => {
+    // Studio's server reads template-assets/assets/mannequin.glb from the installed package.
+    const dir = await root();
+    vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", "http://127.0.0.1:1/missing");
+    const game = await createProject(
+      { target: "starter", template: "starter", install: false },
+      dir,
     );
-    expect(packaged.toString("ascii", 0, 4)).toBe("glTF");
+    const generated = await readFile(path.join(game.target, "assets/mannequin.glb"));
+    const packaged = await readFile(
+      path.resolve("packages/create-threenative/template-assets/assets/mannequin.glb"),
+    );
+    expect(generated).toEqual(packaged);
   });
-  it("scaffolds adventure's combat mannequin without retired floor models", async () => {
+  it("still copies all adventure floor models", async () => {
     const dir = await root();
     const archive = process.env.TN_CHARACTER_TEST_ARCHIVE;
     if (archive) vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${archive}`).href);
@@ -80,8 +88,19 @@ describe("shared character assets", () => {
       { target: "adventure", template: "adventure", install: false },
       dir,
     );
-    const assets = await readdir(path.join(game.target, "assets"));
-    expect(assets).toContain("mannequin-combat.glb");
-    expect(assets.filter((name) => name.startsWith("floor-") && name.endsWith(".glb"))).toEqual([]);
+    for (const name of [
+      "floor-fern-0",
+      "floor-litter-0",
+      "floor-log-0",
+      "floor-log-1",
+      "floor-stump-0",
+      "floor-twig-0",
+    ]) {
+      const generated = await readFile(path.join(game.target, "assets", `${name}.glb`));
+      const packaged = await readFile(
+        path.resolve("packages/create-threenative/template-assets/assets", `${name}.glb`),
+      );
+      expect(generated).toEqual(packaged);
+    }
   });
 });

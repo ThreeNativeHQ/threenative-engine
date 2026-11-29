@@ -1,15 +1,18 @@
-import { BoxGeometry, Group, Mesh, type PointLight, Vector3 } from "three";
+import { BoxGeometry, Group, IcosahedronGeometry, Mesh, type PointLight, Vector3 } from "three";
+import { instanced } from "../render/foliage.js";
 import { torch } from "../render/lighting.js";
-import { floorMaterial, structureMaterial, worldGridUVs } from "../render/materials.js";
+import { lit, mottle, worldMaterials } from "../render/materials.js";
+import { C } from "../render/palette.js";
 import { createTorch } from "../render/props.js";
+import { surfaced } from "../render/surface.js";
 
-/** The Hollow is built 100 m east of the clearing; the cave mouth carries The hero between them. */
+/** The Hollow is built 100 m east of the clearing; the cave mouth carries Wren between them. */
 export const HOLLOW_X = 100;
 
 export interface IHollow {
   readonly group: Group;
   readonly torches: readonly PointLight[];
-  /** Where The hero arrives from the cave mouth, and respawns until she passes the locked door. */
+  /** Where Wren arrives from the cave mouth, and respawns until she passes the locked door. */
   readonly entry: Vector3;
   /** Walking into this point leads back out to the clearing. */
   readonly exit: Vector3;
@@ -21,7 +24,7 @@ export interface IHollow {
   readonly grate: { readonly at: Vector3; readonly yaw: number; readonly width: number };
   readonly keyChest: { readonly at: Vector3; readonly yaw: number };
   readonly lockedDoor: { readonly at: Vector3; readonly width: number };
-  /** Where The hero respawns once the locked door is behind her. */
+  /** Where Wren respawns once the locked door is behind her. */
   readonly bossCheckpoint: Vector3;
   readonly warden: Vector3;
   /** True when a point is inside the Hollow's footprint (the zone the slower run speed covers). */
@@ -29,20 +32,26 @@ export interface IHollow {
 }
 
 /**
- * The dungeon: three rooms in a line running north, under one ceiling.
+ * The Moss Hollow: three rooms in a line running north, under one ceiling.
  *
  * - Guard room (z 0 to -12): a Mossling, a Flicker and a Thornback.
  * - Block room (z -12 to -26): the push block two cells south of the floor switch, which sits
  *   against the north wall; the grate on the east wall over the alcove with the small-key chest;
  *   the locked door in the north wall.
- * - Warden room (z -26 to -44): 16 m by 18 m of open floor for the boss to charge across.
+ * - Warden room (z -26 to -44): 16 m by 18 m of open floor for the Stone Warden to charge across.
  *
  * Grid cells are 1 m with integer centres, so the block lands exactly on the switch.
  */
-export function buildHollow(): IHollow {
+export function buildHollow(rng: () => number): IHollow {
   const X = HOLLOW_X;
   const group = new Group();
   group.name = "hollow";
+  const materials = worldMaterials();
+  const wallMaterial = surfaced(C.stoneDark, "stone-wall", {
+    flat: true,
+    vertexColors: true,
+    strength: 0.75,
+  });
   const box = (
     x0: number,
     x1: number,
@@ -50,16 +59,18 @@ export function buildHollow(): IHollow {
     z1: number,
     y0: number,
     y1: number,
-    material = structureMaterial,
+    material = wallMaterial,
   ): Mesh => {
-    // World-metre UVs: one grid tile is one metre on every face, however big the wall.
-    const geometry = worldGridUVs(
-      new BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate(
-        X + (x0 + x1) / 2,
-        (y0 + y1) / 2,
-        (z0 + z1) / 2,
-      ),
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const d = z1 - z0;
+    const segments = (n: number): number => Math.max(1, Math.min(10, Math.round(n / 1.2)));
+    const geometry = mottle(
+      new BoxGeometry(w, h, d, segments(w), segments(h), segments(d)),
+      0.24,
+      rng,
     );
+    geometry.translate(X + (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     const mesh = new Mesh(geometry, material);
     mesh.userData.solid = true;
     mesh.castShadow = true;
@@ -70,9 +81,9 @@ export function buildHollow(): IHollow {
   const H = 5;
   /** Walls run up into the ceiling slab, so no seam between them lets light through. */
   const TOP = H + 0.3;
-  // Floor and ceiling. Coordinates below are relative to X. The floor slab is the collider and the
-  // light grid the hero walks on.
-  box(-10, 12, -46, 4, -1, 0, floorMaterial);
+  // Floor and ceiling. Coordinates below are relative to X. The floor slab is the collider; what
+  // Wren sees is a bed of flagstones (below) on dark grout just under it.
+  box(-10, 12, -46, 4, -1, 0, materials.stone).visible = false;
   box(-10, 12, -46, 4, H, H + 0.6);
   // Entrance tunnel, and the guard room's south wall around its doorway.
   box(-2.5, -1.5, 0, 3.5, 0, TOP);
@@ -127,6 +138,87 @@ export function buildHollow(): IHollow {
   sconce(7.6, -33, 0);
   sconce(-7.6, -41, 0);
   sconce(7.6, -41, 0);
+
+  // The flagstone floor: 1 m slabs in three shades, each a little off the grid, on dark grout,
+  // and hairline cracks across some of them. Four draws for the whole Hollow.
+  const grout = new Mesh(new BoxGeometry(22, 0.1, 50).translate(X + 1, -0.052, -21), lit(C.grout));
+  grout.receiveShadow = true;
+  group.add(grout);
+  const shades: [number, number, number, number, number, number, number, number, number][][] = [
+    [],
+    [],
+    [],
+  ];
+  const cracks: [number, number, number, number, number, number, number, number, number][] = [];
+  for (let x = -10; x < 12; x += 1) {
+    for (let z = -46; z < 4; z += 1) {
+      const cx = X + x + 0.5 + (rng() - 0.5) * 0.04;
+      const cz = z + 0.5 + (rng() - 0.5) * 0.04;
+      shades[Math.floor(rng() * 3)]?.push([
+        cx,
+        -0.012,
+        cz,
+        0.94,
+        1,
+        0.94,
+        0,
+        (rng() - 0.5) * 0.04,
+        0,
+      ]);
+      if (rng() < 0.12)
+        cracks.push([
+          cx + (rng() - 0.5) * 0.4,
+          0.0135,
+          cz + (rng() - 0.5) * 0.4,
+          1,
+          1,
+          0.3 + rng() * 0.5,
+          0,
+          rng() * Math.PI,
+          0,
+        ]);
+    }
+  }
+  const slab = new BoxGeometry(1, 0.05, 1);
+  [C.flagstone, C.flagstoneDark, C.flagstoneLight].forEach((shade, i) => {
+    group.add(
+      instanced(
+        slab,
+        surfaced(shade, "rock", { flat: true, strength: 0.35 }),
+        shades[i] ?? [],
+        false,
+      ),
+    );
+  });
+  group.add(instanced(new BoxGeometry(0.025, 0.004, 1), lit(C.grout), cracks, false));
+
+  // Moss mounds at the foot of the walls: soft raised cushions in two greens, not flat paint.
+  const mounds: [number, number, number, number, number, number, number, number, number][][] = [
+    [],
+    [],
+  ];
+  for (let i = 0; i < 46; i += 1) {
+    const room = rng();
+    const z = -1 - room * 42;
+    const wall = z < -26.5 ? 7.4 : 5.4;
+    const s = 0.35 + rng() * 0.5;
+    mounds[i % 2]?.push([
+      X + (rng() < 0.5 ? -wall : wall) + (rng() - 0.5) * 0.5,
+      0,
+      z,
+      s * (1.2 + rng()),
+      s * (0.3 + rng() * 0.25),
+      s * (0.9 + rng() * 0.6),
+      0,
+      rng() * Math.PI,
+      0,
+    ]);
+  }
+  const cushion = new IcosahedronGeometry(1, 1);
+  group.add(
+    instanced(cushion, lit(C.moss, { flat: true }), mounds[0] ?? [], false),
+    instanced(cushion, lit(C.mossLight, { flat: true }), mounds[1] ?? [], false),
+  );
 
   return {
     block: new Vector3(X - 3, 0, -23),

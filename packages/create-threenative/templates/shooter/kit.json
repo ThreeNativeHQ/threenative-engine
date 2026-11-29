@@ -1,8 +1,15 @@
 {
   "name": "shooter",
   "title": "First-person shooter",
-  "blurb": "Counter-Strike and Quake III style arena shooter on a grey grid: patrolling soldiers, hold-to-fire rifle with recoil, aim down the sights, reload, crouch, stairs, decks and scoring plates.",
+  "blurb": "Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you.",
   "genre": "shooter",
-  "aliases": ["counter-strike", "cs", "quake", "fps", "first-person-shooter", "shooter"],
+  "aliases": [
+    "counter-strike",
+    "cs",
+    "quake",
+    "fps",
+    "first-person-shooter",
+    "shooter"
+  ],
   "kit": true
 }

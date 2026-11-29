@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Sailing, the sailing kit)
 
-A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks. Routing words: sailing, sail, wind-waker, the-legend-of-zelda-the-wind-waker, zelda-wind-waker, boat, ship, regatta, tacking. `CLAUDE.md` is a copy of this file.
+A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape. Routing words: sailing, sail, wind-waker, the-legend-of-zelda-the-wind-waker, zelda-wind-waker, boat, ship, regatta, tacking. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -38,14 +38,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-11 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+8 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-sailing.md`.
 <!-- /shared -->
 
-This game owns the wind (`src/entities/wind.ts`), ship and course; `src/game.ts` is portable.
-Speed is full sail x strength x a heading factor from the angle off `WIND_HEADING` (Wind Waker card). Head to wind it is 0: tack. `Buoyancy3D` floats the hull; `src/render/ocean.ts` owns the sea.
-Keys: arrows or WASD steer and set sheets; C capsizes; R restarts. Playtest keys 1-5: points of sail.
+Four course marks around the headland, a helm and sheets, 120 seconds of wind. The hull is `assets/ship.glb` (Poly Haven `dutch_ship_medium`, CC0), loaded in `Boot.load()`.
+The sea is `SpectralOcean`; `src/render/ocean.ts` owns its look. `Buoyancy3D` floats the ship on the drawn surface.
 
 <!-- shared: kit-commands -->
 ## Commands

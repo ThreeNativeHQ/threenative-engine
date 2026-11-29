@@ -1,6 +1,7 @@
-import { type ICtx, SkeletalMesh3D } from "@threenative/core";
+import type { ICtx } from "@threenative/core";
 import { CharacterBody3D, CollisionShape3D, type IPhysicsContext } from "@threenative/physics";
-import { type AnimationClip, Group, MathUtils, type Object3D, Vector3 } from "three";
+import { Group, MathUtils, Vector3 } from "three";
+import { wardenFigure } from "../render/warden.js";
 import type { GameState } from "../state.js";
 import { WARDEN_MASK } from "./Crate.js";
 
@@ -13,13 +14,6 @@ const CAPSULE_RADIUS = 0.28;
 /** How far the solver has to fall short of the asked-for step before it counts as blocked. */
 const BLOCKED_FRACTION = 0.45;
 
-const CLIPS = { idle: "Idle_Loop", move: "Jog_Fwd_Loop" } as const;
-
-export interface IPlayerModel {
-  readonly scene: Object3D;
-  readonly animations: readonly AnimationClip[];
-}
-
 export const WARDEN_SPAWN = { x: -4.2, y: 0.62, z: 2.35 } as const;
 
 /**
@@ -28,15 +22,11 @@ export const WARDEN_SPAWN = { x: -4.2, y: 0.62, z: 2.35 } as const;
  * `pushesDynamicBodies` is the whole point of this class. Its default is `false`, which matches
  * Rapier — a character walks into a crate and the crate does not move, which on screen reads as a
  * broken collider rather than as a default someone chose.
- *
- * A shove moves every crate in the line ahead: buffalocat-sokoban-3d push-chain-resolution,
- * src/horizontalstepprocessor.cpp:54, :64. The reference blocks the whole chain when one link is immovable;
- * this kit lets the physics solver decide, so a wedged chain stalls by contact, not by rule.
  */
 export class Warden {
   readonly mesh: Group;
   readonly body: CharacterBody3D;
-  #character: SkeletalMesh3D;
+  #figure: Group;
   #odometer = 0;
   #blockedTicks = 0;
   #previous = new Vector3();
@@ -44,23 +34,14 @@ export class Warden {
   #asked = 0;
   #facing = 0;
 
-  constructor(ctx: GameCtx, model: IPlayerModel) {
+  constructor(ctx: GameCtx) {
     this.mesh = new Group();
     this.mesh.name = "warden";
-    this.#character = new SkeletalMesh3D({
-      source: model.scene,
-      clips: model.animations,
-      requiredClips: Object.values(CLIPS),
-      size: { metres: 2 * (CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS), axis: "height" },
-      strideRoot: this.mesh,
-    });
-    const figure = this.#character.root;
-    figure.position.y = -(CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS);
-    figure.traverse((object) => {
-      object.castShadow = true;
-    });
-    this.mesh.add(figure);
-    this.#character.play(CLIPS.idle);
+    this.#figure = wardenFigure();
+    // The capsule is centred on the body origin, so a figure modelled standing on y = 0 floats
+    // exactly halfHeight + radius above every floor it lands on unless it is offset back down.
+    this.#figure.position.y = -(CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS);
+    this.mesh.add(this.#figure);
     this.mesh.position.set(WARDEN_SPAWN.x, WARDEN_SPAWN.y, WARDEN_SPAWN.z);
     ctx.add(this.mesh);
     this.body = new CharacterBody3D({
@@ -110,10 +91,11 @@ export class Warden {
       // snapping between the four arrow directions.
       const delta = Math.atan2(Math.sin(target - this.#facing), Math.cos(target - this.#facing));
       this.#facing = MathUtils.damp(this.#facing, this.#facing + delta, 1 / 0.06, dt);
-      this.#character.root.rotation.y = this.#facing;
+      this.#figure.rotation.y = this.#facing;
     }
-    this.#character.play(this.#asked > 0.004 ? CLIPS.move : CLIPS.idle, { fade: 0.15 });
-    this.#character.update(dt);
+    // Lean into the push. Purely cosmetic, and it is most of what makes the shove read.
+    const lean = Math.min(0.28, Math.hypot(move.x, move.z) * 0.28);
+    this.#figure.rotation.x = MathUtils.damp(this.#figure.rotation.x, lean, 1 / 0.09, dt);
   }
 
   teleport(position: { readonly x: number; readonly y: number; readonly z: number }): void {
@@ -128,10 +110,6 @@ export class Warden {
     this.#previous.copy(this.mesh.position);
     this.#hasPrevious = false;
     this.#asked = 0;
-  }
-
-  debug(): Record<string, unknown> {
-    return { clip: this.#character.current };
   }
 
   get fallSpeed(): number {

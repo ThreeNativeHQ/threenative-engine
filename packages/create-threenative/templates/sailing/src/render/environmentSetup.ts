@@ -1,5 +1,5 @@
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
-// Generated for you. Sample the generated sky without adding a duplicate sky to the game.
+// Generated for you. Sample the loaded photograph without adding a duplicate sky to the game.
 import { Mesh, Scene } from "three";
 import type { IMaterialLightingEnvironment } from "./quality.js";
 import { setupSky } from "./sky.js";
@@ -10,7 +10,7 @@ export async function prepareEnvironmentSample(
   environment: IMaterialLightingEnvironment,
 ): Promise<void> {
   const scratch = new Scene();
-  setupSky(scratch, environment.software);
+  setupSky(scratch, { software: environment.software });
   try {
     sample = await sampleEnvironment(renderer, scratch, environment);
   } finally {

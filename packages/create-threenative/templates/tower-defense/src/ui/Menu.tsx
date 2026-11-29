@@ -12,7 +12,7 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ["1 – 4", "arm a tower, then click a pad"],
   ["Space", "launch the next wave"],
   ["U / X", "upgrade / recycle the selected tower"],
-  ["F", "area strike, then click the board"],
+  ["F", "orbital strike, then click the board"],
   ["P", "tactical pause"],
   ["Right-drag · wheel · Q E", "orbit and zoom the board"],
   ["Shift-click", "keep building the same tower"],
@@ -27,9 +27,11 @@ function Help() {
     >
       <div className={`${PANEL} w-[560px] max-w-[92vw] p-6`}>
         <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent">
-          Controls
+          Field briefing
         </div>
-        <div className="mt-1 text-[22px] font-semibold text-text">Place and upgrade towers</div>
+        <div className="mt-1 text-[22px] font-semibold text-text">
+          A little firepower. A lot of good positioning.
+        </div>
         <div className="mt-4 grid grid-cols-2 gap-2">
           {TOWER_KINDS.map((kind) => (
             <div
@@ -74,10 +76,10 @@ function Result({ state }: { state: GameState }) {
         <div
           className={`text-[10px] font-semibold uppercase tracking-[0.24em] ${won ? "text-win" : "text-danger"}`}
         >
-          {won ? "All waves cleared" : "No lives remaining"}
+          {won ? "Reactor secured" : "Reactor lost"}
         </div>
         <div className="mt-1 text-[28px] font-semibold text-text" id="status">
-          {won ? "Victory" : "Defeat"}
+          {won ? "The line held" : "The line broke"}
         </div>
         <div className="mt-5 grid grid-cols-3 gap-2 text-[12px]">
           {(

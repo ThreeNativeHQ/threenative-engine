@@ -1,26 +1,7 @@
 // Generated for you. This is ordinary Three.js; tune the key for your sea.
 import { Color, DirectionalLight, PCFSoftShadowMap, type Scene, Vector3 } from "three";
-import {
-  SUN_ILLUMINANCE,
-  SUN_KELVIN,
-  sunLight,
-  sunLightTransmittance,
-  temperatureColour,
-} from "./atmosphere.js";
+import { palette } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";
-
-/** The sun as Unreal's default level has it: 6 lux at 6500 K, tinted by the air it crosses. */
-function atmosphereSun(): DirectionalLight {
-  const tint = temperatureColour(SUN_KELVIN);
-  const through = sunLightTransmittance(Math.asin(Math.min(1, Math.max(-1, SUN_DIRECTION.y))));
-  const key = new DirectionalLight(
-    new Color().setRGB(tint[0] * through[0], tint[1] * through[1], tint[2] * through[2]),
-    SUN_ILLUMINANCE,
-  );
-  // `gpuSky.ts` re-tints it when the sun moves.
-  sunLight.current = key;
-  return key;
-}
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 
@@ -31,8 +12,13 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): Direction
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
 
-  // One sun; the generated sky is the fill, so no ambient light is stacked on top.
-  const key = atmosphereSun();
+  // One sun, and no ambient light stacked on top of it. The photograph is the fill: it is the
+  // scene's `environment`, so every face the sun misses is filled by the sky it is standing under.
+  // A hemisphere light as well would light the shadow side twice and flatten the rig.
+  //
+  // The colour is the palette's sun, not white: a neutral key over this blue-grey sky leaves the
+  // canvas and the timber the same value, and the sails stop reading as cloth.
+  const key = new DirectionalLight(palette.player, 3.4);
   key.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);

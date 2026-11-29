@@ -22,8 +22,8 @@ import { palette } from "./palette.js";
 
 /**
  * Unit vector toward the sun: a low golden-hour sun about 22° up in the east, a little south, so it
- * rakes across the grid from the right of a camera looking north, throws long shadows to the left
- * and rims the hero.
+ * rakes across the meadow from the right of a camera looking north to the castle, throws long
+ * shadows to the left, rims the grass tips and the hero, and still grazes the castle's south front.
  */
 export const SUN_DIRECTION = new Vector3(0.9, 0.38, 0.16).normalize();
 
@@ -87,7 +87,7 @@ const smooth = (from: number, to: number, value: number): number => {
  * sRGB equirectangular radiance from the ground bounce through the horizon to the zenith.
  * `saturation` below 1 pulls every texel toward its own grey: the fill light uses a 30%-saturated
  * copy, because a real sky's shade light is greyed by haze and cloud, and the full blue of the
- * backdrop turns every shadow on the floor teal.
+ * backdrop turns every shadow on the grass teal.
  *
  * The clouds are cumulus on a deck: (azimuth, elevation) projects onto it, so they bunch up and
  * flatten toward the horizon. Each is lit by where its density climbs: a texel whose deck is
@@ -100,11 +100,10 @@ export function skyPixels(saturation = 1, width = 2048): Uint8Array {
   // The colours are read into plain numbers once: the loops below run per texel, millions of
   // times, and plain arithmetic there is far cheaper than a `Color` method call.
   const rgb = (color: Color): readonly [number, number, number] => [color.r, color.g, color.b];
-  const [highR, highG, highB] = rgb(new Color(palette.sky));
-  // The lower sky band is the zenith blue faded toward the horizon.
-  const [lowR, lowG, lowB] = rgb(new Color(palette.sky).lerp(new Color(palette.horizon), 0.55));
+  const [highR, highG, highB] = rgb(new Color(palette.skyHigh));
+  const [lowR, lowG, lowB] = rgb(new Color(palette.skyLow));
   const [horizonR, horizonG, horizonB] = rgb(new Color(palette.horizon));
-  const [groundR, groundG, groundB] = rgb(new Color(palette.floor));
+  const [groundR, groundG, groundB] = rgb(new Color(palette.grass));
   const [glowR, glowG, glowB] = rgb(new Color(0xffe2b8));
   const [litR, litG, litB] = [1, 0.98, 0.94];
   const [shadeR, shadeG, shadeB] = [0.56, 0.62, 0.74];
@@ -320,9 +319,9 @@ export function setupSky(scene: Scene, sky: DataTexture, fill: DataTexture = sky
   scene.environment = fill;
   // The sky fills the shade above the background's own level, so a cast shadow reads as a
   // mid-tone of the ground's colour, not a near-black hole in it. Low enough that the low sun's
-  // long shadows still read across the grid.
+  // long shadows still read across the lawn.
   scene.environmentIntensity = 1.1;
-  // Light haze: about 5% at 70 m, a third by 200 m, so distance fades into the horizon colour, as
-  // aerial perspective does in a stock Unreal outdoor level.
+  // Light haze: about 5% at the castle 70 m off, a third by the far hills at 200 m, so distance reads
+  // as layers of paler blue-green, as aerial perspective does in a stock Unreal outdoor level.
   scene.fog = new FogExp2(palette.horizon, 0.0031);
 }
