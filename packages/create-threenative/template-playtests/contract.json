@@ -1839,5 +1839,29 @@
       "effect-follows-contact": "no melee or timed hit with a contact window: a portal shot lands on the tick of the press, proven by portals-need-both-ends",
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
+  },
+  "turn-based-tactics": {
+    "subject": "squad.1",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Enter", "KeyC", "KeyO", "KeyQ", "KeyE", "KeyF"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "turn", "equals": "squad" },
+        { "id": "state", "path": "round", "equals": 1 },
+        { "id": "state", "path": "shots", "equals": 0 },
+        { "id": "state", "path": "kills", "equals": 0 },
+        { "id": "state", "path": "tu", "equals": 39 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "a unit walks only on an Enter order to the cursor cell, so the move keys never walk a body; the walk clip is proven by time-units-spend-and-stop",
+      "action-clip-completes": "no key plays a clip from a standstill: a shot needs a visible target and a stance change is a rule, each proven by its own scenario (cover-cuts-exposure-and-hits, time-units-spend-and-stop)",
+      "effect-follows-contact": "no melee or timed hit with a contact window: a bullet is traced on the tick of the order, proven by cover-cuts-exposure-and-hits and reaction-fire-ambush",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
   }
 }

@@ -1,0 +1,164 @@
+{
+  "name": "turn-refills-the-pool",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Minus",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "spent",
+      "waitForResource": {
+        "id": "state",
+        "path": "tu",
+        "equals": 32
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true,
+      "label": "arrived"
+    },
+    {
+      "kind": "input",
+      "press": "KeyT",
+      "holdTicks": 1,
+      "release": true,
+      "label": "ended"
+    },
+    {
+      "label": "enemy-turn",
+      "waitForResource": {
+        "id": "state",
+        "path": "turn",
+        "equals": "hostile"
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "label": "next-turn",
+      "waitForResource": {
+        "id": "state",
+        "path": "turn",
+        "equals": "squad"
+      },
+      "release": true,
+      "timeoutMs": 60000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "refilled"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "tu",
+        "atSteps": [
+          {
+            "label": "spent",
+            "equals": 32
+          },
+          {
+            "label": "refilled",
+            "equals": 39
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "turn",
+        "atSteps": [
+          {
+            "label": "spent",
+            "equals": "squad"
+          },
+          {
+            "label": "enemy-turn",
+            "equals": "hostile"
+          },
+          {
+            "label": "refilled",
+            "equals": "squad"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "round",
+        "atSteps": [
+          {
+            "label": "spent",
+            "equals": 1
+          },
+          {
+            "label": "refilled",
+            "equals": 2
+          }
+        ]
+      }
+    ]
+  }
+}

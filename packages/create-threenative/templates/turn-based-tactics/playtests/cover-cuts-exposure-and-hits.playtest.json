@@ -1,0 +1,209 @@
+{
+  "name": "cover-cuts-exposure-and-hits",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true,
+      "label": "open"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "open-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true,
+      "label": "half-cover"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "half-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true,
+      "label": "full-cover"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "full-read"
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true,
+      "label": "refused"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "refused-read"
+    },
+    {
+      "kind": "input",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true,
+      "label": "again"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": true,
+      "label": "fired"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "fired-read"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aimExposure",
+        "atSteps": [
+          {
+            "label": "open-read",
+            "equals": 1
+          },
+          {
+            "label": "half-read",
+            "equals": 0.1
+          },
+          {
+            "label": "full-read",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "aimHitChance",
+        "atSteps": [
+          {
+            "label": "open-read",
+            "equals": 1
+          },
+          {
+            "label": "half-read",
+            "equals": 0.2
+          },
+          {
+            "label": "full-read",
+            "equals": -1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "aimTarget",
+        "atSteps": [
+          {
+            "label": "open-read",
+            "equals": "hostile.1"
+          },
+          {
+            "label": "half-read",
+            "equals": "hostile.1"
+          },
+          {
+            "label": "full-read",
+            "equals": ""
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "shots",
+        "atSteps": [
+          {
+            "label": "open-read",
+            "equals": 0
+          },
+          {
+            "label": "refused-read",
+            "equals": 0
+          },
+          {
+            "label": "fired-read",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "tu",
+        "atSteps": [
+          {
+            "label": "half-read",
+            "equals": 39
+          },
+          {
+            "label": "fired-read",
+            "equals": 31
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "message",
+        "atSteps": [
+          {
+            "label": "refused-read",
+            "textIncludes": "No target in sight"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "squad.1",
+        "clip": "Rifle_Shoot",
+        "atStep": "fired-read",
+        "entered": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "name": "mission-lost-when-the-squad-falls",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Digit0",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "lost",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "lost"
+      },
+      "release": true,
+      "timeoutMs": 20000
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": "playing"
+          },
+          {
+            "label": "lost",
+            "equals": "lost"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "squad.1",
+        "component": "alive",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 1
+          },
+          {
+            "label": "lost",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "squad.1",
+        "clip": "Death01",
+        "atStep": "lost",
+        "entered": true
+      }
+    ]
+  }
+}

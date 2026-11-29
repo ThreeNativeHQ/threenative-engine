@@ -1,0 +1,315 @@
+{
+  "name": "time-units-spend-and-stop",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Minus",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true,
+      "label": "planned"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "walked",
+      "waitForResource": {
+        "id": "state",
+        "path": "tu",
+        "equals": 32
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true,
+      "label": "arrived"
+    },
+    {
+      "kind": "input",
+      "press": "KeyC",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "crouched"
+    },
+    {
+      "kind": "input",
+      "press": "ArrowLeft",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowLeft",
+      "holdTicks": 1,
+      "release": true,
+      "label": "crouch-planned"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "crouch-walked",
+      "waitForResource": {
+        "id": "state",
+        "path": "tu",
+        "equals": 22
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "far"
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true,
+      "label": "refused"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "pathCost",
+        "atSteps": [
+          {
+            "label": "planned",
+            "equals": 7
+          },
+          {
+            "label": "crouch-planned",
+            "equals": 7
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "tu",
+        "atSteps": [
+          {
+            "label": "settled",
+            "equals": 39
+          },
+          {
+            "label": "walked",
+            "equals": 32
+          },
+          {
+            "label": "crouched",
+            "equals": 29
+          },
+          {
+            "label": "crouch-walked",
+            "equals": 22
+          },
+          {
+            "label": "refused",
+            "equals": 22
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pathAffordable",
+        "atSteps": [
+          {
+            "label": "planned",
+            "equals": 1
+          },
+          {
+            "label": "far",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "message",
+        "atSteps": [
+          {
+            "label": "refused",
+            "textIncludes": "Not enough time units"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "squad.1",
+        "component": "tu",
+        "atSteps": [
+          {
+            "label": "settled",
+            "equals": 39
+          },
+          {
+            "label": "walked",
+            "equals": 32
+          },
+          {
+            "label": "crouch-walked",
+            "equals": 22
+          }
+        ]
+      },
+      {
+        "entity": "squad.1",
+        "component": "stance",
+        "atSteps": [
+          {
+            "label": "walked",
+            "equals": "stand"
+          },
+          {
+            "label": "crouched",
+            "equals": "crouch"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "squad.1",
+        "clip": "Rifle_Crouch_Walk",
+        "atStep": "crouch-walked",
+        "entered": true
+      }
+    ]
+  }
+}
