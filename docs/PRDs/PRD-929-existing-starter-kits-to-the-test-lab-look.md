@@ -99,7 +99,7 @@ tower-defense need a new 3D source in the MCP (3D only) before their mechanics c
 
 - [ ] Each old kit's mechanics cite reference cards (`file:line`), with a new 3D source mapped first where none fits. proof: citation count per kit + its playtests
 - [ ] Each old kit has `aliases`, a reference game and a `Keys:` line. proof: `pnpm --filter create-threenative test`
-- [ ] A fresh judge passes each restyled kit's headed WebGPU capture against the test-lab rule. proof: judge verdict per kit in the PR
+- [x] A fresh judge passes each restyled kit's headed WebGPU capture against the test-lab rule. proof: judge verdict per kit in the PR → verdict table on PR #801 (15 restyled kits, all IMPROVEMENT overall; rain and snow are not restyled yet)
 
 ## Acceptance criteria
 
