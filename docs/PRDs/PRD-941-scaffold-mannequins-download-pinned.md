@@ -1,6 +1,6 @@
 # PRD-941 — Scaffold mannequins download pinned, not packaged
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — AC-1: every `create-threenative` install carries 6 MB of character GLBs that most kits never copy
 **Complexity:** 3 (LOW) — one fetcher reused, one manifest, the shared-asset copy
 **Owner:** João
@@ -36,13 +36,13 @@ Studio PR.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: `npm pack` of `create-threenative` contains no `.glb` under `template-assets/` — proof: `pnpm --filter create-threenative pack --dry-run | grep -c glb` returns 0 — Evidence: pending.
+- [x] AC-1 [local]: `npm pack` of `create-threenative` contains no `.glb` under `template-assets/` — proof: `pnpm --filter create-threenative pack --dry-run | grep -c glb` returns 0 — Evidence: pnpm 10 rejects `--dry-run`; `pnpm --config.ignore-scripts=true --filter create-threenative pack --out /tmp/prd-941-create.tgz` then `tar -tzf /tmp/prd-941-create.tgz | rg '^package/template-assets/.*\.glb$' | wc -l` returned 0. Three unrelated kit-local GLBs remain packed.
 - [ ] AC-2 [local]: scaffolding the `action-rpg` kit writes `assets/mannequin-combat.glb` with the pinned SHA-256, and the kit's existing playtest still passes — proof: `pnpm exec vitest run packages/create-threenative/__tests__/shared-assets.spec.ts` plus the kit playtest — Evidence: pending.
-- [ ] AC-3 [local]: a hash mismatch or no network fails the scaffold with a named error (`TN_TEMPLATE_ASSETS_*`), never a kit with a missing model — proof: same spec — Evidence: pending.
+- [x] AC-3 [local]: a hash mismatch or no network fails the scaffold with a named error (`TN_TEMPLATE_ASSETS_*`), never a kit with a missing model — proof: same spec — Evidence: `pnpm exec vitest run packages/create-threenative/__tests__/shared-assets.spec.ts` passed: offline and corrupt archives fail by name, corrupt scaffold is removed.
 
 ## Blocked on
 
-- Studio seeder path check (`threenative-live-studio`) — unblocked by a Studio PR if Phase 1 cannot keep the path.
+- Studio seeder still resolves `template-assets/assets/mannequin.glb`; the package removes that path. A Studio PR must switch the seeder to the pinned archive before the package release.
 
 ## Integration Ledger
 
@@ -53,7 +53,7 @@ Studio PR.
 ## Execution Phases
 
 #### Phase 1: Pinned download replaces the packaged GLBs
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/create-threenative/src/index.ts`, `packages/create-threenative/template-character-assets.json`, `packages/create-threenative/scripts/pack-character-assets.mjs` (clone of `packages/terrain/scripts/pack-starter-assets.mjs`), `packages/create-threenative/package.json`
-- [ ] Red test first: scaffold with the GLBs removed from `template-assets/` fails today, then passes from the pinned tarball — proof: `pnpm exec vitest run packages/create-threenative/__tests__/shared-assets.spec.ts` — covers AC-2, AC-3.
-- [ ] Package has no GLBs — proof: AC-1 command — covers AC-1.
+- [x] Red test first: scaffold with the GLBs removed from `template-assets/` fails today, then passes from the pinned tarball — proof: `pnpm exec vitest run packages/create-threenative/__tests__/shared-assets.spec.ts` — covers AC-2, AC-3. Red: offline scaffold unexpectedly succeeded; green: four spec tests passed (archive override), including model hash, cache reuse and corrupt/offline failure.
+- [x] Package has no GLBs under `template-assets/` — proof: packed tar listing above; the specified `pnpm pack --dry-run` is unsupported — covers AC-1.

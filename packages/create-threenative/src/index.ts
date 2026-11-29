@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { characterAssetsDir } from "./character-assets.js";
 import { pairsWithCore } from "./core-pair.js";
 import { inspectCommand, inspectHelp } from "./inspect.js";
 import {
@@ -281,22 +282,37 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
   };
   if (existsSync(source)) await walk(source);
   texts.push(...(await Promise.all(pending.map((file) => readFile(file, "utf8")))));
-  const names = readdirSync(shared);
-  // A `<prefix>-PROVENANCE.md` licence record travels with any copied `<prefix>-*` file.
+  const characterNames = ["mannequin.glb", "mannequin-combat.glb", "player-viewmodel.glb"];
   const named = (name: string): boolean => texts.some((text) => text.includes(`"${name}"`));
-  const copied = (name: string): boolean => {
-    const record = /^(.+-)PROVENANCE\.md$/u.exec(name);
-    if (record)
-      return names.some(
-        (other) => other.startsWith(record[1] as string) && other !== name && named(other),
-      );
-    return named(name);
-  };
-  for (const name of names) {
-    if (!copied(name)) continue;
-    const destination = path.join(target, "assets", name);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await cp(path.join(shared, name), destination, { errorOnExist: true, force: false });
+  const selectedCharacters = characterNames.filter(named);
+  const sources = [{ directory: shared, names: readdirSync(shared), renamed: false }];
+  const floors = path.join(path.dirname(templateRootDirectory), "floor-assets");
+  if (existsSync(floors))
+    sources.push({ directory: floors, names: readdirSync(floors), renamed: true });
+  if (selectedCharacters.length) {
+    const directory = await characterAssetsDir(path.dirname(templateRootDirectory));
+    sources.push({ directory, names: await readdir(directory), renamed: false });
+  }
+  for (const { directory, names, renamed } of sources) {
+    for (const file of names) {
+      const name = renamed ? file.replace(/\.asset$/u, ".glb") : file;
+      const record = /^(.+)-PROVENANCE\.md$/u.exec(name);
+      const copied = record
+        ? [...characterNames, ...names].some((other) =>
+            other.startsWith(`${record[1]}.`) || other.startsWith(`${record[1]}-`)
+              ? named(other)
+              : false,
+          )
+        : named(name);
+      if (!copied) continue;
+      const destination = path.join(target, "assets", name);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await cp(path.join(directory, file), destination, { errorOnExist: true, force: false });
+    }
+  }
+  for (const name of selectedCharacters) {
+    if (!existsSync(path.join(target, "assets", name)))
+      throw new Error(`TN_TEMPLATE_ASSETS_MISSING: ${name}`);
   }
 }
 
