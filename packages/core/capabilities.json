@@ -13629,6 +13629,21 @@
       "words": ["adventure", "zelda", "ocarina", "action-adventure"]
     },
     {
+      "blurb": "Two fighters on a grid arena: a locked axis, sidesteps, high, mid and low attacks, guard by holding back, a launcher and juggles, hitlag, life bars, a round clock and best of three.",
+      "name": "arena-fighter",
+      "title": "Arena fighter",
+      "words": [
+        "arena-fighter",
+        "tekken",
+        "virtua-fighter",
+        "soulcalibur",
+        "bushido-blade",
+        "3d-fighter",
+        "one-on-one",
+        "versus-fighter"
+      ]
+    },
+    {
       "blurb": "A dice board for four: ring spaces, a shortcut junction, coin spaces, a moving star, three CPU rivals and a minigame after every turn.",
       "name": "board-party",
       "title": "Board party",
