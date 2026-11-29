@@ -776,22 +776,25 @@ it("caps the compressed terrain tarball at 2 MB and requires a build", async () 
 it("caps the create-threenative tarball at 15 MB and the core tarball at 4 MB", async () => {
   const root = await fixtureRoot();
   // Both ceilings ride the same helper, so one fixture per package proves the name, the size and
-  // the limit in the message that a future 18 MB asset would have to fail (PRD-942).
+  // the limit in the message that a future 18 MB asset would have to fail (PRD-942). An unbuilt
+  // package fails closed: without `dist/` the tarball under-reports what ships.
   const cases = [
     {
       check: createThreenativeTarballErrors,
       directory: "packages/create-threenative",
+      entry: "dist/index.js",
       limit: 15_000_000,
       name: "create-threenative",
     },
     {
       check: coreTarballErrors,
       directory: "packages/core",
+      entry: "dist/index.js",
       limit: 4_000_000,
       name: "@threenative/core",
     },
   ];
-  for (const { check, directory, limit, name } of cases) {
+  for (const { check, directory, entry, limit, name } of cases) {
     expect(await check(root)).toEqual([]);
     const packageRoot = path.join(root, directory);
     await mkdir(path.join(packageRoot, "dist"), { recursive: true });
@@ -799,6 +802,8 @@ it("caps the create-threenative tarball at 15 MB and the core tarball at 4 MB", 
       path.join(packageRoot, "package.json"),
       JSON.stringify({ name, version: "0.1.0", files: ["dist"] }),
     );
+    expect(await check(root)).toEqual([`${name} tarball budget: build ${name} first`]);
+    await writeFile(path.join(packageRoot, entry), "export {};\n");
     expect(await check(root)).toEqual([]);
     await writeFile(path.join(packageRoot, "dist/large.bin"), randomBytes(limit));
     const size = Number((await stat(path.join(packageRoot, "dist/large.bin"))).size);

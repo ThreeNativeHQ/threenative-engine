@@ -529,11 +529,15 @@ export async function terrainTarballErrors(root: string): Promise<string[]> {
  * `create-threenative` packs 14 290 093 B on develop with a fresh `dist/` (the PRD's 14 MB came from a
  * `--dry-run` against a 2026-11-24 `dist/`, which under-reported it), so 15 MB is the ceiling: an
  * 18 MB texture still fails, and the package keeps 700 KB of ordinary growth.
+ *
+ * An unbuilt package fails closed the way the terrain budget does: without `dist/` the packed size
+ * is smaller than what ships, so a green number would measure nothing.
  */
 async function packageTarballErrors(
   root: string,
   directory: string,
   name: string,
+  entry: string,
   limit: number,
 ): Promise<string[]> {
   const cwd = path.join(root, "packages", directory);
@@ -546,6 +550,7 @@ async function packageTarballErrors(
     version?: unknown;
   };
   if (typeof manifest.name !== "string" || typeof manifest.version !== "string") return [];
+  if (!existsSync(path.join(cwd, entry))) return [`${name} tarball budget: build ${name} first`];
   const { size } = await npmPackSizes(cwd);
   if (!isPositiveSize(size)) return [`${name} tarball budget: npm pack returned no valid size`];
   console.log(`${name} packed tarball: ${size} B (limit < ${limit} B)`);
@@ -553,11 +558,17 @@ async function packageTarballErrors(
 }
 
 export async function createThreenativeTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "create-threenative", "create-threenative", 15_000_000);
+  return await packageTarballErrors(
+    root,
+    "create-threenative",
+    "create-threenative",
+    "dist/index.js",
+    15_000_000,
+  );
 }
 
 export async function coreTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "core", "@threenative/core", 4_000_000);
+  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
 }
 
 async function releasePackSizes(cwd: string) {
