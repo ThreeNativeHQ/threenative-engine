@@ -45,7 +45,7 @@ export interface IAssetTargets {
 
 export interface IAssetHealthConfig {
   readonly allow?: readonly ("scale" | "grounding")[];
-  /** First matching source-relative glob wins over the project or target triangle ceiling. */
+  /** Each setting uses the first matching source-relative glob that declares it. */
   readonly overrides?: readonly {
     readonly glob: string;
     readonly allow?: readonly ("scale" | "grounding")[];

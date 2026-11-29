@@ -628,7 +628,14 @@ export async function writeCredits(
     if (before !== contents) await writeAtomicText(file, contents);
   } else {
     // Exclusive creation leaves an authored file untouched, including on a concurrent build.
-    await writeFile(file, contents, { encoding: "utf8", flag: "wx" });
+    await writeFile(file, contents, { encoding: "utf8", flag: "wx" }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "EEXIST") {
+          throw new Error(`TN_ASSETS_CREDITS_COLLISION: ${file} already exists.`, { cause: error });
+        }
+        throw error;
+      },
+    );
   }
   return {
     bytes: Buffer.byteLength(contents),

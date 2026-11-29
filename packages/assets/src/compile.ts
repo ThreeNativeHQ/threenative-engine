@@ -979,10 +979,10 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   );
   // An invalid old receipt must not replace the last successful manifest with a manifest for a
   // cook that cannot commit. Validation is complete before this publication point.
-  await recordPendingOutputs([CREDITS_NAME]);
   receiptOutputs.push(
     await writeCredits(layout.outputRoot, credits, writtenBefore.has(CREDITS_NAME)),
   );
+  await recordPendingOutputs([CREDITS_NAME]);
   await writeManifest(manifestPath, layout.outputRoot, previous.raw, entries);
   for (const target of staleOutputs) await rm(target, { force: true });
   // Publish success only after cleanup. If validation/deletion fails, the old receipt and pending

@@ -237,7 +237,10 @@ describe("bake receipt", () => {
     const identity = { name: "identity", apply: (input: Buffer) => input };
     await compileAssets({ cwd: root, passes: [identity], config: { budget: "none" } });
     const goodReceipt = await readFile(path.join(root, "public", RECEIPT), "utf8");
-    const oldOutput = (JSON.parse(goodReceipt) as IBakeReceipt).outputs[0]?.path;
+    const oldOutput = (JSON.parse(goodReceipt) as IBakeReceipt).outputs.find(
+      (output) => output.source === "level.bin",
+    )?.path;
+    expect(oldOutput).toBeDefined();
 
     await writeFile(path.join(root, "assets", "level.bin"), "failed-output");
     await expect(
@@ -419,7 +422,8 @@ describe("bake receipt", () => {
       passes: [{ name: "identity", apply: (input: Buffer) => input }],
       config: { budget: "none" },
     });
-    const output = first.receipt?.outputs[0]?.path;
+    const output = first.receipt?.outputs.find((entry) => entry.source === "level.bin")?.path;
+    expect(output).toBeDefined();
     await writeFile(path.join(root, "public", "icon.txt"), "belongs to the game");
     await rm(path.join(root, "assets"), { recursive: true });
 

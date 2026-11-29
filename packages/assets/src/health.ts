@@ -465,7 +465,9 @@ function conventionFinding(
 ): void {
   const projectAllow = config.allow?.includes(id) === true;
   const globAllow =
-    config.overrides?.find(({ glob }) => globMatch(glob, asset))?.allow?.includes(id) === true;
+    config.overrides
+      ?.find(({ allow, glob }) => allow !== undefined && globMatch(glob, asset))
+      ?.allow?.includes(id) === true;
   const allowed = projectAllow || globAllow;
   const override = projectAllow ? "assets.health.allow" : "assets.health.overrides[].allow";
   draft.findings.push({
@@ -520,7 +522,9 @@ async function measureAsset(
         config,
       );
     }
-    const override = config.overrides?.find(({ glob }) => globMatch(glob, input.logicalPath));
+    const override = config.overrides?.find(
+      ({ glob, maxTriangles }) => maxTriangles !== undefined && globMatch(glob, input.logicalPath),
+    );
     budgeted(
       draft,
       "triangles",

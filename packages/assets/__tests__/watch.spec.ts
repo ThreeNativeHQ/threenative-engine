@@ -463,7 +463,7 @@ describe("watchAssets", () => {
       // The receipt is part of a successful compile's output, so the last good one survives the
       // failure exactly as the manifest and the compiled bytes do.
       expect(await readdir(publicDirectory)).toEqual(
-        ["assets.manifest.json", "bake.receipt.json", rockOutput].sort(),
+        ["assets.manifest.json", "bake.receipt.json", "CREDITS.md", rockOutput].sort(),
       );
 
       // Fixing the input heals the deviation: the next burst recompiles and updates the manifest.
@@ -702,21 +702,26 @@ describe("watchAssets", () => {
     const propsOutput = requireEntry(await readManifestEntries(manifestPath), "props.txt").output;
     const receiptPath = path.join(publicDirectory, "bake.receipt.json");
     const beforeDelete = JSON.parse(await readFile(receiptPath, "utf8")) as {
-      outputs: { source: string }[];
+      outputs: { bytes: number; path: string; source: string | null }[];
     };
-    const afterDelete = `${JSON.stringify(
-      {
-        ...beforeDelete,
-        outputs: beforeDelete.outputs.filter((output) => output.source !== "props.txt"),
-      },
-      null,
-      2,
-    )}\n`;
     await rm(path.join(root, "assets", "props.txt"));
     await waitUntil(
       "the deleted asset to leave the manifest",
       async () => (await readManifestEntries(manifestPath))["props.txt"] === undefined,
     );
+    const creditsBytes = (await stat(path.join(publicDirectory, "CREDITS.md"))).size;
+    const afterDelete = `${JSON.stringify(
+      {
+        ...beforeDelete,
+        outputs: beforeDelete.outputs
+          .filter((output) => output.source !== "props.txt")
+          .map((output) =>
+            output.path === "CREDITS.md" ? { ...output, bytes: creditsBytes } : output,
+          ),
+      },
+      null,
+      2,
+    )}\n`;
     // The receipt is published after stale-output cleanup. Wait for the complete expected
     // receipt, not merely the earlier manifest update (close() does not drain an active cook).
     await waitUntil(

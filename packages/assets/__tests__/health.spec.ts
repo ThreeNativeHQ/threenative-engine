@@ -241,6 +241,24 @@ describe("runHealthReport", () => {
     expect(lenient.failed).toBe(false);
   });
 
+  it("resolves overlapping glob overrides independently for each setting", async () => {
+    const input = {
+      data: await modelBytes({ baseY: -0.25, triangles: 2 }),
+      logicalPath: "models/knight.glb",
+    };
+    const grounding = { glob: "models/**", allow: ["grounding"] } as const;
+    const triangles = { glob: "models/knight.glb", maxTriangles: 2 };
+    for (const overrides of [
+      [grounding, triangles],
+      [triangles, grounding],
+    ]) {
+      const report = await runHealthReport([input], { maxTriangles: 1 }, { overrides });
+      expect(findingOf(report, "grounding").grade).toBe("warn");
+      expect(findingOf(report, "triangles").grade).toBe("ok");
+      expect(report.failed).toBe(false);
+    }
+  });
+
   it("carries sidecar licensing for models, textures and audio and falls back to glTF copyright", async () => {
     const sources = ["models/item.gltf", "item.png", "item.wav"] as const;
     const root = await assetsDir("threenative-license-");

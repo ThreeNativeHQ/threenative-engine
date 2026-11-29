@@ -55,14 +55,14 @@ Build the scaffold, then run its `playtests/custom-character.playtest.json` agai
 #### Phase 2: Import checks on by default
 **Status:** DONE
 **Files:** `packages/assets/src/health.ts`, `packages/assets/src/compile-types.ts`, `packages/create-threenative/conventions.json`.
-- [x] The build fails a model that reads as centimetres or sits below its own floor, naming the file and the fix (`normaliseToMetres`, `GroundSnap`). Override: `assets.health.allow: ["scale" | "grounding"]`, reported in the build output. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 18 passed, including scaled and sunken fixtures, named allowances and the mannequin’s posed bounds.
+- [x] The build fails a model that reads as centimetres or sits below its own floor, naming the file and the fix (`normaliseToMetres`, `GroundSnap`). Override: `assets.health.allow: ["scale" | "grounding"]`, reported in the build output. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 19 passed, including scaled and sunken fixtures, named allowances, overlapping overrides and the mannequin’s posed bounds.
 - [x] `maxTriangles` has a default per target (web, desktop, Android) taken from the kit budgets, overridable per glob. proof: `pnpm exec vitest run packages/assets/__tests__/budget.spec.ts` — 28 passed, including per-target ceilings and a scoped Android override.
 
 #### Phase 3: The licence travels through the build
 **Status:** DONE
 **Files:** `packages/assets/src/health.ts`, `packages/assets/src/compile-receipt.ts`, `packages/assets/src/report.ts`.
-- [x] The compile reads `<file>.license.json` (asset MCP PRD-931) or the glTF `asset.copyright`. Each manifest entry carries `license` and `origin` (`user`, `cc0`, `cc-by`, `ai-generated`, `procedural`, `marketplace`, `unknown`). Textures and audio read the sidecar too. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 18 passed, including all three formats, glTF fallback and malformed-sidecar rejection.
-- [x] The build writes `CREDITS.md` from the manifest. A release build fails on an NC or ND asset without the override, and warns on `unknown`. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` — 83 passed, including NC, ND and editorial refusal, explicit allowance, unknown warnings, cache refresh and generated credits.
+- [x] The compile reads `<file>.license.json` (asset MCP PRD-931) or the glTF `asset.copyright`. Each manifest entry carries `license` and `origin` (`user`, `cc0`, `cc-by`, `ai-generated`, `procedural`, `marketplace`, `unknown`). Textures and audio read the sidecar too. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 19 passed, including all three formats, glTF fallback and malformed-sidecar rejection.
+- [x] The build writes `CREDITS.md` from the manifest. A release build fails on an NC or ND asset without the override, and warns on `unknown`. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` — 84 passed, including NC, ND and editorial refusal, explicit allowance, unknown warnings, cache refresh, live credit links and preservation of authored credits during a cook.
 
 ## Shared contract
 

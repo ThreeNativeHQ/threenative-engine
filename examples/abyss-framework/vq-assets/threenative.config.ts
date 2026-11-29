@@ -10,6 +10,8 @@ export default {
     output: ".generated/public",
     audio: "none",
     budget: "none",
+    // The fixture spins its meshes around their centres.
+    health: { allow: ["grounding"] },
     lod: false,
     // Ask for compression. The actual selected QuickJS runtime must remove it, not the fixture.
     textures: { overrides: [{ glob: "*.png", codec: "uastc" }] },

@@ -123,7 +123,7 @@ assets: {
 }
 ```
 
-The first matching glob wins. `assets.health.allow: ["scale", "grounding"]` applies to the
+Each setting uses the first matching glob that declares it. `assets.health.allow: ["scale", "grounding"]` applies to the
 whole project. The default per-model triangle ceilings are 480,000 on web (adventure),
 1,000,000 on desktop (snow), and 185,000 on Android and iOS (military-shooter). A project
 can set `assets.targets.maxTriangles`. These import ceilings are distinct from the

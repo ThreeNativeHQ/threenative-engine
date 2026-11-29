@@ -137,6 +137,7 @@ describe("compileAssets", () => {
           license,
           allowNonCommercial: true,
           attribution: "Updated credit",
+          sourceUrl: "https://example.com/fixture_model",
         }),
       );
       const release = await compileAssets(options);
@@ -154,7 +155,7 @@ describe("compileAssets", () => {
       );
       const credits = await readFile(path.join(cwd, "public/CREDITS.md"), "utf8");
       expect(credits).toContain(
-        `- clip.wav: Updated credit (${license}, https://example.com/fixture)`,
+        `- clip.wav: Updated credit (${license}, <https://example.com/fixture_model>)`,
       );
       expect(credits).toContain("- unknown.wav: unknown (unknown, unknown)");
     },
@@ -185,6 +186,34 @@ describe("compileAssets", () => {
     expect(manifest.entries["clip.wav"]).toMatchObject({ origin: "unknown", license: "unknown" });
     expect(manifest.entries["clip.wav"].licenseDetails).toBeUndefined();
     expect(await readFile(credits, "utf8")).toContain("- clip.wav: unknown (unknown, unknown)");
+  });
+
+  it("preserves authored credits that arrive during a cook", async () => {
+    const cwd = await makeTempDir("threenative-credits-race-");
+    await mkdir(path.join(cwd, "assets"));
+    await mkdir(path.join(cwd, "public"));
+    const source = path.join(cwd, "assets/clip.wav");
+    const credits = path.join(cwd, "public/CREDITS.md");
+    await writeFile(source, "audio");
+    const contents = "# Hand-written credits\n";
+    const error = await compileAssets({
+      cwd,
+      passes: [
+        {
+          name: "credits-race",
+          apply: async (input) => {
+            await writeFile(credits, contents);
+            return input;
+          },
+        },
+      ],
+    }).catch((failure: unknown) => failure);
+
+    await rm(source);
+    await compileAssets({ cwd, passes: [] });
+    expect(await readFile(credits, "utf8")).toBe(contents);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("TN_ASSETS_CREDITS_COLLISION");
   });
 
   it("lists a cooked terrain GLB byte-identically without invoking model passes", async () => {
