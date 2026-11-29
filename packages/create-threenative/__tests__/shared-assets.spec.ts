@@ -33,7 +33,7 @@ describe("shared character assets", () => {
     const bytes = localArchive
       ? await readFile(localArchive)
       : Buffer.from(await (await fetch(manifest.url)).arrayBuffer());
-    bytes[bytes.length - 1] ^= 1;
+    bytes.writeUInt8(bytes.readUInt8(bytes.length - 1) ^ 1, bytes.length - 1);
     const corrupt = path.join(dir, "corrupt.tar.gz");
     await writeFile(corrupt, bytes);
     vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", new URL(`file://${corrupt}`).href);
