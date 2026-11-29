@@ -105,7 +105,7 @@ describe("guides name templates the package ships", () => {
   // The guide prints these two mappings as facts. A kit that renames its alias would otherwise
   // leave the example scaffolding the wrong kit, silently, because `minimal` is a valid fallback.
   it("should map the documented genre examples to the kits the guides promise", () => {
-    expect(templateForGenre("mario")).toBe("collectathon");
+    expect(templateForGenre("mario")).toBe("platformer");
     expect(templateForGenre("zelda")).toBe("adventure");
     expect(templateForGenre("a-word-no-kit-claims")).toBe("minimal");
   });

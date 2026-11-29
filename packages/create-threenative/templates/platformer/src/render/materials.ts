@@ -171,7 +171,7 @@ export const propMaterial = new MeshStandardMaterial({
 
 /** The mannequin's body: every skinned mesh of the runner wears it. */
 export const runnerMaterial = new MeshStandardMaterial({
-  color: palette.runner,
+  color: 0x3d4a5c,
   roughness: 0.5,
   metalness: 0,
 });
@@ -185,7 +185,7 @@ export const hazardMaterial = new MeshStandardMaterial({
 
 /** The goal flag's cloth. Double-sided: it is a waving plane. */
 export const goalMaterial = new MeshStandardMaterial({
-  color: palette.goal,
+  color: 0xf2b134,
   roughness: 0.6,
   metalness: 0,
   side: DoubleSide,

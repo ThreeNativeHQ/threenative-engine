@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Portal puzzle, the portal-puzzle kit)
 
-A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets. Routing words: portal-puzzle, portal, portal-2, portal-gun, test-chamber, first-person-puzzle, physics-puzzle. `CLAUDE.md` is a copy of this file.
+A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets. Routing words: portal-puzzle, portal, portal-2, portal-gun, test-chamber, first-person-puzzle. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->

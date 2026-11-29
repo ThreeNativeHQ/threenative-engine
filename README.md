@@ -214,6 +214,10 @@ Run `pnpm create threenative my-game --template <name>`, or ask your agent for "
 | `open-world` | **Open-world crime**: a city on foot or by car: carjacking, traffic, five-star police pursuit and a timed job |
 | `stealth` | **Stealth infiltration**: vision cones, suspicion, noise, takedowns, bodies that raise the alarm, and an extraction |
 | `survival-horror` | **Survival horror**: fixed cameras, tank controls, scarce ammo, a six-slot case, herbs, keys and typewriter saves |
+| `arena-fighter` · `metroidvania` | One-on-one sidesteps, guards and juggles · ability-gated exploration with glide, upgrades and save points |
+| `planet-platformer` · `portal-puzzle` | Jumps between spherical gravity fields · momentum through linked portals with a cube-and-button puzzle |
+| `roguelike` · `squad-commander` | Turn-by-turn dungeon floors with permadeath · whistle for followers and send them to carry loads |
+| `survival-crafting` · `turn-based-tactics` | Dig, build and craft before nightfall · spend time units to move, use cover and set overwatch |
 | `starter` · `minimal` | Default project with HUD and physics · leanest starting point to learn from |
 
 Full kit guide in [`create-threenative`](packages/create-threenative/README.md).

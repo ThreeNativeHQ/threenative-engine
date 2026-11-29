@@ -13675,7 +13675,7 @@
       "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
       "name": "collectathon",
       "title": "Collectathon",
-      "words": ["collectathon", "mario", "sm64", "super-mario", "super-mario-64", "3d-platformer"]
+      "words": ["collectathon", "super-mario"]
     },
     {
       "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
@@ -13814,8 +13814,7 @@
         "portal-2",
         "portal-gun",
         "test-chamber",
-        "first-person-puzzle",
-        "physics-puzzle"
+        "first-person-puzzle"
       ]
     },
     {
