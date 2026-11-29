@@ -77,6 +77,9 @@ does not delete kit assets.
 - The merge-gate review: `review.sh` returns exit 4 on every model, `Individual quota reached … Resets in 96h43m`
   (~2026-12-03), recorded against the final heads (`reviews/*/round-3`, `round-2` in `~/.cache/herdr-prd-fleet/prd-942/`).
   Nothing merged or marked ready until that verdict exists.
+- `threenative-sculpt-mcp@0.2.4` is not on npm yet (waits on the owner's npm credential), so
+  `packages/core` keeps the `0.2.3` pin; the release carries the sculpt carets (`zod ^4.3.6`,
+  `sharp ^0.35.4`). The asset pin moved to `threenative-asset-mcp@0.23.1`, which is published.
 
 ## Integration Ledger
 
