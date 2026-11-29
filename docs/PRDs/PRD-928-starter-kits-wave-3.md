@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-928 — Starter kits wave 3: eight genres on the test-lab look
 
-**Status:** IN PROGRESS — 2026-11-28. 2 of 8 kits merged (metroidvania, planet-platformer).
+**Status:** IN PROGRESS — 2026-11-29. 8 of 8 kits merged (portal-puzzle, planet-platformer, squad-commander, metroidvania, arena-fighter, roguelike, survival-crafting, turn-based-tactics). Phase 3 (visual judge per kit, assets check, finish) open.
 **Priority:** P1 — owner request, 2026-11-28
 **Complexity:** 9 (HIGH) — eight new kits in `packages/create-threenative/templates/`, four on new MCP maps
 **Owner:** João
