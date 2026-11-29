@@ -112,7 +112,13 @@ async function withBrokenTemplateFile<T>(
     // is the templates dir; the siblings ride along so a test breaks exactly the file it names.
     const packageDirectory = path.dirname(TEMPLATE_ROOT);
     // package.json: the authoring stamp records the package version (PRD-829).
-    for (const sibling of ["template-assets", "agent-docs", "agent-files", "package.json"]) {
+    for (const sibling of [
+      "template-assets",
+      "template-character-assets.json",
+      "agent-docs",
+      "agent-files",
+      "package.json",
+    ]) {
       await cp(path.join(packageDirectory, sibling), path.join(root, sibling), {
         recursive: true,
       });
@@ -139,7 +145,7 @@ const PACK_GENERATED_PAGES: readonly string[] = ["capability-reference.md"];
 const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   // scaffold-pin:begin
   "action-rpg": {
-    shared: "5ed820a6cc2837418d48324574a5407b258da0647056d95463002c4566119900",
+    shared: "1be439649f388e1b33bd4ff11acf0a8296bff2dea99b402824f0a12d9c149c85",
     kit: "2696e8b698a5a7ec69cd9813de3706b120fdc884106c33e98271ef4c6661e630",
   },
   adventure: {
@@ -147,7 +153,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "24183c2bab2f2a9f9274fc51a864228514d46e59ba18154ded8643435770eb7a",
   },
   "board-party": {
-    shared: "ca6c152157f3fa1592a28e7d68fe87b24931a60e594997b89fc109e276edc2fc",
+    shared: "6429499394f0cc8699fd1f64cf4a68029032f0292575c477390acacd830dfcd1",
     kit: "5ae36061e28ed0158ad04cdfcb7dc4d2b20bbd5e9bf9540bcb7f193bdfeeba41",
   },
   "car-combat": {
@@ -159,11 +165,11 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "d936da2ddc09727cdf30b2215be92c1210823f4cabf1ab4b1ce09ebe4c38b45e",
   },
   farming: {
-    shared: "5e3afef49987132d10ccc1a7d65a745e85e988d441b15ba0c9f233bdefe20ed0",
+    shared: "e735fe96cd0c1f0d370b7e7bf771d47bd1fdbb96c84d911d310dbcf0fec39ae0",
     kit: "513470adc4d52b455c493e622f2486a35e22df3450c2d52fe40a86f8817d4227",
   },
   flight: {
-    shared: "4c2b73541bd688bc310b9c80c8020e20a9d4962657db032dacae000852b36407",
+    shared: "1cca6fe0125421ce9bc71fdee800818979c9adc5dad0c2fdfc992d5b4642c6e7",
     kit: "fb7db94ae6853961cb96924370aba7466ba423fa12ae98077c3bc52e780d1de3",
   },
   kart: {
@@ -171,19 +177,19 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "d3cf859f3d8ec56d6de877e94d2ba2c681801104ecbee5ee3216e0bbdadbf706",
   },
   "military-shooter": {
-    shared: "97c0acfaa9e544f12d98bf0514eea81de226c0fc452455b36297c9f41bf43bc7",
+    shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
     kit: "e336573e87a12b524e92502419194cd418a68af33c12870bb58cc72dfb437516",
   },
   minimal: {
-    shared: "a32fd2570304078f76ace52c3b0be0a6ba109fd91558c4622f477ffda02b1b08",
+    shared: "a089e69ca4bbffddfabf3a8fd7dad81e42c915fa8a7c42f212ad592446a22398",
     kit: "109e94c2cc97f6101d1e36b4c84e292218ac5ae73d8eb8775929d8d901e82da8",
   },
   "open-world": {
-    shared: "0384563bd4aa4afc2076c4f6475388afa34d2e47eb7bafa23c72e1ae92925e57",
+    shared: "c7a6e5243cf9566a7581ccf498e059266a05bca6432340e9c02d0e24c2ace4be",
     kit: "4c87bd560e9517c282e68e7045325835f27505ed531cedb6157285639ee134b0",
   },
   "platform-fighter": {
-    shared: "b0cfc6ecba6709bb9c700a20d03eb33ac10778b9a8d298503d54696a6dfd74f5",
+    shared: "65a0bbc4776fed0af66877155f401fd190e11c3e7da885c5bee5fbd5faea4fff",
     kit: "5fa286048010d80e89cab7e26c9ccf651f201afae247de16e6e948aac6bd1c15",
   },
   platformer: {
@@ -199,7 +205,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "fde4c764c3db442c3599a2753e03b1c25fb70120f22a9bc3fc81840e191b61a8",
   },
   "rail-shooter": {
-    shared: "8a61286750feeca80fcbb4cc61c02bfb1ca4ff7964e62419824fd7fec7bb74c1",
+    shared: "c96f813845480343c5abaf94aee117fe3a11f0a0873f0011c291249a109571bb",
     kit: "2be32dc5f72be81d5d13f9f6f3ab7c48d8bc2e3dc6db5da243d0aa113ff42943",
   },
   rain: {
@@ -207,11 +213,11 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "639421c941f70e4f4ce862430ef71cdc1ec17109d7258ae6a96b92cb4021b8e5",
   },
   rhythm: {
-    shared: "38fbc7028bb330700d761a7518956c59dc64fe66c7a169c4d7897b2301c2d814",
+    shared: "f40f7de3cc112c62f7b05094e38fbf6a7603701fbc0e8c49742e8cf22e809045",
     kit: "74eaacef897e8c300746c6a40f78568543282e65a7d5850f75eeffacc23717e5",
   },
   rpg: {
-    shared: "698ee2e7dce46f47e56cffabe4fab44b898fcf54f4b919a1666724cc3e205019",
+    shared: "2a3a88aa64ccd1b622596e9605085f11503ad986d8ea02dc118acd5b18182106",
     kit: "df2c1796984d54cc735b85d6b9bd8b053dbc1f1c69e3011611a4bb513bde372d",
   },
   rts: {
@@ -219,7 +225,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "3539bd38e565cda167988c57def33821bd9f6eb1423c798a3167114e740c3267",
   },
   runner: {
-    shared: "7e8ecbf3b6cfae216cd3b61cccda8953389240b4ef8e9fa7372e45c12c93f66c",
+    shared: "4d5e13a84824824357d4331fe0822b21b51c55b2cfba03c5f6e7a22eca7cf412",
     kit: "2866174fca7555bc62384a18c17ebaec3c78b033dca832aa07d0b84d2081ffd9",
   },
   sailing: {
@@ -227,7 +233,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "cecdb13568e74bf6c72548cc8fe88b12f4997857352c3749493abf2034e533dd",
   },
   shooter: {
-    shared: "c640dee5da971d7d4dd7d37df076ecc3471689b3d4557d854a8e968507990893",
+    shared: "107d67252351c8bf0cbde1283586ace5ff3b8ec8f52811a297e07f3d2d62bb45",
     kit: "d34e545057554c041428acfea2e1ce0079fac08ffceec0776a0a059569a96672",
   },
   snow: {
@@ -235,19 +241,19 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "db990fd5a91f99ce20a25d8bf74d7170c8c56c140033baf9ffd951f300e0139f",
   },
   starter: {
-    shared: "50288fb3633d164cfbc57d001ddad523762193a92b2fffbb2dbfa71188847bfd",
+    shared: "13c58a10d927c3cdf3777f7a1c064b63625a4c248dc939f0eba90c62a1ad48bf",
     kit: "648c89e1525ab7b9ecb0f8fa262432060823879a3e7f6cbcd66ecdcd454b845d",
   },
   stealth: {
-    shared: "f7fb4a3639bb645510bb89aae8aa923509146ac4de140ffad1c67741b4ff4f3d",
+    shared: "2ff08c3fc7a5f3922d573b4df39da0793dd0a93b558e1c4b5a3b351d5237a41e",
     kit: "3c0bdf852b33017c2c1eda040db055e9ca69e6f7091a42a17f5ee750e1c867e2",
   },
   "survival-horror": {
-    shared: "f711a43f8c514a1ab25da6ac6b6b29644f59136f36b12abf7a17c023a805124f",
+    shared: "a225c33fbd931df55af038dd506010891ca2a25b375efcd9938971ed80c43df7",
     kit: "009b63b6e241fd6164083881ca113d2cd8daa12378e554549f285e8ba0376ed5",
   },
   "tomb-explorer": {
-    shared: "73d9f6f1ed6a4bda4d86b1856637de997d00968a8994fdd4f1e9cb209c1adcf7",
+    shared: "20687df3eecfef55c5fac9e127b09418b52663aee17c2f4c8cf7562304c120ee",
     kit: "19240e11b2e612d89b1aac1021da5fadfb5cbc4898ea8cd1d8a4d0e43e069f28",
   },
   "tower-defense": {

@@ -285,17 +285,13 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
   const characterNames = ["mannequin.glb", "mannequin-combat.glb", "player-viewmodel.glb"];
   const named = (name: string): boolean => texts.some((text) => text.includes(`"${name}"`));
   const selectedCharacters = characterNames.filter(named);
-  const sources = [{ directory: shared, names: readdirSync(shared), renamed: false }];
-  const floors = path.join(path.dirname(templateRootDirectory), "floor-assets");
-  if (existsSync(floors))
-    sources.push({ directory: floors, names: readdirSync(floors), renamed: true });
+  const sources = [{ directory: shared, names: readdirSync(shared) }];
   if (selectedCharacters.length) {
     const directory = await characterAssetsDir(path.dirname(templateRootDirectory));
-    sources.push({ directory, names: await readdir(directory), renamed: false });
+    sources.push({ directory, names: await readdir(directory) });
   }
-  for (const { directory, names, renamed } of sources) {
-    for (const file of names) {
-      const name = renamed ? file.replace(/\.asset$/u, ".glb") : file;
+  for (const { directory, names } of sources) {
+    for (const name of names) {
       const record = /^(.+)-PROVENANCE\.md$/u.exec(name);
       const copied = record
         ? [...characterNames, ...names].some((other) =>
@@ -307,7 +303,7 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
       if (!copied) continue;
       const destination = path.join(target, "assets", name);
       await mkdir(path.dirname(destination), { recursive: true });
-      await cp(path.join(directory, file), destination, { errorOnExist: true, force: false });
+      await cp(path.join(directory, name), destination, { errorOnExist: true, force: false });
     }
   }
   for (const name of selectedCharacters) {

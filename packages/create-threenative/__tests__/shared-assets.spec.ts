@@ -88,7 +88,7 @@ describe("shared character assets", () => {
     ]) {
       const generated = await readFile(path.join(game.target, "assets", `${name}.glb`));
       const packaged = await readFile(
-        path.resolve("packages/create-threenative/floor-assets", `${name}.asset`),
+        path.resolve("packages/create-threenative/template-assets/assets", `${name}.glb`),
       );
       expect(generated).toEqual(packaged);
     }
