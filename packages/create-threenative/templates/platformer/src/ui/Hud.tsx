@@ -24,7 +24,7 @@ function clock(seconds: number): string {
  *
  * It reads published state and nothing else: the simulation keeps its own numbers and this never
  * reaches into the scene. The bridge flushes about every 100 ms, so a number here is at most that
- * old — which is why the fox's per-frame feel is never read from this component.
+ * old — which is why the runner's per-frame feel is never read from this component.
  */
 export function Hud() {
   const state = useUiState<GameState>();
@@ -33,7 +33,7 @@ export function Hud() {
   if (state === undefined) return null;
   return (
     <div className="pointer-events-none absolute inset-0 p-6 text-sm font-bold text-text">
-      <div className="w-fit rounded-2xl border-2 border-line bg-panel/40 backdrop-blur-sm px-4 py-3 shadow-none">
+      <div className="w-fit rounded-2xl border-2 border-line bg-panel/85 backdrop-blur-sm px-4 py-3 shadow-none">
         <div className="flex items-center gap-2">
           <span aria-label={`${state.hearts} of 3 hearts left`} className="flex gap-0.5">
             {[0, 1, 2].map((slot) => (
@@ -47,15 +47,15 @@ export function Hud() {
             </b>
           </span>
           <span>
-            gems{" "}
-            <b id="gems" className="text-lume">
-              {state.gems}/{state.gemTotal}
+            tokens{" "}
+            <b id="tokens" className="text-lume">
+              {state.tokens}/{state.tokenTotal}
             </b>
           </span>
           <span>
-            stars{" "}
-            <b id="stars" className="text-lume">
-              {state.stars}
+            bonus{" "}
+            <b id="bonuses" className="text-lume">
+              {state.bonuses}
             </b>
           </span>
         </div>
@@ -66,7 +66,7 @@ export function Hud() {
         </div>
       </div>
       {state.toast !== "" ? (
-        <div className="absolute left-1/2 top-16 -translate-x-1/2 rounded-full border-2 border-line bg-panel/40 backdrop-blur-sm px-4 py-1 text-base font-bold text-lume shadow-none">
+        <div className="absolute left-1/2 top-16 -translate-x-1/2 rounded-full border-2 border-line bg-panel/85 backdrop-blur-sm px-4 py-1 text-base font-bold text-lume shadow-none">
           {state.toast}
         </div>
       ) : null}

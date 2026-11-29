@@ -287,8 +287,10 @@
       "symbol": "normaliseToMetres",
       "kits": [
         "action-rpg",
+        "adventure",
         "arena-fighter",
         "board-party",
+        "collectathon",
         "farming",
         "flight",
         "metroidvania",
@@ -296,6 +298,7 @@
         "minimal",
         "open-world",
         "planet-platformer",
+        "platformer",
         "platform-fighter",
         "portal-puzzle",
         "racing",

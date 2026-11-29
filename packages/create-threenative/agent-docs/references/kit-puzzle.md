@@ -4,6 +4,8 @@ Kit-specific facts moved out of the kit `AGENTS.md`. Shared conventions: `conven
 
 ## Ownership
 
+Reference game: buffalocat-sokoban-3d (push chain, pressure plate). Cards: `engine_search_references {situation: "buffalocat-sokoban-3d"}`; the kit has no gate, door or undo yet, so those cards are not ported. Numbers without a cited line are kit tuning.
+
 This repository owns the vault, the warden, the crates, the seal, the HUD and the look; `src/game.ts` is portable and React mounts only from `src/main.ts`.
 
 

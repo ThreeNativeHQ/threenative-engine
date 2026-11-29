@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   AnimationClip,
   Bone,
@@ -9,6 +10,7 @@ import {
   SkinnedMesh,
   VectorKeyframeTrack,
 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 /**
  * The smallest skinned rig that satisfies `requiredClips`, carrying the bone names a template's
@@ -52,4 +54,12 @@ export function templatedRig(clipNames: readonly string[]): {
       ]),
   );
   return { scene, animations };
+}
+
+/** The full shipped rig for cases that inspect its specific bone tracks or count its runtime work. */
+export async function loadCombatMannequin() {
+  const model = readFileSync(
+    new URL("../template-assets/assets/mannequin-combat.glb", import.meta.url),
+  );
+  return new GLTFLoader().parseAsync(Uint8Array.from(model).buffer, "");
 }

@@ -1,0 +1,132 @@
+{
+  "name": "platformer-triple-jump",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "kind": "input",
+      "label": "run",
+      "press": "ArrowRight",
+      "holdTicks": 20,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "jump-1",
+      "press": ["ArrowRight", "Space"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "air-1",
+      "press": "ArrowRight",
+      "holdTicks": 50,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "jump-2",
+      "press": ["ArrowRight", "Space"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "air-2",
+      "press": "ArrowRight",
+      "holdTicks": 56,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "jump-3",
+      "press": ["ArrowRight", "Space"],
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "triple-air",
+      "press": "ArrowRight",
+      "holdTicks": 20,
+      "release": false
+    },
+    {
+      "kind": "wait",
+      "label": "landed",
+      "waitTicks": 120,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "state",
+        "atSteps": [
+          {
+            "label": "jump-1",
+            "equals": "jump"
+          },
+          {
+            "label": "jump-2",
+            "equals": "double"
+          },
+          {
+            "label": "jump-3",
+            "equals": "triple"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "jump-1",
+            "equals": "Jump_Start"
+          },
+          {
+            "label": "jump-3",
+            "equals": "Roll"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "doubles",
+        "gte": 1
+      },
+      {
+        "entity": "player",
+        "component": "tripleApex",
+        "gte": 4.5
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "triples",
+        "gte": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "jumps",
+        "gte": 3,
+        "changed": true
+      }
+    ]
+  }
+}

@@ -22,7 +22,7 @@
         }
       },
       {
-        "entity": "acorn.0",
+        "entity": "shot.0",
         "at": {
           "x": -7.46,
           "y": -1.5,
@@ -33,7 +33,7 @@
         }
       },
       {
-        "entity": "burr.0",
+        "entity": "trap.0",
         "at": {
           "x": 3.31,
           "y": -1.5,
@@ -73,19 +73,19 @@
         "entity": "player",
         "component": "tumbles",
         "equals": 1,
-        "allowTrivial": "The acorn aimed down the straight hit the player once."
+        "allowTrivial": "The shot aimed down the straight hit the player once."
       },
       {
         "entity": "player",
         "component": "spins",
         "equals": 1,
-        "allowTrivial": "The burr on the straight spun the player out once after the tumble."
+        "allowTrivial": "The trap on the straight spun the player out once after the tumble."
       },
       {
         "entity": "player",
         "component": "lowestPointBelowRoad",
         "lte": 0.05,
-        "allowTrivial": "The rendered kart's lowest point stays within five centimetres of the road through a burr spin and an acorn tumble; the wheels touching the road give about zero."
+        "allowTrivial": "The rendered kart's lowest point stays within five centimetres of the road through a trap spin and a shot tumble; the wheels touching the road give about zero."
       }
     ]
   }

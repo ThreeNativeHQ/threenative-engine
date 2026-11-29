@@ -13,7 +13,7 @@ export function Hud() {
             specular path across the water, and a HUD written straight onto that is unreadable for
             exactly as long as the wind is up. */}
         <div className="rounded bg-black/70 px-4 py-3">
-          <div className="text-[10px] text-muted">passage / bluewater run</div>
+          <div className="text-[10px] text-muted">wind passage</div>
           <div className="mt-2 flex items-baseline gap-5 text-[18px] text-white">
             <span>
               buoys <b id="buoys-rounded">{state.buoysRounded}</b>/4
@@ -46,8 +46,22 @@ export function Hud() {
           </div>
           <div className="rounded bg-black/70 px-4 py-3 text-right">
             <div className="text-[10px] text-muted">wind</div>
-            <div className="mt-2 text-[22px] text-white" id="wind">
-              {Math.round(state.wind * 100)}%
+            <div className="mt-2 flex items-center justify-end gap-3">
+              {/* Points the way the wind blows, relative to the bow. Head to wind it points back at
+                  you: that is the no-go zone. */}
+              <span
+                className="inline-block text-[20px] leading-none text-accent"
+                id="wind-bearing"
+                style={{ rotate: `${state.windBearing}rad` }}
+              >
+                ↑
+              </span>
+              <span className="text-[22px] text-white" id="wind">
+                {Math.round(state.wind * 100)}%
+              </span>
+            </div>
+            <div className="mt-2 text-[10px] text-muted" id="point-of-sail">
+              {state.pointOfSail} · {Math.round(state.headingFactor * 100)}%
             </div>
           </div>
         </div>

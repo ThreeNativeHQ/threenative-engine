@@ -2,10 +2,9 @@ import { normaliseToMetres } from "@threenative/core";
 import { Box3, type Group } from "three";
 
 export function prepareShipConventions(model: Group): number {
-  // 4.6 m stem to transom. At 2.5 the caravel came out smaller than the course buoys beside it,
-  // which reads as a toy rather than a passage-making vessel. `ship.glb` carries masts taller than
-  // its hull is long, so "longest" measures the rig rather than the waterline length — within a
-  // couple of percent of the same 4.6 m, which `measureHull` below reads back rather than assumes.
+  // 4.6 m stem to transom. The hull is authored 6 units long with masts shorter than that, so
+  // "longest" is the waterline length; `measureHull` below reads the result back rather than
+  // assuming it.
   return normaliseToMetres(model, { axis: "longest", metres: 4.6 });
 }
 
@@ -16,8 +15,8 @@ export interface IHullDimensions {
   readonly draft: number;
 }
 
-/** The named mesh `ship.glb` ships for its hull, isolated from the taller mast/rig geometry. */
-const HULL_NODE_NAME = "dutch_ship_medium_hull";
+/** The named mesh `createHullModel` gives its hull, isolated from the rig. */
+const HULL_NODE_NAME = "hull";
 
 /**
  * Measure the loaded hull rather than assume its size, so the physics body and the visual agree

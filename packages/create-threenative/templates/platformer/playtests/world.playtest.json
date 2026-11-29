@@ -1,5 +1,5 @@
 {
-  "name": "platformer-world-has-a-floor-of-sky",
+  "name": "platformer-world-has-a-route",
   "schemaVersion": 1,
   "target": "web",
   "viewport": { "width": 1280, "height": 720 },
@@ -16,7 +16,7 @@
       "cameraClearsScene": true,
       "fogClearsScene": true
     },
-    "sceneNodes": [{ "select": { "name": "sky-floor" }, "visible": true, "minCount": 1 }],
+    "sceneNodes": [{ "select": { "name": "stage" }, "visible": true, "minCount": 1 }],
     "visual": [
       {
         "region": { "x": 0, "y": 0, "width": 1280, "height": 720, "minNonblankPixelRatio": 0.5 }

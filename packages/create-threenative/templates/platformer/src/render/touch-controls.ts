@@ -9,7 +9,7 @@ import {
   RingGeometry,
   Vector2,
 } from "three";
-import { C, palette } from "./palette.js";
+import { palette } from "./palette.js";
 import {
   BUTTON_RADIUS,
   type ITouchInput,
@@ -44,16 +44,20 @@ export class TouchControls {
   readonly root = new Group();
   readonly object = this.root;
   #camera: PerspectiveCamera;
-  #input: { dashPressed: boolean; jumpPressed: boolean; move: Vector2 } = {
+  #input = {
+    crouchHeld: false,
+    crouchPressed: false,
     dashPressed: false,
     jumpPressed: false,
     move: new Vector2(),
   };
+  #wasCrouch = false;
   #wasDash = false;
   #wasJump = false;
   /** Where the current thumb landed. Undefined between touches. */
   #moveAnchor = new Vector2();
   #hasMoveAnchor = false;
+  #crouchCenter = new Vector2();
   #jumpCenter = new Vector2();
   #dashCenter = new Vector2();
   #resting = new Vector2();
@@ -61,6 +65,7 @@ export class TouchControls {
   #lastHeight = -1;
   #moveBase: Mesh;
   #moveKnob: Mesh;
+  #crouch: Mesh;
   #dash: Mesh;
   #jump: Mesh;
   #idleMaterial: MeshBasicMaterial;
@@ -71,13 +76,14 @@ export class TouchControls {
     // Ink, not white: this route is bright sky, bright grass and pale stone almost everywhere a
     // thumb lands, and a white control at low opacity has nothing to contrast against. A dark ring
     // reads on light art and on dark art alike, and the gold fill says which one is pressed.
-    this.#idleMaterial = overlayMaterial(C.ink, 0.3);
+    this.#idleMaterial = overlayMaterial(palette.gridLine, 0.3);
     this.#activeMaterial = overlayMaterial(palette.accent, 0.58);
     this.#moveBase = ringMesh(MOVE_RADIUS, this.#idleMaterial);
     this.#moveKnob = new Mesh(new CircleGeometry(28, 24), this.#activeMaterial);
     this.#dash = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
     this.#jump = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
-    this.root.add(this.#moveBase, this.#moveKnob, this.#dash, this.#jump);
+    this.#crouch = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
+    this.root.add(this.#moveBase, this.#moveKnob, this.#dash, this.#jump, this.#crouch);
     this.root.renderOrder = 10_001;
     camera.add(this.root);
   }
@@ -86,6 +92,7 @@ export class TouchControls {
     this.#ensureLayout(size);
     const jump = this.#at(pointers, this.#jumpCenter, BUTTON_RADIUS);
     const dash = this.#at(pointers, this.#dashCenter, BUTTON_RADIUS);
+    const crouch = this.#at(pointers, this.#crouchCenter, BUTTON_RADIUS);
     let left: ITouchPointer | undefined;
     for (const pointer of pointers.values()) {
       if (this.#isMovementPointer(pointer, size)) {
@@ -114,8 +121,12 @@ export class TouchControls {
     place(this.#moveKnob, center.x + move.x * MOVE_RADIUS, center.y - move.y * MOVE_RADIUS);
     this.#jump.material = jump ? this.#activeMaterial : this.#idleMaterial;
     this.#dash.material = dash ? this.#activeMaterial : this.#idleMaterial;
+    this.#crouch.material = crouch ? this.#activeMaterial : this.#idleMaterial;
+    this.#input.crouchHeld = crouch;
+    this.#input.crouchPressed = crouch && !this.#wasCrouch;
     this.#input.dashPressed = dash && !this.#wasDash;
     this.#input.jumpPressed = jump && !this.#wasJump;
+    this.#wasCrouch = crouch;
     this.#wasDash = dash;
     this.#wasJump = jump;
     this.#layout(size);
@@ -123,7 +134,12 @@ export class TouchControls {
   }
 
   debug(): Record<string, unknown> {
-    return { dash: this.#wasDash, jump: this.#wasJump, move: this.#input.move.toArray() };
+    return {
+      crouch: this.#wasCrouch,
+      dash: this.#wasDash,
+      jump: this.#wasJump,
+      move: this.#input.move.toArray(),
+    };
   }
 
   dispose(): void {
@@ -142,6 +158,7 @@ export class TouchControls {
     this.#resting.copy(touchControlPoint(size, "move"));
     this.#dashCenter.copy(touchControlPoint(size, "dash"));
     this.#jumpCenter.copy(touchControlPoint(size, "jump"));
+    this.#crouchCenter.copy(touchControlPoint(size, "crouch"));
   }
 
   #layout(size: ITouchViewport): void {
@@ -155,6 +172,7 @@ export class TouchControls {
     place(this.#moveBase, move.x, move.y);
     place(this.#dash, this.#dashCenter.x, this.#dashCenter.y);
     place(this.#jump, this.#jumpCenter.x, this.#jumpCenter.y);
+    place(this.#crouch, this.#crouchCenter.x, this.#crouchCenter.y);
   }
 
   #isMovementPointer(pointer: ITouchPointer, size: ITouchViewport): boolean {
@@ -164,15 +182,15 @@ export class TouchControls {
     const radiusSquared = BUTTON_RADIUS * BUTTON_RADIUS;
     return (
       pointer.position.distanceToSquared(this.#dashCenter) > radiusSquared &&
-      pointer.position.distanceToSquared(this.#jumpCenter) > radiusSquared
+      pointer.position.distanceToSquared(this.#jumpCenter) > radiusSquared &&
+      pointer.position.distanceToSquared(this.#crouchCenter) > radiusSquared
     );
   }
 
   #at(pointers: ReadonlyMap<number, ITouchPointer>, center: Vector2, radius: number): boolean {
     const radiusSquared = radius * radius;
-    for (const pointer of pointers.values()) {
-      if (pointer.position.distanceToSquared(center) <= radiusSquared) return true;
-    }
-    return false;
+    return [...pointers.values()].some(
+      (pointer) => pointer.position.distanceToSquared(center) <= radiusSquared,
+    );
   }
 }

@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Farm life, the farming kit)
+# AGENTS.md — __PROJECT_NAME__ (Crop Cycle, the farming kit)
 
-A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep. Routing words: farming, harvest-moon, harvest-moon-64, stardew, stardew-valley, farm-sim, life-sim. `CLAUDE.md` is a copy of this file.
+Till, plant, water and ship seasonal crops. Sleep to advance the day. Routing words: farming, harvest-moon, harvest-moon-64, stardew, stardew-valley, farm-sim, life-sim. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->

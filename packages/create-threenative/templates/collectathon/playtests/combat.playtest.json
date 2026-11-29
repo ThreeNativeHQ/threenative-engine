@@ -241,6 +241,19 @@
         "name": "hurt",
         "minCount": 1
       }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "pound-fall",
+            "equals": "Crouch_Idle_Loop"
+          }
+        ],
+        "allowTrivial": "The ground pound's tuck is the mannequin's Crouch_Idle_Loop."
+      }
     ]
   }
 }

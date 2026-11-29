@@ -12,7 +12,7 @@ import {
   Object3D,
   PlaneGeometry,
 } from "three";
-import { C } from "./palette.js";
+import { palette } from "./palette.js";
 
 export class SkidMarks {
   readonly #mesh: InstancedMesh;
@@ -26,10 +26,12 @@ export class SkidMarks {
     group: Group,
     readonly capacity = 900,
   ) {
-    // Opaque rubber, 40% of the way from asphalt to tyre: see-through strips darkened wherever two
+    // Opaque rubber, halfway from asphalt to the grid line: see-through strips darkened wherever two
     // trails crossed or two segments met, and a pack's racing line read as a brick pattern.
     const material = new MeshStandardMaterial({
-      color: new Color(C.asphalt).lerp(new Color(C.tyre), 0.4),
+      color: new Color(palette.structure)
+        .multiplyScalar(0.88)
+        .lerp(new Color(palette.gridLine), 0.5),
       polygonOffset: true,
       polygonOffsetFactor: -2,
       roughness: 0.9,

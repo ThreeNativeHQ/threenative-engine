@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { OrthographicCamera, Scene, Texture, Vector2 } from "three";
+import { OrthographicCamera, Scene, SkinnedMesh, Vector2 } from "three";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { lodPixelScale } from "../../core/src/index.js";
@@ -10,6 +10,7 @@ import type { createUnitModels as createUnitModelsRef } from "../templates/rts/s
 import type { createResources as createResourcesRef } from "../templates/rts/src/render/resources.js";
 import type { createTerrain as createTerrainRef } from "../templates/rts/src/render/terrain.js";
 import { Game } from "../templates/rts/src/sim/game.js";
+import { loadCombatMannequin } from "./templated-rig.js";
 
 /**
  * The rts kit's ordinary-frame cost, measured the way `template-runtime-cost.spec.ts` measures
@@ -590,7 +591,7 @@ describe("rts kit ordinary-frame runtime cost", () => {
     const terrain = createTerrain();
     const resources = createResources();
     const models = createUnitModels();
-    const army = createArmy(models);
+    const army = createArmy(models, await loadCombatMannequin());
     const selected = new Set<number>();
     for (const entity of game.own(0)) selected.add(entity.id);
     let time = 0;
@@ -621,12 +622,19 @@ describe("rts kit ordinary-frame runtime cost", () => {
       resources.sync(game);
       army.sync(game, selected, time, DT, camera, lodPixelScale(camera, 1080, 1), 0.5, eye);
     };
-    const frame = (): void => {
+    const frame = (beforeSync?: () => void): void => {
       time += DT;
       cold = false;
       rendering = false;
       army.step(game);
       game.step();
+      // Skeleton clones have a cold setup cost, separate from writing an already-born frame.
+      const clonesBeforePreparation = probeState.vector3Clones;
+      const vectorsBeforePreparation = probeState.vector3Allocations;
+      army.prepareInfantry(game);
+      probeState.vector3Clones = clonesBeforePreparation;
+      probeState.vector3Allocations = vectorsBeforePreparation;
+      beforeSync?.();
       rendering = true;
       sync();
       rendering = false;
@@ -690,8 +698,7 @@ describe("rts kit ordinary-frame runtime cost", () => {
       for (let measured = 0; measured < MEASURED_FRAMES; measured += 1) {
         const clonesBefore = probeState.vector3Clones;
         const constructorsBefore = probeState.vector2Allocations + probeState.vector3Allocations;
-        watcher.begin();
-        frame();
+        frame(watcher.begin);
         const observed = watcher.take();
         if (cold) {
           coldFrames += 1;
@@ -738,8 +745,14 @@ describe("rts kit ordinary-frame runtime cost", () => {
       clones: 0,
       constructors: 0,
     });
+    // Three copies the listener list when a one-shot reaches its final pose. Keep that separate
+    // from kit-owned steady-frame allocations, which must still be zero.
+    const mixerEvents = arrays.where.filter((at) =>
+      at.includes("LoopAwareAnimationMixer.dispatchEvent"),
+    );
+    expect(mixerEvents.length, "Three array copies on completed one-shots").toBeLessThan(12);
     expect(
-      arrays.calls,
+      arrays.calls - mixerEvents.length,
       `rts render array allocation sentinel (${arrays.harness} harness allocations ignored): ${arrays.where.join("\n")}`,
     ).toBe(0);
     expect(
@@ -783,7 +796,7 @@ describe("rts kit ordinary-frame runtime cost", () => {
     models.dispose();
   });
 
-  it("runs 600 scene frames over the seeded battlefield without a fresh vector", async () => {
+  it("runs ordinary scene frames over the seeded battlefield without a fresh vector", async () => {
     const { Play } = await import("../templates/rts/src/scenes/Play.js");
     const { INITIAL_STATE } = await import("../templates/rts/src/state.js");
     const state = { ...INITIAL_STATE };
@@ -793,6 +806,7 @@ describe("rts kit ordinary-frame runtime cost", () => {
     // The scene draws its army in a `beforeRender` callback, so the fixture runs those after each
     // tick, as the engine does before each world render.
     const draws: (() => void)[] = [];
+    const mannequin = await loadCombatMannequin();
     const context = {
       alpha: 0.5,
       beforeRender: (callback: () => void) => {
@@ -804,7 +818,7 @@ describe("rts kit ordinary-frame runtime cost", () => {
         scene.add(object as never);
         return object;
       },
-      assets: { texture: async () => new Texture() },
+      assets: { model: async () => mannequin },
       camera,
       canvasLayer: { camera, opaque: true, scene: new Scene() },
       entities: {
@@ -855,20 +869,41 @@ describe("rts kit ordinary-frame runtime cost", () => {
     };
     for (let warm = 0; warm < WARMUP_FRAMES; warm += 1) tick();
     const warmPatches = patchIdentities.size;
-    probeState.vector2Allocations = 0;
-    probeState.vector3Allocations = 0;
-    probeState.vector3Clones = 0;
-    for (let measured = 0; measured < MEASURED_FRAMES; measured += 1) tick();
+    const seenRigs = new WeakSet<SkinnedMesh>();
+    let born = false;
+    const observeRigBirths = () => {
+      born = false;
+      scene.traverse((object) => {
+        if (!(object instanceof SkinnedMesh) || seenRigs.has(object)) return;
+        seenRigs.add(object);
+        born = true;
+      });
+    };
+    observeRigBirths();
+    let ordinary = 0;
+    let clones = 0;
+    let constructors = 0;
+    for (let measured = 0; measured < MEASURED_FRAMES; measured += 1) {
+      const clonesBefore = probeState.vector3Clones;
+      const vectorsBefore = probeState.vector3Allocations;
+      tick();
+      observeRigBirths();
+      if (born) continue;
+      ordinary += 1;
+      clones += probeState.vector3Clones - clonesBefore;
+      constructors += probeState.vector3Allocations - vectorsBefore;
+    }
+    expect(ordinary, "only a frame with a new skeleton is cold").toBeGreaterThan(580);
 
     expect(state.selection).toBeGreaterThan(0);
     expect(state.simTime).toBeGreaterThan(0);
     // One reused patch object for the whole run: the scene mutates it rather than minting a new
     // one per frame, and the store would otherwise clone a fresh object sixty times a second.
     expect(patchIdentities.size, "rts Play state-patch high-water sentinel").toBe(warmPatches);
-    expect(
-      { clones: probeState.vector3Clones, constructors: probeState.vector3Allocations },
-      "rts Play frame vector allocation sentinel",
-    ).toEqual({ clones: 0, constructors: 0 });
+    expect({ clones, constructors }, "rts Play frame vector allocation sentinel").toEqual({
+      clones: 0,
+      constructors: 0,
+    });
     play.exit(context as never);
     expect(draws, "exit removes the scene's draw callback").toHaveLength(0);
   });

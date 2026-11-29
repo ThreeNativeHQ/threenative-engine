@@ -15,7 +15,6 @@ import {
   PointLight,
   RenderTarget,
   Scene,
-  Texture,
   Vector3,
 } from "three";
 import { pass, texture3D } from "three/tsl";
@@ -198,7 +197,7 @@ describe("opt-in generated volumetric fog", () => {
   });
   it("clears the height-fog node with the distance fog and restores both (one fog owner)", () => {
     const scene = new Scene();
-    setupSky(scene, new Texture());
+    setupSky(scene);
     const { fog: distance, fogNode: node } = scene;
     expect(distance).not.toBeNull();
     expect(node).toBeTruthy();
@@ -215,7 +214,7 @@ describe("opt-in generated volumetric fog", () => {
     const scene = new Scene();
     const camera = new PerspectiveCamera();
     const medium = required(createVolumetricFog(scene, camera, settings()));
-    setupSky(scene, new Texture());
+    setupSky(scene);
     scene.fog = null;
     expect(() => medium.compose(pass(scene, camera))).toThrow(/duplicates the same medium/);
   });

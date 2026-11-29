@@ -1,22 +1,16 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
-// The prototype look every engine ships a new project with, cut to a farm: a green metre grid
-// underfoot, a brown one on the soil and the wood, and one saturated orange for what you can
-// touch. It reads as "a real engine" only because `sky.ts` gives every surface an environment to
-// reflect — roughness then decides how much sky a surface mirrors, so keep it varied between
-// neighbours.
+// Neutral metre grids carry the farm. Colour identifies the tasks and plot states.
 import {
   type BufferGeometry,
   Color,
   DataTexture,
   Float32BufferAttribute,
   LinearMipmapLinearFilter,
-  MathUtils,
   MeshStandardMaterial,
   RepeatWrapping,
   SRGBColorSpace,
-  Vector2,
   Vector3,
 } from "three";
 import { palette } from "./palette.js";
@@ -34,7 +28,7 @@ function gridTexture(base: number, line: number, size = 256): DataTexture {
     for (let x = 0; x < size; x += 1) {
       const major = x < 3 || y < 3;
       const minor = x % minorEvery < 1 || y % minorEvery < 1;
-      const weight = major ? 0.92 : minor ? 0.22 : 0;
+      const weight = major ? 0.92 : minor ? 0.36 : 0;
       seed = (seed * 16807) % 2147483647;
       const grain = 1 + (seed / 2147483647 - 0.5) * 0.04;
       const index = (y * size + x) * 4;
@@ -59,66 +53,6 @@ function gridTexture(base: number, line: number, size = 256): DataTexture {
 }
 
 const _normal = new Vector3();
-
-/**
- * A faint cast-concrete grain as a tangent-space normal map: two octaves of smoothed value noise,
- * tiling every metre like the grid. It is what stops a large flat face reading as an untextured
- * blockout under a low sun — the light breaks up across it instead of sliding off in one tone.
- * Bytes, not a file, so it costs nothing to ship and runs on every target.
- */
-function grainNormalTexture(size = 128): DataTexture {
-  const cells = [8, 32];
-  const lattice = cells.map((count) => {
-    const values = new Float32Array(count * count);
-    let seed = count * 7919;
-    for (let index = 0; index < values.length; index += 1) {
-      seed = (seed * 16807) % 2147483647;
-      values[index] = seed / 2147483647;
-    }
-    return { count, values };
-  });
-  const height = (x: number, y: number): number => {
-    let total = 0;
-    for (const [octave, { count, values }] of lattice.entries()) {
-      const u = (x / size) * count;
-      const v = (y / size) * count;
-      const x0 = Math.floor(u);
-      const y0 = Math.floor(v);
-      const fx = u - x0;
-      const fy = v - y0;
-      const sx = MathUtils.smoothstep(fx, 0, 1);
-      const sy = MathUtils.smoothstep(fy, 0, 1);
-      const at = (i: number, j: number): number =>
-        values[(((j % count) + count) % count) * count + (((i % count) + count) % count)] ?? 0;
-      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
-      const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
-      total += (top + (bottom - top) * sy) * (octave === 0 ? 1 : 0.5);
-    }
-    return total;
-  };
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = height(x + 1, y) - height(x - 1, y);
-      const dy = height(x, y + 1) - height(x, y - 1);
-      _normal.set(-dx * 4, -dy * 4, 1).normalize();
-      const index = (y * size + x) * 4;
-      data[index] = Math.round((_normal.x * 0.5 + 0.5) * 255);
-      data[index + 1] = Math.round((_normal.y * 0.5 + 0.5) * 255);
-      data[index + 2] = Math.round((_normal.z * 0.5 + 0.5) * 255);
-      data[index + 3] = 255;
-    }
-  }
-  const texture = new DataTexture(data, size, size);
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-const grain = grainNormalTexture();
 
 /**
  * Rewrites a geometry's UVs as world metres, projected along each face's dominant axis, so one grid
@@ -148,24 +82,20 @@ export function worldGridUVs<T extends BufferGeometry>(geometry: T): T {
 /** Light grid: the grass and the ground. */
 export const floorMaterial = new MeshStandardMaterial({
   map: gridTexture(palette.floor, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
   roughness: 0.62,
   metalness: 0,
 });
 
-/** Wood grid: the house, the fence, the bin, the stall. */
+/** Dark grid: the house, the fence, the bin, the stall. */
 export const structureMaterial = new MeshStandardMaterial({
   map: gridTexture(palette.structure, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
   roughness: 0.7,
   metalness: 0,
 });
 
 /** The one saturated colour: what you can use: the bin, the stall, the bed. */
 export const propMaterial = new MeshStandardMaterial({
-  color: palette.accent,
+  map: gridTexture(palette.accent, palette.gridLine),
   roughness: 0.45,
   metalness: 0,
 });
@@ -174,8 +104,6 @@ export const propMaterial = new MeshStandardMaterial({
 export function gridMaterial(base: number, roughness = 0.8): MeshStandardMaterial {
   return new MeshStandardMaterial({
     map: gridTexture(base, palette.gridLine),
-    normalMap: grain,
-    normalScale: new Vector2(0.18, 0.18),
     roughness,
     metalness: 0,
   });
@@ -187,12 +115,14 @@ export const wetSoilMaterial = gridMaterial(
   new Color(palette.soil).multiplyScalar(0.6).getHex(),
   0.7,
 );
-/** Weeds, leaves and the water of the pond: plain colours with no grid, as small props are. */
-export const leafMaterial = new MeshStandardMaterial({ color: 0x4f9a3a, roughness: 0.7 });
-export const deadLeafMaterial = new MeshStandardMaterial({ color: 0x6f5a3a, roughness: 0.9 });
-export const rockMaterial = gridMaterial(0x8c8a86, 0.9);
-export const waterMaterial = new MeshStandardMaterial({
-  color: 0x3b7fb8,
-  metalness: 0.1,
-  roughness: 0.12,
-});
+/** Small crop and weed colors distinguish their growth state. */
+export const leafMaterial = gridMaterial(
+  new Color(palette.water).offsetHSL(-0.24, 0, 0).getHex(),
+  0.7,
+);
+export const deadLeafMaterial = gridMaterial(
+  new Color(palette.soil).multiplyScalar(0.7).getHex(),
+  0.9,
+);
+export const rockMaterial = gridMaterial(palette.structure, 0.9);
+export const waterMaterial = gridMaterial(palette.water, 0.32);

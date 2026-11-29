@@ -18,7 +18,7 @@
     },
     "components": [
       {
-        "allowTrivial": "The fox's collider is a capsule centred on the body origin, so its origin sits at the waist rather than the surface; this finite positive height is the generated call-site proof that the shape is the player's.",
+        "allowTrivial": "The runner's collider is a capsule centred on the body origin, so its origin sits at the waist rather than the surface; this finite positive height is the generated call-site proof that the shape is the player's.",
         "component": "groundY",
         "entity": "player",
         "lte": 4

@@ -1,7 +1,8 @@
 {
   "name": "starter",
-  "title": "Starter",
-  "blurb": "A polished default project with a React HUD, physics, and a ready-to-edit scene.",
+  "title": "Physics Sandbox",
+  "blurb": "Run, jump, collect pickups and reach the finish platform.",
   "genre": "starter",
-  "kit": false
+  "kit": false,
+  "aliases": ["physics-sandbox"]
 }

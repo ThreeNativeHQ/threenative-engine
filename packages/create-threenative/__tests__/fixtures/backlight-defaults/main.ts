@@ -91,7 +91,7 @@ class QualificationScene extends Scene {
       new TextureLoader().loadAsync("/packages/create-threenative/template-assets/assets/sky.jpg"),
     ]);
     if (params.get("gpuSample") === "1") {
-      setupSky(ctx.scene, this.#sky);
+      setupSky(ctx.scene);
       const started = performance.now();
       const sample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
         web: true,
@@ -117,7 +117,7 @@ class QualificationScene extends Scene {
     const camera = ctx.camera as PerspectiveCamera;
     camera.position.set(0, 1.35, 6);
     camera.lookAt(0, 1, 0);
-    setupSky(ctx.scene, this.#sky);
+    setupSky(ctx.scene);
     ctx.scene.fog = null;
     const darkEnvironment = new DataTexture(
       new Float32Array(4 * 2 * 4),

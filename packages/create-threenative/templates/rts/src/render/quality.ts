@@ -50,7 +50,6 @@ const legacyDefaults: IWorldEnvironmentOptions = {
   bloomRadius: 0.5,
   bloomStrength: 0.7,
   bloomThreshold: 0.2,
-  exposure: 1,
   finalGatherMethod: "none",
   gtaoEnabled: false,
   gtaoRadius: 0.25,
@@ -74,12 +73,6 @@ const shared: IWorldEnvironmentOptions = {
   // Override: AstraCraft draws no bloom; a bloom with no threshold lifted the sand 0.1 lighter
   // than the reference (PRD-765, measured against its frame).
   bloomEnabled: false,
-  // Override: the AstraCraft reference look (owner, 2026-10-28, PRD-765) is ACES at a fixed
-  // 1.02 exposure under a hemisphere, a warm key and a cool fill; a metered exposure brightened
-  // the concrete aprons to white.
-  tonemapMode: "aces",
-  autoExposureEnabled: false,
-  exposure: 1.02,
   // The Unreal bloom is the one `bloomEnabled` runs. Cost: unmeasured.
   unrealBloomEnabled: true,
   // AstraCraft draws no vignette: one darkened the fog at the frame's edges to an olive grey where

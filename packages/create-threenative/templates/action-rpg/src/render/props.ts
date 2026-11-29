@@ -9,7 +9,6 @@
 //   sliver under it, and the shadow reads as detached from the thing casting it.
 import { BoxGeometry, CylinderGeometry, Group, type Material, Mesh } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { bladeMaterial, propMaterial, structureMaterial, worldGridUVs } from "./materials.js";
 
 /** The corner radius every solid in this game is cut with. */
@@ -38,53 +37,6 @@ export function solidBox(
   return mesh;
 }
 
-/**
- * Bake the per-room dressing down to one mesh per material.
- *
- * Torches, brackets and lintel courses never move relative to their room; authored one at a time
- * they are a draw call each, and the shadow pass doubles that. The room's own floor, walls and
- * pillars stay separate objects, because those are the ones a playtest looks up by name and the
- * ones whose trimesh a body is built from.
- */
-export function bakeByMaterial(parts: readonly Mesh[], into: Group, name: string): void {
-  const byMaterial = new Map<Material, Mesh[]>();
-  for (const mesh of parts) {
-    const bucket = byMaterial.get(mesh.material as Material);
-    if (bucket === undefined) byMaterial.set(mesh.material as Material, [mesh]);
-    else bucket.push(mesh);
-  }
-  for (const [material, meshes] of byMaterial) {
-    const geometry = mergeGeometries(
-      meshes.map((mesh) => {
-        mesh.updateMatrix();
-        const placed = mesh.geometry.clone().applyMatrix4(mesh.matrix);
-        const cloned = placed.index === null ? placed : placed.toNonIndexed();
-        // Position and UVs only. Normals are recomputed below, and dropping the UVs would leave a
-        // grid-mapped material with no coordinates to read the grid from — three warns, and the
-        // merged surface comes out untextured.
-        for (const name of Object.keys(cloned.attributes)) {
-          if (name !== "position" && name !== "uv") cloned.deleteAttribute(name);
-        }
-        return cloned;
-      }),
-      false,
-    );
-    if (geometry === null) throw new Error("mergeGeometries returned null baking the dungeon.");
-    geometry.computeVertexNormals();
-    const merged = new Mesh(geometry, material);
-    merged.name = name;
-    merged.castShadow = meshes[0]?.castShadow ?? true;
-    merged.receiveShadow = true;
-    into.add(merged);
-    // The merged mesh replaces its parts. Left in place they draw a second time, in the main and
-    // the shadow pass alike.
-    for (const mesh of meshes) {
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
-    }
-  }
-}
-
 /** Loot: a banded chest in the one touchable colour. A plinth with a marble on it read as neither. */
 export function createLootVisual(): Group {
   const group = new Group();
@@ -105,8 +57,9 @@ export function createLootVisual(): Group {
 export function createSword(): Group {
   const group = new Group();
   group.name = "held-blade";
-  const blade = new Mesh(new BoxGeometry(0.05, 0.9, 0.13), bladeMaterial);
-  blade.position.y = 0.55;
+  // Keep the animated blade clear of room walls during close movement.
+  const blade = new Mesh(new BoxGeometry(0.05, 0.62, 0.13), bladeMaterial);
+  blade.position.y = 0.41;
   blade.castShadow = true;
   group.add(blade);
   const guard = new Mesh(new CylinderGeometry(0.09, 0.09, 0.05, 8), bladeMaterial);

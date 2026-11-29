@@ -1,7 +1,18 @@
 {
   "name": "sailing",
   "title": "Sailing",
-  "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",
+  "blurb": "A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks.",
   "genre": "sailing",
+  "aliases": [
+    "sailing",
+    "sail",
+    "wind-waker",
+    "the-legend-of-zelda-the-wind-waker",
+    "zelda-wind-waker",
+    "boat",
+    "ship",
+    "regatta",
+    "tacking"
+  ],
   "kit": true
 }

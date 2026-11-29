@@ -9,10 +9,8 @@ export type LevelZone =
 export interface ITerrainPlan {
   /** Ground the course's metres are measured on: every scenario route and landmark foot. */
   readonly level: readonly LevelZone[];
-  /** A flat pad at its own height: x, z, radius, y (the castle's plateau). */
+  /** A flat pad at its own height: x, z, radius, y (the northern plateau). */
   readonly pad: readonly [number, number, number, number];
-  /** Dirt paths, each a polyline of x, z corners; they follow the ground, they do not level it. */
-  readonly paths: readonly (readonly (readonly [number, number])[])[];
   readonly seaLevel: number;
 }
 
@@ -23,14 +21,12 @@ export interface ITerrain {
   ground(x: number, z: number): number;
   /** The up component of the ground's normal: 1 is flat, below 0.7 is steeper than the hero's 45° climb. */
   flatness(x: number, z: number): number;
-  /** Metres from the nearest dirt path's centre line. */
-  pathDistance(x: number, z: number): number;
 }
 
-/** The grid: 1 m cells over the main island and the castle's headland to the north. */
+/** The grid: 1 m cells over the main island and the plateau's headland to the north. */
 export const TERRAIN_BOUNDS = { minX: -46, maxX: 46, minZ: -90, maxZ: 46 } as const;
 const ISLAND_RADIUS = 36;
-/** The headland the castle stands on: an ellipse joined to the island's north shore. */
+/** The headland the plateau stands on: an ellipse joined to the island's north shore. */
 const HEADLAND = { x: 2, z: -60, rx: 30, rz: 26 } as const;
 
 const clamp01 = (t: number): number => Math.min(1, Math.max(0, t));
@@ -48,18 +44,6 @@ function zoneDistance(zone: LevelZone, x: number, z: number): number {
   return Math.hypot(dx, dz);
 }
 
-function segmentDistance(
-  x: number,
-  z: number,
-  [ax, az]: readonly [number, number],
-  [bx, bz]: readonly [number, number],
-): number {
-  const lx = bx - ax;
-  const lz = bz - az;
-  const t = clamp01(((x - ax) * lx + (z - az) * lz) / (lx * lx + lz * lz));
-  return Math.hypot(x - (ax + lx * t), z - (az + lz * t));
-}
-
 /** Rounded hills: x, z, radius, height. Placed off the routes, so they rise beside the play, not under it. */
 const HILLS = [
   [17, -5, 8, 4.5],
@@ -73,7 +57,7 @@ const HILLS = [
 
 /**
  * The island's shape in metres, before it is sampled: rolling ground with designed hills, the level
- * zones pressed flat with a 6 m bank, a ramp up to the castle's plateau, and a shore that is a sand
+ * zones pressed flat with a 6 m bank, a ramp up to the plateau, and a shore that is a shallow
  * beach on the south-west and a rock cliff everywhere else (the long-jump gap to the east islet keeps
  * its cliff edge). Deterministic: no random numbers, so every build and every snap agrees.
  */
@@ -86,7 +70,7 @@ function shape(plan: ITerrainPlan, x: number, z: number): number {
     0.45 * Math.sin(x * 0.43 + z * 0.37) * Math.cos(z * 0.51 - 0.3);
   for (const [hx, hz, r, h] of HILLS)
     relief += h * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / r ** 2);
-  // The castle's plateau: the ground climbs northward to the pad's height.
+  // The plateau: the ground climbs northward to the pad's height.
   const [px, pz, pr, py] = plan.pad;
   relief = Math.max(relief, py * smooth(-36, -56, z) * (1 - smooth(18, 30, Math.abs(x - px))));
   relief = Math.max(-0.6, relief);
@@ -131,36 +115,9 @@ export function buildTerrain(plan: ITerrainPlan): ITerrain {
   const inside = (x: number, z: number): boolean =>
     x >= minX && x <= maxX && z >= minZ && z <= maxZ;
   const seaFloor = plan.seaLevel - 6.5;
-  // Each path segment with its bounding box, in path order: a segment whose box lies clearly
-  // farther than the nearest so far cannot be nearer, so its exact distance is never needed.
-  const segments = plan.paths.flatMap((path) =>
-    path.slice(1).map((b, i) => {
-      const a = path[i] as readonly [number, number];
-      return {
-        a,
-        b,
-        minX: Math.min(a[0], b[0]),
-        maxX: Math.max(a[0], b[0]),
-        minZ: Math.min(a[1], b[1]),
-        maxZ: Math.max(a[1], b[1]),
-      };
-    }),
-  );
   return {
     field,
     flatness: (x, z) => (inside(x, z) ? field.normalAt(x, z).y : 1),
     ground: (x, z) => (inside(x, z) ? field.heightAt(x, z) : seaFloor),
-    // Planting asks this thousands of times a load. Same segments, same order, same minimum: a box
-    // skipped is more than a millionth farther than the nearest, past any rounding of its distance.
-    pathDistance: (x, z) => {
-      let nearest = Number.POSITIVE_INFINITY;
-      for (const segment of segments) {
-        const dx = Math.max(segment.minX - x, 0, x - segment.maxX);
-        const dz = Math.max(segment.minZ - z, 0, z - segment.maxZ);
-        if (dx * dx + dz * dz > nearest * nearest * 1.000001) continue;
-        nearest = Math.min(nearest, segmentDistance(x, z, segment.a, segment.b));
-      }
-      return nearest;
-    },
   };
 }

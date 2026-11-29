@@ -1,7 +1,16 @@
 {
   "name": "rts",
   "title": "Real-time strategy",
-  "blurb": "Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/.",
+  "blurb": "Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders.",
   "genre": "rts",
-  "kit": true
+  "kit": true,
+  "aliases": [
+    "real-time-strategy",
+    "warzone-2100",
+    "command-and-conquer-generals-zero-hour",
+    "command-and-conquer",
+    "generals",
+    "zero-hour"
+  ],
+  "reference": "Warzone 2100"
 }

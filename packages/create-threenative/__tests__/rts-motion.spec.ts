@@ -13,6 +13,7 @@ import { applyRtsCamera, createRtsView } from "../templates/rts/src/render/camer
 import { createUnitModels } from "../templates/rts/src/render/models.js";
 import { Game } from "../templates/rts/src/sim/game.js";
 import { SIM_STEP } from "../templates/rts/src/sim/types.js";
+import { loadCombatMannequin } from "./templated-rig.js";
 
 // Owner, 2026-10-28: "movement is not 100% smooth", and the health bar border looked "slightly
 // moving". The rules step 20 times a second and the screen draws 60: a unit drawn where the rules
@@ -20,14 +21,14 @@ import { SIM_STEP } from "../templates/rts/src/sim/types.js";
 const SIZE = { height: 913, width: 1920 };
 const FRAME = 1 / 60;
 
-function match() {
+async function match() {
   const game = new Game({ seed: 471 });
   const tank = game.spawn("tank", 0, -62, 38);
   game.command([tank.id], "move", { x: -20, z: -20 }, 0);
   const camera = new OrthographicCamera();
   const view = createRtsView(-62, 38);
   const models = createUnitModels();
-  const army = createArmy(models);
+  const army = createArmy(models, await loadCombatMannequin());
   const batch = army.root.children.find(
     (child) =>
       child instanceof InstancedMesh && child.geometry === models.parts("tank", 0)[0]?.geometry,
@@ -38,8 +39,8 @@ function match() {
   return { army, bars, batch: () => batch, camera, game, models, tank, view };
 }
 
-it("moves a walking unit on every drawn frame, at an even pace", () => {
-  const { army, camera, game, models, tank, view } = match();
+it("moves a walking unit on every drawn frame, at an even pace", async () => {
+  const { army, camera, game, models, tank, view } = await match();
   const selected = new Set([tank.id]);
   let accumulator = 0;
   const tracks: Vector3[] = [];
@@ -87,8 +88,8 @@ it("moves a walking unit on every drawn frame, at an even pace", () => {
   models.dispose();
 });
 
-it("puts every bar edge on a whole pixel, at AstraCraft's 30 x 3 px with a 1 px frame", () => {
-  const { army, bars, camera, game, models, tank, view } = match();
+it("puts every bar edge on a whole pixel, at AstraCraft's 30 x 3 px with a 1 px frame", async () => {
+  const { army, bars, camera, game, models, tank, view } = await match();
   const selected = new Set([tank.id]);
   const right = new Vector3();
   const up = new Vector3();
@@ -134,11 +135,11 @@ it("publishes the HUD state on a 50 ms clock, not once per rendered frame", () =
   expect(source, "the kit names a UI publication interval").toMatch(/stateFlushMs:\s*50\b/);
 });
 
-it("gives the bars and order markers their colour attribute before the first draw", () => {
+it("gives the bars and order markers their colour attribute before the first draw", async () => {
   // three.js compiles a material once: a batch first drawn without `instanceColor` stays white on
   // `engine: "threejs"`, as the bars did beside AstraCraft (PRD-765 judge round 2).
   const models = createUnitModels();
-  const army = createArmy(models);
+  const army = createArmy(models, await loadCombatMannequin());
   const coloured = army.root.children.filter(
     (child) =>
       child instanceof InstancedMesh &&

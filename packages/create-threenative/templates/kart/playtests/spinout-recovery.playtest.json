@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "name": "kart-spinout-recovery",
+  "setup": {
+    "place": [
+      {
+        "entity": "player",
+        "at": {
+          "x": 115.4,
+          "y": -0.21,
+          "z": -31.37
+        },
+        "facing": {
+          "yaw": 0.8892
+        }
+      },
+      {
+        "entity": "trap.0",
+        "at": {
+          "x": 108.41,
+          "y": -0.21,
+          "z": -37.04
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "label": "go",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "race"
+      },
+      "timeoutMs": 60000,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "into-the-trap",
+      "press": ["ArrowUp"],
+      "holdTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "recovered",
+      "waitTicks": 240,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "entity": "player",
+        "component": "spins",
+        "equals": 1,
+        "allowTrivial": "The trap ahead spun the player out once."
+      },
+      {
+        "entity": "player",
+        "component": "spinStages",
+        "equals": "2,1,0",
+        "allowTrivial": "The spin-out runs table index 2 (12 degrees a tick), then 1 and 0 (6 degrees), a full turn each, as the card's step table says."
+      },
+      {
+        "entity": "player",
+        "component": "spinStage",
+        "equals": -1,
+        "allowTrivial": "The spin has ended: the table index fell below zero."
+      },
+      {
+        "entity": "player",
+        "component": "hitSeconds",
+        "gte": 2.49,
+        "lte": 2.51,
+        "allowTrivial": "Three turns at 12, 6 and 6 degrees a tick are 150 ticks, 2.5 s."
+      },
+      {
+        "entity": "player",
+        "component": "spinRestores",
+        "equals": 1,
+        "allowTrivial": "The saved heading came back once, when the spin ended."
+      },
+      {
+        "entity": "player",
+        "component": "restoreGap",
+        "lte": 1e-6,
+        "allowTrivial": "The kart's heading at the end of three whole turns is the heading it saved, to a millionth of a radian."
+      }
+    ]
+  }
+}

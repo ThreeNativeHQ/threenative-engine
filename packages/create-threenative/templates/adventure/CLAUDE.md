@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Lantern Vale, the adventure kit)
+# AGENTS.md — __PROJECT_NAME__ (Action adventure, the adventure kit)
 
-Wren crosses a sunlit clearing and a three-room moss dungeon with lock-on sword combat, a shield, a block-and-switch puzzle, a small key and the Stone Warden mini-boss. Routing words: adventure, zelda, ocarina, action-adventure. `CLAUDE.md` is a copy of this file.
+A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time. Routing words: adventure, zelda, ocarina, action-adventure. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,12 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `interact.ts`, `level/`, `main.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-17 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+20 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-adventure.md`.
 <!-- /shared -->
 
-`ADVENTURE_FEEL` in `src/entities/Hero.ts` is Wren's one table of feel constants; `playtests/move.playtest.json` proves it. `src/interact.ts` is the one interact prompt picker. Every model is procedural except the baked forest-floor props, `assets/floor-*.glb` (PRD-889).
-`pnpm test` proves the web target. Desktop is claimed only where `native-playtests/survives.playtest.json` and `native-playtests/woodland-floor.playtest.json` ran with `--target desktop`; Android and iOS have not run for this kit.
+`ADVENTURE_FEEL` in `src/entities/Hero.ts` holds feel constants cited to `oot` by `file:line`. Look: grid materials, primitives, procedural sky, one asset (`assets/mannequin-combat.glb`).
+Keys: WASD move; Space rolls; J slashes (hold to spin); Shift blocks; Tab locks on; E interacts; R restarts.
+`pnpm test` proves web; desktop only where `native-playtests/survives.playtest.json` ran.
 
 <!-- shared: kit-commands -->
 ## Commands
@@ -82,6 +83,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Asset cook** `#asset-cook`: compact, shared images. Override: `compact: false`; `assets.exclude`; `assets.budget`. Marker: `TN_ASSETS_CONFIG`.
 - **Stride sync** `#stride-sync`: on. Override: `strideSync: false`.
 - **Held prop** `#attach`: `attachToBone`. Override: a portable `Bone` named `RightHand`.
+- **One metre is one metre** `#scale`: `normaliseToMetres`. Override: per-call options.
 - **Rigged assets** `#rigged`: `.glb` in `assets/`; `AnimationPlayer` drives clips. Override: `ctx.assets.model("hero.glb")` in `Scene.load()`.
 - **Cape and skirt cloth** `#skinned-cloth`: skinned cloth follows the skin where its mask is 1 and clears the body. Override: `bodyColliders`; `cloth`. Marker: `TN_SOFTBODY_RESET`.
 - **Unlit foliage** `#unlit-foliage`: warns. Override: `material.userData.tnUnlitOk = true`. Marker: `TN_UNLIT_FOLIAGE`.

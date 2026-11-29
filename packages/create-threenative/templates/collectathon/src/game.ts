@@ -28,7 +28,7 @@ const game = defineGame<GameState, IPhysicsContext>({
   display: config.display,
   renderer: config.renderer,
   scenes: { play: Play },
-  // The course is procedural; the seed makes its rocks, grass and coin wobble the same every run.
+  // The seed makes the effects' randomness the same every run.
   seed: 6402,
   start: "play",
 });

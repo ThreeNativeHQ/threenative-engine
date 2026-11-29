@@ -22,7 +22,9 @@ import {
 } from "./construction.js";
 import { canAfford, harvest, pay, supply } from "./economy.js";
 import {
+  baseMoveSpeed,
   clearMovement,
+  heavilyDamaged,
   newPathPool,
   separateEntities,
   spawnExit,
@@ -30,6 +32,7 @@ import {
 } from "./movement.js";
 import { findRoute } from "./nav.js";
 import { cancelTrain, train, updateProduction } from "./production.js";
+import { updateResearch } from "./research.js";
 import {
   HALF,
   MAP_CELL,
@@ -114,10 +117,7 @@ export interface IGameOptions {
 }
 
 /**
- * The scratch one `command` call works in: the deduplicated selection, its mobile half, and the
- * formation grid. Retained on the game and reused, because a group order runs for every unit in the
- * selection and `[...new Set(ids)].map().filter()` plus a fresh `formation()` was five arrays and one
- * object per unit per order.
+ * The deduplicated selection for a command, retained so a group order can walk it without copying.
  *
  * `command` re-enters itself — reassigning a builder abandons its site, which resumes the worker —
  * so the scratch is taken by depth rather than shared outright: the nested call builds its own, and
@@ -126,8 +126,7 @@ export interface IGameOptions {
 interface IOrderScratch {
   depth: number;
   units: IEntity[];
-  mobile: IEntity[];
-  points: IPoint[];
+  assaultPoints: IPoint[];
   seen: Set<number>;
 }
 
@@ -152,7 +151,12 @@ const ORDER_POOL = 22;
  * never retained: `writeOrder` copies before returning, so one of each kind is enough however many
  * units a group order touches. `kind` is set per branch, so only the fields that kind reads matter.
  */
-const moveOrder = { kind: "move" as "move" | "attackMove", x: 0, z: 0 };
+const moveOrder = {
+  kind: "move" as "move" | "attackMove",
+  x: 0,
+  z: 0,
+  pace: undefined as number | undefined,
+};
 const gatherOrder = { kind: "gather" as const, id: 0, phase: "out" as "out" | "return" };
 const targetOrder = {
   kind: "attack" as "attack" | "garrison" | "repair" | "heal" | "follow",
@@ -200,6 +204,7 @@ function copyOrder(record: Order, next: Order): void {
     kind: Order["kind"];
     x: number;
     z: number;
+    pace: number | undefined;
     id: number;
     phase: "out" | "return";
   };
@@ -207,6 +212,7 @@ function copyOrder(record: Order, next: Order): void {
   to.kind = from.kind;
   to.x = from.x;
   to.z = from.z;
+  to.pace = from.pace;
   to.id = from.id;
   to.phase = from.phase;
 }
@@ -322,8 +328,8 @@ export class Game {
       return found;
     }
     if (this.scratchPool.length >= 3)
-      return { depth: 0, units: [], mobile: [], points: [], seen: new Set() };
-    const made: IOrderScratch = { depth: 0, units: [], mobile: [], points: [], seen: new Set() };
+      return { depth: 0, units: [], assaultPoints: [], seen: new Set() };
+    const made: IOrderScratch = { depth: 0, units: [], assaultPoints: [], seen: new Set() };
     this.scratchPool.push(made);
     return made;
   }
@@ -348,6 +354,7 @@ export class Game {
       resources: { ore: s.team ? 550 : 700, gas: s.team ? 100 : 150 },
       gathered: { ore: 0, gas: 0 },
       spent: { ore: 0, gas: 0 },
+      research: { active: null, points: 0, tier: 0, labs: new Set() },
       eliminated: false,
       visible: new Uint8Array(this.gridSize ** 2),
       explored: new Uint8Array(this.gridSize ** 2),
@@ -581,16 +588,13 @@ export class Game {
   readonly orderScratch: IOrderScratch = {
     depth: 0,
     units: [],
-    mobile: [],
-    points: [],
+    assaultPoints: [],
     seen: new Set(),
   };
   /**
    * The scratch one nesting level deeper uses, and the next, and so on. A nested command (a
    * reassigned builder abandoning its site resumes the worker, which orders it) needs a selection
-   * and a formation grid of its own, and minting one per nesting meant a fresh array to grow the
-   * grid into every time a worker was reassigned mid-construction. Three levels is well past any
-   * chain this ruleset produces, and the fourth falls back to a fresh scratch rather than growing.
+   * of its own. Three levels is well past any chain this ruleset produces.
    */
   readonly scratchPool: IOrderScratch[] = [];
 
@@ -639,14 +643,20 @@ export class Game {
     ) {
       return into === undefined ? { ok: false } : writeResult(into, false, 0);
     }
-    // The selection, deduplicated in first-seen order — the order `[...new Set(ids)]` gave, and the
-    // order every formation slot and every `units` index below depends on.
+    // The first occurrence of each selected unit decides the order and breaks leader ties.
     const seen = scratch.seen;
     const units = scratch.units;
-    const mobile = scratch.mobile;
+    const groundOrder = kind === "move" || kind === "attackMove";
+    const assault = kind === "attackMove";
+    const goalX = clamp(target.x ?? 0, -HALF + 4, HALF - 4);
+    const goalZ = clamp(target.z ?? 0, -HALF + 4, HALF - 4);
+    let leader: IEntity | undefined;
+    let nearest = Number.POSITIVE_INFINITY;
+    let groupPace = Number.POSITIVE_INFINITY;
+    let mobileCount = 0;
+    let hasTank = false;
     seen.clear();
     units.length = 0;
-    mobile.length = 0;
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
       if (id === undefined || seen.has(id)) continue;
@@ -654,34 +664,37 @@ export class Game {
       const e = this.get(id);
       if (!e || e.team !== team || e.garrisonId) continue;
       units.push(e);
-      if (!e.building) mobile.push(e);
+      if (!groundOrder || e.building) continue;
+      mobileCount++;
+      if (assault) {
+        hasTank ||= e.type === "tank";
+        continue;
+      }
+      const speed = baseMoveSpeed(this, e);
+      if (speed <= 0) continue;
+      const distance = planeDistance(e.x, e.z, goalX, goalZ);
+      if (distance < nearest) {
+        nearest = distance;
+        leader = e;
+      }
+      // Generals – Zero Hour group-formation-leash:
+      // GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:440.
+      if (!heavilyDamaged(e)) groupPace = Math.min(groupPace, speed);
     }
-    const points = formation(
-      mobile.length,
-      clamp(target.x ?? 0, -HALF + 4, HALF - 4),
-      clamp(target.z ?? 0, -HALF + 4, HALF - 4),
-      mobile.some((e) => e.type === "tank") ? 2.7 : 2.05,
-      scratch.points,
-    );
-    let i = 0;
+    // Attack-move fans out so point units can engage at their own pace.
+    // Ordinary move keeps its formation together until it arrives.
+    const assaultPoints = scratch.assaultPoints;
+    if (assault) formation(mobileCount, goalX, goalZ, hasTank ? 2.7 : 2.05, assaultPoints);
+    let assaultIndex = 0;
     let accepted = 0;
     for (const unit of units) {
       if (unit.building) {
-        if (
-          (kind === "move" || kind === "attackMove") &&
-          unit.built &&
-          TYPES[unit.type].trains?.length
-        ) {
-          unit.rally = {
-            x: clamp(target.x ?? 0, -HALF + 4, HALF - 4),
-            z: clamp(target.z ?? 0, -HALF + 4, HALF - 4),
-          };
+        if (groundOrder && unit.built && TYPES[unit.type].trains?.length) {
+          unit.rally = { x: goalX, z: goalZ };
           accepted++;
         }
         continue;
       }
-      const point = points[i++];
-      if (!point) continue;
       let order: Order;
       if (kind === "gather") {
         if (unit.type !== "worker") continue;
@@ -738,6 +751,7 @@ export class Game {
         order = targetOrder;
       } else if (kind === "attack") {
         const enemy = target.id === undefined ? undefined : this.get(target.id);
+        // Warzone 2100 sensor-range-circle: visible targets are actionable, src/visibility.cpp:554.
         if (!enemy || !this.canAttack(unit, enemy) || !this.visibleAt(enemy.x, enemy.z, team))
           continue;
         targetOrder.kind = "attack";
@@ -747,10 +761,24 @@ export class Game {
         order = IDLE_ORDER;
       } else if (kind === "hold") {
         order = HOLD_ORDER;
+      } else if (assault) {
+        const slot = assaultPoints[assaultIndex++];
+        if (slot === undefined) continue;
+        moveOrder.kind = "attackMove";
+        moveOrder.x = clamp(slot.x, -HALF + 3, HALF - 3);
+        moveOrder.z = clamp(slot.z, -HALF + 3, HALF - 3);
+        moveOrder.pace = undefined;
+        order = moveOrder;
       } else {
-        moveOrder.kind = kind === "attackMove" ? "attackMove" : "move";
-        moveOrder.x = clamp(point.x, -HALF + 3, HALF - 3);
-        moveOrder.z = clamp(point.z, -HALF + 3, HALF - 3);
+        const offsetX = leader === undefined ? 0 : unit.x - leader.x;
+        const offsetZ = leader === undefined ? 0 : unit.z - leader.z;
+        const offsetLength = Math.hypot(offsetX, offsetZ);
+        // Generals – Zero Hour: GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:494.
+        const leash = offsetLength === 0 ? 0 : Math.min(1, (unit.r * 6) / offsetLength);
+        moveOrder.kind = "move";
+        moveOrder.x = clamp(goalX + leash * offsetX, -HALF + 3, HALF - 3);
+        moveOrder.z = clamp(goalZ + leash * offsetZ, -HALF + 3, HALF - 3);
+        moveOrder.pace = mobileCount > 1 && Number.isFinite(groupPace) ? groupPace : undefined;
         order = moveOrder;
       }
       if (append && kind !== "stop" && kind !== "hold" && unit.order.kind !== "idle") {
@@ -771,7 +799,7 @@ export class Game {
         const record = order === IDLE_ORDER ? IDLE_ORDER : writeOrder(unit, order);
         if (record === undefined) continue;
         if (unit.order.kind === "construct") {
-          abandonConstruction(this, this.get(unit.order.id), "Surveyor reassigned");
+          abandonConstruction(this, this.get(unit.order.id), "Worker reassigned");
         }
         unit.order = record;
         unit.orders.length = 0;
@@ -901,6 +929,7 @@ export class Game {
       }
       updateProduction(this, e, step);
       if (e.building) {
+        if (e.type === "factory") updateResearch(this, e, step);
         if (d.damage || d.capacity) this.fight(e, step, true);
         continue;
       }
@@ -917,7 +946,9 @@ export class Game {
         continue;
       }
       if (e.order.kind === "move") {
-        if (this.travel(e, e.order.x, e.order.z, step, 0.45)) e.order = IDLE_ORDER;
+        if (this.travel(e, e.order.x, e.order.z, step, 0.45, e.order.pace)) {
+          e.order = IDLE_ORDER;
+        }
         continue;
       }
       const fought = d.heal
@@ -1016,8 +1047,8 @@ export class Game {
     return findRoute(this, a, b, radius);
   }
 
-  travel(entity: IEntity, x: number, z: number, dt: number, stop = 0.5): boolean {
-    return travelEntity(this, entity, x, z, dt, stop);
+  travel(entity: IEntity, x: number, z: number, dt: number, stop = 0.5, pace?: number): boolean {
+    return travelEntity(this, entity, x, z, dt, stop, pace);
   }
 
   separate(dt: number): void {
@@ -1049,6 +1080,7 @@ export class Game {
         resources: p.resources,
         gathered: p.gathered,
         spent: p.spent,
+        research: { ...p.research, labs: Array.from(p.research.labs) },
         eliminated: p.eliminated,
         visible: Array.from(p.visible),
         explored: Array.from(p.explored),

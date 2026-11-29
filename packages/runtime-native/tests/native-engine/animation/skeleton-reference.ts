@@ -20,7 +20,7 @@ const REPO = path.resolve(HERE, "../../../../..");
 const GLBS = [
   "test-support/fixtures/skinned-character.glb",
   "packages/create-threenative/template-assets/assets/mannequin.glb",
-  "packages/create-threenative/template-assets/assets/player-viewmodel.glb",
+  "test-support/fixtures/player-viewmodel.glb",
 ].map((file) => path.join(REPO, file));
 
 // ------------------------------------------------------------------------ bit helpers

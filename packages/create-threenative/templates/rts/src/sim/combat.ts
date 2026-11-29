@@ -215,6 +215,7 @@ export function engage(game: Game, unit: IEntity, dt: number, hold = false): boo
     unit.path.length = 0;
     unit.moving = false;
     if (unit.cooldown <= 0) {
+      // Warzone 2100 weapon-fire-cadence: wait for the weapon's fire pause, src/combat.cpp:138.
       unit.cooldown = d.rate ?? 0;
       unit.flash = 0.14;
       const y = unit.air
@@ -242,6 +243,8 @@ export function engage(game: Game, unit: IEntity, dt: number, hold = false): boo
       const impactAir = !!target.air;
       game.damage(target, target.air && d.airDamage ? d.airDamage : d.damage, unit.team);
       if (d.splash) {
+        // Warzone 2100 splash-sphere: exclude the primary hit and mismatched targets,
+        // src/projectile.cpp:1126. This kit measures splash on the target's movement layer.
         // Over the length captured now: a splash kill only marks an entity dead, and the dead are
         // pruned after the step, so the list is the same one the copied array used to be.
         const entities = game.entities;
@@ -326,6 +329,7 @@ export function updateSupport(game: Game, unit: IEntity, dt: number, hold = fals
       unit.healFxClock -= dt;
       if (unit.healFxClock <= 0) {
         unit.healFxClock = 0.2;
+        if (amount > 0) unit.flash = 0.14;
         game.emit("heal", { x: unit.x, z: unit.z, tx: target.x, tz: target.z, team: unit.team });
       }
       return true;
@@ -399,7 +403,7 @@ export function applyDamage(
   if (entity.garrisonId) removeGarrisonOccupant(game, entity);
   if (entity.type === "bunker") unloadGarrison(game, entity.id, entity.team, true, attacker);
   if (entity.order.kind === "construct") {
-    abandonConstruction(game, game.get(entity.order.id), "Surveyor destroyed");
+    abandonConstruction(game, game.get(entity.order.id), "Worker destroyed");
   }
   if (entity.building && !entity.built) releaseBuilder(game, entity, true);
   if (entity.team > 0 && attacker === 0) game.kills++;

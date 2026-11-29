@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Fox Dash, the platformer kit)
+# AGENTS.md — __PROJECT_NAME__ (3D platformer, the platformer kit)
 
-A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump. Routing words: platformer. `CLAUDE.md` is a copy of this file.
+A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash. Routing words: platformer, 3d-platformer, mario, super-mario-64, sm64, crash, crash-bandicoot, jump-and-run. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,13 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `level/`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `ui/`, `worker-page.ts`, `worker.ts`.
-20 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+25 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-platformer.md`.
 <!-- /shared -->
 
-`src/entities/Fox.ts` owns movement and feel, the one table of constants the route is balanced around. `src/level/Stage.ts` builds the route and tags walkable meshes; `Checkpoints.ts` owns hearts and respawns.
-The camera and sun are written in `afterPhysics`, never in the scene's frame function. Every model is procedural.
+`Runner.ts`: the feel table; borrowed numbers cite their card `file:line`.
+Keys: WASD/arrows run; Space jump (chain: double, triple); C slide, Space: long jump; C airborne pounds; Space at a wall kicks; Shift dash; R restart.
 
 <!-- shared: kit-commands -->
 ## Commands
@@ -83,6 +83,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Asset cache** `#asset-cache`: on, with idle fill. Override: `assets: { cache: false, backgroundFill: false }`. Marker: `ctx.assets.cache`.
 - **Asset cook** `#asset-cook`: compact, shared images. Override: `compact: false`; `assets.exclude`; `assets.budget`. Marker: `TN_ASSETS_CONFIG`.
 - **Animation rate** `#animation-rate`: `updateRate: "auto"`. Override: `updateRate: 1`. Marker: `updateRateReport`.
+- **One metre is one metre** `#scale`: `normaliseToMetres`. Override: per-call options.
 - **Rigged assets** `#rigged`: `.glb` in `assets/`; `AnimationPlayer` drives clips. Override: `ctx.assets.model("hero.glb")` in `Scene.load()`.
 - **Clip conformance** `#clip-conformance`: measure a clip before rewriting it. Override: `clipPoseError`; `clipTrackBindings`; `clipBoneCoverage`. Marker: `boneContact`.
 - **Unlit foliage** `#unlit-foliage`: warns. Override: `material.userData.tnUnlitOk = true`. Marker: `TN_UNLIT_FOLIAGE`.

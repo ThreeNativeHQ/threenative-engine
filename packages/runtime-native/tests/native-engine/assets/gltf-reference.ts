@@ -23,7 +23,7 @@ const OUT = path.join(HERE, "gltf_reference.json");
 
 /** The corpus: every tracked glTF this loader must reproduce, small to large. */
 export const CORPUS = [
-  "packages/create-threenative/templates/starter/assets/native-proof.glb",
+  "test-support/fixtures/native-proof.glb",
   "packages/core/__tests__/fixtures/world-v1/assets/rock.glb",
   "examples/csg-doorway/assets/doorway.glb",
   "packages/create-threenative/__tests__/fixtures/bounded-decals/public/receiver.glb",
@@ -33,8 +33,7 @@ export const CORPUS = [
   "examples/auto-lod/assets/hull.glb",
   "packages/assets/__tests__/fixtures/foliage-conifer.glb",
   "packages/create-threenative/template-assets/assets/mannequin.glb",
-  "packages/create-threenative/templates/sailing/assets/ship.glb",
-  "packages/create-threenative/template-assets/assets/player-viewmodel.glb",
+  "test-support/fixtures/player-viewmodel.glb",
 ];
 
 const MAP_SLOTS = [

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  copyFile,
   cp,
   lstat,
   mkdir,
@@ -145,16 +146,16 @@ const PACK_GENERATED_PAGES: readonly string[] = ["capability-reference.md"];
 const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   // scaffold-pin:begin
   "action-rpg": {
-    shared: "1be439649f388e1b33bd4ff11acf0a8296bff2dea99b402824f0a12d9c149c85",
-    kit: "4512cd88ccf95ba8c94cd186d43eeec3e3e9308a3994f41cdfe9d2e7ae71b269",
+    shared: "34e6592bbb469ef6121047bcfe056895d4711faad4a052639c9a43304993f2e7",
+    kit: "89c38a627c71408be4fdda3bbe4da9afcd1d511edf0f02067fb9925f6275f134",
   },
   adventure: {
-    shared: "f9bd9c6667f0e4f867cb6f8b9ed398fd147e6bb8e8d60bdbdd5119fc4a98fb28",
-    kit: "ef8be9d2839aeb51e909c7daccdd07e1077ea02929df59708e3fb2b7b65d0942",
+    shared: "6b760e08e36d75f3b1785f2fe0f8e845092b1041aa731179047dc4fe9e2a99f8",
+    kit: "0bae5251cf7f4cdc5f926ba76bbcc7ee510fba197ce2a0e417a8d69670703ec8",
   },
   "arena-fighter": {
     shared: "6327f3d1fc8fa0fed07d72f4d71507f6200830c6e46cdf3e7c1ed3d781d72865",
-    kit: "1300d255a397a952125a7fa7d307f5a9e57199d5fe66a7d2d672504b9b3dc108",
+    kit: "60c1bf3a968a7d1750e8998145cec080774cca1c4f872d3074acde99b308d2a4",
   },
   "board-party": {
     shared: "6429499394f0cc8699fd1f64cf4a68029032f0292575c477390acacd830dfcd1",
@@ -165,32 +166,32 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "ff8ab85426c4560e2c8596d72cd792cee72bccdaddff4c6a93b8a4fd50229117",
   },
   collectathon: {
-    shared: "0a6362c44279ca6ab2f22afc27f226ffa5b5b58f4ca54bf3ff7b065724777df9",
-    kit: "aaf24a9c6c1d984a4d27661a682a6d0382066e70a7033a55c18fbf3b80880954",
+    shared: "0b0a1e83e398ae1404dbfd43533965b3192aabf097b82283b2d6a375c3320dee",
+    kit: "fdcfc96a3c7a3547ed8ea6b8558ac5ed14d07dd074994de019b5551e298b816c",
   },
   farming: {
-    shared: "e735fe96cd0c1f0d370b7e7bf771d47bd1fdbb96c84d911d310dbcf0fec39ae0",
-    kit: "e9de9cee6e877771e8e2cd714e24c4e246f4b7555e14f6d2c3fb036c9c7d4b57",
+    shared: "729f0b5b36e2fbf43e3fdacce41dee529ef28d19d09cf44c173d639fe183b2a7",
+    kit: "c0651ea52e80bc30e99ee8e8b9120d65b1a0bae7b3f773b4e0c56f8e03bf55b4",
   },
   flight: {
     shared: "1cca6fe0125421ce9bc71fdee800818979c9adc5dad0c2fdfc992d5b4642c6e7",
     kit: "00b08068d1815a314e133acbc659101f65d8c84643fb004b5abe0667769342b7",
   },
   kart: {
-    shared: "3b81d41a7c8bb6d67f03d06003c98b2661b19976d01d42b6efcc89194a69c30c",
-    kit: "d9e9f0ba57e6fe0885edb2cfd30105e0b6dac6f5dc1196ffb9dbb56c83a8c10c",
+    shared: "c72ba0e33160d39c0892a476decf18888f74880ac70e5c515ce6d51aedd2c612",
+    kit: "27613b73ad9410ecbd1e565cbb53019f2e2d77fe145e25052caca40a018e4307",
   },
   metroidvania: {
     shared: "ecdade0ec1b603564e8a2b251da8253f7d36aadcad4bacb7c1975454df2f0d2a",
-    kit: "67129e50a40bbb7ad05197e04de4bbffb9c2b755a19bd0583fb0c89cbc9d3e43",
+    kit: "7a88feec2be7b7a7d6ae8603dc9df49ed96296f614218c55064eb9ede1e66658",
   },
   "military-shooter": {
     shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
     kit: "dc7d129f26289e367f59bd454789a7e5f9124fcc00106e3416f8e5df695dd6da",
   },
   minimal: {
-    shared: "a089e69ca4bbffddfabf3a8fd7dad81e42c915fa8a7c42f212ad592446a22398",
-    kit: "9fb376a820e11c1f67063ec512a751bfefe016ea7c6962c3fd7f7d01b95bd92e",
+    shared: "29d62d86ab7d96ecbe707877b1b66368a3f18feaaae9b7da6cfeae3edd43e733",
+    kit: "7f1827a8fd17842173ad59488ae7167ce4734fb046e66b888885453a8ad990ea",
   },
   "open-world": {
     shared: "c7a6e5243cf9566a7581ccf498e059266a05bca6432340e9c02d0e24c2ace4be",
@@ -198,34 +199,34 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "planet-platformer": {
     shared: "40bb552cfad4d057ea6ce572f557a48bf4e013217db08989b777019743373caa",
-    kit: "a6c7ef88b87284af4b486b490cc585bdc8d2f7ac075dbcb63215c065f823bed9",
+    kit: "f0f8851462ce81bc61e341089991c8be8a80eca69ee5cb89c840e4c0d6c72b4d",
   },
   "platform-fighter": {
     shared: "65a0bbc4776fed0af66877155f401fd190e11c3e7da885c5bee5fbd5faea4fff",
     kit: "63f2463232766fe1336f0f14e8b1910afd2a708e02ad69b66b7e1452d2067376",
   },
   platformer: {
-    shared: "0db9e60bfb7953ea23437da3468266f2730c1f0ccc5de17a3668a0bcc1644a7e",
-    kit: "9131de7992e823ca92dc3c70c9546a8be0237eafa315c18f84dc21f78cc9e4ad",
+    shared: "e40c3bc6bcb104be1722cec8ff5056c79db2c6d5d6576f447c03c5355c5bdf9a",
+    kit: "7414b82b3e013848776e57949cf1c35b9fcfd070173853083000749d43e61549",
   },
   "portal-puzzle": {
     shared: "f2bdcc682e9ca92420fee7f939e0271214c378ea543c15eef7be26dc0a50c6cb",
-    kit: "fbbe7680f4efc1e50fbadb6ae7ded9d95be9fbe208b48901ca90723b8e468cf9",
+    kit: "826a231ab7e0440b99fcd36c34ddcba0f892d7491868eeeceff95b5c79d57aef",
   },
   puzzle: {
-    shared: "48fb9836550132030d8f36c6157a077d50b43229a849de70b8e814ab92bb3e39",
-    kit: "661c711f054b26459533b02019219f510d55b900af0d8a979442ffc472db6243",
+    shared: "fdbf7243aa35fdd7081133097aaa49a3d975410d9948e28160976ede18c54c77",
+    kit: "8fa7ec2748822cb51cb1f6f21c0002775530748d567945acd8fc6c0a191cd88c",
   },
   racing: {
-    shared: "eb9f1837edcb11e7edb86740fa8cd6f35214fbca8f6250271d7bb4db7d33886b",
-    kit: "164b00f1951d53b106af6869963ebf1e0eb13125464deba5cec5dd5c9a078e43",
+    shared: "f8eac7744606dbb15c498ccb16a05df96f87ede7f9368530d6af5a4b7b8da1b4",
+    kit: "a49c78c57fe0533f4585e204e30fb0dbe68175ad201e986ad30fcd01a51ec75d",
   },
   "rail-shooter": {
     shared: "c96f813845480343c5abaf94aee117fe3a11f0a0873f0011c291249a109571bb",
     kit: "420e2ef91376eb07eb1bcdc70f3d4cf3b0460e74f15198bc8893ae0180e26c33",
   },
   rain: {
-    shared: "1f915b11f645137c0a72d7e3d7347e7801030a885c738dd973d2eccfa6699304",
+    shared: "9ff84983c6e89a871cb38a2362db476dc02638463609150fc26c252a6bc86f0e",
     kit: "7d1dcf12105f5ee9284695118097ffad2249c1fd375e96e86068125a18d5c60b",
   },
   rhythm: {
@@ -234,39 +235,39 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   roguelike: {
     shared: "8e94684e7d6523ae1e8147ec4a4662f5ed116ace5dcc5c18954fc6d0fb5eabc8",
-    kit: "c6d03dec96b27195687569ece9aed43aa2a031c369d2dee3fd5addf07592639b",
+    kit: "538f91f97171c5c606c640b7bd7252178affa82a712fe783fdf64b90b6d86f14",
   },
   rpg: {
     shared: "2a3a88aa64ccd1b622596e9605085f11503ad986d8ea02dc118acd5b18182106",
     kit: "cad7bddfc50c5487ae75c0702002f08ae89ff75ef24d3d0e9eff16bc67e7b788",
   },
   rts: {
-    shared: "d759bafd82cbaede042051a585ab2e50caf5052b960f7a44f3c39f52067ddc41",
-    kit: "d3476b9bdc55fab974e0f993ea8a142af4177496a6928d3a2aad83b713ccba0b",
+    shared: "acfb74ccf45910c6680181b0d5a7c7473a213874fd2e5f713ddf1ba5f49c0a94",
+    kit: "12daada3fd03fe705975299a2e20ce98f292174ffb0cca5cfb755372227788dc",
   },
   runner: {
-    shared: "4d5e13a84824824357d4331fe0822b21b51c55b2cfba03c5f6e7a22eca7cf412",
-    kit: "6cf13293829278775da6ef3200e71897ec8c3aa391b5d78f1fe0da3a0883216f",
+    shared: "8ac28b5e28aff001e955a665036a1b88ef00e61f70860ec2b5b6fdcaa53733b9",
+    kit: "acc11b9fe5e06e01960a4fa5d5d80986e4c77f4a46ea9e8b8a39402e8f866fee",
   },
   sailing: {
-    shared: "82347e7fbdfbd8ea169ef1a1384bd1096f67eae379f8525fe83d08bcc65672bb",
-    kit: "77e11b0f657ae903e5d74018c23b54967fbaff4185e44a9840e6b2e37a368976",
+    shared: "55ef8ba0ac279412eb5c5e10a2b621b19809e9c954f34f3113dca206fc63ea79",
+    kit: "0fd92fbebaff51d28241b3bf43b829622ebc066d33478e40ea25f4439dc945a4",
   },
   shooter: {
-    shared: "107d67252351c8bf0cbde1283586ace5ff3b8ec8f52811a297e07f3d2d62bb45",
-    kit: "63d54f311e91f3d0f106bb772467aeb0e6359f3c0fadd9305e4060f494da9811",
+    shared: "a35bec944bd45160afd544bc5cbd5cc54dfda21066c77d120e110c138a09c37a",
+    kit: "776dcf3da251500139d3f50f6367cda877d264fb6bd81f7a85c7cc73da43f47a",
   },
   snow: {
-    shared: "510fbef510c4dcf67482ba6f231010e7020df8d70d5031eff61e8fd089999275",
+    shared: "08e9f9d6f9b8783d24be002019e3b69fec667350c7a52ca5474a57e355c1dad3",
     kit: "8dac2e18d2ca79df82e6edee3064a4cf0292a02165e03c251cc2eb46ee52f42b",
   },
   "squad-commander": {
     shared: "cb8a20a20860c7c2863a1494f5442e694be649c85d81abaa8474546489deea4e",
-    kit: "62accb02ec4afadbf2059676d108124e34deb1c95d6aeaa681bb1327e7c6f825",
+    kit: "cfe827466ea6031d6954fbcc59bfe64995af03c7913e4673b7c264456d180c6d",
   },
   starter: {
-    shared: "13c58a10d927c3cdf3777f7a1c064b63625a4c248dc939f0eba90c62a1ad48bf",
-    kit: "9a1522beeacc531192589923fefe06c63a2fa60a296c38ab721c2e1bd1840769",
+    shared: "31f8113d4f6b3f4d37d6327768acfd59684eabc1670709f8e46315fd85ff431d",
+    kit: "97df3d0f393195f856cb475ec37bdfe1bebb93c1b2b6ba7ea375a3e32773ce14",
   },
   stealth: {
     shared: "2ff08c3fc7a5f3922d573b4df39da0793dd0a93b558e1c4b5a3b351d5237a41e",
@@ -274,7 +275,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "survival-crafting": {
     shared: "dd7be1b7e70113758b1637b661ec7ad63d6b98bfd46ab16e8d32f00fa905ca48",
-    kit: "0b299599116b7dca962fe444622cb836699e5efafe0f3e6f5d58a3f04d25d868",
+    kit: "90d4b89c2d5260e8c8a8551560bfe167bc2105cf4b3d69b31a938cf3526bcc89",
   },
   "survival-horror": {
     shared: "a225c33fbd931df55af038dd506010891ca2a25b375efcd9938971ed80c43df7",
@@ -285,12 +286,12 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "caadbfdb3d6382ccfc8322359cc2235fe0cbc27e985881f223a5d211c2b3d0e2",
   },
   "tower-defense": {
-    shared: "aea45857c6ae0239aae60171d2f29bc76ff3d43fab65c760cff7567ec92c25ad",
-    kit: "3dbb552489edf51eca3198d93b7d46f6a88d3689d98d72f1d2562f5efb03ff0b",
+    shared: "9b331ee9b27610a2668408c621324048c37127e598edad7a8bbe88bf66915130",
+    kit: "0bc448727beabd770198df4888715dbb6b5dce4b35f1c30e4bd5c565e6a40571",
   },
   "turn-based-tactics": {
     shared: "1cb981b0a195f452e90d363b8c634c2d2f15b9144c600196d8b1e3d4cff63e68",
-    kit: "001bf702f7d277b355be02fee6954413b35aa9ea3aee70a65ff79d9154a592af",
+    kit: "874716e597157c43373d4f9fb8dcb0c4512c9af4091e060ebedbe276f9c6b64f",
   },
   // scaffold-pin:end
 };
@@ -308,7 +309,7 @@ describe("create-threenative", () => {
       blurb: expect.any(String),
       genre: "platformer",
       kit: true,
-      title: "Fox Dash",
+      title: "3D platformer",
     });
     const help = cliHelp();
     expect(help).toContain("Templates:");
@@ -536,26 +537,21 @@ describe("create-threenative", () => {
       if (template === "platformer") {
         await expect(stat(path.join(target, "assets/sky.jpg"))).rejects.toThrow(/ENOENT/u);
       }
-      if (template === "collectathon" || template === "adventure") {
-        // Hop Garden's and Lantern Vale's geometry is procedural; their tiling surfaces are images (owner,
-        // 2026-10-24: "make sure it doesnt bloat the games with many mb"): at most 1.5 MB, each
-        // traced in PROVENANCE.md.
-        const files = await readdir(path.join(target, "assets"), { recursive: true });
-        const sizes = await Promise.all(
-          files.map(async (file) => {
-            const info = await stat(path.join(target, "assets", file));
-            return info.isFile() ? info.size : 0;
-          }),
+      if (template === "adventure") {
+        // The action-adventure kit is the test lab: primitives and metre-grid materials, with one
+        // asset, the shared mannequin its hero and every humanoid use (PRD-929).
+        const files = (await readdir(path.join(target, "assets"), { recursive: true })).filter(
+          (file) => /\.[a-z0-9]+$/u.test(file),
         );
-        expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(1_500_000);
-        // The textures ship once in `template-assets/assets/tex-*`; the licence record follows.
-        const provenance = await readFile(path.join(target, "assets", "tex-PROVENANCE.md"), "utf8");
-        const textures = files.filter((name) => name.endsWith(".webp"));
-        expect(textures).toHaveLength(template === "collectathon" ? 12 : 5);
-        for (const file of textures) expect(provenance).toContain(path.basename(file).slice(4));
+        expect(files).toEqual(["mannequin-PROVENANCE.md", "mannequin-combat.glb"]);
+      }
+      if (template === "collectathon") {
+        // The test-lab look is metre grids painted in code: the mannequin is the only asset.
+        const files = await readdir(path.join(target, "assets"), { recursive: true });
+        expect(files).toEqual(["mannequin-PROVENANCE.md", "mannequin-combat.glb"]);
       }
       if (template === "kart") {
-        // Clover Cup is all procedural (owner, 2026-10-24): no assets folder and
+        // The kart kit is all procedural (owner, 2026-10-24): no assets folder and
         // no image or model file but the shared icon, so every texture is painted in code.
         await expect(stat(path.join(target, "assets"))).rejects.toThrow(/ENOENT/u);
         const media = (await readdir(target, { recursive: true })).filter(
@@ -902,12 +898,16 @@ describe("create-threenative", () => {
   it("keeps the starter's shipped assets mobile-shippable", async () => {
     // Decoder-free mobile cooking may emit raw ASTC, while Basis and Meshopt still need decoders.
     // Check the produced KTX2 headers rather than treating every KTX2 as Basis.
-    const root = await makeTempDir("threenative-scaffold-mobile-");
+    const temporary = await makeTempDir("threenative-scaffold-mobile-");
     try {
-      await mkdir(path.join(root, "assets"), { recursive: true });
-      await cp(path.join(TEMPLATE_ROOT, "starter", "assets"), path.join(root, "assets"), {
-        recursive: true,
-      });
+      const { target: root } = await createProject(
+        { install: false, target: "game", template: "starter" },
+        temporary,
+      );
+      await copyFile(
+        path.resolve("test-support/fixtures/native-proof.png"),
+        path.join(root, "assets/native-proof.png"),
+      );
       // The web cook resolves three's Basis transcoder from the project, as a scaffold would.
       await mkdir(path.join(root, "node_modules"));
       await symlink(
@@ -972,10 +972,11 @@ describe("create-threenative", () => {
       const web = JSON.parse(
         await readFile(path.join(root, "public", "assets.manifest.json"), "utf8"),
       ) as { entries: Record<string, { output: string }> };
+      expect(web.entries["mannequin-combat.glb"]?.output).toMatch(/\.glb$/u);
       expect(web.entries["native-proof.png"]?.output).toMatch(/\.png$/u);
       expect(web.entries["web-codec-proof.png"]?.output).toMatch(/\.ktx2$/u);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(temporary, { recursive: true, force: true });
     }
   });
 
@@ -1009,25 +1010,23 @@ describe("create-threenative", () => {
           await readFile(path.join(repoRoot, source)),
         );
       }
-      // The whole point of the cut (PRD-449): a new game proves itself with four scenarios, and
-      // the engine's own guards live outside the template. The directories are the contract here;
-      // the tree pin owns which files must exist.
+      // The starter ships its gameplay and performance scenarios. Engine guards live in the harness.
       expect(
         (await readdir(path.join(result.target, "playtests"))).filter((name) =>
           name.endsWith(".playtest.json"),
         ),
       ).toEqual([
         "movement.playtest.json",
+        "performance.playtest.json",
         "play.playtest.json",
         "production-readiness.playtest.json",
         "restart-loading.playtest.json",
         "survives.playtest.json",
       ]);
-      // A scaffolded project must land with audio every target can decode, WAV included, or its
-      // first `--target android` build installs and shows nothing.
-      const pickupAudio = await readFile(path.join(result.target, "assets/pickup.wav"));
-      expect(pickupAudio.subarray(0, 4).toString("ascii")).toBe("RIFF");
-      expect(pickupAudio.subarray(8, 12).toString("ascii")).toBe("WAVE");
+      expect(await readdir(path.join(result.target, "assets"))).toEqual([
+        "mannequin-PROVENANCE.md",
+        "mannequin-combat.glb",
+      ]);
       const agents = await readFile(path.join(result.target, "AGENTS.md"), "utf8");
       expect(agents).toContain("my-game");
       expect(agents).not.toContain("__PROJECT_NAME__");
@@ -1063,9 +1062,8 @@ describe("create-threenative", () => {
         { install: false, target: "my-game", template: "starter" },
         root,
       );
-      await expect(
-        readFile(path.join(result.target, "assets/native-proof.glb")),
-      ).resolves.toBeTruthy();
+      const model = await readFile(path.join(result.target, "assets/mannequin-combat.glb"));
+      expect(model.subarray(0, 4).toString("ascii")).toBe("glTF");
       const gitignore = await readFile(path.join(result.target, ".gitignore"), "utf8");
       expect(gitignore).toContain("public/assets.manifest.json");
       for (const absent of ["assets/.gitkeep", "public/assets.manifest.json"]) {
@@ -1365,8 +1363,8 @@ describe("create-threenative", () => {
       const packageJson = await readFile(path.join(result.target, "package.json"), "utf8");
       expect(packageJson).not.toContain("catalog:");
       await expect(
-        readFile(path.join(result.target, "src/entities/Fox.ts"), "utf8"),
-      ).resolves.toContain("FOX_FEEL");
+        readFile(path.join(result.target, "src/entities/Runner.ts"), "utf8"),
+      ).resolves.toContain("RUNNER_FEEL");
       await expect(
         readFile(path.join(result.target, "src/scenes/Play.ts"), "utf8"),
       ).resolves.toContain('ctx.entities.add("player"');

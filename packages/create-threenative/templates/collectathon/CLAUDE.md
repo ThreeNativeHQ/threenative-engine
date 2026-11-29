@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Hop Garden, the collectathon kit)
+# AGENTS.md — __PROJECT_NAME__ (Collectathon, the collectathon kit)
 
-A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks. Routing words: collectathon, mario, sm64, super-mario, 3d-platformer. `CLAUDE.md` is a copy of this file.
+A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers. Routing words: collectathon, mario, sm64, super-mario, super-mario-64, 3d-platformer. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,13 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `level/`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-23 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+25 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-collectathon.md`.
 <!-- /shared -->
 
-`HERO_FEEL` in `src/entities/Hero.ts` is the one table of metres and seconds the course is laid out from; change a number and a gap in `src/level/Course.ts` changes meaning. The camera and sun are written in `afterPhysics`.
-Every model and animation is procedural. Tiling textures are `assets/tex-*.webp`, loaded by `loadSurfaces(ctx.assets)` in `src/render/surface.ts`. Keep `assets/` at most 1.5 MB.
-`buildStaticColliders` builds collision from the tagged course meshes; this course needs no navigation, so walkers chase in a straight line.
+Look: test-lab grids and one mannequin (`CLIPS` in `src/entities/Hero.ts`), no other asset.
+`HERO_FEEL` holds metres and seconds, cited to sm64 cards; `src/level/Course.ts` is laid out from it. Falling in the sea swims; 12 s in water is out of breath.
+Keys: WASD move; Space jump (again on landing: double, triple) or stroke, hold to kick; Shift crouch, then Space: backflip or long jump; Shift in the air pounds; X dives.
 
 <!-- shared: kit-commands -->
 ## Commands
@@ -82,6 +82,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Loading curtain** `#startup`: `ctx.startup.hold(label, () => ready)`. Override: reveal on measured readiness only.
 - **Asset cache** `#asset-cache`: on, with idle fill. Override: `assets: { cache: false, backgroundFill: false }`. Marker: `ctx.assets.cache`.
 - **Asset cook** `#asset-cook`: compact, shared images. Override: `compact: false`; `assets.exclude`; `assets.budget`. Marker: `TN_ASSETS_CONFIG`.
+- **One metre is one metre** `#scale`: `normaliseToMetres`. Override: per-call options.
 - **Rigged assets** `#rigged`: `.glb` in `assets/`; `AnimationPlayer` drives clips. Override: `ctx.assets.model("hero.glb")` in `Scene.load()`.
 - **Clip conformance** `#clip-conformance`: measure a clip before rewriting it. Override: `clipPoseError`; `clipTrackBindings`; `clipBoneCoverage`. Marker: `boneContact`.
 - **Unlit foliage** `#unlit-foliage`: warns. Override: `material.userData.tnUnlitOk = true`. Marker: `TN_UNLIT_FOLIAGE`.
