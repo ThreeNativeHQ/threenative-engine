@@ -282,7 +282,7 @@ async function copySharedAssets(target: string, templateRootDirectory: string): 
   };
   if (existsSync(source)) await walk(source);
   texts.push(...(await Promise.all(pending.map((file) => readFile(file, "utf8")))));
-  const characterNames = ["mannequin.glb", "mannequin-combat.glb", "player-viewmodel.glb"];
+  const characterNames = ["mannequin-combat.glb", "player-viewmodel.glb"];
   const named = (name: string): boolean => texts.some((text) => text.includes(`"${name}"`));
   const selectedCharacters = characterNames.filter(named);
   const sources = [{ directory: shared, names: readdirSync(shared) }];

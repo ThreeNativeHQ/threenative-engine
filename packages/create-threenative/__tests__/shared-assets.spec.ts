@@ -65,6 +65,20 @@ describe("shared character assets", () => {
     );
     expect(await readFile(path.join(cached.target, "assets/mannequin-combat.glb"))).toEqual(bytes);
   });
+  it("scaffolds the starter mannequin from the package with no network", async () => {
+    // Studio's server reads template-assets/assets/mannequin.glb from the installed package.
+    const dir = await root();
+    vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", "http://127.0.0.1:1/missing");
+    const game = await createProject(
+      { target: "starter", template: "starter", install: false },
+      dir,
+    );
+    const generated = await readFile(path.join(game.target, "assets/mannequin.glb"));
+    const packaged = await readFile(
+      path.resolve("packages/create-threenative/template-assets/assets/mannequin.glb"),
+    );
+    expect(generated).toEqual(packaged);
+  });
   it("still copies all adventure floor models", async () => {
     const dir = await root();
     const archive = process.env.TN_CHARACTER_TEST_ARCHIVE;
