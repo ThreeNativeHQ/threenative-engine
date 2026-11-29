@@ -33,6 +33,7 @@ export interface ITouchInput {
   /** The use button went down this frame. */
   readonly usePressed: boolean;
   readonly move: Vector2;
+  readonly look: Vector2;
 }
 
 function overlayMaterial(color: ColorRepresentation, opacity: number): MeshBasicMaterial {
@@ -73,16 +74,20 @@ export class TouchControls {
     attackPressed: boolean;
     usePressed: boolean;
     move: Vector2;
+    look: Vector2;
   } = {
     abilityPressed: false,
     attackPressed: false,
     usePressed: false,
     move: new Vector2(),
+    look: new Vector2(),
   };
   #wasAbility = false;
   #wasAttack = false;
   #wasUse = false;
   #moveAnchor = new Vector2();
+  #lookPointer: number | undefined;
+  #lookPosition = new Vector2();
   #resting = new Vector2();
   #abilityCenter = new Vector2();
   #attackCenter = new Vector2();
@@ -117,11 +122,24 @@ export class TouchControls {
     const attack = this.#at(pointers, this.#attackCenter, BUTTON_RADIUS);
     const ability = this.#at(pointers, this.#abilityCenter, BUTTON_RADIUS);
     const use = this.#at(pointers, this.#useCenter, BUTTON_RADIUS);
+    this.#input.look.set(0, 0);
+    const previousLook = this.#lookPointer;
+    if (previousLook !== undefined && !pointers.has(previousLook)) this.#lookPointer = undefined;
     let movement: ITouchPointer | undefined;
-    for (const pointer of pointers.values()) {
-      if (pointer.position.x < size.width * 0.5) {
-        movement = pointer;
-        break;
+    for (const [id, pointer] of pointers) {
+      if (id === this.#lookPointer) {
+        this.#input.look.subVectors(pointer.position, this.#lookPosition);
+        this.#lookPosition.copy(pointer.position);
+      } else if (
+        pointer.position.distanceToSquared(this.#attackCenter) > BUTTON_RADIUS ** 2 &&
+        pointer.position.distanceToSquared(this.#abilityCenter) > BUTTON_RADIUS ** 2 &&
+        pointer.position.distanceToSquared(this.#useCenter) > BUTTON_RADIUS ** 2
+      ) {
+        if (pointer.position.x < size.width * 0.5) movement ??= pointer;
+        else if (this.#lookPointer === undefined) {
+          this.#lookPointer = id;
+          this.#lookPosition.copy(pointer.position);
+        }
       }
     }
 
@@ -199,8 +217,9 @@ export class TouchControls {
 
   #at(pointers: ReadonlyMap<number, ITouchPointer>, center: Vector2, radius: number): boolean {
     const radiusSquared = radius * radius;
-    for (const pointer of pointers.values()) {
-      if (pointer.position.distanceToSquared(center) <= radiusSquared) return true;
+    for (const [id, pointer] of pointers) {
+      if (id !== this.#lookPointer && pointer.position.distanceToSquared(center) <= radiusSquared)
+        return true;
     }
     return false;
   }

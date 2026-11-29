@@ -182,8 +182,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "27613b73ad9410ecbd1e565cbb53019f2e2d77fe145e25052caca40a018e4307",
   },
   metroidvania: {
-    shared: "ecdade0ec1b603564e8a2b251da8253f7d36aadcad4bacb7c1975454df2f0d2a",
-    kit: "7a88feec2be7b7a7d6ae8603dc9df49ed96296f614218c55064eb9ede1e66658",
+    shared: "7d477c332fb1da8f1c6bdd77ec97e6ecc9d5cf1efc5548bb7e1fc68e62c3b473",
+    kit: "5811f337b86b99ebd3e3915afe9cb9cc2056882b3db1d1a53bd9cc083965f91f",
   },
   "military-shooter": {
     shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
@@ -210,8 +210,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "7414b82b3e013848776e57949cf1c35b9fcfd070173853083000749d43e61549",
   },
   "portal-puzzle": {
-    shared: "f2bdcc682e9ca92420fee7f939e0271214c378ea543c15eef7be26dc0a50c6cb",
-    kit: "826a231ab7e0440b99fcd36c34ddcba0f892d7491868eeeceff95b5c79d57aef",
+    shared: "52f57d1358f749fbf8f0835baaeec07c0a9815fe12bb4bddea2c6c6d1cd91d0f",
+    kit: "2efb4c8c33589762edd1ac1fb55d3579e2c4799573fa2c1d4c4dd7a4f2816d3e",
   },
   puzzle: {
     shared: "fdbf7243aa35fdd7081133097aaa49a3d975410d9948e28160976ede18c54c77",
@@ -291,7 +291,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "turn-based-tactics": {
     shared: "1cb981b0a195f452e90d363b8c634c2d2f15b9144c600196d8b1e3d4cff63e68",
-    kit: "874716e597157c43373d4f9fb8dcb0c4512c9af4091e060ebedbe276f9c6b64f",
+    kit: "3fcc7cd99d03b08eae14dc87068a6c8db3d3f0398e9aa9176e078e9441b9c619",
   },
   // scaffold-pin:end
 };

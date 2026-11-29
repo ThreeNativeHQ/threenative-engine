@@ -156,6 +156,12 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         ? ctx.entities.add("touch-controls", new TouchControls(camera))
         : undefined;
 
+    if (touchControls !== undefined) {
+      ctx.input.setBinding("look", { pointerRelative: true, captureOnClick: false });
+      ctx.input.setBinding("portal1", { buttons: [7], keys: ["KeyQ"] });
+      ctx.input.setBinding("portal2", { buttons: [6], keys: ["KeyE"] });
+    }
+
     // The chamber: floors and walls collide, the marked panels and the button are paint on them.
     const chamber = createChamber();
     ctx.add(chamber.dressing);
@@ -249,6 +255,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // is a marked panel, and refuses it otherwise (glportal `portal-shot-raycast`).
     const view = new Vector3();
     const shoot = (slot: PortalSlot): void => {
+      lens.update(player.mesh.position, probe);
       // The shot fires on every press; only the arm clip waits for a running one to finish.
       player.tryShoot(lens.yaw);
       // The lens rig's own solved pose, not the drawn camera, which physics interpolation smooths.
@@ -391,6 +398,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         frameCtx.input.captureMouse();
       if (pointer.captured) lens.turn(frameCtx.input.vector("look"));
       const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
+      if (touch !== undefined) lens.turn(touch.look);
 
       toCube.set(
         cube.mesh.position.x - player.mesh.position.x,

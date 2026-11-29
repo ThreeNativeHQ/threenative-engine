@@ -101,6 +101,71 @@
       "label": "dropped",
       "waitTicks": 40,
       "release": true
+    },
+    {
+      "kind": "input",
+      "label": "aim-at-marked-wall",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "fire-portal-one",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.9265,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "start-aim-drag",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.6,
+          "y": 0.3
+        }
+      ],
+      "holdTicks": 3,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "aim-away-from-wall",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.95,
+          "y": 0.3
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "fire-portal-two",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.9265,
+          "y": 0.6583
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed-shot-misses",
+      "waitTicks": 4,
+      "release": true
     }
   ],
   "assert": {
@@ -137,6 +202,44 @@
             "equals": 0
           }
         ]
+      },
+      {
+        "id": "state",
+        "path": "placedShots",
+        "atSteps": [
+          {
+            "label": "dropped",
+            "equals": 0
+          },
+          {
+            "label": "aimed-shot-misses",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "refusedShots",
+        "atSteps": [
+          {
+            "label": "dropped",
+            "equals": 0
+          },
+          {
+            "label": "aimed-shot-misses",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal1",
+        "equals": 1
+      },
+      {
+        "id": "state",
+        "path": "portal2",
+        "equals": 0
       }
     ],
     "visibility": [
