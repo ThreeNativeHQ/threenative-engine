@@ -79,6 +79,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
   // models. `threenative build` cooks the same for a game that names no engine.
   const compileOptions: IAssetCompileOptions = {
     ...compileOverrides,
+    release: compileOverrides.release ?? false,
     runtimeDecoders: compileOverrides.runtimeDecoders ?? { ktx2: false, meshopt: false },
     cwd,
   };

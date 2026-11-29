@@ -17,6 +17,7 @@ import {
   runHealthReport,
 } from "../src/health.js";
 import { parsePng } from "../src/png.js";
+import { licenseSidecar } from "./fixtures/license-sidecar.js";
 
 const io = new NodeIO();
 
@@ -28,6 +29,8 @@ interface ITextureSpec {
 
 interface IModelSpec {
   readonly clips?: number;
+  readonly scale?: number;
+  readonly baseY?: number;
   readonly materials?: number;
   readonly motionTarget?: "child" | "root";
   readonly rootNodeName?: string;
@@ -132,7 +135,12 @@ function buildModel(spec: IModelSpec = {}): Document {
   });
   const mesh = doc.createMesh("mesh").addPrimitive(prim);
   const body = doc.createNode("body").setMesh(mesh);
-  const rootNode = doc.createNode(spec.rootNodeName ?? "root").addChild(body);
+  const scale = spec.scale ?? 1;
+  const rootNode = doc
+    .createNode(spec.rootNodeName ?? "root")
+    .addChild(body)
+    .setScale([scale, scale, scale])
+    .setTranslation([0, spec.baseY ?? 0, 0]);
   doc.createScene("Scene").addChild(rootNode);
   for (let clip = 0; clip < (spec.clips ?? 0); clip += 1) {
     const animation = doc.createAnimation(`clip${clip}`);
@@ -233,6 +241,53 @@ describe("runHealthReport", () => {
     expect(lenient.failed).toBe(false);
   });
 
+  it("carries sidecar licensing for models, textures and audio and falls back to glTF copyright", async () => {
+    const sources = ["models/item.gltf", "item.png", "item.wav"] as const;
+    const root = await assetsDir("threenative-license-");
+    const inputs = [
+      gltfText({ copyright: "CC0" }),
+      textureBytes({ width: 4, height: 4, colorType: 6 }),
+      Buffer.from("WAV fixture"),
+    ];
+    await Promise.all(
+      sources.map(async (source, index) => {
+        const bytes = inputs[index];
+        if (bytes === undefined) throw new Error("missing fixture");
+        await writeFile(path.join(root, "assets", source), bytes);
+        await writeFile(
+          path.join(root, "assets", `${source}.license.json`),
+          licenseSidecar(path.basename(source)),
+        );
+      }),
+    );
+    await writeFile(path.join(root, "assets/fallback.gltf"), gltfText({ copyright: "CC0" }));
+    const result = await compileAssets({ cwd: root, passes: [], health: true });
+    const manifest = JSON.parse(
+      await readFile(path.join(root, "public/assets.manifest.json"), "utf8"),
+    );
+    expect(Object.keys(manifest.entries)).toEqual([
+      "fallback.gltf",
+      "item.png",
+      "item.wav",
+      "models/item.gltf",
+    ]);
+    for (const source of sources) {
+      expect(manifest.entries[source]).toMatchObject({ license: "cc-by", origin: "marketplace" });
+      expect(result.report?.entries).toContainEqual(
+        expect.objectContaining({ asset: source, license: "cc-by", origin: "marketplace" }),
+      );
+    }
+    expect(manifest.entries["fallback.gltf"]).toMatchObject({ license: "CC0", origin: "unknown" });
+
+    await writeFile(
+      path.join(root, "assets/item.png.license.json"),
+      licenseSidecar("item.png", { schema: "wrong" }),
+    );
+    await expect(compileAssets({ cwd: root, passes: [] })).rejects.toThrow(
+      /TN_ASSETS_LICENSE_INVALID.*item\.png\.license\.json/u,
+    );
+  });
+
   it("should report license as unknown when no metadata exists", async () => {
     const report = await runHealthReport([
       { data: await modelBytes({ triangles: 2 }), logicalPath: "models/knight.glb" },
@@ -286,6 +341,51 @@ describe("runHealthReport", () => {
 
     expect(findingOf(small, "triangles", "models/slime.glb").value).toBe(2);
     expect(findingOf(large, "triangles", "models/titan.glb").value).toBe(5);
+  });
+
+  it("measures the mannequin's posed feet instead of its unskinned vertex coordinates", async () => {
+    const data = await readFile(
+      new URL("../../create-threenative/template-assets/assets/mannequin.glb", import.meta.url),
+    );
+    const report = await runHealthReport([{ data, logicalPath: "mannequin.glb" }]);
+    const grounding = findingOf(report, "grounding");
+    expect(grounding.grade).toBe("ok");
+    expect(grounding.value).toBeCloseTo(0, 2);
+  });
+
+  it("rejects likely centimetres and below-floor models by default and reports allowed findings", async () => {
+    const root = await assetsDir("threenative-health-conventions-");
+    await placeModel(root, "models/centimetres.glb", { scale: 100 });
+    await placeModel(root, "models/sunken.glb", { baseY: -0.25 });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const options = { cwd: root, passes: [], health: true } as const;
+    await expect(compileAssets(options)).rejects.toThrow(
+      /TN_ASSETS_HEALTH_FAILED.*centimetres\.glb.*sunken\.glb/u,
+    );
+    expect(log.mock.calls.flat().join("\n")).toMatch(/centimetres\.glb.*normaliseToMetres/u);
+    expect(log.mock.calls.flat().join("\n")).toMatch(/sunken\.glb.*GroundSnap/u);
+
+    const result = await compileAssets({
+      ...options,
+      config: { health: { allow: ["scale", "grounding"] } },
+    });
+    expect(result.report?.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          asset: "models/centimetres.glb",
+          id: "scale",
+          grade: "warn",
+          value: 200,
+        }),
+        expect.objectContaining({
+          asset: "models/sunken.glb",
+          id: "grounding",
+          grade: "warn",
+          value: -0.25,
+        }),
+      ]),
+    );
+    expect(log.mock.calls.flat().join("\n")).toContain("assets.health.allow");
   });
 
   it("should fail compilation only when a declared target is exceeded", async () => {

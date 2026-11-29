@@ -30,7 +30,14 @@ import type { IPassTiming } from "./pass-chain.js";
 import { decodeImageBytes } from "./passes/decode-image.js";
 import { unpackGlb } from "./passes/shared-images.js";
 import { parsePng } from "./png.js";
-import type { IPassCostAssetRow, IPassCostRow, PassCostStatus } from "./report.js";
+import {
+  CREDITS_HEADER,
+  type IPassCostAssetRow,
+  type IPassCostRow,
+  type PassCostStatus,
+} from "./report.js";
+
+export const CREDITS_NAME = "CREDITS.md";
 
 export function outputNameFor(logicalPath: string, digest: string, extension?: string): string {
   const sourceExtension = path.extname(logicalPath);
@@ -510,6 +517,7 @@ export async function nativePackageEntries(
     RECEIPT_NAME,
     PENDING_RECEIPT_NAME,
     NATIVE_PACKAGE_NAME,
+    CREDITS_NAME,
   ]);
   for (const relative of (await walkOutputFiles(outputRoot)).sort()) {
     if (bookkeeping.has(relative) || cookOutputs.has(relative) || isLeftover(relative)) continue;
@@ -588,13 +596,46 @@ export async function writeManifest(
   const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
   if (serialized === raw) return;
   await mkdir(outputRoot, { recursive: true });
-  const temporary = `${manifestPath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeAtomicText(manifestPath, serialized);
+}
+
+async function writeAtomicText(file: string, text: string): Promise<void> {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, serialized, "utf8");
-    await rename(temporary, manifestPath);
+    await writeFile(temporary, text, "utf8");
+    await rename(temporary, file);
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
   }
+}
+
+export async function writeCredits(
+  outputRoot: string,
+  contents: string,
+  existing: boolean,
+): Promise<IBakeReceiptOutput> {
+  const file = path.join(outputRoot, CREDITS_NAME);
+  if (existing) {
+    const before = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (before !== undefined && !before.startsWith(CREDITS_HEADER)) {
+      throw new Error(
+        `TN_ASSETS_CREDITS_COLLISION: ${file} is missing its generated credits header.`,
+      );
+    }
+    if (before !== contents) await writeAtomicText(file, contents);
+  } else {
+    // Exclusive creation leaves an authored file untouched, including on a concurrent build.
+    await writeFile(file, contents, { encoding: "utf8", flag: "wx" });
+  }
+  return {
+    bytes: Buffer.byteLength(contents),
+    path: CREDITS_NAME,
+    producer: "credits",
+    source: null,
+  };
 }
 
 /** Every file under `root`, as paths relative to it with `/` separators on every platform. */

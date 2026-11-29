@@ -1,6 +1,15 @@
-import { type Document, ImageUtils } from "@gltf-transform/core";
-import { type AssetKind, type IAssetTargets, classify } from "./compile-types.js";
+import path from "node:path";
+import { type Document, ImageUtils, type Node } from "@gltf-transform/core";
+import { getBounds } from "@gltf-transform/functions";
+import { Box3, Matrix4, Vector3 } from "three";
+import {
+  type AssetKind,
+  type IAssetHealthConfig,
+  type IAssetTargets,
+  classify,
+} from "./compile-types.js";
 import { createGltfReader, readGltfDocument } from "./gltf-io.js";
+import { globMatch } from "./passes/glob.js";
 import { parsePng } from "./png.js";
 
 export type AssetFindingGrade = "fail" | "ok" | "warn";
@@ -35,6 +44,8 @@ export interface IAssetHealthEntry {
   readonly asset: string;
   readonly kind: AssetKind;
   readonly license: string;
+  readonly origin: AssetOrigin;
+  readonly licenseDetails?: IAssetLicenseDetails;
   readonly model?: IModelStats;
   readonly texture?: ITextureStats;
 }
@@ -48,6 +59,8 @@ export interface IAssetHealthReport {
 
 export interface IAssetHealthInput {
   readonly data: Buffer;
+  /** Contents of the adjacent source-side licence record, when present. */
+  readonly licenseSidecar?: Buffer;
   readonly logicalPath: string;
   /** Compiler-owned model output, when an imported source's GLB references shared images. */
   readonly modelPath?: string;
@@ -56,6 +69,103 @@ export interface IAssetHealthInput {
 interface IParsedModel {
   readonly license: string;
   readonly model: IModelStats;
+  readonly bounds: { readonly longestAxis: number; readonly minY: number } | undefined;
+}
+
+export const LICENSE_SIDECAR_SUFFIX = ".license.json";
+const ORIGINS = [
+  "cc0",
+  "cc-by",
+  "user",
+  "ai-generated",
+  "procedural",
+  "marketplace",
+  "unknown",
+] as const;
+const LICENSES: ReadonlySet<string> = new Set([
+  "cc0",
+  "cc-by",
+  "cc-by-sa",
+  "cc-by-nc",
+  "cc-by-nd",
+  "editorial",
+  "proprietary",
+  "ai-generated",
+  "mit",
+  "ofl",
+  "unknown",
+]);
+const LICENSE_TEXT_FIELDS = [
+  "licenseUrl",
+  "author",
+  "attribution",
+  "source",
+  "sourceUrl",
+  "acquiredAt",
+] as const;
+
+export type AssetOrigin = (typeof ORIGINS)[number];
+
+export interface IAssetLicenseDetails {
+  readonly author: string;
+  readonly attribution: string;
+  readonly licenseUrl: string;
+  readonly source: string;
+  readonly sourceUrl: string;
+  readonly commercialUse: "yes" | "no" | "unknown";
+  readonly allowNonCommercial: boolean;
+  readonly acquiredAt: string;
+}
+
+function readLicense(
+  input: IAssetHealthInput,
+): Pick<IAssetHealthEntry, "license" | "origin" | "licenseDetails"> | undefined {
+  if (input.licenseSidecar === undefined) return undefined;
+  try {
+    const raw: unknown = JSON.parse(input.licenseSidecar.toString("utf8"));
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+      throw new Error("expected an object");
+    const record = raw as Record<string, unknown>;
+    const { origin, license, commercialUse, allowNonCommercial, acquiredAt } = record;
+    if (
+      record.schema !== "threenative.license/v1" ||
+      record.file !== path.posix.basename(input.logicalPath) ||
+      typeof license !== "string" ||
+      !LICENSES.has(license) ||
+      (commercialUse !== "yes" && commercialUse !== "no" && commercialUse !== "unknown") ||
+      typeof allowNonCommercial !== "boolean" ||
+      LICENSE_TEXT_FIELDS.some(
+        (key) => typeof record[key] !== "string" || (record[key] as string).trim() === "",
+      ) ||
+      (acquiredAt !== "unknown" && !Number.isFinite(Date.parse(acquiredAt as string)))
+    ) {
+      throw new Error("expected a complete threenative.license/v1 record for this file");
+    }
+    const recognizedOrigin = ORIGINS.find((value) => value === origin);
+    if (recognizedOrigin === undefined) throw new Error("unrecognised origin");
+    const { attribution, author, licenseUrl, source, sourceUrl } = record as Record<
+      (typeof LICENSE_TEXT_FIELDS)[number],
+      string
+    >;
+    return {
+      license,
+      origin: recognizedOrigin,
+      licenseDetails: {
+        attribution,
+        author,
+        licenseUrl,
+        source,
+        sourceUrl,
+        commercialUse,
+        allowNonCommercial,
+        acquiredAt: acquiredAt as string,
+      },
+    };
+  } catch (error) {
+    throw new Error(
+      `TN_ASSETS_LICENSE_INVALID: ${input.logicalPath}${LICENSE_SIDECAR_SUFFIX}: ${messageOf(error)}`,
+    );
+  }
 }
 
 const UNKNOWN_LICENSE = "unknown";
@@ -130,10 +240,8 @@ async function parseModel(
   logicalPath: string,
   modelPath?: string,
 ): Promise<Document> {
-  // The same codec-aware reader as the model pass. The health report only measures and must
-  // never decide whether a build runs: a bare reader refused ordinary EXT_texture_webp exports
-  // for an unregistered required extension, then Meshopt-compressed sources for a missing
-  // decoder, and both killed `models: "none"` builds from a report that is meant to be advisory.
+  // Share the codec-aware reader with the model pass, including when models: "none" skips the
+  // cook. An unregistered texture extension or missing Meshopt decoder is not a health finding.
   try {
     const io = await createGltfReader(data);
     return modelPath === undefined ? await readGltfDocument(io, data) : await io.read(modelPath);
@@ -153,6 +261,66 @@ function primitiveTriangles(
   if (mode === MODE_TRIANGLES) return Math.floor(drawn / 3);
   if (mode === MODE_TRIANGLE_STRIPS || mode === MODE_TRIANGLE_FANS) return Math.max(0, drawn - 2);
   return 0;
+}
+
+/** glTF skin matrices map a mesh position directly into world space in the authored pose. */
+function expandNodeBounds(node: Node, box: Box3): void {
+  const mesh = node.getMesh();
+  if (mesh === null) return;
+  const skin = node.getSkin();
+  const inverses = skin?.getInverseBindMatrices();
+  const inverse = new Matrix4();
+  const matrix = new Matrix4().fromArray(node.getWorldMatrix());
+  const skinMatrices = skin?.listJoints().map((joint, index) => {
+    if (inverses != null) inverse.fromArray(inverses.getElement(index, []));
+    return new Matrix4().fromArray(joint.getWorldMatrix()).multiply(inverse);
+  });
+  const local = new Vector3();
+  const position = new Vector3();
+  const part = new Vector3();
+  const coords: number[] = [];
+  const jointIds: number[] = [];
+  const weights: number[] = [];
+  for (const primitive of mesh.listPrimitives()) {
+    const positions = primitive.getAttribute("POSITION");
+    if (positions === null) continue;
+    const joints = primitive.getAttribute("JOINTS_0");
+    const influence = primitive.getAttribute("WEIGHTS_0");
+    const indices = primitive.getIndices();
+    const count = indices?.getCount() ?? positions.getCount();
+    for (let element = 0; element < count; element += 1) {
+      const index = indices?.getScalar(element) ?? element;
+      local.fromArray(positions.getElement(index, coords));
+      if (skinMatrices === undefined || joints === null || influence === null) {
+        box.expandByPoint(position.copy(local).applyMatrix4(matrix));
+        continue;
+      }
+      joints.getElement(index, jointIds);
+      influence.getElement(index, weights);
+      position.set(0, 0, 0);
+      let total = 0;
+      for (const [slot, weight] of weights.entries()) {
+        if (weight === 0) continue;
+        const joint = skinMatrices[jointIds[slot] ?? -1];
+        if (joint === undefined) throw new Error("Invalid glTF skin joint index");
+        position.addScaledVector(part.copy(local).applyMatrix4(joint), weight);
+        total += weight;
+      }
+      if (total > 0) box.expandByPoint(position.multiplyScalar(1 / total));
+    }
+  }
+}
+
+function sceneBounds(root: ReturnType<Document["getRoot"]>) {
+  return root
+    .listScenes()
+    .map((scene) => {
+      if (root.listSkins().length === 0) return getBounds(scene);
+      const bounds = new Box3();
+      scene.traverse((node) => expandNodeBounds(node, bounds));
+      return { min: bounds.min.toArray(), max: bounds.max.toArray() };
+    })
+    .filter(({ min, max }) => min.every(Number.isFinite) && max.every(Number.isFinite));
 }
 
 async function parseModelStats(
@@ -192,7 +360,21 @@ async function parseModelStats(
       : Buffer.alloc(0);
     return textureStats(bytes, texture.getMimeType());
   });
+  const bounds = sceneBounds(root);
   return {
+    bounds:
+      bounds.length === 0
+        ? undefined
+        : {
+            longestAxis: Math.max(
+              ...bounds.flatMap(({ min, max }) => [
+                max[0] - min[0],
+                max[1] - min[1],
+                max[2] - min[2],
+              ]),
+            ),
+            minY: Math.min(...bounds.map(({ min }) => min[1])),
+          },
     license: carriedLicense(root.getAsset()),
     model: {
       animationClips: root.listAnimations().length,
@@ -217,6 +399,7 @@ function budgeted(
   value: number,
   noun: string,
   target: number | undefined,
+  overrideGlob?: string,
 ): void {
   const exceeded = target !== undefined && value > target;
   draft.findings.push({
@@ -224,7 +407,7 @@ function budgeted(
     grade: exceeded ? "fail" : "ok",
     id,
     ...(target === undefined ? {} : { target }),
-    message: `${value} ${noun}${exceeded ? `, above the declared target of ${target}` : ""}`,
+    message: `${value} ${noun}${exceeded ? `, above the target of ${target}` : ""}${overrideGlob === undefined ? "" : ` (assets.health.overrides: ${overrideGlob}, max ${target})`}`,
     value,
   });
 }
@@ -272,25 +455,80 @@ function textureFindings(
   });
 }
 
+function conventionFinding(
+  draft: IDraft,
+  asset: string,
+  id: "scale" | "grounding",
+  value: number,
+  issue: string | undefined,
+  config: IAssetHealthConfig,
+): void {
+  const projectAllow = config.allow?.includes(id) === true;
+  const globAllow =
+    config.overrides?.find(({ glob }) => globMatch(glob, asset))?.allow?.includes(id) === true;
+  const allowed = projectAllow || globAllow;
+  const override = projectAllow ? "assets.health.allow" : "assets.health.overrides[].allow";
+  draft.findings.push({
+    asset,
+    id,
+    value,
+    grade: issue === undefined ? "ok" : allowed ? "warn" : "fail",
+    message: `${issue ?? `${id} measured: ${value.toFixed(3)}`}${
+      allowed
+        ? ` (allowed by ${override}: ["${id}"])`
+        : issue === undefined
+          ? ""
+          : ` (override with assets.health.allow: ["${id}"])`
+    }`,
+  });
+}
+
 async function measureAsset(
   draft: IDraft,
   input: IAssetHealthInput,
   targets: IAssetTargets,
+  config: IAssetHealthConfig,
 ): Promise<IAssetHealthEntry> {
   const kind = classify(input.logicalPath);
+  const licenseInfo = readLicense(input);
   if (kind === "model") {
-    const { license, model } = await parseModelStats(
+    const { bounds, license, model } = await parseModelStats(
       input.data,
       input.logicalPath,
       input.modelPath,
     );
+    if (bounds !== undefined) {
+      const { longestAxis, minY } = bounds;
+      conventionFinding(
+        draft,
+        input.logicalPath,
+        "scale",
+        longestAxis,
+        longestAxis >= 100
+          ? `likely centimetres (longest axis ${longestAxis.toFixed(3)}); export in metres with normaliseToMetres or correct the source scale`
+          : undefined,
+        config,
+      );
+      conventionFinding(
+        draft,
+        input.logicalPath,
+        "grounding",
+        minY,
+        minY < -0.01
+          ? `minY ${minY.toFixed(3)} is below its floor at y=0; move the source pivot or use GroundSnap at placement`
+          : undefined,
+        config,
+      );
+    }
+    const override = config.overrides?.find(({ glob }) => globMatch(glob, input.logicalPath));
     budgeted(
       draft,
       "triangles",
       input.logicalPath,
       model.triangles,
       "triangles",
-      targets.maxTriangles,
+      override?.maxTriangles ?? targets.maxTriangles,
+      override?.maxTriangles === undefined ? undefined : override.glob,
     );
     budgeted(
       draft,
@@ -321,34 +559,66 @@ async function measureAsset(
     model.textures.forEach((texture, index) => {
       textureFindings(draft, input.logicalPath, `tex${index}`, texture, targets);
     });
-    return { asset: input.logicalPath, kind, license, model };
+    return {
+      asset: input.logicalPath,
+      kind,
+      model,
+      ...(licenseInfo ?? { license, origin: "unknown" }),
+    };
   }
   if (kind === "texture") {
     const texture = textureStats(input.data);
     textureFindings(draft, input.logicalPath, "tex0", texture, targets);
-    return { asset: input.logicalPath, kind, license: UNKNOWN_LICENSE, texture };
+    return {
+      asset: input.logicalPath,
+      kind,
+      texture,
+      ...(licenseInfo ?? { license: UNKNOWN_LICENSE, origin: "unknown" }),
+    };
   }
-  return { asset: input.logicalPath, kind, license: UNKNOWN_LICENSE };
+  return {
+    asset: input.logicalPath,
+    kind,
+    ...(licenseInfo ?? { license: UNKNOWN_LICENSE, origin: "unknown" }),
+  };
 }
 
 /**
  * Measures every compiled asset and grades findings against the declared targets.
- * A finding only reaches `fail` where a target was declared, so the report stays
- * informational until a project opts into enforcement.
+ * Measures scale and grounding by default. Explicit allows keep measurements visible.
  */
 export async function runHealthReport(
   inputs: readonly IAssetHealthInput[],
   targets: IAssetTargets = {},
+  config: IAssetHealthConfig & { readonly release?: boolean } = {},
 ): Promise<IAssetHealthReport> {
   const draft: IDraft = { entries: [], findings: [] };
   for (const input of inputs) {
-    const entry = await measureAsset(draft, input, targets);
+    const entry = await measureAsset(draft, input, targets, config);
     draft.entries.push(entry);
+    const restricted =
+      entry.licenseDetails?.commercialUse === "no" ||
+      /\b(?:cc[- ]by[- ](?:nc|nd)|non[- ]?commercial|no[- ]derivatives|editorial)\b/iu.test(
+        entry.license,
+      );
+    const allowed = entry.licenseDetails?.allowNonCommercial === true;
     draft.findings.push({
       asset: input.logicalPath,
-      grade: entry.license === UNKNOWN_LICENSE ? "warn" : "ok",
+      grade: restricted
+        ? config.release !== false && !allowed
+          ? "fail"
+          : "warn"
+        : entry.license.toLowerCase() === UNKNOWN_LICENSE
+          ? "warn"
+          : "ok",
       id: "license",
-      message: `license: ${entry.license}`,
+      message: restricted
+        ? `license: ${entry.license} (restricted; ${
+            allowed
+              ? "allowed by the sidecar's allowNonCommercial override"
+              : "release requires an explicit allowNonCommercial override in the licence sidecar"
+          })`
+        : `license: ${entry.license}`,
       value: entry.license,
     });
   }

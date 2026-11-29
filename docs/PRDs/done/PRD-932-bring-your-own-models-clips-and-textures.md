@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-932 — Bring your own models, clips and textures: swap the kit character, check imports, carry the licence
 
-**Status:** PARTIAL — 2026-11-28
+**Status:** DONE — 2026-11-28
 **Priority:** P1 — owner ask, 2026-11-28: "users should be able to upload custom animations, textures, 3d models etc."
 **Complexity:** 5 (MEDIUM) — one agent recipe, an inspect check, two health defaults, a manifest field
 **Owner:** João
@@ -53,17 +53,17 @@ Generate the replacement with `node scripts/fixtures/prd932-mixamo-mannequin.mjs
 Build the scaffold, then run its `playtests/custom-character.playtest.json` against the built app with `--browser-recipe webgpu`.
 
 #### Phase 2: Import checks on by default
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/assets/src/health.ts`, `packages/assets/src/compile-types.ts`, `packages/create-threenative/conventions.json`.
-- [ ] The build fails a model that reads as centimetres or sits below its own floor, naming the file and the fix (`normaliseToMetres`, `GroundSnap`). Override: `assets.health.allow: ["scale" | "grounding"]`, reported in the build output. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts`
-- [ ] `maxTriangles` has a default per target (web, desktop, Android) taken from the kit budgets, overridable per glob. proof: `pnpm exec vitest run packages/assets/__tests__/budget.spec.ts`
+- [x] The build fails a model that reads as centimetres or sits below its own floor, naming the file and the fix (`normaliseToMetres`, `GroundSnap`). Override: `assets.health.allow: ["scale" | "grounding"]`, reported in the build output. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 18 passed, including scaled and sunken fixtures, named allowances and the mannequin’s posed bounds.
+- [x] `maxTriangles` has a default per target (web, desktop, Android) taken from the kit budgets, overridable per glob. proof: `pnpm exec vitest run packages/assets/__tests__/budget.spec.ts` — 28 passed, including per-target ceilings and a scoped Android override.
 
 #### Phase 3: The licence travels through the build
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/assets/src/health.ts`, `packages/assets/src/compile-receipt.ts`, `packages/assets/src/report.ts`.
-- [ ] The compile reads `<file>.license.json` (asset MCP PRD-931) or the glTF `asset.copyright`. Each manifest entry carries `license` and `origin` (`user`, `cc0`, `cc-by`, `ai-generated`, `procedural`, `unknown`). Textures and audio read the sidecar too. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts`
-- [ ] The build writes `CREDITS.md` from the manifest. A release build fails on an NC or ND asset without the override, and warns on `unknown`. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts`
+- [x] The compile reads `<file>.license.json` (asset MCP PRD-931) or the glTF `asset.copyright`. Each manifest entry carries `license` and `origin` (`user`, `cc0`, `cc-by`, `ai-generated`, `procedural`, `marketplace`, `unknown`). Textures and audio read the sidecar too. proof: `pnpm exec vitest run packages/assets/__tests__/health.spec.ts` — 18 passed, including all three formats, glTF fallback and malformed-sidecar rejection.
+- [x] The build writes `CREDITS.md` from the manifest. A release build fails on an NC or ND asset without the override, and warns on `unknown`. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` — 83 passed, including NC, ND and editorial refusal, explicit allowance, unknown warnings, cache refresh and generated credits.
 
-## Blocked on
+## Shared contract
 
-- Phase 3 reads the sidecar format that asset MCP PRD-931 Phase 2 defines. Fixtures can stand in until it publishes.
+Phase 3 exercised the PRD-931 v1 sidecar format through generated fixtures, including its marketplace origin.

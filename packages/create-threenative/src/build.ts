@@ -1857,6 +1857,7 @@ async function buildNative(
       config: config.assets,
       cwd,
       platform: target,
+      release: mode === "release",
       runtimeDecoders: capabilities.decoders,
       runtimeIdentity: capabilities.identity,
     });

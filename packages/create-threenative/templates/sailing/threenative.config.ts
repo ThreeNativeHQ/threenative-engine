@@ -25,6 +25,8 @@ const config: IThreeNativeConfig = {
     resizable: true,
   },
   bootSplash: { backgroundColor: "#061b2b" },
+  // The hull extends below its authored waterline.
+  assets: { health: { overrides: [{ glob: "ship.glb", allow: ["grounding"] }] } },
   nativeEntry: "src/game.ts",
   renderer: {
     preferWebGPU: true,

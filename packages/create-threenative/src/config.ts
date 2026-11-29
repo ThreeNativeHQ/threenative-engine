@@ -2,7 +2,7 @@ import { access, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseAudioConfig, parsePng } from "@threenative/assets";
+import { parseAudioConfig, parsePng, validateAssetHealth } from "@threenative/assets";
 import type {
   IThreeNativeAudioConfig,
   IThreeNativeBootSplash,
@@ -95,6 +95,7 @@ export interface IResolvedThreeNativeConfig {
     /** Audio conditioning options, or `"none"` to ship every clip exactly as committed. */
     readonly audio?: "none" | IThreeNativeAudioConfig;
     readonly budget?: NonNullable<IThreeNativeConfig["assets"]>["budget"];
+    readonly health?: NonNullable<IThreeNativeConfig["assets"]>["health"];
     readonly exclude?: readonly string[];
     /** The bound on how many workers a bake may use; absent means the driver's default. */
     readonly concurrency?: number;
@@ -1244,6 +1245,7 @@ export const ASSETS_CONFIG_KEYS = [
   "audio",
   "budget",
   "exclude",
+  "health",
   "concurrency",
   "lod",
   "models",
@@ -1664,6 +1666,7 @@ function validateAssets(raw: unknown): IResolvedThreeNativeConfig["assets"] {
     ...(assets.audio === undefined ? {} : { audio: validateAudio(assets.audio) }),
     ...(assets.exclude === undefined ? {} : { exclude: assets.exclude as readonly string[] }),
     ...(assets.budget === undefined ? {} : { budget: validateBudget(assets.budget) }),
+    ...(assets.health === undefined ? {} : { health: validateAssetHealth(assets.health) }),
     // The worker bound a bake may use. Validated here so a malformed value fails at config
     // load with the named code, and handed to the driver unchanged, which re-checks it —
     // the producer→consumer seam the config spec proves by running the pipeline.

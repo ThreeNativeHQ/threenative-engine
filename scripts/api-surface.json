@@ -29,6 +29,7 @@
         "@threenative/assets#thinFoliageCards": "export function thinFoliageCards(document: Document, keepRatio: number): number { … }",
         "@threenative/assets#totalCensus": "export function totalCensus(entries: readonly IContentCensus[]): Omit<IContentCensus, \"model\"> { … }",
         "@threenative/assets#uvsTile": "export function uvsTile(uv: ArrayLike<number>): boolean { … }",
+        "@threenative/assets#validateAssetHealth": "export function validateAssetHealth(raw: unknown): IAssetHealthConfig { … }",
         "@threenative/assets#watchAssets": "export function watchAssets(options: IAssetWatchOptions = { … }",
         "@threenative/assets#withAtlasTextures": "export function withAtlasTextures( materials: readonly IMaterialState[], pageOf: (texture: string) => string | undefined, ): IMaterialState[] { … }",
         "@threenative/assets#wrapTiles": "export function wrapTiles(wrapS: number | undefined, wrapT: number | undefined): boolean { … }"

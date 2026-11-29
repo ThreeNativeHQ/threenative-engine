@@ -1,3 +1,9 @@
+/**
+ * Validates an asset health configuration before the compiler applies it.
+ * @situation validate an asset health override or per-glob triangle ceiling
+ * @example const health = validateAssetHealth({ allow: ["grounding"] });
+ */
+export { validateAssetHealth } from "./compile-config.js";
 export type {
   AssetKind,
   IAudioConfig,
@@ -186,10 +192,10 @@ export type {
 export { formatHealthReport } from "./health.js";
 
 /**
- * Measures compiled assets and grades them against declared project targets.
+ * Measures import health and project asset budgets.
  * @situation check asset dimensions, triangles, materials, and licenses
  * @situation enforce asset budgets during a build
- * @constraint a finding is fail-grade only when the corresponding project target was declared
+ * @constraint scale and grounding checks run by default; allowed findings still report
  * @example const report = await runHealthReport(inputs, { maxTextureDimension: 2048 });
  */
 export { runHealthReport } from "./health.js";

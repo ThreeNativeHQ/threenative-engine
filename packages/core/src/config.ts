@@ -438,6 +438,15 @@ export interface IThreeNativeConfig {
           readonly uncooked?: number | "none";
           readonly total?: number | "none";
         };
+    /** Named import checks to allow and per-glob triangle ceilings. */
+    readonly health?: {
+      readonly allow?: readonly ("scale" | "grounding")[];
+      readonly overrides?: readonly {
+        readonly glob: string;
+        readonly allow?: readonly ("scale" | "grounding")[];
+        readonly maxTriangles?: number;
+      }[];
+    };
     /** Source-relative globs omitted from builds; excluded bytes are still reported. */
     readonly exclude?: readonly string[];
     /**

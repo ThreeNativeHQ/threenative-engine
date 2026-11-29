@@ -38,7 +38,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `render/`, `scenes/`, `state.ts`, `ui/`, `worker-page.ts`, `worker.ts`.
-5 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+6 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-starter.md`.
 <!-- /shared -->
@@ -81,6 +81,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Loading curtain** `#startup`: `ctx.startup.hold(label, () => ready)`. Override: reveal on measured readiness only.
 - **Asset cache** `#asset-cache`: on, with idle fill. Override: `assets: { cache: false, backgroundFill: false }`. Marker: `ctx.assets.cache`.
 - **Asset cook** `#asset-cook`: compact, shared images. Override: `compact: false`; `assets.exclude`; `assets.budget`. Marker: `TN_ASSETS_CONFIG`.
+- **Import health** `#asset-import-health`: metres, floor contact and target triangle ceilings checked. Override: `assets.health.allow`; `assets.health.overrides`. Marker: `asset health`.
 - **Animation rate** `#animation-rate`: `updateRate: "auto"`. Override: `updateRate: 1`. Marker: `updateRateReport`.
 - **Feet on the floor** `#ground-snap`: `GroundSnap`. Override: `enabled: false`.
 - **One metre is one metre** `#scale`: `normaliseToMetres`. Override: per-call options.

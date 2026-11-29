@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { IAssetBudget, IAssetRuntimeDecoderCapabilities } from "./budget.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
-import type { IAssetHealthReport } from "./health.js";
+import type { AssetOrigin, IAssetHealthReport, IAssetLicenseDetails } from "./health.js";
 import type { IModelLodOptions } from "./lod/generate.js";
 import type { IAudioOverride } from "./passes/audio-config.js";
 import type {
@@ -41,6 +41,16 @@ export interface IAssetTargets {
   readonly maxMaterials?: number;
   readonly maxTriangles?: number;
   readonly maxTextureDimension?: number;
+}
+
+export interface IAssetHealthConfig {
+  readonly allow?: readonly ("scale" | "grounding")[];
+  /** First matching source-relative glob wins over the project or target triangle ceiling. */
+  readonly overrides?: readonly {
+    readonly glob: string;
+    readonly allow?: readonly ("scale" | "grounding")[];
+    readonly maxTriangles?: number;
+  }[];
 }
 
 /**
@@ -100,6 +110,7 @@ export interface IAssetPass {
 }
 
 export interface IAssetSourceConfig {
+  readonly health?: IAssetHealthConfig;
   readonly budget?: Partial<IAssetBudget> | number | "none";
   /** Source-relative globs omitted from the build; excluded bytes are always reported. */
   readonly exclude?: readonly string[];
@@ -219,6 +230,8 @@ export interface IAssetCompileOptions {
    * Native builds provide runtimeDecoders from their selected artifact instead.
    */
   readonly platform?: "android" | "desktop" | "ios" | "web";
+  /** Preview cooks may warn on restricted assets. Releases (default) refuse them. */
+  readonly release?: boolean;
   /** Which compressed outputs the selected runtime's bundle can decode, independently of WASM. */
   readonly runtimeDecoders?: IAssetRuntimeDecoderCapabilities;
   /** Exact selected runtime/cohort identity; changing it invalidates cooked output. */
@@ -291,6 +304,10 @@ export interface ISharedImageManifestEntry extends Readonly<Record<string, unkno
 }
 
 export interface IAssetManifestEntry {
+  /** Added by the health report just before publication, including on cache hits. */
+  readonly license?: string;
+  readonly origin?: AssetOrigin;
+  readonly licenseDetails?: IAssetLicenseDetails;
   readonly quality?: import("./image-quality.js").ITextureQuality;
   readonly compressionSkipped?: TextureSkipReason;
   /** What the audio pass measured and did to one clip. */
@@ -365,6 +382,7 @@ export interface ICompileLayout {
   readonly passes: readonly IAssetPass[];
   readonly sourceRoot: string;
   readonly targets: IAssetTargets;
+  readonly health: IAssetHealthConfig;
   /** The validated `assets.lod` block, kept so a cache hit can refresh its runtime half. */
   readonly lod: boolean | IModelLodOptions | "none" | undefined;
   /** The legacy `assets.models` declarations the LOD policy translates against, per project. */

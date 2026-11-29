@@ -9,6 +9,7 @@ export const ASSETS_CONFIG_KEYS: readonly string[] = [
   "audio",
   "budget",
   "exclude",
+  "health",
   "concurrency",
   "lod",
   "models",

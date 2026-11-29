@@ -27,6 +27,16 @@ const config: IThreeNativeConfig = {
   bootSplash: {
     backgroundColor: "#0d1b2a",
   },
+  // The forest floor props intentionally sink into the terrain at placement.
+  assets: {
+    health: {
+      overrides: [
+        { glob: "floor-fern-*.glb", allow: ["grounding"] },
+        { glob: "floor-log-*.glb", allow: ["grounding"] },
+        { glob: "floor-stump-*.glb", allow: ["grounding"] },
+      ],
+    },
+  },
   nativeEntry: "src/game.ts",
   renderer: {
     preferWebGPU: true, // Use WebGPU when the host exposes it.

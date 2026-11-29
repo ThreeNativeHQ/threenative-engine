@@ -5,6 +5,7 @@ import { assertBudget, measureBudget } from "./budget.js";
 import { BASIS_DIRECTORY, copyBasisTranscoder, resolveBasisTranscoder } from "./compile-basis.js";
 import { resolveLayout, walkSources } from "./compile-layout.js";
 import {
+  CREDITS_NAME,
   type IPassCostRecord,
   assertCompletePassCosts,
   assertNoUndeclaredOutputs,
@@ -26,6 +27,7 @@ import {
   sourceModelExtensions,
   walkOutputFiles,
   withFreshLodRuntime,
+  writeCredits,
   writeManifest,
   writeNativePackageOutput,
   writeOutput,
@@ -62,7 +64,7 @@ import type {
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
 import { formatModelDedupe, groupModelSources } from "./content/model-dedupe.js";
 import type { IAssetHealthInput } from "./health.js";
-import { formatHealthReport, runHealthReport } from "./health.js";
+import { LICENSE_SIDECAR_SUFFIX, formatHealthReport, runHealthReport } from "./health.js";
 import { readTextureQuality } from "./image-quality.js";
 import { NATIVE_PACKAGE_NAME } from "./native-package.js";
 import { applyPasses } from "./pass-chain.js";
@@ -76,6 +78,7 @@ import type { IAudioRow, IModelSizeRow, ISkippedReportRow, ITextureSizeRow } fro
 import {
   formatAudioSizes,
   formatBudget,
+  formatCredits,
   formatModelSizes,
   formatPassCosts,
   formatSkippedCompression,
@@ -235,7 +238,9 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   const runStart = Date.now();
   const existingBefore = new Set(await walkOutputFiles(layout.outputRoot));
 
-  const sources = await walkSources(layout.sourceRoot);
+  const scanned = await walkSources(layout.sourceRoot);
+  const sidecars = new Set(scanned.filter((logical) => logical.endsWith(LICENSE_SIDECAR_SUFFIX)));
+  const sources = scanned.filter((logical) => !sidecars.has(logical));
   const excluded = sources.filter((logical) =>
     layout.exclude.some((glob) => globMatch(glob, logical)),
   );
@@ -865,7 +870,31 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
       (terrainPassNames.includes(pass) ? cookedWorlds.size : 0),
   );
   const passCosts = buildPassCostRows(costInputs);
-  const report = await runHealthReport(healthInputs, layout.targets);
+  for (const [index, input] of healthInputs.entries()) {
+    const sidecar = input.logicalPath + LICENSE_SIDECAR_SUFFIX;
+    if (sidecars.has(sidecar)) {
+      healthInputs[index] = {
+        ...input,
+        licenseSidecar: await readInput(layout.sourceRoot, sidecar),
+      };
+    }
+  }
+  const report = await runHealthReport(healthInputs, layout.targets, {
+    ...layout.health,
+    release: options.release,
+  });
+  for (const { asset, license, origin, licenseDetails } of report.entries) {
+    const entry = entries[asset];
+    if (entry === undefined) continue;
+    // A sidecar-only edit refreshes provenance without changing hashes or borrowing a duplicate's licence.
+    const { licenseDetails: _old, ...cached } = entry;
+    entries[asset] = {
+      ...cached,
+      license,
+      origin,
+      ...(licenseDetails === undefined ? {} : { licenseDetails }),
+    };
+  }
   for (const line of formatHealthReport(report)) console.log(line);
   for (const line of formatAudioSizes(audioRows)) console.log(line);
   for (const line of formatTextureSizes(textureRows)) console.log(line);
@@ -905,13 +934,20 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   const skippedCompression = skippedCompressionRows(entries, layout);
   for (const line of formatPassCosts(passCosts)) console.log(line);
   for (const line of formatSkippedCompression(skippedCompression)) console.log(line);
-  const budgetReport = await measureBudget(
+  const measuredBudget = await measureBudget(
     entries,
     layout.outputRoot,
     layout.runtimeDecoderCapabilities,
     layout.budget,
     receiptOutputs,
   );
+  const credits = formatCredits(entries);
+  const creditsBytes = Buffer.byteLength(credits);
+  const budgetReport = {
+    ...measuredBudget,
+    total: measuredBudget.total + creditsBytes,
+    rows: [...measuredBudget.rows, { logicalPath: CREDITS_NAME, total: creditsBytes, uncooked: 0 }],
+  };
   for (const line of formatBudget(budgetReport)) console.log(line);
   assertBudget(budgetReport);
   if (report.failed) {
@@ -919,10 +955,16 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
       .filter((finding) => finding.grade === "fail")
       .map((finding) => finding.asset);
     throw new Error(
-      `TN_ASSETS_HEALTH_FAILED: ${failedAssets.length} declared asset target(s) exceeded: ${[...new Set(failedAssets)].join(", ")}`,
+      `TN_ASSETS_HEALTH_FAILED: ${failedAssets.length} asset finding(s) failed: ${[...new Set(failedAssets)].join(", ")}`,
+    );
+  }
+  if (existingBefore.has(CREDITS_NAME) && !writtenBefore.has(CREDITS_NAME)) {
+    throw new Error(
+      `TN_ASSETS_CREDITS_COLLISION: ${path.join(layout.outputRoot, CREDITS_NAME)} is authored. Move it outside assets.output so the bake can generate its credits.`,
     );
   }
   const currentReceiptPaths = new Set(receiptOutputs.map((output) => output.path));
+  currentReceiptPaths.add(CREDITS_NAME);
   await assertNoUndeclaredOutputs(
     layout.outputRoot,
     currentReceiptPaths,
@@ -937,6 +979,10 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   );
   // An invalid old receipt must not replace the last successful manifest with a manifest for a
   // cook that cannot commit. Validation is complete before this publication point.
+  await recordPendingOutputs([CREDITS_NAME]);
+  receiptOutputs.push(
+    await writeCredits(layout.outputRoot, credits, writtenBefore.has(CREDITS_NAME)),
+  );
   await writeManifest(manifestPath, layout.outputRoot, previous.raw, entries);
   for (const target of staleOutputs) await rm(target, { force: true });
   // Publish success only after cleanup. If validation/deletion fails, the old receipt and pending

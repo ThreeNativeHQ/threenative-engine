@@ -27,6 +27,8 @@ const config: IThreeNativeConfig = {
   bootSplash: {
     backgroundColor: "#0d1b2a",
   },
+  // This runtime proof marker uses an authored pivot above its lowest vertex.
+  assets: { health: { overrides: [{ glob: "native-proof.glb", allow: ["grounding"] }] } },
   nativeEntry: "src/game.ts",
   renderer: {
     preferWebGPU: true, // Use WebGPU when the host exposes it.

@@ -1,5 +1,5 @@
 import { CODECS, isRecord } from "./compile-rows.js";
-import type { IAssetTargets } from "./compile-types.js";
+import type { IAssetHealthConfig, IAssetTargets } from "./compile-types.js";
 import {
   LIGHTMAP_CONFIG_KEYS,
   MODELS_CONFIG_KEYS,
@@ -73,6 +73,63 @@ export function validateTargets(raw: unknown): IAssetTargets {
     ...(raw.maxTextureDimension === undefined
       ? {}
       : { maxTextureDimension: positiveTarget(raw.maxTextureDimension, "maxTextureDimension") }),
+  };
+}
+
+function assetHealthAllow(raw: unknown, label: string): IAssetHealthConfig["allow"] {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((check) => check !== "scale" && check !== "grounding")) {
+    throw new Error(`TN_ASSETS_CONFIG_INVALID: ${label} must list "scale" or "grounding".`);
+  }
+  return raw;
+}
+
+/** Validate the shared build and direct compiler setting at the config boundary. */
+export function validateAssetHealth(raw: unknown): IAssetHealthConfig {
+  if (!isRecord(raw) || Object.keys(raw).some((key) => key !== "allow" && key !== "overrides")) {
+    throw new Error("TN_ASSETS_CONFIG_INVALID: assets.health accepts only allow and overrides.");
+  }
+  const allow = assetHealthAllow(raw.allow, "assets.health.allow");
+  const { overrides } = raw;
+  if (overrides !== undefined && !Array.isArray(overrides)) {
+    throw new Error("TN_ASSETS_CONFIG_INVALID: assets.health.overrides must be an array.");
+  }
+  return {
+    ...(allow === undefined ? {} : { allow }),
+    ...(overrides === undefined
+      ? {}
+      : {
+          overrides: overrides.map((entry, index) => {
+            const label = `assets.health.overrides[${index}]`;
+            if (
+              !isRecord(entry) ||
+              Object.keys(entry).some(
+                (key) => key !== "glob" && key !== "maxTriangles" && key !== "allow",
+              )
+            ) {
+              throw new Error(
+                `TN_ASSETS_CONFIG_INVALID: ${label} accepts glob, maxTriangles and allow.`,
+              );
+            }
+            const { maxTriangles } = entry;
+            const allowed = assetHealthAllow(entry.allow, `${label}.allow`);
+            if (
+              maxTriangles !== undefined &&
+              (typeof maxTriangles !== "number" ||
+                !Number.isSafeInteger(maxTriangles) ||
+                maxTriangles <= 0)
+            ) {
+              throw new Error(
+                `TN_ASSETS_CONFIG_INVALID: ${label}.maxTriangles must be a positive integer.`,
+              );
+            }
+            return {
+              glob: nonEmptyString(entry.glob, `${label}.glob`),
+              ...(maxTriangles === undefined ? {} : { maxTriangles }),
+              ...(allowed === undefined ? {} : { allow: allowed }),
+            };
+          }),
+        }),
   };
 }
 

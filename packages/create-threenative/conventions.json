@@ -172,6 +172,14 @@
       "kits": "all"
     },
     {
+      "id": "asset-import-health",
+      "name": "Import health",
+      "default": "metres, floor contact and target triangle ceilings checked",
+      "override": "`assets.health.allow`; `assets.health.overrides`",
+      "marker": "asset health",
+      "kits": "all"
+    },
+    {
       "id": "animation-rate",
       "name": "Animation rate",
       "default": "`updateRate: \"auto\"`",

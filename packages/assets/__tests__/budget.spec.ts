@@ -81,6 +81,44 @@ async function shippedImageBytes(outputRoot: string, output: string): Promise<nu
 }
 
 describe("asset byte budgets", () => {
+  it("budgets model triangles by target and overrides only matching logical paths", async () => {
+    const { root } = await fixture();
+    const count = 185_001;
+    const doc = buildFixtureDocument({ textured: false });
+    const primitive = doc.getRoot().listMeshes()[0]?.listPrimitives()[0];
+    const indices = primitive?.getIndices();
+    if (!indices) throw new Error("Expected indexed fixture geometry");
+    indices.setArray(Uint16Array.from({ length: count * 3 }, (_, index) => index % 3));
+    const model = await new NodeIO().writeBinary(doc);
+    await mkdir(path.join(root, "assets", "hero"));
+    await writeFile(path.join(root, "assets", "hero", "dense.glb"), model);
+    const compile = { cwd: root, passes: [], health: true } as const;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const web = await compileAssets({ ...compile, platform: "web" });
+      const desktop = await compileAssets({ ...compile, platform: "desktop" });
+      expect(web.report?.findings).toContainEqual(
+        expect.objectContaining({ id: "triangles", target: 480_000 }),
+      );
+      expect(desktop.report?.findings).toContainEqual(
+        expect.objectContaining({ id: "triangles", target: 1_000_000 }),
+      );
+      await expect(compileAssets({ ...compile, platform: "android" })).rejects.toThrow(
+        /TN_ASSETS_HEALTH_FAILED.*hero\/dense\.glb/u,
+      );
+      const mobile = await compileAssets({
+        ...compile,
+        platform: "android",
+        config: { health: { overrides: [{ glob: "hero/**", maxTriangles: 300_000 }] } },
+      });
+      expect(mobile.report?.findings).toContainEqual(
+        expect.objectContaining({ id: "triangles", target: 300_000 }),
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each([
     null,
     0,
@@ -393,7 +431,8 @@ describe("asset byte budgets", () => {
       config: { models: "none", textures: "none", budget: "none" },
     });
     expect(lines.join("\n")).toContain(`uncooked ${bytes.length} bytes (ceiling none)`);
-    expect(lines.join("\n")).toContain(`total ${bytes.length} bytes (ceiling none)`);
+    const credits = await stat(path.join(root, "public/CREDITS.md"));
+    expect(lines.join("\n")).toContain(`total ${bytes.length + credits.size} bytes (ceiling none)`);
   });
 
   it.each(["android", "ios"] as const)(
@@ -439,6 +478,7 @@ describe("asset byte budgets", () => {
       outputRoot,
       { ktx2: false, meshopt: false },
       parseBudget("none"),
+      first.receipt?.outputs,
     );
     const uniqueReceiptPaths = new Set(first.receipt?.outputs.map((output) => output.path));
     const receiptBytes = await Promise.all(
@@ -465,6 +505,7 @@ describe("asset byte budgets", () => {
       outputRoot,
       { ktx2: false, meshopt: false },
       parseBudget("none"),
+      second.receipt?.outputs,
     );
     expect(cached.total).toBe(measured.total);
     expect(cached.uncooked).toBe(0);

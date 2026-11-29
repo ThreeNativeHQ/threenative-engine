@@ -420,9 +420,7 @@
     },
     {
       "aliases": [],
-      "constraints": [
-        "a finding is fail-grade only when the corresponding project target was declared"
-      ],
+      "constraints": ["scale and grounding checks run by default; allowed findings still report"],
       "example": "const report = await runHealthReport(inputs, { maxTextureDimension: 2048 });",
       "importPath": "@threenative/assets",
       "kind": "function",
@@ -433,7 +431,7 @@
         "check asset dimensions, triangles, materials, and licenses",
         "enforce asset budgets during a build"
       ],
-      "summary": "Measures compiled assets and grades them against declared project targets.",
+      "summary": "Measures import health and project asset budgets.",
       "supersedes": [],
       "symbol": "runHealthReport"
     },
@@ -515,6 +513,20 @@
       "summary": "Move a mesh's UVs onto its atlas page, and decide from the geometry which meshes may not go.",
       "supersedes": [],
       "symbol": "uvsTile"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const health = validateAssetHealth({ allow: [\"grounding\"] });",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "signature": "export function validateAssetHealth(raw: unknown): IAssetHealthConfig { … }",
+      "situations": ["validate an asset health override or per-glob triangle ceiling"],
+      "summary": "Validates an asset health configuration before the compiler applies it.",
+      "supersedes": [],
+      "symbol": "validateAssetHealth"
     },
     {
       "aliases": [],

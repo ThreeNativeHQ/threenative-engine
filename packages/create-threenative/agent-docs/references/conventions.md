@@ -100,6 +100,35 @@ Default: compact, shared images. Override: `compact: false`; `assets.exclude`; `
 
 Leave `assets` absent: the cook selects target-decodable passes, with `models.sharedImages: true` deduplicating images. `sharedImages: false` embeds duplicate copies; `models.compact` (default `{ flatten: true, join: true, instance: true }`) flattens the scene graph, merges primitives by material and batches a mesh shared by several nodes as `EXT_mesh_gpu_instancing` — all lossless, keeping any node matching `protectedPattern` (or named in `protectedNames`), an animation target, or a skin joint individually addressable; `compact: false` ships the scene graph as authored. `models: "none"` / `textures: "none"` / `audio: "none"` skip those passes and report uncooked bytes. `assets.exclude` defaults to `[]`; source-relative globs (for example `["unused/**"]`) omit matching files and report saved bytes. `assets.budget` accepts `{ uncooked?: number | "none", total?: number | "none" }`, default `{ uncooked: 64_000_000, total: "none" }`: only bytes left uncooked where cooking was possible count toward `uncooked`. Automatic texture cooking retains unaligned source images unchanged and reports `block-size`; those bytes still count toward the uncooked budget. Recipes in the installed create-threenative: `node_modules/create-threenative/agent-docs/references/assertion-reference.md`, `node_modules/create-threenative/agent-docs/references/build-profiles.md`, `node_modules/create-threenative/agent-docs/references/capability-reference.md`, `node_modules/create-threenative/agent-docs/references/capture-the-frame.md`, `node_modules/create-threenative/agent-docs/references/creating-creatures.md`, `node_modules/create-threenative/agent-docs/references/ctx-cookbook.md`, `node_modules/create-threenative/agent-docs/references/debug-surface.md`, `node_modules/create-threenative/agent-docs/references/finding-assets.md`, `node_modules/create-threenative/agent-docs/references/gameplay-recipes.md`, `node_modules/create-threenative/agent-docs/references/menu-screens.md`, `node_modules/create-threenative/agent-docs/references/mobile-memory-budget.md`, `node_modules/create-threenative/agent-docs/references/performance-basics.md`, `node_modules/create-threenative/agent-docs/references/rigging-characters.md`, `node_modules/create-threenative/agent-docs/references/sculpt-from-a-reference.md`, `node_modules/create-threenative/agent-docs/references/trace-a-slow-frame.md`, `node_modules/create-threenative/agent-docs/references/visual-baseline.md`, and `node_modules/create-threenative/agent-docs/references/webview-ui.md`.
 
+<a id="asset-import-health"></a>
+## Import health
+
+Default: check model scale, grounding and triangles at cook time. Override:
+`assets.health.allow` or source-relative `assets.health.overrides`. The build prints each
+asset's measurements and allowed findings.
+
+A longest axis of 100 or more is likely centimetres. Check the intended real-world size,
+re-export in metres or use `normaliseToMetres` at placement. A model below its origin
+by more than one centimetre needs a corrected pivot or `GroundSnap` at placement.
+For an intentional exception, keep the measurement enabled and allow the finding.
+
+```ts
+assets: {
+  health: {
+    overrides: [
+      { glob: "props/held/**", allow: ["grounding"] },
+      { glob: "characters/hero.glb", maxTriangles: 200_000 },
+    ],
+  },
+}
+```
+
+The first matching glob wins. `assets.health.allow: ["scale", "grounding"]` applies to the
+whole project. The default per-model triangle ceilings are 480,000 on web (adventure),
+1,000,000 on desktop (snow), and 185,000 on Android and iOS (military-shooter). A project
+can set `assets.targets.maxTriangles`. These import ceilings are distinct from the
+playtest's per-frame triangle counts.
+
 <a id="animation-rate"></a>
 ## Animation rate
 

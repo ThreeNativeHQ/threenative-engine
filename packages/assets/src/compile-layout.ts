@@ -8,6 +8,7 @@ import {
   parseModelLod,
   parseModelsConfig,
   parseTexturesConfig,
+  validateAssetHealth,
   validateTargets,
 } from "./compile-config.js";
 import { DEFAULT_OUTPUT, DEFAULT_SOURCE, isRecord } from "./compile-rows.js";
@@ -28,6 +29,15 @@ import type { IModelPassOptions } from "./passes/model.js";
 import { createSharedImageStore } from "./passes/shared-images.js";
 import { texturePass, textureResizePass } from "./passes/texture.js";
 import type { PassSpec } from "./worker-protocol.js";
+
+// Per-model import guardrails use shipped kit scene budgets as reference ceilings:
+// adventure web, snow desktop, and military-shooter for the tighter mobile budget.
+const DEFAULT_TRIANGLES = {
+  web: 480_000,
+  desktop: 1_000_000,
+  android: 185_000,
+  ios: 185_000,
+} as const;
 
 export function resolveLayout(cwd: string, options: IAssetCompileOptions): ICompileLayout {
   const config: unknown = options.config ?? {};
@@ -272,7 +282,11 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
     skippedPasses,
     passes: [...builtinPasses, ...customPasses],
     sourceRoot,
-    targets: config.targets === undefined ? {} : validateTargets(config.targets),
+    targets: {
+      maxTriangles: DEFAULT_TRIANGLES[options.platform ?? "web"],
+      ...(config.targets === undefined ? {} : validateTargets(config.targets)),
+    },
+    health: config.health === undefined ? {} : validateAssetHealth(config.health),
     budget: parseBudget(config.budget),
     textureCompressionReason:
       options.passes !== undefined

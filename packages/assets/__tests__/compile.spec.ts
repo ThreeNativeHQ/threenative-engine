@@ -17,6 +17,7 @@ import { decodeAstcKtx2 } from "../src/ktx2-encoder.js";
 import { modelPass } from "../src/passes/model.js";
 import { unpackGlb } from "../src/passes/shared-images.js";
 import { sine, wavClip } from "./audio-fixtures.js";
+import { licenseSidecar } from "./fixtures/license-sidecar.js";
 
 const TRANSCODER = basisTranscoderPaths();
 const THREE_INSTALL = path.resolve(import.meta.dirname, "../node_modules/three");
@@ -33,6 +34,7 @@ async function lightmapFixtureGlb(): Promise<Buffer> {
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   const document = await io.readBinary(source);
   const extension = document.createExtension(KHRLightsPunctual);
+  document.getRoot().listNodes()[0]?.setTranslation([0, 0.6, 0]);
   const light = extension.createLight("bake-light").setType("point").setIntensity(1);
   document
     .getRoot()
@@ -111,6 +113,80 @@ async function singleImageFixtureGlb(gridDepth = 3): Promise<Buffer> {
 }
 
 describe("compileAssets", () => {
+  it.each(["cc-by-nc", "cc-by-nd", "editorial"])(
+    "refuses %s for release and regenerates credits when its sidecar changes",
+    async (license) => {
+      const cwd = await makeTempDir("threenative-credits-");
+      const source = path.join(cwd, "assets");
+      await mkdir(source);
+      await writeFile(path.join(source, "clip.wav"), "audio");
+      await writeFile(path.join(source, "unknown.wav"), "other audio");
+      const sidecar = path.join(source, "clip.wav.license.json");
+      await writeFile(sidecar, licenseSidecar("clip.wav", { license }));
+      const options = { cwd, passes: [], release: true, health: true } as const;
+
+      await expect(compileAssets(options)).rejects.toThrow(/TN_ASSETS_HEALTH_FAILED.*clip\.wav/u);
+
+      const debug = await compileAssets({ ...options, release: false });
+      expect(debug.report?.findings).toContainEqual(
+        expect.objectContaining({ asset: "clip.wav", id: "license", grade: "warn" }),
+      );
+      await writeFile(
+        sidecar,
+        licenseSidecar("clip.wav", {
+          license,
+          allowNonCommercial: true,
+          attribution: "Updated credit",
+        }),
+      );
+      const release = await compileAssets(options);
+      expect(release.written).toBe(0);
+      expect(release.report?.findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            asset: "clip.wav",
+            id: "license",
+            grade: "warn",
+            message: expect.stringContaining("allowNonCommercial"),
+          }),
+          expect.objectContaining({ asset: "unknown.wav", id: "license", grade: "warn" }),
+        ]),
+      );
+      const credits = await readFile(path.join(cwd, "public/CREDITS.md"), "utf8");
+      expect(credits).toContain(
+        `- clip.wav: Updated credit (${license}, https://example.com/fixture)`,
+      );
+      expect(credits).toContain("- unknown.wav: unknown (unknown, unknown)");
+    },
+  );
+
+  it("refreshes provenance on sidecar removal and preserves authored credits", async () => {
+    const cwd = await makeTempDir("threenative-owned-credits-");
+    const source = path.join(cwd, "assets");
+    const output = path.join(cwd, "public");
+    await mkdir(source);
+    await mkdir(output);
+    await writeFile(path.join(source, "clip.wav"), "audio");
+    const sidecar = path.join(source, "clip.wav.license.json");
+    await writeFile(sidecar, licenseSidecar("clip.wav"));
+    const credits = path.join(output, "CREDITS.md");
+    await writeFile(credits, "# Hand-written credits\n");
+
+    const options = { cwd, passes: [], health: true } as const;
+    await expect(compileAssets(options)).rejects.toThrow("TN_ASSETS_CREDITS_COLLISION");
+    expect(await readFile(credits, "utf8")).toBe("# Hand-written credits\n");
+    await rm(credits);
+    const withLicense = await compileAssets(options);
+    expect(withLicense.report?.entries[0]?.origin).toBe("marketplace");
+    await rm(sidecar);
+    const withoutLicense = await compileAssets(options);
+    expect(withoutLicense.written).toBe(0);
+    const manifest = JSON.parse(await readFile(path.join(output, "assets.manifest.json"), "utf8"));
+    expect(manifest.entries["clip.wav"]).toMatchObject({ origin: "unknown", license: "unknown" });
+    expect(manifest.entries["clip.wav"].licenseDetails).toBeUndefined();
+    expect(await readFile(credits, "utf8")).toContain("- clip.wav: unknown (unknown, unknown)");
+  });
+
   it("lists a cooked terrain GLB byte-identically without invoking model passes", async () => {
     const root = await makeTempDir("threenative-cooked-world-");
     await mkdir(path.join(root, "assets/worlds/forest"), { recursive: true });
@@ -1419,7 +1495,7 @@ describe("compileAssets", () => {
       await writeFile(path.join(root, "assets", "room.glb"), input);
       const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
       const secondRoom = await io.readBinary(input);
-      secondRoom.getRoot().listNodes()[0]?.setTranslation([0.25, 0, 0]);
+      secondRoom.getRoot().listNodes()[0]?.setTranslation([0.25, 0.6, 0]);
       await writeFile(path.join(root, "assets", "room2.glb"), await io.writeBinary(secondRoom));
       const config: IAssetSourceConfig = {
         audio: "none",
@@ -1575,7 +1651,7 @@ describe("compileAssets and assets.models.virtual", () => {
     await writeFile(path.join(root, "assets", "face.glb"), await denseFixtureGlb());
 
     await compileAssets({
-      config: { models: { virtual: "none" } } as IAssetSourceConfig,
+      config: { health: { allow: ["grounding"] }, models: { virtual: "none" } },
       cwd: root,
     });
 
@@ -1593,7 +1669,10 @@ describe("compileAssets and assets.models.virtual", () => {
     // 2,048 triangles is far under the 65,536 default, so a bake here can only mean the
     // threshold this config named reached the pass.
     await compileAssets({
-      config: { models: { virtual: { minSourceTriangles: 1024 } } } as IAssetSourceConfig,
+      config: {
+        health: { allow: ["grounding"] },
+        models: { virtual: { minSourceTriangles: 1024 } },
+      },
       cwd: root,
     });
 

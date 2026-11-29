@@ -27,6 +27,8 @@ const config: IThreeNativeConfig = {
   bootSplash: {
     backgroundColor: "#101820",
   },
+  // The first-person arms use the camera's pivot.
+  assets: { health: { overrides: [{ glob: "player-viewmodel.glb", allow: ["grounding"] }] } },
   nativeEntry: "src/game.ts",
   renderer: {
     preferWebGPU: true, // Use WebGPU when the host exposes it.
