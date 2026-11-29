@@ -80,6 +80,7 @@ tower-defense need a new 3D source in the MCP (3D only) before their mechanics c
 
 - Owner: rain and snow (demo kits) — merge, re-scope to a game, or drop `kit: true`.
 - New 3D sources in `threenative-reverse-engineer-mcp` for puzzle (box push), runner and tower-defense (search first; 3D only).
+  - Searched 2026-11-29 on MCP v0.11 (`engine_search_references`): no tower-defense, box-push or runner source. Nearest cards are tangential, so they are not cited: `hexen-ii/puzzle-pieces` (key and lock set check), `crash-bandicoot/checkpoint-respawn` (restart rule), `system-shock/grid-pathfinding` (enemy path). Current citation counts in `src/`: tower-defense 1, puzzle 1, runner 2, minimal 1 (scaffold, exempt).
 
 ## Phases
 
