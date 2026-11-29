@@ -239,6 +239,7 @@
         "rpg",
         "runner",
         "shooter",
+        "squad-commander",
         "starter",
         "stealth",
         "survival-horror",
@@ -265,6 +266,7 @@
         "rhythm",
         "rpg",
         "shooter",
+        "squad-commander",
         "stealth",
         "survival-horror"
       ]
@@ -294,6 +296,7 @@
         "runner",
         "sailing",
         "shooter",
+        "squad-commander",
         "starter",
         "stealth",
         "survival-horror",
