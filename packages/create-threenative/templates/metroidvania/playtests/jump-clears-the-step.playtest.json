@@ -1,0 +1,121 @@
+{
+  "name": "jump-clears-the-step",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-step",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walled",
+      "press": "ArrowUp",
+      "holdTicks": 40,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "rising",
+      "press": ["ArrowUp", "Space"],
+      "holdTicks": 6,
+      "release": false
+    },
+    {
+      "kind": "input",
+      "label": "on-step",
+      "press": "ArrowUp",
+      "holdTicks": 50,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "zone",
+        "atSteps": [
+          {
+            "label": "walled",
+            "equals": "north"
+          },
+          {
+            "label": "on-step",
+            "equals": "gallery"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerY",
+        "atSteps": [
+          {
+            "label": "walled",
+            "lte": 0.1
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "air",
+        "atSteps": [
+          {
+            "label": "walled",
+            "equals": "ground"
+          },
+          {
+            "label": "rising",
+            "equals": "jump"
+          },
+          {
+            "label": "on-step",
+            "equals": "ground"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "rising",
+            "equals": "Jump_Start"
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "station1",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "name": "full-pack-refuses-the-dig",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-soil",
+      "press": "KeyU",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "aimed",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "holding",
+      "press": "KeyF",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "held",
+      "waitForResource": {
+        "id": "state",
+        "path": "refusal",
+        "equals": "pack full"
+      },
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "release",
+      "press": [],
+      "holdTicks": 1,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "aim",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": "soil"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "refusal",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": "pack full"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "digs",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "packSlots",
+        "atSteps": [
+          {
+            "label": "held",
+            "equals": 32
+          }
+        ]
+      }
+    ]
+  }
+}

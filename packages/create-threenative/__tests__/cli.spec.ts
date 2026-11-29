@@ -62,6 +62,9 @@ describe("create-threenative CLI", () => {
     expect(templateForGenre("mario-kart")).toBe("kart");
     expect(templateForGenre("mk64")).toBe("kart");
     expect(templateForGenre("kart-racer")).toBe("kart");
+    // PRD-928: one-on-one fighter words reach arena-fighter; Smash rules keep "fighting".
+    expect(templateForGenre("tekken")).toBe("arena-fighter");
+    expect(templateForGenre("fighting")).toBe("platform-fighter");
     expect(templateForGenre("pirate")).toBe("minimal");
     expect(parseArgs(["game", "--genre", "pirate", "--no-install"])).toMatchObject({
       install: false,

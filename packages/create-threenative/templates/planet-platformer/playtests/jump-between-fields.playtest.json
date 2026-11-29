@@ -1,0 +1,149 @@
+{
+  "name": "jump-between-fields",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "edge"
+    },
+    {
+      "kind": "input",
+      "press": ["Space"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "short-hop"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 4,
+      "release": true,
+      "label": "rising"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 70,
+      "release": true,
+      "label": "fell-back"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["Space"],
+      "holdTicks": 40,
+      "release": true,
+      "label": "held-jump"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 40,
+      "release": true,
+      "label": "crossed"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "clip",
+        "atSteps": [
+          {
+            "label": "rising",
+            "equals": "Jump_Start"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "ground",
+        "atSteps": [
+          {
+            "label": "fell-back",
+            "equals": "home"
+          },
+          {
+            "label": "crossed",
+            "equals": "hop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "checkpoint",
+        "atSteps": [
+          {
+            "label": "fell-back",
+            "equals": "home"
+          },
+          {
+            "label": "crossed",
+            "equals": "hop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "peak",
+        "atSteps": [
+          {
+            "label": "fell-back",
+            "lte": 1.6
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "jumps",
+        "atSteps": [
+          {
+            "label": "fell-back",
+            "equals": 1
+          },
+          {
+            "label": "crossed",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cameraUpDot",
+        "atSteps": [
+          {
+            "label": "crossed",
+            "equals": 1
+          }
+        ]
+      }
+    ]
+  }
+}

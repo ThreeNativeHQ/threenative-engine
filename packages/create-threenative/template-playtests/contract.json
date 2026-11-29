@@ -108,6 +108,102 @@
       }
     }
   },
+  "arena-fighter": {
+    "subject": "p1",
+    "start": [
+      {
+        "label": "round-fight",
+        "release": false,
+        "timeoutMs": 15000,
+        "waitForResource": {
+          "id": "state",
+          "path": "roundPhase",
+          "equals": "fight"
+        }
+      },
+      {
+        "kind": "input",
+        "label": "still-opponent",
+        "press": "Digit1",
+        "holdTicks": 1,
+        "release": true
+      }
+    ],
+    "move": ["KeyD", "KeyA", "KeyS", "KeyQ"],
+    "explore": {
+      "actions": ["KeyJ", "KeyK", "KeyL", "KeyI", "KeyE"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "round",
+          "equals": 1
+        },
+        {
+          "id": "state",
+          "path": "p1.life",
+          "equals": 100
+        },
+        {
+          "id": "state",
+          "path": "cpu.life",
+          "equals": 100
+        },
+        {
+          "id": "state",
+          "path": "p1.wins",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "cpu.wins",
+          "equals": 0
+        }
+      ]
+    },
+    "actions": [
+      {
+        "key": "KeyJ",
+        "clip": "Punch_Jab",
+        "ticks": 28,
+        "contactTicks": 7,
+        "effect": {
+          "signal": "strike"
+        }
+      },
+      {
+        "key": "KeyK",
+        "clip": "Punch_Cross",
+        "ticks": 37
+      },
+      {
+        "key": "KeyL",
+        "clip": "PickUp_Table",
+        "ticks": 39
+      },
+      {
+        "key": "KeyI",
+        "clip": "Sword_Attack",
+        "ticks": 39
+      },
+      {
+        "key": "KeyE",
+        "clip": "Roll",
+        "ticks": 20
+      }
+    ],
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "board-party": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
@@ -508,6 +604,36 @@
         },
         "windows": 1
       }
+    }
+  },
+  "planet-platformer": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "lives", "equals": 3 },
+        { "id": "state", "path": "health", "equals": 3 },
+        { "id": "state", "path": "shards", "equals": 0 },
+        { "id": "state", "path": "fallOuts", "equals": 0 },
+        { "id": "state", "path": "time", "lte": 1 }
+      ]
+    },
+    "actions": [
+      {
+        "key": "KeyF",
+        "clip": "Sword_Attack",
+        "ticks": 30
+      }
+    ],
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "the spin has no contact frame: its hit window opens on the press and a knockout lands on any of its 25 updates; spin-attack proves the window",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   },
   "platform-fighter": {
@@ -1181,6 +1307,55 @@
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   },
+  "squad-commander": {
+    "subject": "leader",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["ShiftLeft", "KeyE", "KeyF"]
+    },
+    "feet": ["leader-ball-l", "leader-ball-r"],
+    "actions": [
+      {
+        "key": "KeyF",
+        "clip": "Spell_Simple_Shoot",
+        "ticks": 27
+      }
+    ],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "squad",
+          "equals": 6
+        },
+        {
+          "id": "state",
+          "path": "thrown",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "delivered",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "eaten",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "effect-follows-contact": "no melee hit with a contact window: a throw lands by its flight time, proven by throw-lands-at-cursor, and a clinger's strike by thrown-follower-strikes-predator",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
   "stealth": {
     "subject": "player",
     "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
@@ -1226,6 +1401,30 @@
       "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
       "action-clip-completes": "no key plays a clip from a standstill: a knock needs a wall press and a grab needs a guard's back, each proven by its own scenario (wall-knock-lures, takedown)",
       "effect-follows-contact": "no melee or timed hit with a contact window: a takedown is a choke hold counted in pumps",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
+  "survival-crafting": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF", "KeyG"]
+    },
+    "actions": [{ "key": "KeyF", "clip": "Punch_Jab", "ticks": 36 }],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "health", "equals": 20 },
+        { "id": "state", "path": "deaths", "equals": 0 },
+        { "id": "state", "path": "digs", "equals": 0 },
+        { "id": "state", "path": "placed", "equals": 0 },
+        { "id": "state", "path": "packSlots", "equals": 0 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "a dig has no single contact frame: the block breaks when the held dig time ends, and the dig scenarios prove that timing",
       "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   },
@@ -1517,6 +1716,152 @@
       "restart-resets": "the kit restarts by re-entering its play scene and publishes no `state` entity for the row's reset paths",
       "action-clip-completes": "the rifle is hitscan and the weapon is a procedural viewmodel, so no skinned clip plays on a key press",
       "effect-follows-contact": "no skinned clip plays on a key press, so there is no contact window to sample"
+    }
+  },
+  "roguelike": {
+    "subject": "player",
+    "move": ["KeyD", "KeyA", "KeyW", "KeyS"],
+    "explore": {
+      "actions": ["Space", "KeyE"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "floor",
+          "equals": 1
+        },
+        {
+          "id": "state",
+          "path": "hp",
+          "equals": 30
+        },
+        {
+          "id": "state",
+          "path": "turn",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "carried",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "runs",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "action-clip-completes": "a strike is a bump into a monster, not a key press, so no key plays a clip from the spawn. The melee playtest checks Punch_Jab at the strike.",
+      "effect-follows-contact": "there is no effect object: the strike resolves on the turn, and monster-bump-attack-and-answer proves the contact",
+      "engine-cost": "Bridge, traversal and transform counters need their own measured bounds. The performance scenario covers frame time, draws and triangles."
+    },
+    "feet": ["ball_l", "ball_r"]
+  },
+  "metroidvania": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Space", "KeyF", "KeyE"]
+    },
+    "actions": [{ "key": "KeyF", "clip": "Punch_Jab", "ticks": 27 }],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "health", "equals": 100 },
+        { "id": "state", "path": "maxHealth", "equals": 100 },
+        { "id": "state", "path": "glide", "equals": 0 },
+        { "id": "state", "path": "gateOpen", "equals": 0 },
+        { "id": "state", "path": "deaths", "equals": 0 },
+        { "id": "state", "path": "saves", "equals": 0 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "skinned rig whose sole nodes are not named, so footSlip cannot measure it yet; name the soles to join this row",
+      "effect-follows-contact": "a swing lands only with the sentry in reach and inside the 85 degree cone, so no hit lands from the spawn; attack-chain-downs-sentry proves the contact frame",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
+  "portal-puzzle": {
+    "subject": "player",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "feet": ["ball_l", "ball_r"],
+    "explore": {
+      "actions": ["KeyQ", "KeyE", "Space", "KeyF"]
+    },
+    "actions": [
+      {
+        "key": "KeyQ",
+        "clip": "Spell_Simple_Shoot",
+        "ticks": 36
+      }
+    ],
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        {
+          "id": "state",
+          "path": "phase",
+          "equals": "playing"
+        },
+        {
+          "id": "state",
+          "path": "portal1",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "portal2",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "passes",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "resets",
+          "equals": 0
+        },
+        {
+          "id": "state",
+          "path": "carrying",
+          "equals": 0
+        }
+      ]
+    },
+    "optOut": {
+      "effect-follows-contact": "no melee or timed hit with a contact window: a portal shot lands on the tick of the press, proven by portals-need-both-ends",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
+    }
+  },
+  "turn-based-tactics": {
+    "subject": "squad.1",
+    "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+    "explore": {
+      "actions": ["Enter", "KeyC", "KeyO", "KeyQ", "KeyE", "KeyF"]
+    },
+    "restart": {
+      "key": "KeyR",
+      "resets": [
+        { "id": "state", "path": "phase", "equals": "playing" },
+        { "id": "state", "path": "turn", "equals": "squad" },
+        { "id": "state", "path": "round", "equals": 1 },
+        { "id": "state", "path": "shots", "equals": 0 },
+        { "id": "state", "path": "kills", "equals": 0 },
+        { "id": "state", "path": "tu", "equals": 39 }
+      ]
+    },
+    "optOut": {
+      "foot-slip": "a unit walks only on an Enter order to the cursor cell, so the move keys never walk a body; the walk clip is proven by time-units-spend-and-stop",
+      "action-clip-completes": "no key plays a clip from a standstill: a shot needs a visible target and a stance change is a rule, each proven by its own scenario (cover-cuts-exposure-and-hits, time-units-spend-and-stop)",
+      "effect-follows-contact": "no melee or timed hit with a contact window: a bullet is traced on the tick of the order, proven by cover-cuts-exposure-and-hits and reaction-fire-ambush",
+      "engine-cost": "new kit with no measured NVIDIA after-values yet; the bounds are a kit's own measurement, taken in a later round"
     }
   }
 }

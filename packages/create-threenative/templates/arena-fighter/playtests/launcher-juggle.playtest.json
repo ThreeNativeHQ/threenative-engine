@@ -1,0 +1,190 @@
+{
+  "name": "launcher-juggle",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "p1",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 8000,
+      "waitForResource": {
+        "gte": 0.3,
+        "id": "state",
+        "path": "time"
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyI"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "launch"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "launched"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 21,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["KeyJ"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "follow-up"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true,
+      "label": "juggled"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 60,
+      "release": true,
+      "label": "landed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 120,
+      "release": true,
+      "label": "up"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "cpu.mode",
+        "atSteps": [
+          {
+            "label": "launched",
+            "equals": "air"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.reaction",
+        "atSteps": [
+          {
+            "label": "launched",
+            "equals": "airborne"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.launches",
+        "atSteps": [
+          {
+            "label": "launched",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.combo",
+        "atSteps": [
+          {
+            "label": "juggled",
+            "equals": 2
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "p1.juggles",
+        "atSteps": [
+          {
+            "label": "juggled",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.mode",
+        "atSteps": [
+          {
+            "label": "juggled",
+            "equals": "air"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.mode",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": "down"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.mode",
+        "atSteps": [
+          {
+            "label": "up",
+            "equals": "free"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "cpu.combo",
+        "atSteps": [
+          {
+            "label": "up",
+            "equals": 0
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "atStep": "launched",
+        "entity": "p1",
+        "clip": "Sword_Attack",
+        "entered": true
+      },
+      {
+        "atStep": "landed",
+        "entity": "cpu",
+        "clip": "Jump_Land",
+        "entered": true
+      }
+    ]
+  }
+}

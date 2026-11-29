@@ -1,0 +1,145 @@
+{
+  "name": "drowning-drains-breath-then-health",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "in-pond",
+      "press": "Digit9",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "under",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "label": "drowned",
+      "waitForResource": {
+        "id": "state",
+        "path": "health",
+        "lte": 19
+      },
+      "release": true,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "swim-up",
+      "press": "Space",
+      "holdTicks": 90,
+      "release": true
+    },
+    {
+      "label": "breathing",
+      "waitForResource": {
+        "id": "state",
+        "path": "breath",
+        "gte": 3
+      },
+      "timeoutMs": 8000
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "breath",
+        "atSteps": [
+          {
+            "label": "under",
+            "equals": 1
+          },
+          {
+            "label": "drowned",
+            "equals": 0
+          },
+          {
+            "label": "breathing",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "health",
+        "atSteps": [
+          {
+            "label": "under",
+            "equals": 20
+          },
+          {
+            "label": "drowned",
+            "equals": 19
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "hurtBy",
+        "atSteps": [
+          {
+            "label": "drowned",
+            "equals": "drown"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "air",
+        "atSteps": [
+          {
+            "label": "under",
+            "equals": "swim"
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "player",
+        "component": "action",
+        "atSteps": [
+          {
+            "label": "under",
+            "equals": "swim"
+          }
+        ]
+      },
+      {
+        "entity": "player",
+        "component": "clip",
+        "atSteps": [
+          {
+            "label": "under",
+            "equals": "Walk_Loop"
+          }
+        ]
+      }
+    ]
+  }
+}

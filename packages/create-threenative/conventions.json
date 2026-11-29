@@ -226,20 +226,28 @@
       "symbol": "GroundSnap",
       "kits": [
         "action-rpg",
+        "arena-fighter",
         "board-party",
         "farming",
+        "metroidvania",
         "military-shooter",
         "minimal",
         "open-world",
+        "planet-platformer",
         "platform-fighter",
+        "portal-puzzle",
         "rhythm",
+        "roguelike",
         "rpg",
         "runner",
         "shooter",
+        "squad-commander",
         "starter",
         "stealth",
+        "survival-crafting",
         "survival-horror",
-        "tomb-explorer"
+        "tomb-explorer",
+        "turn-based-tactics"
       ]
     },
     {
@@ -254,13 +262,20 @@
         "adventure",
         "board-party",
         "farming",
+        "metroidvania",
         "military-shooter",
         "open-world",
+        "planet-platformer",
+        "portal-puzzle",
         "rhythm",
+        "roguelike",
         "rpg",
         "shooter",
+        "squad-commander",
         "stealth",
-        "survival-horror"
+        "survival-crafting",
+        "survival-horror",
+        "turn-based-tactics"
       ]
     },
     {
@@ -272,23 +287,31 @@
       "symbol": "normaliseToMetres",
       "kits": [
         "action-rpg",
+        "arena-fighter",
         "board-party",
         "farming",
         "flight",
+        "metroidvania",
         "military-shooter",
         "minimal",
         "open-world",
+        "planet-platformer",
         "platform-fighter",
+        "portal-puzzle",
         "racing",
         "rhythm",
+        "roguelike",
         "rpg",
         "runner",
         "sailing",
         "shooter",
+        "squad-commander",
         "starter",
         "stealth",
+        "survival-crafting",
         "survival-horror",
-        "tomb-explorer"
+        "tomb-explorer",
+        "turn-based-tactics"
       ]
     },
     {

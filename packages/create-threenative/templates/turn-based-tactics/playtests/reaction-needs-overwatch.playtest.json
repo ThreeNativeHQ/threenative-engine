@@ -1,0 +1,146 @@
+{
+  "name": "reaction-needs-overwatch",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "squad.1",
+  "steps": [
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "settled"
+    },
+    {
+      "kind": "input",
+      "press": "Equal",
+      "holdTicks": 1,
+      "release": true,
+      "label": "stationed"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "walked",
+      "waitForResource": {
+        "id": "state",
+        "path": "tu",
+        "equals": 29
+      },
+      "release": true,
+      "timeoutMs": 20000
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 5,
+      "release": true,
+      "label": "resolved"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "reactionShots",
+        "atSteps": [
+          {
+            "label": "resolved",
+            "equals": 0
+          }
+        ],
+        "allowTrivial": "Held on purpose: a unit that holds no overwatch fires nothing, however many time units the walker spends in its sight."
+      },
+      {
+        "id": "state",
+        "path": "tu",
+        "atSteps": [
+          {
+            "label": "stationed",
+            "equals": 39
+          },
+          {
+            "label": "resolved",
+            "equals": 29
+          }
+        ]
+      }
+    ],
+    "components": [
+      {
+        "entity": "squad.1",
+        "component": "hp",
+        "atSteps": [
+          {
+            "label": "resolved",
+            "equals": 100
+          }
+        ],
+        "allowTrivial": "Held on purpose: no overwatch, no damage."
+      },
+      {
+        "entity": "hostile.1",
+        "component": "tu",
+        "atSteps": [
+          {
+            "label": "resolved",
+            "equals": 39
+          }
+        ],
+        "allowTrivial": "Held on purpose: the hostile spends no time units."
+      }
+    ]
+  }
+}

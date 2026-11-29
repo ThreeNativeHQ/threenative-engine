@@ -1,0 +1,73 @@
+{
+  "name": "survives",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "leader",
+  "steps": [
+    {
+      "kind": "input",
+      "press": "ArrowUp",
+      "holdTicks": 60,
+      "release": true,
+      "label": "move"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true,
+      "label": "settle"
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "leader",
+        "component": "strideSynced",
+        "atSteps": [
+          {
+            "label": "move",
+            "equals": true
+          }
+        ]
+      }
+    ],
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true,
+      "noRuntimeDiagnostics": true
+    },
+    "movement": {
+      "entity": "leader",
+      "minDistance": 0.5
+    },
+    "visibility": [
+      {
+        "entity": "touch-controls",
+        "present": false,
+        "allowTrivial": "Desktop keyboard lanes intentionally omit touch controls while movement proves the scene is active."
+      },
+      {
+        "entity": "leader",
+        "minProjectedPixels": 20,
+        "allowTrivial": "The overhead camera frames the leader at spawn."
+      }
+    ],
+    "visual": [
+      {
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "minNonblankPixelRatio": 0.01
+        }
+      }
+    ]
+  }
+}

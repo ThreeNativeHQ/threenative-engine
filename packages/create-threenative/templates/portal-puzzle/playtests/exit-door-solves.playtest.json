@@ -1,0 +1,170 @@
+{
+  "name": "exit-door-solves",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "time",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-shut-door",
+      "press": "Digit7",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walk-into-door",
+      "press": "ArrowUp",
+      "holdTicks": 60,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "blocked",
+      "waitTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "cube-on-button",
+      "press": "Digit0",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "opened",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walk-out",
+      "press": "ArrowUp",
+      "holdTicks": 60,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "out",
+      "waitTicks": 4,
+      "release": true,
+      "screenshot": "chamber-solved"
+    },
+    {
+      "kind": "input",
+      "label": "restart-after-win",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "label": "restarted",
+      "waitForResource": {
+        "id": "state",
+        "path": "playerZ",
+        "gte": 9
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "move-after-restart",
+      "press": "ArrowUp",
+      "holdTicks": 30,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "buttonPressed",
+        "atSteps": [
+          {
+            "label": "blocked",
+            "equals": 0
+          },
+          {
+            "label": "opened",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "doorOpen",
+        "atSteps": [
+          {
+            "label": "blocked",
+            "equals": 0
+          },
+          {
+            "label": "opened",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "blocked",
+            "equals": "playing"
+          },
+          {
+            "label": "opened",
+            "equals": "playing"
+          },
+          {
+            "label": "out",
+            "equals": "won"
+          },
+          {
+            "label": "restarted",
+            "equals": "playing"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerZ",
+        "atSteps": [
+          {
+            "label": "move-after-restart",
+            "lte": 9
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "exit",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

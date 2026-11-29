@@ -1,0 +1,200 @@
+{
+  "name": "fall-out-reset",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit4"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "drift"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true,
+      "label": "adrift"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 100,
+      "release": true,
+      "label": "reset"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit4"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 110,
+      "release": true,
+      "label": "second"
+    },
+    {
+      "kind": "input",
+      "press": ["Digit4"],
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 110,
+      "release": true,
+      "label": "out"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 150,
+      "release": true,
+      "label": "death-finished"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyR"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "restart"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 20,
+      "release": true,
+      "label": "restarted"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "gravity",
+        "atSteps": [
+          {
+            "label": "adrift",
+            "equals": ""
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "lives",
+        "atSteps": [
+          {
+            "label": "adrift",
+            "equals": 3
+          },
+          {
+            "label": "reset",
+            "equals": 2
+          },
+          {
+            "label": "second",
+            "equals": 1
+          },
+          {
+            "label": "out",
+            "equals": 0
+          },
+          {
+            "label": "restarted",
+            "equals": 3
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "fallOuts",
+        "atSteps": [
+          {
+            "label": "reset",
+            "equals": 1
+          },
+          {
+            "label": "restarted",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "motion",
+        "atSteps": [
+          {
+            "label": "reset",
+            "equals": "ground"
+          },
+          {
+            "label": "out",
+            "equals": "dead"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "ground",
+        "atSteps": [
+          {
+            "label": "reset",
+            "equals": "home"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "phase",
+        "atSteps": [
+          {
+            "label": "out",
+            "equals": "lost"
+          },
+          {
+            "label": "restarted",
+            "equals": "playing"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "clip",
+        "atSteps": [
+          {
+            "label": "out",
+            "equals": "Death01"
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "entity": "player",
+        "clip": "Death01",
+        "atStep": "death-finished",
+        "finished": true
+      }
+    ]
+  }
+}

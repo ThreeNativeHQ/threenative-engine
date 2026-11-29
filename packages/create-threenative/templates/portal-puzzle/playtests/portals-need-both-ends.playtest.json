@@ -1,0 +1,271 @@
+{
+  "name": "portals-need-both-ends",
+  "warmupFrames": 10,
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "time",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-plain-wall",
+      "press": "Digit3",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "shoot-plain",
+      "press": "KeyQ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "refused",
+      "waitTicks": 4,
+      "release": true,
+      "screenshot": "shot-refused"
+    },
+    {
+      "kind": "input",
+      "label": "at-south-wall",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "shoot-1",
+      "press": "KeyQ",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "one-end",
+      "waitTicks": 40,
+      "release": true,
+      "screenshot": "blue-portal"
+    },
+    {
+      "kind": "input",
+      "label": "face-1",
+      "press": "Digit9",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walk-into-one",
+      "press": "ArrowUp",
+      "holdTicks": 50,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "one-end-walked",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "at-north-wall",
+      "press": "Digit2",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "shoot-2",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "pair",
+      "waitTicks": 40,
+      "release": true,
+      "screenshot": "orange-portal"
+    },
+    {
+      "kind": "input",
+      "label": "face-1-again",
+      "press": "Digit9",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "walk-in",
+      "press": "ArrowUp",
+      "holdTicks": 1,
+      "release": false
+    },
+    {
+      "label": "passed",
+      "waitForResource": {
+        "id": "state",
+        "path": "passes",
+        "equals": 1
+      },
+      "release": false,
+      "timeoutMs": 8000,
+      "screenshot": "step-out"
+    },
+    {
+      "kind": "wait",
+      "label": "settled-at-exit",
+      "press": [],
+      "waitTicks": 60,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "refusedShots",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 1
+          },
+          {
+            "label": "passed",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal1",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": 0
+          },
+          {
+            "label": "one-end",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal1Panel",
+        "atSteps": [
+          {
+            "label": "one-end",
+            "equals": "south-wall"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal2",
+        "atSteps": [
+          {
+            "label": "one-end-walked",
+            "equals": 0
+          },
+          {
+            "label": "pair",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "portal2Panel",
+        "atSteps": [
+          {
+            "label": "pair",
+            "equals": "north-wall"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "passes",
+        "atSteps": [
+          {
+            "label": "one-end-walked",
+            "equals": 0
+          },
+          {
+            "label": "passed",
+            "equals": 1
+          },
+          {
+            "label": "settled-at-exit",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "playerZ",
+        "atSteps": [
+          {
+            "label": "passed",
+            "lte": -5
+          },
+          {
+            "label": "settled-at-exit",
+            "lte": -5
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "message",
+        "atSteps": [
+          {
+            "label": "refused",
+            "equals": "A portal needs a light panel"
+          },
+          {
+            "label": "one-end",
+            "equals": ""
+          }
+        ]
+      }
+    ],
+    "animation": [
+      {
+        "atStep": "one-end",
+        "entity": "player",
+        "clip": "Spell_Simple_Shoot",
+        "entered": true,
+        "finished": true
+      }
+    ],
+    "signals": [
+      {
+        "name": "portal-pass",
+        "entity": "player",
+        "minCount": 1
+      }
+    ]
+  }
+}

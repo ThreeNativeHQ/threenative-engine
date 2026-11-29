@@ -152,6 +152,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "f9bd9c6667f0e4f867cb6f8b9ed398fd147e6bb8e8d60bdbdd5119fc4a98fb28",
     kit: "ef8be9d2839aeb51e909c7daccdd07e1077ea02929df59708e3fb2b7b65d0942",
   },
+  "arena-fighter": {
+    shared: "6327f3d1fc8fa0fed07d72f4d71507f6200830c6e46cdf3e7c1ed3d781d72865",
+    kit: "1300d255a397a952125a7fa7d307f5a9e57199d5fe66a7d2d672504b9b3dc108",
+  },
   "board-party": {
     shared: "6429499394f0cc8699fd1f64cf4a68029032f0292575c477390acacd830dfcd1",
     kit: "b90bd2cbc1869c3254c82c3aee90131b35436021148de0eaefdbb8ea9fb0dcae",
@@ -176,6 +180,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "3b81d41a7c8bb6d67f03d06003c98b2661b19976d01d42b6efcc89194a69c30c",
     kit: "d9e9f0ba57e6fe0885edb2cfd30105e0b6dac6f5dc1196ffb9dbb56c83a8c10c",
   },
+  metroidvania: {
+    shared: "ecdade0ec1b603564e8a2b251da8253f7d36aadcad4bacb7c1975454df2f0d2a",
+    kit: "67129e50a40bbb7ad05197e04de4bbffb9c2b755a19bd0583fb0c89cbc9d3e43",
+  },
   "military-shooter": {
     shared: "b1605352d0064cdfdd14b2215ba26b9febe2b51747099723c6c8d7a5b55d9bd1",
     kit: "dc7d129f26289e367f59bd454789a7e5f9124fcc00106e3416f8e5df695dd6da",
@@ -188,6 +196,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "c7a6e5243cf9566a7581ccf498e059266a05bca6432340e9c02d0e24c2ace4be",
     kit: "88033ae01d6666837660c08318e2872172356f151aa1332bd3a8db8df958e1b4",
   },
+  "planet-platformer": {
+    shared: "40bb552cfad4d057ea6ce572f557a48bf4e013217db08989b777019743373caa",
+    kit: "a6c7ef88b87284af4b486b490cc585bdc8d2f7ac075dbcb63215c065f823bed9",
+  },
   "platform-fighter": {
     shared: "65a0bbc4776fed0af66877155f401fd190e11c3e7da885c5bee5fbd5faea4fff",
     kit: "63f2463232766fe1336f0f14e8b1910afd2a708e02ad69b66b7e1452d2067376",
@@ -195,6 +207,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   platformer: {
     shared: "0db9e60bfb7953ea23437da3468266f2730c1f0ccc5de17a3668a0bcc1644a7e",
     kit: "9131de7992e823ca92dc3c70c9546a8be0237eafa315c18f84dc21f78cc9e4ad",
+  },
+  "portal-puzzle": {
+    shared: "f2bdcc682e9ca92420fee7f939e0271214c378ea543c15eef7be26dc0a50c6cb",
+    kit: "fbbe7680f4efc1e50fbadb6ae7ded9d95be9fbe208b48901ca90723b8e468cf9",
   },
   puzzle: {
     shared: "48fb9836550132030d8f36c6157a077d50b43229a849de70b8e814ab92bb3e39",
@@ -215,6 +231,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   rhythm: {
     shared: "f40f7de3cc112c62f7b05094e38fbf6a7603701fbc0e8c49742e8cf22e809045",
     kit: "b63130615db76ac2b7ed482c88386936b6ac199f8e941f98b1de9442c050392f",
+  },
+  roguelike: {
+    shared: "8e94684e7d6523ae1e8147ec4a4662f5ed116ace5dcc5c18954fc6d0fb5eabc8",
+    kit: "c6d03dec96b27195687569ece9aed43aa2a031c369d2dee3fd5addf07592639b",
   },
   rpg: {
     shared: "2a3a88aa64ccd1b622596e9605085f11503ad986d8ea02dc118acd5b18182106",
@@ -240,6 +260,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     shared: "510fbef510c4dcf67482ba6f231010e7020df8d70d5031eff61e8fd089999275",
     kit: "8dac2e18d2ca79df82e6edee3064a4cf0292a02165e03c251cc2eb46ee52f42b",
   },
+  "squad-commander": {
+    shared: "cb8a20a20860c7c2863a1494f5442e694be649c85d81abaa8474546489deea4e",
+    kit: "62accb02ec4afadbf2059676d108124e34deb1c95d6aeaa681bb1327e7c6f825",
+  },
   starter: {
     shared: "13c58a10d927c3cdf3777f7a1c064b63625a4c248dc939f0eba90c62a1ad48bf",
     kit: "9a1522beeacc531192589923fefe06c63a2fa60a296c38ab721c2e1bd1840769",
@@ -247,6 +271,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   stealth: {
     shared: "2ff08c3fc7a5f3922d573b4df39da0793dd0a93b558e1c4b5a3b351d5237a41e",
     kit: "4b9edc7c0ea3fdb2d1da45e408676cad1cb31ad6e40a73f40dd8bffbbcc3caba",
+  },
+  "survival-crafting": {
+    shared: "dd7be1b7e70113758b1637b661ec7ad63d6b98bfd46ab16e8d32f00fa905ca48",
+    kit: "0b299599116b7dca962fe444622cb836699e5efafe0f3e6f5d58a3f04d25d868",
   },
   "survival-horror": {
     shared: "a225c33fbd931df55af038dd506010891ca2a25b375efcd9938971ed80c43df7",
@@ -259,6 +287,10 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   "tower-defense": {
     shared: "aea45857c6ae0239aae60171d2f29bc76ff3d43fab65c760cff7567ec92c25ad",
     kit: "3dbb552489edf51eca3198d93b7d46f6a88d3689d98d72f1d2562f5efb03ff0b",
+  },
+  "turn-based-tactics": {
+    shared: "1cb981b0a195f452e90d363b8c634c2d2f15b9144c600196d8b1e3d4cff63e68",
+    kit: "001bf702f7d277b355be02fee6954413b35aa9ea3aee70a65ff79d9154a592af",
   },
   // scaffold-pin:end
 };

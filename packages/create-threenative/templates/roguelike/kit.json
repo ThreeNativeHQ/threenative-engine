@@ -1,0 +1,16 @@
+{
+  "name": "roguelike",
+  "title": "Roguelike",
+  "blurb": "A grey-grid dungeon, one step per turn: monsters move only when you do, every descent is a new random floor, items lie on the floor, and a death sends the run back to floor 1 with nothing.",
+  "genre": "roguelike",
+  "aliases": [
+    "roguelike",
+    "roguelite",
+    "azure-dreams",
+    "dark-cloud",
+    "mystery-dungeon",
+    "turn-based-roguelike",
+    "permadeath"
+  ],
+  "kit": true
+}

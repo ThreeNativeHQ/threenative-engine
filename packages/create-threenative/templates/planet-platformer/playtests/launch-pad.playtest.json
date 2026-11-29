@@ -1,0 +1,179 @@
+{
+  "name": "launch-pad",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit1"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "away"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "spin-away"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 3,
+      "release": true,
+      "label": "plain-spin"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 90,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "press": ["Digit3"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "beside-pad"
+    },
+    {
+      "kind": "input",
+      "press": ["KeyF"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "capture"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "captured"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 200,
+      "release": true,
+      "label": "landed"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "launches",
+        "atSteps": [
+          {
+            "label": "plain-spin",
+            "equals": 0
+          },
+          {
+            "label": "landed",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "spins",
+        "atSteps": [
+          {
+            "label": "plain-spin",
+            "equals": 1
+          },
+          {
+            "label": "landed",
+            "equals": 1
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "motion",
+        "atSteps": [
+          {
+            "label": "plain-spin",
+            "equals": "ground"
+          },
+          {
+            "label": "captured",
+            "equals": "launch"
+          },
+          {
+            "label": "landed",
+            "equals": "ground"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pad",
+        "atSteps": [
+          {
+            "label": "captured",
+            "equals": "pull"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "clip",
+        "atSteps": [
+          {
+            "label": "captured",
+            "equals": "Crouch_Idle_Loop"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "ground",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": "far"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "checkpoint",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": "far"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "beaconRefusals",
+        "atSteps": [
+          {
+            "label": "landed",
+            "equals": 0
+          }
+        ]
+      }
+    ]
+  }
+}

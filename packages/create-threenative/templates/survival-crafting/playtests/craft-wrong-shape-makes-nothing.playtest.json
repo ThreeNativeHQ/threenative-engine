@@ -1,0 +1,140 @@
+{
+  "name": "craft-wrong-shape-makes-nothing",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "with-items",
+      "press": "Equal",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "open",
+      "press": "KeyC",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "put-one",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "one",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "right",
+      "press": "ArrowRight",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "put-two",
+      "press": "KeyE",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "two",
+      "waitTicks": 4,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "take",
+      "press": "Enter",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "tried",
+      "waitTicks": 6,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "craftResult",
+        "atSteps": [
+          {
+            "label": "one",
+            "equals": "plank:4"
+          },
+          {
+            "label": "two",
+            "equals": ""
+          },
+          {
+            "label": "tried",
+            "equals": ""
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "grid",
+        "atSteps": [
+          {
+            "label": "tried",
+            "equals": "trunk,trunk,,,,,,,"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "crafted",
+        "atSteps": [
+          {
+            "label": "tried",
+            "equals": 0
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "pack",
+        "atSteps": [
+          {
+            "label": "tried",
+            "equals": ",plank:6,stick:4,rock:6,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+          }
+        ]
+      }
+    ]
+  }
+}

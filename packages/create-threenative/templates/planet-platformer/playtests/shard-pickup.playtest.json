@@ -1,0 +1,88 @@
+{
+  "name": "shard-pickup",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "ready",
+      "release": false,
+      "timeoutMs": 20000,
+      "waitForResource": {
+        "id": "state",
+        "path": "live",
+        "gte": 1
+      }
+    },
+    {
+      "kind": "input",
+      "press": ["Digit6"],
+      "holdTicks": 1,
+      "release": true,
+      "label": "short-of-shard"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 2,
+      "release": true,
+      "label": "before"
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 25,
+      "release": true,
+      "label": "walk"
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true,
+      "label": "taken"
+    },
+    {
+      "kind": "input",
+      "press": ["ArrowUp"],
+      "holdTicks": 25,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "waitTicks": 10,
+      "release": true,
+      "label": "past"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "shards",
+        "atSteps": [
+          {
+            "label": "before",
+            "equals": 0
+          },
+          {
+            "label": "taken",
+            "equals": 1
+          },
+          {
+            "label": "past",
+            "equals": 1
+          }
+        ]
+      }
+    ]
+  }
+}
