@@ -1,0 +1,106 @@
+{
+  "name": "touch-interact-takes-the-upgrade",
+  "schemaVersion": 1,
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "subject": "player",
+  "steps": [
+    {
+      "label": "settled",
+      "waitForResource": {
+        "id": "state",
+        "path": "runTime",
+        "gte": 0.5
+      },
+      "release": false,
+      "timeoutMs": 8000
+    },
+    {
+      "kind": "input",
+      "label": "at-upgrade",
+      "press": "Digit5",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "before",
+      "waitTicks": 5,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "tap-take",
+      "pointers": [
+        {
+          "id": 3,
+          "x": 0.8078,
+          "y": 0.8694
+        }
+      ],
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "upgraded",
+      "waitTicks": 20,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "maxHealth",
+        "atSteps": [
+          {
+            "label": "before",
+            "equals": 100
+          },
+          {
+            "label": "upgraded",
+            "equals": 200
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "upgrades",
+        "atSteps": [
+          {
+            "label": "before",
+            "equals": 0
+          },
+          {
+            "label": "upgraded",
+            "equals": 1
+          }
+        ]
+      }
+    ],
+    "signals": [
+      {
+        "name": "upgrade",
+        "entity": "player",
+        "minCount": 1
+      }
+    ],
+    "visibility": [
+      {
+        "entity": "touch-controls",
+        "present": true,
+        "allowTrivial": "Touch-primary lane: the authored controls stay visible while state assertions prove the button is live."
+      }
+    ]
+  }
+}

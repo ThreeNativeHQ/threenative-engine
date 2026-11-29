@@ -30,6 +30,8 @@ export interface ITouchViewport {
 export interface ITouchInput {
   readonly abilityPressed: boolean;
   readonly attackPressed: boolean;
+  /** The use button went down this frame. */
+  readonly usePressed: boolean;
   readonly move: Vector2;
 }
 
@@ -51,11 +53,13 @@ function place(mesh: Mesh, point: Vector2): void {
   mesh.position.set(point.x, point.y, 0);
 }
 
-function controlPoint(size: ITouchViewport, name: "ability" | "attack" | "move"): Vector2 {
+function controlPoint(size: ITouchViewport, name: "ability" | "attack" | "move" | "use"): Vector2 {
   if (name === "move") return new Vector2(MOVE_RADIUS + EDGE, size.height - MOVE_RADIUS - EDGE);
   const yOffset = name === "ability" ? BUTTON_RADIUS * 2 + EDGE : 0;
+  // The third ring sits left of the attack ring, clear of the move half on a landscape phone.
+  const xOffset = name === "use" ? BUTTON_RADIUS * 2 + EDGE : 0;
   return new Vector2(
-    size.width - BUTTON_RADIUS - EDGE,
+    size.width - BUTTON_RADIUS - EDGE - xOffset,
     size.height - BUTTON_RADIUS - EDGE - yOffset,
   );
 }
@@ -64,17 +68,25 @@ export class TouchControls {
   readonly root = new Group();
   readonly object = this.root;
   #camera: PerspectiveCamera;
-  #input: { abilityPressed: boolean; attackPressed: boolean; move: Vector2 } = {
+  #input: {
+    abilityPressed: boolean;
+    attackPressed: boolean;
+    usePressed: boolean;
+    move: Vector2;
+  } = {
     abilityPressed: false,
     attackPressed: false,
+    usePressed: false,
     move: new Vector2(),
   };
   #wasAbility = false;
   #wasAttack = false;
+  #wasUse = false;
   #moveAnchor = new Vector2();
   #resting = new Vector2();
   #abilityCenter = new Vector2();
   #attackCenter = new Vector2();
+  #useCenter = new Vector2();
   #hasMoveAnchor = false;
   #lastWidth = -1;
   #lastHeight = -1;
@@ -82,6 +94,7 @@ export class TouchControls {
   #moveKnob: Mesh;
   #ability: Mesh;
   #attack: Mesh;
+  #use: Mesh;
   #idleMaterial: MeshBasicMaterial;
   #activeMaterial: MeshBasicMaterial;
 
@@ -93,7 +106,8 @@ export class TouchControls {
     this.#moveKnob = new Mesh(new CircleGeometry(28, 24), this.#activeMaterial);
     this.#ability = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
     this.#attack = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
-    this.root.add(this.#moveBase, this.#moveKnob, this.#ability, this.#attack);
+    this.#use = ringMesh(BUTTON_RADIUS, this.#idleMaterial);
+    this.root.add(this.#moveBase, this.#moveKnob, this.#ability, this.#attack, this.#use);
     this.root.renderOrder = 10_001;
     camera.add(this.root);
   }
@@ -102,6 +116,7 @@ export class TouchControls {
     this.#ensureLayout(size);
     const attack = this.#at(pointers, this.#attackCenter, BUTTON_RADIUS);
     const ability = this.#at(pointers, this.#abilityCenter, BUTTON_RADIUS);
+    const use = this.#at(pointers, this.#useCenter, BUTTON_RADIUS);
     let movement: ITouchPointer | undefined;
     for (const pointer of pointers.values()) {
       if (pointer.position.x < size.width * 0.5) {
@@ -132,10 +147,13 @@ export class TouchControls {
     place(this.#moveKnob, knobPosition);
     this.#ability.material = ability ? this.#activeMaterial : this.#idleMaterial;
     this.#attack.material = attack ? this.#activeMaterial : this.#idleMaterial;
+    this.#use.material = use ? this.#activeMaterial : this.#idleMaterial;
     this.#input.abilityPressed = ability && !this.#wasAbility;
     this.#input.attackPressed = attack && !this.#wasAttack;
     this.#wasAbility = ability;
     this.#wasAttack = attack;
+    this.#input.usePressed = use && !this.#wasUse;
+    this.#wasUse = use;
     this.#layout(size);
     return this.#input;
   }
@@ -144,6 +162,7 @@ export class TouchControls {
     return {
       ability: this.#wasAbility,
       attack: this.#wasAttack,
+      use: this.#wasUse,
       move: this.#input.move.toArray(),
     };
   }
@@ -164,6 +183,7 @@ export class TouchControls {
     this.#resting.copy(controlPoint(size, "move"));
     this.#abilityCenter.copy(controlPoint(size, "ability"));
     this.#attackCenter.copy(controlPoint(size, "attack"));
+    this.#useCenter.copy(controlPoint(size, "use"));
   }
 
   #layout(size: ITouchViewport): void {
@@ -174,6 +194,7 @@ export class TouchControls {
     place(this.#moveBase, this.#hasMoveAnchor ? this.#moveAnchor : this.#resting);
     place(this.#ability, this.#abilityCenter);
     place(this.#attack, this.#attackCenter);
+    place(this.#use, this.#useCenter);
   }
 
   #at(pointers: ReadonlyMap<number, ITouchPointer>, center: Vector2, radius: number): boolean {

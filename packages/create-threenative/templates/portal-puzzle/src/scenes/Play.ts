@@ -386,7 +386,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
       // Any press on the surface buys the pointer, which is what makes the mouse turn the lens.
       const pointer = frameCtx.input.raw.pointer;
-      if (pointer.down && !pointer.captured) frameCtx.input.captureMouse();
+      // A touch device has no pointer to capture: a captured pointer would stop the rings reading.
+      if (touchControls === undefined && pointer.down && !pointer.captured)
+        frameCtx.input.captureMouse();
       if (pointer.captured) lens.turn(frameCtx.input.vector("look"));
       const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
 
@@ -402,7 +404,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         time += dt;
         if (frameCtx.input.justPressed("portal1") || touch?.attackPressed === true) shoot(1);
         if (frameCtx.input.justPressed("portal2") || touch?.abilityPressed === true) shoot(2);
-        if (frameCtx.input.justPressed("use")) {
+        if (frameCtx.input.justPressed("use") || touch?.usePressed === true) {
           if (cube.held) cube.drop();
           else if (cubeNear && canCarry(CUBE_MASS, CUBE_SIZE)) {
             cube.held = true;

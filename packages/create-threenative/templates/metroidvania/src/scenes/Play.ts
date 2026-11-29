@@ -355,6 +355,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         emitPlaytestEvent({ entity: "player", name });
       }
 
+      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
       // The interact key: the nearest pickup in reach first, else a save point.
       const grounded = player.air === "ground" && !player.dead;
       const atAbility =
@@ -366,7 +367,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       const atSave = grounded
         ? SAVE_POINTS.find((point) => engaged(point.x, point.y, point.z, SAVE_REACH, SAVE_HEIGHT))
         : undefined;
-      if (grounded && !player.busy && frameCtx.input.justPressed("interact")) {
+      if (
+        grounded &&
+        !player.busy &&
+        (frameCtx.input.justPressed("interact") || touch?.interactPressed === true)
+      ) {
         if (atAbility) {
           glide = true;
           player.canGlide = true;
@@ -404,7 +409,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ability.root.children[1]?.rotateY(dt * 1.5);
       upgrade.root.children[1]?.rotateY(dt * 1.5);
 
-      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
       const wasAlive = !player.dead;
       player.update(frameCtx, dt, touch);
       if (!player.dead && player.feetY < PIT_DEPTH) player.die();
