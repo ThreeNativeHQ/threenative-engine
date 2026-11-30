@@ -76,6 +76,11 @@ export interface IBrowserRuntime {
   /** PRD-898 J5: moves whenever an `engineReferences` count may have changed (`tn_ownership_epoch`). */
   ownershipEpoch?(): number;
   /**
+   * `object.updateMatrix()` through the engine's direct export (`tn_update_matrix`): no named lookup and
+   * no marshalled arguments. The instancing idiom calls it once an instance a frame. Wasm only.
+   */
+  updateMatrix?(self: IEngineRef): void;
+  /**
    * PRD-828: advances a batch of animation rigs in one crossing — the weight ramp, the stride rate and
    * one mixer step each. A backend that cannot batch leaves it out and the JS loop keeps running.
    */
@@ -170,7 +175,7 @@ type AbiCall =
 export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   Partial<
     Record<
-      "_tnw_attribute_view" | "_tnw_attribute_view_release" | "_tn_ownership_epoch",
+      "_tnw_attribute_view" | "_tnw_attribute_view_release" | "_tn_ownership_epoch" | "_tn_update_matrix",
       (...args: number[]) => number
     >
   > &

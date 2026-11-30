@@ -853,3 +853,31 @@ it("keeps plain numeric arrays as ABI doubles", () => {
   runtime.set({ key: "5:2:7:9", type: 5 }, "array", [1.25, -3.5]);
   expect(seen).toEqual([5, [1.25, -3.5]]);
 });
+
+describe("updateMatrix direct export", () => {
+  // The three idiom for instancing: a helper Object3D, `updateMatrix()`, then `setMatrixAt` per instance.
+  // Through the generic invoke that is a named lookup and a marshalled call per instance (4,096
+  // instances cost about 4.5 ms a frame on the web); the engine's direct export composes the same matrix.
+  it("takes the runtime's direct updateMatrix, not the generic invoke", () => {
+    const { runtime, calls } = memoryRuntime();
+    const direct: IEngineRef[] = [];
+    runtime.updateMatrix = (self) => {
+      direct.push(self);
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const object = new (classes.Object3D as new () => { updateMatrix(): void })();
+    calls.length = 0;
+    expect(object.updateMatrix()).toBeUndefined();
+    expect(calls).not.toContain("invoke updateMatrix");
+    expect(direct).toHaveLength(1);
+  });
+
+  it("keeps the generic invoke when the runtime has no direct export", () => {
+    const { runtime, calls } = memoryRuntime();
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const object = new (classes.Object3D as new () => { updateMatrix(): void })();
+    calls.length = 0;
+    object.updateMatrix();
+    expect(calls).toContain("invoke updateMatrix");
+  });
+});

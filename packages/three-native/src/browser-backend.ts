@@ -795,6 +795,25 @@ export function defineBrowserClasses(
       const result = runtime.invoke(refOf(this), method, engineArgs);
       return isRef(result) ? wrap(result) : result;
     };
+  // three's instancing idiom recomposes a helper Object3D once an instance a frame (`dummy.updateMatrix()`
+  // before `setMatrixAt`). It is transform-only (the kept labels stay), takes nothing and lends nothing,
+  // so it skips the generic wrapper and the engine's named lookup: one direct export a call.
+  const directUpdateMatrix = (generic: EngineMethod, keepsLabels: boolean): EngineMethod =>
+    function (this: object, ...args: unknown[]) {
+      if (args.length > 0 || runtime.updateMatrix === undefined) return generic.apply(this, args);
+      if (glueCounting) methodCalls += 1;
+      // No writeBack: the compose reads the object's own transform lanes and no attribute, so the
+      // instance items `setMatrixAt` left pending go out as one range at the next engine call that
+      // can read them. Flushing here sent one 16-float write per instance.
+      // As the generic wrapper: a transform keeps the mirrored labels only on a cached hierarchy class.
+      if (!(keepsLabels && caching)) {
+        labels.delete(this);
+        animated.delete(this);
+        assignedGeometries.delete(this);
+      }
+      runtime.updateMatrix(refOf(this));
+      return undefined;
+    };
   // A geometry bulk mutator (`translate`, `applyMatrix4`, `computeVertexNormals`, ...) writes the
   // bytes of its attributes. The engine already keeps the geometry's current attribute list, so the
   // wrapper enumerates it (one `__attributeNames` read, then a `getAttribute` each) rather than track
@@ -1131,6 +1150,14 @@ export function defineBrowserClasses(
           return result;
         },
       });
+      // `updateMatrix()` with no argument: the engine's direct export, see `directUpdateMatrix`.
+      if (method === "updateMatrix" && runtime.updateMatrix !== undefined) {
+        Object.defineProperty(prototype, method, {
+          configurable: true,
+          writable: true,
+          value: directUpdateMatrix(prototype[method] as EngineMethod, transforms),
+        });
+      }
       // Transform-only hooks with scalar arguments: see `scalarHook`.
       if (transforms && (method === "__tnGroundSnapApply" || method === "__tnBillboardFace")) {
         Object.defineProperty(prototype, method, {
