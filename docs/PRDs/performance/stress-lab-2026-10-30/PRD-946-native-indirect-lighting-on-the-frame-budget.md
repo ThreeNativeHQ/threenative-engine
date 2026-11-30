@@ -1,0 +1,59 @@
+---
+prd_contract: v1
+---
+
+# PRD-946 — Native indirect lighting fits the Stress Lab frame budget
+
+**Status:** NOT STARTED
+**Priority:** P1 — reduce a measured native GPU bottleneck while preserving the authored indirect-lighting controls and the presented frame tail.
+**Complexity:** 6 (MEDIUM). Existing post-graph and renderer paths, pass dependencies and texture lifetime, desktop and Wasm qualification. Risk override applies if the design changes the public shader contract.
+**Owner:** João
+**Depends on:** PRD-945’s guarded native baseline and frozen Stress Lab fixture ([#821](https://github.com/ThreeNativeHQ/threenative-engine/pull/821)).
+
+## Context
+
+The RTX 2080 comparison measured **211.000 FPS / 6.201 ms presented p95** for ThreeNative and **274.134 FPS / 4.583 ms** for Godot. Closing the gap requires a 29.9% throughput gain and a 26.1% p95 reduction from that ThreeNative baseline.
+
+PRD-945 measured about **0.78 ms GPU** for the indirect gather and six denoise passes before intermediate copies. Godot Forward+ reported **0.154 ms GPU** for SSIL. The effects use different algorithms and timestamp boundaries. The ThreeNative main scene plus auxiliary replay also cost about 1.62 ms, and the game thread rose from 2.539 to 3.827 ms in slow intervals. This PRD targets one part of the gap. The matched pair remains the acceptance for a native win.
+
+Two previous controls set the bar. A half-resolution AO and lower-denoise preset saved 0.460 ms GPU p95 but left presentation within 3%. A shader trial that simplified rejection-plane math saved 0.095 ms GPU p95 and stayed within 3% on presentation. Vulkan submit calls totalled 0.039 ms in the median interval of the slowest 5%.
+
+## Solution
+
+Start with the texture handoffs between the existing gather and denoise stages. Attribute each intermediate copy, texture format, size and consumer in the compiled post graph. Then test whether a compatible producer can feed the consumer directly. Reuse the render-graph aliasing and lifetime checks where their format, sampling, dimensions and hazard rules prove equivalence. Preserve conversions that change sampled values, shared consumers, viewport subrect boundaries and the RED AO path. Default and authored sample counts, history behavior, preset, format semantics and final resolution stay under their existing owners.
+
+If eligible copies cannot save enough, test an equivalent combined pass or a common depth/normal preparation on the same graph. Keep a candidate only when the published pack exercises it and beats the whole-frame gates. If none qualifies, document the measured ceiling and leave the implementation and acceptance open. Share the portable graph when both hosts can use it. Host-specific scheduling stays in the owned renderer.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: On the desktop RTX 2080, median GPU time for indirect gather, denoise and their intermediate copies combined falls by at least **0.30 ms** against a freshly matched control. proof: `TN_GPU_PASSES=1` on both packaged Stress Lab arms with the existing GPU pass tracer. Post the common pass boundary and both totals on this PR.
+- [ ] AC-2 [local]: The packaged native candidate gains at least **5% paired median presented FPS** and exceeds the rerun noise threshold. proof: PRD-945's quiet-host Vulkan present trace, three alternating-order 30-second pairs after 60 seconds of warmup.
+- [ ] AC-3 [local]: The packaged native candidate reduces **paired median pooled presented p95 by at least 5%** and exceeds the rerun noise threshold. proof: the AC-2 present timestamps. Report p99 and maximum intervals and investigate any recurring longer tail.
+- [ ] AC-4 [local]: The headed threaded Wasm build retains the guarded Web lead and stays within its measured baseline variation. proof: the headed Stress Lab replay from [PRD-945](https://github.com/ThreeNativeHQ/threenative-engine/pull/821) with a fresh same-build control, two paired runs and the 1280×720 NVIDIA drawing buffer verified.
+
+## Integration Ledger
+
+| Capability | Reachable consumer and trigger | Replaces | Evidence |
+| --- | --- | --- | --- |
+| Indirect-lighting textures reach the next post pass | Stress Lab boots the packaged game → `packages/core/src/look/world-environment.ts` builds the authored chain → `packages/runtime-native/src/engine/renderer/post/effects.cpp` binds targets for the owned renderer | Eligible materialized copies of an already-compatible texture; the existing route handles other consumers and formats | Target count, matching output fixture and GPU pass totals on this PR |
+
+## Execution Phases
+
+#### Phase 1: Prove a cheaper texture handoff
+
+**Status:** NOT STARTED
+
+- [ ] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: packaged Stress Lab with `TN_GPU_PASSES=1` and the per-pass trace used in PRD-945. Record real format, extent and sample rule at each candidate handoff.
+- [ ] Exercise the optimized handoff through the production graph and keep reference output through resize, subrect, different formats, disabled lighting and shared sampling. proof: extend the real DenoiseNode and RTT fixtures in `packages/runtime-native/tests/native-engine/abi_test.cpp` and the `tsl-post-ao` conformance case. Capture target counts and pixel tolerances on the RTX 2080.
+
+#### Phase 2: Qualify the packaged change
+
+**Status:** NOT STARTED
+
+- [ ] Measure the native Stress Lab with the packaged release player, the frozen 120-walker scene, load 1, uncapped, 1280×720, 4× MSAA and the original filtered indirect-lighting preset. proof: PRD-945's quiet-host paired present run on the Ryzen 9 5900X / RTX 2080 desktop. Pin executable and game-bundle hashes. Collect clocks, p99, max and memory for both arms with profiling disabled in the acceptance run.
+- [ ] Preserve the smaller and inactive workloads within **3%** on throughput and p95, with no new persistent targets after resize or when the effect is disabled. proof: rerun Stress Lab's `native-playtests/render-chain.playtest.json` and the Midway Open Pacific deck holdout and takeoff from PRD-945. Compare control and candidate at the same time and pose.
+
+## Decisions
+
+- 2026-11-30 — Use the exact PRD-945 fixture and historical Unreal row as the reference set. Collect only new ThreeNative controls and candidates for this PRD. Use matched fixed-pose, moving-camera and disocclusion captures, including a dark interior and a bright outdoor pose, for the required independent visual review.
+- 2026-11-30 — Next existing item is [PRD-730](../../Unreal/animation/PRD-730-distant-characters-skin-once-and-cost-40-percent-less-cpu.md). First price repeated vertex skinning across the main and shadow passes of the frozen scene. Use its existing 0.5 ms GPU trigger before funding the shared compute path. Skinning and periodic game-thread work have separate timing and scope.
