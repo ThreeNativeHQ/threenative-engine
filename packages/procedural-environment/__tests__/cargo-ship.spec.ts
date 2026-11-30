@@ -137,6 +137,32 @@ describe("Cargo Ship Kit", () => {
     expect(glass?.pbrMetallicRoughness?.baseColorFactor).toEqual([0, 1, 0, 0.23]);
   });
 
+  it("poses bridge hatches without moving their pivots or blocking the default entrance", async () => {
+    const options = { seed: 1, scale: 1, accent: "#ba843f" };
+    const [open, closed] = await Promise.all([
+      buildCargoShip("bridge-operations", options),
+      buildCargoShip("bridge-operations", { ...options, hatchAngle: 0 }),
+    ]);
+    const ray = new Raycaster(new Vector3(13, 1.15, -5.3), new Vector3(-1, 0, 0), 0, 3.5);
+    open.updateMatrixWorld(true);
+    closed.updateMatrixWorld(true);
+    expect(ray.intersectObject(open)).toHaveLength(0);
+    expect(ray.intersectObject(closed).length).toBeGreaterThan(0);
+    const pivot = (object: typeof open) =>
+      object.getObjectByName("weather-hatch-hinge-1")?.getWorldPosition(new Vector3());
+    expect(pivot(open)).toBeDefined();
+    expect(pivot(closed)).toEqual(pivot(open));
+    const out = await makeTempDir("tn-cargo-hatch-");
+    const module = "cargo-ship-bridge-operations";
+    const [normal] = await bakeCargoShip({ module, out });
+    const [shut] = await bakeCargoShip({ module, out, hatchAngle: 0 });
+    if (!normal || !shut) throw new Error("Missing hatch bake");
+    expect(normal.path).not.toBe(shut.path);
+    await expect(bakeCargoShip({ module, out, hatchAngle: -1 })).rejects.toThrow(
+      "between 0 and 145",
+    );
+  });
+
   it("uses one continuous deck surface across the aft walkways", async () => {
     const ship = await buildCargoShip("scene", { seed: 1, scale: 1, accent: "#ba843f" });
     ship.updateMatrixWorld(true);
@@ -151,5 +177,21 @@ describe("Cargo Ship Kit", () => {
     expect(left?.uv).toBeDefined();
     expect(right?.uv).toBeDefined();
     expect((right?.uv?.x ?? 0) - (left?.uv?.x ?? 0)).toBeCloseTo(0.04 / 3.3, 5);
+  });
+
+  it("keeps the fire cabinet accessible above the deck and seated to the bulkhead", async () => {
+    const bridge = await buildCargoShip("bridge-operations", {
+      seed: 1,
+      scale: 1,
+      accent: "#ba843f",
+    });
+    bridge.updateMatrixWorld(true);
+    const front = (x: number, y: number) =>
+      new Raycaster(new Vector3(x, y, 10.6), new Vector3(0, 0, -1), 0, 1.5).intersectObject(
+        bridge,
+      )[0]?.point.z ?? 0;
+    expect(front(3.15, 0.94)).toBeCloseTo(9.8, 2);
+    expect(front(3.15, 0.36)).toBeCloseTo(9.53, 2);
+    expect(front(3.465, 0.69)).toBeGreaterThan(9.57);
   });
 });

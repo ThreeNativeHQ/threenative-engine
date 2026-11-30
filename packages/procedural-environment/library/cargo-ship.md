@@ -13,6 +13,8 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 
 In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship preview for exterior views, the deck entry and each furnished bridge interior.
 
+Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adjusts the deck reflectivity.
+
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";
 
@@ -33,3 +35,9 @@ node node_modules/create-threenative/template-assets/realistic-ocean/install.mjs
 For the optional ocean in a game, use the Three.js WebGPU renderer (`engine: "threejs"`). Place the ship at the origin and set the sea to world Y = 0.
 
 Textures use [Rusty Metal 02](https://polyhaven.com/a/rusty_metal_02) by Rob Tuytel, [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal) by Amal Kumar, and [Rough Wood](https://polyhaven.com/a/rough_wood) by Rob Tuytel. Preview lighting uses [Kloofendal Overcast (Pure Sky)](https://polyhaven.com/a/kloofendal_overcast_puresky) by Greg Zaal. All four are CC0.
+
+The exterior finishes use three CC0 scans by Rob Tuytel.
+
+- Deck plates use [Metal Plate 02](https://polyhaven.com/a/metal_plate_02).
+- Painted bulkheads and hatch leaves use [Blue Metal Plate](https://polyhaven.com/a/blue_metal_plate).
+- Stair treads and hatch thresholds use [Metal Plate](https://polyhaven.com/a/metal_plate).

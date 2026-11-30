@@ -15,6 +15,8 @@ import {
   buildCargoShip,
   cargoShipAccent,
   cargoShipCraneAngle,
+  cargoShipHatchAngle,
+  cargoShipHatchModules,
   cargoShipKind,
   cargoShipLengths,
   cargoShipModules,
@@ -1593,7 +1595,7 @@ function workshopState(
 
 function kitDimensionSuffix(
   caller: string,
-  key: "width" | "height" | "tilt" | "length" | "boomAngle",
+  key: "width" | "height" | "tilt" | "length" | "boomAngle" | "hatchAngle",
   value: number | undefined,
   range: { min: number; max: number; default: number } | undefined,
   module: string,
@@ -1603,7 +1605,7 @@ function kitDimensionSuffix(
   if (!Number.isFinite(value) || value < range.min || value > range.max) {
     throw new Error(`${caller}: ${key} must be between ${range.min} and ${range.max}`);
   }
-  return value === range.default ? "" : `-${key[0]}${value}`;
+  return value === range.default ? "" : `-${key === "hatchAngle" ? "ha" : key[0]}${value}`;
 }
 
 function resolvePaintedKit<Id extends string>(
@@ -1679,12 +1681,14 @@ export async function bakeDesertCourtyard(
 export async function bakeCargoShip(options: IBakeCargoShipOptions): Promise<IEnvironmentBake[]> {
   const caller = "bakeCargoShip";
   const kit = resolvePaintedKit(options, caller, cargoShipKind, cargoShipModules, cargoShipAccent);
-  const { length, boomAngle, open, mark, wet } = options;
+  const { length, boomAngle, hatchAngle, open, mark, wet } = options;
   const lengths = cargoShipLengths[kit.id as keyof typeof cargoShipLengths];
   if (length !== undefined && !lengths)
     throw new Error(`${caller}: ${kit.id} has no length control`);
   if (boomAngle !== undefined && kit.id !== "crane")
     throw new Error(`${caller}: only the crane has a boom angle`);
+  if (hatchAngle !== undefined && !cargoShipHatchModules.some((id) => id === kit.id))
+    throw new Error(`${caller}: ${kit.id} has no hatch angle control`);
   if (open !== undefined && (typeof open !== "boolean" || !["container", "hold"].includes(kit.id)))
     throw new Error(`${caller}: open is a boolean for the container or hold`);
   if (mark !== undefined && (kit.id !== "deck-mark" || !["A", "B"].includes(mark)))
@@ -1694,6 +1698,7 @@ export async function bakeCargoShip(options: IBakeCargoShipOptions): Promise<IEn
   const variant =
     kitDimensionSuffix(caller, "length", length, lengths, kit.id) +
     kitDimensionSuffix(caller, "boomAngle", boomAngle, cargoShipCraneAngle, kit.id) +
+    kitDimensionSuffix(caller, "hatchAngle", hatchAngle, cargoShipHatchAngle, kit.id) +
     (open !== undefined && open !== (kit.id === "hold") ? (open ? "-open" : "-closed") : "") +
     (mark === "B" ? "-mark-b" : "") +
     (wet === false ? "-dry" : "");

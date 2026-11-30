@@ -14354,6 +14354,7 @@
         "options.accent?: string",
         "options.length?: number",
         "options.boomAngle?: number",
+        "options.hatchAngle?: number",
         "options.open?: boolean",
         "options.mark?: \"A\" | \"B\"",
         "options.wet?: boolean",

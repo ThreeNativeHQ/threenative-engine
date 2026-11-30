@@ -33,6 +33,9 @@ const views: Record<string, IView> = {
   hold: { label: "Cargo hold", eye: [16.9, 4.45, -8.6], look: [8.1, 4.18, -5.0] },
   corridor: { label: "Engine corridor", eye: [14.15, 4.45, -14.2], look: [14.75, 4.27, -31] },
   aft: { label: "Aft decks", eye: [35, 32, -22], look: [0, 15.5, -50] },
+  broadside: { label: "Aft broadside", eye: [54, 27, -42], look: [0, 12.8, -40] },
+  hatch: { label: "Hatch detail", eye: [18.0, 13.52, -50.3], look: [10.9, 12.36, -53.1] },
+  cabinet: { label: "Fire cabinet", eye: [4.49, 12.5, -35.45], look: [3.15, 11.82, -38.22] },
   stern: { label: "Stern", eye: [31, 26, -83], look: [0, 15.1, -51] },
   entry: { label: "Weather deck entry", eye: [0.8, 8.72, -33.6], look: [-0.5, 8.9, -47.2] },
   service: { label: "Service workshop", eye: [5.6, 8.6, -44], look: [8.3, 8.2, -54.3] },
@@ -51,21 +54,28 @@ const status = requireElement("output");
 const params = new URLSearchParams(location.search);
 
 async function loadShip(): Promise<Object3D> {
-  const reply = await fetch("/api/procedural/bake?kind=cargo-ship&id=cargo-ship-scene");
+  const query = new URLSearchParams({ kind: "cargo-ship", id: "cargo-ship-scene" });
+  const hatchAngle = params.get("hatchAngle");
+  if (hatchAngle !== null) query.set("hatchAngle", hatchAngle);
+  const reply = await fetch(`/api/procedural/bake?${query}`);
   if (!reply.ok) throw new Error(`Ship bake returned HTTP ${reply.status}`);
   const { url } = (await reply.json()) as { url: string };
   return (await new GLTFLoader().loadAsync(url)).scene;
 }
 
-function practicalLight(center: Vector3, bridgeInterior: boolean): PointLight {
+function practicalLight(center: Vector3, bridgeInterior: boolean, wall: boolean): PointLight {
   const interior = bridgeInterior || center.y < 6.9 || (center.y > 19 && center.z < -40);
   const light = new PointLight(
-    interior ? 0xffdabb : 0xffb873,
-    bridgeInterior ? 22 : interior ? 24 : 65,
-    interior ? 7 : 10.2,
+    interior ? 0xffdec0 : 0xffc283,
+    interior ? 16 : wall ? 43 : 44,
+    interior ? 6 : 8.6,
     2,
   );
-  light.position.copy(center).y -= interior ? 0.54 : 0.24;
+  light.position.copy(center).y -= interior ? 0.36 : 0.23;
+  if (wall) {
+    if (Math.abs(center.x) > 8 && center.z < -42) light.position.x += Math.sign(center.x) * 0.31;
+    else light.position.z += center.z < -49 ? -0.31 : 0.31;
+  }
   return light;
 }
 
@@ -78,19 +88,24 @@ async function main(): Promise<void> {
     JSON.stringify({ vendor, architecture, device, description }),
   );
 
-  const renderer = new WebGPURenderer({ canvas, antialias: true });
+  const renderer = new WebGPURenderer({ canvas, antialias: true }) as WebGPURenderer & {
+    whenEnvironmentReady(): Promise<boolean>;
+  };
   await renderer.init();
   const scene = new Scene();
   renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
-  scene.background = new Color(0x263543);
-  scene.fog = new FogExp2(0x263543, 0.0014);
+  renderer.toneMappingExposure = 1.08;
+  scene.background = new Color(0x142233);
+  scene.fog = new FogExp2(0x142233, 0.0012);
   const camera = new PerspectiveCamera(44, 1, 0.08, 1800);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  const sun = new DirectionalLight(0xb6cef6, 1.28);
-  sun.position.set(55, 28, 72);
-  scene.add(sun, new HemisphereLight(0xb9d8ff, 0x535060, 0.5));
+  controls.dampingFactor = 0.24;
+  const moon = new DirectionalLight(0xb1cdff, 1.43);
+  moon.position.set(-29, 50, 49);
+  const deckFill = new DirectionalLight(0xd6dff0, 1.05);
+  deckFill.position.set(48, 27, -14);
+  scene.add(moon, deckFill, new HemisphereLight(0xa5bcda, 0x585769, 0.76));
 
   const [ship, sky] = await Promise.all([
     loadShip(),
@@ -98,7 +113,7 @@ async function main(): Promise<void> {
   ]);
   sky.mapping = EquirectangularReflectionMapping;
   scene.environment = sky;
-  scene.environmentIntensity = 0.25;
+  scene.environmentIntensity = 0.3;
   scene.add(ship);
   ship.updateMatrixWorld(true);
 
@@ -108,14 +123,15 @@ async function main(): Promise<void> {
     const mesh = part as Mesh;
     if (!mesh.isMesh || Array.isArray(mesh.material)) return;
     const interior = mesh.material.name === "interior-lamp";
-    if (!interior && mesh.material.name !== "lamp") return;
+    const wall = mesh.material.name === "wall-lamp";
+    if (!interior && !wall && mesh.material.name !== "lamp") return;
     const vertices = mesh.geometry.getAttribute("position");
     // Each fixture lens is an unrounded box of twelve triangles in the shared mesh.
     for (let n = 0; n < vertices.count; n += 36) {
       center.set(0, 0, 0);
       for (let i = n; i < n + 36; i++) center.add(point.fromBufferAttribute(vertices, i));
       mesh.localToWorld(center.multiplyScalar(1 / 36));
-      const light = practicalLight(center, interior);
+      const light = practicalLight(center, interior, wall);
       scene.add(light);
     }
   });
@@ -155,16 +171,23 @@ async function main(): Promise<void> {
     camera.aspect = canvas.clientWidth / canvas.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  };
+  const redrawOnResize = () => {
+    resize();
     requestDraw();
   };
-  controls.addEventListener("change", requestDraw);
   resize();
-  window.addEventListener("resize", resize);
+  // The first render starts the patched WebGPU renderer's asynchronous sky prefilter.
+  renderer.render(scene, camera);
+  await renderer.whenEnvironmentReady();
+  redrawOnResize();
+  controls.addEventListener("change", requestDraw);
+  window.addEventListener("resize", redrawOnResize);
   window.addEventListener(
     "pagehide",
     () => {
       cancelAnimationFrame(pendingFrame);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", redrawOnResize);
       controls.removeEventListener("change", requestDraw);
       controls.dispose();
       sky.dispose();

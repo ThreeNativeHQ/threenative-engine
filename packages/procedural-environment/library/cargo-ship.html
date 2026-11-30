@@ -7,6 +7,7 @@
   <style>
     body { margin: 0; background: #11191e; color: #e3e6e3; font: 14px system-ui, sans-serif; }
     canvas { display: block; width: 100vw; height: 100dvh; }
+    canvas:not([data-frames]) { visibility: hidden; }
     nav { position: absolute; inset: auto 0 1rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35rem; }
     nav[hidden] { display: none; }
     button, a { border: 1px solid #9aa3a966; border-radius: 0.3rem; background: #1c252cef; padding: 0.55rem 0.75rem; color: inherit; font: inherit; }

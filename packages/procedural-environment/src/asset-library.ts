@@ -10,6 +10,8 @@ import Outcrop from "../vendor/outcrop.js";
 import {
   cargoShipAccent,
   cargoShipCraneAngle,
+  cargoShipHatchAngle,
+  cargoShipHatchModules,
   cargoShipKind,
   cargoShipLengths,
 } from "./cargo-ship.js";
@@ -370,9 +372,15 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         type: "toggle",
         group: "Materials",
         default: true,
-        only: ["scene", "hull", "deck-bay", "hold", "corridor", "container"].map(
-          (id) => `cargo-ship-${id}`,
-        ),
+        only: [
+          ...cargoShipHatchModules,
+          "hull",
+          "deck-bay",
+          "hold",
+          "corridor",
+          "container",
+          "stairs",
+        ].map((id) => `cargo-ship-${id}`),
       },
       ...Object.entries(cargoShipLengths).map(
         ([id, range]): IControl => ({
@@ -393,6 +401,15 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         ...cargoShipCraneAngle,
         step: 1,
         only: ["cargo-ship-crane"],
+      },
+      {
+        key: "hatchAngle",
+        label: "Hatch opening (°)",
+        type: "range",
+        group: "Pose",
+        ...cargoShipHatchAngle,
+        step: 1,
+        only: cargoShipHatchModules.map((id) => `cargo-ship-${id}`),
       },
       {
         key: "open",
@@ -761,6 +778,7 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("wet", toggle(q, "wet")),
         ...opt("length", num(q, "length")),
         ...opt("boomAngle", num(q, "boomAngle")),
+        ...opt("hatchAngle", num(q, "hatchAngle")),
         ...opt("open", toggle(q, "open")),
         ...opt("mark", (q.get("mark") as "A" | "B" | null) ?? undefined),
       });
