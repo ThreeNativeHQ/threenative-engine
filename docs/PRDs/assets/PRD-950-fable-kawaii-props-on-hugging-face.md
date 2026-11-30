@@ -12,7 +12,7 @@ dioramas.
 
 - HF repo: `datasets/jonit-dev/fable-kawaii-props` (public). Layout: `catalog.json` + `props/<scene-id>/<name>.glb` + `LICENSE` + `README.md` (attribution to liumindmind, MIT).
 - `catalog.json`: `{ "version": 1, "source": "Fable-Kawaii-3D-ThreeJS", "license": "MIT", "author": "liumindmind", "items": [row] }`.
-  Row: `{ id, name, category, scene, level, tris, bytes, size: [x, y, z], path }`. `id` = `<scene-id>--<name>`; `category` = the scene domain (`Nature Terrain`, `Markets Shops`, ...); `path` is relative to the repo root.
+  Row: `{ id, name, category, scene, level, tris, bytes, size: [x, y, z], path }`. `id` = `<scene-id>--<name>`; `level` is a number 1-5 (`L3` → 3); `category` = the scene domain (`Nature Terrain`, `Markets Shops`, ...); `path` is relative to the repo root.
 - Bake output per scene: `<out>/<scene-id>/props/<kind>--<name>.glb` + `report.json`. Kinds: `prop` (library candidate), `base`, `decal`, `dup`, `loose` (reassembly only).
 - Code: `scripts/fable-kawaii/` (`bake.js` in-page cutter, `run.mjs` driver, `catalog.mjs`, `upload.mjs`).
   Library source: `packages/create-threenative/src/asset-library/huggingface-source.ts`.
@@ -26,8 +26,8 @@ dioramas.
 
 ## Phase 2: library source (leanpi, lane A)
 
-- [ ] `huggingface-source.ts`: fetch `catalog.json`, lazy-load and disk-cache each GLB, `save` copies into `assets/models/`. proof: spec below
-- [ ] Unit spec with a fake fetcher, wired in `plugin.ts`; `pnpm typecheck` and the spec pass. proof: `pnpm exec vitest run packages/create-threenative/__tests__/*huggingface*`
+- [x] `huggingface-source.ts`: fetch `catalog.json`, lazy-load and disk-cache each GLB, `save` copies into `assets/models/<id>.glb`. proof: spec below, 4 cases incl. path traversal and offline
+- [x] Unit spec with a fake fetcher, wired in `plugin.ts`; `pnpm typecheck` and the spec pass. 7/7 with the cloudflare spec, `tsc --noEmit` exit 0. proof: `pnpm exec vitest run packages/create-threenative/__tests__/*huggingface*`
 
 ## Phase 3: bulk runner, catalog, upload (leanpi, lane B)
 

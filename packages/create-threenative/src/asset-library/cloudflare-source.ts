@@ -70,7 +70,7 @@ export interface ICloudflareSourceOptions {
   readonly fetcher?: typeof fetch;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): true {
+export function sendJson(res: ServerResponse, status: number, body: unknown): true {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
   res.setHeader("cache-control", "no-store");
@@ -131,7 +131,7 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
   };
 }
 
-function emptyCatalog(): IAssetCatalog {
+export function emptyCatalog(): IAssetCatalog {
   return { elements: [], kinds: {}, styles: {} };
 }
 
