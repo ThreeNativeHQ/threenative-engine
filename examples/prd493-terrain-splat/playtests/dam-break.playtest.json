@@ -1,0 +1,91 @@
+{
+  "name": "prd948-dam-break",
+  "schemaVersion": 1,
+  "subject": "a reservoir released on the hill's west flank floods down the terrain into the pit, carries a floating 400 kg crate from x=10 to the valley floor, and loses no water on the way (PRD-948)",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 0,
+  "artifacts": {
+    "screenshots": "before-after"
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "released",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "flooded",
+      "waitTicks": 1500,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "components": [
+      {
+        "component": "crateGround",
+        "entity": "flood",
+        "lte": -1.5
+      },
+      {
+        "component": "crateX",
+        "entity": "flood",
+        "lte": -5
+      },
+      {
+        "component": "submerged",
+        "entity": "flood",
+        "gte": 0.1,
+        "allowTrivial": "The crate floats in the reservoir from the start; the claim is that it is still afloat once it reaches the valley floor."
+      },
+      {
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with.",
+        "component": "volume",
+        "entity": "flood",
+        "gte": 1499
+      },
+      {
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with.",
+        "component": "volume",
+        "entity": "flood",
+        "lte": 1501
+      },
+      {
+        "allowTrivial": "The heightmap's lowest sample, read from the world package, so the floor the crate must reach is measured, not typed.",
+        "component": "valleyFloor",
+        "entity": "flood",
+        "lte": -2
+      },
+      {
+        "changed": true,
+        "component": "seconds",
+        "entity": "flood"
+      }
+    ],
+    "visual": [
+      {
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "minNonblankPixelRatio": 0.05
+        },
+        "frameDiff": {
+          "minChangedPixelRatio": 0.0005
+        }
+      }
+    ]
+  }
+}
