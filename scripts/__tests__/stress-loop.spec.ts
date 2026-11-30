@@ -168,6 +168,14 @@ describe("stress-loop", () => {
       /Wasm vs Godot Web<small[^>]+>Browser frame-start intervals.*178\.00 \/ 8\.080 ms.*101\.00 \/ 11\.600 ms.*ThreeNative leads/u,
     );
     expect(html).toContain("219.30 / 5.940 ms · Experimental");
+    const score = html.slice(
+      html.indexOf('id="engine-score"'),
+      html.indexOf("120 fps goal ladder"),
+    );
+    expect(score).toMatch(
+      /Engine score[\s\S]*Matched ThreeNative vs Godot[\s\S]*Historical scores/u,
+    );
+    expect(score).toContain('class="t score"');
     expect(html).toContain("120 fps goal ladder");
     expect(html).toContain("Where it stands");
     expect(html).toContain('role="tab"');
