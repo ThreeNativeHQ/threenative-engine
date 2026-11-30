@@ -1619,10 +1619,13 @@ function resolvePaintedKit<Id extends string>(
 }
 
 /**
- * Bake an original sandstone courtyard module or the kit's existing fan palm to a self-contained GLB.
+ * Bake an original sandstone courtyard module, market prop, or the kit's existing fan palm to a self-contained GLB.
  * @situation bake modular realistic desert sandstone and plaster courtyard walls, a passage arch, lattice window, parapet, dome, paving, stairs or timber crate
+ * @situation dress a desert market, medieval village or trading outpost with striped stalls, wall awnings, amphorae, woven baskets, burlap sacks, lanterns, a hoist well and timber handcarts
+ * @situation assemble a fortified sandstone market with ramparts, watchtowers, gatehouses, blue-glazed domes, canals, bridges, fountains, shade sails, banners, planters, trellises and court markings
  * @constraint metres, +Y up, +Z front, center of footprint at y=0; paving's walkable surface is at y=0, stairs rise towards -Z
  * @constraint wall bays, parapet and paving have named edge sockets; the stairs have lower and upper landing sockets; wall bays and crate have a top socket
+ * @constraint awnings and lanterns mount at mount-back; stalls expose counter-top; amphorae expose mouth; baskets expose rim even when baked empty
  * @constraint dimensional, finish and named material overrides write distinct filenames; finishes keep the geometry and sockets
  * @requires npm i -D @threenative/procedural-environment
  * @example await bakeDesertCourtyard({ module: "desert-courtyard-arch", opening: 2.5, out: "assets/courtyard" });

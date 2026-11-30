@@ -63,9 +63,12 @@ export function setSection(next: Section, options: { readonly replace?: boolean 
 /** Wires the side menu; the first section comes from `?section=` or a Stage link. */
 export function initDashboard(config: IDashboardConfig, embed: boolean): void {
   api = `${config.dashboard ?? "/__dashboard/"}api/`;
-  if (config.project === false)
-    for (const node of document.querySelectorAll<HTMLElement>("#rail [data-project]"))
-      node.hidden = true;
+  if (config.project === false) {
+    const rail = document.getElementById("rail");
+    if (rail) rail.hidden = true;
+    if (!embed) setSection("assets", { replace: true });
+    return;
+  }
   if (embed) return;
   for (const item of document.querySelectorAll<HTMLButtonElement>("#rail [data-section]"))
     item.addEventListener("click", () => setSection(item.dataset.section as Section));
@@ -76,7 +79,7 @@ export function initDashboard(config: IDashboardConfig, embed: boolean): void {
   }
   const asked = new URLSearchParams(location.search).get("section") as Section | null;
   const first: Section =
-    asked && SECTIONS.includes(asked) && (config.project !== false || asked === "assets")
+    asked && SECTIONS.includes(asked)
       ? asked
       : location.hash.startsWith("#/stage")
         ? "stage"

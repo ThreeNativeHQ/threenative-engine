@@ -289,6 +289,9 @@ function frame(): void {
   // floor height that sees the ground as a flat band.
   if (box.isEmpty())
     box.setFromCenterAndSize(new three.Vector3(0, 0.9, 0), new three.Vector3(1, 1.8, 1));
+  const floor = currentSection() === "stage" ? 0 : Math.min(0, box.min.y);
+  ground.position.y = floor - 0.01;
+  grid.position.y = floor - 0.006;
   const sphere = box.getBoundingSphere(new three.Sphere());
   const halfFov = three.MathUtils.degToRad(camera.fov / 2);
   const horizontal = Math.atan(Math.tan(halfFov) * camera.aspect);

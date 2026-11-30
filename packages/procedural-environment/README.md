@@ -46,10 +46,9 @@ under `src/`, `vendor/`, or `scans/` rebuild the package and reload the viewer.
 ### Desert Courtyard
 
 Open **Desert Courtyard → Scenes → Sandstone Market** for the complete market map. The same
-collection contains its ten component GLBs. Open **Realistic → Desert Courtyard Editor**
-to change dimensions, switch the stair side wall, or choose a finish. The **Docs** tab shows
-the bake call and material slots.
-The stone and wood finishes use embedded, compressed [Poly Haven scans](scans/credits.json).
+collection contains 31 standalone GLBs for architecture, ground, and market props. The fortified map has a blue-domed hall, two canals, an orchard, a fountain square, and two raised courts.
+Open **Realistic → Desert Courtyard Editor** to size parts, dye canvas, stock baskets, choose a court marking, or change the finish. The **Docs** tab shows the bake call and material slots.
+Stone, wood, and cloth use embedded, compressed [Poly Haven scans](scans/credits.json).
 
 Default wall, arch, and window bays share a 4 m span and a 3.8 m top. Coordinates are in metres,
 with +Y up and +Z facing forward. Match dimensions where pieces meet and use the same seed across
@@ -58,9 +57,14 @@ a wall run or floor.
 | Pieces | Placement |
 | --- | --- |
 | Wall, arch, window, parapet | Seat adjacent modules at `snap-left` and `snap-right`. Each node's local +Z points out of its edge. Place the parapet's origin at a bay's `snap-top`. |
-| Stairway and paving | The stairs rise towards −Z from the lower `snap-front` to the upper `snap-back`. The paving's four edge nodes sit at the walkable surface, y = 0. |
-| Timber eaves | Align `mount-back` with the facade. The braces project along +Z. |
+| Stairway, paving, packed ground | The stairs rise towards −Z from the lower `snap-front` to the upper `snap-back`. Ground tile edge nodes sit at the walkable surface, y = 0. |
+| Timber eaves, awning, lantern | Align `mount-back` with the facade. Each piece projects along +Z. |
+| Market stall, amphora, basket, sack | Place the origin on its support. Use `counter-top` for display placement, `mouth` for the vessel opening, and `rim` for both basket states. |
+| Hoist well and handcart | Both stand on y = 0. The well marks `rim` and `waterline`. The cart exposes `cart-bed` and `handle`; `wheel-left` and `wheel-right` rotate around their local Z. |
 | Dome, crate, fan palm | Place each origin on its support surface. Stack crates at `snap-top`. The palm uses the existing Arbor fan-palm preset. |
+| Rampart, watchtower, gatehouse, glazed dome | Join walls and gates at `snap-left` and `snap-right`. Gates face +Z. Seat the glazed dome's `roof-mount` on a roof or platform. Watchtowers expose `roof-surface`. |
+| Canal, bridge, fountain | Join channels at `snap-front` and `snap-back` with their banks at y = 0. Bridges cross along X between their `snap-left` and `snap-right` deck sockets. Use `waterline` to align water levels. |
+| Sail, banner, planter, trellis, roundel | Place sails and trellises on the ground and hang banners from `mount`. Use `plant-center` for the planter. Place the A or B roundel on the walkable surface. |
 
 ```ts
 import { bakeDesertCourtyard } from "@threenative/procedural-environment";

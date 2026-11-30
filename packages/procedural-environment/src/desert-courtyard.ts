@@ -13,6 +13,16 @@ import {
   SphereGeometry,
   Vector2,
 } from "three";
+import { buildFortification, fortificationIds } from "./desert-fortifications.js";
+import { buildGardenProp, gardenPropIds } from "./desert-garden-props.js";
+import {
+  type MarketSlot,
+  buildMarketProp,
+  isMarketProp,
+  marketAccents,
+} from "./desert-market-props.js";
+import type { ReferenceSlot } from "./desert-reference-materials.js";
+import { buildWaterwork, waterworkIds } from "./desert-waterworks.js";
 import {
   type IStaticKitMaterialOptions,
   resolveWoodFinish,
@@ -82,6 +92,12 @@ export const courtyardModules = [
     dimensions: { width: dimensions(2, 8, 4, 2), depth: dimensions(2, 8, 4, 2) },
   },
   {
+    id: "yard",
+    name: "Packed Desert Ground Tile",
+    category: "Ground pieces",
+    dimensions: { width: dimensions(4, 12, 8), depth: dimensions(4, 12, 8) },
+  },
+  {
     id: "crate",
     name: "Braced Timber Crate",
     category: "Props",
@@ -92,7 +108,178 @@ export const courtyardModules = [
     },
   },
   { id: "palm", name: "Fan Palm", category: "Props", dimensions: {} },
+  {
+    id: "stall",
+    name: "Striped Canvas Market Stall",
+    category: "Props",
+    dimensions: {
+      width: dimensions(2, 4.8, 3.2),
+      height: dimensions(2.4, 3.4, 2.8),
+      depth: dimensions(1.4, 3, 2.05),
+    },
+  },
+  {
+    id: "awning",
+    name: "Wall-Mounted Cloth Awning",
+    category: "Props",
+    dimensions: { width: dimensions(1.6, 4, 2.8), depth: dimensions(0.7, 1.8, 1.25) },
+  },
+  {
+    id: "amphora",
+    name: "Twin-Handled Clay Amphora",
+    category: "Props",
+    dimensions: { width: dimensions(0.3, 0.85, 0.55), height: dimensions(0.42, 1.25, 0.88) },
+  },
+  {
+    id: "basket",
+    name: "Woven Produce Basket",
+    category: "Props",
+    dimensions: { width: dimensions(0.3, 0.9, 0.52), height: dimensions(0.15, 0.45, 0.23) },
+  },
+  {
+    id: "sack",
+    name: "Tied Burlap Sack",
+    category: "Props",
+    dimensions: {
+      width: dimensions(0.35, 0.8, 0.58),
+      height: dimensions(0.42, 0.95, 0.68),
+      depth: dimensions(0.3, 0.65, 0.46),
+    },
+  },
+  {
+    id: "lantern",
+    name: "Wrought-Iron Wall Lantern",
+    category: "Props",
+    dimensions: { height: dimensions(0.42, 0.95, 0.66), depth: dimensions(0.3, 0.65, 0.38) },
+  },
+  {
+    id: "well",
+    name: "Sandstone Hoist Well",
+    category: "Props",
+    dimensions: { width: dimensions(1.7, 2.8, 2.14), height: dimensions(2.05, 3.25, 2.59) },
+  },
+  {
+    id: "handcart",
+    name: "Two-Wheeled Timber Handcart",
+    category: "Props",
+    dimensions: { width: dimensions(0.9, 1.75, 1.33), depth: dimensions(1.1, 2.35, 1.64) },
+  },
+  {
+    id: "rampart",
+    name: "Crenellated Sandstone Rampart",
+    category: "Wall bays",
+    dimensions: {
+      width: dimensions(2.5, 9, 4),
+      height: dimensions(3, 6, 4.5),
+      depth: dimensions(0.55, 1.6, 0.86),
+    },
+  },
+  {
+    id: "watchtower",
+    name: "Octagonal Sandstone Watchtower",
+    category: "Wall bays",
+    dimensions: { width: dimensions(4, 9, 5.6), height: dimensions(5.5, 13, 8.4) },
+  },
+  {
+    id: "gatehouse",
+    name: "Crenellated Grand Arch Gatehouse",
+    category: "Wall bays",
+    dimensions: {
+      width: dimensions(5.8, 11, 7.2),
+      height: dimensions(6, 10, 7.4),
+      depth: dimensions(1.6, 4, 2.6),
+      opening: dimensions(2.8, 5.5, 3.7),
+    },
+  },
+  {
+    id: "glazed-dome",
+    name: "Blue Glazed-Tile Dome",
+    category: "Roof pieces",
+    dimensions: { width: dimensions(3.4, 10, 6.8), height: dimensions(2.4, 6.5, 3.9) },
+  },
+  {
+    id: "canal",
+    name: "Turquoise Stone Canal Reach",
+    category: "Ground pieces",
+    dimensions: { width: dimensions(3, 6, 4), depth: dimensions(4, 12, 8) },
+  },
+  {
+    id: "canal-bridge",
+    name: "Sandstone Canal Arch Bridge",
+    category: "Ground pieces",
+    dimensions: {
+      width: dimensions(3.4, 6.4, 4.4),
+      depth: dimensions(2.1, 4.2, 2.7),
+      height: dimensions(0.35, 1, 0.55),
+    },
+  },
+  {
+    id: "fountain",
+    name: "Octagonal Glazed Fountain",
+    category: "Props",
+    dimensions: { width: dimensions(2.6, 5.5, 3.7), height: dimensions(1.8, 3.4, 2.45) },
+  },
+  {
+    id: "shade-sail",
+    name: "Tensioned Canvas Shade Sail",
+    category: "Roof pieces",
+    dimensions: {
+      width: dimensions(2.6, 7, 4.4),
+      depth: dimensions(2.4, 6, 3.6),
+      height: dimensions(2.65, 4.8, 3.4),
+    },
+  },
+  {
+    id: "banner",
+    name: "Gilded Cloth Gate Banner",
+    category: "Props",
+    dimensions: { width: dimensions(0.6, 1.8, 0.92), height: dimensions(1.3, 3.5, 2) },
+  },
+  {
+    id: "planter",
+    name: "Open Sandstone Tree Planter",
+    category: "Props",
+    dimensions: {
+      width: dimensions(1.45, 3.8, 2.3),
+      depth: dimensions(1.45, 3.8, 2.3),
+      height: dimensions(0.35, 0.85, 0.52),
+    },
+  },
+  {
+    id: "garden-trellis",
+    name: "Timber Orchard Trellis and Beds",
+    category: "Props",
+    dimensions: {
+      width: dimensions(2.8, 6, 4),
+      depth: dimensions(2.8, 6, 4),
+      height: dimensions(1.8, 3.2, 2.25),
+    },
+  },
+  {
+    id: "court-marker",
+    name: "Painted Courtyard Roundel",
+    category: "Ground pieces",
+    dimensions: { width: dimensions(1.6, 4, 2.65) },
+  },
 ] as const;
+
+function includesId<Id extends string>(ids: readonly Id[], id: string): id is Id {
+  return ids.some((entry) => entry === id);
+}
+
+export function isReferenceModule(id: string): boolean {
+  return (
+    includesId(fortificationIds, id) ||
+    includesId(waterworkIds, id) ||
+    includesId(gardenPropIds, id)
+  );
+}
+
+export const courtyardAccents = {
+  ...marketAccents,
+  banner: "#a83d2e",
+  "shade-sail": "#a83d2e",
+} as const;
 
 type Module = (typeof courtyardModules)[number]["id"];
 type Dimension = "width" | "height" | "depth" | "opening" | "steps";
@@ -102,13 +289,19 @@ export type CourtyardFinish = keyof typeof courtyardFinishes;
 
 export interface IBakeDesertCourtyardOptions
   extends Partial<Record<Dimension, number>>,
-    IStaticKitMaterialOptions<Slot> {
+    IStaticKitMaterialOptions<Slot | MarketSlot | ReferenceSlot> {
   readonly out: string;
   readonly module: string;
   /** Varies paving joints, stone tones and scan offsets without moving the tile edges. */
   readonly seed?: number;
   readonly finish?: CourtyardFinish;
   readonly stoneTint?: string;
+  /** Canvas dye or clay color. */
+  readonly accent?: string;
+  /** Glyph painted on a courtyard roundel. Defaults to A. */
+  readonly mark?: "A" | "B";
+  /** Include produce in a woven basket. Defaults to true. */
+  readonly filled?: boolean;
   /** The stairway's side wall as viewed from the lower landing. */
   readonly rail?: "left" | "right" | "none";
 }
@@ -145,7 +338,9 @@ function validateFinish(id: Module, finish?: CourtyardFinish, stoneTint?: string
     typeof stoneTint !== "string" ||
     !/^#[\da-f]{6}$/iu.test(stoneTint) ||
     id === "crate" ||
-    id === "palm"
+    id === "palm" ||
+    isMarketProp(id) ||
+    isReferenceModule(id)
   )
     throw new Error(
       "bakeDesertCourtyard: stoneTint must be a six-digit hex color on a stone module",
@@ -153,18 +348,38 @@ function validateFinish(id: Module, finish?: CourtyardFinish, stoneTint?: string
 }
 
 export function resolveCourtyard(options: IBakeDesertCourtyardOptions) {
-  const { module, seed = 1, finish, stoneTint, rail } = options;
+  const { module, seed = 1, finish, stoneTint, rail, accent, filled, mark } = options;
   const entry = courtyardModules.find(({ id }) => module === `${courtyardId}-${id}`);
   if (!entry) throw new Error(`bakeDesertCourtyard: unknown module "${module}"`);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
     throw new Error("bakeDesertCourtyard: seed must be an unsigned 32-bit integer");
   validateFinish(entry.id, finish, stoneTint);
+  const baseAccent = Object.hasOwn(courtyardAccents, entry.id)
+    ? courtyardAccents[entry.id as keyof typeof courtyardAccents]
+    : undefined;
+  if (
+    accent !== undefined &&
+    (!baseAccent || typeof accent !== "string" || !/^#[\da-f]{6}$/iu.test(accent))
+  )
+    throw new Error(
+      "bakeDesertCourtyard: accent must be a six-digit hex color on a dyed canvas or clay module",
+    );
+  if (filled !== undefined && (entry.id !== "basket" || typeof filled !== "boolean"))
+    throw new Error("bakeDesertCourtyard: filled is a boolean on the produce basket");
   if (rail !== undefined && (entry.id !== "stairs" || !["left", "right", "none"].includes(rail)))
     throw new Error("bakeDesertCourtyard: rail must be left, right or none on the stairs");
+  if (mark !== undefined && (entry.id !== "court-marker" || (mark !== "A" && mark !== "B")))
+    throw new Error("bakeDesertCourtyard: mark must be A or B on the courtyard roundel");
   const { values, changes } = resolveDimensions(entry.dimensions, options);
+  if (entry.id === "gatehouse" && (values.opening ?? 0) > (values.width ?? 0) - 1.8)
+    throw new Error("bakeDesertCourtyard: the gate opening must fit between the masonry piers");
   if (finish === "solid") changes.finish = finish;
   if (rail !== undefined && rail !== "left") changes.rail = rail;
   if (stoneTint !== undefined) changes.stoneTint = stoneTint.toLowerCase();
+  if (accent !== undefined && accent.toLowerCase() !== baseAccent)
+    changes.accent = accent.toLowerCase();
+  if (filled === false) changes.filled = "false";
+  if (mark === "B") changes.mark = mark;
   const variant = Object.keys(changes).length
     ? `-${createHash("sha256").update(JSON.stringify(changes)).digest("hex").slice(0, 16)}`
     : "";
@@ -743,6 +958,22 @@ export async function buildCourtyard(
   }: Partial<Record<Dimension, number>>,
   options: IBakeDesertCourtyardOptions,
 ) {
+  const dims = { width: w, height: h, depth: d, opening };
+  const solidReference = options.finish === "solid";
+  if (includesId(fortificationIds, module)) return buildFortification(module, dims, solidReference);
+  if (includesId(waterworkIds, module)) return buildWaterwork(module, dims, solidReference);
+  if (includesId(gardenPropIds, module))
+    return buildGardenProp(module, dims, solidReference, options.accent, options.mark);
+  if (isMarketProp(module))
+    return buildMarketProp(
+      module,
+      w,
+      h,
+      d,
+      options.finish === "solid",
+      options.accent,
+      options.filled,
+    );
   const rig = new StaticKitMesh<Slot>();
   const stone: Stone[] = [];
   switch (module) {
@@ -771,6 +1002,10 @@ export async function buildCourtyard(
     case "paving":
       paving(rig, w, d, options.seed ?? 1);
       stone.push("paving", "dust");
+      break;
+    case "yard":
+      rig.block("dust", [w, 0.12, d], [0, -0.06, 0], 0);
+      stone.push("dust");
       break;
     case "crate":
       crate(rig, w, h, d);
@@ -820,12 +1055,13 @@ function addSockets(group: Group, module: Module, w: number, h: number, d: numbe
     module === "arch" ||
     module === "window" ||
     module === "parapet" ||
-    module === "paving"
+    module === "paving" ||
+    module === "yard"
   ) {
     anchor(group, "snap-left", [-w / 2, 0, 0], -Math.PI / 2);
     anchor(group, "snap-right", [w / 2, 0, 0], Math.PI / 2);
   }
-  if (module === "paving" || module === "stairs" || module === "arch") {
+  if (module === "paving" || module === "yard" || module === "stairs" || module === "arch") {
     anchor(group, "snap-front", [0, 0, d / 2]);
     anchor(group, "snap-back", [0, module === "stairs" ? h : 0, -d / 2], Math.PI);
   }

@@ -68,6 +68,30 @@ afterAll(async () => {
 });
 
 describe("asset library in a browser", () => {
+  it("gives the standalone library the full width with its asset tree still visible", async () => {
+    const standalone = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0, host: "127.0.0.1" },
+      plugins: [createAssetLibraryPlugin({ project: false })],
+    });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    try {
+      await standalone.listen();
+      const local = standalone.resolvedUrls?.local[0];
+      if (!local) throw new Error("Standalone library has no local URL");
+      await page.goto(new URL("__assets/?section=stage", local).href);
+      await page.waitForFunction(() => document.documentElement.dataset.section === "assets");
+      expect(await page.getByRole("navigation", { name: "Dashboard" }).isVisible()).toBe(false);
+      expect(await page.getByRole("navigation", { name: "Assets" }).isVisible()).toBe(true);
+      expect((await page.locator("#sidebar").boundingBox())?.x).toBe(0);
+    } finally {
+      await page.close();
+      await standalone.close();
+    }
+  });
+
   it("combines visual style, setting, category and search without duplicating results", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     try {
