@@ -145,151 +145,151 @@ const PACK_GENERATED_PAGES: readonly string[] = ["capability-reference.md"];
 const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   // scaffold-pin:begin
   "action-rpg": {
-    shared: "d543c3c94ebfe4685760c48df10150ebf9b3787be39430b8eb596da1e076d6d8",
+    shared: "fbb6893c4329020dba5ad3f843a00c0a1ae97efc36aa92b644a2def874952243",
     kit: "55d68e1fe4e3195dc9221a65bec95a3f29587565fcc7c2cb4938cfaf13425fd5",
   },
   adventure: {
-    shared: "5f09f9598e359114187211f8ffe03459ce2fb1ea9f41663bfe31cac4acc35db0",
+    shared: "6fc4a54e63b2b8e3c8492ddee978d46024dcd266acea037c4107790862fdd35a",
     kit: "c99bab6160e21e1e29adea62ddb488d1c30b01f7e970cc2dffd8a044ccb9d58d",
   },
   "arena-fighter": {
-    shared: "cdf219e3b1ec33f909440910be5e024d491b8902a138bd66f9e717b05bba1a76",
+    shared: "ba1aefa11d150bba26aa71c17cd58a87ff0b66f355f9826c7d54c3c9630f0d3c",
     kit: "7534070d2529ab69d6ad89c7284763448c9e16fc2e7a9077d7462d70cecb0dd2",
   },
   "board-party": {
-    shared: "7dc3e449e509c5d6f7f53507f879c7786bef7c144701031bf6bfe31fdc07d625",
+    shared: "29288153d98cfc769abecd81470ddf20167a58324db7963ec7e24dd9711dad2c",
     kit: "34244e153a7776046b396be6fb7a594e5e8ce28b32649f8a41dba064baa4c904",
   },
   "car-combat": {
-    shared: "40b296b6321812a6ee14b22f642f51f55a65fe87280aedeeb151baa376bf7a4d",
+    shared: "1761df76bf0a68a660bfbbedc59c4e5652d935a30fafb5da5bbeaa3bf29d53d2",
     kit: "d94f47b3ea79fd39231b668d1e45c8c8f08268ee26a56c3f05d229a319170b10",
   },
   collectathon: {
-    shared: "459d9710d5e93c4029cdd2c3a20f92b3a7557c65404314477a18942de78f5f83",
+    shared: "a03fa390d94c45ce03b60b2b266f5abaa7864adaaab5ffc6d52405b8e3641c4a",
     kit: "fb9cc1861c428cbdf8ed07bbfb182c932e6b2787fa845e9a0c4a467eedc864c9",
   },
   farming: {
-    shared: "113e15ed287bd39894256877103beea2be01a2985b75731e2c1dfbf4c9916ed2",
+    shared: "f5a25d24b60b54d1cdd95a38b784d99358b02f7d4960cd9cb58ddf4b2fa2c64e",
     kit: "d81a7aebf3ba99db24efce0a669cc75b682008c963b63a3977fa81299d192322",
   },
   flight: {
-    shared: "c92571a5eabd3f7bbef7af44b6a59382b692e711897b085f0c16da7f35787b3a",
+    shared: "64e8fc066af5f1f4325b3927c00d261c60c006c0cf03f5f5d7b55e24aec45ef2",
     kit: "09ddc82b7d6b02268ca4bb3a3c991ccaa512008f049e00a32b83213603af69eb",
   },
   kart: {
-    shared: "ee03780aae0476ae4f84f8cc421e7e4a8fbea526ca8cc68889e0fbf583141b0a",
+    shared: "d716b8c90badc279a3141b24272a9598cbf7b2db730801e401548dfc70c231d9",
     kit: "c79e4eb0e74342fe6777592abfc90bcda5453bb092290fb1af835e7f2cf48289",
   },
   metroidvania: {
-    shared: "fae94dd1184c3a3679021afea3a72a83f3e81dc05275fe7e0dcdf58505d683cf",
+    shared: "f94642eae2b43dc07badd7286a28ae54980d1e55d21f45d1746e8a947b940887",
     kit: "8588f78568ef048577ce967ba2b6af41ef85f2ba169a25a276e02abe853edbb2",
   },
   "military-shooter": {
-    shared: "49fbff3c413b8d9983df3eb7df1ac7fc208c51503dafc3a749633f3053ba0b32",
+    shared: "b61a1062ef2c87e5b9750f8c04ee3f0e773e1429b56b47819a1e2b09a14b9891",
     kit: "d046f4e83465fcc9d8c96b2d5e8abec6fc6722d60eb1fd0c102feb62c1cabcd2",
   },
   minimal: {
-    shared: "5de62c8ab16ddf74e5355f8e013403f7677829f03ae5d32700e9a249f3df16be",
+    shared: "c745d98c8100b0af01bf34975160a514f00363c6151ac85444553d669dd94d02",
     kit: "fdc3a678c79fb6df0ad85336c38db46d3bfbc32d19962a3240ee5516ea30a211",
   },
   "open-world": {
-    shared: "df5e0998d6090ddfd10c9eadd5dfc0f92e2c2b9e8dc2ba3def6372699306b016",
+    shared: "71808f5c438bb45c825df2bb959e27747aad40d3a9bafd43b0ece5a29a9cf0f9",
     kit: "45547284b4c59b73f0e8293558cba34d3441ae3362ba33ec7e4a4c47d0e40f20",
   },
   "planet-platformer": {
-    shared: "043700966e199e1b04b948723e6c63fe0c086bf83a4002356ab0a5eadbedb0de",
+    shared: "0b7de6eb10543865555d0afab8db65521781cdbb6828215195d5cb0ea6d81196",
     kit: "26320a14ba9f38d301a29c1105bf1fd2d887805af0ba2109f0ccbecf8b466d26",
   },
   "platform-fighter": {
-    shared: "e27ac295feccb7f1880822dfe067b24d4a9e6173d8ce287acc5463088152958b",
+    shared: "68556372be357d3fbcce2c498f0e7b2742634f26150cec6c412e65babf49eb56",
     kit: "1ca3a0aceaee4d09fb70614b5c48d31d726470046a50196c034acd412d11feab",
   },
   platformer: {
-    shared: "58859dbcddbda7f9dca2ebd2ac76273f2e0d69fe07f21aa3d880aee238ae2cb0",
+    shared: "92453b717cf562deee573ed8ad7e492429309c3b3ca323f95c98a999824b3f72",
     kit: "30738887a579724202f156debe9cb367193c947a7d1c3534c81df329d060b51c",
   },
   "portal-puzzle": {
-    shared: "f655083e9cadbd23451f450eabbb629960b93eb36ecb3bae62038c1971be7a55",
+    shared: "4faa3f56f1f04723d7ecfb822dc37e13d4025213e1fbfe978aa1f6461c6014f9",
     kit: "8f1333043ac3efa03fc8468d343a2d114621a8330bf323bd8ddfe097188e6d41",
   },
   puzzle: {
-    shared: "6e0164a2ef5a2160bc0ad6b7727179040c1cbf7ae10b30dc4d935af707b5f711",
+    shared: "03d6e39dc0faa2e590ac3f4a04d7d279b8a89fae8c599aaa6579324979cfa02e",
     kit: "cbddeed8fbd361e996fe3ba9378b4351b113e8e5ff3febe559153865670c9019",
   },
   racing: {
-    shared: "2eef059c7e9186a2a9cba5f1e1d20e4809a209835e9279b79a56855844605ba6",
+    shared: "af3fe429b532b9d065f6483152d05a0eb656f3c9dc9415dccc48382abca2e6cb",
     kit: "486b02d65a3c8fe4a1bfe7cd80cca187fb72e7f20ae03cd69d47cb996743705e",
   },
   "rail-shooter": {
-    shared: "1e9e6fe8d5ccdba1e5b7418d7ff6575e60603ce06a432953be9118c689595728",
+    shared: "70e5a19b3695f4803f2f0444b58995984cc2f5c080d0e720832657d7ac311b5f",
     kit: "86d582b0e009fd97cd464840a079605492b7a2d08fc22a9c56ce18759a78d5eb",
   },
   rain: {
-    shared: "e47e152e4ce718c746968c28d108436a7b29a5fc903e4faf4927953c0d379489",
-    kit: "ca3ac159073a53c1b273fb7351faff72d62218bd734f36a816dd3d32c45cc3eb",
+    shared: "71c0df9e511b7549e21a840d4b6dffe51ab1c247873139f099c163e17652efff",
+    kit: "45c98514f29a15fd739a18113c8781b57bd75521bef43f8e43ac4611db1e4f4d",
   },
   rhythm: {
-    shared: "5a0f9b0d77246fdec0f341e96e46e7c74354c5d3b8d146071e59d69399e0d68f",
+    shared: "df850d89ff94cb8e67e97530225e7465a0f2e0396d927238f55f4f4059884ac2",
     kit: "a8ffb1de7387cdd9a71da8d7424580897eeded897e8baf13372a2420dc46c4c2",
   },
   roguelike: {
-    shared: "156d54cb08234239896eeb4bcd9b06ce1cdcbd6abfdcfe39165a65a3655f7650",
+    shared: "6d8d44a5273353d2f897232de741e18208a8177c0ab3d4299a3eba4fdf061fd0",
     kit: "4afd197f311e1d295953fe6c9ac14824a45717b664ec5549628768b9901da7ab",
   },
   rpg: {
-    shared: "1464fe98d3500e6412880bcc560a3fc7b54e5f7e7aad4aa16f26cadf1d5d1bcd",
+    shared: "53153b4414bbfc31a7081a20f98ddede2573b5acb97871c54f4336fad41c702b",
     kit: "5ccc035b1014d0a2578b666616e70a4d30ba3c7e2196b89fafe5d7047a2bdc13",
   },
   rts: {
-    shared: "b483c7ab5d1153bcccf85afbdf40c8ad25999c94ea474cb71046a32e27d40ce3",
+    shared: "36f7d2b8cb65f508e8f0fc2483b5e73e002624fbae494ee2faec92132ccfb6eb",
     kit: "ad9ad313ab09faf1da53882dd4654bc38452f877c0fedd9a68551292c872f9d4",
   },
   runner: {
-    shared: "aded7e04e9492d7bc7ed84e955cf9b6b072c70719e7788ffef3b61c9a96ddcbc",
+    shared: "63079e202d5f0b2846acd0c14c4c90341f424dbfd1b89254452cf8c417545440",
     kit: "a34be3e21aa0dba81fb3c9cd7a3a1bf7ce006b0396998991782e28d9d7134122",
   },
   sailing: {
-    shared: "e04ca9c2aec2726d4c934d0d19f5077c78e09380ebfc0ff3bf804f14b344296d",
+    shared: "98c031f87c70ab0cc092544c7efe5bcf0a379697e5fe2174e585144f517ab71d",
     kit: "95082586af97d594aaa1435569593309e78c817f2246dc8b6c1cf3f5b1d3098c",
   },
   shooter: {
-    shared: "30135943335abca6cf35963458bed3b7f523eef43698e1b143d2f630382a7d85",
+    shared: "e8f76b32c7ce8a41414479772a0254d611bd8f56d570010df1208ef95a7032f2",
     kit: "c9e07a6aa432b5b83115e702e68ebdfdcafe6aeaf14a8fe3d8ef0518aa556b5c",
   },
   snow: {
-    shared: "fd710b62ff40498614dfbb4ad81cd8d407288efd0ea089814ae248eec47588b4",
+    shared: "80300b8b8697cea7f58eb5cfec779ed6a7ad8e1134e0f681073c3e866fe8972f",
     kit: "ebe940cf959f819e2c6d8e43a00e7324a2b695e0a89c3dc8dfc3ceb911579b36",
   },
   "squad-commander": {
-    shared: "bd5c87b6d6444c33dfb850ffac0561806c446bec60099000a0e6c0996193eb41",
+    shared: "8702915aa8987bcd059b7ca0e88e6540aa2b36af21b5a90abdb4c854f1d2e379",
     kit: "bb5ef3d15d30220e28f3c7c56e8008453a27e609e032050a218faa8330c701f2",
   },
   starter: {
-    shared: "df0bee3f50d304dc83ab160fcbd39ac6ecdddbee83305e08bb371a208443e129",
+    shared: "6a21c20bd29460fa92a64fb2d4d7ecf8634e8623aed7765661fc9928742d8256",
     kit: "88c5ed309fa323bbe5774d845338827e2c2020c73326dcf321670ae3b019abc3",
   },
   stealth: {
-    shared: "b5fe31b39c942ab4f75b510869f342fe56da68f5809caec57f857bccc62d6ec1",
+    shared: "772750a855afe7f710df03bcef0fb5c3b4230c8c0e29d5320d7746fdda7f3e9c",
     kit: "1af4e7e721c938472ce85743dcc5fbaacea043cdc5ae2eef18a431f07938652e",
   },
   "survival-crafting": {
-    shared: "65d54f82e67b266fc6706a150f2364efc9432fc393cb84e4862b6fe958fadbad",
+    shared: "4324f37ca36edf6e3ff3dea034a2b62d6675c2418b3e9caafe87c05c6c6ca138",
     kit: "3d6844fd608cb46cadc03fdd5f60b43285d154ccf927e8528bca17186e7c4c9b",
   },
   "survival-horror": {
-    shared: "e29b8a4aa192f951b70297d634552463b99efde2850a820e5d400d1624d06e3f",
+    shared: "c44b0e41c650eb5331ccc138890b9658469aa7bcd2da0e82d153d421b8ec9130",
     kit: "1d4dd6e21c9b5019b7b2367588e01c37649c76ce550d7f941f06c3b85ba9459e",
   },
   "tomb-explorer": {
-    shared: "946ea2ed56cd3c9fa366361902eccdfa6763bc54fe66ddbde602cc95cb7861b4",
+    shared: "9d55fa17c7cc78600a7ca9be77ee1bcaa217e533ba71ee9d041452ccbdd03a46",
     kit: "d5fa169c97a5788010118bf6f03a5ecf746418b79b1a40ec24d9ef5c8dd1f597",
   },
   "tower-defense": {
-    shared: "4edf912b19f63dc107965ea786e098cf4968ae748f494ebdb1f40db832c84413",
+    shared: "582ae42c3efcb1409b074126101ac277e5c7907722c647a19ca7314dde71143e",
     kit: "0a8365ad968ed63a30b7053520bf1294b6eb0943fed170ce79f49b5b8e4ca33b",
   },
   "turn-based-tactics": {
-    shared: "6873be07fb4d77f06f3b65b0a5be15990611083d16ba7af2ce20fa8bc5723e90",
+    shared: "7605b6df333c5790e68976fb714c488d3e1fc5b0e97548e7c1cc1a7d8c72f743",
     kit: "418afdd87f19b675079f58faa4b0bba972da4b57485df14fc8901cf5c0c13932",
   },
   // scaffold-pin:end

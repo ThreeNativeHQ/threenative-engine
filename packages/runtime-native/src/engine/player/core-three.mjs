@@ -28,7 +28,6 @@ export const {
   Bone,
   Box3,
   BoxGeometry,
-  BufferAttribute,
   BufferGeometry,
   Camera,
   CapsuleGeometry,
@@ -62,7 +61,6 @@ export const {
   Group,
   HemisphereLight,
   IcosahedronGeometry,
-  InstancedBufferAttribute,
   InstancedMesh,
   LOD,
   LatheGeometry,
@@ -166,6 +164,60 @@ export {
   Texture,
   TextureLoader,
 } from "./core-textures.mjs";
+
+// three keeps the typed array a BufferAttribute is handed, so a game writes it and sets
+// `needsUpdate`. The engine copies it at construction; `needsUpdate` sends the elements the game
+// changed since the last sync and writes the engine's own changes (setX, computeVertexNormals)
+// back into it, so neither side's write is lost. `array` stays the view over engine storage.
+const attributeSources = new WeakMap();
+function syncAttributeSource(attribute) {
+  const entry = attributeSources.get(attribute);
+  if (!entry) return;
+  const { source, synced } = entry;
+  const view = attribute.array;
+  // setArray or a resize replaced the storage: the handed array no longer describes it.
+  if (!view || view.length !== source.length) return void attributeSources.delete(attribute);
+  for (let i = 0; i < source.length; i++) {
+    const wrote = source[i];
+    const was = synced[i];
+    if (wrote !== was) {
+      view[i] = wrote;
+      synced[i] = wrote;
+    } else if (view[i] !== was) {
+      source[i] = view[i];
+      synced[i] = source[i];
+    }
+  }
+}
+function attributeKeepingSource(Native) {
+  const nativeNeedsUpdate = (() => {
+    for (let proto = Native.prototype; proto; proto = Object.getPrototypeOf(proto)) {
+      const found = Object.getOwnPropertyDescriptor(proto, "needsUpdate");
+      if (found?.set) return found.set;
+    }
+    throw new Error(`TN_NATIVE_ATTRIBUTE_SOURCE: ${Native.name} has no needsUpdate setter`);
+  })();
+  Object.defineProperty(Native.prototype, "needsUpdate", {
+    configurable: true,
+    set(value) {
+      if (value) syncAttributeSource(this);
+      nativeNeedsUpdate.call(this, value);
+    },
+  });
+  function Attribute(array, ...rest) {
+    const attribute = Reflect.construct(Native, [array, ...rest], new.target ?? Attribute);
+    if (ArrayBuffer.isView(array) && !(array instanceof DataView))
+      attributeSources.set(attribute, { source: array, synced: array.slice() });
+    return attribute;
+  }
+  Attribute.prototype = Native.prototype;
+  // The adapter finds the engine class a subclass constructs by walking new.target's prototype chain.
+  Object.setPrototypeOf(Attribute, Native);
+  Object.defineProperty(Attribute, "name", { value: Native.name });
+  return Attribute;
+}
+export const BufferAttribute = attributeKeepingSource(globalThis.BufferAttribute);
+export const InstancedBufferAttribute = attributeKeepingSource(globalThis.InstancedBufferAttribute);
 
 // The binding registry represents the stateless namespaces as native objects.
 // With JS math (the player's default) the global is three's own namespace object; otherwise a bound class.

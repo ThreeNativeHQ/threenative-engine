@@ -1,4 +1,4 @@
-// The reference study's audio maths, transcribed out of `/home/joao/Downloads/tempest.html`
+// The reference study's audio maths, transcribed out of the `tempest.html` reference study
 // (`class StormAudio`, lines 551-583) so `make-storm-audio.mjs` can bake it offline.
 //
 // Every constant below is the source's, character for character, and every line of the two

@@ -251,6 +251,11 @@ export class RigidBody3D {
     this.#lastPosition.z = z;
   }
 
+  /** True once `dispose` ran; the body no longer exists in the simulation. */
+  get disposed(): boolean {
+    return this.#disposed;
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
