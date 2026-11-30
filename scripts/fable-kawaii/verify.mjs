@@ -1,7 +1,8 @@
 // Vision check (PRD-950): node verify.mjs --dest <publish dir> [--concurrency 8]
 // The text labeler never sees the shape. A cheap vision model names every preview blind (no proposed
 // label, so it cannot just agree); when it disagrees with the text label or calls the prop a fragment,
-// a stronger vision model arbitrates. Fragments are dropped, wrong labels replaced (files renamed).
+// DeepSeek V4.1 Flash (max) gets a forced choice between both names, "fragment" and "other", in a shuffled order
+// and with no hint of which name came from the code (an arbiter told so kept the code name 63/70 times).
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -30,7 +31,7 @@ for (let i = 2; i < process.argv.length; i++)
   if (process.argv[i].startsWith("--")) args[process.argv[i].slice(2)] = process.argv[i + 1];
 const dest = path.resolve(args.dest ?? "");
 const BLIND = "mimo-v2.6-flash";
-const ARBITER = "gemini-4-argon";
+const ARBITER = "deepseek-v4.1-flash";
 const concurrency = Number(args.concurrency ?? 8);
 if (!args.dest) throw new Error("--dest is required");
 
@@ -46,15 +47,18 @@ const RULES = `- complete: a whole, recognizable object worth listing in an asse
 const blindPrompt = `This is a render of ONE 3D prop from a stylized kawaii game asset pack. What is it?
 Answer with JSON only: {"complete": true|false, "label": "...", "category": "...", "description": "..."}
 ${RULES}`;
-const arbiterPrompt = (
-  row,
-  blind,
-) => `This is a render of ONE 3D prop from a stylized kawaii game asset pack.
-Two labelers disagree. A: "${row.label}" (read from the scene code; it may use the author's intent or a wrong name).
-B: "${blind.label}" (from a quick look at the image). Decide what the image shows.
-Answer with JSON only: {"complete": true|false, "label": "...", "category": "...", "description": "..."}
-Use A's wording when it fits what is shown, B's when it fits better, or a new label.
+const arbiterPrompt = (row, blind) => {
+  const names = [row.label, blind.label].sort(() => Math.random() - 0.5);
+  return `This is a render of ONE 3D prop from a stylized kawaii game asset pack. Which fits best?
+1. "${names[0]}"
+2. "${names[1]}"
+3. FRAGMENT: a part of an object, a lone slab/rod/disk, a featureless blob, oval or bean shape, a scatter of bits, a terrain chunk.
+4. OTHER: a whole object that neither name describes.
+Look at the shape and colors, not at how plausible a name sounds. A smooth blob with no features is 3, whatever the names say.
+Answer with JSON only: {"choice": 1|2|3|4, "complete": true|false, "label": "...", "category": "...", "description": "..."}
+complete is false for choice 3. label is the chosen name for 1 or 2, your own 1-4 word Title Case name for 4.
 ${RULES}`;
+};
 
 function parse(text) {
   const json = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
@@ -71,6 +75,8 @@ async function ask(model, text, preview) {
   const image = (await readFile(path.join(dest, preview))).toString("base64");
   const body = {
     model,
+    // biome-ignore lint/style/useNamingConvention: OpenAI wire format
+    ...(model.startsWith("deepseek") ? { reasoning_effort: "max" } : {}),
     messages: [
       {
         role: "user",

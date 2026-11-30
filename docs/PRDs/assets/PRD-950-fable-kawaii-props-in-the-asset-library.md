@@ -50,7 +50,7 @@ the shared Cloudflare catalog (owner, 2026-11-30: "to put these glbs on the CF a
 - [x] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 20/20 scenes labeled, 0 aborted
 - [x] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 266 candidates → 106 rows (155 dropped by label, 5 by tris)
 - [x] Previews: one PNG per published prop. proof: pilot5 106/106 previews rendered
-- [x] `verify.mjs`: a vision model names each preview blind; a disagreement goes to an arbiter; fragments drop, wrong labels relabel. proof: pilot5 106 checked → 93 kept, 7 relabeled, 6 dropped, $0.50
+- [x] `verify.mjs`: mimo names each preview blind; a disagreement goes to DeepSeek V4.1 Flash max as a shuffled forced choice (code name, blind name, fragment, other) with no hint which name is the code's. proof: pilot 106 rows, $0.07; leanpi judge on the output: labels 100/104 CORRECT-or-near (96 %), objects 100/104 GOOD. The earlier gemini arbiter scored 92 % at $0.50.
 - [x] Judge: labels match the preview images and kept props are GOOD. proof: leanpi DeepSeek V4.1 Flash max judge, 7 sheets, 100 tiles: objects 97 GOOD / 3 FRAGMENT (target 80 %), labels 92 CORRECT / 6 WRONG / 2 VAGUE (target 85 %), category 100 OK, 1 absurd height (bee 0.6 m). The 3 fragments (blob "shells", L4_7035) are dropped before the seed.
 
 ## Acceptance criteria
@@ -61,8 +61,7 @@ the shared Cloudflare catalog (owner, 2026-11-30: "to put these glbs on the CF a
 
 ## Known gaps
 
-- `asset_search` (external asset MCP) does not list `origin: custom` CF rows; agents reach the props through the Asset Library. A provider for them is an asset-MCP change plus the release chain.
-- `verify.mjs` arbiter (gemini-4-argon) mostly keeps the code label: it passed the 3 blob "shells" the judge caught. Pilot cost $0.50 for 106 rows.
+- `asset_search` finds the props through the asset MCP `threenative` provider (Worker `/api/assets/cache/search`): `threenative-asset-mcp@0.24.0` returns "Kawaii Duckling" [MIT] for "kawaii duckling". Its titles are the whole prompt (label + description + metadata suffix).
 
 - Reassembly of L4_6982 (D6) loses a gold wire wheel and shows a dark lawn square (polygonOffset overlay). Neither sits in a shipped prop cluster.
 
