@@ -39,7 +39,7 @@
         "component": "groundY",
         "gte": -0.3,
         "lte": 0.3,
-        "allowTrivial": "The capsule's origin is the waist, so the feet sit 0.8 m below it; a ground line near zero after 600 ticks proves the hero stands on the floor and is not floating a body-length above it."
+        "allowTrivial": "The capsule's origin is the waist, so the feet sit 0.8 m below it; a ground line near zero after 600 ticks proves the hero stands on the island floor and is not floating a body-length above it."
       },
       {
         "entity": "course",
@@ -49,9 +49,15 @@
       },
       {
         "entity": "course",
+        "component": "crowded",
+        "equals": 0,
+        "allowTrivial": "A layout check measured once at load: no coin, gem or Sunseed sits within 1 m of a tree, rock, bush or hedge."
+      },
+      {
+        "entity": "course",
         "component": "reliefMetres",
         "gte": 8,
-        "allowTrivial": "Measured once at load: the land climbs at least 8 m from the shore to the plateau, so the island is hills and not a flat drum."
+        "allowTrivial": "Measured once at load: the land climbs at least 8 m from the shore to the castle plateau, so the island is hills and not a flat drum."
       },
       {
         "entity": "course",
@@ -65,6 +71,30 @@
         "component": "levelShare",
         "lte": 0.5,
         "allowTrivial": "Measured once at load: at most half the land is dead level; the rest is the terrain's own relief round the routes."
+      },
+      {
+        "entity": "course",
+        "component": "castleParts",
+        "gte": 6,
+        "allowTrivial": "Measured once at load: the keep on the plateau is built (stone, roofs, door and windows, sprout relief, windmill sails, flag)."
+      },
+      {
+        "entity": "course",
+        "component": "grassTufts",
+        "gte": 5000,
+        "allowTrivial": "Measured once at load: the meadow holds at least 5000 tufts at the running tier, the low tier's share included."
+      },
+      {
+        "entity": "course",
+        "component": "pathPebbles",
+        "gte": 400,
+        "allowTrivial": "Measured once at load: the dirt path is strewn with at least 400 pebbles."
+      },
+      {
+        "entity": "course",
+        "component": "signposts",
+        "equals": 1,
+        "allowTrivial": "Measured once at load: the wooden arrow sign stands beside the path near spawn."
       }
     ],
     "movement": {

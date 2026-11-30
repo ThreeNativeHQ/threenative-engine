@@ -1,15 +1,16 @@
 // Generated for you. Keep these roles coherent when you change the look.
-// Neutral greys carry the room; colour identifies tasks and plot state.
+// Green carries the ground, brown the earth and the wood, one saturated orange marks what you can use.
 export const palette = {
   /** Light grid: the grass and the ground around the field. */
-  floor: 0xb4b1ae,
-  /** Dark grid: the house, the fence, the bin and the stall. */
-  structure: 0x747578,
+  floor: 0x8fae5c,
+  /** Wood grid: the house, the fence, the bin and the stall. */
+  structure: 0x9a7650,
   /** The metre line both grids are drawn in. */
-  gridLine: 0x4f5155,
+  gridLine: 0x587038,
   /** The one saturated colour: the bin, the stall, the bed and anything else you can use. */
   accent: 0xe8761e,
-  water: 0x3b7fb8,
-  /** Dry soil. Wet soil uses a darker shade of this colour. */
+  /** Tilled soil. `materials.ts` darkens it for the wet grid. */
   soil: 0x8a6240,
+  /** The sky's own horizon: distance fades into this, and it is the loading backdrop. */
+  horizon: 0xb4c4d6,
 } as const;

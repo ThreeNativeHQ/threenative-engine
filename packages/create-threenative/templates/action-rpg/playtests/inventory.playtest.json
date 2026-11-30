@@ -109,7 +109,7 @@
     ],
     "hud": [
       { "id": "run-hud", "equals": "grid dungeon / action rpgroom 1 / 3defeated 1" },
-      { "id": "inventory-items", "equals": "Upgraded sword x1Health potion x15" }
+      { "id": "inventory-items", "equals": "Ember Blade x1Red Potion x15" }
     ],
     "components": [
       {

@@ -26,10 +26,11 @@ export function setupLighting(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
 
-  // Cool sky and floor bounce separate the grid surfaces in shadow.
+  // Sky above, floor bounce below, both cold and both very quiet.
   scene.add(new HemisphereLight(0x5a7cc0, 0x26324a, 1.1));
 
-  // One high key keeps the contact shadows pointing in the same direction.
+  // The key. Warm, high, and from the lantern side, so crate tops catch a little of the same
+  // colour the plaster does and the shadows all fall the same way.
   const key = new DirectionalLight(0xffe2c0, 1.8);
   key.position.set(-7, 15, 5);
   key.castShadow = true;
@@ -45,11 +46,14 @@ export function setupLighting(
   key.shadow.camera.top = extent;
   key.shadow.camera.bottom = -extent;
   key.shadow.bias = -0.0006;
-  // Keep contact shadows attached as the light grazes a crate.
+  // Rounded geometry self-shadows at grazing angles without this, and the bias alone would have
+  // to grow big enough to detach the contact shadow under every crate.
   key.shadow.normalBias = 0.035;
   scene.add(key);
 
-  // The low rim separates the shadowed sides of adjacent crates.
+  // The rim: cold, low and shadowless, from the far corner the lanterns never reach. A crate's
+  // shadowed side is otherwise the same black as the floor it stands on, and the pile stops
+  // reading as forty separate boxes.
   const rim = new DirectionalLight(0x6f9aea, 0.7);
   rim.position.set(9, 5, -7);
   scene.add(rim);

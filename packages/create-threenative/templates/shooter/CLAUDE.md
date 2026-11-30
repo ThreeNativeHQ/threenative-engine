@@ -3,7 +3,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (First-person shooter, the shooter kit)
 
-Counter-Strike and Quake III style arena shooter on a grey grid: patrolling soldiers, hold-to-fire rifle with recoil, aim down the sights, reload, crouch, stairs, decks and scoring plates. Routing words: shooter, counter-strike, cs, quake, fps, first-person-shooter. `CLAUDE.md` is a copy of this file.
+Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you. Routing words: shooter, counter-strike, cs, quake, fps, first-person-shooter. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,13 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `main.ts`, `postPhysics.ts`, `render/`, `scenes/`, `state.ts`, `surfaces.ts`, `ui/`, `worker-page.ts`, `worker.ts`.
-42 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+38 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-shooter.md`.
 <!-- /shared -->
 
-This game owns the arena (`src/render/town.ts`), soldiers and rifle; 12 hits win, zero health or time fails.
-Keys: WASD move; mouse look; Space/click fire; F/right click aim; R reload; G grenade; Shift sprint; C crouch; Enter restart.
+A 105-second round in a procedurally built 84 m waterfront town: 12 hits complete it, zero health or an expired clock fails it, Enter restarts. Mouse looks; WASD or arrows move.
+This repository owns the town, soldiers, rifle, HUD and look.
 
 <!-- shared: kit-commands -->
 ## Commands

@@ -51,7 +51,7 @@
         "id": "state",
         "path": "gathered",
         "gte": 1,
-        "allowTrivial": "Ten workers the world seeds are already mining, so any banked ore proves the harvest cycle ran rather than a counter being painted."
+        "allowTrivial": "The ten Surveyors the world seeds are already mining, so any banked ore proves the harvest cycle ran rather than a counter being painted."
       }
     ]
   }

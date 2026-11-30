@@ -3,8 +3,6 @@
  * nodes, banks and orders. Pure data — no renderer, no DOM, no canvas.
  */
 
-import type { IPlayerResearch } from "./research.js";
-
 export type UnitType =
   | "worker"
   | "ranger"
@@ -67,7 +65,7 @@ export interface IUnitDef {
 
 export const TYPES: Record<EntityType, IUnitDef> = {
   worker: {
-    name: "Worker",
+    name: "Surveyor",
     role: "Utility drone",
     hp: 65,
     speed: 6.1,
@@ -83,7 +81,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     producer: "core",
   },
   ranger: {
-    name: "Rifle Infantry",
+    name: "Vanguard",
     role: "Assault infantry",
     hp: 100,
     speed: 5,
@@ -100,7 +98,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     producer: "barracks",
   },
   tank: {
-    name: "Siege Tank",
+    name: "Bastion",
     role: "Siege crawler",
     hp: 320,
     speed: 3.25,
@@ -118,7 +116,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     shot: "shell",
   },
   hover: {
-    name: "Hover Vehicle",
+    name: "Spectre",
     role: "Strike skimmer",
     hp: 155,
     speed: 7.4,
@@ -134,7 +132,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     producer: "factory",
   },
   core: {
-    name: "Headquarters",
+    name: "Command Core",
     role: "Headquarters",
     hp: 1800,
     building: true,
@@ -159,7 +157,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     trains: ["ranger", "medic"],
   },
   factory: {
-    name: "Vehicle Factory",
+    name: "War Foundry",
     role: "Vehicle production",
     hp: 1000,
     building: true,
@@ -183,7 +181,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     cap: 12,
   },
   refinery: {
-    name: "Gas Extractor",
+    name: "Extractor",
     role: "Gas harvesting site",
     hp: 600,
     building: true,
@@ -194,7 +192,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     time: 13,
   },
   turret: {
-    name: "Defense Turret",
+    name: "Sentinel",
     role: "Automated defense",
     hp: 550,
     building: true,
@@ -208,7 +206,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     time: 14,
   },
   fighter: {
-    name: "Fighter",
+    name: "Raptor",
     role: "Air superiority fighter",
     hp: 190,
     speed: 10.5,
@@ -229,7 +227,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     shot: "missile",
   },
   bomber: {
-    name: "Bomber",
+    name: "Aurora",
     role: "Ground-attack bomber",
     hp: 330,
     speed: 6.4,
@@ -250,7 +248,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     shot: "bomb",
   },
   flak: {
-    name: "Anti-Air Vehicle",
+    name: "Warden",
     role: "Mobile anti-air missiles",
     hp: 210,
     speed: 4.7,
@@ -268,7 +266,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     shot: "missile",
   },
   medic: {
-    name: "Repair Unit",
+    name: "Mender",
     role: "Ground-unit repair support",
     hp: 105,
     speed: 5.5,
@@ -286,8 +284,8 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     producer: "barracks",
   },
   starport: {
-    name: "Airfield",
-    role: "Aircraft production · needs Vehicle Factory",
+    name: "Skyport",
+    role: "Aircraft production · needs War Foundry",
     hp: 1100,
     building: true,
     r: 4.6,
@@ -299,8 +297,8 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     requires: "factory",
   },
   bunker: {
-    name: "Bunker",
-    role: "Garrison for 4 rifle infantry",
+    name: "Citadel Bunker",
+    role: "Garrison for 4 Vanguards",
     hp: 950,
     building: true,
     r: 3.1,
@@ -315,7 +313,7 @@ export const TYPES: Record<EntityType, IUnitDef> = {
     targets: ["ground", "air"],
   },
   antiair: {
-    name: "Anti-Air Turret",
+    name: "Skyguard",
     role: "Long-range air defense",
     hp: 620,
     building: true,
@@ -351,7 +349,7 @@ export const COMMAND_KINDS: readonly string[] = [
 export type Order =
   | { kind: "idle" }
   | { kind: "hold" }
-  | { kind: "move"; x: number; z: number; pace?: number }
+  | { kind: "move"; x: number; z: number }
   | { kind: "attackMove"; x: number; z: number }
   | { kind: "attack"; id: number }
   | { kind: "gather"; id: number; phase: "out" | "return" }
@@ -404,7 +402,6 @@ export interface IPlayer {
   resources: IBank;
   gathered: IBank;
   spent: IBank;
-  research: IPlayerResearch;
   eliminated: boolean;
   visible: Uint8Array;
   explored: Uint8Array;

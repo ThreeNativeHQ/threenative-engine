@@ -16,14 +16,9 @@ const game = defineGame<GameState, IPhysicsContext>({
       right: ["ArrowRight", "KeyD"],
       up: ["ArrowUp", "KeyW"],
     },
-    // Crouch is the slide on the ground (jump out of it: long jump) and the ground pound in the air.
-    crouch: { buttons: [1], keys: ["KeyC", "ControlLeft"] },
     dash: { buttons: [7], keys: ["ShiftLeft", "ShiftRight"] },
     jump: { buttons: [0], keys: ["Space"] },
     restart: { keys: ["KeyR"] },
-    // Playtest stations: answered only under a playtest runner (see `STATION_KEYS` in Play.ts).
-    station1: { keys: ["Digit1"] },
-    station2: { keys: ["Digit2"] },
   },
   plugins: [rapier({ gravity: { x: 0, y: -38, z: 0 } }), playtest({ events })],
   display: config.display,

@@ -86,7 +86,7 @@
         }
       },
       {
-        "entity": "star.summit",
+        "entity": "seed.summit",
         "at": {
           "x": 0,
           "y": 0.9,
@@ -163,7 +163,7 @@
       },
       {
         "id": "state",
-        "path": "stars",
+        "path": "seeds",
         "equals": 2,
         "changed": true
       },

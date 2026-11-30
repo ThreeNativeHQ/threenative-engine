@@ -21,7 +21,7 @@ function Heart({ fill }: { fill: number }) {
 
 /**
  * The one HUD, the same file on every target. It reads published state and nothing else; the
- * bridge flushes about every 100 ms, so the hero's per-frame feel is never read from here.
+ * bridge flushes about every 100 ms, so Wren's per-frame feel is never read from here.
  */
 export function Hud() {
   const state = useUiState<GameState>();
@@ -49,7 +49,7 @@ export function Hud() {
           </b>
         </span>
         {state.sword ? (
-          <span className="text-lume">Sword</span>
+          <span className="text-lume">Ember Blade</span>
         ) : (
           <span className="text-text/70">open the chest (E), then click to slash</span>
         )}

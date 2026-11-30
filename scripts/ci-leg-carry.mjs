@@ -197,8 +197,8 @@ export function reaches(leg, path, isProse) {
     return false;
   if (leg.inputs === "template" && (PACKAGE_SPECS.test(path) || DOCS.test(path))) return false;
   const kit = TEMPLATE_DIR.exec(path)?.[1];
-  // The native legs read several kits directly: `examples/native-smoke` reads templates/minimal, so
-  // every kit path reaches a native leg.
+  // The native legs read several kits directly: `examples/native-smoke` reads templates/minimal, and
+  // a native-engine test reads templates/sailing/assets/ship.glb.
   if (kit === undefined || leg.inputs === "native") return true;
   // A scaffold copies render sources from starter into other kits and reads every kit manifest.
   return kit === leg.value || kit === "starter" || path.endsWith("/kit.json");

@@ -6,7 +6,7 @@ import type { GameCtx } from "./Hero.js";
 export type ChestContents = "sword" | "key";
 
 /**
- * A chest the hero opens with `interact`. It gives what it holds once; once the lid is up it waits a
+ * A chest Wren opens with `interact`. It gives what it holds once; once the lid is up it waits a
  * moment and sinks into the floor, so an emptied chest never clutters a room or a fight.
  */
 export class Chest {

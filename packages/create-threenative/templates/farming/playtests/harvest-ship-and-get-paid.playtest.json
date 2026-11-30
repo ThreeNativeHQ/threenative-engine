@@ -497,22 +497,6 @@
         "entity": "player",
         "minCount": 1
       }
-    ],
-    "components": [
-      {
-        "entity": "player",
-        "component": "clip",
-        "atSteps": [
-          {
-            "label": "pick",
-            "equals": "PickUp_Table"
-          },
-          {
-            "label": "carried",
-            "equals": "Spell_Simple_Idle_Loop"
-          }
-        ]
-      }
     ]
   }
 }

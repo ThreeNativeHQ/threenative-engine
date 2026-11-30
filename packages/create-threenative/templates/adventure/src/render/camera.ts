@@ -3,45 +3,45 @@
 // A third-person follow camera, written from `afterPhysics` in `scenes/Play.ts`, so it frames
 // where the body ended up this step rather than where it was. It owns no target logic: it reads
 // the lock-on's target, if there is one, and eases its yaw onto the line from that target through
-// the hero. Unlocked, it holds its yaw (it starts looking north) until the mouse turns it or the lock
-// button, pressed with nothing to lock, swings it behind the hero: "up" on the stick keeps its meaning until the player asks
+// Wren. Unlocked, it holds its yaw (it starts looking north) until the mouse turns it or the lock
+// button, pressed with nothing to lock, swings it behind Wren: "up" on the stick keeps its meaning until the player asks
 // for a new one.
 //
-// Locked, it frames the fight the way Ocarina does: it slides over the hero's shoulder, drops,
-// backs off for a tall or a close target, and aims part of the way toward the target, so the hero
+// Locked, it frames the fight the way Ocarina does: it slides over Wren's shoulder, drops,
+// backs off for a tall or a close target, and aims part of the way toward the target, so Wren
 // stands in the lower third and never hides what she fights. Its yaw, the one the stick reads,
 // does not change: the shoulder offset and the aim only move the picture. Then it measures the
-// picture: when the hero or the target would leave the frame, it turns the lens onto both of them and
+// picture: when Wren or the target would leave the frame, it turns the lens onto both of them and
 // widens it, up to `FIT.maxFov`, until both fit.
 //
-// Then it checks the picture itself: while walls fill the front half of the way to the hero (a doorway
+// Then it checks the picture itself: while walls fill the front half of the way to Wren (a doorway
 // behind her, the jamb of a nook she walks into), the arm shortens, so the camera follows her
 // through instead of filming her past the stone.
 import { Box3, MathUtils, type PerspectiveCamera, Quaternion, Vector3 } from "three";
 
 const DISTANCE = 5.6;
 const HEIGHT = 2.6;
-/** Where it aims, above the body origin (the hero's waist): her shoulders. */
+/** Where it aims, above the body origin (Wren's waist): her shoulders. */
 const AIM_HEIGHT = 0.9;
 /** Yaw ease rate, per second. */
 const YAW_RATE = 4;
 /**
  * Ease rate, per second, of the camera's place and of the lock's orbit into the fight framing: a
- * lock that started on the fight line is off it within a few ticks, so the hero never hides the target.
+ * lock that started on the fight line is off it within a few ticks, so Wren never hides the target.
  */
 const FRAME_RATE = 10;
 /** Distance kept in front of a wall the arm would pass through. */
 const WALL_MARGIN = 0.35;
 /** The most a pulled-in camera climbs above its usual height, unlocked. */
 const MAX_CLIMB = 1.6;
-/** The least height kept over the ground under the lens, so a slope behind the hero never swallows it. */
+/** The least height kept over the ground under the lens, so a slope behind Wren never swallows it. */
 const GROUND_CLEARANCE = 0.45;
 /** The shortest arm, in metres. */
 const MIN_ARM = 0.6;
 /** How much the arm shortens per try while walls clutter the view. */
 const ARM_STEP = 0.75;
 /**
- * The most of the view (a 6 by 4 grid of rays) that walls in the front `reach` of the way to the hero
+ * The most of the view (a 6 by 4 grid of rays) that walls in the front `reach` of the way to Wren
  * may cover before the arm shortens: stricter than the playtests' half-way and 20%, for margin.
  */
 const CLUTTER = { reach: 0.6, share: 2 / 24 };
@@ -52,23 +52,23 @@ const LOOK_RADIANS_PER_PIXEL = 0.0035;
  * The fastest the view may turn, in radians per second (140°/s, about 2.3° a 60 Hz tick): a lock,
  * a target switch or a boss charging past swings the picture no faster, so it reads instead of
  * smearing. A snap (respawn, room change) is a cut and ignores it. So does the mouse: the cap holds
- * back the camera's own swings, never a turn the player asked for, or the camera would orbit the hero
+ * back the camera's own swings, never a turn the player asked for, or the camera would orbit Wren
  * at once while the picture lagged and she slid out of the frame.
  */
 const MAX_TURN = MathUtils.degToRad(140);
 /** Seconds after a mouse movement that the view turns as fast as the arm follows the yaw. */
 const LOOK_HOLD = 0.6;
-/** the hero's body around her origin (her waist), for the framing: soles to the top of her cap. */
+/** Wren's body around her origin (her waist), for the framing: soles to the top of her cap. */
 const HERO = { below: 0.85, above: 0.95, radius: 0.35 };
 /** Locked framing: both bodies stay inside `share` of the frame, the lens never wider than this. */
 const FIT = { share: 0.8, maxFov: 75 };
 
 /** The locked framing: every number a fight's picture depends on. */
 const LOCK = {
-  /** Metres beside the hero, over her shoulder on the side the camera orbits to. */
+  /** Metres beside Wren, over her shoulder on the side the camera orbits to. */
   shoulder: 0.7,
   /**
-   * Radians the camera swings round the hero to her right while it keeps aiming down the fight: the
+   * Radians the camera swings round Wren to her right while it keeps aiming down the fight: the
    * shoulder offset alone leaves a target 3-8 m ahead behind her on screen. A far target needs
    * `orbit`; each metre closer than `orbitFrom` adds `orbitPerMetre`, up to `orbitMax`.
    */
@@ -78,7 +78,7 @@ const LOCK = {
   orbitMax: 0.75,
   /**
    * A target taller than `bigAt` metres (the Warden) swings on faster, `bigPerMetre`, up to
-   * `bigOrbitMax` (from 2.8 m in), so its chest reads beside the hero, not behind her: a sideways
+   * `bigOrbitMax` (from 2.8 m in), so its chest reads beside Wren, not behind her: a sideways
    * step or a higher camera barely moves a 9 m arm's picture. 65° is measured: a narrower orbit
    * lets her cover over a third of the chest ring, a wider one turns the ring edge-on. A small
    * target keeps the gentle ramp: on the steep one a bat swooping past her comes round to the
@@ -89,17 +89,17 @@ const LOCK = {
   bigOrbitMax: MathUtils.degToRad(65),
   /** Metres added to the arm while locked. */
   back: 1,
-  /** Metres added when the target is closer than `closeAt`, so the hero never hides it. */
+  /** Metres added when the target is closer than `closeAt`, so Wren never hides it. */
   closeBack: 1.5,
   closeAt: 3,
-  /** Metres added per metre the target stands taller than the hero, up to `tallMax`. */
+  /** Metres added per metre the target stands taller than Wren, up to `tallMax`. */
   tallBack: 0.8,
   tallMax: 2,
   /** The arm never grows past this. */
   maxDistance: 9,
   /** How much lower than `HEIGHT` the camera sits. */
   drop: 0.6,
-  /** The share of the way the aim moves from the hero's shoulders toward the target's middle. */
+  /** The share of the way the aim moves from Wren's shoulders toward the target's middle. */
   aimPull: 0.45,
   /** The steepest the camera looks down at its aim. */
   maxPitch: MathUtils.degToRad(35),
@@ -126,7 +126,7 @@ export interface ILockFrame {
 }
 
 export interface IFollowCamera {
-  /** The yaw the camera sits at around the hero: 0 puts it south of her, looking north. */
+  /** The yaw the camera sits at around Wren: 0 puts it south of her, looking north. */
   readonly yaw: number;
   /** `watch`: a body kept in the picture with nothing locked, such as a boss that just woke. */
   update(focus: Vector3, lock: ILockFrame | undefined, dt: number, watch?: Box3): void;
@@ -222,9 +222,9 @@ export function setupCamera(
       }
     return walls / 24;
   };
-  // Locked, or with a boss awake (`watch`), turn the lens onto the hero and that body and widen it
+  // Locked, or with a boss awake (`watch`), turn the lens onto Wren and that body and widen it
   // until both fit; it eases at the camera's own rate, not the lock's, so a fight never opens with
-  // the hero's feet or the boss's head off the frame.
+  // Wren's feet or the boss's head off the frame.
   const frame = (focus: Vector3, box: Box3 | undefined, ease: number): void => {
     let fov = FOV;
     goalShift.set(0, 0, 0);
@@ -341,7 +341,7 @@ export function setupCamera(
         lock.bounds.getCenter(middle);
         const line = Math.atan2(focus.x - middle.x, focus.z - middle.z);
         // The cone opens only on the orbit's side: a yaw that drifted across the line would bring
-        // the picture back onto it, and the hero would hide the target.
+        // the picture back onto it, and Wren would hide the target.
         const off = MathUtils.euclideanModulo(yaw - line + Math.PI, Math.PI * 2) - Math.PI;
         const big = lock.bounds.max.y - lock.bounds.min.y > LOCK.bigAt;
         // A big target keeps orbit plus cone inside its orbit cap: the cone drifted the Warden's
@@ -358,7 +358,7 @@ export function setupCamera(
           MathUtils.clamp(tall * LOCK.tallBack, 0, LOCK.tallMax);
         extra += (Math.min(goal, LOCK.maxDistance - DISTANCE) - extra) * rate;
         // It orbits on the side of the fight line it already films from, so a new lock or a target
-        // switch never swings the picture across the line, where the hero would hide the target.
+        // switch never swings the picture across the line, where Wren would hide the target.
         const onLine = MathUtils.euclideanModulo(
           yaw + swing * locked - line + Math.PI,
           Math.PI * 2,

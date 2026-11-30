@@ -1,8 +1,8 @@
 {
   "name": "puzzle",
-  "title": "Crate-Push Puzzle",
-  "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
+  "title": "Physics puzzle",
+  "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
   "genre": "physics-puzzle",
-  "kit": true,
-  "aliases": ["box-push", "crate-push", "sokoban-style"]
+  "aliases": ["box-push", "crate-push", "sokoban-style"],
+  "kit": true
 }

@@ -99,13 +99,13 @@ function WaveBar({ state }: { state: GameState }) {
   );
 }
 
-function BuildMenu({ state }: { state: GameState }) {
+function Armory({ state }: { state: GameState }) {
   const send = useUiIntent();
   return (
     <div className={`${PANEL} p-3`}>
       <div className="mb-2 flex items-baseline justify-between px-1">
         <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
-          Build
+          Armory
         </div>
         <div className="text-[10px] text-muted">click a pad to build</div>
       </div>
@@ -211,7 +211,7 @@ function Strike({ state }: { state: GameState }) {
         ✦
       </span>
       <span>
-        <span className="block text-[13px] font-semibold text-text">Area strike</span>
+        <span className="block text-[13px] font-semibold text-text">Orbital strike</span>
         <span className="block text-[11px] text-muted">
           {state.strikeArmed
             ? "click the board to fire"
@@ -239,7 +239,7 @@ export function Hud() {
           <Stat id="balance" label="Credits" tone="text-gold" value={String(state.credits)} />
           <Stat
             id="lives"
-            label="Lives"
+            label="Reactor"
             tone={danger ? "text-danger" : "text-text"}
             value={`${state.lives}/25`}
           />
@@ -252,7 +252,7 @@ export function Hud() {
         <WaveBar state={state} />
       </div>
       <div className="absolute right-4 top-[92px] flex w-[256px] flex-col gap-2">
-        <BuildMenu state={state} />
+        <Armory state={state} />
         <Selection state={state} />
       </div>
       <div className="absolute bottom-4 left-4">

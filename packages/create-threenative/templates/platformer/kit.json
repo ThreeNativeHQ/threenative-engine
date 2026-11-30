@@ -1,7 +1,7 @@
 {
   "name": "platformer",
-  "title": "3D platformer",
-  "blurb": "A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash.",
+  "title": "Fox Dash",
+  "blurb": "A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump.",
   "genre": "platformer",
   "aliases": [
     "platformer",
