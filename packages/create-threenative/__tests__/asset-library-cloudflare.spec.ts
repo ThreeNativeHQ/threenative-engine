@@ -9,6 +9,7 @@ import { createAssetLibraryPlugin } from "../src/asset-library/plugin.js";
 const WEB_ENGINE_ID = "\0stand-in-web-engine";
 const OAK_UUID = "11111111-1111-4111-8111-111111111111";
 const COURTYARD_UUID = "22222222-2222-4222-8222-222222222222";
+const CARGO_UUID = "33333333-3333-4333-8333-333333333333";
 const OAK_BYTES = Buffer.from("glTF-fake-oak-glb");
 const COURTYARD_BYTES = Buffer.from("glTF-fake-courtyard-glb");
 
@@ -70,6 +71,17 @@ async function startMockCloudflare(): Promise<IMockCf> {
               license: "MIT",
               author: "threenative",
               byteSize: COURTYARD_BYTES.byteLength,
+            },
+            {
+              id: CARGO_UUID,
+              slug: "cargo-ship-catwalk",
+              prompt: "Grated catwalk bay (Access; cargo-ship; realistic, industrial, modern)",
+              tags: "cargo-ship realistic industrial modern",
+              type: "model",
+              origin: "procedural",
+              license: "MIT",
+              author: "threenative",
+              byteSize: 1024,
             },
           ],
         }),
@@ -194,6 +206,16 @@ describe("asset library cloudflare source", () => {
       name: "Sandstone Passage Arch",
       styleTags: ["realistic"],
     });
+    const catwalk = catalog.elements.find((e) => e.id === "cargo-ship-catwalk");
+    expect(catwalk).toMatchObject({
+      kind: "cloud-cargo-ship",
+      collection: "cargo-ship",
+      category: "Access",
+      name: "Grated catwalk bay",
+      styleTags: ["realistic"],
+      settingTags: ["industrial", "modern"],
+    });
+    expect(catalog.kinds["cloud-cargo-ship"]?.lazy).toBe(true);
     expect(catalog.collections["desert-courtyard"]).toBe("Desert Courtyard");
     expect(catalog.collections["shared-assets"]).toBe("Shared Assets");
     expect(catalog.kinds["cloud-desert-courtyard"]?.lazy).toBe(true);

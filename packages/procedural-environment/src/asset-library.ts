@@ -7,6 +7,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Outcrop from "../vendor/outcrop.js";
+import {
+  cargoShipAccent,
+  cargoShipCraneAngle,
+  cargoShipKind,
+  cargoShipLengths,
+} from "./cargo-ship.js";
 import { cityModules, cityRoadDefaults, cityRoadEdgeModules } from "./city.js";
 import {
   type CourtyardFinish,
@@ -331,6 +337,83 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         type: "toggle",
         default: false,
         only: workshopLitModules.map((id) => `workshop-${id}`),
+      },
+    ],
+    [cargoShipKind]: [
+      {
+        key: "accent",
+        label: "Safety or container paint",
+        type: "color",
+        group: "Materials",
+        default: cargoShipAccent,
+        only: [
+          "scene",
+          "hull",
+          "foredeck",
+          "deck-bay",
+          "bridge",
+          "crane",
+          "catwalk",
+          "stairs",
+          "hold",
+          "corridor",
+          "container",
+        ].map((id) => `cargo-ship-${id}`),
+      },
+      {
+        key: "wet",
+        label: "Wet steel",
+        type: "toggle",
+        group: "Materials",
+        default: true,
+        only: ["scene", "hull", "deck-bay", "hold", "corridor", "container"].map(
+          (id) => `cargo-ship-${id}`,
+        ),
+      },
+      ...Object.entries(cargoShipLengths).map(
+        ([id, range]): IControl => ({
+          key: "length",
+          label: "Length (m)",
+          type: "range",
+          group: "Dimensions",
+          ...range,
+          step: 0.25,
+          only: [`cargo-ship-${id}`],
+        }),
+      ),
+      {
+        key: "boomAngle",
+        label: "Boom elevation (°)",
+        type: "range",
+        group: "Pose",
+        ...cargoShipCraneAngle,
+        step: 1,
+        only: ["cargo-ship-crane"],
+      },
+      {
+        key: "open",
+        label: "Open doors",
+        type: "toggle",
+        group: "Pose",
+        default: true,
+        only: ["cargo-ship-hold"],
+      },
+      {
+        key: "open",
+        label: "Open doors",
+        type: "toggle",
+        group: "Pose",
+        default: false,
+        only: ["cargo-ship-container"],
+      },
+      {
+        key: "mark",
+        label: "Deck letter",
+        type: "select",
+        group: "Paint",
+        default: "A",
+        options: ["A", "B"],
+        only: ["cargo-ship-deck-mark"],
       },
     ],
     logistics: [
@@ -664,6 +747,19 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("lit", toggle(q, "lit")),
         ...furnitureFinish(q),
       });
+    case cargoShipKind:
+      return pkg.bakeCargoShip({
+        module: q.get("id") ?? "",
+        seed,
+        out,
+        ...opt("accent", q.get("accent") ?? undefined),
+        ...opt("scale", num(q, "scale")),
+        ...opt("wet", toggle(q, "wet")),
+        ...opt("length", num(q, "length")),
+        ...opt("boomAngle", num(q, "boomAngle")),
+        ...opt("open", toggle(q, "open")),
+        ...opt("mark", (q.get("mark") as "A" | "B" | null) ?? undefined),
+      });
     case "logistics":
       return pkg.bakeLogistics({
         module: q.get("id") ?? "",
@@ -743,6 +839,7 @@ const KINDS = {
   tavern: { name: "Tavern Kit" },
   workshop: { name: "Workshop Kit" },
   logistics: { name: "Logistics Kit" },
+  [cargoShipKind]: { name: "Cargo Ship Kit" },
   sports: { name: "Sports Kit" },
   rail: { name: "Rail Kit" },
   mechanism: { name: "Mechanism Kit" },
@@ -786,6 +883,7 @@ const CATALOG_TAGS: Record<
   rail: { style: "stylized", settings: ["industrial"] },
   sports: { style: "stylized", settings: ["modern"] },
   logistics: { style: "stylized", settings: ["industrial", "modern"] },
+  [cargoShipKind]: { style: "realistic", settings: ["industrial", "modern"] },
   workshop: { style: "stylized", settings: ["modern"] },
   stylized: { style: "stylized", settings: ["natural"] },
   dungeon: { style: "stylized", settings: ["medieval", "fantasy"] },
@@ -812,6 +910,8 @@ export interface IProceduralEnvironmentSourceOptions {
   readonly load?: () => Promise<Package>;
   /** The browser client module; default this package's prebuilt `asset-library-client.js`. */
   readonly client?: string;
+  /** Optional path to the host’s live cargo ship preview. */
+  readonly cargoShipPreview?: string;
 }
 
 /** The shape `createAssetLibraryPlugin({ sources })` takes; structural, so no create-threenative import. */
@@ -909,6 +1009,9 @@ export function proceduralEnvironmentSource(
           return {
             ...entry,
             category: entry.category ?? tags.category,
+            ...(entry.id === "cargo-ship-scene"
+              ? { backdrop: true, previewHref: options.cargoShipPreview }
+              : {}),
             styleTags: [tags.style],
             settingTags: SETTING_OVERRIDES[entry.id] ?? tags.settings,
           };

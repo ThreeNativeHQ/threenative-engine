@@ -336,6 +336,11 @@ export interface IRealisticWaterOptions {
   readonly software?: boolean;
   /** The spectrum the sea was built from, so the slope table matches it. Defaults to `SEA_STATE`. */
   readonly state?: ISeaState;
+  readonly colors?: Readonly<{ deep: number; shallow: number; foam: number }>;
+  /** Fraction of the breaking-wave foam field used to form visible crests. Defaults to 1. */
+  readonly whitecapCoverage?: number;
+  /** Approximate the waterline of a larger hull. Power 2 makes an ellipse. */
+  readonly hullWash?: Readonly<{ halfBeam: number; halfLength: number; outlinePower?: number }>;
 }
 
 export function createRealisticWaterMesh(
@@ -346,6 +351,18 @@ export function createRealisticWaterMesh(
 ): IRealisticWaterSurface {
   const cheap = options.software === true;
   const state = options.state ?? SEA_STATE;
+  const colors = options.colors ?? LOOK;
+  const hullWash = options.hullWash ?? HULL_WASH;
+  const outlinePower = options.hullWash?.outlinePower ?? 2;
+  const whitecapCoverage = options.whitecapCoverage ?? 1;
+  if (!Number.isFinite(whitecapCoverage) || whitecapCoverage < 0 || whitecapCoverage > 1)
+    throw new Error("whitecapCoverage must be between zero and one.");
+  if (
+    ![hullWash.halfBeam, hullWash.halfLength, outlinePower].every(
+      (n) => Number.isFinite(n) && n > 0,
+    )
+  )
+    throw new Error("Hull wash dimensions and outlinePower must be positive.");
   const geometry = seaDisc();
   const size = ocean.resolution;
   const cascadeCount = ocean.cascades.length;
@@ -491,7 +508,7 @@ export function createRealisticWaterMesh(
   const cover = max(
     mix(nearFoam, farFoam, foamBlend).mul(crestGate),
     fresh.mul(oneMinus(foamBlend)),
-  );
+  ).mul(whitecapCoverage);
   const pattern = Fn(() => {
     const p = vec2(restX, restZ);
     const a = mx_noise_float(vec3(p.mul(0.9), seaTime.mul(0.05)));
@@ -523,9 +540,16 @@ export function createRealisticWaterMesh(
   const begins = smoothstep(float(-1.4), float(1.6), astern);
   const tear = smoothstep(float(0.35), float(0.7), pattern);
   const wake = max(churn, arms).mul(reach).mul(begins).mul(wakeStrength).mul(tear).mul(0.78);
-  const plan = vec2(astern.div(HULL_WASH.halfLength), across.div(HULL_WASH.halfBeam));
-  const wash = smoothstep(float(1.34), float(0.94), plan.length()).mul(
-    smoothstep(float(0.62), float(0.94), plan.length()),
+  const plan = vec2(abs(astern).div(hullWash.halfLength), across.div(hullWash.halfBeam));
+  const contour =
+    outlinePower === 2
+      ? plan.length()
+      : plan.x
+          .pow(outlinePower)
+          .add(plan.y.pow(outlinePower))
+          .pow(1 / outlinePower);
+  const wash = smoothstep(float(1.34), float(0.94), contour).mul(
+    smoothstep(float(0.62), float(0.94), contour),
   );
   const bow = smoothstep(float(-1.4), float(-2.5), astern)
     .mul(smoothstep(float(-5), float(-3.5), astern))
@@ -540,7 +564,7 @@ export function createRealisticWaterMesh(
   const height = positionWorld.y;
   const reference = float(state.waveHeight ?? 1);
   const shade = smoothstep(reference.mul(-0.45), reference.mul(0.4), height);
-  const water = mix(color(LOOK.deep), color(LOOK.shallow), shade);
+  const water = mix(color(colors.deep), color(colors.shallow), shade);
   const toEye = eye.normalize();
   const fresnelOf = (normal: Node<"vec3">) =>
     pow(oneMinus(saturate(dot(normal, toEye))), float(5))
@@ -552,7 +576,7 @@ export function createRealisticWaterMesh(
   const transmitted = oneMinus(fresnelOf(mix(normalWorld, vec3(0, 1, 0), 0.45).normalize()));
   material.colorNode = cheap
     ? water
-    : mix(water.mul(transmitted), color(LOOK.foam), foamMask.mul(0.95));
+    : mix(water.mul(transmitted), color(colors.foam), foamMask.mul(0.95));
 
   if (!cheap) {
     // Light coming through a thin backlit crest: it needs a face turned away from the sun, a

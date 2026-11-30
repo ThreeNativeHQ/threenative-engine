@@ -19,6 +19,12 @@ const COURTYARD_KIND = "cloud-desert-courtyard";
 const COURTYARD_LABEL = "Desert Courtyard";
 const COURTYARD_META =
   /\s*\((Scenes|Wall bays|Roof pieces|Ground pieces|Props); desert-courtyard; [^)]*\)$/iu;
+const CARGO_COLLECTION = "cargo-ship";
+const CARGO_KIND = "cloud-cargo-ship";
+const CARGO_LABEL = "Cargo Ship Kit";
+const CARGO_META =
+  /\s*\((Scenes|Hull and deck|Ship systems|Access|Interiors|Cargo); cargo-ship; [^)]*\)$/iu;
+const isCargoShip = (item: IPublicCatalogItem) => item.slug.startsWith(`${CARGO_COLLECTION}-`);
 const SHARED_ASSETS = "shared-assets";
 const isCourtyard = (item: IPublicCatalogItem) => item.slug.startsWith(`${COURTYARD_COLLECTION}-`);
 
@@ -119,6 +125,20 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
       biomes: ["desert"],
     };
   }
+  if (isCargoShip(item)) {
+    return {
+      backdrop: item.slug === "cargo-ship-scene",
+      bake: `bakeCargoShip({ module: "${item.slug}", out: "assets/cargo-ship" })`,
+      category: CARGO_META.exec(item.prompt)?.[1] ?? "Models",
+      collection: CARGO_COLLECTION,
+      id: item.slug,
+      kind: CARGO_KIND,
+      name: item.prompt.replace(CARGO_META, ""),
+      source: "cloudflare",
+      styleTags: ["realistic"],
+      settingTags: ["industrial", "modern"],
+    };
+  }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
     category: categoryForSlug(item.slug),
@@ -208,9 +228,10 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
       : undefined;
     return sendJson(res, 200, {
       bounds: { max: [1, 2, 1], min: [-1, 0, -1] },
-      call: isCourtyard(item)
-        ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${courtyardBake(item.slug)}`
-        : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
+      call:
+        isCourtyard(item) || isCargoShip(item)
+          ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${isCourtyard(item) ? courtyardBake(item.slug) : `await ${toAssetElement(item).bake};`}`
+          : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
       ms: 0,
       path: `cloudflare/${item.slug}.glb`,
       ...(saveUrl ? { save: saveUrl } : {}),
@@ -238,13 +259,18 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
       const items = await loadItems();
       if (items.length === 0) return emptyCatalog();
       const courtyard = items.some(isCourtyard);
+      const cargoShip = items.some(isCargoShip);
       return {
         elements: items.map(toAssetElement),
         collections: {
           ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
+          ...(cargoShip ? { [CARGO_COLLECTION]: CARGO_LABEL } : {}),
           [SHARED_ASSETS]: "Shared Assets",
         },
-        settings: courtyard ? { desert: "Desert", medieval: "Medieval" } : {},
+        settings: {
+          ...(courtyard ? { desert: "Desert", medieval: "Medieval" } : {}),
+          ...(cargoShip ? { industrial: "Industrial", modern: "Modern" } : {}),
+        },
         kinds: {
           ...(courtyard
             ? {
@@ -256,6 +282,9 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
                 },
               }
             : {}),
+          ...(cargoShip
+            ? { [CARGO_KIND]: { lazy: true, lod: false, name: CARGO_LABEL, seed: false } }
+            : {}),
           cloud: {
             lazy: true,
             lod: false,
@@ -263,7 +292,7 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
             seed: false,
           },
         },
-        styles: courtyard ? { realistic: "Realistic" } : {},
+        styles: courtyard || cargoShip ? { realistic: "Realistic" } : {},
       };
     },
     async handle(

@@ -15,6 +15,7 @@ const dist = path.join(here, "../dist/index.js");
 let version = Date.now();
 const source = proceduralEnvironmentSource({
   root: here,
+  cargoShipPreview: "/cargo-ship.html",
   cache: path.join(here, ".cache"),
   // The package's built bake functions, so the library shows exactly what a game gets.
   load: () => import(`${pathToFileURL(dist).href}?v=${version}`),

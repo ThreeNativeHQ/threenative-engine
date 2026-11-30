@@ -49,6 +49,8 @@ export interface IAssetElement {
   readonly latin?: string;
   /** The source call that makes it, shown in Docs. */
   readonly bake?: string;
+  /** A same-origin animated demonstration of this model. */
+  readonly previewHref?: string;
   readonly variants?: number;
   readonly variantNames?: readonly string[];
   /** A whole scene or sky: an overview opens it alone instead of lining it up. */

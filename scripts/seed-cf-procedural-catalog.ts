@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { buildAnimalData, clearBuildCache } from "procedural-animals";
 import wolf from "procedural-animals/species/wolf";
 import {
+  CARGO_SCENE_SLUG,
   type ISeedEntry,
   assertValidSelfContainedGlb,
   assetLibraryCatalog,
@@ -270,6 +271,20 @@ export async function upload(
       slug: seed.slug,
       tags: seed.tags,
       type: "model",
+      ...(seed.preview ? { previewBase64: Buffer.from(seed.preview).toString("base64") } : {}),
+      ...(seed.guide
+        ? {
+            companions: {
+              members: [
+                {
+                  path: "cargo-ship.md",
+                  role: "attachment",
+                  base64: Buffer.from(seed.guide).toString("base64"),
+                },
+              ],
+            },
+          }
+        : {}),
     }),
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
@@ -362,6 +377,7 @@ interface IRunContext {
   readonly target: string;
   readonly token: string;
   readonly existing: ReadonlyMap<string, IPublicCatalogSnapshotItem>;
+  readonly cargoPreview?: string;
 }
 
 async function processSeed(
@@ -377,11 +393,23 @@ async function processSeed(
     console.info(`[${ctx.count}] ${seed.slug.padEnd(32)} ${kb} KB  ${sha256.slice(0, 12)}`);
     return "dry-run";
   }
-  if (!ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
+  const cargoPreview = seed.slug === CARGO_SCENE_SLUG ? ctx.cargoPreview : undefined;
+  if (!cargoPreview && !ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
     console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
     return "skipped";
   }
-  const { id, updated } = await upload(seed, ctx.target, ctx.token);
+  let payload = seed;
+  if (cargoPreview) {
+    const [preview, guide] = await Promise.all([
+      readFile(cargoPreview),
+      readFile(
+        new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
+        "utf8",
+      ),
+    ]);
+    payload = { ...seed, preview, guide };
+  }
+  const { id, updated } = await upload(payload, ctx.target, ctx.token);
   console.info(
     `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,
   );
@@ -397,6 +425,7 @@ async function main(argv: string[]): Promise<void> {
   const target = rawTarget.includes("://") ? rawTarget : `https://${rawTarget}`;
   const publicOrigin = rawTarget === DEFAULT_OPS_TARGET ? DEFAULT_PUBLIC_ORIGIN : target;
   const out = flag("--out");
+  const cargoPreview = flag("--cargo-preview");
   const only = parseOnlyFlag(flag("--only"));
 
   await assertUniqueAllSlugs(only);
@@ -413,7 +442,16 @@ async function main(argv: string[]): Promise<void> {
   for await (const seed of iterateAllSelectedSeeds(only)) {
     count += 1;
     totalBytes += seed.bytes.byteLength;
-    const outcome = await processSeed(seed, { count, dryRun, existing, force, out, target, token });
+    const outcome = await processSeed(seed, {
+      count,
+      dryRun,
+      existing,
+      force,
+      out,
+      target,
+      token,
+      cargoPreview,
+    });
     if (outcome === "uploaded") uploadedCount += 1;
     else if (outcome === "skipped") skippedCount += 1;
   }
