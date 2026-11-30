@@ -4,7 +4,9 @@ prd_contract: v1
 
 # PRD-943 — Capability detail carries the type surface, and the bake kit covers what agents hand-write
 
-**Status:** NOT STARTED
+**Closed:** 2026-11-30 at `34880476e`, PR #820, archived to `done/`.
+
+**Status:** DONE — 2026-11-30. Every phase and acceptance box verified.
 **Priority:** P2 — AC-1 to AC-5 are open; Sol still reads `.d.ts` files 579 times and 17 bake scripts still hand-write a loft.
 **Complexity:** 3 (LOW) — 1-5 implementation files (1): `build-capability-manifest.ts`, `engine-mcp` detail, `core/src/bake.ts`, the racing template; crosses the MCP server release boundary (+2); risk override: none
 **Owner:** João
