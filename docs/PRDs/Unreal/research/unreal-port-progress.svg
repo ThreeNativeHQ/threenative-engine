@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
 <style>.h{fill:#e7ebe8;font-size:17px;font-weight:700}.t{fill:#9aa49f;font-size:12px}.e{font-size:12.5px;font-weight:600}</style>
 <rect width="1200" height="380" rx="10" fill="#121513"/>
-<text x="16" y="28" class="h">Unreal port burn-up: 523 of 1212 PRD boxes ticked · 35 a week over the last 2 weeks · 82 PRDs open</text>
+<text x="16" y="28" class="h">Unreal port burn-up: 536 of 1225 PRD boxes ticked · 42 a week over the last 2 weeks · 82 PRDs open</text>
 <rect x="56" y="46" width="14" height="4" fill="#3aa56c"/><text x="76" y="52" class="t">Every filed PRD: share of boxes ticked</text><rect x="396" y="46" width="14" height="4" fill="#4a86d6"/><text x="416" y="52" class="t">Default look (waves 1-4): share of boxes ticked</text><rect x="736" y="46" width="14" height="4" fill="#9aa49f"/><text x="756" y="52" class="t">Dashed: finish at the last 2 weeks' pace</text>
 <line x1="56" x2="1176" y1="340" y2="340" stroke="#2c322f"/><text x="48" y="344" class="t" text-anchor="end">0%</text>
 <line x1="56" x2="1176" y1="273.5" y2="273.5" stroke="#2c322f"/><text x="48" y="277.5" class="t" text-anchor="end">25%</text>
@@ -9,25 +9,24 @@
 <line x1="56" x2="1176" y1="140.5" y2="140.5" stroke="#2c322f"/><text x="48" y="144.5" class="t" text-anchor="end">75%</text>
 <line x1="56" x2="1176" y1="74" y2="74" stroke="#2c322f"/><text x="48" y="78" class="t" text-anchor="end">100%</text>
 <text x="56" y="358" class="t" text-anchor="middle">Sep 6</text>
-<text x="126.63063063063062" y="358" class="t" text-anchor="middle">Sep 20</text>
-<text x="197.26126126126124" y="358" class="t" text-anchor="middle">Oct 4</text>
-<text x="267.8918918918919" y="358" class="t" text-anchor="middle">Oct 18</text>
-<text x="338.5225225225225" y="358" class="t" text-anchor="middle">Nov 1</text>
-<text x="409.15315315315314" y="358" class="t" text-anchor="middle">Nov 15</text>
-<text x="479.7837837837838" y="358" class="t" text-anchor="middle">Nov 29</text>
-<text x="550.4144144144144" y="358" class="t" text-anchor="middle">Dec 13</text>
-<text x="621.045045045045" y="358" class="t" text-anchor="middle">Dec 27</text>
-<text x="691.6756756756756" y="358" class="t" text-anchor="middle">Jan 10</text>
-<text x="762.3063063063063" y="358" class="t" text-anchor="middle">Jan 24</text>
-<text x="832.936936936937" y="358" class="t" text-anchor="middle">Feb 7</text>
-<text x="903.5675675675676" y="358" class="t" text-anchor="middle">Feb 21</text>
-<text x="974.1981981981982" y="358" class="t" text-anchor="middle">Mar 7</text>
-<text x="1044.8288288288288" y="358" class="t" text-anchor="middle">Mar 21</text>
-<text x="1115.4594594594594" y="358" class="t" text-anchor="middle">Apr 4</text>
-<path d="M56.0,309.8L91.3,309.8L126.6,278.6L161.9,308.1L197.3,322.8L232.6,254.7L267.9,242.1L288.1,250.8L293.1,249.0L298.2,247.3L303.2,246.1L308.3,245.9L313.3,245.1L303.2,250.3L308.3,251.2L318.3,245.1L328.4,245.4L333.5,243.5L338.5,245.2L348.6,246.1L353.7,244.3L368.8,242.1L373.8,240.5L399.1,237.3L404.1,236.8L414.2,235.2L449.5,228.1L454.6,227.2L459.6,226.0L484.8,225.2" stroke="#3aa56c" stroke-width="2.5" fill="none"/>
-<path d="M56.0,340.0L91.3,340.0L126.6,340.0L161.9,340.0L197.3,340.0L232.6,340.0L267.9,340.0L288.1,267.0L293.1,264.9L298.2,264.9L303.2,264.9L308.3,264.9L313.3,264.9L303.2,272.8L308.3,272.8L318.3,264.9L328.4,264.9L333.5,264.5L338.5,264.5L348.6,259.1L353.7,254.9L368.8,249.9L373.8,246.1L399.1,238.7L404.1,238.7L414.2,235.0L449.5,226.1L454.6,226.1L459.6,226.1L484.8,226.1" stroke="#4a86d6" stroke-width="2.5" fill="none"/>
-<path d="M484.8288288288288,225.2161716171617L1176,74" stroke="#3aa56c" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
-<circle cx="1176" cy="74" r="4" fill="#3aa56c"/><text x="1172" y="64" class="e" fill="#3aa56c" text-anchor="end">Everything filed ≈ Apr 16, 2027</text>
-<path d="M484.8288288288288,226.14393939393938L787.5315315315315,74" stroke="#4a86d6" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
-<circle cx="787.5315315315315" cy="74" r="4" fill="#4a86d6"/><text x="787.5315315315315" y="92" class="e" fill="#4a86d6" text-anchor="end">Default look ≈ Jan 29, 2027</text>
+<text x="134.00995024875624" y="358" class="t" text-anchor="middle">Sep 20</text>
+<text x="212.01990049751245" y="358" class="t" text-anchor="middle">Oct 4</text>
+<text x="290.0298507462686" y="358" class="t" text-anchor="middle">Oct 18</text>
+<text x="368.0398009950249" y="358" class="t" text-anchor="middle">Nov 1</text>
+<text x="446.04975124378115" y="358" class="t" text-anchor="middle">Nov 15</text>
+<text x="524.0597014925372" y="358" class="t" text-anchor="middle">Nov 29</text>
+<text x="602.0696517412936" y="358" class="t" text-anchor="middle">Dec 13</text>
+<text x="680.0796019900498" y="358" class="t" text-anchor="middle">Dec 27</text>
+<text x="758.089552238806" y="358" class="t" text-anchor="middle">Jan 10</text>
+<text x="836.0995024875623" y="358" class="t" text-anchor="middle">Jan 24</text>
+<text x="914.1094527363183" y="358" class="t" text-anchor="middle">Feb 7</text>
+<text x="992.1194029850745" y="358" class="t" text-anchor="middle">Feb 21</text>
+<text x="1070.129353233831" y="358" class="t" text-anchor="middle">Mar 7</text>
+<text x="1148.1393034825871" y="358" class="t" text-anchor="middle">Mar 21</text>
+<path d="M56.0,309.8L95.0,309.8L134.0,278.6L173.0,308.1L212.0,322.8L251.0,254.7L290.0,242.1L312.3,250.8L317.9,249.0L323.5,247.3L329.0,246.1L334.6,245.9L340.2,245.1L329.0,250.3L334.6,251.2L345.8,245.1L356.9,245.4L362.5,243.5L368.0,245.2L379.2,246.1L384.8,244.3L401.5,242.1L407.0,240.5L434.9,237.3L440.5,236.8L451.6,235.2L490.6,228.1L496.2,227.2L501.8,226.0L529.6,223.6" stroke="#3aa56c" stroke-width="2.5" fill="none"/>
+<path d="M56.0,340.0L95.0,340.0L134.0,340.0L173.0,340.0L212.0,340.0L251.0,340.0L290.0,340.0L312.3,267.0L317.9,264.9L323.5,264.9L329.0,264.9L334.6,264.9L340.2,264.9L329.0,272.8L334.6,272.8L345.8,264.9L356.9,264.9L362.5,264.5L368.0,264.5L379.2,259.1L384.8,254.9L401.5,249.9L407.0,246.1L434.9,238.7L440.5,238.7L451.6,235.0L490.6,226.1L496.2,226.1L501.8,226.1L529.6,226.1" stroke="#4a86d6" stroke-width="2.5" fill="none"/>
+<path d="M529.6318407960199,223.61142857142858L1176,74" stroke="#3aa56c" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
+<circle cx="1176" cy="74" r="4" fill="#3aa56c"/><text x="1172" y="64" class="e" fill="#3aa56c" text-anchor="end">Everything filed ≈ Mar 26, 2027</text>
+<path d="M529.6318407960199,226.14393939393938L808.2388059701493,74" stroke="#4a86d6" stroke-width="2" stroke-dasharray="6 5" fill="none"/>
+<circle cx="808.2388059701493" cy="74" r="4" fill="#4a86d6"/><text x="808.2388059701493" y="92" class="e" fill="#4a86d6" text-anchor="end">Default look ≈ Jan 19, 2027</text>
 </svg>

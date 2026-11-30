@@ -1110,9 +1110,11 @@ export class FluidParticles3D extends Group {
 
   /**
    * Free-surface height near `(x, z)`, box-filtered over open columns of the newest landed GPU
-   * copy; `bounds.min.y` where no water is near or nothing has landed yet. Shaped for `Buoyancy3D`'s `surface`.
+   * copy; `bounds.min.y` where no water is near or nothing has landed yet. `depth` is the height
+   * above that floor, so `0` marks a dry or unread point. Shaped for `Buoyancy3D`'s `surface` and
+   * `FluidForce3D`'s `fluid`.
    */
-  sample(x: number, z: number, _time = 0): { readonly height: number } {
+  sample(x: number, z: number, _time = 0): { readonly height: number; readonly depth: number } {
     const data = this.#readback.data;
     const floor = this.bounds.min[1];
     if (
@@ -1122,7 +1124,7 @@ export class FluidParticles3D extends Group {
       z < this.bounds.min[2] ||
       z > this.bounds.max[2]
     )
-      return { height: floor };
+      return { height: floor, depth: 0 };
     const [columns, rows] = this.#columns;
     const minimumOpen = Math.min(MIN_OPEN_COLUMNS, columns * rows);
     const cx = Math.round(
@@ -1145,9 +1147,10 @@ export class FluidParticles3D extends Group {
             found += 1;
           }
         }
-      if (found >= minimumOpen) return { height: sum / found };
+      if (found >= minimumOpen)
+        return { height: sum / found, depth: Math.max(0, sum / found - floor) };
     }
-    return { height: floor };
+    return { height: floor, depth: 0 };
   }
 
   /** Surface height at `(x, z)`; see {@link sample}. */

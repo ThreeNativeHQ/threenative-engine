@@ -6939,6 +6939,33 @@
     {
       "aliases": [],
       "constraints": [
+        "it draws nothing; the game supplies the mesh, the material and every colour",
+        "the domain edge is a wall; drain is the only sink and recenter drops what scrolls out",
+        "volume is conserved to float rounding; no momentum advection, so no hydraulic jumps"
+      ],
+      "example": "import { ShallowWaterField } from \"@threenative/core/world\";\nconst flood = new ShallowWaterField({ ground: terrain, resolution: 128, size: 128 });\nflood.source(reservoir.x, reservoir.z, 12, 4_000);\nflood.advance(dt);\nconst water = flood.sample(crate.x, crate.z);",
+      "importPath": "@threenative/core/world",
+      "kind": "class",
+      "overrides": [
+        "friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step"
+      ],
+      "package": "@threenative/core",
+      "requires": ["@threenative/core/world Heightfield, or any ground with heightAt(x, z)"],
+      "signature": "export class ShallowWaterField { … }",
+      "situations": [
+        "flood a valley when a dam breaks and let the water find its own level",
+        "pour a river or spring into a pit, crater or basin and fill it up",
+        "let water run downhill over a heightfield and pool in the low ground",
+        "carry a floating crate, boat or debris along with flowing flood water",
+        "make a boat push a bow wave and leave a trough in water that flows"
+      ],
+      "summary": "Shallow water over the game's terrain, solved at a fixed step on the CPU. splits itself by the CFL limit of the fastest wave it carried",
+      "supersedes": [],
+      "symbol": "ShallowWaterField"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "heights are row-major, `resolution` by `resolution`, across `size` metres; measured once, never per frame"
       ],
       "example": "const { distance, exposed } = shoreField(world.heights, world.resolution, world.size, world.waterLevel);",
@@ -7469,6 +7496,29 @@
       "summary": "Give a physics body a Three.js collision shape.",
       "supersedes": [],
       "symbol": "CollisionShape3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "supply hull points and a fluid with sample(x, z); displace makes it two-way"
+      ],
+      "example": "new FluidForce3D({ body, fluid: flood, hullPoints, density: 1_000, drag: 1 });",
+      "importPath": "@threenative/physics",
+      "kind": "class",
+      "overrides": [
+        "displace: false keeps the coupling one way; force: false stops forces, measurement stays"
+      ],
+      "package": "@threenative/physics",
+      "requires": ["npm i @threenative/physics"],
+      "signature": "export class FluidForce3D { … }",
+      "situations": [
+        "carry a floating crate, log or boat along with flood water or a river current",
+        "make a boat push a bow wave in shallow water it moves through",
+        "float a body on FluidParticles3D water, which does not push bodies by itself"
+      ],
+      "summary": "Couple a rigid body both ways to a fluid that flows: buoyancy and drag toward the fluid's own velocity under each hull point, and the body's volume written back so it pushes the water aside.",
+      "supersedes": [],
+      "symbol": "FluidForce3D"
     },
     {
       "aliases": [],

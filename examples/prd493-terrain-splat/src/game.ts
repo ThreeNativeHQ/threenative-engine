@@ -1,7 +1,16 @@
-import { type ICtx, Scene, defineGame } from "@threenative/core";
+import { type ICtx, Scene, defineGame, fetchAsset } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { WorldCells, loadTerrainSplat } from "@threenative/core/world";
-import { Color, DirectionalLight, type PerspectiveCamera } from "three";
+import {
+  Heightfield,
+  type IWorldPackage,
+  ShallowWaterField,
+  WorldCells,
+  heightSamplerFromHeightmap,
+  loadTerrainSplat,
+} from "@threenative/core/world";
+import { CollisionShape3D, FluidForce3D, RigidBody3D, rapier } from "@threenative/physics";
+import { Color, DirectionalLight, type Mesh, Object3D, type PerspectiveCamera } from "three";
+import { FLOOD_POSE, crateMesh, floodSurface, groundStandIn } from "./render/flood-water.js";
 import { heightBlend } from "./render/heightBlend.js";
 import {
   CLOSE_POSE,
@@ -24,7 +33,8 @@ const BUDGETS = { bytes: 8_000_000, instances: 2_000, residentCells: 9 };
 class TerrainSplatScene extends Scene {
   static override initialState = { heightBlend: -1, layers: -1, samplers: -1, stacked: -1 };
 
-  #world: WorldCells | undefined;
+  /** The streamed terrain; the flood scene waits on it before it lets the water go. */
+  protected world: WorldCells | undefined;
   #surface: Awaited<ReturnType<typeof loadTerrainSplat>> | undefined;
   #sun = new DirectionalLight();
   #elapsed = 0;
@@ -45,7 +55,7 @@ class TerrainSplatScene extends Scene {
       renderer: ctx.renderer,
       url: "world/world.json",
     });
-    this.#world = await WorldCells.load({
+    this.world = await WorldCells.load({
       assets: ctx.assets,
       budgets: BUDGETS,
       follow: ctx.camera,
@@ -57,7 +67,7 @@ class TerrainSplatScene extends Scene {
   }
 
   override enter(ctx: ICtx): void {
-    const world = this.#world;
+    const world = this.world;
     if (world === undefined) throw new Error("TerrainSplat.enter ran before load() resolved.");
     ctx.add(world);
     ctx.scene.background = new Color(SKY_COLOR);
@@ -94,10 +104,136 @@ class TerrainSplatScene extends Scene {
   }
 }
 
-export default defineGame({
-  plugins: [playtest()],
-  renderer: { preferWebGPU: true },
-  scenes: { terrainSplat: TerrainSplatScene },
-  start: "terrainSplat",
-  step: 1 / 60,
-});
+/** Water held on the hill's west flank, released at once: 1500 m³ over a 9 m disc at (10, 1). */
+const RESERVOIR = { x: 10, z: 1, radius: 9, volume: 1500 } as const;
+
+/**
+ * PRD-948's dam break, on this example's terrain: the reservoir pours down the flank into the pit
+ * at (-25, 1) and carries a 400 kg crate with it. `ShallowWaterField` moves the water over the
+ * same heightmap the tiles draw, `FluidForce3D` lets it carry the crate and the crate push back,
+ * and a heightfield collider keeps the crate on the ground where the water thins out.
+ */
+class FloodScene extends TerrainSplatScene {
+  #water: ShallowWaterField | undefined;
+  #ground: Heightfield | undefined;
+  #crate = crateMesh();
+  #force: FluidForce3D | undefined;
+  #surface: ReturnType<typeof floodSurface> | undefined;
+  #seconds = 0;
+  #standIn: Mesh | undefined;
+
+  override async load(ctx: ICtx): Promise<void> {
+    await super.load(ctx);
+    const manifest = (await (
+      await fetchAsset(ctx.assets, "world/world.json")
+    ).json()) as IWorldPackage;
+    const terrain = manifest.terrain;
+    const bytes = await (await fetchAsset(ctx.assets, "world/terrain/heightmap.u16")).arrayBuffer();
+    const sample = heightSamplerFromHeightmap(terrain, manifest.extent, new Uint16Array(bytes));
+    const { sizeX, sizeZ, minX, minZ } = manifest.extent;
+    this.#ground = Heightfield.fromSampler({
+      columns: terrain.columns,
+      depth: sizeZ,
+      origin: { x: minX + sizeX / 2, z: minZ + sizeZ / 2 },
+      rows: terrain.rows,
+      sampleHeight: sample,
+      width: sizeX,
+    });
+    this.#water = new ShallowWaterField({ ground: this.#ground, resolution: 96, size: sizeX });
+  }
+
+  override enter(ctx: ICtx): void {
+    super.enter(ctx);
+    const ground = this.#ground;
+    const water = this.#water;
+    if (ground === undefined || water === undefined)
+      throw new Error("Flood.enter ran before load.");
+    const anchor = new Object3D();
+    anchor.position.set(ground.origin.x, 0, ground.origin.z);
+    ctx.add(anchor);
+    new RigidBody3D({
+      object: anchor,
+      physics: ctx.physics,
+      shape: CollisionShape3D.heightfield(ground.rows, ground.columns, ground.toColliderHeights(), {
+        x: ground.width,
+        y: 1,
+        z: ground.depth,
+      }),
+      type: "fixed",
+    });
+    water.source(RESERVOIR.x, RESERVOIR.z, RESERVOIR.radius, RESERVOIR.volume);
+    const surface = floodSurface(water);
+    this.#surface = surface;
+    ctx.add(surface.mesh);
+    const standIn = groundStandIn(ground);
+    this.#standIn = standIn;
+    ctx.add(standIn);
+    this.#crate.position.set(
+      RESERVOIR.x,
+      water.sample(RESERVOIR.x, RESERVOIR.z)?.height ?? 0,
+      RESERVOIR.z,
+    );
+    ctx.add(this.#crate);
+    const body = new RigidBody3D({
+      mass: 400,
+      object: this.#crate,
+      physics: ctx.physics,
+      shape: CollisionShape3D.box(1, 1, 1),
+    });
+    const corners = [-0.5, 0.5].flatMap((x) =>
+      [-0.5, 0.5].flatMap((y) =>
+        [-0.5, 0.5].map((z) => ({ position: [x, y, z] as const, volume: 0.125 })),
+      ),
+    );
+    this.#force = new FluidForce3D({ body, fluid: water, hullPoints: corners, pointSpacing: 1 });
+    let valleyFloor = Number.POSITIVE_INFINITY;
+    for (const height of ground.toColliderHeights()) valleyFloor = Math.min(valleyFloor, height);
+    ctx.entities.add("flood", {
+      debug: () => ({
+        crateGround: Number(
+          ground.heightAt(this.#crate.position.x, this.#crate.position.z).toFixed(3),
+        ),
+        crateX: Number(this.#crate.position.x.toFixed(2)),
+        crateY: Number(this.#crate.position.y.toFixed(2)),
+        seconds: Number(this.#seconds.toFixed(2)),
+        submerged: Number((this.#force?.submergedFraction ?? 0).toFixed(2)),
+        shown: surface.mesh.visible && this.#crate.visible ? 1 : 0,
+        standIn: standIn.visible ? 1 : 0,
+        valleyFloor: Number(valleyFloor.toFixed(3)),
+        volume: Number(water.volume().toFixed(1)),
+      }),
+      object: this.#crate,
+    });
+    const camera = ctx.camera as PerspectiveCamera;
+    camera.position.set(...FLOOD_POSE.position);
+    camera.lookAt(...FLOOD_POSE.target);
+  }
+
+  override update(ctx: ICtx, dt: number): void {
+    // The stand-in ground gives way once every streamed tile in view is resident.
+    if (this.#standIn?.visible) {
+      const ready = this.world?.terrainReadinessInView(ctx.camera);
+      if (ready !== undefined && ready.loaded >= ready.required) this.#standIn.visible = false;
+    }
+    this.#seconds += dt;
+    this.#water?.advance(dt);
+    this.#surface?.update();
+  }
+}
+
+/** The game with the flood scene as its start, or the splat orbit; the scenes are the same. */
+export function terrainGame(flood: boolean) {
+  return defineGame({
+    plugins: flood ? [playtest(), rapier()] : [playtest()],
+    renderer: { preferWebGPU: true },
+    scenes: { flood: FloodScene, terrainSplat: TerrainSplatScene },
+    start: flood ? "flood" : "terrainSplat",
+    step: 1 / 60,
+  });
+}
+
+// `?scene=flood` picks the dam break on the web. The native player has no query string, so its
+// bundle enters through `src/flood-game.ts` instead.
+export default terrainGame(
+  new URLSearchParams(globalThis.location?.search ?? "").get("scene") === "flood",
+);
