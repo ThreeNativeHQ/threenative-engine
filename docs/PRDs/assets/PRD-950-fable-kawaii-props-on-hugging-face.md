@@ -13,6 +13,16 @@ dioramas.
 - HF repo: `datasets/jonit-dev/fable-kawaii-props` (public). Layout: `catalog.json` + `props/<scene-id>/<name>.glb` + `LICENSE` + `README.md` (attribution to liumindmind, MIT).
 - `catalog.json`: `{ "version": 1, "source": "Fable-Kawaii-3D-ThreeJS", "license": "MIT", "author": "liumindmind", "items": [row] }`.
   Row: `{ id, name, category, scene, level, tris, bytes, size: [x, y, z], path }`. `id` = `<scene-id>--<name>`; `level` is a number 1-5 (`L3` → 3); `category` = the scene domain (`Nature Terrain`, `Markets Shops`, ...); `path` is relative to the repo root.
+- **Catalog v2** (owner, 2026-11-30: "properly catalog stuff, add metadata, see what the model is"). `catalog.json` `version: 2`; each row:
+  `{ id, name (slug), label (1-4 words, Title Case), description (one sentence: what it is, look, use), category, tags (5-12 lowercase keywords),
+  styleTags, settingTags, biomes, heightMeters, size [x,y,z] in metres, tris, bytes, materials, colors (3 dominant hex), scene, sceneTitle, level, path, preview }`.
+  - `category` is one id from: characters, animals, plants, trees, furniture, food-drink, containers-tableware, lighting, signs-labels,
+    vehicles-boats, structures, tools-instruments, decor, rocks-minerals, toys-games.
+  - `settingTags` from: cozy, fantasy, medieval, rural, town, market, garden, coastal, underwater, night-sky, space, interior, workshop, travel, festival, winter, east-asian.
+  - `biomes` from: forest, meadow, desert, beach, snow, swamp, mountain, underwater, cave, indoor, urban, sky.
+  - `styleTags`: `stylized`, `kawaii` always, plus `toon` or `glossy` when the materials say so.
+  - Scale: the GLB is rescaled at catalog time so its height equals `heightMeters` (one metre is one metre); `size` is after rescale.
+  - `preview`: `previews/<scene-id>/<slug>.png`, 256 px, neutral background, rendered from the published GLB.
 - Bake output per scene: `<out>/<scene-id>/props/<kind>--<name>.glb` + `report.json`. Kinds: `prop` (library candidate), `base`, `decal`, `dup`, `loose` (reassembly only).
 - Code: `scripts/fable-kawaii/` (`bake.js` in-page cutter, `run.mjs` driver, `catalog.mjs`, `upload.mjs`).
   Library source: `packages/create-threenative/src/asset-library/huggingface-source.ts`.
@@ -34,6 +44,10 @@ dioramas.
 - [x] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20 + 1 planted broken scene → ok=20 error=1; rerun skipped=20
 - [x] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: pilot4 catalog 242 rows → `huggingFaceCatalogSource` lists 242 elements (tsx end-to-end, fake fetcher)
 - [x] `upload.mjs`: `--dry-run` by default, uploads with the token in `~/.cache/huggingface/token`. proof: dry run 244 files, 71.7 MB, exit 0 (the `--yes` path is unexercised until the owner OK)
+- [ ] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 run, 0 aborted scenes
+- [ ] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 catalog counts
+- [ ] Previews + source v2: one PNG per published prop; `huggingface-source.ts` maps label, category, tags, settingTags, biomes. proof: spec + pilot5 previews
+- [ ] Judge: labels match the preview images and kept props are GOOD. proof: judge verdict on pilot5
 
 ## Acceptance criteria
 
