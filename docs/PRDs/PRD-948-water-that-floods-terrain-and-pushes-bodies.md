@@ -4,11 +4,11 @@ prd_contract: v1
 
 # PRD-948 — Water that floods terrain and pushes the bodies in it
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — Every box is open: no capability lets water flow over terrain (dam break, flood, a river that pours into a pit), and no fluid pushes a physics body back.
 **Complexity:** 7 (HIGH) — new GPU solver, physics coupling across two packages, native proof. Risk override: none.
 **Owner:** unassigned
-**Depends on:** none. [PRD-947](PRD-947-pool-water-reflects-off-walls-and-takes-a-body-s-volume.md) covers the closed pool.
+**Depends on:** none. PRD-947 (pool water that reflects off walls) covers the closed pool.
 
 ## Context
 
@@ -24,7 +24,7 @@ The owner asked for "all fluid physics capabilities" (2026-11-29). The fluid inv
 | A swimmer carried by a current | ✅ `CharacterBody3D` `waterCurrent` |
 | **Water flows over a heightfield and floods it** | ❌ none |
 | **Fluid pushes a rigid body** | ⚠️ unverified for `FluidParticles3D` colliders, ❌ for every grid solver |
-| 3D gas volume | ❌ none, see [PRD-949](PRD-949-smoke-that-fills-a-room-in-three-dimensions.md) |
+| 3D gas volume | ❌ none, see PRD-949 (smoke that fills a room) |
 
 Unreal 5.8.3 solves terrain water with the Niagara Fluids shallow-water stack. These are binary `.uasset` graphs, so this PRD cites paths and stage order, not lines:
 
@@ -57,20 +57,20 @@ Borrow the stage order, the data layout and the guards. Do not copy the code.
 
 #### Phase 1: Water floods a heightfield
 
-**Status:** NOT STARTED
-**Files:** `packages/core/src/world/shallow-water-field.ts` (new), `packages/core/__tests__/shallow-water-field.spec.ts`.
+**Status:** DONE
+**Files:** `packages/core/src/shallow-water-field.ts` (new; the flat `src/*.ts` layout, exported from `src/world.ts` like `SnowField`), `packages/core/__tests__/shallow-water-field.spec.ts`.
 
-- [ ] A water column released on a flat heightfield conserves total volume to 0.1% after 600 steps. proof: `pnpm exec vitest run packages/core/__tests__/shallow-water-field.spec.ts`
-- [ ] Water released above a basin comes to rest at one level, with no cell deeper than the rim. proof: same spec
-- [ ] An invalid domain (zero cells, zero size, a non-finite source) throws a named error. proof: same spec
+- [x] A water column released on a flat heightfield conserves total volume to 0.1% after 600 steps. proof: `pnpm exec vitest run packages/core/__tests__/shallow-water-field.spec.ts` ✅ 5/5 pass (2026-11-30): 100 m³ column, relative drift < 1e-3 after 600 steps, no negative depth, water reached 8 m out.
+- [x] Water released above a basin comes to rest at one level, with no cell deeper than the rim. proof: same spec ✅ 300 m³ in a 5 m-rim paraboloid: after 60 s every cell deeper than 1 cm sits within 1 cm of one level, below the rim, at the analytic 1.954 m (±0.05), and no face between wet cells moves faster than 2 cm/s. Red first: with semi-Lagrangian advection the same basin still sloshed at 0.9 m/s after 90 s.
+- [x] An invalid domain (zero cells, zero size, a non-finite source) throws a named error. proof: same spec ✅ `ShallowWaterField.resolution`, `.size`, `.source x`, `.source volume`, `.source radius`, `.ground height`.
 
 #### Phase 2: Fluid pushes a body, and the body pushes back
 
-**Status:** NOT STARTED
-**Files:** `packages/physics/src/fluid-force.ts` (new), `packages/physics/__tests__/fluid-force.spec.ts`.
+**Status:** DONE
+**Files:** `packages/physics/src/fluid-force.ts` (new), `packages/physics/__tests__/fluid-force.spec.ts`; `plugin.ts` widens the fixed-step hook from `Buoyancy3D` to `IFixedStepForce`, and `RigidBody3D.disposed` lets a force retire with its body.
 
-- [ ] A crate in a `ShallowWaterField` current reaches the current speed within 10% after 5 s. proof: `pnpm exec vitest run packages/physics/__tests__/fluid-force.spec.ts`
-- [ ] It is proven or disproven that `FluidParticles3D` colliders push a Rapier body. If they do not, the same force reaches them. proof: same spec
+- [x] A crate in a `ShallowWaterField` current reaches the current speed within 10% after 5 s. proof: `pnpm exec vitest run packages/physics/__tests__/fluid-force.spec.ts` ✅ 3/3 pass (2026-11-30): a 64 m channel fed at 32 m³/s carries a 500 kg crate from rest to within 10% of the sampled current after 5 s; the crate floats 30–70% submerged, its occupancy in the field equals its submerged volume, and `dispose` takes it back out. Related specs `buoyancy`, `swimming`, `rigidbody`, `native-contract`, `documentation` stay green (56/56).
+- [x] It is proven or disproven that `FluidParticles3D` colliders push a Rapier body. If they do not, the same force reaches them. proof: same spec ✅ Disproven: with gravity off and the body registered as a `setColliders` sphere for 60 steps under 1.5 m of water, its velocity stays exactly 0 (the collider set is one way, GPU-side only). `FluidForce3D` takes `FluidParticles3D` as its `fluid` (its `sample` fits) and the same crate then accelerates upward. The particle solver reports no flow on the CPU, so that coupling is buoyancy plus drag against still water.
 
 #### Phase 3: A dam break plays on web and native
 
@@ -82,6 +82,11 @@ Borrow the stage order, the data layout and the guards. Do not copy the code.
 - [ ] The Niagara shallow-water stack is mapped in the Unreal feature map. proof: `pnpm unreal:status` then `pnpm check:docs`
 
 ## Decisions
+
+- 2026-11-30 (agent): the solve runs on the CPU at the fixed step, like `SnowField` and `RippleField`, not as a GPU grid. A physics body must read the very step the water took; `GPUReadback` lands frames late, and core runs unmodified on the native host. Encoding the depth into a texture for rendering stays game code under `src/render/`.
+- 2026-11-30 (agent): no momentum advection (`Grid2D_SW_Advect`). A semi-Lagrangian pass pumped energy in at wet/dry fronts (red: a basin still sloshing at 0.9 m/s after 90 s); without it the basin rests at the analytic level. Add a conservative advection when a game needs hydraulic jumps.
+- 2026-11-30 (agent): the outflow of each cell is limited to the water it holds, so volume is exact and depth never goes negative; this replaces Niagara's depth clamp and `Grid2D_SW_FilterOvershoot`. A depth-scaled bed drag (`bedDrag`) stops 0.1 mm films racing down slopes.
+- 2026-11-30 (agent): a body writes its volume back as a separate occupancy that raises the surface the water feels, so water is moved, not created (Niagara's `DistributeOverlapVolume` adds depth). The domain edge is a wall; `drain` is the only sink.
 
 - 2026-11-29 (agent): no FLIP solver (`Grid2D_FLIP_*`, `Grid3D_FLIP_*`). `FluidParticles3D` already covers particle liquid. Add FLIP when a game shows that the particle solver cannot hold its scene.
 

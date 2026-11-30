@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { ShallowWaterField } from "../src/shallow-water-field.js";
+
+const flat = { heightAt: () => 0 };
+
+/** A paraboloid basin whose rim stands at `rim` metres, flat beyond it. */
+const basin = (rim: number) => ({
+  heightAt: (x: number, z: number) => Math.min(rim, 0.02 * (x * x + z * z)),
+});
+
+describe("ShallowWaterField", () => {
+  it("conserves a released column's volume to 0.1% over 600 steps on flat ground", () => {
+    const water = new ShallowWaterField({ ground: flat, resolution: 64, size: 32 });
+    expect(water.source(0, 0, 3, 100)).toBe(true);
+    const before = water.volume();
+    expect(before).toBeCloseTo(100, 4);
+    let peak = 0;
+    let lowest = 0;
+    for (let step = 0; step < 600; step++) {
+      water.advance(1 / 60);
+      lowest = Math.min(lowest, ...water.depth);
+      peak = Math.max(peak, Math.abs(water.sample(8, 0)?.velocity.x ?? 0));
+    }
+    expect(Math.abs(water.volume() - before) / before).toBeLessThan(1e-3);
+    expect(lowest).toBeGreaterThanOrEqual(0);
+    // The column really spread: water reached 8 m out and moved there.
+    expect(peak).toBeGreaterThan(0.1);
+    expect(water.sample(0, 0)?.depth).toBeLessThan(2);
+  });
+
+  it("brings water released above a basin to rest at one level below the rim", () => {
+    const rim = 5;
+    const water = new ShallowWaterField({ ground: basin(rim), resolution: 64, size: 40 });
+    // 300 m³ is 15% of the 1963 m³ this paraboloid holds to its rim, dropped off-centre as a
+    // 1.5 m slab; the analytic level is sqrt(300 · 0.04 / π) = 1.954 m.
+    water.source(-2, 1, 8, 300);
+    for (let step = 0; step < 60 * 60; step++) water.advance(1 / 60);
+    expect(water.volume()).toBeCloseTo(300, 2);
+    const levels: number[] = [];
+    let fastest = 0;
+    const n = water.resolution;
+    for (let k = 0; k < n * n; k++) {
+      const depth = water.depth[k] as number;
+      if (depth > 0.01) levels.push((water.bottom[k] as number) + depth);
+    }
+    // Rest is measured where there is water to move: a film a tenth of a millimetre deep may
+    // still trickle down the bank, carrying nothing.
+    for (let j = 0; j < n; j++)
+      for (let i = 1; i < n; i++)
+        if (
+          (water.depth[j * n + i - 1] as number) > 0.01 &&
+          (water.depth[j * n + i] as number) > 0.01
+        )
+          fastest = Math.max(fastest, Math.abs(water.velocityX[j * (n + 1) + i] as number));
+    const high = Math.max(...levels);
+    const low = Math.min(...levels);
+    expect(high - low).toBeLessThan(0.01);
+    expect(high).toBeLessThan(rim);
+    expect((high + low) / 2).toBeCloseTo(1.954, 1);
+    expect(fastest).toBeLessThan(0.02);
+  });
+
+  it("throws a named error for an invalid domain or a non-finite source", () => {
+    expect(() => new ShallowWaterField({ ground: flat, resolution: 0, size: 10 })).toThrow(
+      "ShallowWaterField.resolution",
+    );
+    expect(() => new ShallowWaterField({ ground: flat, resolution: 16, size: 0 })).toThrow(
+      "ShallowWaterField.size",
+    );
+    const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 10 });
+    expect(() => water.source(Number.NaN, 0, 1, 1)).toThrow("ShallowWaterField.source x");
+    expect(() => water.source(0, 0, 1, Number.POSITIVE_INFINITY)).toThrow(
+      "ShallowWaterField.source volume",
+    );
+    expect(() => water.source(0, 0, 0, 1)).toThrow("ShallowWaterField.source radius");
+    expect(
+      () =>
+        new ShallowWaterField({ ground: { heightAt: () => Number.NaN }, resolution: 4, size: 4 }),
+    ).toThrow("ShallowWaterField.ground height");
+  });
+
+  it("moves the water a body displaces without creating any", () => {
+    const water = new ShallowWaterField({ ground: flat, resolution: 32, size: 16 });
+    water.source(0, 0, 20, 16 * 16);
+    const before = water.volume();
+    water.displace(0, 0, 1, 2);
+    for (let step = 0; step < 120; step++) water.advance(1 / 60);
+    expect(water.volume()).toBeCloseTo(before, 3);
+    // Water left the cells under the body, and the level around it rose.
+    expect(water.sample(0, 0)?.depth).toBeLessThan(0.9);
+    expect(water.sample(6, 6)?.height).toBeGreaterThan(1);
+    water.displace(0, 0, 1, -2);
+    for (const value of water.occupied) expect(value).toBeCloseTo(0, 6);
+  });
+
+  it("drains, recenters and answers the WaterBodies queries", () => {
+    const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 16 });
+    water.source(0, 0, 20, 64);
+    expect(water.drain(0, 0, 20, 32)).toBeCloseTo(32, 4);
+    expect(water.volume()).toBeCloseTo(32, 4);
+    expect(water.surfaceAt(0, 0)).toBeCloseTo(0.125, 5);
+    expect(water.currentAt(0, 0)).toEqual({ x: 0, z: 0 });
+    expect(water.sample(100, 0)).toBeUndefined();
+    water.recenter(4, 0);
+    expect(water.centerX).toBe(4);
+    // The band that scrolled in arrives dry; what scrolled out has left.
+    expect(water.surfaceAt(11.5, 0)).toBeUndefined();
+    expect(water.volume()).toBeCloseTo(24, 4);
+  });
+});

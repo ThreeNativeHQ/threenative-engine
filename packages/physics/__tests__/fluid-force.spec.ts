@@ -1,0 +1,145 @@
+import * as RAPIER from "@dimforge/rapier3d-compat";
+import type { ICtx } from "@threenative/core";
+import { BoxGeometry, Mesh } from "three";
+import { beforeAll, describe, expect, it } from "vitest";
+import { FluidParticles3D } from "../../core/src/fluid-particles.js";
+import { ShallowWaterField } from "../../core/src/shallow-water-field.js";
+import "../src/index.js";
+import { CollisionShape3D } from "../src/CollisionShape3D.js";
+import { RigidBody3D } from "../src/RigidBody3D.js";
+import { FluidForce3D } from "../src/fluid-force.js";
+import { type IPhysicsContext, rapier } from "../src/plugin.js";
+
+type PhysicsCtx = ICtx<Record<string, unknown>, IPhysicsContext>;
+
+beforeAll(async () => {
+  await RAPIER.init();
+});
+
+async function setup(gravity = -9.81) {
+  const plugin = rapier({ gravity: { x: 0, y: gravity, z: 0 } });
+  const ctx = { physics: undefined } as unknown as PhysicsCtx;
+  await plugin.setup?.(ctx);
+  return { ctx, plugin };
+}
+
+/** A 1 m crate's eight corners, each standing for an eighth of its volume. */
+const corners = [-0.5, 0.5].flatMap((x) =>
+  [-0.5, 0.5].flatMap((y) =>
+    [-0.5, 0.5].map((z) => ({ position: [x, y, z] as const, volume: 0.125 })),
+  ),
+);
+
+function crate(ctx: PhysicsCtx, x: number, y: number, mass: number) {
+  const mesh = new Mesh(new BoxGeometry(1, 1, 1));
+  mesh.position.set(x, y, 0);
+  const body = new RigidBody3D({
+    mass,
+    object: mesh,
+    physics: ctx.physics,
+    shape: CollisionShape3D.box(1, 1, 1),
+  });
+  return { body, mesh };
+}
+
+describe("FluidForce3D", () => {
+  it("carries a crate in a ShallowWaterField current up to the current's speed within 5 s", async () => {
+    const { ctx, plugin } = await setup();
+    // A 64 m channel a metre deep, fed along its -x edge and drained along its +x edge.
+    const water = new ShallowWaterField({
+      ground: { heightAt: () => 0 },
+      resolution: 64,
+      size: 64,
+    });
+    water.source(0, 0, 64, 64 * 64);
+    const rate = 32; // m³/s through a 64 m wide, 1 m deep section: about 0.5 m/s.
+    const feed = (dt: number) => {
+      for (let z = -31.5; z < 32; z += 1) {
+        water.source(-31.5, z, 0.5, (rate * dt) / 64);
+        water.drain(31.5, z, 0.5, (rate * dt) / 64);
+      }
+    };
+    for (let step = 0; step < 60 * 40; step++) {
+      feed(1 / 60);
+      water.advance(1 / 60);
+    }
+    const settled = water.currentAt(-10, 0);
+    expect(settled?.x).toBeGreaterThan(0.3);
+
+    // 500 kg in a 1 m³ hull floats half submerged.
+    const { body, mesh } = crate(ctx, -10, 0.5, 500);
+    const coupling = new FluidForce3D({ body, fluid: water, hullPoints: corners, pointSpacing: 1 });
+    for (let step = 0; step < 60 * 5; step++) {
+      feed(1 / 60);
+      water.advance(1 / 60);
+      plugin.update?.(ctx, 1 / 60);
+    }
+    const current = water.currentAt(mesh.position.x, mesh.position.z);
+    expect(current).toBeDefined();
+    const speed = body.linearVelocity.x;
+    expect(Math.abs(speed - (current?.x ?? 0)) / (current?.x ?? 1)).toBeLessThan(0.1);
+    expect(coupling.submergedFraction).toBeGreaterThan(0.3);
+    expect(coupling.submergedFraction).toBeLessThan(0.7);
+    // The crate took its volume into the water with it: occupancy sits where it floats now.
+    const total = water.occupied.reduce((sum, value) => sum + value, 0) * water.dx * water.dx;
+    expect(total).toBeCloseTo(coupling.submergedFraction, 1);
+    coupling.dispose();
+    expect(water.occupied.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 4);
+  });
+
+  it("proves FluidParticles3D colliders do not push a body, and FluidForce3D does", async () => {
+    // Zero gravity: anything that moves the body is a force from the water.
+    const { ctx, plugin } = await setup(0);
+    const water = new FluidParticles3D({
+      capacity: 1,
+      bounds: { min: [-2, 0, -2], max: [2, 2, 2] },
+      voxelSize: 1,
+      readbackEvery: 1,
+    });
+    const [columns, , rows] = water.volumeSize;
+    const surface = new Float32Array(16 + columns * rows).fill(1.5, 16);
+    const gpu = {
+      compute: () => undefined,
+      readback: async () => surface.slice().buffer,
+    } as unknown as Parameters<FluidParticles3D["process"]>[0];
+    const { body, mesh } = crate(ctx, 0, 1, 500);
+    for (let step = 0; step < 60; step++) {
+      water.setColliders([{ kind: "sphere", center: [0, mesh.position.y, 0], radius: 0.5 }]);
+      water.process(gpu);
+      await Promise.resolve();
+      plugin.update?.(ctx, 1 / 60);
+    }
+    // Disproven: the collider set is one way. Particles move around it; nothing reaches the body.
+    expect(water.sample(0, 0).height).toBe(1.5);
+    expect(body.linearVelocity.y).toBe(0);
+    expect(mesh.position.y).toBe(1);
+
+    // The same force reaches it through FluidForce3D. With the crate's top corners at the 1.5 m
+    // surface, its hull counts three quarters submerged: 750 kg of water lifts 500 kg.
+    const coupling = new FluidForce3D({ body, fluid: water, hullPoints: corners, pointSpacing: 1 });
+    expect(coupling.displaces).toBe(false);
+    plugin.update?.(ctx, 1 / 60);
+    expect(coupling.submergedFraction).toBe(0.75);
+    expect(body.linearVelocity.y).toBeGreaterThan(0.1);
+    coupling.dispose();
+    water.detach();
+  });
+
+  it("fails closed on a missing fluid, empty hull or negative drag", async () => {
+    const { ctx } = await setup();
+    const { body } = crate(ctx, 0, 0, 1);
+    const fluid = { sample: () => ({ height: 0 }) };
+    expect(() => new FluidForce3D({ body, fluid, hullPoints: [] })).toThrow(
+      "FluidForce3D.hullPoints",
+    );
+    expect(() => new FluidForce3D({ body, fluid: {} as never, hullPoints: corners })).toThrow(
+      "FluidForce3D.fluid",
+    );
+    expect(() => new FluidForce3D({ body, fluid, hullPoints: corners, drag: -1 })).toThrow(
+      "FluidForce3D.drag",
+    );
+    expect(() => new FluidForce3D({ body, fluid, hullPoints: corners, displace: true })).toThrow(
+      "FluidForce3D.displace",
+    );
+  });
+});

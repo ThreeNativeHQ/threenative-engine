@@ -14,6 +14,8 @@ export type {
   IBuoyancySurface,
   IBuoyancySurfaceSample,
 } from "../Buoyancy3D.js";
+export { FluidForce3D } from "../fluid-force.js";
+export type { IFluidForce3DOptions, IFluidForceField, IFluidForceSample } from "../fluid-force.js";
 export { Joint3D } from "../Joint3D.js";
 export type {
   IFixedJoint3DOptions,

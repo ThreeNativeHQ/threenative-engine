@@ -78,6 +78,14 @@ export type {
   ISnowFootprintSample,
 } from "./snow-field.js";
 
+export { ShallowWaterField } from "./shallow-water-field.js";
+export type {
+  IShallowWaterFieldOptions,
+  IShallowWaterGround,
+  IShallowWaterSample,
+  IShallowWaterVelocity,
+} from "./shallow-water-field.js";
+
 export { heightSamplerFromHeightmap, loadWorldHeightmap } from "./world-heightmap.js";
 export { applyTerrainSurface, loadTerrainSplat } from "./world-terrain-splat.js";
 export {

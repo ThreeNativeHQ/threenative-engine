@@ -65,6 +65,19 @@ export type {
   IBuoyancySurfaceSample,
 } from "./Buoyancy3D.js";
 /**
+ * Couple a rigid body both ways to a fluid that flows: buoyancy and drag toward the fluid's own
+ * velocity under each hull point, and the body's volume written back so it pushes the water aside.
+ * @situation carry a floating crate, log or boat along with flood water or a river current
+ * @situation make a boat push a bow wave in shallow water it moves through
+ * @situation float a body on FluidParticles3D water, which does not push bodies by itself
+ * @constraint supply hull points and a fluid with sample(x, z); displace makes it two-way
+ * @override displace: false keeps the coupling one way; force: false stops forces, measurement stays
+ * @example new FluidForce3D({ body, fluid: flood, hullPoints, density: 1_000, drag: 1 });
+ * @requires npm i @threenative/physics
+ */
+export { FluidForce3D } from "./fluid-force.js";
+export type { IFluidForce3DOptions, IFluidForceField, IFluidForceSample } from "./fluid-force.js";
+/**
  * Connect two physics bodies with a Godot-style joint.
  * @situation constrain a rigid body to another body
  * @situation build a hinge or pin mechanism
