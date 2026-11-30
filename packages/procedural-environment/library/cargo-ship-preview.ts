@@ -1,4 +1,3 @@
-import { WaterSurface3D } from "@threenative/core";
 import {
   ACESFilmicToneMapping,
   Color,
@@ -16,12 +15,6 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { EquirectangularReflectionMapping, WebGPURenderer } from "three/webgpu";
-import {
-  SEA_STATE,
-  createRealisticMaps,
-  createRealisticSea,
-  createRealisticWaterMesh,
-} from "../../create-threenative/template-assets/realistic-ocean/src/render/realisticSea.js";
 
 type Point = [number, number, number];
 interface IView {
@@ -106,15 +99,9 @@ async function main(): Promise<void> {
   sky.mapping = EquirectangularReflectionMapping;
   scene.environment = sky;
   scene.environmentIntensity = 0.25;
-  scene.background = sky;
-  scene.backgroundIntensity = 0.095;
-  scene.backgroundBlurriness = 0.035;
   scene.add(ship);
   ship.updateMatrixWorld(true);
 
-  const mirrorLayer = 1;
-  ship.traverse((part) => part.layers.enable(mirrorLayer));
-  sun.layers.enable(mirrorLayer);
   const center = new Vector3();
   const point = new Vector3();
   ship.traverse((part) => {
@@ -132,35 +119,6 @@ async function main(): Promise<void> {
       scene.add(light);
     }
   });
-
-  const state = {
-    ...SEA_STATE,
-    waveHeight: 3.75,
-    wind: { ...SEA_STATE.wind, speed: 13.2, direction: 2.35 },
-    swell: { ...SEA_STATE.swell, height: 3.0, direction: 1.15 },
-  };
-  const ocean = createRealisticSea(state);
-  const maps = createRealisticMaps(ocean);
-  const mirror = new WaterSurface3D({
-    level: 0,
-    maxThickness: 24,
-    reflection: { layers: 1 << mirrorLayer, resolutionScale: 0.42, refreshInterval: 2 },
-  });
-  const sea = createRealisticWaterMesh(ocean, maps, mirror, {
-    state,
-    colors: { deep: 0x0e1b24, shallow: 0x243a49, foam: 0x9bafb9 },
-    whitecapCoverage: 0.81,
-    hullWash: { halfBeam: 16.6, halfLength: 61, outlinePower: 2.85 },
-  });
-  sea.setSun([-0.49, 0.43, 0.72], [0.72, 0.87, 1.25]);
-  sea.wake(0, -2, 0, 1, 0.6);
-  const host = {
-    compute: renderer.compute.bind(renderer),
-    readback: renderer.getArrayBufferAsync.bind(renderer),
-  };
-  ocean.attachRenderer(host as Parameters<typeof ocean.attachRenderer>[0]);
-  maps.attachRenderer(host as Parameters<typeof maps.attachRenderer>[0]);
-  scene.add(sea.mesh);
 
   const nav = requireElement("nav");
   const setView = (key: string) => {
@@ -181,35 +139,34 @@ async function main(): Promise<void> {
   }
   setView(params.get("view") ?? "oblique");
   if (params.has("capture")) nav.hidden = true;
+  let pendingFrame = 0;
+  let frames = 0;
+  const requestDraw = () => {
+    if (pendingFrame) return;
+    pendingFrame = requestAnimationFrame(() => {
+      pendingFrame = 0;
+      controls.update();
+      renderer.render(scene, camera);
+      canvas.dataset.frames = String(++frames);
+      status.hidden = true;
+    });
+  };
   const resize = () => {
     camera.aspect = canvas.clientWidth / canvas.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+    requestDraw();
   };
+  controls.addEventListener("change", requestDraw);
   resize();
   window.addEventListener("resize", resize);
-  const start = performance.now();
-  let frames = 0;
-  const draw = (now: number) => {
-    const seconds = (now - start) / 1000;
-    controls.update();
-    ocean.advance(seconds);
-    sea.advance(seconds);
-    ocean.process();
-    maps.process();
-    renderer.render(scene, camera);
-    canvas.dataset.frames = String(++frames);
-    status.hidden = true;
-  };
-  await renderer.setAnimationLoop(draw);
   window.addEventListener(
     "pagehide",
     () => {
-      void renderer.setAnimationLoop(null);
+      cancelAnimationFrame(pendingFrame);
+      window.removeEventListener("resize", resize);
+      controls.removeEventListener("change", requestDraw);
       controls.dispose();
-      ocean.detach();
-      maps.detach();
-      sea.dispose();
       sky.dispose();
       renderer.dispose();
     },

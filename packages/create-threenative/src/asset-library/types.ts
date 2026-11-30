@@ -200,6 +200,8 @@ export interface IAssetLibraryClient {
   resize?(width: number, height: number): void;
   /** The pointer over the story: the hit point, or undefined off the model. */
   pointer?(hit: Vector3 | undefined, ctx: IAssetViewContext): void;
+  /** Limit pointer picking to these element kinds. Omit to pick in every kind handled by this client. */
+  readonly pointerKinds?: readonly string[];
   /** Whether a material is shared across stories and must not be disposed. */
   shared?(material: unknown): boolean;
 }
