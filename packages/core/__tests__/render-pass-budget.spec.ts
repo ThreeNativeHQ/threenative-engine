@@ -93,6 +93,25 @@ function passesOf(budget: RenderPassBudget): readonly IRenderPassSample[] {
 }
 
 describe("render pass budget", () => {
+  it("leaves a renderer that draws after the frame callback unwrapped", () => {
+    const render = () => {};
+    const raw = {
+      drawsAfterFrame: true,
+      info: {
+        render: {
+          get drawCalls() {
+            throw new Error("The last completed frame is not a synchronous pass counter");
+          },
+          triangles: 1,
+        },
+      },
+      render,
+    };
+
+    expect(RenderPassBudget.install(raw)).toBeUndefined();
+    expect(raw.render).toBe(render);
+  });
+
   it("should attribute each nested render to its innermost active call", () => {
     const raw = fakeRenderer();
     const budget = RenderPassBudget.install(raw);

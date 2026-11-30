@@ -148,6 +148,8 @@ export interface ITimestampQueryPool {
  * deliberately structural so the unit test can stand in a fake that nests exactly as three does.
  */
 export interface IRenderPassTarget {
+  /** The host submits the scene after the app's frame callback returns. */
+  readonly drawsAfterFrame?: boolean;
   readonly info?: IInfoCounters | undefined;
   /**
    * Three's backend, for per-pass GPU time. Optional: a WebGL2 fallback and a test double may
@@ -462,7 +464,8 @@ export class RenderPassBudget {
    * counted twice.
    */
   static install(target: IRenderPassTarget): RenderPassBudget | undefined {
-    if (installed.has(target)) return undefined;
+    // A deferred host's counter reads both describe the previous completed frame.
+    if (target.drawsAfterFrame === true || installed.has(target)) return undefined;
     if (readCounters(target) === undefined) return undefined;
     return new RenderPassBudget(target);
   }
