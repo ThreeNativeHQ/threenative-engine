@@ -62,6 +62,74 @@ describe("RippleField", () => {
     expect(settled).toBeLessThan(struck * 0.05);
   });
 
+  it("returns a ring from a closed wall and absorbs it by default", () => {
+    const options = { resolution: 41, size: 10, speed: 5, damping: 0 };
+    const reflected = new RippleField({ ...options, boundary: "reflect" });
+    const absorbed = new RippleField(options);
+    expect(reflected.debug().boundary).toBe("reflect");
+    expect(absorbed.debug().boundary).toBe("absorb");
+
+    for (const f of [reflected, absorbed]) f.impulse(0, 0, 0.5, 1);
+    run(reflected, 0.7);
+    run(absorbed, 0.7);
+    const incident = reflected.energy();
+    const approachingWall = Math.abs(reflected.heightAt(4.9, 0));
+    let wallPeak = 0;
+    for (let frame = 0; frame < 72; frame++) {
+      reflected.advance(1 / 60);
+      absorbed.advance(1 / 60);
+      wallPeak = Math.max(wallPeak, Math.abs(reflected.heightAt(5, 0)));
+    }
+    expect(incident).toBeGreaterThan(0);
+    expect(reflected.energy() / incident).toBeGreaterThanOrEqual(0.9);
+    expect(absorbed.energy() / incident).toBeLessThan(0.1);
+    expect(wallPeak).toBeGreaterThan(10 * approachingWall);
+    expect(Math.abs(reflected.heightAt(3, 0))).toBeGreaterThan(Math.abs(absorbed.heightAt(3, 0)));
+  });
+
+  it.each(["absorb", "reflect"] as const)(
+    "moves a sphere's submerged volume into the surrounding water (%s)",
+    (boundary) => {
+      const f = new RippleField({ resolution: 41, size: 10, boundary });
+      const volume = (grid: Float32Array) => grid.reduce((sum, h) => sum + h, 0) * f.dx ** 2;
+      const moved = (2 * Math.PI) / 3;
+      expect(f.displace(0, 0, 1, 0, 1)).toBe(true);
+      expect(f.heightAt(0, 0)).toBeLessThan(0);
+      expect(f.heightAt(1.5, 0)).toBeGreaterThan(0);
+      expect(volume(f.height.map((h) => Math.max(0, h)))).toBeCloseTo(moved, 5);
+      expect(Math.abs(volume(f.height))).toBeLessThan(moved * 1e-4);
+      expect(f.displace(0, 0, 1, 1, 0)).toBe(true);
+      expect(f.height.every((h) => Math.abs(h) < 1e-7)).toBe(true);
+    },
+  );
+
+  it("conserves volume through a reflected bounce for a displaced sphere against a corner", () => {
+    const f = new RippleField({ resolution: 41, size: 10, boundary: "reflect", damping: 0.2 });
+    expect(f.displace(4.95, -4.9, 1, 0.5, 1.5)).toBe(true);
+    for (let frame = 0; frame < 120; frame++) {
+      f.advance(1 / 60);
+      const volume = f.height.reduce((sum, h) => sum + h, 0) * f.dx ** 2;
+      expect(Math.abs(volume)).toBeLessThan(1e-4);
+    }
+    expect(f.energy()).toBeGreaterThan(0);
+  });
+
+  it("rejects invalid displacement before changing the patch", () => {
+    const f = field();
+    for (const depth of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => f.displace(0, 0, 1, depth, 1)).toThrow(/depthBefore/);
+      expect(() => f.displace(0, 0, 1, 0, depth)).toThrow(/depthAfter/);
+    }
+    for (const radius of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(() => f.displace(0, 0, radius, 0, 1)).toThrow(/radius/);
+    expect(() => f.displace(Number.NaN, 0, 1, 0, 1)).toThrow(/x/);
+    expect(() => f.displace(0, Number.POSITIVE_INFINITY, 1, 0, 1)).toThrow(/z/);
+    expect(f.displace(1000, 0, 1, 0, 1)).toBe(false);
+    expect(f.displace(0, 0, 1, 2, 3)).toBe(true);
+    expect(f.version).toBe(0);
+    expect(f.energy()).toBe(0);
+  });
+
   it("rejects an impulse outside the patch and accepts it again after recentring", () => {
     const f = field();
     expect(f.impulse(400, 0, 5, -40)).toBe(false);

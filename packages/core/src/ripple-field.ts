@@ -20,6 +20,34 @@ const finite = (value: number, label: string): number => {
   return value;
 };
 
+const displacementWeight = (x: number, z: number, radius: number, bank: number): number => {
+  const distance = Math.sqrt(x * x + z * z);
+  if (distance >= radius) return Math.max(0, 1 - Math.abs((2 * (distance - radius)) / bank - 1));
+  // Average the footprint over a cell before normalizing, so crossing a cell is smooth.
+  let weight = 0;
+  for (let dz = -1; dz <= 1; dz++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const q = ((x + dx / 3) / radius) ** 2 + ((z + dz / 3) / radius) ** 2;
+      weight += Math.max(0, 1 - q);
+    }
+  return -weight * (1 - distance / radius);
+};
+
+const sphereVolumeChange = (radius: number, depthBefore: number, depthAfter: number): number => {
+  if (finite(radius, "radius") <= 0) throw new RangeError("radius must be positive");
+  if (finite(depthBefore, "depthBefore") < 0)
+    throw new RangeError("depthBefore must be non-negative");
+  if (finite(depthAfter, "depthAfter") < 0) throw new RangeError("depthAfter must be non-negative");
+
+  // Integrate the sphere's cross-sectional area between the two waterlines.
+  const before = Math.min(2, depthBefore / radius);
+  const after = Math.min(2, depthAfter / radius);
+  const change = after - before;
+  if (change === 0) return 0;
+  const mid = (before + after) / 2;
+  return Math.PI * radius ** 3 * change * (mid * (2 - mid) - change ** 2 / 12);
+};
+
 export interface IRippleFieldFlow {
   x: number;
   z: number;
@@ -32,6 +60,8 @@ export interface IRippleFieldOptions {
   readonly size: number;
   /** Wave celerity in metres per second. Sets both ring speed and the stable step. */
   readonly speed?: number;
+  /** Absorb outgoing rings (default), or reflect them at a closed pool wall. */
+  readonly boundary?: "absorb" | "reflect";
   /** Bulk damping. Higher forgets a disturbance sooner. */
   readonly damping?: number;
   /** Seconds for undisturbed foam to halve. */
@@ -64,6 +94,7 @@ export class RippleField {
   readonly dx: number;
   readonly speed: number;
   readonly damping: number;
+  readonly boundary: NonNullable<IRippleFieldOptions["boundary"]>;
   readonly step: number;
   readonly maxSteps: number;
   /** Height in metres under which the patch clears itself, or `false` when it never does. */
@@ -100,7 +131,7 @@ export class RippleField {
    * recent events" — an event clock would delete a foam trail that is still drifting. This is true
    * because the field was constructed, reset, cleared whole, or settled: every cell fell under the
    * `settle` height, which bounds each cell's own amplitude, so a real wave far from the camera is
-   * never mistaken for a faint one. The first accepted impulse or foam deposit ends it.
+   * never mistaken for a faint one. An accepted change to height, velocity or foam ends it.
    */
   #empty = true;
 
@@ -113,6 +144,10 @@ export class RippleField {
     this.size = size;
     this.dx = size / (resolution - 1);
     this.speed = finite(options.speed ?? 22, "speed");
+    const { boundary = "absorb" } = options;
+    if (boundary !== "absorb" && boundary !== "reflect")
+      throw new RangeError('boundary must be "absorb" or "reflect"');
+    this.boundary = boundary;
     this.damping = finite(options.damping ?? 0.27, "damping");
     if (this.speed <= 0 || this.damping < 0)
       throw new RangeError("speed must be positive and damping non-negative");
@@ -144,12 +179,16 @@ export class RippleField {
     // A sponge band at the rim absorbs what reaches it, so a ring leaves the patch instead of
     // bouncing off a wall the player cannot see.
     this.#loss = new Float32Array(count);
-    for (let j = 0; j < resolution; j++)
-      for (let i = 0; i < resolution; i++) {
-        const edge = Math.min(i, j, resolution - 1 - i, resolution - 1 - j);
-        const sponge = 1 - clamp(edge / 12, 0, 1);
-        this.#loss[j * resolution + i] = this.damping + 6 * sponge * sponge;
-      }
+    if (boundary === "reflect") {
+      this.#loss.fill(this.damping);
+    } else {
+      for (let j = 0; j < resolution; j++)
+        for (let i = 0; i < resolution; i++) {
+          const edge = Math.min(i, j, resolution - 1 - i, resolution - 1 - j);
+          const sponge = 1 - clamp(edge / 12, 0, 1);
+          this.#loss[j * resolution + i] = this.damping + 6 * sponge * sponge;
+        }
+    }
   }
 
   /** True while the point is inside the patch, `margin` metres in from its rim. */
@@ -253,6 +292,61 @@ export class RippleField {
     return true;
   }
 
+  /**
+   * Redistribute a sphere's change in submerged volume. Depth is measured from the sphere's
+   * bottom to the waterline, in metres, and saturates at the diameter. Use one call per
+   * non-overlapping sphere. Returns false if the centre is outside or the patch has no room
+   * for the surrounding bank. Equal submerged depths are an accepted no-op.
+   */
+  displace(x: number, z: number, radius: number, depthBefore: number, depthAfter: number): boolean {
+    finite(x, "x");
+    finite(z, "z");
+    const volume = sphereVolumeChange(radius, depthBefore, depthAfter);
+    const moved = volume === 0 ? 0 : volume / this.dx ** 2;
+    if (!this.contains(x, z)) return false;
+    if (Math.fround(moved) === 0) return true;
+    const n = this.resolution;
+    const ix = ((x - this.centerX) / this.size + 0.5) * (n - 1);
+    const iz = ((z - this.centerZ) / this.size + 0.5) * (n - 1);
+    const r = Math.max(1.5, radius / this.dx);
+    const bank = Math.max(2, r);
+    const edge = Number(this.boundary === "absorb");
+    const loX = Math.max(edge, Math.floor(ix - r - bank));
+    const hiX = Math.min(n - 1 - edge, Math.ceil(ix + r + bank));
+    const loZ = Math.max(edge, Math.floor(iz - r - bank));
+    const hiZ = Math.min(n - 1 - edge, Math.ceil(iz + r + bank));
+    let inside = 0;
+    let outside = 0;
+    let maxHeight = 0;
+    for (let j = loZ; j <= hiZ; j++)
+      for (let i = loX; i <= hiX; i++) {
+        const k = j * n + i;
+        this.#scratch[k] = displacementWeight(i - ix, j - iz, r, bank);
+        const stored = this.#scratch[k] as number;
+        inside -= Math.min(0, stored);
+        outside += Math.max(0, stored);
+        maxHeight = Math.max(maxHeight, Math.abs(this.height[k] as number));
+      }
+    if (inside === 0 || outside === 0) return false;
+
+    if (!Number.isFinite(Math.fround(maxHeight + Math.abs(moved))))
+      throw new RangeError("displace volume exceeds the height grid range");
+    for (let j = loZ; j <= hiZ; j++)
+      for (let i = loX; i <= hiX; i++) {
+        const k = j * n + i;
+        const weight = this.#scratch[k] as number;
+        this.height[k] =
+          (this.height[k] as number) + moved * (weight / (weight < 0 ? inside : outside));
+      }
+    this.#empty = false;
+    this.version++;
+    return true;
+  }
+
+  debug(): { boundary: RippleField["boundary"] } {
+    return { boundary: this.boundary };
+  }
+
   /** Lay down entrained air without claiming a pressure impulse happened. */
   depositFoam(x: number, z: number, radius: number, amount: number): boolean {
     finite(x, "x");
@@ -327,13 +421,21 @@ export class RippleField {
     let peak = 0;
     let flowPeak = 0;
     let broke = 0;
-    for (let j = 1; j < n - 1; j++)
-      for (let i = 1; i < n - 1; i++) {
+    const edge = Number(this.boundary === "absorb");
+    for (let j = edge; j < n - edge; j++) {
+      // Mirror each outer cell across the wall into the missing neighbour. The symmetric
+      // interior links cancel in pairs, so the closed-pool stencil cannot source water.
+      const up = n * Number(j > 0);
+      const down = n * Number(j < n - 1);
+      const openZ = Number(j > 0 && j < n - 1);
+      for (let i = edge; i < n - edge; i++) {
         const k = j * n + i;
-        const a = h[k - 1] as number;
-        const b = h[k + 1] as number;
-        const d = h[k - n] as number;
-        const e = h[k + n] as number;
+        const left = Number(i > 0);
+        const right = Number(i < n - 1);
+        const a = h[k - left] as number;
+        const b = h[k + right] as number;
+        const d = h[k - up] as number;
+        const e = h[k + down] as number;
         const lap = a + b + d + e - 4 * (h[k] as number);
         v[k] = ((v[k] as number) + c * lap * dt) / (1 + (loss[k] as number) * dt);
         next[k] = (h[k] as number) + (v[k] as number) * dt;
@@ -341,8 +443,9 @@ export class RippleField {
         // down the face of a wave, and far short of a three-dimensional solve.
         const gx = (b - a) / (2 * dx);
         const gz = (e - d) / (2 * dx);
-        flowX[k] = clamp(((flowX[k] as number) - 9.81 * gx * dt) / (1 + 0.65 * dt), -9, 9);
-        flowZ[k] = clamp(((flowZ[k] as number) - 9.81 * gz * dt) / (1 + 0.65 * dt), -9, 9);
+        flowX[k] =
+          clamp(((flowX[k] as number) - 9.81 * gx * dt) / (1 + 0.65 * dt), -9, 9) * left * right;
+        flowZ[k] = clamp(((flowZ[k] as number) - 9.81 * gz * dt) / (1 + 0.65 * dt), -9, 9) * openZ;
         peak = Math.max(peak, Math.abs(next[k] as number) + Math.abs(v[k] as number) * toAmplitude);
         flowPeak = Math.max(flowPeak, Math.abs(flowX[k] as number) + Math.abs(flowZ[k] as number));
         // A crest that is both steep and collapsing is a crest that is breaking, and a breaking
@@ -361,6 +464,7 @@ export class RippleField {
         if (breaking > 0) foam[k] = clamp((foam[k] as number) + breaking * dt * 0.55, 0, 1);
         broke += breaking;
       }
+    }
     if (broke > 0) this.#foamPeak = 1;
     this.height = next;
     this.#scratch = h;
@@ -422,9 +526,10 @@ export class RippleField {
     const n = this.resolution;
     const fx = ((x - this.centerX) / this.size + 0.5) * (n - 1);
     const fz = ((z - this.centerZ) / this.size + 0.5) * (n - 1);
-    if (fx < 0 || fz < 0 || fx >= n - 1 || fz >= n - 1) return 0;
-    const ix = Math.floor(fx);
-    const iz = Math.floor(fz);
+    if (fx < 0 || fz < 0 || fx > n - 1 || fz > n - 1) return 0;
+    if (this.boundary === "absorb" && (fx === n - 1 || fz === n - 1)) return 0;
+    const ix = Math.min(n - 2, Math.floor(fx));
+    const iz = Math.min(n - 2, Math.floor(fz));
     const a = fx - ix;
     const b = fz - iz;
     const k = iz * n + ix;

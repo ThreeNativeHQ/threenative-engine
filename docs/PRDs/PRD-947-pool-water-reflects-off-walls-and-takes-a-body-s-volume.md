@@ -4,8 +4,8 @@ prd_contract: v1
 
 # PRD-947 — Pool water reflects off its walls and takes a body's volume
 
-**Status:** PARTIAL (phase 1 done)
-**Priority:** P2 — Phases 2 and 3 are open: a closed pool cannot bounce its rings off the walls, and a body that sinks into a `RippleField` moves no water.
+**Status:** PARTIAL (phases 1 and 2 done)
+**Priority:** P2 — Phase 3 still needs an integrated ball-drop playtest and capability discovery.
 **Complexity:** 4 (MEDIUM) — 3 implementation files, one new solver boundary, one new public method. Risk override: none.
 **Owner:** unassigned
 **Depends on:** none
@@ -35,7 +35,8 @@ The `RippleField` header (`ripple-field.ts:11-13`) rejects an obstacle mask beca
 The Niagara Fluids graphs are `.uasset` files, but `strings -n 20 <file>.uasset` shows their custom HLSL. Read that HLSL for the algorithm only (`docs/PRDs/Unreal/README.md` licence rule).
 
 - **Body volume into the grid:** `UE 5.8.3: Engine/Plugins/FX/NiagaraFluids/Content/Modules/Grid2D/ShallowWater/Grid2D_SW_DistributeOverlapVolume.uasset`. Each cell sums an `OverlapVolume` attribute over a `(2·DistributeOverlapHalfWidth + 1)²` neighbourhood, divides by the cell count, and adds it to depth, scaled by `OverlapVolumeMult`. That is a box blur of the body's volume change. It is the smoothing step for `displace`.
-- **Wall cells:** `Grid2D_SW_SmoothBoundaryCells.uasset` and `Grid2D/Grid2D_ComputeBoundary.uasset` in the same folders. Read them before you choose the reflect stencil (unread on 2026-11-29).
+- **Wall cells:** `UE 5.8.3: Engine/Plugins/FX/NiagaraFluids/Content/Modules/Grid2D/ShallowWater/Grid2D_SW_SmoothBoundaryCells.uasset:74-101` averages only fluid neighbours for partially obstructed cells and leaves a cell unchanged when none qualify. `UE 5.8.3: Engine/Plugins/FX/NiagaraFluids/Content/Modules/Grid2D/Grid2D_ComputeBoundary.uasset:265-272` classifies each edge as open or solid. Here a solid edge supplies a mirror of the closest fluid cell, which is the cell itself across the wall face. The symmetric stencil has no outward flux. The line numbers for all three assets refer to `strings -n 20 | nl -ba` output.
+- **Neighbour smoothing:** `UE 5.8.3: Engine/Plugins/FX/NiagaraFluids/Content/Modules/Grid2D/ShallowWater/Grid2D_SW_DistributeOverlapVolume.uasset:104-121` gathers and averages overlap only for fluid recipients. Here a 3×3 subcell average smooths the footprint, and separate normalization of the footprint and surrounding bank moves the same number of cubic metres out and back even at a wall.
 
 ## Solution
 
@@ -55,12 +56,12 @@ The Niagara Fluids graphs are `.uasset` files, but `strings -n 20 <file>.uasset`
 
 #### Phase 2: Rings reflect off pool walls, and a body moves water
 
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/core/src/ripple-field.ts`, `packages/core/__tests__/ripple-field.spec.ts`.
 
-- [ ] With `boundary: "reflect"`, a centre impulse keeps at least 90% of its `energy()` after the first ring reaches the wall, and the default `"absorb"` keeps less than 10%. proof: `pnpm exec vitest run packages/core/__tests__/ripple-field.spec.ts` (red before the change)
-- [ ] `displace` conserves total height to 1e-4 of the moved volume, and a sinking sphere raises the cells outside its footprint. proof: same spec
-- [ ] `displace` rejects a non-finite or negative depth and a non-positive radius with a named error. proof: same spec
+- [x] With `boundary: "reflect"`, a centre impulse keeps at least 90% of its `energy()` after the first ring reaches the wall, and the default `"absorb"` keeps less than 10%. proof: `pnpm exec vitest run packages/core/__tests__/ripple-field.spec.ts` (5 new checks red before implementation; after the first bounce at 1.9 s, 100.67% reflecting and 4.79% absorbing relative to 0.7 s, with equal zero bulk damping)
+- [x] `displace` conserves total height to 1e-4 of the moved volume, and a sinking sphere raises the cells outside its footprint. proof: same spec; the 1 m radius hemisphere redistributes 2π/3 m³ in both modes and a corner drop in the closed pool stays within 1e-4 m³ over 120 frames.
+- [x] `displace` rejects a non-finite or negative depth and a non-positive radius with a named error. proof: same spec; negative, NaN and infinite depths, plus zero, negative, NaN and infinite radii throw before any mutation.
 
 #### Phase 3: A ball in a pool bobs, and the pool rings back
 
