@@ -27,7 +27,7 @@ import {
 
 export const SKY = 0x86aed6;
 /** Where the camera stands: across the canyon, looking at the mesa the reservoir sits on. */
-export const POSE = { position: [10, 30, 14], target: [-30, 0, -30] } as const;
+export const POSE = { position: [18, 34, 22], target: [-26, 0, -26] } as const;
 
 const SAND = new Color(0xd6ad78);
 const STONE = new Color(0xb0603a);
@@ -101,8 +101,6 @@ export function groundSkirt(ground: Heightfield, size: number): Mesh {
   return mesh;
 }
 
-/** The sheet sits this far under the blurred depth, so the waterline is where that depth reaches it. */
-const EDGE = 0.04;
 /** Silty canyon water, and the wet sand it fades to in the last few centimetres at the shore. */
 const WATER = new Color(0x2f6f78);
 const WET_SAND = new Color(0x9c7c58);
@@ -123,15 +121,15 @@ function blur(from: Float32Array, into: Float32Array, scratch: Float32Array, n: 
 }
 
 /**
- * The sheet's height over its own ground at a vertex. Deep water sits at its real level. Toward the
- * shore it follows the blurred depth less `EDGE`, so the line where the sheet dips under the ground
- * is a smooth contour across the cells instead of a step along their edges. A dry vertex always
- * stays within 2 cm of its ground, so the contour runs across it too.
+ * The sheet's height over its own ground at a vertex. `wet` is the blurred wet/dry mask: the
+ * waterline runs along its 0.5 level, the midline through the solver's cell steps, so it is a
+ * smooth curve along a wall as well as across a thin flood front. Through that line the sheet
+ * dips steeply enough for the depth buffer to resolve the crossing; deep water sits at its real
+ * level, and a vertex far from water sinks half a metre under the finer ground mesh.
  */
-function sheetOverGround(depth: number, smooth: number): number {
-  const shore = smooth - EDGE;
-  // Away from the water a dry vertex sinks half a metre, under where the finer ground mesh bends.
-  if (depth <= 0.01) return Math.min(shore, 0.02) - 0.5 * Math.max(0, 1 - smooth / 0.1);
+function sheetOverGround(depth: number, smooth: number, wet: number): number {
+  const shore = Math.min(0.5 * (wet - 0.5), smooth);
+  if (depth <= 0.01) return Math.min(shore, 0.02) - 0.5 * Math.max(0, 1 - wet / 0.2);
   const deep = Math.min(1, Math.max(0, (depth - 0.1) / 0.3));
   return shore + (depth - shore) * deep * deep * (3 - 2 * deep);
 }
@@ -187,6 +185,8 @@ export function floodSurface(
   };
   const depth = new Float32Array(n * n);
   const smooth = new Float32Array(n * n);
+  const wet = new Float32Array(n * n);
+  const mask = new Float32Array(n * n);
   const scratch = new Float32Array(n * n);
   const tint = new Color();
   let seen = -1;
@@ -197,9 +197,11 @@ export function floodSurface(
     seen = water.version;
     depth.set(water.depth);
     blur(depth, smooth, scratch, n);
+    for (let c = 0; c < n * n; c++) mask[c] = (depth[c] as number) > 0.01 ? 1 : 0;
+    blur(mask, wet, scratch, n);
     for (let k = 0; k < count; k++) {
       const s = lerp(smooth, k);
-      position.setY(k, (groundY[k] as number) + sheetOverGround(lerp(depth, k), s));
+      position.setY(k, (groundY[k] as number) + sheetOverGround(lerp(depth, k), s, lerp(wet, k)));
       tint.copy(WET_SAND).lerp(WATER, Math.min(1, Math.max(0, s / 0.25)));
       tint.toArray(colors, k * 3);
     }

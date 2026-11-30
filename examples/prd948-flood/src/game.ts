@@ -37,7 +37,7 @@ const CRATE_START = { x: -42, z: -42 } as const;
 const CRATE = { size: 2, mass: 3200 } as const;
 
 /**
- * A berm along the square's border: low ground rises to 3 m over the last 12 m, so the flood pools
+ * A berm along the square's border: the ground rises 3 m over the last 12 m, so the flood pools
  * inside the canyon instead of standing against the solver's wall at the edge of the world.
  */
 function rim(x: number, z: number): number {
@@ -73,7 +73,7 @@ class FloodScene extends Scene {
       depth: EXTENT.sizeZ,
       origin: { x: EXTENT.minX + EXTENT.sizeX / 2, z: EXTENT.minZ + EXTENT.sizeZ / 2 },
       rows: TERRAIN.rows,
-      sampleHeight: (x, z) => Math.max(raw(x, z) - TERRAIN.heightMin, rim(x, z)),
+      sampleHeight: (x, z) => raw(x, z) - TERRAIN.heightMin + rim(x, z),
       width: EXTENT.sizeX,
     });
     this.#water = new ShallowWaterField({

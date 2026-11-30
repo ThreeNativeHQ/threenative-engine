@@ -102,13 +102,13 @@ export function smokeRoom(field: FluidField3D, ember: { x: number; y: number; z:
       const density = field.density.sample(cell).mul(smoothstep(0, 0.05, wall));
       const surviving = exp(density.mul(-SIGMA).mul(step));
       // One tap towards the overhead key: smoke under smoke is darker.
-      const over = field.density.sample(cell.add(vec3(0, 0.1, 0)));
-      const key = exp(over.mul(-SIGMA * 0.6));
+      const over = field.density.sample(cell.add(vec3(0, 0.05, 0)));
+      const key = exp(over.mul(-SIGMA * 1.6));
       // Grey smoke, lit from above, with the ember's orange on what hangs low near it.
       const lit = mix(vec3(0.16, 0.16, 0.18), vec3(0.86, 0.87, 0.9), key).mul(
         cell.y.mul(0.5).add(0.5),
       );
-      const warmth = exp(length(cell.sub(vec3(ember.x, ember.y - 0.1, ember.z))).mul(-7));
+      const warmth = exp(length(cell.sub(vec3(ember.x, ember.y + 0.04, ember.z))).mul(-7));
       const shade = lit.add(vec3(0.55, 0.22, 0.06).mul(warmth));
       light.addAssign(shade.mul(transmission).mul(float(1).sub(surviving)));
       transmission.mulAssign(surviving);
