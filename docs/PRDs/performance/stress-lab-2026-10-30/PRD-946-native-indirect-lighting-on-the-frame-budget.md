@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-946 — Native indirect lighting fits the Stress Lab frame budget
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — reduce a measured native GPU bottleneck while preserving the authored indirect-lighting controls and the presented frame tail.
 **Complexity:** 6 (MEDIUM). Existing post-graph and renderer paths, pass dependencies and texture lifetime, desktop and Wasm qualification. Risk override applies if the design changes the public shader contract.
 **Owner:** João
@@ -41,10 +41,14 @@ If eligible copies cannot save enough, test an equivalent combined pass or a com
 
 #### Phase 1: Prove a cheaper texture handoff
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
-- [ ] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: packaged Stress Lab with `TN_GPU_PASSES=1` and the per-pass trace used in PRD-945. Record real format, extent and sample rule at each candidate handoff.
+- [ ] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: packaged Stress Lab with `TN_GPU_PASSES=1` and the per-pass trace used in PRD-945. The 1,000-frame control measured 0.2603 ms for the gather, 0.5103 ms for the six filters, 0.1065 ms for the five input passes and 0.8804 ms for the complete chain, all medians. The candidate trace is pending.
 - [ ] Exercise the optimized handoff through the production graph and keep reference output through resize, subrect, different formats, disabled lighting and shared sampling. proof: extend the real DenoiseNode and RTT fixtures in `packages/runtime-native/tests/native-engine/abi_test.cpp` and the `tsl-post-ao` conformance case. Capture target counts and pixel tolerances on the RTX 2080.
+
+The probe used the frozen game bundle (`a8033a11620b`) with a native player that reports the resolved post allocation. The gather writes 640×360 RGBA16Float. Its RGB goes straight to the first irradiance filter. The AO term maps the gather’s alpha into 1280×720 RGBA16Float before its first filter. All six filters write 640×360 RGBA32Float. The four inter-filter copies linearly resample to 1280×720 RGBA16Float. All the traced inputs use linear minification and magnification. Those four copies affect both precision and sampling; a direct alias would change the input footprint. Even removing all five input passes would recover about 0.11 ms in this trace. The next experiment tests shared geometry work in the AO and irradiance filters.
+
+The run passed both foreground checks and the load gate. Foreign load was 5.56 mean and 7.88 peak. Its 147.133 FPS and 10.587 ms pooled p95 belong to the instrumented diagnostic. The presentation acceptance still requires fresh uninstrumented pairs. The preceding launch lost X11 focus before entering the sample window and was discarded.
 
 #### Phase 2: Qualify the packaged change
 
