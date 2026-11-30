@@ -141,9 +141,11 @@ set_source_files_properties(src/engine/shader/graph/smaa_tables.cpp PROPERTIES C
 if(EMSCRIPTEN)
     # Compile cold shader emission/package/graph units at -Os under Emscripten (native keeps -O3) to hold LIMITS.webEngineBytes.
     set_source_files_properties(src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
-        src/engine/shader/standard.cpp src/engine/shader/output.cpp src/engine/shader/tonemap.cpp
+        src/engine/shader/output.cpp src/engine/shader/tonemap.cpp
         src/engine/shader/graph/graph.cpp src/engine/shader/graph/serialized.cpp
         src/engine/shader/graph/post_effects.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+    # Standard-shader generation runs at pipeline creation. Trim this emitter to fit the threaded Wasm cap.
+    set_source_files_properties(src/engine/shader/standard.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # meshoptimizer's decoders for EXT/KHR_meshopt_compression (provisioned by download-deps): MIT, three

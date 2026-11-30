@@ -218,7 +218,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   racing: {
     shared: "af3fe429b532b9d065f6483152d05a0eb656f3c9dc9415dccc48382abca2e6cb",
-    kit: "f4100362320fe5a6d28cde07cdba007228557f5913024d6e79feabd3fc013af6",
+    kit: "486b02d65a3c8fe4a1bfe7cd80cca187fb72e7f20ae03cd69d47cb996743705e",
   },
   "rail-shooter": {
     shared: "70e5a19b3695f4803f2f0444b58995984cc2f5c080d0e720832657d7ac311b5f",

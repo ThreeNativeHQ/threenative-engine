@@ -33,6 +33,12 @@ export interface ICapabilityManifestEntry {
   readonly importPath: string;
   readonly kind: CapabilityKind;
   readonly signature: string;
+  /**
+   * The type surface behind `signature`: an option bag's fields, and a class's public members, one
+   * line each. Absent when the declaration has none an author can write. Only detail answers carry
+   * it; a search row keeps its size (Studio PRD-136 owns that).
+   */
+  readonly members?: readonly string[];
   readonly summary: string;
   readonly situations: readonly string[];
   readonly aliases?: readonly string[];
@@ -88,6 +94,7 @@ interface ICapabilityCandidate extends IRawExport {
   readonly packageName: string;
   readonly importPath: string;
   readonly kind: CapabilityKind;
+  readonly members?: readonly string[];
 }
 
 const EMPTY_DOCUMENTATION: IParsedDocumentation = {
@@ -457,6 +464,274 @@ function signature(node: ts.Declaration): string {
   return header.length > 500 ? `${header.slice(0, 497)}...` : header;
 }
 
+/**
+ * A member list is a screen's worth at most: 40 lines and 3,000 characters, then a pointer to the
+ * `.d.ts` that holds the rest. Agents read 579 of those files in the traced loop; this is the size
+ * at which the answer stops being cheaper than the file.
+ */
+export const MAX_CAPABILITY_MEMBER_LINES = 40;
+export const MAX_CAPABILITY_MEMBER_CHARS = 3000;
+
+const CAPABILITY_PROGRAM_OPTIONS: ts.CompilerOptions = {
+  exactOptionalPropertyTypes: true,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  noEmit: true,
+  skipLibCheck: true,
+  strict: true,
+  target: ts.ScriptTarget.ES2022,
+};
+
+function capabilityProgram(sources: readonly string[]): ts.Program {
+  return ts.createProgram({ options: CAPABILITY_PROGRAM_OPTIONS, rootNames: [...sources] });
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim();
+}
+
+/** A method's header only: its body is not part of the signature an author writes. */
+function declarationHeader(declaration: ts.Declaration): string {
+  const source = declaration.getSourceFile();
+  const body = (declaration as { readonly body?: ts.Node }).body;
+  const end = body === undefined ? declaration.end : body.getStart(source);
+  return oneLine(source.text.slice(declaration.getStart(source), end))
+    .replace(/[;{]$/u, "")
+    .replace(/^(?:(?:public|override|declare|abstract)\s+)+/u, "")
+    .trim();
+}
+
+/** The type as the declaration writes it, so a named alias stays the name an author can search. */
+function declaredType(declaration: ts.Declaration): string | undefined {
+  const node = (declaration as { readonly type?: ts.Node }).type;
+  return node === undefined ? undefined : oneLine(node.getText());
+}
+
+function isPrivateModifier(declaration: ts.Node): boolean {
+  const modifiers = ts.canHaveModifiers(declaration) ? ts.getModifiers(declaration) : undefined;
+  return (
+    modifiers?.some(
+      (modifier) =>
+        modifier.kind === ts.SyntaxKind.PrivateKeyword ||
+        modifier.kind === ts.SyntaxKind.ProtectedKeyword,
+    ) === true
+  );
+}
+
+/**
+ * One public member, as an author writes it: `brake: number` for a property or an accessor pair,
+ * `setWheelFrictionSlip(index: number, frictionSlip: number): void` for a method. The leading
+ * `readonly` a caller cannot influence is dropped; the type may still carry its own.
+ */
+function memberLine(symbol: ts.Symbol, checker: ts.TypeChecker, host: ts.Node): string | undefined {
+  const name = symbol.getName();
+  // A private field and a well-known symbol member are not surface an author writes; the symbol
+  // form (`__@toStringTag@1227`) also carries a program-global id, which would make the committed
+  // manifest depend on how many programs the build made before this one.
+  if (name.startsWith("#") || name.includes("__@")) return undefined;
+  const declarations = symbol.declarations ?? [];
+  const declaration =
+    declarations.find(
+      (candidate) => ts.isMethodDeclaration(candidate) || ts.isMethodSignature(candidate),
+    ) ??
+    declarations.find(
+      (candidate) => ts.isPropertyDeclaration(candidate) || ts.isPropertySignature(candidate),
+    ) ??
+    // A get/set pair is one member to an author: `brake: number`, not `get brake` and `set brake`.
+    declarations.find(
+      (candidate) =>
+        ts.isGetAccessorDeclaration(candidate) || ts.isSetAccessorDeclaration(candidate),
+    );
+  if (declaration !== undefined && isPrivateModifier(declaration)) return undefined;
+  const line =
+    declaration === undefined
+      ? undefined
+      : ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration)
+        ? declarationHeader(declaration)
+        : `${name}${symbol.flags & ts.SymbolFlags.Optional ? "?" : ""}: ${declaredType(declaration) ?? checker.typeToString(checker.getBaseTypeOfLiteralType(checker.getTypeOfSymbolAtLocation(symbol, host)), host)}`;
+  return line === undefined || line.length === 0 ? undefined : line;
+}
+
+/**
+ * The fields of a parameter that names a declared interface or type alias: `options.mass?: number`.
+ * A class instance (`geometry: BufferGeometry`) keeps its one-line type instead, because its own
+ * members are that class's entry and expanding it here would bury the option the caller sets.
+ */
+function parameterLines(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker): string[] {
+  const name = ts.isIdentifier(parameter.name) ? parameter.name.text : "options";
+  const typeNode = parameter.type;
+  const type = checker.getTypeAtLocation(parameter);
+  const properties =
+    typeNode !== undefined &&
+    ts.isTypeReferenceNode(typeNode) &&
+    declaresOptionsInterface(checker, typeNode)
+      ? checker.getPropertiesOfType(type)
+      : [];
+  if (properties.length > 0) {
+    const fields = properties
+      // Only the fields this repository declares: an inherited DOM or dependency member is not
+      // something the caller of this option sets.
+      .filter(
+        (property) =>
+          property.declarations?.some(
+            (declaration) =>
+              !declaration
+                .getSourceFile()
+                .fileName.replaceAll("\\", "/")
+                .includes("/node_modules/"),
+          ) === true,
+      )
+      .map((property) => memberLine(property, checker, parameter))
+      .filter((line): line is string => line !== undefined)
+      .map((line) => `${name}.${line}`);
+    if (fields.length > 0) return fields;
+  }
+  return [
+    `${name}${parameter.questionToken === undefined ? "" : "?"}: ${(typeNode === undefined ? undefined : oneLine(typeNode.getText())) ?? checker.typeToString(type, parameter)}`,
+  ];
+}
+
+/**
+ * True when the type reference names an options bag: an interface, or a type alias that resolves to
+ * one. A class (`Object3D`) and a value alias (`PbrPresetName = "paint" | …`) are not bags — their
+ * own members are the class's entry, or the string methods a primitive carries, and expanding
+ * either would bury the option the caller sets.
+ */
+function declaresOptionsInterface(
+  checker: ts.TypeChecker,
+  reference: ts.TypeReferenceNode,
+  depth = 0,
+): boolean {
+  if (depth > 4) return false;
+  let symbol = checker.getSymbolAtLocation(reference.typeName);
+  if (symbol === undefined) return false;
+  if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const declarations = symbol.declarations ?? [];
+  // A class that merges with an interface (`Object3D` in `@types/three`) is still a class.
+  if (declarations.some((declaration) => ts.isClassDeclaration(declaration))) return false;
+  // A type from an installed dependency (`Page` in Playwright) is not this repository's surface:
+  // its fields belong to that package's own typings, and expanding them buries the call.
+  const authored = declarations.filter(
+    (declaration) =>
+      !declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/"),
+  );
+  for (const declaration of authored) {
+    if (ts.isInterfaceDeclaration(declaration)) return true;
+    if (!ts.isTypeAliasDeclaration(declaration)) continue;
+    if (ts.isTypeLiteralNode(declaration.type)) return true;
+    // `IVehicleWheel3D = IPhysicsVehicleWheelOptions`: follow one alias to the bag it names.
+    if (
+      ts.isTypeReferenceNode(declaration.type) &&
+      declaresOptionsInterface(checker, declaration.type, depth + 1)
+    )
+      return true;
+  }
+  return false;
+}
+
+function classMemberLines(declaration: ts.ClassDeclaration, checker: ts.TypeChecker): string[] {
+  const lines: string[] = [];
+  const initializer = declaration.members.find(
+    (member): member is ts.ConstructorDeclaration =>
+      ts.isConstructorDeclaration(member) && member.body !== undefined,
+  );
+  for (const parameter of initializer?.parameters ?? [])
+    lines.push(...parameterLines(parameter, checker));
+  const instance = checker.getTypeAtLocation(declaration);
+  const properties = checker.getPropertiesOfType(instance);
+  const own = properties.filter((property) =>
+    property.declarations?.some((candidate) => candidate.parent === declaration),
+  );
+  // Own members first; a subclass that declares nothing still answers with what it inherits.
+  for (const property of own.length > 0 ? own : properties) {
+    const line = memberLine(property, checker, declaration);
+    if (line !== undefined) lines.push(line);
+  }
+  return lines;
+}
+
+function functionMemberLines(declaration: ts.Declaration, checker: ts.TypeChecker): string[] {
+  const parameters = ts.isFunctionDeclaration(declaration)
+    ? declaration.parameters
+    : ts.isVariableDeclaration(declaration) &&
+        declaration.initializer !== undefined &&
+        (ts.isArrowFunction(declaration.initializer) ||
+          ts.isFunctionExpression(declaration.initializer))
+      ? declaration.initializer.parameters
+      : [];
+  return parameters.flatMap((parameter) => parameterLines(parameter, checker));
+}
+
+/** The `.d.ts` an agent opens when the capped list runs out, as a path inside a game project. */
+function typingsPointer(declaration: ts.Declaration, packageName: string): string {
+  const file = declaration.getSourceFile().fileName.replaceAll("\\", "/");
+  const marker = "/src/";
+  const at = file.lastIndexOf(marker);
+  if (at !== -1 && packageName.startsWith("@threenative/")) {
+    const relative = file.slice(at + marker.length).replace(/\.tsx?$/u, ".d.ts");
+    return `node_modules/${packageName}/dist/${relative}`;
+  }
+  const installed = file.lastIndexOf("/node_modules/");
+  return installed === -1 ? file : file.slice(installed + 1);
+}
+
+function capMemberLines(lines: readonly string[], typings: string): readonly string[] {
+  if (
+    lines.length <= MAX_CAPABILITY_MEMBER_LINES &&
+    lines.join("\n").length <= MAX_CAPABILITY_MEMBER_CHARS
+  )
+    return lines;
+  const kept: string[] = [];
+  let chars = 0;
+  for (const line of lines) {
+    // One line of the cap is kept free for the pointer: a cut list must name where the rest is.
+    const pointer = `+${lines.length - kept.length} more in ${typings}`;
+    if (
+      kept.length + 2 > MAX_CAPABILITY_MEMBER_LINES ||
+      chars + line.length + pointer.length + 2 > MAX_CAPABILITY_MEMBER_CHARS
+    )
+      break;
+    kept.push(line);
+    chars += line.length + 1;
+  }
+  const pointer = `+${lines.length - kept.length} more in ${typings}`;
+  return [...kept, pointer];
+}
+
+/**
+ * The type surface of one exported symbol, read from the program's own declaration: the candidate
+ * nodes `collectModuleExports` returns are parsed outside the program, and a checker cannot answer
+ * for an AST it does not own, so the symbol is looked up through the module instead.
+ */
+function capabilityMembers(
+  program: ts.Program,
+  exported: { readonly source: string; readonly symbol: string; readonly packageName: string },
+): readonly string[] | undefined {
+  const checker = program.getTypeChecker();
+  const file = program.getSourceFile(exported.source);
+  const module = file === undefined ? undefined : checker.getSymbolAtLocation(file);
+  let symbol = (module === undefined ? [] : checker.getExportsOfModule(module)).find(
+    (candidate) => candidate.getName() === exported.symbol,
+  );
+  if (symbol === undefined) return undefined;
+  if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const declaration = symbol.declarations?.find(
+    (candidate) =>
+      ts.isClassDeclaration(candidate) ||
+      ts.isFunctionDeclaration(candidate) ||
+      ts.isVariableDeclaration(candidate),
+  );
+  if (declaration === undefined) return undefined;
+  const lines = ts.isClassDeclaration(declaration)
+    ? classMemberLines(declaration, checker)
+    : functionMemberLines(declaration, checker);
+  if (lines.length === 0) return undefined;
+  return capMemberLines(
+    lines.map((line) => (line.length > 400 ? `${line.slice(0, 397)}...` : line)),
+    typingsPointer(declaration, exported.packageName),
+  );
+}
+
 function importPath(packageNameValue: string, subpath: string): string {
   return subpath === "." ? packageNameValue : `${packageNameValue}${subpath.slice(1)}`;
 }
@@ -494,17 +769,10 @@ function packageEntrySources(packageDirectory: string): IPackageEntrySource[] {
  * syntactic classifier alone let `export const alias = other` and `export const f = upstream.f`
  * ship without a manifest entry; this is the same predicate the docs gate uses, so the two agree.
  */
-function callableExportNames(sources: readonly string[]): ReadonlyMap<string, ReadonlySet<string>> {
-  const program = ts.createProgram({
-    options: {
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      noEmit: true,
-      skipLibCheck: true,
-      target: ts.ScriptTarget.ES2022,
-    },
-    rootNames: [...sources],
-  });
+function callableExportNames(
+  program: ts.Program,
+  sources: readonly string[],
+): ReadonlyMap<string, ReadonlySet<string>> {
   const checker = program.getTypeChecker();
   const result = new Map<string, ReadonlySet<string>>();
   for (const source of sources) {
@@ -521,16 +789,62 @@ function callableExportNames(sources: readonly string[]): ReadonlyMap<string, Re
 
 function packageExportCandidates(root: string): ICapabilityCandidate[] {
   const entries = capabilityPackageDirectories(root).flatMap(packageEntrySources);
-  const callable = callableExportNames(entries.map(({ source }) => source));
+  const sources = entries.map(({ source }) => source);
+  const program = capabilityProgram(sources);
+  const checker = program.getTypeChecker();
+  const callable = callableExportNames(program, sources);
   return entries.flatMap(({ packageName: name, source, subpath }) =>
     collectModuleExports(source).flatMap((entry): ICapabilityCandidate[] => {
       const kind =
         classifyDeclaration(entry.declaration) ??
         (callable.get(source)?.has(entry.symbol) === true ? "function" : undefined);
       if (kind === undefined) return [];
-      return [{ ...entry, importPath: importPath(name, subpath), kind, packageName: name }];
+      const members = capabilityMembers(program, {
+        packageName: name,
+        source,
+        symbol: entry.symbol,
+      });
+      return [
+        {
+          ...entry,
+          importPath: importPath(name, subpath),
+          kind,
+          ...(members === undefined ? {} : { members }),
+          packageName: name,
+        },
+      ];
     }),
   );
+}
+
+/**
+ * An authored entry points at a module this repository does not own (`three/webgpu`), so its
+ * surface is read from that module's typings the same way a workspace class's is. A class entry
+ * with no declaration at all would answer a detail lookup with no members, which is the gap this
+ * PRD closes, so the resolution is attempted rather than the entry left bare.
+ */
+function upstreamMembers(
+  entry: Pick<ICapabilityManifestEntry, "importPath" | "kind" | "package" | "symbol">,
+  root: string,
+): readonly string[] | undefined {
+  if (entry.kind !== "class") return undefined;
+  for (const directory of capabilityPackageDirectories(root)) {
+    const resolved = ts.resolveModuleName(
+      entry.importPath,
+      path.join(directory, "package.json"),
+      CAPABILITY_PROGRAM_OPTIONS,
+      ts.sys,
+    ).resolvedModule?.resolvedFileName;
+    if (resolved === undefined) continue;
+    const program = capabilityProgram([resolved]);
+    const members = capabilityMembers(program, {
+      packageName: entry.package,
+      source: resolved,
+      symbol: entry.symbol,
+    });
+    return members;
+  }
+  return undefined;
 }
 
 function validateDocumentation(candidates: readonly ICapabilityCandidate[]): void {
@@ -715,6 +1029,10 @@ export function buildCapabilityManifest(
     (candidate) => !allowlisted.has(`${candidate.packageName}:${candidate.symbol}`),
   );
   validateDocumentation(documentedCandidates);
+  const upstream = (entry: ICapabilityManifestEntry): { readonly members?: readonly string[] } => {
+    const members = upstreamMembers(entry, root);
+    return members === undefined ? {} : { members };
+  };
   const entries: ICapabilityManifestEntry[] = [
     ...documentedCandidates.map((candidate) => ({
       aliases: candidate.documentation.aliases,
@@ -732,13 +1050,18 @@ export function buildCapabilityManifest(
       ...(candidate.documentation.requires.length > 0
         ? { requires: candidate.documentation.requires }
         : {}),
+      ...(candidate.members === undefined ? {} : { members: candidate.members }),
       signature: signature(candidate.declaration),
       situations: candidate.documentation.situations,
       summary: candidate.documentation.summary || candidate.symbol,
       supersedes: candidate.documentation.supersedes,
       symbol: candidate.symbol,
     })),
-    ...REALISM_EFFECTS_MANIFEST_ENTRIES.map((entry) => ({ ...entry, aliases: [] })),
+    ...REALISM_EFFECTS_MANIFEST_ENTRIES.map((entry) => ({
+      ...entry,
+      aliases: [],
+      ...upstream(entry),
+    })),
     ...CTX_MANIFEST_ENTRIES.map((entry) => ({ ...entry, aliases: entry.aliases ?? [] })),
     ...RENDER_CHAIN_MANIFEST_ENTRIES.map((entry) => ({
       ...entry,
