@@ -52,7 +52,9 @@ describe("starter post import bindings", () => {
       import { traa } from "three/addons/tsl/display/TRAANode.js";
       import { LUTCubeLoader } from "three/addons/loaders/LUTCubeLoader.js";
       import { luminance, logarithmicDepthToViewZ, viewZToOrthographicDepth, viewZToPerspectiveDepth, vertexIndex, struct, renderOutput, reference } from "three/tsl";
+      import { mx_fractal_noise_float, positionLocal } from "three/tsl";
       globalThis.bound = { film, lut3D, traa, LUTCubeLoader, luminance, logarithmicDepthToViewZ, viewZToOrthographicDepth, viewZToPerspectiveDepth, vertexIndex, struct, renderOutput, reference };
+      globalThis.noise = mx_fractal_noise_float(positionLocal, 3, 2, 0.5);
     `,
     );
     await bundleNativeEngine({ entry, outfile, boot: false, host: false });

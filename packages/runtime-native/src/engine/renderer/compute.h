@@ -152,8 +152,9 @@ public:
     void release(std::shared_ptr<BufferAttribute> attribute);
     bool empty() const { return items_.empty(); }
     /**
-     * Submits everything queued, in call order. Consecutive dispatches share one compute pass; a readback
-     * or a release ends it. A dispatch that fails goes to `failed` by name and the rest still run; a
+     * Dispatches share a compute pass across readbacks of unrelated storage. A release ends the pass.
+     * A readback observes the preceding dispatches to its buffer. A dispatch that fails goes to `failed`
+     * by name and the rest still run. A
      * readback that cannot start completes with an error status.
      */
     void flush(Renderer& renderer, const std::function<void(const std::string&)>& failed);

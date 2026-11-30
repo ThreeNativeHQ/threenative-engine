@@ -805,15 +805,38 @@ void Renderer::dispatchCompute(std::span<const ComputeDispatch> dispatches, cons
     wgpuCommandEncoderRelease(encoder);
 }
 
-GpuStatus Renderer::readStorage(const BufferAttribute& attribute, ReadbackCallback done) {
+GpuResources::BufferRead Renderer::storageRead(const BufferAttribute& attribute, ReadbackCallback done) {
     BufferStore& store = *attribute.store;
     const Handle buffer = geometry_->cache.sync(store, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     const uint64_t bytes = store.byteLength();
     const uint64_t padded = (bytes + 3) & ~uint64_t{3};
-    return geometry_->gpu.readBuffer(buffer, 0, padded, [bytes, done = std::move(done)](GpuStatus status, std::vector<uint8_t> data) {
+    return {buffer, padded, [bytes, done = std::move(done)](GpuStatus status, std::vector<uint8_t> data) {
         if (data.size() > bytes) data.resize(bytes);
         done(status, std::move(data));
-    });
+    }};
+}
+
+GpuStatus Renderer::readStorage(const BufferAttribute& attribute, ReadbackCallback done) {
+    auto read = storageRead(attribute, std::move(done));
+    return geometry_->gpu.readBuffer(read.buffer, 0, read.size, std::move(read.done));
+}
+
+void Renderer::readStorages(std::span<const StorageRead> reads) {
+    if (reads.empty()) return;
+    if (reads.size() == 1) {
+        const auto& read = reads.front();
+        const auto status = readStorage(read.attribute, read.done);
+        if (status != GpuStatus::Ok) read.done(status, {});
+        return;
+    }
+    std::vector<GpuResources::BufferRead> pending;
+    pending.reserve(reads.size());
+    for (const StorageRead& read : reads) pending.push_back(storageRead(read.attribute, read.done));
+    if (geometry_->gpu.readBuffers(pending)) return;
+    for (const auto& read : pending) {
+        const auto status = geometry_->gpu.readBuffer(read.buffer, 0, read.size, read.done);
+        if (status != GpuStatus::Ok) read.done(status, {});
+    }
 }
 
 void Renderer::releaseStorage(const BufferAttribute& attribute) { geometry_->cache.forget(*attribute.store); }

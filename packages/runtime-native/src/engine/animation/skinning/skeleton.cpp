@@ -132,6 +132,7 @@ void Skeleton::init() {
     if (boneInverses.empty()) {
         calculateInverses();
     } else if (bones.size() != boneInverses.size()) {
+        ++inverseRevision_;
         // three warns and rebuilds one identity per bone.
         boneInverses.assign(bones.size(), Matrix4{});
     }
@@ -140,6 +141,7 @@ void Skeleton::init() {
 void Skeleton::calculateInverses() {
     revokeGpuSkinning();
     markPoseChanged();
+    ++inverseRevision_;
     boneInverses.clear();
     for (std::size_t i = 0; i < bones.size(); ++i) {
         Matrix4 inverse;
@@ -325,9 +327,25 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
     if (!skeleton || !geometry || !geometry->attributes.count("position") || !geometry->attributes.count("skinIndex") ||
         !geometry->attributes.count("skinWeight") || skeleton->boneInverses.size() < skeleton->bones.size())
         return false;
+    constexpr double weightSumSlop = 1e-3;
+    const auto& positions = geometry->attributes.at("position");
+    const auto& indices = geometry->attributes.at("skinIndex");
+    const auto& weights = geometry->attributes.at("skinWeight");
+    if (indices->itemSize != 4 || weights->itemSize != 4 ||
+        indices->count() < positions->count() || weights->count() < positions->count()) return false;
+    const std::array<uint64_t, 9> attributes{
+        positions->store->id(), positions->version(), positions->store->writes(),
+        indices->store->id(), indices->version(), indices->store->writes(),
+        weights->store->id(), weights->version(), weights->store->writes()};
     const std::size_t bones = skeleton->bones.size();
     if (boneReachGeometry_ != geometry.get() || boneReachRevision_ != geometry->revision() ||
-        boneReachSkeleton_ != skeleton.get() || boneReach_.size() != bones) {
+        boneReachSkeleton_ != skeleton.get() || boneReach_.size() != bones ||
+        boneReachInverseRevision_ != skeleton->inverseRevision() ||
+        boneReachAttributes_ != attributes || boneReachBind_ != bindMatrix.elements) {
+        boneReachBoxStamp_ = 0;
+        boneReachInverseRevision_ = skeleton->inverseRevision();
+        boneReachAttributes_ = attributes;
+        boneReachBind_ = bindMatrix.elements;
         boneReachGeometry_ = geometry.get();
         boneReachRevision_ = geometry->revision();
         boneReachSkeleton_ = skeleton.get();
@@ -339,15 +357,17 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
             Matrix4 bind = skeleton->boneInverses[j];
             centers[j].setFromMatrixPosition(bind.invert());
         }
-        const auto indices = geometry->attributes.at("skinIndex");
-        const auto weights = geometry->attributes.at("skinWeight");
-        const uint64_t count = geometry->attributes.at("position")->count();
+        const uint64_t count = positions->count();
         Vector3 vertex;
         for (uint64_t index = 0; boneReachHolds_ && index < count; ++index) {
             Mesh::getVertexPosition(index, vertex).applyMatrix4(bindMatrix);
             double sum = 0;
             for (int i = 0; i < 4; ++i) {
                 const double weight = weights->getComponent(index, i);
+                if (!std::isfinite(weight) || weight < 0) {
+                    boneReachHolds_ = false;
+                    break;
+                }
                 if (weight == 0) continue;
                 const double boneIndex = indices->getComponent(index, i);
                 if (!std::isfinite(boneIndex) || boneIndex < 0 || boneIndex != std::floor(boneIndex) || boneIndex >= double(bones)) {
@@ -358,7 +378,7 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
                 auto& reach = boneReach_[std::size_t(boneIndex)];
                 reach = std::max(reach, vertex.distanceTo(centers[std::size_t(boneIndex)]));
             }
-            if (std::abs(sum - 1) > 1e-3) boneReachHolds_ = false;
+            if (std::abs(sum - 1) > weightSumSlop) boneReachHolds_ = false;
         }
         // Each reach carries its inverse bind matrix's stretch, so a frame reads only the bone's own: the
         // product bounds the stretch of bone x inverse, exactly for a rotation with uniform scale, and spares
@@ -398,6 +418,12 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
         target.max.x = std::max(target.max.x, center.x + radius);
         target.max.y = std::max(target.max.y, center.y + radius);
         target.max.z = std::max(target.max.z, center.z + radius);
+    }
+    // The shader keeps the weight sum in homogeneous w. Allow its accepted deviation in mesh space.
+    if (!target.isEmpty()) {
+        const double magnitude = std::max({std::abs(target.min.x), std::abs(target.min.y), std::abs(target.min.z),
+                                          std::abs(target.max.x), std::abs(target.max.y), std::abs(target.max.z)});
+        target.expandByScalar(magnitude * weightSumSlop);
     }
     boneReachBox_ = target;
     boneReachBoxPose_ = pose;

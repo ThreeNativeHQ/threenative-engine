@@ -113,6 +113,7 @@ export class WebGPURenderer {
     engine: {
       get samples() { return globalThis.tn.renderInfo().samples; },
       get temporal() { return globalThis.tn.renderInfo().temporal; },
+      get frameSplit() { return globalThis.tn.renderPassInfo?.(); },
       // The GPU ms by named stage (gpu-stages.ts) of that sample; a stage that drew no pass is absent. Segments 0..3 are
       // the shadow, scene, other and output passes, so the named stages follow them in `GPU_STAGES` order.
       get gpuStages() {

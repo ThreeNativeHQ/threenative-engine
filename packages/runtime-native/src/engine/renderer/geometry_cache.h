@@ -39,6 +39,10 @@ public:
         Scalar scalar = Scalar::F32;
     };
     Resolved resolved(const BufferStore& store) const;
+    bool usedAsStorage(const BufferStore& store) const {
+        const auto entry = entries_.find(&store);
+        return entry != entries_.end() && (entry->second.usage & WGPUBufferUsage_Storage) != 0;
+    }
     /** Drops a store's GPU copy (deferred until the GPU is done with it). */
     void forget(const BufferStore& store);
     /**

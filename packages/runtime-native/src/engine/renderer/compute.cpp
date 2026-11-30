@@ -487,22 +487,32 @@ void ComputeQueue::flush(Renderer& renderer, const std::function<void(const std:
     std::vector<Item> items;
     items.swap(items_);
     std::vector<ComputeDispatch> run;
-    for (size_t i = 0; i < items.size(); ++i) {
-        Item& item = items[i];
-        if (!item.attribute) {
-            // A run of dispatches records one compute pass; the next readback or release ends it.
-            run.push_back(std::move(item.dispatch));
-            if (i + 1 == items.size() || items[i + 1].attribute) {
-                renderer.dispatchCompute(run, failed);
-                run.clear();
-            }
-        } else if (item.release) {
+    std::vector<Renderer::StorageRead> copies;
+    const auto flush = [&] {
+        if (!run.empty()) {
+            renderer.dispatchCompute(run, failed);
+            run.clear();
+        }
+        renderer.readStorages(copies);
+        copies.clear();
+    };
+    for (Item& item : items) {
+        if (item.release) {
+            flush();
             renderer.releaseStorage(*item.attribute);
         } else if (item.attribute) {
-            const GpuStatus status = renderer.readStorage(*item.attribute, item.done);
-            if (status != GpuStatus::Ok) item.done(status, {});
+            copies.push_back({*item.attribute, std::move(item.done)});
+        } else {
+            // A copy can follow another emitter's kernels. Copy first if this dispatch binds the same storage.
+            if (!copies.empty() && std::ranges::any_of(graph::computeBindingNodes(item.dispatch.node), [&](const auto* binding) {
+                if (binding->kind != graph::Kind::StorageElement || !binding->object) return false;
+                const auto& store = static_cast<const BufferAttribute*>(binding->object.get())->store;
+                return std::ranges::any_of(copies, [&](const auto& copy) { return copy.attribute.store == store; });
+            })) flush();
+            run.push_back(std::move(item.dispatch));
         }
     }
+    flush();
 }
 
 }  // namespace tn::engine

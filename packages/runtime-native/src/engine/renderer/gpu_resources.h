@@ -111,6 +111,13 @@ public:
 
     /** Completes on a later drain of the event queue, never inside this call. */
     GpuStatus readBuffer(Handle buffer, uint64_t offset, uint64_t size, ReadbackCallback done);
+    struct BufferRead {
+        Handle buffer;
+        uint64_t size;
+        ReadbackCallback done;
+    };
+    /** Copies multiple buffers into one staging buffer and maps once. False starts no copy. */
+    bool readBuffers(std::vector<BufferRead>& reads);
     GpuStatus readTexture(Handle texture, ReadbackCallback done);
 
     /** The handle dies now; the GPU object lives until every submission so far has completed. */
@@ -139,8 +146,8 @@ public:
     /** The only path to the queue, so every submission has a serial a destroy can wait for. */
     uint64_t submit(WGPUCommandBuffer commands);
     /**
-     * Without a GPU thread, this table's submits wait and reach the queue in one wgpuQueueSubmit with the next
-     * submit of a table that does not batch: a render target draw then costs no queue submit and no work-done
+     * This table's submits wait and reach the queue in one wgpuQueueSubmit with the next non-batched
+     * submit on the same queue and GPU thread: a render target draw then costs no queue submit or work-done
      * callback of its own (29 per Lantern Vale frame). Order holds: any other queue write or read sends the
      * waiting work first, and so does this table's own write once its work waits.
      */
