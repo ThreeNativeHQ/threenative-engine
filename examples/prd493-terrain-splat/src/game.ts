@@ -120,7 +120,7 @@ class FloodScene extends TerrainSplatScene {
   #force: FluidForce3D | undefined;
   #surface: ReturnType<typeof floodSurface> | undefined;
   #seconds = 0;
-  #released = false;
+  #shown = false;
 
   override async load(ctx: ICtx): Promise<void> {
     await super.load(ctx);
@@ -195,6 +195,7 @@ class FloodScene extends TerrainSplatScene {
         crateY: Number(this.#crate.position.y.toFixed(2)),
         seconds: Number(this.#seconds.toFixed(2)),
         submerged: Number((this.#force?.submergedFraction ?? 0).toFixed(2)),
+        shown: this.#shown ? 1 : 0,
         valleyFloor: Number(valleyFloor.toFixed(3)),
         volume: Number(water.volume().toFixed(1)),
       }),
@@ -206,14 +207,15 @@ class FloodScene extends TerrainSplatScene {
   }
 
   override update(ctx: ICtx, dt: number): void {
-    // The water waits for the ground in view: a flood over tiles that have not streamed in yet
-    // would show the dry sheet hidden under them.
-    if (!this.#released) {
+    // The water runs from the first step; only its look waits for the ground in view, because a
+    // sheet over tiles that have not streamed in yet shows the dry cells hidden under them.
+    if (!this.#shown) {
       const ready = this.world?.terrainReadinessInView(ctx.camera);
-      if (ready === undefined || ready.loaded < ready.required) return;
-      this.#released = true;
-      if (this.#surface !== undefined) this.#surface.mesh.visible = true;
-      this.#crate.visible = true;
+      if (ready !== undefined && ready.loaded >= ready.required) {
+        this.#shown = true;
+        if (this.#surface !== undefined) this.#surface.mesh.visible = true;
+        this.#crate.visible = true;
+      }
     }
     this.#seconds += dt;
     this.#water?.advance(dt);
@@ -221,18 +223,19 @@ class FloodScene extends TerrainSplatScene {
   }
 }
 
-// `?scene=flood` on the web; the native host has no query string and publishes only `TN_DEBUG_*`
-// variables to `process.env`, so `TN_DEBUG_FLOOD=1` picks the same scene there.
-const launchEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-  ?.env;
-const flood =
-  new URLSearchParams(globalThis.location?.search ?? "").get("scene") === "flood" ||
-  launchEnv?.TN_DEBUG_FLOOD === "1";
+/** The game with the flood scene as its start, or the splat orbit; the scenes are the same. */
+export function terrainGame(flood: boolean) {
+  return defineGame({
+    plugins: flood ? [playtest(), rapier()] : [playtest()],
+    renderer: { preferWebGPU: true },
+    scenes: { flood: FloodScene, terrainSplat: TerrainSplatScene },
+    start: flood ? "flood" : "terrainSplat",
+    step: 1 / 60,
+  });
+}
 
-export default defineGame({
-  plugins: flood ? [playtest(), rapier()] : [playtest()],
-  renderer: { preferWebGPU: true },
-  scenes: { flood: FloodScene, terrainSplat: TerrainSplatScene },
-  start: flood ? "flood" : "terrainSplat",
-  step: 1 / 60,
-});
+// `?scene=flood` picks the dam break on the web. The native player has no query string, so its
+// bundle enters through `src/flood-game.ts` instead.
+export default terrainGame(
+  new URLSearchParams(globalThis.location?.search ?? "").get("scene") === "flood",
+);

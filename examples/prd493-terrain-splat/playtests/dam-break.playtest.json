@@ -71,6 +71,11 @@
         "changed": true,
         "component": "seconds",
         "entity": "flood"
+      },
+      {
+        "component": "shown",
+        "entity": "flood",
+        "equals": 1
       }
     ],
     "visual": [
