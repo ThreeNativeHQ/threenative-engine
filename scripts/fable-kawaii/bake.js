@@ -5,7 +5,14 @@ import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/
 import * as T from "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.js";
 
 const BASE_RE =
-  /terrain|ground|foundation|base|floor|island|plinth|platform|water|sky|backdrop|stage|lighting|ocean|sea|pond|lake|river|world|land|plate|board|cliff|bank|shore/i;
+  /terrain|ground|foundation|base|floor|island|plinth|platform|water|sky|backdrop|stage|lighting|ocean|sea|pond|lake|river|world|land|plate|board|cliff|bank|shore|terrace|deck|coastal|soil|lawn|turf|meadow/i;
+// Judge round 1 (PRD-950): structural pieces, body parts, scatters and effects are not library props.
+const PART_RE =
+  /^(beam|bar|rod|rivet|slab|plank|post|pole|guide|rail|stand|strut|brace|peg|nail|bolt|pin|stake|spoke|rung|tapered|nib|ear|head|tail|arm|leg|paw|foot|eye|wing|fin|petal|leaf|stem|under)$/i;
+const SCATTER_RE =
+  /pebble|stone|straw|tuft|seed|crumb|speck|mote|drift|stroke|chip|grain|fleck|dust|sprinkle|confetti|cluster|^inst$|bits?$|scatter/i;
+const EFFECT_RE =
+  /steam|mist|smoke|spray|splash|^fall$|glow|halo|sparkle|shine|bubble|ripple|wave|current|foam|cloud|fog/i;
 const MAX_SHEET = 30;
 // Geometry helper names: a cluster named only by one of these is a fragment, never a prop.
 const PRIMITIVE_RE =
@@ -209,13 +216,21 @@ function segment(leaves, scale, helpers) {
   return out;
 }
 
+function libraryKind(name) {
+  if (EFFECT_RE.test(name)) return "effect";
+  if (SCATTER_RE.test(name)) return "scatter";
+  if (PART_RE.test(name.split("-").at(-1))) return "part";
+  return "prop";
+}
+
 function classify(clusters, scale) {
   for (const c of clusters) {
     c.size = c.box.getSize(new T.Vector3());
     c.triCount = c.items.reduce((n, it) => n + tris(it.o), 0);
     if (!c.small || BASE_RE.test(c.name)) c.kind = "base";
     else if (c.size.y < scale.diag * 0.005 && c.triCount <= 64) c.kind = "decal";
-    else c.kind = c.loose || c.items.length < 2 || c.triCount < 200 ? "loose" : "prop";
+    else if (c.loose || c.items.length < 2 || c.triCount < 200) c.kind = "loose";
+    else c.kind = libraryKind(kebab(c.name));
   }
   // same-scene duplicates: same builder, tris within 10 %, every size axis within 15 %
   const kept = new Map();
@@ -233,6 +248,21 @@ function classify(clusters, scale) {
     else kept.set(c.name, [...peers, c]);
   }
   return clusters;
+}
+
+// Material traits the GLB cannot carry faithfully, kept in the report for filtering and debugging.
+function matSummary(items) {
+  const out = new Set();
+  for (const { o } of items)
+    for (const m of [o.material].flat()) {
+      out.add(o.isLine ? `line:${m.type}` : o.isPoints ? `points:${m.type}` : m.type);
+      if (m.transmission > 0) out.add("transmission");
+      if (m.polygonOffset) out.add("polygonOffset");
+      if (m.transparent && !m.depthWrite) out.add("overlay");
+      if (m.blending !== T.NormalBlending) out.add(`blending:${m.blending}`);
+      if (o.isInstancedMesh) out.add("instanced");
+    }
+  return [...out];
 }
 
 async function exportCluster(c, name, exporter, loader) {
@@ -370,6 +400,7 @@ export async function bake() {
       builder: c.name,
       kind: c.kind,
       meshes: c.items.length,
+      mats: matSummary(c.items),
       tris: c.triCount,
       loadedTris: r.loadedTris,
       size: c.size.toArray().map((v) => +v.toFixed(3)),

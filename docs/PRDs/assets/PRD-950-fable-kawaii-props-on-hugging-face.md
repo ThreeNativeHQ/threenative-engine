@@ -20,8 +20,8 @@ dioramas.
 ## Phase 1: cutting rules (Opus, lane O)
 
 - [x] Smoke test: 2 scenes bake, reassembled GLBs match the original (mean pixel diff < 0.5 %). proof: `node scripts/fable-kawaii/run.mjs` → L2_6601 0.38 %, L5_6004 0.16 %, 11-15 s/scene
-- [ ] Call-tree cutting: a prop is the first builder frame whose spatial cluster is prop-sized; decals and same-scene duplicates are flagged. proof: pilot `summary.json` kinds
-- [ ] Pilot: 20 scenes (2+ per domain), 0 batch aborts. proof: `summary.json`
+- [x] Call-tree cutting: a prop is the first builder frame whose spatial cluster is prop-sized; decals and same-scene duplicates are flagged. proof: pilot5 kinds base 160, decal 63, prop 135, dup 34, loose 746, part 43, scatter 81, effect 7
+- [x] Pilot: 20 scenes (2+ per domain), 0 batch aborts. proof: `summary.json` 20/20 ok, 0 GLB re-parse failures, 6-26 s per scene
 - [ ] Fresh visual judge on pilot pairs and prop sheets: props are complete objects, materials match, no scene scraps. proof: judge verdict IMPROVEMENT or NEUTRAL
 
 ## Phase 2: library source (leanpi, lane A)
@@ -31,15 +31,19 @@ dioramas.
 
 ## Phase 3: bulk runner, catalog, upload (leanpi, lane B)
 
-- [ ] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20-scene run with a planted broken scene
-- [ ] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: catalog on the pilot output
-- [ ] `upload.mjs`: `--dry-run` by default, uploads with the token in `~/.cache/huggingface/token`. proof: `--dry-run` report
+- [x] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20 + 1 planted broken scene → ok=20 error=1; rerun skipped=20
+- [x] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: pilot4 catalog 242 rows → `huggingFaceCatalogSource` lists 242 elements (tsx end-to-end, fake fetcher)
+- [x] `upload.mjs`: `--dry-run` by default, uploads with the token in `~/.cache/huggingface/token`. proof: dry run 244 files, 71.7 MB, exit 0 (the `--yes` path is unexercised until the owner OK)
 
 ## Acceptance
 
 - [ ] Full bake of 3,822 scenes (desktop + laptop shards); per-scene errors listed. proof: `summary.json`
 - [ ] Judge passes one prop sheet per domain (8). proof: judge verdict
 - [ ] The Asset Library shows a "Kawaii Dioramas" collection from Hugging Face, with no R2 objects created; a prop loads and saves. proof: library run on the HF catalog
+
+## Known gaps
+
+- Reassembly of L4_6982 (D6) loses a gold wire wheel and shows a dark lawn square (polygonOffset overlay). Neither sits in a shipped prop cluster.
 
 ## Blocked on
 
