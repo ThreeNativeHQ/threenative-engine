@@ -869,6 +869,46 @@ function ledgerTab(rows, ctx) {
 <div class="scroll tall"><table class="t ledger"><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="24" class="dim">pending</td></tr>`}</tbody></table></div></div>`;
 }
 
+/** Each runtime pair uses its own frame clock. Historical rows stay outside the ranking. */
+function matchedRuntimeTable(comparison, rows) {
+  if (comparison === undefined) return "";
+  const metrics = (arm) => {
+    if (![arm?.fps, arm?.p95Ms].every((value) => Number.isFinite(value) && value > 0))
+      throw new Error("Matched runtime results need finite positive FPS and p95");
+    return `${arm.fps.toFixed(2)} / ${arm.p95Ms.toFixed(3)} ms`;
+  };
+  const pairedRow = (label, clock, { threeNative, godot }) => {
+    const threeNativeMetrics = metrics(threeNative);
+    const godotMetrics = metrics(godot);
+    const delta = (mine, theirs) => {
+      const percent = ((mine / theirs - 1) * 100).toFixed(1);
+      return `${Number(percent) > 0 ? "+" : ""}${percent}%`;
+    };
+    const result =
+      threeNative.fps > godot.fps && threeNative.p95Ms <= godot.p95Ms
+        ? "ThreeNative leads"
+        : godot.fps > threeNative.fps && godot.p95Ms <= threeNative.p95Ms
+          ? "Godot leads"
+          : "Split result";
+    return `<tr><th scope="row">${label}<small class="d">${clock}</small></th><td class="n">${threeNativeMetrics}</td><td class="n">${godotMetrics}</td><td>${result}<small class="d">${delta(threeNative.fps, godot.fps)} FPS · ${delta(threeNative.p95Ms, godot.p95Ms)} p95 for ThreeNative</small></td></tr>`;
+  };
+  const { native, web, isolatedMsaa, unrealRow } = comparison;
+  const historical = rows.find((row) => row.id === unrealRow && row.engine === "unreal");
+  const reference =
+    historical === undefined
+      ? ""
+      : `<p class="dim">Historical Unreal 5.8.3 #${historical.id} · ${metrics({ fps: historical.metrics.fps, p95Ms: historical.metrics.presentedP95Ms })} · ${Math.round(historical.seconds)}-second windows</p>`;
+  return `<figure class="card" data-matched-runtime><figcaption>Matched ThreeNative vs Godot</figcaption>
+<p class="dim">Ryzen 9 5900X · RTX 2080 · 1280×720 · 4× MSAA · 30-second steady windows</p>
+<div class="scroll"><table class="t"><thead><tr><th scope="col">Runtime</th><th scope="col" class="n">ThreeNative FPS / p95</th><th scope="col" class="n">Godot 4.7.1 FPS / p95</th><th scope="col">Result</th></tr></thead><tbody>
+${pairedRow("Native desktop", "Vulkan present intervals", native)}
+${pairedRow("Browser · Wasm vs Godot Web", "Browser frame-start intervals", web)}
+</tbody></table></div>
+<p class="dim">Isolated native 4× MSAA trial · ${metrics(isolatedMsaa)} · Experimental</p>
+${reference}
+<p class="dim"><a href="https://github.com/ThreeNativeHQ/threenative-engine/pull/821">PRD-945 benchmark evidence</a></p></figure>`;
+}
+
 /** Tabs, filters and sorting. No template placeholders or backticks: this string is embedded as written. */
 const SCRIPT = `
 const tabs=[...document.querySelectorAll('[role=tab]')],panels=[...document.querySelectorAll('[data-panel]')];
@@ -958,7 +998,7 @@ export function renderDashboard(ledger, now, ctx, parts) {
 <header class="mb-2 flex flex-wrap items-baseline gap-x-3"><h1 class="m-0 text-lg font-semibold">Stress lab</h1><span class="text-[11.5px] text-dim">${esc(parts.header)} Snapshot ${esc(now.toISOString())}.</span></header>
 <p class="m-0 mb-2 text-[11px] text-dim">${esc(stats)}. The <code>pnpm dashboard</code> Stress lab tab renders <code>docs/stress-loop/ledger.json</code> on each load.</p>
 <nav class="mb-3 flex overflow-x-auto border-b border-line" role="tablist" aria-label="Stress lab sections">${nav}</nav>
-<section data-panel="overview">${overviewTab(rows, ctx, parts.overview, parts.goals)}</section>
+<section data-panel="overview">${matchedRuntimeTable(ledger.matchedRuntime, rows)}${ledger.matchedRuntime === undefined ? overviewTab(rows, ctx, parts.overview, parts.goals) : `<details><summary>Historical stress scores and trends</summary>${overviewTab(rows, ctx, parts.overview, parts.goals)}</details>`}</section>
 <section data-panel="ramp" hidden>${rampTab(rows, ctx)}</section>
 <section data-panel="arms" hidden>${armsTab(rows, ctx, parts.comparison)}</section>
 <section data-panel="ledger" hidden>${ledgerTab(rows, ctx)}</section>

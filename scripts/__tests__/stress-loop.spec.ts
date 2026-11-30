@@ -148,6 +148,31 @@ describe("stress-loop", () => {
     expect(html).toContain("#2");
   });
 
+  it("shows native and browser timings against their own Godot arms", () => {
+    const read = (fps: number, p95Ms: number) => ({ fps, p95Ms });
+    const ledger = {
+      schemaVersion: 1,
+      iterations: [],
+      matchedRuntime: {
+        native: { threeNative: read(211, 6.2), godot: read(274, 4.58) },
+        web: { threeNative: read(178, 8.08), godot: read(101, 11.6) },
+        isolatedMsaa: read(219.3, 5.94),
+        unrealRow: 359,
+      },
+    };
+    const html = renderHtml(ledger, new Date(0));
+    expect(html).toMatch(
+      /Native desktop<small[^>]+>Vulkan present intervals.*211\.00 \/ 6\.200 ms.*274\.00 \/ 4\.580 ms.*Godot leads/u,
+    );
+    expect(html).toMatch(
+      /Wasm vs Godot Web<small[^>]+>Browser frame-start intervals.*178\.00 \/ 8\.080 ms.*101\.00 \/ 11\.600 ms.*ThreeNative leads/u,
+    );
+    expect(html).toContain("219.30 / 5.940 ms · Experimental");
+    expect(html).toContain("Historical stress scores and trends");
+    ledger.matchedRuntime.web.godot.fps = Number.NaN;
+    expect(() => renderHtml(ledger, new Date(0))).toThrow(/finite positive FPS and p95/u);
+  });
+
   it("records the engine arm and compares every metric across engines", () => {
     const wasm = appendRow(readLedger(ledgerPath()), measureReport(report()), { label: "wasm" });
     expect(wasm.iterations[0].engine).toBe("threenative-wasm");
