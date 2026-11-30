@@ -82,7 +82,7 @@ Both desktop packages use the PRD-945 source packager with the frozen fixture. T
 
 The corrected packages completed an RTX 2080 GPU-only trace using the same 1280×720 virtual X11 output and 4× MSAA. The last 1,000 resolved GPU frames per arm measured **3.8449 → 2.5479 ms** median for the chain, a **1.2970 ms saving**, with six filters and five handoffs reduced to three and two. Mean foreign load was 1.33 and 1.41. The virtual-output control took longer than the earlier desktop diagnostic. The physical-display GPU trace and acceptance FPS and p95 measurements remain open.
 
-The independent reviewer rated all three exterior orbit pairs from the corrected packages **NEUTRAL** at 10, 12.24 and 12.49 seconds. Two more pairs at 12.24 and 12.49 seconds explicitly used the authored fast turn. The revealed alley kept its ground contact shade, the roof eave stayed clean, and the wall bounce held. The reviewer rated both turn pairs and the interior's dark doorway and firelit bounce **NEUTRAL**. The stills cover the sampled moving poses. Continuous flicker remains unverified.
+The independent reviewer rated all three exterior orbit pairs from the corrected packages **NEUTRAL** at 10, 12.24 and 12.49 seconds. Two more pairs at 12.24 and 12.49 seconds explicitly used the authored fast turn. The revealed alley kept its ground contact shade, the roof eave stayed clean, and the wall bounce held. Both turn pairs, the firelit interior and the separate shadowed room rated **NEUTRAL**. The shadowed room kept warm corners, the rock-to-floor contacts and a clean sunlit edge at the doorway. The stills cover the sampled moving poses. Continuous flicker remains unverified. [Labelled before and after captures](https://github.com/ThreeNativeHQ/threenative-engine/tree/286c0c3d9228d2a66d1bff0aa8b598955a70feb2).
 
 The unmodified template `render-chain` replay failed the same four assertions in both early packages. The frozen Stress Lab preset has no odometer, SSR, vignette or screen-space AA. With the assertions aligned to that preset, both corrected packages passed the 660-tick replay for AO, SSGI and bloom activation, order and output contribution. The frozen Midway package also passed its 2,011-frame live-clock takeoff with each player. The physical Midway deck timing holdout remains open.
 
@@ -93,7 +93,7 @@ Both Wasm packages built and passed their stamp checks. The package served each 
 | Single thread | 4,459,340 bytes | 4,461,034 bytes | 1,694 bytes |
 | Threaded | 4,469,522 bytes | 4,471,259 bytes | 1,737 bytes |
 
-Running the existing Wasm optimizer at `-Oz` on copies reduced the candidate modules to 4,425,929 and 4,436,502 bytes. Both fit under the cap in the diagnostic. The standard linker build, module stamp and performance of that option remain open.
+Changing the Web link step to `-Oz` brought both variants under the same cap with the normal build, ABI check and stamp validation. The relinked control measured 4,430,321 and 4,440,371 bytes. The candidate measured **4,432,011** and **4,442,104** bytes, leaving 24,437 and 14,344 bytes of room. The final browser pairing will compare that candidate against the guarded Web control.
 
 ## Decisions
 
