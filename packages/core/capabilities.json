@@ -2014,6 +2014,29 @@
     {
       "aliases": [],
       "constraints": [
+        "add through `ctx.add` for fixed-step simulation and automatic GPU cleanup",
+        "resolution is an even integer from 2 to 128; the domain is a sealed unit box",
+        "the samplers are numeric and use normalized box coordinates"
+      ],
+      "example": "const gas = new FluidField3D({ resolution: 32 });\nctx.add(gas);\ngas.splat({ x: 0.5, y: 0.1, z: 0.5 }, { x: 0, y: 0, z: 0 }, 1, 2);",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "pressureIterations, timeStep, vorticity, splatRadius, gravity, thermalBuoyancy and densityBuoyancy"
+      ],
+      "package": "@threenative/core",
+      "signature": "export class FluidField3D extends Group { … }",
+      "situations": [
+        "simulate buoyant smoke filling a three-dimensional room",
+        "sample gas density, temperature or velocity in a game-owned volume renderer"
+      ],
+      "summary": "Solve rising smoke and gas in a closed 3D room on the GPU.",
+      "supersedes": [],
+      "symbol": "FluidField3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "add the fluid through `ctx.add` so renderer attachment, fixed-step dispatch, and release are automatic",
         "a renderer without WebGPU compute throws a named error at attach; it never draws nothing",
         "`emit` recycles the oldest slot once `capacity` slots have been used; `fill` stops at capacity",
