@@ -50,9 +50,9 @@ class SmokeScene extends Scene<ISmokeState> {
     const field = new FluidField3D({ resolution: 64, pressureIterations: 3, splatRadius: 0.13 });
     ctx.add(field);
     ctx.scene.background = new Color(0x05070e);
-    ctx.camera.position.set(0, 0, 4.6);
-    ctx.camera.lookAt(0, 0, 0);
-    ctx.add(smokeRoom(field));
+    ctx.camera.position.set(1.25, 0.3, 3.9);
+    ctx.camera.lookAt(0, -0.08, 0);
+    ctx.add(smokeRoom(field, origin));
 
     let startedAt: number | undefined;
 
@@ -81,7 +81,7 @@ class SmokeScene extends Scene<ISmokeState> {
       }
       if (startedAt === undefined) return;
       const elapsed = field.steps - startedAt;
-      if (elapsed < 15) field.splat(origin, stationary, 0.1, 0.9);
+      if (elapsed < 15) field.splat(origin, stationary, 0.35, 0.9);
       ctx.state.set({ steps: elapsed });
       if (elapsed !== 180 || requested) return;
       requested = true;

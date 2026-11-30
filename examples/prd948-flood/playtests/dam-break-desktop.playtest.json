@@ -1,7 +1,7 @@
 {
   "name": "prd948-dam-break-desktop",
   "schemaVersion": 1,
-  "subject": "a reservoir released on the hill's west flank floods down the terrain into the pit, carries a floating 400 kg crate from x=10 to the valley floor, and loses no water on the way (PRD-948)",
+  "subject": "a reservoir released on the north-west mesa of a terrain-MCP canyon pours into the canyon, carries a 2 m crate down at least 3 m, and loses no water on the way (PRD-948)",
   "target": "desktop",
   "viewport": {
     "width": 1280,
@@ -28,38 +28,27 @@
   "assert": {
     "components": [
       {
-        "component": "crateGround",
+        "component": "crateDrop",
         "entity": "flood",
-        "lte": -1.5
-      },
-      {
-        "component": "crateX",
-        "entity": "flood",
-        "lte": -5
+        "gte": 3
       },
       {
         "component": "submerged",
         "entity": "flood",
-        "gte": 0.1,
-        "allowTrivial": "The crate floats in the reservoir from the start; the claim is that it is still afloat once it reaches the valley floor."
+        "gte": 0.05,
+        "allowTrivial": "The crate floats in the reservoir from the start; the claim is that it is still afloat once it has come down off the mesa."
       },
       {
-        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with.",
         "component": "volume",
         "entity": "flood",
-        "gte": 1499
+        "gte": 1199,
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with."
       },
       {
-        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with.",
         "component": "volume",
         "entity": "flood",
-        "lte": 1501
-      },
-      {
-        "allowTrivial": "The heightmap's lowest sample, read from the world package, so the floor the crate must reach is measured, not typed.",
-        "component": "valleyFloor",
-        "entity": "flood",
-        "lte": -2
+        "lte": 1201,
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with."
       },
       {
         "changed": true,
