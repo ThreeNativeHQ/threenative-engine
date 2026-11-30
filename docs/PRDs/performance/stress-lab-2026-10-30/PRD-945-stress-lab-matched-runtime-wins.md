@@ -146,6 +146,8 @@ The ThreeNative timestamp trace contained 5,088 post-warmup frames at 1280×720.
 
 A separate Vulkan trace recorded image acquisition and presentation on the same clock. It paired 6,331 native ThreeNative intervals and 8,355 Godot intervals. Acquisition call p95 was 0.0154 ms for ThreeNative and 0.0165 ms for Godot. Within the slowest 5% of presented intervals it was 0.0194 and 0.0262 ms respectively. ThreeNative had three acquisition calls above 1 ms and Godot had zero. The instrumented arms presented at 211.067 fps and 6.254 ms p95, and 278.533 fps and 4.452 ms p95 respectively. The call timing accounts for little of the native frame-time gap.
 
+A follow-up Vulkan trace joined 6,400 ThreeNative present intervals to calls on its single queue. The guarded executable passed the load gate at 213.367 fps and 6.110 ms pooled p95. Median submit count rose from four in the lower 95% to five in the slowest 5%. Total elapsed time inside the submit calls moved from 0.0372 to 0.0393 ms. Median time from the previous present to the first submit moved from 1.310 to 1.479 ms. This trace bounds host time in the Vulkan submit calls. Queue execution and work between calls require separate timing.
+
 A CPU trace of the rebuilt native player joined 6,347 presented intervals to overlapping host loops. Median game-thread CPU rose from 2.539 ms in the lower 95% to 3.827 ms in the slowest 5%. Render preparation rose from 0.934 to 1.246 ms. Within preparation, batching moved from 0.411 to 0.539 ms and projection from 0.457 to 0.508 ms. GPU-worker wait held near 0.49 ms. These are medians of the largest overlapping phase per interval. The measured rise points to game-thread and scene preparation work.
 
 An expanded trace covered 6,246 intervals, with 312 in the slowest 5%. The mean of the largest overlapping elapsed span for scene reconciliation increased from 0.041 to 0.512 ms. The median changed from 0.012 to 0.017 ms, indicating a periodic cost. The unattributed part of the game callback increased from 2.063 to 3.193 ms by the same measure. These elapsed spans describe where to sample JavaScript and do not partition thread CPU time.
@@ -197,7 +199,14 @@ The median paired gain was 3.78% for FPS, 4.77% for presented p95 and 4.94% for 
 
 A follow-up trial checks Dawn’s effective dynamic-rendering toggle before using the 4× hardware resolve. The existing replay runs on classic Vulkan and when a frame keeps its previous colour. The optional transient targets require the granted device feature and a single colour pass, so a viewport continuation keeps ordinary attachments. The 4× unified-pass fixture first reproduced the extra replay. The trial passed eight RTX 2080 cases and three llvmpipe cases. They cover classic fallback, colour preservation, transient support withheld, ordinary and transient hardware resolve, resize, masked geometry and the existing 1× route. The 4× fixture found zero final colour channels differing by more than one byte. The classic and preserved-colour arms retained the aux replay and matched their control’s auxiliary values.
 
-The first timing attempt quit at the foreground check after warmup when X11 reported an active window without a PID. It produced no steady comparison.
+Two timing attempts exited at the foreground check after warmup when X11 reported an active window without a PID. The reruns requested focus at launch and passed both existing observation checks. A temporary KWin observer confirmed the measured windows stayed foreground. All four 30-second observations used the same native executable and game bundle, and passed the foreign-load check.
+
+| Order | Geometry replay FPS / p95 | Hardware resolve FPS / p95 | GPU p95 replay / resolve | Mean foreign load replay / resolve |
+| --- | ---: | ---: | ---: | ---: |
+| Replay then transient resolve | 208.500 / 6.247 ms | 211.700 / 6.215 ms | 4.200 / 4.040 ms | 0.67 / 2.50 |
+| Ordinary resolve then replay | 206.933 / 6.399 ms | 206.133 / 6.424 ms | 4.255 / 4.075 ms | 2.59 / 3.24 |
+
+The two guarded resolve variants saved 0.160 and 0.180 ms of GPU p95 respectively. Both pairs stayed within the 3% screen for presented FPS and p95. The earlier isolated throughput gain did not reproduce with the guarded build. Keep replay as the default and retain the matched native score.
 
 The Midway Open Pacific live-clock takeoff playtest passed on the RTX 2080 with both modes of the same isolated executable. Each mode recorded 25 frames in noncompiling 4× MSAA windows, reached flight and reported zero console errors. A separate 30-second gated pair on the matched carrier-deck briefing moved from 201.200 to 202.667 fps and from 6.109 to 6.180 ms pooled p95. Both presentation results stayed within 3%. The deck screenshots verify the sampled briefing state. Flight performance remains unverified.
 
