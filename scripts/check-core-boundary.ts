@@ -153,7 +153,7 @@ async function checkEntityRegistry(root: string): Promise<string[]> {
   return findings;
 }
 
-async function checkScaffoldHygiene(root: string): Promise<string[]> {
+export async function checkScaffoldHygiene(root: string): Promise<string[]> {
   const templateRoot = path.join(root, "packages/create-threenative/templates");
   if (!existsSync(templateRoot)) return [];
   const findings: string[] = [];
