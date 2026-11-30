@@ -1,0 +1,38 @@
+{
+  "name": "prd947-pool-water",
+  "schemaVersion": 1,
+  "subject": "a ball displaces pool water and settles under buoyancy while only the closed pool keeps ringing",
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 0,
+  "artifacts": { "screenshots": true },
+  "steps": [
+    { "kind": "wait", "label": "drop", "waitTicks": 50, "screenshot": "drop" },
+    { "kind": "wait", "label": "wall", "waitTicks": 16, "screenshot": "wall" },
+    { "kind": "wait", "label": "three seconds", "waitTicks": 145, "screenshot": "three-seconds" },
+    { "kind": "wait", "label": "settled", "waitTicks": 240, "screenshot": "settled" }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      { "id": "GameState", "path": "pool.steps", "gte": 419 },
+      { "id": "GameState", "path": "pool.roseBy", "gte": 0.005 },
+      { "id": "GameState", "path": "pool.reflectAtThreeSeconds", "gte": 0.000001 },
+      { "id": "GameState", "path": "pool.absorbAtThreeSeconds", "equals": 0 },
+      { "id": "GameState", "path": "pool.absorbPeak", "gte": 0.0001 },
+      { "id": "GameState", "path": "pool.depthError", "lte": 0.025 },
+      { "id": "GameState", "path": "pool.ballSpeed", "lte": 0.025 }
+    ],
+    "visual": [
+      {
+        "region": { "x": 0, "y": 0, "width": 1280, "height": 720, "minNonblankPixelRatio": 0.1 },
+        "frameDiff": { "minChangedPixelRatio": 0.001 }
+      }
+    ]
+  }
+}

@@ -46,7 +46,11 @@ export interface IFurnitureWoodMaps {
   readonly normal: Texture;
 }
 
-async function texture(bytes: Buffer, color: boolean, name: string): Promise<Texture> {
+export async function staticKitTexture(
+  bytes: Buffer,
+  color: boolean,
+  name: string,
+): Promise<Texture> {
   const map = new Texture(await loadImage(bytes));
   map.name = name;
   map.wrapS = map.wrapT = RepeatWrapping;
@@ -67,7 +71,7 @@ export async function resolveWoodFinish(finish = defaultWoodFinish): Promise<{
   if (finish === "solid") return { suffix };
   const file = finish.replaceAll("-", "_");
   const load = async (kind: "color" | "normal") =>
-    texture(
+    staticKitTexture(
       await readFile(new URL(`../scans/${file}-${kind}.webp`, import.meta.url)),
       kind === "color",
       `${woodFinishes[finish]} ${kind}`,
@@ -97,7 +101,7 @@ async function decodeOverrideMap(bytes: Buffer, color: boolean, label: string): 
       .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
       .png()
       .toBuffer();
-    return await texture(prepared, color, label);
+    return await staticKitTexture(prepared, color, label);
   } catch (error) {
     throw new Error(`${label} is not a supported PNG, JPEG or WebP texture`, { cause: error });
   }

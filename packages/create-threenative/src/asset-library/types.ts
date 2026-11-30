@@ -36,7 +36,9 @@ export interface IAssetElement {
   readonly name: string;
   readonly kind: string;
   readonly source: string;
-  /** Visual style ids. The first identifies the collection in the tree. */
+  /** A named tree collection. Defaults to the first visual style. */
+  readonly collection?: string;
+  /** Visual style ids used by the filters. */
   readonly styleTags: readonly string[];
   /** A model with skins or animation clips: the Dashboard's Animations section lists these (PRD-918). */
   readonly animated?: boolean;
@@ -78,7 +80,9 @@ export interface IAssetBiome {
 export interface IAssetCatalog {
   readonly elements: readonly IAssetElement[];
   readonly biomes?: readonly IAssetBiome[];
-  /** Collection id -> heading; an element's first style tag is its collection. */
+  /** Named collection id to heading. */
+  readonly collections?: Readonly<Record<string, string>>;
+  /** Visual style id to label. */
   readonly styles: Readonly<Record<string, string>>;
   /** Setting id -> filter and Docs label. */
   readonly settings?: Readonly<Record<string, string>>;

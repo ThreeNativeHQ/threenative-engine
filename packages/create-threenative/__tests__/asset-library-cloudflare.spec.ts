@@ -61,9 +61,10 @@ async function startMockCloudflare(): Promise<IMockCf> {
             },
             {
               id: COURTYARD_UUID,
-              slug: "dungeon-courtyard",
-              prompt: "Dungeon Courtyard (Dungeon Kit; runtime scene)",
-              tags: "dungeon,scene",
+              slug: "desert-courtyard-arch",
+              prompt:
+                "Sandstone Passage Arch (Wall bays; desert-courtyard; desert; realistic, desert, medieval)",
+              tags: "desert-courtyard desert realistic",
               type: "model",
               origin: "procedural",
               license: "MIT",
@@ -168,6 +169,7 @@ describe("asset library cloudflare source", () => {
     const catalog = (await res.json()) as {
       elements: { id: string; kind: string; category?: string; source?: string; name: string }[];
       kinds: Record<string, { lazy?: boolean; name: string }>;
+      collections: Record<string, string>;
     };
 
     expect(cf.catalogCalls).toBe(1);
@@ -175,19 +177,26 @@ describe("asset library cloudflare source", () => {
     expect(catalog.kinds.cloud?.lazy).toBe(true);
 
     const oak = catalog.elements.find((e) => e.id === "tree-oak");
-    const courtyard = catalog.elements.find((e) => e.id === "dungeon-courtyard");
+    const courtyard = catalog.elements.find((e) => e.id === "desert-courtyard-arch");
     expect(oak).toMatchObject({
       kind: "cloud",
+      collection: "shared-assets",
+      styleTags: [],
       source: "cloudflare",
       category: "Trees",
       name: "Broadleaf Oak",
     });
     expect(courtyard).toMatchObject({
-      kind: "cloud",
+      kind: "cloud-desert-courtyard",
       source: "cloudflare",
-      category: "Dungeon Kit",
-      name: "Dungeon Courtyard",
+      collection: "desert-courtyard",
+      category: "Wall bays",
+      name: "Sandstone Passage Arch",
+      styleTags: ["realistic"],
     });
+    expect(catalog.collections["desert-courtyard"]).toBe("Desert Courtyard");
+    expect(catalog.collections["shared-assets"]).toBe("Shared Assets");
+    expect(catalog.kinds["cloud-desert-courtyard"]?.lazy).toBe(true);
   });
 
   it("lazy-loads a selected GLB once and serves repeat requests from disk cache", async () => {

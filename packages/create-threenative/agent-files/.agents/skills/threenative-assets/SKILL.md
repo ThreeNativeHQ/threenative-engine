@@ -13,7 +13,11 @@ in `src/render/`. Start the session from the game root so the project-scoped MCP
    its terms and an expiring file plan, then `asset_download` with that `planToken` and
    `acceptLicense: true`. Then go to step 4.
 1. For sound or another type, run `asset_search_sources` to learn what is reachable, then search
-   with `audio_search_assets`, `polyhaven_search_assets`, or `ambientcg_search_assets`.
+   with `audio_search_assets`, `polyhaven_search_assets`, or `ambientcg_search_assets`. ThreeUI
+   (`threeui.com`) is reachable as a provider page only: its Three.js landing pages, background
+   shaders and UI sections are paid Pro items, so open the item, let the user buy the membership,
+   then copy the exported source; never scrape it, and keep art an item bundles under that item's
+   own credits.
 2. List files with `polyhaven_list_files`/`ambientcg_list_files` before downloading; read the
    license and choose a sane resolution.
 3. Download with `asset_download_file`/`audio_download_asset` and `acceptLicense: true`; tools

@@ -14,6 +14,14 @@ const UUID_FILE_RE = /^file\/([0-9a-f-]{36})\.glb$/iu;
 const UUID_RE = /^[0-9a-f-]{36}$/iu;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
+const COURTYARD_COLLECTION = "desert-courtyard";
+const COURTYARD_KIND = "cloud-desert-courtyard";
+const COURTYARD_LABEL = "Desert Courtyard";
+const COURTYARD_META =
+  /\s*\((Scenes|Wall bays|Roof pieces|Ground pieces|Props); desert-courtyard; [^)]*\)$/iu;
+const SHARED_ASSETS = "shared-assets";
+const isCourtyard = (item: IPublicCatalogItem) => item.slug.startsWith(`${COURTYARD_COLLECTION}-`);
+
 const CATEGORY_PREFIXES: readonly (readonly [string, string])[] = [
   ["wolf-", "Animals"],
   ["floor-", "Forest Floor"],
@@ -89,15 +97,37 @@ function displayNameFor(item: IPublicCatalogItem): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+function courtyardBake(slug: string): string {
+  if (slug === "desert-courtyard-scene")
+    return "mkdir -p assets/desert-courtyard && pnpm tsx scripts/seed-cf-procedural-catalog.ts --dry-run --only desert-courtyard --out assets/desert-courtyard";
+  return `await bakeDesertCourtyard({ module: "${slug}", out: "assets/desert-courtyard" });`;
+}
+
 function toAssetElement(item: IPublicCatalogItem): IAssetElement {
+  if (isCourtyard(item)) {
+    return {
+      bake: courtyardBake(item.slug),
+      category: COURTYARD_META.exec(item.prompt)?.[1] ?? "Models",
+      backdrop: item.slug === "desert-courtyard-scene",
+      collection: COURTYARD_COLLECTION,
+      id: item.slug,
+      kind: COURTYARD_KIND,
+      name: item.prompt.replace(COURTYARD_META, ""),
+      source: "cloudflare",
+      styleTags: ["realistic"],
+      settingTags: ["desert", "medieval"],
+      biomes: ["desert"],
+    };
+  }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
     category: categoryForSlug(item.slug),
+    collection: SHARED_ASSETS,
     id: item.slug,
     kind: "cloud",
     name: displayNameFor(item),
     source: "cloudflare",
-    styleTags: ["cloud"],
+    styleTags: [],
   };
 }
 
@@ -178,7 +208,9 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
       : undefined;
     return sendJson(res, 200, {
       bounds: { max: [1, 2, 1], min: [-1, 0, -1] },
-      call: `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
+      call: isCourtyard(item)
+        ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${courtyardBake(item.slug)}`
+        : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
       ms: 0,
       path: `cloudflare/${item.slug}.glb`,
       ...(saveUrl ? { save: saveUrl } : {}),
@@ -205,18 +237,33 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
     async catalog(): Promise<IAssetCatalog> {
       const items = await loadItems();
       if (items.length === 0) return emptyCatalog();
+      const courtyard = items.some(isCourtyard);
       return {
         elements: items.map(toAssetElement),
+        collections: {
+          ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
+          [SHARED_ASSETS]: "Shared Assets",
+        },
+        settings: courtyard ? { desert: "Desert", medieval: "Medieval" } : {},
         kinds: {
+          ...(courtyard
+            ? {
+                [COURTYARD_KIND]: {
+                  lazy: true,
+                  lod: false,
+                  name: COURTYARD_LABEL,
+                  seed: false,
+                },
+              }
+            : {}),
           cloud: {
             lazy: true,
             lod: false,
-            name: "Cloudflare Catalog",
-            pack: "Cloudflare Catalog",
+            name: "Shared Assets",
             seed: false,
           },
         },
-        styles: { cloud: "Cloudflare Catalog" },
+        styles: courtyard ? { realistic: "Realistic" } : {},
       };
     },
     async handle(

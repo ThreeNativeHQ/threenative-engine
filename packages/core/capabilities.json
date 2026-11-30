@@ -2014,6 +2014,29 @@
     {
       "aliases": [],
       "constraints": [
+        "add through `ctx.add` for fixed-step simulation and automatic GPU cleanup",
+        "resolution is an even integer from 2 to 128; the domain is a sealed unit box",
+        "the samplers are numeric and use normalized box coordinates"
+      ],
+      "example": "const gas = new FluidField3D({ resolution: 32 });\nctx.add(gas);\ngas.splat({ x: 0.5, y: 0.1, z: 0.5 }, { x: 0, y: 0, z: 0 }, 1, 2);",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "pressureIterations, timeStep, vorticity, splatRadius, gravity, thermalBuoyancy and densityBuoyancy"
+      ],
+      "package": "@threenative/core",
+      "signature": "export class FluidField3D extends Group { … }",
+      "situations": [
+        "simulate buoyant smoke filling a three-dimensional room",
+        "sample gas density, temperature or velocity in a game-owned volume renderer"
+      ],
+      "summary": "Solve rising smoke and gas in a closed 3D room on the GPU.",
+      "supersedes": [],
+      "symbol": "FluidField3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "add the fluid through `ctx.add` so renderer attachment, fixed-step dispatch, and release are automatic",
         "a renderer without WebGPU compute throws a named error at attach; it never draws nothing",
         "`emit` recycles the oldest slot once `capacity` slots have been used; `fill` stops at capacity",
@@ -3626,14 +3649,14 @@
       "aliases": [],
       "constraints": [
         "it draws nothing; the game supplies the mesh, the material and every colour",
-        "add its height to an analytic swell, never in place of one",
-        "the patch is finite and its rim absorbs; call recenter to keep it over the action",
-        "there is no obstacle mask, because a mask is only correct for a body that never moves"
+        "use a fixed patch for a pool; add its height to an analytic swell and recenter for open water",
+        "displace uses the before and after depths from sphere bottom to waterline in metres; pass each non-overlapping sphere separately"
       ],
-      "example": "const ripples = new RippleField({ resolution: 128, size: 400 });\nripples.impulse(hit.x, hit.z, 6, -40, 0.5);\nripples.advance(dt);\nconst lift = ripples.heightAt(boat.x, boat.z);",
+      "example": "const ripples = new RippleField({ resolution: 64, size: 8, boundary: \"reflect\" });\nripples.displace(ball.x, ball.z, ball.radius, depthBefore, depthAfter);\nripples.advance(dt);\nconst lift = ripples.heightAt(ball.x, ball.z);",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
+        "boundary: \"absorb\" (default) for open water or boundary: \"reflect\" for closed walls; debug() reports the active boundary",
         "speed, damping, foamHalfLife, current, step and maxSteps tune the solve; the default"
       ],
       "package": "@threenative/core",
@@ -3643,7 +3666,9 @@
         "show the sea reacting to a bomb, shell, or torpedo hitting it",
         "leave a foam trail behind something moving through water",
         "disturb a water surface the player can see respond",
-        "spread and drift foam on a water surface over time"
+        "spread and drift foam on a water surface over time",
+        "reflect water rings off the walls of a closed pool",
+        "drop a ball into a pool and the water rises"
       ],
       "summary": "Propagate a disturbance across a patch of water surface and let it fade. step is 1/60s or the CFL stability limit for the given resolution and speed, whichever is smaller",
       "supersedes": [],
@@ -6914,6 +6939,33 @@
     {
       "aliases": [],
       "constraints": [
+        "it draws nothing; the game supplies the mesh, the material and every colour",
+        "the domain edge is a wall; drain is the only sink and recenter drops what scrolls out",
+        "volume is conserved to float rounding; no momentum advection, so no hydraulic jumps"
+      ],
+      "example": "import { ShallowWaterField } from \"@threenative/core/world\";\nconst flood = new ShallowWaterField({ ground: terrain, resolution: 128, size: 128 });\nflood.source(reservoir.x, reservoir.z, 12, 4_000);\nflood.advance(dt);\nconst water = flood.sample(crate.x, crate.z);",
+      "importPath": "@threenative/core/world",
+      "kind": "class",
+      "overrides": [
+        "friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step"
+      ],
+      "package": "@threenative/core",
+      "requires": ["@threenative/core/world Heightfield, or any ground with heightAt(x, z)"],
+      "signature": "export class ShallowWaterField { … }",
+      "situations": [
+        "flood a valley when a dam breaks and let the water find its own level",
+        "pour a river or spring into a pit, crater or basin and fill it up",
+        "let water run downhill over a heightfield and pool in the low ground",
+        "carry a floating crate, boat or debris along with flowing flood water",
+        "make a boat push a bow wave and leave a trough in water that flows"
+      ],
+      "summary": "Shallow water over the game's terrain, solved at a fixed step on the CPU. splits itself by the CFL limit of the fastest wave it carried",
+      "supersedes": [],
+      "symbol": "ShallowWaterField"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "heights are row-major, `resolution` by `resolution`, across `size` metres; measured once, never per frame"
       ],
       "example": "const { distance, exposed } = shoreField(world.heights, world.resolution, world.size, world.waterLevel);",
@@ -7444,6 +7496,29 @@
       "summary": "Give a physics body a Three.js collision shape.",
       "supersedes": [],
       "symbol": "CollisionShape3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "supply hull points and a fluid with sample(x, z); displace makes it two-way"
+      ],
+      "example": "new FluidForce3D({ body, fluid: flood, hullPoints, density: 1_000, drag: 1 });",
+      "importPath": "@threenative/physics",
+      "kind": "class",
+      "overrides": [
+        "displace: false keeps the coupling one way; force: false stops forces, measurement stays"
+      ],
+      "package": "@threenative/physics",
+      "requires": ["npm i @threenative/physics"],
+      "signature": "export class FluidForce3D { … }",
+      "situations": [
+        "carry a floating crate, log or boat along with flood water or a river current",
+        "make a boat push a bow wave in shallow water it moves through",
+        "float a body on FluidParticles3D water, which does not push bodies by itself"
+      ],
+      "summary": "Couple a rigid body both ways to a fluid that flows: buoyancy and drag toward the fluid's own velocity under each hull point, and the body's volume written back so it pushes the water aside.",
+      "supersedes": [],
+      "symbol": "FluidForce3D"
     },
     {
       "aliases": [],
@@ -9607,6 +9682,30 @@
       "summary": "Bake an Apex City Kit module to one GLB: a road tile, a building, a street prop, a vehicle, a race kit piece, a block or lot, a sidewalk, transit, a public space, a utility or a decal. The page's own generator and GLTFExporter run headless, so the GLB carries its merged meshes, its materials and textures (Poly Haven CC0 PBR maps and the canvas-drawn signs, liveries and markings) and its road sockets in the root node's extras.",
       "supersedes": [],
       "symbol": "bakeCity"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "metres, +Y up, +Z front, center of footprint at y=0; paving's walkable surface is at y=0, stairs rise towards -Z",
+        "wall bays, parapet and paving have named edge sockets; the stairs have lower and upper landing sockets; wall bays and crate have a top socket",
+        "awnings and lanterns mount at mount-back; stalls expose counter-top; amphorae expose mouth; baskets expose rim even when baked empty",
+        "dimensional, finish and named material overrides write distinct filenames; finishes keep the geometry and sockets"
+      ],
+      "example": "await bakeDesertCourtyard({ module: \"desert-courtyard-arch\", opening: 2.5, out: \"assets/courtyard\" });",
+      "importPath": "@threenative/procedural-environment",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "signature": "export async function bakeDesertCourtyard( options: IBakeDesertCourtyardOptions, ): Promise<IEnvironmentBake[]> { … }",
+      "situations": [
+        "bake modular realistic desert sandstone and plaster courtyard walls, a passage arch, lattice window, parapet, dome, paving, stairs or timber crate",
+        "dress a desert market, medieval village or trading outpost with striped stalls, wall awnings, amphorae, woven baskets, burlap sacks, lanterns, a hoist well and timber handcarts",
+        "assemble a fortified sandstone market with ramparts, watchtowers, gatehouses, blue-glazed domes, canals, bridges, fountains, shade sails, banners, planters, trellises and court markings"
+      ],
+      "summary": "Bake an original sandstone courtyard module, market prop, or the kit's existing fan palm to a self-contained GLB.",
+      "supersedes": [],
+      "symbol": "bakeDesertCourtyard"
     },
     {
       "aliases": [],
@@ -13601,6 +13700,11 @@
       "guidance": "The framework owns no vegetation render system: wind and materials are your look, in your project's src/render/. Trees come from the optional bake package: npm i -D @threenative/procedural-environment, then await bakeVegetation({ preset: \"oak\", seed: 7, lods: [0, 1], out: \"assets/trees\" }) writes one GLB per LOD (vegetationPresets() lists the 28 species). Each GLB carries COLOR_0, TEXCOORD_0, embedded bark and leaf textures, alpha-masked leaves and a per-vertex _WIND vec4 (x trunk sway m, y branch sway m, z leaf flutter m, w phase). Cook them with assets.models.passes.prune: false (prune strips the uv and _WIND your materials read), load with ctx.assets.model and re-material by glTF material name (bark, foliage). Write the sway as TSL in render/wind.ts: attribute(\"_wind\", \"vec4\") scaled by a time uniform and a world wind direction, pushed through modelWorldMatrixInverse so it stays in world metres. A terrain world takes the same trees through the species prefix arbor:<preset>[@seed].",
       "id": "procedural-environment",
       "situations": ["runtime wind sway shader", "wind animation render system for leaves"]
+    },
+    {
+      "guidance": "The framework owns no caustics or pool-water look: refraction light patterns are your look, in your project's src/render/. Install the opt-in Clearwater module: node node_modules/create-threenative/template-assets/clearwater/install.mjs copies MIT source into src/ (render/clearwaterCaustics.ts is a refracted-grid caustic pass driven by the same RippleField and SpectralOcean as the surface). Then const water = createClearwater(ctx, { size, center, level, depth, sunDirection }); water.disturb(x, z, radius, amplitude) on impacts and water.follow(x, z) on the player. Options caustics, causticsResolution (64-1024, default 512), causticsSegments (8-256, default 128) and causticsStrength (0-1, default 0.65) tune the pass. To float a body, give Buoyancy3D from @threenative/physics a surface whose sample(x, z) returns { height: water.sampleHeight(x, z)?.height ?? level }, because sampleHeight is undefined until the GPU readback arrives.",
+      "id": "pool-caustics",
+      "situations": ["caustics on a pool floor", "refracted sunlight caustics in a swimming pool"]
     },
     {
       "guidance": "The framework owns no IK system. Copy the MIT source in examples/integrations/ik/src/ (https://github.com/ThreeNativeHQ/threenative/tree/develop/examples/integrations/ik) into your src/ and follow its README: it needs the closed-chain-ik/core dependency its own package.json pins, three keeps the only rendered pose, and new ConstrainedIK({root, joints: [{bone, axes, min, max}], effectors: [{bone, orientation?}], iterations, positionTolerance, rotationTolerance}) admits direct Bone hierarchies under rigid or positive-uniform-scale parents (shear, reflection, non-uniform or singular scale throws before the pose is touched). Call ik.update(targets) once per frame after AnimationPlayer/mixer and before render, with one world-space metre position per effector in order plus an optional quaternion only where the effector declared orientation: true; it never starts a loop, never moves the root and installs no bone translation or root-motion controller. Joint limits are X/Y/Z offsets relative to the animation pose supplied that call, so reapply the animation pose before solving to avoid accumulation, and the solver only rotates: bone lengths hold to under 1e-15 m. Iterations are 1-128; an unreachable goal returns converged false with finite residuals and never throws, a solver failure restores the original pose, and dispose() at scene teardown. Worked demo: the rifle grip game in examples/constrained-ik/, which plays on web, desktop native and Android.",

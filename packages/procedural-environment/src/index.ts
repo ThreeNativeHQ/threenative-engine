@@ -12,6 +12,13 @@ import Outcrop from "../vendor/outcrop.js";
 import { BIOMES, type IEnvironmentBiome } from "./biomes.js";
 import { type IBakeCityOptions, buildCity, cityModules, exportStaticGlb } from "./city.js";
 import {
+  type IBakeDesertCourtyardOptions,
+  buildCourtyard,
+  courtyardId,
+  courtyardModules,
+  resolveCourtyard,
+} from "./desert-courtyard.js";
+import {
   type IBakeFrontierOptions,
   buildFrontier,
   frontierAccent,
@@ -73,6 +80,7 @@ import {
 
 export type { IEnvironmentBiome } from "./biomes.js";
 export type { IBakeCityOptions } from "./city.js";
+export type { IBakeDesertCourtyardOptions, CourtyardFinish } from "./desert-courtyard.js";
 export type { IBakeFrontierOptions } from "./frontier.js";
 export type { IBakeLogisticsOptions } from "./logistics.js";
 export type { IBakeMechanismOptions } from "./mechanisms.js";
@@ -670,7 +678,8 @@ export type EnvironmentKind =
   | "sports"
   | "logistics"
   | "workshop"
-  | "tavern";
+  | "tavern"
+  | "desert-courtyard";
 
 export interface IEnvironmentElement {
   readonly id: string;
@@ -708,6 +717,7 @@ const KINDS: readonly EnvironmentKind[] = [
   "logistics",
   "workshop",
   "tavern",
+  courtyardId,
 ];
 
 /**
@@ -860,6 +870,16 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     category,
     bake: `bakeTavern({ module: "tavern-${id}", out: "assets/environment" })`,
   }));
+  const courtyard = courtyardModules.map(
+    ({ id, name, category }): IEnvironmentElement => ({
+      id: `${courtyardId}-${id}`,
+      name,
+      kind: courtyardId,
+      biomes: ["desert"],
+      category,
+      bake: `bakeDesertCourtyard({ module: "${courtyardId}-${id}", out: "assets/environment" })`,
+    }),
+  );
   const elements = [
     ...plants,
     ...rocks,
@@ -873,6 +893,7 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     ...logistics,
     ...workshop,
     ...tavern,
+    ...courtyard,
   ];
   return elements.filter((element) => {
     if (biome !== undefined && !element.biomes.includes(biome.id)) return false;
@@ -1595,6 +1616,32 @@ function resolvePaintedKit<Id extends string>(
     scale,
     filename: `${module}-${seed}${tint}${size}.glb`,
   };
+}
+
+/**
+ * Bake an original sandstone courtyard module, market prop, or the kit's existing fan palm to a self-contained GLB.
+ * @situation bake modular realistic desert sandstone and plaster courtyard walls, a passage arch, lattice window, parapet, dome, paving, stairs or timber crate
+ * @situation dress a desert market, medieval village or trading outpost with striped stalls, wall awnings, amphorae, woven baskets, burlap sacks, lanterns, a hoist well and timber handcarts
+ * @situation assemble a fortified sandstone market with ramparts, watchtowers, gatehouses, blue-glazed domes, canals, bridges, fountains, shade sails, banners, planters, trellises and court markings
+ * @constraint metres, +Y up, +Z front, center of footprint at y=0; paving's walkable surface is at y=0, stairs rise towards -Z
+ * @constraint wall bays, parapet and paving have named edge sockets; the stairs have lower and upper landing sockets; wall bays and crate have a top socket
+ * @constraint awnings and lanterns mount at mount-back; stalls expose counter-top; amphorae expose mouth; baskets expose rim even when baked empty
+ * @constraint dimensional, finish and named material overrides write distinct filenames; finishes keep the geometry and sockets
+ * @requires npm i -D @threenative/procedural-environment
+ * @example await bakeDesertCourtyard({ module: "desert-courtyard-arch", opening: 2.5, out: "assets/courtyard" });
+ */
+export async function bakeDesertCourtyard(
+  options: IBakeDesertCourtyardOptions,
+): Promise<IEnvironmentBake[]> {
+  const { module, out, seed = 1 } = options;
+  const { id, dimensions, variant } = resolveCourtyard(options);
+  if (id === "palm") {
+    if (options.materials !== undefined)
+      throw new Error("bakeDesertCourtyard: palm materials are controlled by bakeVegetation");
+    return bakeVegetation({ preset: "fanpalm", seed, out, form: { height: [8, 10] } });
+  }
+  const group = await buildCourtyard(id, dimensions, options);
+  return writeStaticKit(group, out, `${module}-${seed}${variant}.glb`, options.materials, true);
 }
 
 async function writeStaticKit(

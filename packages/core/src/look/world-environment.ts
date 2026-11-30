@@ -1279,26 +1279,45 @@ export class WorldEnvironment {
       sample(texture);
       return texture;
     };
+    const giFilter = (node: ChainNode, pass: number, ssgiInput?: 1 | 2): ChainNode => {
+      const defineFilter = denoise as (
+        ...args: [...Parameters<typeof denoise>, ssgiInput?: 1 | 2]
+      ) => ReturnType<typeof denoise> & { gpuStage?: string; resolutionScale?: number };
+      const filter = defineFilter(node, depth(), normal(), view, ssgiInput);
+      filter.index.value = pass;
+      // The owned engine filters at the gather's extent and reports its time with the SSGI stage.
+      filter.resolutionScale = options.ssgiResolutionScale;
+      if (options.ssgiTimedPass === undefined || options.ssgiTimedPass === "denoise")
+        filter.gpuStage = "SSGI";
+      return denoised(filter);
+    };
     const giDenoise = (node: ChainNode | Node<"float"> | Node<"vec3">): ChainNode => {
       let result = denoised(node);
       if (!options.denoiseEnabled) return result;
-      for (let pass = 0; pass < options.giDenoisePasses; pass += 1) {
-        const filter = denoise(result, depth(), normal(), view) as {
-          gpuStage?: string;
-          index: { value: number };
-          resolutionScale?: number;
-        };
-        filter.index.value = pass;
-        // Filtered at the gather's resolution, as the AO filter runs at the AO's: at full resolution the owned
-        // engine filtered four times the gather's pixels (3.7 ms of a 15 ms frame at 2560x1440). Upstream three
-        // filters inline and ignores it.
-        filter.resolutionScale = options.ssgiResolutionScale;
-        // The owned engine times the gather's denoise with the gather (`GI_STAGES`); three ignores the property.
-        if (options.ssgiTimedPass === undefined || options.ssgiTimedPass === "denoise")
-          filter.gpuStage = "SSGI";
-        result = denoised(filter as ReturnType<typeof denoise>);
-      }
+      for (let pass = 0; pass < options.giDenoisePasses; pass += 1) result = giFilter(result, pass);
       return result;
+    };
+    const giFields = (gi: ReturnType<typeof ssgi>, canPack: boolean) => {
+      if (
+        canPack &&
+        gi.aoIntensity?.value === 1 &&
+        options.denoiseEnabled &&
+        options.giDenoisePasses >= 2 &&
+        options.ssgiDenoiseRadius === undefined
+      ) {
+        // The owned gather packs ray-hit share into alpha. With unit AO intensity the
+        // first pass turns it into occlusion. Later filters carry that scalar in alpha.
+        let indirect = giFilter(denoised(gi.getGINode()), 0, 2);
+        for (let pass = 1; pass < options.giDenoisePasses; pass += 1)
+          indirect = giFilter(indirect, pass, 1);
+        return { occlusion: indirect.a, indirect };
+      }
+      const occlusion = giDenoise(gi.getAONode()).r;
+      const indirect = giDenoise(gi.getGINode());
+      if (options.denoiseEnabled && options.ssgiDenoiseRadius !== undefined)
+        (indirect as typeof indirect & { radius: { value: number } }).radius.value =
+          options.ssgiDenoiseRadius;
+      return { occlusion, indirect };
     };
 
     let releaseBloom = (): void => {};
@@ -1392,11 +1411,7 @@ export class WorldEnvironment {
           // of it as diffuse. `ssgiIntensity` is the game's dial on that term.
           // Both engines answer the occlusion from their own gather, and both are denoised: the gather traces a few
           // rays a pixel, so an undenoised occlusion reads as a speckle rather than a shadowed corner.
-          const occlusion = giDenoise(gi.getAONode());
-          const indirect = giDenoise(gi.getGINode());
-          if (options.denoiseEnabled && options.ssgiDenoiseRadius !== undefined)
-            (indirect as typeof indirect & { radius: { value: number } }).radius.value =
-              options.ssgiDenoiseRadius;
+          const { occlusion, indirect } = giFields(gi, wasmEngine && cache === undefined);
           const reflected = albedo()
             .rgb.mul(float(1).sub(metal().r))
             .mul(indirect.rgb)
@@ -1412,8 +1427,8 @@ export class WorldEnvironment {
               ? reflected
               : reflected.mul(contactOcclusion as Node<"float">);
           const beauty = base
-            .mul(vec4(occlusion.r, occlusion.r, occlusion.r, 1))
-            .add(vec4(correction.add(emitted.mul(float(1).sub(occlusion.r))), 0));
+            .mul(vec4(occlusion, occlusion, occlusion, 1))
+            .add(vec4(correction.add(emitted.mul(float(1).sub(occlusion))), 0));
           if (options.giVisualize === "off") return beauty;
           // The bounce light alone: the surface's albedo times what the cache holds at the pixel and what the gather
           // added to it. The frame's own copy of the cache term sits in the material, so it is read again here.
