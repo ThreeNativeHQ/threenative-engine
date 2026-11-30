@@ -1688,6 +1688,20 @@ export type {
 export { FluidField2D } from "./fluid-field.js";
 export type { IFluidFieldOptions, IFluidFieldSampler, IFluidFieldVector2 } from "./fluid-field.js";
 /**
+ * Solve rising smoke and gas in a closed 3D room on the GPU.
+ * @situation simulate buoyant smoke filling a three-dimensional room
+ * @situation sample gas density, temperature or velocity in a game-owned volume renderer
+ * @constraint add through `ctx.add` for fixed-step simulation and automatic GPU cleanup
+ * @constraint resolution is an even integer from 2 to 128; the domain is a sealed unit box
+ * @constraint the samplers are numeric and use normalized box coordinates
+ * @override pressureIterations, timeStep, vorticity, splatRadius, gravity, thermalBuoyancy and densityBuoyancy
+ * @example const gas = new FluidField3D({ resolution: 32 });
+ * ctx.add(gas);
+ * gas.splat({ x: 0.5, y: 0.1, z: 0.5 }, { x: 0, y: 0, z: 0 }, 1, 2);
+ */
+export { FluidField3D } from "./fluid-field-3d.js";
+export type { IFluidField3DOptions, IFluidFieldVector3 } from "./fluid-field-3d.js";
+/**
  * Simulate liquid as GPU particles (pour, splash, dam break, waterfall) and expose positions, a density volume and a surface height while the game owns every look.
  * @situation pour, splash, or dam-break water that fills a container and flows around obstacles
  * @situation simulate water or another liquid as particles in a fluid simulation
