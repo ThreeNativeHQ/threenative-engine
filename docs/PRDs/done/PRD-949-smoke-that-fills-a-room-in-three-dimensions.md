@@ -46,6 +46,11 @@ prd_contract: v1
 - [x] A 64³ grid costs under 2 ms of GPU time per frame on the RTX 2080. proof: `--browser-recipe webgpu --live-clock`, three red-black pressure iterations per step. The two repeat runs reported steady `TN_FRAME_BUDGET.gpuCompute` medians of **1.8–1.9 ms** with smoke present. An earlier run had a **4.9 ms** trailing mixed-cadence window. The timing claim is for steady compute, separate from the render pass.
 - [x] The Niagara Grid3D gas stack is mapped in the Unreal feature map. proof: `pnpm unreal:status` then `pnpm check:docs` passed, including the regenerated status.
 
+## Acceptance criteria
+
+- [x] A 3D grid stays divergence-free, hot gas rises and walls block it. proof: Phase 1 boxes.
+- [x] Smoke fills a closed room on web and on the native desktop host within the RTX 2080 budget. proof: Phase 2 boxes.
+
 ## Blocked on
 
 None.
