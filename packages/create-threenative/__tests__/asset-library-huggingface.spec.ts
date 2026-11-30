@@ -20,6 +20,55 @@ const GOOD_ROW = {
   path: "props/L2_6601/palm-tree.glb",
 } as const;
 
+const V2_ROW = {
+  id: "L2_6601--palm-pot",
+  name: "palm-pot",
+  label: "Palm Pot",
+  description: "A small potted palm with waxy leaves.",
+  category: "plants",
+  tags: ["Plant", "pot", "green"],
+  styleTags: ["stylized", "kawaii", "toon"],
+  settingTags: ["cozy", "unknown-setting", "interior"],
+  biomes: ["beach", "unknown-biome"],
+  heightMeters: 0.42,
+  size: [0.4, 0.42, 0.4],
+  scene: "L2_6601",
+  level: 2,
+  tris: 900,
+  bytes: 2048,
+  path: "props/L2_6601/palm-pot.glb",
+  preview: "previews/L2_6601/palm-pot.png",
+} as const;
+
+const V2_UNKNOWN_CATEGORY_ROW = {
+  ...V2_ROW,
+  id: "L2_6601--mystery",
+  name: "mystery",
+  label: "Mystery",
+  category: "magic",
+  path: "props/L2_6601/mystery.glb",
+  preview: "previews/L2_6601/mystery.png",
+} as const;
+
+const V2_SPLIT_CATEGORY_ROW = {
+  ...V2_ROW,
+  id: "L2_6601--soup-bowl",
+  name: "soup-bowl",
+  label: "Soup Bowl",
+  category: "food-drink",
+  path: "props/L2_6601/soup-bowl.glb",
+  preview: "previews/L2_6601/soup-bowl.png",
+} as const;
+
+const V2_EVIL_PREVIEW_ROW = {
+  ...V2_ROW,
+  id: "L2_6601--stolen",
+  name: "stolen",
+  label: "Stolen",
+  path: "props/L2_6601/stolen.glb",
+  preview: "previews/../../etc/passwd.png",
+} as const;
+
 const GLB_BYTES = Buffer.from("glTF-fake-kawaii-glb");
 
 interface IFakeHuggingFace {
@@ -29,7 +78,15 @@ interface IFakeHuggingFace {
   failCatalog: boolean;
 }
 
-function fakeHuggingFace(): IFakeHuggingFace {
+function fakeHuggingFace(
+  version = 1,
+  items: readonly unknown[] = [
+    GOOD_ROW,
+    { ...GOOD_ROW, id: "L2_6601--evil", path: "props/../../etc/passwd.glb" },
+    { ...GOOD_ROW, id: "not a slug", path: "props/L2_6601/other.glb" },
+    { ...GOOD_ROW, id: "L2_6601--broken", tris: "many", path: "props/L2_6601/broken.glb" },
+  ],
+): IFakeHuggingFace {
   const state = { catalogCalls: 0, glbCalls: [] as string[], failCatalog: false };
   const fetcher = (async (input: unknown) => {
     const url = String(input);
@@ -38,21 +95,16 @@ function fakeHuggingFace(): IFakeHuggingFace {
       if (state.failCatalog) return new Response("unavailable", { status: 503 });
       return new Response(
         JSON.stringify({
-          version: 1,
+          version,
           source: "Fable-Kawaii-3D-ThreeJS",
           license: "MIT",
           author: "liumindmind",
-          items: [
-            GOOD_ROW,
-            { ...GOOD_ROW, id: "L2_6601--evil", path: "props/../../etc/passwd.glb" },
-            { ...GOOD_ROW, id: "not a slug", path: "props/L2_6601/other.glb" },
-            { ...GOOD_ROW, id: "L2_6601--broken", tris: "many", path: "props/L2_6601/broken.glb" },
-          ],
+          items,
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
-    if (url.endsWith(`/${GOOD_ROW.path}`)) {
+    if (url.endsWith(".glb")) {
       state.glbCalls.push(url);
       return new Response(new Uint8Array(GLB_BYTES), {
         status: 200,
@@ -215,5 +267,117 @@ describe("asset library hugging face source", () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe("asset library hugging face source, catalog v2", () => {
+  let root = "";
+  let hf: IFakeHuggingFace;
+  let viteServer: ViteDevServer | undefined;
+  let base = "";
+
+  beforeAll(async () => {
+    root = await makeTempDir("tn-hf-v2-");
+    hf = fakeHuggingFace(2, [
+      V2_ROW,
+      V2_UNKNOWN_CATEGORY_ROW,
+      V2_SPLIT_CATEGORY_ROW,
+      V2_EVIL_PREVIEW_ROW,
+      {
+        ...V2_ROW,
+        id: "L2_6601--bad-height",
+        name: "bad-height",
+        label: "Bad Height",
+        heightMeters: 0,
+        path: "props/L2_6601/bad-height.glb",
+        preview: "previews/L2_6601/bad-height.png",
+      },
+      {
+        ...V2_ROW,
+        id: "L2_6601--no-label",
+        name: "no-label",
+        label: "",
+        path: "props/L2_6601/no-label.glb",
+        preview: "previews/L2_6601/no-label.png",
+      },
+    ]);
+    const started = await startAssetLibrary(root, hf.fetcher);
+    viteServer = started.server;
+    base = started.base;
+  }, 60_000);
+
+  afterAll(async () => {
+    await viteServer?.close();
+    if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  async function elements() {
+    const res = await fetch(`${base}/__assets/api/catalog`);
+    expect(res.status).toBe(200);
+    const catalog = (await res.json()) as {
+      elements: {
+        id: string;
+        name: string;
+        kind: string;
+        source?: string;
+        category?: string;
+        styleTags: string[];
+        settingTags?: string[];
+        biomes?: string[];
+        bake?: string;
+      }[];
+    };
+    return catalog.elements.filter((entry) => entry.source === "huggingface");
+  }
+
+  it("maps a version 2 row: label, category display, styles, settings, biomes and docs text", async () => {
+    const rows = await elements();
+    expect(rows).toHaveLength(3);
+    const soup = rows.find((entry) => entry.id === V2_SPLIT_CATEGORY_ROW.id);
+    expect(soup?.category).toBe("Food & Drink");
+    const palm = rows.find((entry) => entry.id === V2_ROW.id);
+    expect(palm).toMatchObject({
+      name: "Palm Pot",
+      kind: "cloud-fable-kawaii",
+      category: "Plants",
+      styleTags: ["stylized", "kawaii", "toon"],
+      settingTags: ["cozy", "interior"],
+      biomes: ["beach"],
+    });
+    expect(palm?.bake).toContain(V2_ROW.description);
+    expect(palm?.bake).toContain("tags: plant, pot, green");
+    expect(palm?.bake).toContain("height: 0.42 m");
+    expect(palm?.bake).toContain("MIT");
+    expect(palm?.bake).toContain("liumindmind");
+    expect(palm?.bake).toContain(V2_ROW.path);
+  });
+
+  it("drops an unknown category but keeps the row", async () => {
+    const mystery = (await elements()).find((entry) => entry.id === V2_UNKNOWN_CATEGORY_ROW.id);
+    expect(mystery).toBeDefined();
+    expect(mystery?.category).toBeUndefined();
+    expect(mystery?.name).toBe("Mystery");
+  });
+
+  it("rejects a version 2 row whose preview path escapes the publish dir", async () => {
+    const rows = await elements();
+    expect(rows.some((entry) => entry.id === V2_EVIL_PREVIEW_ROW.id)).toBe(false);
+  });
+
+  it("uses the metres size for bake bounds and the docs text as the copy call", async () => {
+    const res = await fetch(
+      `${base}/__assets/api/huggingface/bake?kind=cloud-fable-kawaii&id=${V2_ROW.id}`,
+    );
+    expect(res.status).toBe(200);
+    const bake = (await res.json()) as {
+      bounds: { min: number[]; max: number[] };
+      call?: string;
+      triangles: number;
+    };
+    expect(bake.bounds.max).toEqual([0.2, 0.42, 0.2]);
+    expect(bake.triangles).toBe(V2_ROW.tris);
+    expect(bake.call).toContain("height: 0.42 m");
+    expect(bake.call).toContain(V2_ROW.description);
+    expect(hf.glbCalls).toEqual([]);
   });
 });
