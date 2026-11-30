@@ -21,8 +21,8 @@ const game = defineGame<GameState, IPhysicsContext>({
     look: { pointerRelative: true },
     // Two fire channels, one per end of the pair (glportal `portal-fire-channels`). Q and E stand
     // in where a laptop has no mouse.
-    portal1: { buttons: [7], keys: ["KeyQ"], mouseButtons: [0] },
-    portal2: { buttons: [6], keys: ["KeyE"], mouseButtons: [2] },
+    portal1: { buttons: [7], keys: ["KeyQ"], mouseButtons: [0], strictMouseButtons: true },
+    portal2: { buttons: [6], keys: ["KeyE"], mouseButtons: [2], strictMouseButtons: true },
     jump: { buttons: [0], keys: ["Space"] },
     // Pick up the cube, and drop it again.
     use: { buttons: [2], keys: ["KeyF"] },

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { Browser, BrowserContext, Page } from "playwright";
 
@@ -188,7 +188,15 @@ export function reclaimableProfileDirectories(
   processArguments: string,
 ): readonly string[] {
   const existing = new Set(before);
-  return after.filter((directory) => !existing.has(directory) && !processArguments.includes(directory));
+  const fresh = after.filter((directory) => !existing.has(directory));
+  // An artifacts directory carries no owner: no process names it. While a browser that launched
+  // after this run is alive, a fresh artifacts directory can be that sibling's, so it stays.
+  const siblingAlive = fresh.some((directory) => processArguments.includes(directory));
+  return fresh.filter(
+    (directory) =>
+      !processArguments.includes(directory) &&
+      !(siblingAlive && basename(directory).startsWith("playwright-artifacts-")),
+  );
 }
 
 /** Remove the profiles this run stranded. Returns what it removed, for the caller to report. */

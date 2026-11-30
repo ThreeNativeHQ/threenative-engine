@@ -1,16 +1,19 @@
 import {
   GPUParticles3D,
+  GrassField3D,
   Scene,
   type SceneFrame,
   afterPhysics,
   isMobile,
   isTouchscreenAvailable,
 } from "@threenative/core";
+import { warmUnculled } from "@threenative/core/world";
 import { type IPhysicsContext, buildStaticColliders } from "@threenative/physics";
 import {
   Box3,
   Euler,
   type Group,
+  type InstancedMesh,
   MathUtils,
   type Object3D,
   type PerspectiveCamera,
@@ -36,15 +39,29 @@ import { Thornback } from "../entities/Thornback.js";
 import { Warden } from "../entities/Warden.js";
 import { Interactions } from "../interact.js";
 import { type IHollow, buildHollow } from "../level/Hollow.js";
-import { type IVale, buildVale, isSolid, measureRelief, valeHeight } from "../level/Vale.js";
+import {
+  GRASS_BOUNDS,
+  type IVale,
+  type IWoodlandFloor,
+  STREAM,
+  buildVale,
+  buildWoodlandFloor,
+  grassCover,
+  isSolid,
+  makeRng,
+  measureRelief,
+  valeHeight,
+} from "../level/Vale.js";
 import { setupCamera } from "../render/camera.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
-import type { IMannequin } from "../render/hero.js";
+import { grassBlade, grassMaterial, grassStandAt } from "../render/grass.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { setupPost } from "../render/postprocessing.js";
 import { createCompanion, createHeartVessel } from "../render/props.js";
+import { resolveQualityTier } from "../render/quality.js";
 import { type ISky, createSky, setupSky } from "../render/sky.js";
+import { loadSurfaces, untexturedSurfaces, updateSurfaceSampling } from "../render/surface.js";
 import { TouchControls } from "../render/touch-controls.js";
 import type { Checkpoint, GameState } from "../state.js";
 
@@ -62,10 +79,15 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     companionFarthest: 0,
     companionNearest: 0,
     heightFog: false,
+    hutLanterns: 0,
     motesSpawned: 0,
+    pathCover: 0,
+    pathStones: 0,
     reliefLevelShare: 0,
     reliefRange: 0,
     reliefSteepShare: 0,
+    sunShafts: 0,
+    untexturedSurfaces: -1,
     defeated: 0,
     doorOpen: false,
     grateOpen: false,
@@ -99,17 +121,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     shieldBlocks: 0,
     slashHits: 0,
     slashes: 0,
-    combo: 0,
-    finishers: 0,
-    spinCharge: 0,
-    spins: 0,
-    strongSpins: 0,
-    ledgeHops: 0,
-    stepUps: 0,
-    pullUps: 0,
-    ledgeHeight: 0,
-    heroState: "idle",
-    heroClip: "",
     stopSeconds: 0,
     sword: false,
     toast: "",
@@ -124,6 +135,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
   #sky: ISky | undefined;
   #vale: IVale | undefined;
+  #floor: IWoodlandFloor | undefined;
+  #grass: GrassField3D | undefined;
   #hollow: IHollow | undefined;
   #hero: Hero | undefined;
   #dummies: Dummy[] = [];
@@ -141,20 +154,82 @@ export class Play extends Scene<GameState, IPhysicsContext> {
    * appears in `enter()` cannot be placed. `enter()` builds every body where its mesh now stands.
    */
   override async load(ctx: GameCtx): Promise<void> {
-    const mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
+    await loadSurfaces(ctx.assets);
     this.#sky = createSky();
     setupSky(ctx.scene, this.#sky);
-    const vale = buildVale();
-    const hollow = buildHollow();
+    const vale = buildVale(makeRng(1986));
+    // The forest floor: baked debris and ferns scattered under the old trees (PRD-889). The `low`
+    // tier (a software adapter, or a GPU the tier table rates low) leaves it out: on a CPU adapter
+    // it held the first frame window past three minutes. Pass `tier` here to force it either way.
+    const tier = resolveQualityTier({
+      gpuClass: ctx.renderer.gpuClass?.class,
+      mobile: isMobile(),
+      software: ctx.renderer.softwareAdapter !== undefined,
+    });
+    if (tier === "low") console.info("TN_WOODLAND_FLOOR off: quality tier low");
+    else {
+      const floor = await buildWoodlandFloor(ctx.assets, vale);
+      vale.group.add(floor.group);
+      this.#floor = floor;
+    }
+    const hollow = buildHollow(makeRng(1998));
     this.#vale = vale;
     this.#hollow = hollow;
     ctx.add(vale.group);
     ctx.add(hollow.group);
 
-    const hero = new Hero(mannequin);
+    const hero = new Hero();
     hero.mesh.position.set(vale.spawn.x, vale.spawn.y + FOOT_OFFSET, vale.spawn.z);
     hero.mesh.rotation.y = vale.spawnYaw;
     this.#hero = ctx.entities.add("player", hero);
+    // The vale's grass: streamed chunks round the camera, its look in `render/grass.ts`. It lives in
+    // the vale's group, so it hides with the vale when Wren is in the Hollow.
+    const grass = new GrassField3D({
+      blade: grassBlade(),
+      bounds: GRASS_BOUNDS,
+      // Bigger chunks are fewer draws: the engine's per-draw cost outweighed finer culling here.
+      buildBudgetMs: 2,
+      chunkSize: 16,
+      density: 18,
+      drawDistance: 40,
+      // Thinned under the old trees, where the floor's litter lies: knee-high grass over a flat leaf
+      // layer hides the very thing the layer is there to show.
+      getDensity: (x: number, z: number) => grassCover(x, z) * (1 - 0.78 * vale.floorZone(x, z)),
+      getHeight: valeHeight,
+      lodDistances: [7, 16],
+      material: grassMaterial,
+      minAltitude: STREAM.water + 0.05,
+      thinEnd: 30,
+      thinStart: 6,
+    });
+    vale.group.add(grass);
+    this.#grass = grass;
+    // What a scenario reads: how many chunks draw, and how high a blade stands beside Wren.
+    const standAt = (dx: number): number => {
+      const x = hero.mesh.position.x + dx;
+      const z = hero.mesh.position.z;
+      return grassStandAt(grass.pressAt(x, valeHeight(x, z), z));
+    };
+    ctx.entities.add("grass", {
+      debug: () => ({
+        blades: grass.stats.blades,
+        pending: grass.stats.pending,
+        standFar: standAt(3),
+        standNear: standAt(0.5),
+        visibleChunks: grass.stats.visibleChunks,
+      }),
+    });
+    ctx.entities.add("floor", {
+      debug: () => {
+        // No fields when the `low` tier left the floor out, so every total reads 0.
+        const fields = this.#floor?.fields ?? [];
+        return {
+          instances: fields.reduce((total, field) => total + field.stats.instances, 0),
+          tiles: fields.reduce((total, field) => total + field.stats.tiles, 0),
+          visibleTiles: fields.reduce((total, field) => total + field.stats.visibleTiles, 0),
+        };
+      },
+    });
     vale.dummies.forEach((at, i) => {
       this.#dummies.push(ctx.entities.add(`dummy.${i}`, new Dummy(`dummy.${i}`, at)));
     });
@@ -169,7 +244,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       this.#thornbacks.push(ctx.entities.add(id, new Thornback(id, at, yaw)));
     });
     this.#warden = ctx.entities.add("warden", new Warden("warden", hollow.warden));
-    this.#block = ctx.entities.add("block", new Block("block", hollow.block));
+    this.#block = ctx.entities.add("block", new Block("block", hollow.block, makeRng(7)));
     this.#chests = [
       new Chest("chest.sword", "sword", vale.swordChest.at, vale.swordChest.yaw),
       new Chest("chest.key", "key", hollow.keyChest.at, hollow.keyChest.yaw),
@@ -207,6 +282,31 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       this.#sky === undefined
     )
       throw new Error("Play.enter ran before load() built the world.");
+    const floor = this.#floor;
+    if (floor !== undefined) {
+      floor.prewarm();
+      ctx.beforeRender(() => {
+        if (vale.group.visible) floor.update(hero.mesh.position);
+      });
+    }
+    const grass = this.#grass;
+    if (grass !== undefined) {
+      // Once per drawn frame: Wren's feet flatten the grass, then the field streams round the camera.
+      grass.prewarm();
+      ctx.beforeRender(() => {
+        if (!vale.group.visible) return;
+        const at = hero.mesh.position;
+        grass.pushers[0]?.set(at.x, at.y - FOOT_OFFSET, at.z, 1.2);
+        grass.update(ctx.camera);
+      });
+      // The first chunks draw unculled so their pipeline compiles behind the loading curtain.
+      ctx.startup.hold("grass", warmUnculled(ctx, grass));
+    }
+    ctx.beforeRender(() => {
+      updateSurfaceSampling(
+        ctx.renderer.temporalUpscale?.() === true ? ctx.renderer.surface().resolutionScale : 1,
+      );
+    });
     // `userData.solid` marks exactly the meshes that block (`level/Vale.ts`, `level/Hollow.ts`).
     // The Hollow's roof starts at 5 m, so the default 4.5 m reachable ceiling is raised to keep it.
     for (const root of [vale.group, hollow.group])
@@ -236,7 +336,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         : undefined;
 
     // ------------------------------------------------------------------ actors
-    // A scenario may have moved or turned the hero: read both back, then build her body there.
+    // A scenario may have moved or turned Wren: read both back, then build her body there.
     hero.yaw = new Euler().setFromQuaternion(hero.mesh.quaternion, "YXZ").y;
     hero.mesh.rotation.set(0, 0, 0);
     hero.spawn(ctx);
@@ -250,7 +350,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
     // Effects: four pooled emitters, every look parameter in `render/effects.ts`. A cut that lands
     // throws embers, a cut that clanks and a hit the shield turns throw cold sparks; fireflies
-    // drift round the hero in the clearing, and her companion orb sheds a trail.
+    // drift round Wren in the vale, and her companion orb sheds a trail.
     const emitters = {
       ember: ctx.add(new GPUParticles3D(EFFECTS.ember())),
       mote: ctx.add(new GPUParticles3D(EFFECTS.mote())),
@@ -273,7 +373,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         wisp: emitters.wisp.stats.spawned,
       }),
     });
-    // the hero's companion orb rides off her left shoulder, a little behind, and lags so it reads as
+    // Wren's companion orb rides off her left shoulder, a little behind, and lags so it reads as
     // alive; in a fight it climbs higher, out of the line between the lens and what she fights.
     const companion = createCompanion();
     companion.group.position.copy(hero.mesh.position).setY(hero.mesh.position.y + 0.8);
@@ -284,10 +384,15 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // The landform and the path are fixed: measure them once.
     const relief = measureRelief();
     ctx.state.set({
+      hutLanterns: vale.hut.lanterns,
+      pathCover: Math.round(vale.path.cover * 1000) / 1000,
+      pathStones: vale.path.stones,
       reliefLevelShare: Math.round(relief.levelShare * 1000) / 1000,
       reliefRange: Math.round(relief.range * 100) / 100,
       reliefSteepShare: Math.round(relief.steepShare * 1000) / 1000,
       heightFog: ctx.scene.fogNode !== null,
+      sunShafts: (ctx.scene.getObjectByName("sun-shafts") as InstancedMesh | undefined)?.count ?? 0,
+      untexturedSurfaces: untexturedSurfaces(ctx.scene),
     });
     const thornbacks = this.#thornbacks;
     const seen = { blocks: 0, clanks: 0, hits: 0 };
@@ -324,7 +429,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const counted = new Set<ITarget>();
     let cleared = false;
     let indoors = hollow.contains(hero.mesh.position);
-    // The place the hero is not in is hidden: neither draws while she is in the other.
+    // The place Wren is not in is hidden: neither draws while she is in the other.
     const enterZone = (inside: boolean): void => {
       indoors = inside;
       lighting.setIndoors(inside);
@@ -337,7 +442,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     let strafeSeconds = 0;
     let lockFacing = 0;
     let markerLow = 0;
-    // Respawn point: the start, then the last doorway the hero came through.
+    // Respawn point: the start, then the last doorway Wren came through.
     const checkpoint: { at: Vector3; name: Checkpoint; yaw: number } = {
       at: (indoors ? hollow.entry : vale.spawn).clone(),
       name: indoors ? "hollow-entry" : "clearing",
@@ -361,7 +466,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       use: () => {
         if (swordChest.open() === undefined) return;
         hero.giveSword();
-        toast("THE SWORD! Click to slash.", 3);
+        toast("THE EMBER BLADE! Click to slash.", 3);
         slashHint = hero.slashes;
       },
     });
@@ -429,25 +534,25 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         });
         return drawn === undefined ? world : { distance: drawn.distance, normal: { y: 0 } };
       },
-      // Outdoors the lens stays over the clearing's ground; the Hollow's rooms are flat and roofed.
+      // Outdoors the lens stays over the vale's ground; the Hollow's rooms are flat and roofed.
       (x, z) => (indoors ? Number.NEGATIVE_INFINITY : valeHeight(x, z)),
     );
     rig.snap(hero.mesh.position, hero.yaw + Math.PI);
-    // The closest the camera came to the hero's head (her head's centre is 1.33 m over her soles).
+    // The closest the camera came to Wren's head (her head's centre is 1.33 m over her soles).
     const HEAD_HEIGHT = 1.33;
     const NEAR_VIEW = 1.8;
     const head = new Vector3();
     let viewNearest = Number.POSITIVE_INFINITY;
     // Readability, sampled every tick through the camera's own projection. A fight is on while a
     // target is locked, the Warden is awake (its opening, before any lock) or a live hostile
-    // stands within FIGHT_RANGE of the hero; then the hero and that target must both sit inside the frame
-    // with a 5% margin (6% at the top, so a head never touches the edge), and the hero's screen centre
+    // stands within FIGHT_RANGE of Wren; then Wren and that target must both sit inside the frame
+    // with a 5% margin (6% at the top, so a head never touches the edge), and Wren's screen centre
     // must not sit behind the target; once a lock has glided in (GLIDE ticks), she must not hide
     // over half of it either. Every tick: nothing solid between her head and the lens, walls in
     // the front half of the way from the lens to her cover little of the frame (a grid of rays,
-    // every 6th tick), the hero stays clear of the controls card (top right, Menu.tsx), and a toast
-    // (Hud.tsx) covers neither the hero nor the fight's target. The worst per-tick view turn and the
-    // most of the locked Warden's chest rune ring the hero's box covers at close range are kept too.
+    // every 6th tick), Wren stays clear of the controls card (top right, Menu.tsx), and a toast
+    // (Hud.tsx) covers neither Wren nor the fight's target. The worst per-tick view turn and the
+    // most of the locked Warden's chest rune ring Wren's box covers at close range are kept too.
     const FIGHT_RANGE = 8;
     const GLIDE = 15;
     // ponytail: the card's and the toast's boxes in view space at 1280 by 720, kept in step with
@@ -487,7 +592,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const viewBefore = new Vector3();
     const heroCentre = new Vector3();
     const ray = new Vector3();
-    // the hero's silhouette: her body's width across the view, from her feet to the top of her head.
+    // Wren's silhouette: her body's width across the view, from her feet to the top of her head.
     const heroBox = new Box3();
     const across = new Vector3();
     const heroRect = { x0: 0, x1: 0, y0: 0, y1: 0 };
@@ -495,12 +600,12 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const corner = new Vector3();
     // The Warden's chest rune ring (render/creatures.ts): a disc on its chest face, centred at
     // `at` on the rig, `radius` out to the tips of its strokes; the fight is close inside `within`.
-    // Closer than `clear` (ring centre to the hero's) no lens short of side-on clears it, as her
+    // Closer than `clear` (ring centre to Wren's) no lens short of side-on clears it, as her
     // half-width alone is 0.32 m: that is shield contact, kept apart.
     const CHEST = { at: new Vector3(0, 1.3, 0.72), radius: 0.48, within: 5, clear: 0.4 };
     const chestRect = { x0: 0, x1: 0, y0: 0, y1: 0 };
     const ringAt = new Vector3();
-    const toHero = new Vector3();
+    const toWren = new Vector3();
     // The ring's screen box: its four rim points (left, right, top, bottom) projected.
     const projectRing = (): void => {
       Object.assign(chestRect, {
@@ -584,7 +689,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (hero.rig.group.visible) viewNearest = Math.min(viewNearest, near);
       lighting.follow(hero.mesh.position);
       camera.updateMatrixWorld();
-      // A camera under the clearing's ground is inside a bank or an outcrop: the arm must never go there.
+      // A camera under the vale's ground is inside a bank or an outcrop: the arm must never go there.
       if (!indoors && camera.position.y < valeHeight(camera.position.x, camera.position.z) + 0.2)
         fight.inGround += 1;
       // The orb: off her left shoulder, a little behind, on a slow small circle; higher in a fight.
@@ -613,7 +718,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (solidBetween(head, camera.position)) fight.blocked += 1;
       if (fight.ticks % 6 === 0) {
         // A wall or ceiling (any hit not facing up) in the front half of the way from the lens to
-        // the hero is foreground clutter: a doorway jamb the camera films her through.
+        // Wren is foreground clutter: a doorway jamb the camera films her through.
         const reach = near / 2;
         let walls = 0;
         for (let u = -0.75; u <= 0.76; u += 0.3)
@@ -633,7 +738,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       heroBox.min.set(hero.mesh.position.x, feet, hero.mesh.position.z).sub(across);
       heroBox.max.set(hero.mesh.position.x, feet + 1.8, hero.mesh.position.z).add(across);
       const heroIn = project(heroBox, heroRect);
-      // Unlocked, the view follows the mouse with the hero near its middle: how far she strays from it.
+      // Unlocked, the view follows the mouse with Wren near its middle: how far she strays from it.
       if (lock.target === undefined && !awake) {
         heroCentre
           .set(hero.mesh.position.x, feet + 0.9, hero.mesh.position.z)
@@ -659,7 +764,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       corner.project(camera);
       const covers = (point: Vector3, rect: typeof heroRect): boolean =>
         point.x > rect.x0 && point.x < rect.x1 && point.y > rect.y0 && point.y < rect.y1;
-      // the hero hiding the locked target: she covers its centre and over half of its box.
+      // Wren hiding the locked target: she covers its centre and over half of its box.
       const hidden = overlap(heroRect, targetRect);
       const area = (targetRect.x1 - targetRect.x0) * (targetRect.y1 - targetRect.y0);
       const behind = targetNearer
@@ -671,7 +776,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       fight.frames += 1;
       if (behind) fight.occluded += 1;
       // Locked on the Warden within CHEST.within, once the lock has glided in (its stuns, cuts and
-      // shield blocks): the most of the box round its chest rune ring that the hero's box covers.
+      // shield blocks): the most of the box round its chest rune ring that Wren's box covers.
       if (
         target === warden &&
         lock.target === warden &&
@@ -684,9 +789,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         const facing =
           warden.rig.group.getWorldDirection(ray).dot(corner.subVectors(camera.position, ringAt)) /
           corner.length();
-        // A shield stun leaves the ring facing the hero; a wall stun turns it to the wall, unseen anyway.
+        // A shield stun leaves the ring facing Wren; a wall stun turns it to the wall, unseen anyway.
         const stunnedAtWren =
-          warden.state === "stunned" && ray.dot(toHero.subVectors(hero.mesh.position, ringAt)) > 0;
+          warden.state === "stunned" && ray.dot(toWren.subVectors(hero.mesh.position, ringAt)) > 0;
         if (stunnedAtWren) fight.ring = Math.min(fight.ring, Math.max(0, facing));
         // A ring facing away from the lens is behind the Warden's own body: nothing to cover.
         if (facing > 0) {
@@ -752,7 +857,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       for (const mossling of mosslings) mossling.update(frameCtx, dt, hero);
       for (const foe of foes) foe.update(dt, hero);
       // Effects fire on the counters' edges: a cut's where the blade met the target, a block's off
-      // the shield in front of the hero.
+      // the shield in front of Wren.
       const clanks = thornbacks.reduce((sum, foe) => sum + foe.clanks, warden.clanks);
       impact.copy(hero.forward).multiplyScalar(0.9).add(hero.mesh.position);
       impact.y += 0.35;
@@ -764,7 +869,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       for (const dummy of dummies) dummy.update(dt);
       // Everything that moves has moved, so the lock's bounds and reticle are this frame's pose.
       lock.place(camera, dt);
-      // A target falls inside the hero's slash, so count the fallen after everything has moved.
+      // A target falls inside Wren's slash, so count the fallen after everything has moved.
       for (const fallen of targets) {
         if (fallen.alive || counted.has(fallen)) continue;
         counted.add(fallen);
@@ -773,7 +878,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
           vessel.position.set(warden.mesh.position.x, 1.2, warden.mesh.position.z);
           vessel.visible = true;
           door.setOpen(true);
-          toast("THE BOSS FALLS", 3);
+          toast("THE STONE WARDEN FALLS", 3);
         }
       }
       swordChest.update(dt);
@@ -782,7 +887,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       door.update(dt);
       plate.update();
       const prompt = interactions.update(hero.mesh.position, input.interact && hero.alive);
-      // Fireflies round the hero in the clearing, a few every quarter second, from just under her waist.
+      // Fireflies round Wren in the vale, a few every quarter second, from just under her waist.
       moteClock += dt;
       if (!indoors && moteClock >= 0.25) {
         moteClock = 0;
@@ -797,11 +902,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
           hero.capacity += 2;
           hero.heal(hero.capacity);
           cleared = true;
-          toast("HEART CONTAINER! The dungeon is cleared.", 5);
+          toast("HEART VESSEL! The Moss Hollow is cleared.", 5);
         }
       }
 
-      // The cave mouth carries the hero between the clearing and the Hollow, and moves her checkpoint.
+      // The cave mouth carries Wren between the clearing and the Hollow, and moves her checkpoint.
       const at = hero.mesh.position;
       const enter = (name: Checkpoint, feet: Vector3, yaw: number, camYaw: number): void => {
         hero.teleport(standAt(feet));
@@ -843,7 +948,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         rig.snap(hero.mesh.position, checkpoint.yaw + Math.PI);
         respawns += 1;
         frameCtx.state.set({ lastRespawn: checkpoint.name });
-        toast("The hero gets back up.");
+        toast("Wren picks herself up.");
       }
 
       // Lock-on measurements, over the whole run: the worst drift from the held distance while
@@ -883,17 +988,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       statePatch.grateOpen = grate.open;
       statePatch.hearts = hero.health / 2;
       statePatch.hitsTaken = hero.hitsTaken;
-      statePatch.combo = hero.combo;
-      statePatch.finishers = hero.finishers;
-      statePatch.spinCharge = Math.round(hero.charge * 100) / 100;
-      statePatch.spins = hero.spins;
-      statePatch.strongSpins = hero.strongSpins;
-      statePatch.ledgeHops = hero.ledgeHops;
-      statePatch.stepUps = hero.stepUps;
-      statePatch.pullUps = hero.pullUps;
-      statePatch.ledgeHeight = hero.ledgeHeight;
-      statePatch.heroState = hero.state;
-      statePatch.heroClip = hero.rig.character.current ?? "";
       statePatch.keys = keys;
       statePatch.lockFacingError = Math.round(lockFacing * 10) / 10;
       statePatch.lockStrafeDrift = Math.round(strafeDrift * 1000) / 1000;

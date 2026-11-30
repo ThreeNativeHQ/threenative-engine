@@ -22,15 +22,12 @@ import { palette } from "./palette.js";
 export const SUN_DIRECTION = new Vector3(0.45, 0.67, 0.59).normalize();
 
 function gradientColor(row: number, height: number): Color {
+  const high = new Color(palette.skyHigh);
+  const low = new Color(palette.skyLow);
   const horizon = new Color(palette.horizon);
-  // The blues are the horizon's hue, saturated: one palette role instead of three.
-  const hsl = { h: 0, l: 0, s: 0 };
-  horizon.getHSL(hsl);
-  const high = new Color().setHSL(hsl.h, 0.8, 0.45);
-  const low = new Color().setHSL(hsl.h, 0.75, 0.65);
   // DataTexture rows start at v=0 (nadir); equirectangular v=0.5 is the horizon.
   const elevation = Math.sin((row / (height - 1) - 0.5) * Math.PI);
-  if (elevation < 0) return horizon.clone().lerp(new Color(palette.floor), Math.min(1, -elevation));
+  if (elevation < 0) return horizon.clone().lerp(new Color(palette.grass), Math.min(1, -elevation));
   // A thin haze band, then blue: a third-person camera sees the sky only up to about 30°.
   return elevation < 0.15
     ? horizon.clone().lerp(low, elevation / 0.15)

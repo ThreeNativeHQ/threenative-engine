@@ -21,7 +21,7 @@ import { createRandom } from "../../core/src/random.js";
 import { rapier } from "../../physics/src/index.js";
 import type { IPhysicsContext } from "../../physics/src/plugin.js";
 import type { Player } from "../templates/starter/src/entities/Player.js";
-import { loadCombatMannequin, templatedRig } from "./templated-rig.js";
+import { templatedRig } from "./templated-rig.js";
 
 /** The clips the packaged `mannequin.glb` ships, by the name `Player.ts` plays them under. */
 const MANNEQUIN_CLIPS = [
@@ -50,21 +50,6 @@ const COMBAT_CLIPS = [
   "Sword_Attack",
   "Sword_Idle",
   "Walk_Loop",
-] as const;
-
-/** Every clip the platformer runner plays (`CLIPS` in `entities/Runner.ts`), from the same glTF. */
-const RUNNER_CLIPS = [
-  "Crouch_Fwd_Loop",
-  "Crouch_Idle_Loop",
-  "Death01",
-  "Hit_Chest",
-  "Idle_Loop",
-  "Jog_Fwd_Loop",
-  "Jump_Land",
-  "Jump_Loop",
-  "Jump_Start",
-  "Roll",
-  "Sprint_Loop",
 ] as const;
 
 const probeState = vi.hoisted(() => ({
@@ -101,16 +86,6 @@ vi.mock("@threenative/core", async (importOriginal) => {
   // The headless probe has no AudioContext; starter Play registers the bus and plays a
   // pickup buffer, so the fixture doubles exactly that surface — allocation is the target.
   class FixtureAudioBus {
-    // Racing writes its generated clips into the bus's own context, so the fixture hands it a
-    // buffer to write into; a scene that never reads `listener` is unaffected.
-    readonly listener = {
-      context: {
-        sampleRate: 48000,
-        createBuffer: (_channels: number, length: number) => ({
-          getChannelData: () => new Float32Array(length),
-        }),
-      },
-    };
     play(_buffer: unknown): void {}
     dispose(): void {}
   }
@@ -327,13 +302,11 @@ function sceneContext(
   );
   const assets = {
     audio: (name: string) => Promise.resolve({ name }),
-    // Both mannequin asset names need the clips Player requires. Other models use the proof mesh.
+    // PRD-470: `starter` and `minimal` both load the packaged mannequin, and `Player` refuses a rig
+    // missing one of its five named clips, so the stub hands back a rig for that name and the
+    // proof scene for everything else.
     model: async <T>(name: string): Promise<T> =>
-      (name === "mannequin.glb"
-        ? templatedRig(MANNEQUIN_CLIPS)
-        : name === "mannequin-combat.glb"
-          ? templatedRig([...new Set([...MANNEQUIN_CLIPS, ...RUNNER_CLIPS])])
-          : { scene: proofScene }) as T,
+      (name === "mannequin.glb" ? templatedRig(MANNEQUIN_CLIPS) : { scene: proofScene }) as T,
     // The no-cache host (dev server, native): the content is built every run, so a scene that keeps
     // generated content through `memo` measures the same work here as it did before PRD-860.
     memo: async <T>(_key: string, build: () => T | Promise<T>): Promise<T> => await build(),
@@ -483,7 +456,7 @@ describe("generated template ordinary-frame runtime cost", () => {
   it("executes 600 steady frames per template without fresh vector work", async () => {
     const minimal = await import("../templates/minimal/src/render/camera.js");
     const starter = await import("../templates/starter/src/entities/Player.js");
-    const platformer = await import("../templates/platformer/src/entities/Runner.js");
+    const platformer = await import("../templates/platformer/src/entities/Fox.js");
     const racing = await import("../templates/racing/src/track/Ranking.js");
     const racingLap = await import("../templates/racing/src/track/Lap.js");
     const racingSector = await import("../templates/racing/src/track/TrackSector.js");
@@ -494,7 +467,7 @@ describe("generated template ordinary-frame runtime cost", () => {
     for (const [name, value] of Object.entries({
       "minimal followCamera": minimal.followCamera,
       "starter Player": starter.Player,
-      "platformer Runner": platformer.Runner,
+      "platformer Fox": platformer.Fox,
       "racing rankRacers": racing.rankRacers,
       "racing TrackSector": racingSector.TrackSector,
       "action-RPG Enemy": actionRpg.Enemy,
@@ -530,36 +503,25 @@ describe("generated template ordinary-frame runtime cost", () => {
       ).toEqual({ clones: 0, constructors: 0 });
       player.dispose();
 
-      const noWall = () => undefined;
-      const runner = new platformer.Runner(
-        ctx as never,
-        templatedRig(RUNNER_CLIPS) as never,
-        new Vector3(0, 0.75, 0),
-        noWall,
-      );
-      runner.attach(ctx as never);
+      const fox = new platformer.Fox(ctx as never, new Vector3(0, 0.75, 0));
+      fox.attach(ctx as never);
       expect(
-        measureVectorAllocations(() => runner.update(ctx as never, DT)),
-        "platformer Runner.update vector allocation sentinel",
+        measureVectorAllocations(() => fox.update(ctx as never, DT)),
+        "platformer Fox.update vector allocation sentinel",
       ).toEqual({ clones: 0, constructors: 0 });
-      runner.dispose();
+      fox.dispose();
 
       const dashCtx = gameContext(physics.physics, {
         justPressed: (action) => action === "dash",
         move: new Vector2(),
       });
-      const dashingRunner = new platformer.Runner(
-        dashCtx as never,
-        templatedRig(RUNNER_CLIPS) as never,
-        new Vector3(0, 0.75, 0),
-        noWall,
-      );
-      dashingRunner.attach(dashCtx as never);
+      const dashingFox = new platformer.Fox(dashCtx as never, new Vector3(0, 0.75, 0));
+      dashingFox.attach(dashCtx as never);
       expect(
-        measureVectorAllocations(() => dashingRunner.update(dashCtx as never, DT)),
+        measureVectorAllocations(() => dashingFox.update(dashCtx as never, DT)),
         "platformer dash fallback vector allocation sentinel",
       ).toEqual({ clones: 0, constructors: 0 });
-      dashingRunner.dispose();
+      dashingFox.dispose();
 
       const touchModule = await import("../templates/platformer/src/render/touch-controls.js");
       const touch = new touchModule.TouchControls(camera);
@@ -796,8 +758,8 @@ describe("generated template ordinary-frame runtime cost", () => {
     try {
       const context = sceneContext(platformerPhysics.physics, platformer.Play.initialState);
       const play = new platformer.Play();
-      // The runner is loaded in `load()` like every other template's model, so the scene under
-      // measurement is the one a player sees.
+      // The fox run loads the sky photograph in `load()`, exactly like every other template that
+      // ships one, so the scene under measurement is the one a player sees.
       await play.load(context as never);
       const frame = play.enter(context as never);
       let patchHighWater = 0;
@@ -848,11 +810,7 @@ describe("generated template ordinary-frame runtime cost", () => {
     try {
       const context = sceneContext(defensePhysics.physics, defense.Battle.initialState);
       const scene = new defense.Battle();
-      const mannequin = await loadCombatMannequin();
-      await scene.load({
-        ...context,
-        assets: { ...context.assets, model: async <T>(): Promise<T> => mannequin as T },
-      } as never);
+      await scene.load(context as never);
       const frame = scene.enter(context as never);
       const reduceSpy = vi.spyOn(Array.prototype, "reduce");
       let patchHighWater = 0;

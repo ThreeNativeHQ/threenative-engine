@@ -28,7 +28,7 @@ async function installThree(root: string): Promise<void> {
 
 async function lightmapFixtureGlb(): Promise<Buffer> {
   const source = await readFile(
-    new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+    new URL("../../create-threenative/templates/starter/assets/native-proof.glb", import.meta.url),
   );
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   const document = await io.readBinary(source);

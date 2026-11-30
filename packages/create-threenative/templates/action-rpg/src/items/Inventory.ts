@@ -10,20 +10,20 @@ export const ITEMS = {
   emberBlade: {
     attackBonus: 6,
     id: "ember-blade",
-    label: "Upgraded sword",
+    label: "Ember Blade",
     maxStack: 1,
     kind: "weapon",
   },
   potion: {
     id: "potion",
-    label: "Health potion",
+    label: "Red Potion",
     maxStack: 3,
     kind: "consumable",
   },
   rustedBlade: {
     attackBonus: 0,
     id: "rusted-blade",
-    label: "Basic sword",
+    label: "Rusted Blade",
     maxStack: 1,
     kind: "weapon",
   },

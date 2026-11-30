@@ -193,7 +193,6 @@ export class Player extends Fighter {
   debug(): Record<string, unknown> {
     return {
       action: this.action,
-      clip: this.character.current,
       dead: this.dead,
       equippedItem: this.equippedItem,
       facingDegrees:
@@ -205,7 +204,6 @@ export class Player extends Fighter {
       normaliseFactor: this.conventions.normaliseFactor,
       position: this.mesh.position.toArray(),
       skeletonBones: this.conventions.boneNames,
-      strideSynced: this.character.stride.synced,
       weaponBone: this.conventions.attachedBone,
       weaponVisible: this.#sword.visible,
     };

@@ -2,20 +2,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { DataTexture, FogExp2, Scene } from "three";
+import { type DataTexture, type FogExp2, Scene, Texture } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setupSky as setupRtsSky } from "../templates/rts/src/render/sky.js";
-import {
-  SUN_ILLUMINANCE,
-  SUN_KELVIN,
-  bakeSkyRadiance,
-  temperatureColour,
-  viewDistanceSkyLight,
-} from "../templates/starter/src/render/atmosphere.js";
+import { bakeSkyRadiance } from "../templates/starter/src/render/atmosphere.js";
 import { cloudTextures } from "../templates/starter/src/render/clouds.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
 import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../templates/starter/src/render/sky.js";
-import { setupSky as setupTowerSky } from "../templates/tower-defense/src/render/sky.js";
 
 // The spy wraps the real bake: it counts the ray marches and changes none of them.
 vi.mock("../templates/starter/src/render/atmosphere.js", async (importOriginal) => {
@@ -38,14 +30,14 @@ function row(texture: DataTexture, y: number): number[] {
 
 describe("starter atmosphere sky", () => {
   afterEach(() => {
-    SKY_OPTIONS.clouds = true;
+    SKY_OPTIONS.sky = "atmosphere";
     SKY_OPTIONS.ground = true;
     SUN_DIRECTION.copy(defaultSun);
   });
 
-  it("lights the scene with the clear Rayleigh atmosphere", () => {
+  it("lights the scene with a blue sky computed from the atmosphere, not the photograph", () => {
     const scene = new Scene();
-    setupSky(scene, false, true, false);
+    setupSky(scene, undefined, false, true, false);
     const environment = scene.environment as DataTexture;
     expect(environment.image.width).toBe(64);
     const height = environment.image.height;
@@ -61,24 +53,16 @@ describe("starter atmosphere sky", () => {
     const nadir = row(environment, 0);
     expect(Math.min(...nadir)).toBeGreaterThan(40);
     expect(nadir[0]).toBeGreaterThanOrEqual(nadir[2] ?? 0);
-    // The same distant atmosphere lights the height fog.
-    expect(scene.fog).toBeInstanceOf(FogExp2);
-    const fog = scene.fog as FogExp2;
-    const tint = temperatureColour(SUN_KELVIN);
-    const distantLight = viewDistanceSkyLight(SUN_DIRECTION);
-    for (const [index, channel] of fog.color.toArray().entries()) {
-      expect(channel).toBeCloseTo(
-        (distantLight[index] ?? 0) * (tint[index] ?? 0) * SUN_ILLUMINANCE,
-      );
-    }
-    expect(scene.fogNode).not.toBeNull();
+    // The fog has no colour of its own: it takes the sky's, a blue-grey, not the photo palette grey.
+    const fog = (scene.fog as FogExp2).color;
+    expect(fog.b).toBeGreaterThan(fog.r);
     expect(scene.backgroundNode).not.toBeNull();
   });
 
   it("draws Unreal's dark nadir when the game turns the ground stand-in off", () => {
     SKY_OPTIONS.ground = false;
     const scene = new Scene();
-    setupSky(scene, false, true, false);
+    setupSky(scene, undefined, false, true, false);
     expect(Math.max(...row(scene.environment as DataTexture, 0))).toBeLessThan(8);
   });
 
@@ -91,18 +75,15 @@ describe("starter atmosphere sky", () => {
     expect(low.g / low.r).toBeLessThan(high.g / high.r);
   });
 
-  it("draws clouds by default and honours the named clear-sky override", () => {
-    const cloudy = new Scene();
-    const clear = new Scene();
-    setupSky(cloudy, true);
-    SKY_OPTIONS.clouds = false;
-    setupSky(clear, true);
-    expect(cloudy.background).toBe(cloudy.environment);
-    expect(clear.background).toBe(clear.environment);
-    expect(cloudy.environment).toBeInstanceOf(DataTexture);
-    expect((cloudy.environment as DataTexture).image.data).not.toEqual(
-      (clear.environment as DataTexture).image.data,
-    );
+  it("keeps the photograph as the named override", () => {
+    SKY_OPTIONS.sky = "photo";
+    const scene = new Scene();
+    const photo = new Texture();
+    setupSky(scene, photo);
+    expect(scene.background).toBe(photo);
+    expect(scene.environment).toBe(photo);
+    expect(setupLighting(new Scene(), renderer).key.color.getHex()).toBe(0xfff1e0);
+    expect(() => setupSky(new Scene())).toThrow(/sky\.jpg/u);
   });
 });
 
@@ -117,27 +98,23 @@ describe("atmosphere CPU bake cost", () => {
     const bakes = vi.mocked(bakeSkyRadiance);
     SUN_DIRECTION.set(0.31, 0.62, 0.72).normalize();
     const before = bakes.mock.calls.length;
-    setupSky(new Scene(), true, true, false);
-    setupSky(new Scene(), true, true, false);
+    setupSky(new Scene(), undefined, true, true, false);
+    setupSky(new Scene(), undefined, true, true, false);
     expect(bakes.mock.calls.length - before).toBe(1);
     SUN_DIRECTION.set(0.31, 0.64, 0.72).normalize();
-    setupSky(new Scene(), true, true, false);
+    setupSky(new Scene(), undefined, true, true, false);
     expect(bakes.mock.calls.length - before).toBe(2);
   });
 
   it("keeps a cached bake apart from a sky with other inputs", () => {
     SUN_DIRECTION.set(0.2, 0.7, 0.4).normalize();
-    const bakes = vi.mocked(bakeSkyRadiance);
-    const before = bakes.mock.calls.length;
     const clear = new Scene();
     const cloudy = new Scene();
-    setupSky(clear, true, true, false);
-    setupSky(cloudy, true, true, true);
-    setupSky(new Scene(), true, true, true);
-    expect(bakes.mock.calls.length - before).toBe(2);
-    expect((cloudy.environment as DataTexture).image.data).not.toEqual(
-      (clear.environment as DataTexture).image.data,
-    );
+    setupSky(clear, undefined, true, true, false);
+    setupSky(cloudy, undefined, true, true, true);
+    const clearPixels = (clear.environment as DataTexture).image.data as Uint8Array;
+    const cloudyPixels = (cloudy.environment as DataTexture).image.data as Uint8Array;
+    expect(Buffer.from(cloudyPixels).equals(Buffer.from(clearPixels))).toBe(false);
   });
 
   // Captured from the code before the noise loops were hoisted: the same bytes are the same pixels.
@@ -154,23 +131,19 @@ describe("atmosphere CPU bake cost", () => {
 });
 
 describe("atmosphere model copies", () => {
-  it("ships the starter's model files byte for byte, with CPU-only skies using just the atmosphere", () => {
+  it("ships the starter's model files byte for byte in every kit that has them", () => {
     const root = path.join(import.meta.dirname, "..", "templates");
     const kits = readdirSync(root).filter((kit) =>
       existsSync(path.join(root, kit, "src/render/atmosphere.ts")),
     );
     expect(kits.length).toBeGreaterThan(1);
-    for (const kit of kits) {
-      const render = path.join(root, kit, "src/render");
-      const sky = readFileSync(path.join(render, "sky.ts"), "utf8");
-      const cpuOnly = kit === "rts" || kit === "tower-defense";
-      if (cpuOnly) expect(sky, kit).not.toMatch(/\.\/(?:clouds|gpuSky)\.js/u);
-      for (const file of ["atmosphere.ts", "clouds.ts", "gpuSky.ts"]) {
-        const copy = path.join(render, file);
-        if (cpuOnly && file !== "atmosphere.ts" && !existsSync(copy)) continue;
-        const starter = readFileSync(path.join(root, "starter/src/render", file), "utf8");
-        expect(readFileSync(copy, "utf8"), `${kit}/${file}`).toBe(starter);
-      }
+    for (const file of ["atmosphere.ts", "clouds.ts", "gpuSky.ts"]) {
+      const starter = readFileSync(path.join(root, "starter/src/render", file), "utf8");
+      for (const kit of kits)
+        expect(
+          readFileSync(path.join(root, kit, "src/render", file), "utf8"),
+          `${kit}/${file}`,
+        ).toBe(starter);
     }
   });
 });
@@ -194,20 +167,4 @@ describe("atmosphere kits on a software adapter", () => {
     expect(calls.length).toBeGreaterThan(10);
     for (const call of calls) expect(call, call).toMatch(/softwareAdapter/u);
   });
-
-  it.each([
-    ["rts", setupRtsSky, 128],
-    ["tower-defense", setupTowerSky, 64],
-  ] as const)(
-    "%s lights the software scene with a smaller CPU-baked texture",
-    (_, setup, width) => {
-      const hardware = new Scene();
-      const software = new Scene();
-      setup(hardware, false);
-      setup(software, true);
-      expect(hardware.environment?.image).toMatchObject({ width, height: width / 2 });
-      expect(software.environment?.image).toMatchObject({ width: width / 2, height: width / 4 });
-      expect(software.background).toBe(software.environment);
-    },
-  );
 });

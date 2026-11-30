@@ -31,7 +31,7 @@ export type GameState = {
   /** The tower kind the next pad tap builds, or "" when none is armed. */
   armed: TowerKind | "";
   strikeArmed: boolean;
-  /** Whole seconds until the area strike is ready; 0 when it is. */
+  /** Whole seconds until the orbital strike is ready; 0 when it is. */
   strikeCooldown: number;
   /** The selected tower's panel, flat: `selected` is false when nothing is selected. */
   selected: boolean;

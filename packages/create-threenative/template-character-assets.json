@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "url": "https://github.com/ThreeNativeHQ/threenative-engine/releases/download/template-character-assets-sha256-124117fdc294c93ac39331cf4131d918f698d4c9d2b8e20ddcfdb9b22eaba903/template-character-assets-0.2.0.tar.gz",
-  "sha256": "124117fdc294c93ac39331cf4131d918f698d4c9d2b8e20ddcfdb9b22eaba903",
-  "bytes": 2718912
+  "version": "0.3.0",
+  "url": "https://github.com/ThreeNativeHQ/threenative-engine/releases/download/template-character-assets-sha256-fa1a5c201e903116e5a0f729e9e0cc6c092277e33413f72ccef31873c413ae3c/template-character-assets-0.3.0.tar.gz",
+  "sha256": "fa1a5c201e903116e5a0f729e9e0cc6c092277e33413f72ccef31873c413ae3c",
+  "bytes": 2092788
 }

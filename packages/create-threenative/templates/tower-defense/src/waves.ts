@@ -3,11 +3,7 @@ import { AUTO_SEND_DELAY, type ISpawn, TOTAL_WAVES, buildWave } from "./balance.
 export type WavePhase = "build" | "combat";
 
 /**
- * Launches waves and knows when one is over. The next wave starts only on a press and only once the last one is
- * clear (casino-defender wave-gate-and-clear, scripts/game/battle_area.gd:178, :181), and a timer releases one
- * enemy per spawn gap (casino-defender spawn-queue-timer, scripts/actors/portal.gd:11, :19).
- *
- * Pure game-time bookkeeping: it is told how many
+ * Launches waves and knows when one is over. Pure game-time bookkeeping: it is told how many
  * enemies and shells are still alive and never looks at a scene, so it runs the same in a spec.
  */
 export class WaveDirector {

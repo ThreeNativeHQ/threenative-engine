@@ -86,7 +86,7 @@
         }
       },
       {
-        "entity": "star.summit",
+        "entity": "seed.summit",
         "at": {
           "x": 0,
           "y": 0.9,
@@ -94,7 +94,7 @@
         }
       },
       {
-        "entity": "star.shaft",
+        "entity": "seed.shaft",
         "at": {
           "x": 0,
           "y": 0.9,
@@ -139,7 +139,7 @@
     "resources": [
       {
         "id": "state",
-        "path": "stars",
+        "path": "seeds",
         "equals": 3,
         "changed": true
       },

@@ -512,6 +512,19 @@ export function tyreStackGeometry(height = 3): BufferGeometry {
   return merged(parts);
 }
 
+/** A conifer, in two pieces: trunk and canopy, so each takes its own material. */
+export function treeGeometry(): { canopy: BufferGeometry; trunk: BufferGeometry } {
+  const stem = new Mesh(new CylinderGeometry(0.14, 0.2, 1.6, 6));
+  stem.position.y = 0.8;
+  const tiers: Mesh[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const tier = new Mesh(new ConeGeometry(1.1 - index * 0.26, 1.5 - index * 0.2, 7));
+    tier.position.y = 1.5 + index * 0.7;
+    tiers.push(tier);
+  }
+  return { canopy: merged(tiers), trunk: merged([stem]) };
+}
+
 /** A grandstand: a raked deck on legs with a canopy, and a crowd placed into its own batch. */
 export function grandstand(
   structure: Material,

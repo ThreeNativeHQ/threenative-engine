@@ -6,26 +6,28 @@
 import {
   BoxGeometry,
   CircleGeometry,
-  Color,
+  CylinderGeometry,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshStandardMaterial,
   PlaneGeometry,
   RingGeometry,
+  SphereGeometry,
 } from "three";
 import { CROPS, CROP_IDS } from "../farm/crops.js";
-import { BED_ZONE, BIN, BOUNDS, FIELD, HOUSE, POND, SHOP } from "../level.js";
+import { BED_ZONE, BIN, BOUNDS, FIELD, HOUSE, POND, SHOP, TREES } from "../level.js";
 import {
   floorMaterial,
   gridMaterial,
+  leafMaterial,
   propMaterial,
   rockMaterial,
   structureMaterial,
   waterMaterial,
   worldGridUVs,
 } from "./materials.js";
-import { palette } from "./palette.js";
 
 /** A fixed footprint the scene makes a collider of: centre x/z, size x/z and height. */
 export interface IFootprint {
@@ -41,11 +43,10 @@ export interface IFarmScenery {
   readonly colliders: readonly IFootprint[];
 }
 
-const plot = gridMaterial(
-  new Color(palette.soil).lerp(new Color(palette.floor), 0.45).getHex(),
-  0.9,
-);
-const cropDisplays = CROP_IDS.map((id) => gridMaterial(CROPS[id].color, 0.5));
+const plot = gridMaterial(0x9c8a4e, 0.9);
+const glass = new MeshStandardMaterial({ color: 0xbfd8ea, metalness: 0.1, roughness: 0.15 });
+const roofMaterial = gridMaterial(0x7a3b2a, 0.8);
+const trunkMaterial = new MeshStandardMaterial({ color: 0x6b4a2b, roughness: 0.9 });
 
 function box(
   group: Group,
@@ -68,8 +69,24 @@ function createHouse(dressing: Group): void {
   const house = new Group();
   house.name = "house";
   box(house, [width, height, depth], [x, height / 2, z]);
-  // The marked pad is the sleep interaction.
+  // Two slabs lean together into a gable roof.
+  const slope = 0.62;
+  const half = depth / 2 + 0.5;
+  const run = half / Math.cos(slope);
+  for (const side of [-1, 1] as const)
+    box(
+      house,
+      [width + 0.8, 0.22, run],
+      [x, height + Math.tan(slope) * (half / 2), z + side * (half / 2)],
+      roofMaterial,
+      [side * -slope, 0, 0],
+    );
+  // The door faces the field. The doormat is the bed zone: stand on it to sleep.
+  const front = z + depth / 2;
+  box(house, [1.3, 2.3, 0.2], [x, 1.15, front + 0.05], propMaterial);
   box(house, [1.4, 0.04, 1.4], [x, 0.02, BED_ZONE.z], propMaterial);
+  for (const side of [-1, 1] as const)
+    box(house, [1.2, 1, 0.12], [x + side * 3, 1.9, front + 0.04], glass);
   dressing.add(house);
 }
 
@@ -91,18 +108,20 @@ function createShop(dressing: Group): void {
     box(stall, [0.14, 2.6, 0.14], [x + side * (width / 2 - 0.1), 1.3, z - 0.5]);
   box(stall, [width + 0.6, 0.12, depth + 1.2], [x, 2.65, z - 0.25], propMaterial, [-0.12, 0, 0]);
   // One crate of fruit per crop on the counter, in the crop's own colour.
-  CROP_IDS.forEach((_, index) => {
+  CROP_IDS.forEach((id, index) => {
     const crate = box(stall, [0.6, 0.3, 0.5], [x + (index - 1) * 0.95, height + 0.15, z - 0.1]);
-    box(stall, [0.4, 0.14, 0.34], [crate.position.x, height + 0.36, z - 0.1], cropDisplays[index]);
+    box(
+      stall,
+      [0.4, 0.14, 0.34],
+      [crate.position.x, height + 0.36, z - 0.1],
+      new MeshStandardMaterial({ color: CROPS[id].color, roughness: 0.5 }),
+    );
   });
   dressing.add(stall);
 }
 
 function createPond(dressing: Group): void {
-  const water = new Mesh(
-    worldGridUVs(new CircleGeometry(POND.radius, 36).rotateX(-Math.PI / 2)),
-    waterMaterial,
-  );
+  const water = new Mesh(new CircleGeometry(POND.radius, 36).rotateX(-Math.PI / 2), waterMaterial);
   water.position.set(POND.x, 0.04, POND.z);
   water.name = "pond";
   water.receiveShadow = true;
@@ -115,22 +134,48 @@ function createPond(dressing: Group): void {
   dressing.add(water, rim);
 }
 
-/** Low boundary posts every two metres round the farm. */
+/** Fence posts every two metres and two rails per side, round the fenced farm. */
 function createFence(dressing: Group): void {
   const { minX, maxX, minZ, maxZ } = BOUNDS;
   const posts: [number, number][] = [];
   for (let x = minX; x <= maxX; x += 2) posts.push([x, minZ], [x, maxZ]);
   for (let z = minZ + 2; z < maxZ; z += 2) posts.push([minX, z], [maxX, z]);
-  const mesh = new InstancedMesh(
-    worldGridUVs(new BoxGeometry(0.16, 0.45, 0.16)),
-    structureMaterial,
-    posts.length,
-  );
+  const mesh = new InstancedMesh(new BoxGeometry(0.16, 1.2, 0.16), structureMaterial, posts.length);
   const matrix = new Matrix4();
-  posts.forEach(([x, z], index) => mesh.setMatrixAt(index, matrix.makeTranslation(x, 0.225, z)));
+  posts.forEach(([x, z], index) => mesh.setMatrixAt(index, matrix.makeTranslation(x, 0.6, z)));
   mesh.castShadow = true;
   mesh.frustumCulled = false;
   dressing.add(mesh);
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+  for (const y of [0.45, 0.95]) {
+    box(dressing, [width, 0.08, 0.08], [0, y, minZ]);
+    box(dressing, [width, 0.08, 0.08], [0, y, maxZ]);
+    box(dressing, [0.08, 0.08, depth], [minX, y, (minZ + maxZ) / 2]);
+    box(dressing, [0.08, 0.08, depth], [maxX, y, (minZ + maxZ) / 2]);
+  }
+}
+
+function createTrees(dressing: Group): void {
+  const trunks = new InstancedMesh(
+    new CylinderGeometry(0.28, 0.4, 3, 8),
+    trunkMaterial,
+    TREES.length,
+  );
+  const crowns = new InstancedMesh(new SphereGeometry(2.1, 14, 10), leafMaterial, TREES.length);
+  const matrix = new Matrix4();
+  TREES.forEach(([x, z, scale], index) => {
+    trunks.setMatrixAt(index, matrix.makeScale(scale, scale, scale).setPosition(x, 1.5 * scale, z));
+    crowns.setMatrixAt(
+      index,
+      matrix.makeScale(scale, scale * 0.9, scale).setPosition(x, 4.1 * scale, z),
+    );
+  });
+  for (const mesh of [trunks, crowns]) {
+    mesh.castShadow = true;
+    mesh.frustumCulled = false;
+    dressing.add(mesh);
+  }
 }
 
 export function createFarmScenery(): IFarmScenery {
@@ -164,6 +209,7 @@ export function createFarmScenery(): IFarmScenery {
   createShop(dressing);
   createPond(dressing);
   createFence(dressing);
+  createTrees(dressing);
 
   const { minX, maxX, minZ, maxZ } = BOUNDS;
   const midX = (minX + maxX) / 2;

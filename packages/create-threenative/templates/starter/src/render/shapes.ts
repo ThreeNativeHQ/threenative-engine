@@ -6,7 +6,10 @@
 // corner radius reads as a toy, and that soft corner-wrap is most of what
 // separates a stack of boxes from something that looks designed.
 //
-// Rebuild metre-grid UVs after welding so the pushable crate can use the same material as the arena.
+// Nothing here is textured, on purpose. Surface variety comes from alternating
+// palette entries across a run of meshes, never from a bitmap: `CanvasTexture`
+// samples BLACK under `WebGPURenderer`, which is a trap worth knowing about
+// before you spend an afternoon painting one.
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -19,7 +22,6 @@ import {
   Vector3,
 } from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { worldGridUVs } from "./materials.js";
 
 const roundedCache = new Map<string, BufferGeometry>();
 
@@ -41,7 +43,8 @@ export function roundedBox(
 
   const limit = Math.min(radius, width / 2 - 1e-3, height / 2 - 1e-3, depth / 2 - 1e-3);
   const geometry = new BoxGeometry(width, height, depth, segments, segments, segments);
-  // Drop per-face UVs and normals so the corners weld.
+  // No UVs and no normals: both are rebuilt after welding, and a geometry with
+  // stale UVs is a geometry someone will eventually try to texture.
   geometry.deleteAttribute("uv");
   geometry.deleteAttribute("normal");
 
@@ -65,7 +68,6 @@ export function roundedBox(
 
   const welded = mergeVertices(geometry, 1e-4);
   welded.computeVertexNormals();
-  worldGridUVs(welded);
   roundedCache.set(key, welded);
   return welded;
 }

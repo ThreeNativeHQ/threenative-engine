@@ -68,7 +68,7 @@ function positive(name: string, value: number): number {
   return value;
 }
 
-function pointVector(value: BuoyancyPointPosition): Vector3 {
+export function pointVector(value: BuoyancyPointPosition): Vector3 {
   let x: number;
   let y: number;
   let z: number;
@@ -88,7 +88,7 @@ function pointVector(value: BuoyancyPointPosition): Vector3 {
   );
 }
 
-function shapeVolume(body: RigidBody3D): number {
+export function shapeVolume(body: RigidBody3D): number {
   const shape = body.shape.descriptor;
   if (shape.kind === "box") return 8 * shape.x * shape.y * shape.z;
   if (shape.kind === "sphere") return (4 / 3) * Math.PI * shape.x ** 3;

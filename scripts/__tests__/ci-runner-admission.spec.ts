@@ -23,13 +23,13 @@ const selected = [
   "ci:typecheck",
 ];
 
-it("lists the 93 eligible HEAVY instances as 76 ci + 13 integration + 4 native", () => {
+it("lists the 109 eligible HEAVY instances as 92 ci + 13 integration + 4 native", () => {
   expect(ADMISSION_NAMESPACES).toEqual(["ci", "integration", "native"]);
-  expect(ADMISSION_INVENTORY).toHaveLength(93);
-  expect(here("ci")).toHaveLength(76);
+  expect(ADMISSION_INVENTORY).toHaveLength(109);
+  expect(here("ci")).toHaveLength(92);
   expect(here("integration")).toHaveLength(13);
   expect(here("native")).toHaveLength(4);
-  expect(new Set(ADMISSION_INVENTORY).size).toBe(93);
+  expect(new Set(ADMISSION_INVENTORY).size).toBe(109);
 });
 
 it("counts each matrix leg as its own instance", () => {

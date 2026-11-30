@@ -38,13 +38,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `level.ts`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-12 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+13 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-metroidvania.md`.
 <!-- /shared -->
 
 This game owns the map (`src/level.ts`), the player (`src/entities/Player.ts`) and the sentry; `src/game.ts` is portable.
-Keys: WASD/arrows move; Space jump, press again and hold in the air to glide (once the ability is taken); F attack, press again to chain; E take or save; R restart.
+Keys: WASD/arrows move; Space jump, press again and hold in the air to glide (once the ability is taken); F attack, press again to chain; E take or save; R restart. Touch: stick, jump and attack rings, an interact ring.
 
 <!-- shared: kit-commands -->
 ## Commands

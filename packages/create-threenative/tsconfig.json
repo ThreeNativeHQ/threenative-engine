@@ -3,5 +3,10 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "__tests__/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "__tests__/**/*.ts",
+    "../assets/src/jspeg.d.ts",
+    "../assets/__tests__/draco3dgltf.d.ts"
+  ]
 }

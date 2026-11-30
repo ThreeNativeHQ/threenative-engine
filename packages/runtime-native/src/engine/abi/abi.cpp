@@ -987,6 +987,33 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
     });
 }
 
+tn_status_t tn_update_matrix(tn_handle_t self, tn_diagnostic_t* diagnostic) {
+    static constexpr const char* kMethod = "updateMatrix";
+    crossed(kMethod);
+    tn_context* context = nullptr;
+    tn::binding::Object* object = nullptr;
+    if (const tn_status_t s = selfObject(self, context, object, diagnostic); s != TN_OK) return s;
+    // The method map is keyed by std::string: building "updateMatrix" (past wasm32's short-string
+    // buffer) and walking the map each call is most of a generic invoke. One entry per thread remembers
+    // the last class's method; a class binding lives as long as the registry.
+    thread_local const tn::binding::ClassBinding* lastBinding = nullptr;
+    thread_local const tn::binding::Method* lastMethod = nullptr;
+    const tn::binding::ClassBinding& binding = bindingOf(*object);
+    if (&binding != lastBinding) {
+        static const std::string key(kMethod);
+        const auto m = binding.methods.find(key);
+        if (m == binding.methods.end())
+            return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, ("TN_NATIVE_UNSUPPORTED " + object->cls + ".updateMatrix()").c_str());
+        lastBinding = &binding;
+        lastMethod = &m->second;
+    }
+    return guarded(diagnostic, [&]() -> tn_status_t {
+        tn::binding::Args in;
+        (*lastMethod)(object->ptr.get(), in, *context);
+        return ok(diagnostic);
+    });
+}
+
 tn_status_t tn_get(tn_handle_t self, const char* path, tn_value_t* result, tn_diagnostic_t* diagnostic) {
     crossed(nameOf(path));
     tn_context* context = nullptr;

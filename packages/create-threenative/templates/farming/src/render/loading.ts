@@ -14,7 +14,7 @@ import { palette } from "./palette.js";
 /* BEGIN THREENATIVE LOADING APPEARANCE */
 /** Edit these source constants for the farming kit's loading look. */
 export const loading = {
-  backgroundColor: palette.floor,
+  backgroundColor: palette.horizon,
   backgroundImage: undefined as string | undefined,
   enabled: true,
   fillImage: undefined as string | undefined,

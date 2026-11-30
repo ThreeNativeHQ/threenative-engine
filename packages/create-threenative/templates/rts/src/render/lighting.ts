@@ -1,7 +1,8 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
-// One sun and a neutral fill keep the grid and faction colours distinct.
+// One sun. The sky image in `sky.ts` is the fill light — its environment reaches every face the
+// sun misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
 import {
   type Camera,
   Color,
@@ -12,6 +13,7 @@ import {
   type Scene,
   Vector3,
 } from "three";
+import { legacyColor } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
@@ -34,8 +36,14 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
 
-  scene.add(new HemisphereLight(new Color(0xe1ebf8), new Color(0x87909c), 1.4));
-  const key = new DirectionalLight(new Color(0xfff5ea), 3.5);
+  // Warm white, matched by eye to the photographed midday sun against its own sky.
+  // A warm key, a cool sky over warm ground, and a cool rim from behind the camera. Intensities are
+  // three's physical units: the legacy 1.55 / 0.8 / 0.35 times pi.
+  scene.add(new HemisphereLight(legacyColor(0xc8e6ef), legacyColor(0x625343), 0.8 * Math.PI));
+  const fill = new DirectionalLight(legacyColor(0x83c8dc), 0.35 * Math.PI);
+  fill.position.set(30, 25, 40);
+  scene.add(fill);
+  const key = new DirectionalLight(legacyColor(0xffe7c4), 1.55 * Math.PI);
   key.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE);
   key.castShadow = true;
   const size = mobile ? 2048 : 4096;

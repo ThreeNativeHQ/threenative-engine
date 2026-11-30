@@ -1,8 +1,8 @@
 {
   "name": "collectathon",
-  "title": "Collectathon",
-  "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
+  "title": "Hop Garden",
+  "blurb": "A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks.",
   "genre": "collectathon",
-  "aliases": ["mario", "sm64", "super-mario", "super-mario-64", "3d-platformer", "collectathon"],
+  "aliases": ["super-mario", "collectathon"],
   "kit": true
 }

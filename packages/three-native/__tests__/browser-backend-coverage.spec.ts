@@ -1083,6 +1083,29 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(calls).toContain("setMatrixAt");
   });
 
+  it("keeps setMatrixAt items pending across the instancing idiom's direct updateMatrix", () => {
+    const { runtime, writes } = engine();
+    let composed = 0;
+    runtime.updateMatrix = () => {
+      composed += 1;
+    };
+    const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
+    const { mesh, translation } = instanced(classes);
+    const dummy = new (classes.Object3D as new () => { updateMatrix(): void })();
+    // three's loop: compose the helper, then write the instance. The compose reads no attribute, so
+    // the items stay pending: one range write before the next engine call, not one per instance.
+    for (let index = 0; index < 2; index++) {
+      dummy.updateMatrix();
+      mesh.setMatrixAt(index, translation(index, 0, 0));
+    }
+    dummy.updateMatrix();
+    expect(composed).toBe(3);
+    expect(writes).toEqual([]);
+    mesh.computeBoundingSphere();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.values.slice(28, 31)).toEqual([1, 0, 0]);
+  });
+
   it("writes setColorAt into the instance colours once the engine made them (PRD-860)", () => {
     const { runtime, writes } = engine();
     const calls: string[] = [];

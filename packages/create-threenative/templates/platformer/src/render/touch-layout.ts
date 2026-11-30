@@ -18,15 +18,13 @@ export interface ITouchViewport {
   readonly width: number;
 }
 
-type TouchControlName = "crouch" | "dash" | "jump" | "move";
+type TouchControlName = "dash" | "jump" | "move";
 
 export function touchControlPoint(size: ITouchViewport, name: TouchControlName): Vector2 {
   if (name === "move") return new Vector2(MOVE_RADIUS + EDGE, size.height - MOVE_RADIUS - EDGE);
 
-  // Jump and dash sit on the bottom row; crouch stacks above jump, one button up.
-  const stack = BUTTON_RADIUS * 2 + EDGE;
   if (size.height > size.width) {
-    const yOffset = name === "jump" ? stack : name === "crouch" ? stack * 2 : 0;
+    const yOffset = name === "jump" ? BUTTON_RADIUS * 2 + EDGE : 0;
     return new Vector2(
       size.width - BUTTON_RADIUS - EDGE,
       size.height - BUTTON_RADIUS - EDGE - yOffset,
@@ -34,13 +32,11 @@ export function touchControlPoint(size: ITouchViewport, name: TouchControlName):
   }
 
   const x =
-    name === "dash" ? size.width - BUTTON_RADIUS * 3 - EDGE : size.width - BUTTON_RADIUS - EDGE;
-  return new Vector2(x, size.height - BUTTON_RADIUS - EDGE - (name === "crouch" ? stack : 0));
+    name === "jump" ? size.width - BUTTON_RADIUS - EDGE : size.width - BUTTON_RADIUS * 3 - EDGE;
+  return new Vector2(x, size.height - BUTTON_RADIUS - EDGE);
 }
 
 export interface ITouchInput {
-  readonly crouchHeld: boolean;
-  readonly crouchPressed: boolean;
   readonly dashPressed: boolean;
   readonly jumpPressed: boolean;
   readonly move: Vector2;

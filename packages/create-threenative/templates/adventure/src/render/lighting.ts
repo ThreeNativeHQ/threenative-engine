@@ -3,7 +3,7 @@
 //
 // One sun, and the sky in `sky.ts` is the fill: no hemisphere or ambient light stacked on top to
 // flatten the shadow side. The dungeon is lit by its own torches (`torch` below), placed by
-// `level/Hollow.ts`; the sun's shadow map follows the hero, so it covers the room she is in.
+// `level/Hollow.ts`; the sun's shadow map follows Wren, so it covers the room she is in.
 import {
   type ColorRepresentation,
   DirectionalLight,
@@ -18,7 +18,7 @@ type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 
 export interface ILighting {
   readonly key: DirectionalLight;
-  /** Keeps the shadow map centred on the hero. Call after physics has moved her. */
+  /** Keeps the shadow map centred on Wren. Call after physics has moved her. */
   follow(target: Vector3): void;
   /**
    * Under the Hollow's roof the sky barely reaches: the sky light drops to a twentieth and the torches
@@ -35,7 +35,7 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   // sun shafts (`sky.ts`).
   const key = new DirectionalLight(0xffd9a0, 4);
   key.castShadow = true;
-  // The camera sees about 30 m around the hero, so the map covers that window and travels with her:
+  // The camera sees about 30 m around Wren, so the map covers that window and travels with her:
   // 4096² over 36 m is under a centimetre a texel. Phones take 2048² over a smaller window.
   const size = mobile ? 2048 : 4096;
   const extent = mobile ? 12 : 18;

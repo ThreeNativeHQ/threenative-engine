@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Portal puzzle, the portal-puzzle kit)
 
-A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets. Routing words: portal-puzzle, portal, portal-2, portal-gun, test-chamber, first-person-puzzle, physics-puzzle. `CLAUDE.md` is a copy of this file.
+A grey-grid test chamber split by a pit: two linked portals on light panels, momentum kept through the pair, a carried cube, a floor button, an exit door and a fall that resets. Routing words: portal-puzzle, portal, portal-2, portal-gun, test-chamber, first-person-puzzle. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -38,13 +38,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `level.ts`, `main.ts`, `playtest-events.ts`, `render/`, `rules/`, `scenes/`, `state.ts`, `stations.ts`, `ui/`.
-8 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+9 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-portal-puzzle.md`.
 <!-- /shared -->
 
 This game owns the chamber (`src/level.ts`), the pure portal rules (`src/rules/portals.ts`), the cube, the button and the door; `src/game.ts` is portable.
-Keys: WASD/arrows move; mouse look; left click or Q portal 1; right click or E portal 2; Space jump; F pick up or drop the cube; R restart.
+Keys: WASD/arrows move; mouse look; left click or Q portal 1; right click or E portal 2; Space jump; F pick up or drop the cube; R restart. Touch: stick to move, drag the right side to aim, two portal rings to fire and a use ring for the cube.
 
 <!-- shared: kit-commands -->
 ## Commands

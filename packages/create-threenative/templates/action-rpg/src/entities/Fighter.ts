@@ -115,7 +115,7 @@ export abstract class Fighter {
         : undefined;
     this.character.play(clip, {
       fade: options.fade ?? 0.15,
-      mode: this.#actionRemaining > 0 ? "once" : "loop",
+      mode: "once",
       ...(speed === undefined ? {} : { speed }),
     });
     // A flinch is a reaction to an enemy, not an action the fighter chose: it never replaces the record.

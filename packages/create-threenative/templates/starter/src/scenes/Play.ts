@@ -12,7 +12,14 @@ import {
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { Area3D, CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
-import { Group, type Mesh, type PerspectiveCamera } from "three";
+import {
+  BufferAttribute,
+  Group,
+  Mesh,
+  NearestFilter,
+  type PerspectiveCamera,
+  type Texture,
+} from "three";
 import config from "../../threenative.config.js";
 import { Crate } from "../entities/Crate.js";
 import { Goal, ISLAND } from "../entities/Goal.js";
@@ -24,11 +31,11 @@ import { pickupRiseEase } from "../render/easing.js";
 import { setupLighting, shadeLikeSubstrate } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
-import { propMaterial } from "../render/materials.js";
+import { createPennantMaterial, propMaterial } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
 import { ball, block, spike, tube } from "../render/shapes.js";
-import { setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { STARTER_MIST, createVolumetricFog } from "../render/volumetricFog.js";
 import type { GameState } from "../state.js";
@@ -46,9 +53,11 @@ const SAVE_KEY = "starter.run";
 
 export class Play extends Scene<GameState, IPhysicsContext> {
   #observeMotion: (() => void) | undefined;
+  #assetProof: Mesh | undefined;
   #loading: ReturnType<typeof createLoadingScreen> | undefined;
   #loadingRepaint: { cancel(): void } | undefined;
   #playerModel: IPlayerModel | undefined;
+  #sky: Texture | undefined;
   #environmentSample: IEnvironmentSample | undefined;
 
   static override readonly initialState: GameState = {
@@ -88,12 +97,18 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (ctx.sceneLoad.progress < loadLowest)
         ctx.state.set({ loadLowest: ctx.sceneLoad.progress });
     });
-    this.#playerModel = await ctx.assets.model<IPlayerModel>("mannequin-combat.glb");
-    if (getPlatform().runtime !== "web")
-      console.info("TN_NATIVE_STARTER_ASSETS_LOADED:mannequin-combat.glb");
+    const [texture, model, playerModel, sky] = await Promise.all([
+      ctx.assets.texture("native-proof.png"),
+      ctx.assets.model<{ scene: Group }>("native-proof.glb"),
+      ctx.assets.model<IPlayerModel>("mannequin.glb"),
+      // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
+      SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
+    ]);
+    this.#playerModel = playerModel;
+    this.#sky = sky;
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -101,10 +116,51 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       mobile: isMobile(),
       software: ctx.renderer.softwareAdapter !== undefined,
     });
+    // A 16-pixel check filtered smoothly is a grey smear at flag size; nearest keeps the
+    // squares square, which is the whole reason the finish flag is legible from the ledge.
+    texture.magFilter = NearestFilter;
+    let pennant: Mesh | undefined;
+    model.scene.traverse((object) => {
+      if (object instanceof Mesh) {
+        if (pennant !== undefined) throw new Error("Starter proof glTF must contain one mesh.");
+        object.material = createPennantMaterial(texture);
+        // The packaged proof carries positions and indices only. Without UVs the sampler
+        // reads one corner texel for every fragment and the flag renders as flat white —
+        // a loaded texture that proves nothing you can see. Plane-project the triangle.
+        // Compiled models may be quantized (KHR_mesh_quantization): the attribute then holds
+        // normalized integers, so measure each axis range from the array itself instead of
+        // assuming float32 metres — the affine projection is identical either way.
+        const position = object.geometry.getAttribute("position");
+        let minX = Number.POSITIVE_INFINITY;
+        let minY = Number.POSITIVE_INFINITY;
+        let maxX = Number.NEGATIVE_INFINITY;
+        let maxY = Number.NEGATIVE_INFINITY;
+        for (let index = 0; index < position.count; index += 1) {
+          minX = Math.min(minX, position.getX(index));
+          maxX = Math.max(maxX, position.getX(index));
+          minY = Math.min(minY, position.getY(index));
+          maxY = Math.max(maxY, position.getY(index));
+        }
+        const spanX = Math.max(maxX - minX, Number.EPSILON);
+        const spanY = Math.max(maxY - minY, Number.EPSILON);
+        const uv = new Float32Array(position.count * 2);
+        for (let index = 0; index < position.count; index += 1) {
+          uv[index * 2] = (position.getX(index) - minX) / spanX;
+          uv[index * 2 + 1] = (position.getY(index) - minY) / spanY;
+        }
+        object.geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+        pennant = object;
+      }
+    });
+    if (pennant === undefined) throw new Error("Starter proof glTF did not contain a mesh.");
+    model.scene.name = "native-proof-assets";
+    this.#assetProof = pennant;
+    console.info("TN_NATIVE_STARTER_ASSETS_LOADED:texture,glb");
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    if (this.#playerModel === undefined) throw new Error("Starter scene did not finish loading.");
+    if (this.#assetProof === undefined || this.#playerModel === undefined)
+      throw new Error("Starter scene did not finish loading.");
     const state = ctx.state.getState();
     const player = ctx.entities.add(
       "player",
@@ -179,8 +235,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       },
     });
     const audio = ctx.entities.add("audio", new AudioBus({ camera: ctx.camera }));
-    const pickupAudio = makePickupTone(audio.listener.context);
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    const pickupAudio = ctx.assets.audio("pickup.wav");
+    void pickupAudio.catch(() => undefined);
+    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     // isMobile() arrives as an argument because src/render/ imports no framework package:
     // the platform decision is made here, in portable game code, exactly like createRandom.
     const { key, dispose: disposeLighting } = setupLighting(
@@ -289,7 +346,10 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     ctx.entities.add("pickup", pickupVisual);
     void ctx.tween(pickupVisual.position, { y: 0.65 }, 0.4, { ease: pickupRiseEase });
     springArm.snap(player.mesh.position);
-    const goal = ctx.entities.add("goal", new Goal(ctx));
+    // The packaged proof asset earns its place here: it is the pennant on the finish flag,
+    // not a debug object parked over the level. The texture and the glTF still load in
+    // `load()` above, which is what the native asset gate greps for.
+    const goal = ctx.entities.add("goal", new Goal(ctx, this.#assetProof));
     // All borrowed materials, including the cloned skinned mannequin and arena, now exist.
     shadeLikeSubstrate(ctx.scene);
     this.#materialLighting = ctx.entities.add(
@@ -338,7 +398,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         pickupVisual.visible = true;
         pickup.monitoring = true;
       });
-      audio.play(pickupAudio, { cue: "pickup" });
+      void pickupAudio.then((buffer) => audio.play(buffer)).catch(() => undefined);
     });
     if (state.score > 0) {
       ctx.entities.remove("pickup");
@@ -450,19 +510,4 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#disposeLighting = undefined;
     super.exit(ctx);
   }
-}
-
-/** A short ascending sine tone with an envelope that ends at zero. */
-function makePickupTone(context: BaseAudioContext): AudioBuffer {
-  const duration = 0.15;
-  const samples = new Float32Array(Math.ceil(duration * context.sampleRate));
-  for (let i = 0; i < samples.length; i += 1) {
-    const t = i / context.sampleRate;
-    const envelope = Math.sin((Math.PI * i) / (samples.length - 1)) ** 2;
-    samples[i] = 0.25 * envelope * Math.sin(2 * Math.PI * (440 * t + 880 * t * t));
-  }
-  const buffer = context.createBuffer(1, samples.length, context.sampleRate);
-  if (typeof buffer.copyToChannel === "function") buffer.copyToChannel(samples, 0);
-  else buffer.getChannelData(0).set(samples);
-  return buffer;
 }

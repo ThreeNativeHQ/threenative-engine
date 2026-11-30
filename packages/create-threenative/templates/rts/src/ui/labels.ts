@@ -44,7 +44,7 @@ export function selectionStatus(type: EntityType | undefined, card: ISelectionCa
   const kind = type === undefined ? undefined : TYPES[type];
   if (kind === undefined) return "SYSTEM ONLINE";
   if (!card.built)
-    return card.progress > 0 ? `WELDING ${Math.floor(card.progress * 100)}%` : "WORKER EN ROUTE";
+    return card.progress > 0 ? `WELDING ${Math.floor(card.progress * 100)}%` : "SURVEYOR EN ROUTE";
   if (kind.capacity !== undefined) return `GARRISON ${card.garrison} / ${kind.capacity}`;
   if (card.queue.length > 0)
     return (card.queue[0] ?? 0) >= 1 ? "EXIT BLOCKED" : "PRODUCTION ACTIVE";
@@ -54,7 +54,7 @@ export function selectionStatus(type: EntityType | undefined, card: ISelectionCa
 /**
  * What the card's damage figure reads.
  *
- * A bunker has no gun of its own: its damage is the garrison — four rifle infantry inside fire as four —
+ * A bunker has no gun of its own: its damage is the garrison — four Vanguards inside fire as four —
  * so reporting the building's own `damage` column would tell a full bunker it is harmless.
  */
 export function selectionDamage(
@@ -67,7 +67,7 @@ export function selectionDamage(
   return kind.heal ?? kind.damage;
 }
 
-/** Whether the damage figure counts hit points per second (a repair unit) rather than damage a shot. */
+/** Whether the damage figure counts hit points per second (a Mender) rather than damage a shot. */
 export function selectionDamageIsHealing(type: EntityType | undefined): boolean {
   return type !== undefined && TYPES[type].heal !== undefined;
 }

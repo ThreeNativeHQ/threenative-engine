@@ -8,20 +8,16 @@ import {
 } from "@threenative/physics";
 import { Euler, Group, MathUtils, type Object3D, Quaternion, Vector3 } from "three";
 import { measureHull, prepareShipConventions } from "../conventions.js";
-import { createSailMaterial } from "../render/materials.js";
+import { createMaterials } from "../render/materials.js";
 import { createHeightReconciler, surfaceHeight } from "../render/ocean.js";
-import { SHIP_SAILS, createHullModel, createSails } from "../render/props.js";
+import { SHIP_SAILS, createSails, createShipModel } from "../render/props.js";
 import type { ITouchInput } from "../render/touch-controls.js";
 import type { GameState } from "../state.js";
-import {
-  WIND_HEADING,
-  WIND_STRENGTH,
-  angleOffWind,
-  headingFactor,
-  pointOfSail,
-  strengthTerm,
-  windSide,
-} from "./wind.js";
+
+/** What `Sailing.load()` hands the entity: `ship.glb`'s loaded scene. */
+export interface IShipModel {
+  readonly scene: Object3D;
+}
 
 type GameCtx = ICtx<GameState, IPhysicsContext>;
 
@@ -49,24 +45,19 @@ function oceanSurface(
   };
 }
 
-/**
- * Speed at full sail, full wind and the best heading, in metres per second: about nine knots at
- * the 4.6 m convention. The Wind Waker's full sail speed is 55 units per update
- * (`d_a_ship.cpp:1614`); the kit scales it to its own metre.
- */
+/** Hull speed at full wind, in metres per second — about nine knots at the 4.6 m convention. */
 const MAX_SPEED = 4.6;
 /** Rate of turn with full way on and the rudder hard over, in radians per second. */
 const TURN_RATE = 0.78;
 /** How quickly the hull picks up and loses way, as an exponential rate. Ships are heavy. */
 const WAY_RATE = 0.9;
-/** How far the model rides above its own origin, so the sea meets it lower down the topsides. */
-const FREEBOARD_TRIM = 0.8;
 /**
- * How far a sail swings round its mast toward the wind, as the half-angle of the wind's bearing
- * from the bow, clamped here. A sailor eases the sheet on a reach and hauls it in close; this is
- * that, and it is what makes the canvas face the wind on every point of sail.
+ * How far the model rides above its own origin, so the sea meets it lower down the topsides.
+ *
+ * `ship.glb`'s own origin is Poly Haven's design waterline, so this starts at 0 rather than the
+ * caravel's hand-tuned 0.5 — override it here if the real hull needs trimming for the look.
  */
-const MAX_TRIM = 0.9;
+const FREEBOARD_TRIM = 0;
 /**
  * How hard a full wind presses on a sail, as a local-space acceleration.
  *
@@ -74,8 +65,6 @@ const MAX_TRIM = 0.9;
  * following wind fills a square course from.
  */
 const SAIL_PRESS = 12;
-/** A sail flutters (luffs) as the heading factor falls under this. */
-const FACTOR_AT_CLOSE_HAULED_LUFF = 0.3;
 
 export class Ship {
   readonly renderMotion = {
@@ -107,14 +96,6 @@ export class Ship {
   #heel = 0;
   /** The blade on the stern post, kept out of the merged hull so it can answer the helm. */
   readonly #rudder: Object3D | undefined;
-  /** The masthead vane: it points the way the wind blows, in the ship's own frame. */
-  readonly #vane: Object3D | undefined;
-  /** The angle off the wind, the point of sail's speed factor, and the way made good to windward. */
-  #off = angleOffWind(0);
-  #factor = headingFactor(angleOffWind(0));
-  #windwardMade = 0;
-  #tacks = 0;
-  #upwindSide = 0;
   /**
    * The cloth, and where on the ship each piece of it hangs.
    *
@@ -123,9 +104,7 @@ export class Ship {
    * scene root, so parenting it to the ship afterwards would tear it down on the same frame.
    * They are carried to their yards each tick instead, which costs three matrix updates.
    */
-  readonly #sails: { body: SoftBody3D; anchor: Vector3; rest: Euler; yaw: number }[] = [];
-  /** How far the sails are swung round their masts, eased. */
-  #trim = 0;
+  readonly #sails: { body: SoftBody3D; anchor: Vector3; rest: Euler }[] = [];
   /** The hull inside `visual`. Its transform carries the metre normalisation the yards are in. */
   readonly #model: Group;
   #elapsed = 0;
@@ -136,21 +115,22 @@ export class Ship {
   #maxHeightCorrection = 0;
   #staleFrames = -1;
   readonly #ocean: SpectralOcean;
-  /** Half the hull's length and beam, measured off the hull rather than assumed. */
+  /** Half the hull's length and beam, measured off `ship.glb` rather than assumed. */
   readonly #halfLength: number;
   readonly #halfBeam: number;
   /** The hull's draught, measured the same way. */
   readonly #draft: number;
 
-  constructor(ctx: GameCtx, ocean: SpectralOcean) {
+  constructor(ctx: GameCtx, ocean: SpectralOcean, shipModel: IShipModel) {
     this.#ocean = ocean;
     this.mesh.position.set(0, 0.24, 7);
     this.visual.position.set(0, 0.24, 7);
     this.mesh.castShadow = true;
-    const model = createHullModel();
+    const model = createShipModel(shipModel);
     this.#model = model;
+    // `ship.glb` has no articulated rudder — its hull is one static mesh — so this is `undefined`
+    // and the helm's rudder-angle feedback below is silently skipped rather than crashing.
     this.#rudder = model.getObjectByName("rudder");
-    this.#vane = model.getObjectByName("vane");
     this.#normaliseFactor = prepareShipConventions(model);
     const hull = measureHull(model);
     this.#halfLength = hull.halfLength;
@@ -158,13 +138,16 @@ export class Ship {
     // Floored: `immersion` divides by this, and a mismeasured hull (the named node missing, say)
     // must not turn into a division by zero.
     this.#draft = Math.max(0.1, hull.draft);
+    // `ship.glb`'s own origin is Poly Haven's design waterline, unlike the caravel this replaces
+    // (built about y = 0 with its keel at -0.73), so no lift is needed by default —
+    // `FREEBOARD_TRIM` is the look-only override if the real hull needs trimming.
     model.position.y = FREEBOARD_TRIM;
 
     // The canvas. `belliedSail` baked the belly into the vertices, so the sails looked exactly as
     // full in a dying breeze as in a fresh one — on a passage whose entire fail state is running
     // out of wind, and whose HUD counts that wind down in percent, the rig was the one thing on
     // screen that never mentioned it.
-    for (const [index, cloth] of createSails(createSailMaterial()).entries()) {
+    for (const [index, cloth] of createSails(createMaterials()).entries()) {
       const sail = SHIP_SAILS[index];
       if (sail === undefined) continue;
       const body = new SoftBody3D(cloth.mesh, {
@@ -198,7 +181,6 @@ export class Ship {
         anchor: new Vector3(sail.x, sail.y, sail.z),
         body,
         rest: new Euler(sail.pitch, sail.yaw, 0),
-        yaw: sail.yaw,
       });
     }
     // The hull hangs off `visual`, not off the physics body.
@@ -227,7 +209,9 @@ export class Ship {
       mass: 420,
       object: this.mesh,
       physics: ctx.physics,
-      // Half-extents, from the measured hull, so the moment of inertia follows the vessel.
+      // Half-extents, from the measured hull rather than the caravel's hand-tuned box: the real
+      // ship is narrower for its length (beam 0.97 m against 1.9 m), and a box sized for the old
+      // hull would give the wrong moment of inertia for this one.
       shape: CollisionShape3D.box(this.#halfBeam, 0.6, this.#halfLength),
     });
     this.buoyancy = new Buoyancy3D({
@@ -236,9 +220,11 @@ export class Ship {
       drag: 12,
       field: oceanSurface(ocean, () => this.#step),
       gravity: 9.81,
-      // All four points sit **below** the body's centre, at the hull's bottom corners, scaled by the
-      // measured beam and length so they stay inside the hull's footprint. `volume` is a
-      // buoyancy-feel tuning constant, not a literal displacement.
+      // All four points sit **below** the body's centre, at the hull's bottom corners, scaled from
+      // the caravel's tuned positions by the measured beam and length so they stay inside the real
+      // hull's footprint instead of poking out past its sides. `volume` stays the caravel's own
+      // figure: it is a buoyancy-feel tuning constant, not a literal displacement, and the mass and
+      // drag above were tuned against it.
       hullPoints: [
         { position: [-this.#halfBeam * 0.47, -0.3, -this.#halfLength * 0.44], volume: 0.275 },
         { position: [this.#halfBeam * 0.47, -0.3, -this.#halfLength * 0.44], volume: 0.275 },
@@ -297,19 +283,16 @@ export class Ship {
     // a square rig cannot make sternway, so it reads as a brake.
     const throttle = MathUtils.clamp(sheets.y + (touch?.move.y ?? 0), -1, 1);
     const rudder = MathUtils.clamp(helm.x + (touch?.move.x ?? 0), -1, 1);
-    // A rudder is a foil: it only bites on water flowing past it. Standing still, the ship swings
-    // slowly on its sails alone, and the floor keeps that from being a dead helm.
-    const authority = Math.max(0.2, Math.min(1, this.#speed / (MAX_SPEED * 0.55)));
-    this.#heading -= rudder * TURN_RATE * authority * deltaTime;
-    this.#readWind(deltaTime);
-    // The Wind Waker's rule (`d_a_ship.cpp:1614`): target speed is the full-sail constant times a
-    // strength term times a heading factor, and the heading factor is zero straight into the wind.
-    const target =
-      MAX_SPEED * strengthTerm(WIND_STRENGTH * press) * this.#factor * Math.max(0, throttle);
+    const target = MAX_SPEED * press * Math.max(0, throttle);
     // Losing way is faster than gaining it when the sails are spilled, and much faster than the
     // hull's own drag would manage on its own.
     const rate = target < this.#speed ? WAY_RATE * (throttle < 0 ? 3.4 : 1.6) : WAY_RATE;
     this.#speed += (target - this.#speed) * Math.min(1, Math.max(0, deltaTime) * rate * 2);
+
+    // A rudder is a foil: it only bites on water flowing past it. Standing still, the ship swings
+    // slowly on its sails alone, and the floor keeps that from being a dead helm.
+    const authority = Math.max(0.2, Math.min(1, this.#speed / (MAX_SPEED * 0.55)));
+    this.#heading -= rudder * TURN_RATE * authority * deltaTime;
 
     const forward = this.forward;
     const velocity = this.body.linearVelocity;
@@ -343,39 +326,7 @@ export class Ship {
       this.#rudder.rotation.y += (blade - this.#rudder.rotation.y) * Math.min(1, deltaTime * 6);
     }
     this.#rideTheSwell(deltaTime);
-    this.#trimSails(press * (0.25 + 0.75 * Math.max(0, throttle)), deltaTime);
-  }
-
-  /**
-   * Where the heading sits against the wind: the angle off it, the speed factor that angle keeps,
-   * and the ground made good to windward. A tack is counted when the heading crosses the wind's
-   * line while it is inside the upwind half, so only a real change of tack counts and not a turn
-   * downwind.
-   */
-  #readWind(deltaTime: number): void {
-    this.#off = angleOffWind(this.#heading);
-    this.#factor = headingFactor(this.#off);
-    // Windward progress is the speed times the cosine of the angle off the wind's source.
-    this.#windwardMade += -Math.cos(this.#off) * this.#speed * Math.max(0, deltaTime);
-    if (this.#off > Math.PI / 2) {
-      const side = windSide(this.#heading);
-      if (this.#upwindSide !== 0 && side !== this.#upwindSide) this.#tacks += 1;
-      this.#upwindSide = side;
-    }
-  }
-
-  /**
-   * Playtest station: put the ship on a heading, as if the helm had already brought it round. A jump
-   * is not a tack: only the helm turning the ship through the wind counts, so the side memory resets.
-   */
-  setHeading(heading: number): void {
-    this.#heading = heading;
-    this.#upwindSide = 0;
-  }
-
-  /** The speed factor the current heading keeps: 1 downwind, 0 inside the no-go zone. */
-  get headingFactor(): number {
-    return this.#factor;
+    this.#trimSails(press * (0.25 + 0.75 * Math.max(0, throttle)));
   }
 
   /**
@@ -388,37 +339,19 @@ export class Ship {
    * canvas that holds one shape is canvas the simulation is not moving, and a still sail on a
    * moving ship reads as a bug.
    */
-  #trimSails(press: number, deltaTime: number): void {
+  #trimSails(press: number): void {
     this.visual.updateMatrixWorld(true);
-    // The wind in the ship's frame: the vane shows it, and the sails swing round their masts to
-    // face it, as far as a sheet lets them.
-    const windLocal = WIND_HEADING - this.#heading;
-    if (this.#vane !== undefined) this.#vane.rotation.y = windLocal;
-    const ideal = MathUtils.clamp(
-      MathUtils.euclideanModulo(windLocal + Math.PI * 2, Math.PI * 2) - Math.PI,
-      -MAX_TRIM,
-      MAX_TRIM,
-    );
-    // The sail faces the wind with its stern-ward face: turned about the mast to the side the wind
-    // blows toward. Eased, so a tack swings the canvas across instead of snapping it.
-    this.#trim += (ideal - this.#trim) * Math.min(1, Math.max(0, deltaTime) * 3);
-    const luff = MathUtils.clamp(1 - this.#factor / FACTOR_AT_CLOSE_HAULED_LUFF, 0, 1);
     for (const sail of this.#sails) {
       // Through the **model's** matrix, not the visual's. The yard coordinates in `SHIP_SAILS`
       // are in the hull's own authored units, and the model sits inside `visual` carrying the
       // metre normalisation and the freeboard trim: read through `visual` alone, a yard at y=4.27
       // put the sail 4.27 *metres* above the sea with the masts bare underneath it.
       sail.body.position.copy(sail.anchor).applyMatrix4(this.#model.matrixWorld);
-      sail.body.quaternion
-        .copy(this.visual.quaternion)
-        .multiply(REST.setFromEuler(sail.rest.set(sail.rest.x, sail.yaw + this.#trim, 0)));
-      // Inside the no-go zone the canvas has no steady push: it flutters, hard and fast.
-      const gust =
-        1 + Math.sin(this.#elapsed * (1.7 + 7 * luff) + sail.anchor.z) * (0.16 + 0.6 * luff);
-      const drive = 0.25 + 0.75 * this.#factor;
+      sail.body.quaternion.copy(this.visual.quaternion).multiply(REST.setFromEuler(sail.rest));
+      const gust = 1 + Math.sin(this.#elapsed * 1.7 + sail.anchor.z) * 0.16;
       // Placement is taken from the drawn hull rather than the physics body, so the rig rides on
       // the ship the player can see.
-      sail.body.wind.set(0, press * SAIL_PRESS * 0.12, press * SAIL_PRESS * drive * gust);
+      sail.body.wind.set(0, press * SAIL_PRESS * 0.12, press * SAIL_PRESS * gust);
     }
     const belly = this.sailBelly;
     if (belly > 0) {
@@ -450,9 +383,6 @@ export class Ship {
     // bilinear read of a grid about three metres across, so two probes closer together than that
     // largely describe the same cell and the ship barely responds to the swell it is in.
     //
-    // The Wind Waker reads pitch and roll off four probes around the hull, front, back and two sides
-    // (`d_a_ship.cpp:809-812`, mechanic card `ship-wave-riding`); this kit probes at the measured
-    // half length and half beam, and eases the tilt as the card's tilt spring does (`d_a_ship.cpp:842`).
     // Probed along the **ship's** axes, not the world's. Sampling a fixed north-south pair gave a
     // hull that pitched into swell it was running along the length of and rolled to seas it was
     // meeting head on: turn ninety degrees and the pitch and the roll swapped over. Rotating the
@@ -493,7 +423,7 @@ export class Ship {
     // hull: two probes can disagree by more than the sea actually does, and without a limit one
     // bad pair throws the ship onto its beam ends for a frame.
     // Eight degrees, not seventeen. The clamp exists because the height copy is a grid coarser
-    // than the hull, and at the old limit a bad pair of probes threw a 4.6 m hull onto its
+    // than the hull, and at the old limit a bad pair of probes threw a 4.6 m caravel onto its
     // bilge every few seconds, which reads as a ship in danger rather than as a boat in a swell.
     const pitch = MathUtils.clamp(
       Math.atan2(aheadHeight - asternHeight, this.#halfLength * 2),
@@ -508,7 +438,7 @@ export class Ship {
       1,
       Math.max(0, 0.5 + (aheadHeight - this.visual.position.y) / this.#draft),
     );
-    // Seven degrees for the same reason, and a hull's working ballast is amidships: she stands
+    // Seven degrees for the same reason, and a caravel's working ballast is amidships: she stands
     // up to a sea rather than lying over into it.
     const roll =
       MathUtils.clamp(Math.atan2(starboardHeight - portHeight, this.#halfBeam * 2), -0.12, 0.12) +
@@ -616,13 +546,6 @@ export class Ship {
       capsized: this.#capsized,
       linearVelocity: [velocity.x, velocity.y, velocity.z],
       normaliseFactor: this.#normaliseFactor,
-      // The wind, as a player feels it: the angle off it, the speed that heading keeps, the named
-      // point of sail, the ground made good to windward and the tacks completed.
-      angleOffWind: this.#off,
-      headingFactor: this.#factor,
-      pointOfSail: pointOfSail(this.#off),
-      windwardMade: this.#windwardMade,
-      tacks: this.#tacks,
       demandedSpeed: this.#speed,
       groundSpeed: this.#groundSpeed,
       position: this.mesh.position.toArray(),

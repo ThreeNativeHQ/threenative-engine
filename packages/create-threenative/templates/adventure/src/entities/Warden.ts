@@ -13,7 +13,7 @@ const toHero = new Vector3();
 /** The Warden's numbers, in metres and seconds. Kit design values. */
 export const WARDEN_FEEL = {
   health: 3,
-  /** It wakes when the hero is this close. */
+  /** It wakes when Wren is this close. */
   wakeRange: 13,
   /** Rearing back before the charge: the tell. */
   windup: 1.1,
@@ -23,7 +23,7 @@ export const WARDEN_FEEL = {
   /** Dazed after it meets a wall: the only time a cut lands. */
   stunTime: 3,
   recover: 0.8,
-  /** A charge that meets the hero costs a full heart unless the shield takes it, and ends there. */
+  /** A charge that meets Wren costs a full heart unless the shield takes it, and ends there. */
   hitHalves: 2,
   /** Then it backs off this fast through its recovery, so it never pins her to a wall. */
   recoil: 3,
@@ -32,8 +32,8 @@ export const WARDEN_FEEL = {
 export type WardenState = "dormant" | "windup" | "charge" | "stunned" | "recover" | "dead";
 
 /**
- * The boss. It rears, then charges in a straight line at where the hero stood. A charge that
- * meets a wall or her raised shield stuns it; one that meets the hero knocks her back, stops there and
+ * The Stone Warden. It rears, then charges in a straight line at where Wren stood. A charge that
+ * meets a wall or her raised shield stuns it; one that meets Wren knocks her back, stops there and
  * backs off, so stone never runs through her or pins her. Only a stunned Warden takes damage: a cut while
  * it is standing clanks off. Each cut that lands ends the stun. Three stuns, each answered with a
  * cut, defeat it.

@@ -18,7 +18,8 @@
 // **This template runs no SSGI and no SSR at any tier, and both are measurements rather than
 // tastes.** Forty-five simulated bodies are already the frame's budget, and SSGI is the most
 // expensive stage in the reference ablation by a factor of two (~9.2 ms of a 14.7 ms frame with
-// its two denoise passes). The sun and light over the seal give the grid room its readable contrast.
+// its two denoise passes); in a room this dark, one bounce of indirect light off a flagstone floor
+// buys nothing the three lanterns do not already put there.
 import {
   type IWorldEnvironmentOptions,
   qualityPreset as coreQualityPreset,
@@ -39,9 +40,12 @@ export const resolveQualityTier = qualityTiers.resolve;
 
 /**
  * The stages and strengths a tier turns on: the core preset, this game's exposure policy and the
- * named cost override from the header: no final gather, no SSGI, no SSR. The core stack's motion
- * blur, full-resolution occlusion, local exposure and Unreal bloom took the performance scenario
- * past its 16.7 ms GPU p95 budget on an RTX 2080. The kit's bloom keeps the seal legible.
+ * named cost override from the header: no final gather, no SSGI, no SSR. Forty-five simulated bodies
+ * are already the frame's budget, and one bounce off a flagstone floor adds nothing the lanterns do
+ * not already put there. The core stack's motion blur, full-resolution occlusion, local exposure and
+ * Unreal bloom each added a few milliseconds to the performance scenario on an RTX 2080 and took its
+ * GPU p95 past 16.7 ms; all four are off, and the kit's own bloom keeps the lantern glow. Remove an
+ * override and read `TN_FRAME_BUDGET` when the room gets cheaper.
  */
 export function qualityPreset(tier: string): IWorldEnvironmentOptions {
   console.info(
@@ -66,7 +70,7 @@ export function qualityPreset(tier: string): IWorldEnvironmentOptions {
     motionBlurEnabled: false,
     gtaoResolutionScale: 0.5,
     localExposureEnabled: false,
-    // The high bloom threshold keeps the seal distinct from the grid surfaces.
+    // The kit's own bloom: a high threshold, so only the lantern flames and the seal plate glow.
     unrealBloomEnabled: false,
     bloomRadius: 0.42,
     bloomStrength: 0.5,

@@ -17,30 +17,23 @@ import {
 import { scale } from "../render/scale.js";
 import type { GameState } from "../state.js";
 import type { TouchFrame } from "./TouchControls.js";
-import { type IStairView, fallDamage, groundMove, stairView } from "./movement.js";
+import { type IStairView, groundMove, stairView } from "./movement.js";
 
 type GameCtx = ICtx<GameState, IPhysicsContext>;
 
 export const EYE_HEIGHT = scale.eyeHeight;
 export const WALK_SPEED = 5.6;
 export const SPRINT_SPEED = 8.2;
-/**
- * Crouched movement, and how far the eye drops, after Counter-Strike 1.6's duck (card
- * `crouch-hull-speed`, rehlds/ReGameDLL_CS@1f16a7f): move commands scale by 0.333
- * (regamedll/pm_shared/pm_shared.h:55) and the eye falls from 17 to 12 units of 72
- * (pm_shared.h:66-67). This kit reads a touch kinder: 2.6 against 5.6 m/s is 0.46, and the eye
- * drops 0.34 of its height against the card's 0.29, so a crouch reads on screen. A crouch that
- * only slows you reads as a bug.
- */
+/** Crouched movement, and how far the eye drops. A crouch that only slows you reads as a bug. */
 const CROUCH_SPEED = 2.6;
 const CROUCH_EYE_DROP = scale.eyeHeight * 0.34;
-/** The card's duck slide lasts 0.4 s (pm_shared.h:61); `damp` at 11 per second settles in about that. */
+/** Seconds-ish to fold and unfold; fast enough to dodge with, slow enough to see. */
 const CROUCH_RATE = 11;
 const LOOK_SENSITIVITY = 0.0022;
 const CAPSULE_RADIUS = scale.shoulderWidth / 2;
 const CAPSULE_HALF = (scale.humanHeight - CAPSULE_RADIUS * 2) / 2;
 const BODY_Y = scale.humanHeight / 2;
-/** T spawn centre, facing north into the town. */
+/** T spawn centre, facing north into the town (see docs/bayview-design.md). */
 const SPAWN = { x: 0, y: BODY_Y, z: 32 } as const;
 
 /**
@@ -101,11 +94,6 @@ export class FpsPlayer {
    * in a few ticks and then stops; an eye welded to it climbs in jolts. A peak, like the lag above.
    */
   viewRisePeak = 0;
-  /** Fastest downward speed since the feet left the ground, for the landing. */
-  #fallSpeed = 0;
-  /** Landings that cost health, and the last one's cost. */
-  falls = 0;
-  lastFallDamage = 0;
   /** 0 standing, 1 fully folded; eased so the eye slides rather than teleports. */
   #crouch = 0;
   /** The body height the eye shows, smoothed over stair steps; undefined until the first sync. */
@@ -259,7 +247,6 @@ export class FpsPlayer {
     // Friction, then acceleration toward the wished speed (see `movement.ts`): the body takes a
     // tenth of a second to reach speed and about a third to stop, instead of one tick for both.
     groundMove(this.body.velocity, wishX, wishZ, length > 1e-4 ? speed : 0, dt);
-    this.#land();
     this.body.moveAndSlide(dt);
 
     this.#shake = Math.max(0, this.#shake - dt * 3.2);
@@ -280,20 +267,6 @@ export class FpsPlayer {
     // from the post-physics hook instead, where the position is real.
   }
 
-  /** Track the fall while airborne; on touching down, the landing costs health by tier. */
-  #land(): void {
-    if (!this.body.grounded) {
-      this.#fallSpeed = Math.max(this.#fallSpeed, -this.body.velocity.y);
-      return;
-    }
-    const damage = fallDamage(this.#fallSpeed, this.crouching);
-    this.#fallSpeed = 0;
-    if (damage === 0) return;
-    this.falls += 1;
-    this.lastFallDamage = damage;
-    this.hurt(damage);
-  }
-
   hurt(amount: number): void {
     this.health = Math.max(0, this.health - amount);
     this.#shake = Math.min(1, this.#shake + 0.55);
@@ -311,8 +284,6 @@ export class FpsPlayer {
     speed: number;
     crouching: number;
     health: number;
-    falls: number;
-    lastFallDamage: number;
     position: number[];
     positionY: number;
     yaw: number;
@@ -329,8 +300,6 @@ export class FpsPlayer {
       speed: this.speed,
       crouching: this.crouching ? 1 : 0,
       health: this.health,
-      falls: this.falls,
-      lastFallDamage: this.lastFallDamage,
       position: this.mesh.position.toArray(),
       positionY: this.mesh.position.y,
       yaw: this.look.yaw,

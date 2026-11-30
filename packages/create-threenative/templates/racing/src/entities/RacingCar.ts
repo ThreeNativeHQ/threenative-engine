@@ -6,7 +6,6 @@ import { CarBody, type CarCtx, FEEL, driveForce } from "./CarBody.js";
 import { DRIFT, Drift } from "./Drift.js";
 import { LineDriver } from "./LineDriver.js";
 import { Nitro } from "./Nitro.js";
-import { DRAFT } from "./Slipstream.js";
 
 /**
  * The demo driver's pace, in m/s, and the side of the road it keeps.
@@ -36,13 +35,6 @@ export class RacingCar {
   /** The driver's own tank, held to burn; drifting refills it. */
   readonly nitro = new Nitro();
   readonly drift = new Drift();
-  /** The tow from the car ahead, 0 to 1, written by the scene each tick before `update`. */
-  draft = 0;
-  /** Ticks the car spent in a tow, and the deepest tow it reached: what a scenario reads. */
-  draftTicks = 0;
-  draftPeak = 0;
-  /** The deepest tow that reached the drive force: below `draftPeak` when steering or nitro held it back. */
-  towPeak = 0;
   /** The demo driver. Present whether or not it is engaged, so engaging is not an allocation. */
   readonly autopilot = new LineDriver({ offset: AUTOPILOT_OFFSET, pace: AUTOPILOT_PACE });
   #autopilotOn = false;
@@ -162,8 +154,6 @@ export class RacingCar {
       this.#speedAfterBoost = this.speed;
     }
     this.#topSpeed = Math.max(this.#topSpeed, this.speed);
-    if (this.draft > 0) this.draftTicks += 1;
-    this.draftPeak = Math.max(this.draftPeak, this.draft);
   }
 
   private drive(move: { x: number; y: number }, braking: boolean, kick: boolean): void {
@@ -200,16 +190,11 @@ export class RacingCar {
     } else if (move.y > 0 || this.nitro.engaged) {
       // Nitro pushes on its own: holding the button is full throttle, as in most arcade racers.
       const throttle = this.nitro.engaged ? 1 : move.y;
-      // The slipstream lifts the torque curve's zero point and the force behind it, as the boost does.
-      // It is a straight-line push: steering or nitro already shapes the car, so the tow waits.
-      const tow = Math.abs(move.x) < 0.2 && !this.nitro.engaged ? this.draft : 0;
-      this.towPeak = Math.max(this.towPeak, tow);
-      const top = (this.boosting ? FEEL.boostTopSpeed : FEEL.topSpeed) * (1 + DRAFT.topGain * tow);
+      const top = this.boosting ? FEEL.boostTopSpeed : FEEL.topSpeed;
       body.engineForce =
         throttle *
         FEEL.engineForce *
         (this.boosting ? FEEL.boostForce : 1) *
-        (1 + DRAFT.forceGain * tow) *
         driveForce(speed, top);
       body.brake = 0;
     } else if (speed > FEEL.reverseEnterSpeed) {
@@ -245,11 +230,6 @@ export class RacingCar {
       autopilot: this.#autopilotOn,
       boostActive: this.boosting,
       boostUses: this.boost.uses + this.nitro.uses,
-      draft: {
-        peak: Math.round(this.draftPeak * 1000) / 1000,
-        share: Math.round(this.draft * 1000) / 1000,
-        ticks: this.draftTicks,
-      },
       drift: {
         angle: Math.round(this.drift.angle * 1000) / 1000,
         banked: this.drift.banked,

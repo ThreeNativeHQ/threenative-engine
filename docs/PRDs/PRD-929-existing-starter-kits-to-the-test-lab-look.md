@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-929 — Existing starter kits: test-lab look and reverse-engineered mechanics
 
-**Status:** PARTIAL — 2026-11-29. Citations done for tower-defense, puzzle and runner; the puzzle `engine-cost` contract row fails (see Phase 3).
+**Status:** REVERTED — 2026-11-29, owner: "just revert that prd 929 ... revert only the changes from the EXISTING STARTER KITS, not the new ones" (kart and puzzle named as regressions). The 17 existing kits are back to their pre-#801 source; each kit keeps the `genre` and `aliases` that #811 routes on. The eight PRD-928 kits are unchanged. The boxes below record what #801 did, not the current tree. Release-lane warning (2026-11-29): the pre-929 kits measured 23-26 ms GPU on the RTX 2080, the #801 kits pass the 60 fps budget.
 **Priority:** P1 — owner rule, 2026-11-28: "a starter kit cant look like a real game ... we care about mechanics"
 **Complexity:** 8 (HIGH) — 17 of 29 kits in `packages/create-threenative/templates/` need work
 **Owner:** João (a separate session from PRD-928, owner's split, 2026-11-28)

@@ -81,7 +81,7 @@ Write the mechanic as the card describes it:
 - Run: `TN_TEMPLATE_ONLY=<kit> TN_TEMPLATE_KEEP=1 pnpm exec tsx scripts/verify-template-playtests.ts`. It runs
   every playtest on headed WebGPU, then the kit contract (`packages/playtest/src/kit-contract.ts`). A contract
   opt-out needs a written reason.
-- **Assets proof:** the kept scaffold's `assets/` holds only `mannequin-combat.glb`
+- **Assets proof:** the kept scaffold's `assets/` holds only `mannequin-combat.glb` and `*-PROVENANCE.md` attribution
   (`scripts/check-kit-assets.sh <kept root>`).
 - **Look at the frames** (`artifacts/playtest/*/after.png`). A visual claim needs a visual check.
 - **Over a performance budget?** Read the per-pass split in `TN_FRAME_BUDGET` (`passes.main` and

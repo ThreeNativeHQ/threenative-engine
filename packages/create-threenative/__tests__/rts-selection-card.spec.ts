@@ -30,7 +30,7 @@ describe("rts selection card status", () => {
 
   it("reports a construction site before anything the site could also be doing", () => {
     expect(selectionStatus("barracks", { ...IDLE, built: false, progress: 0 })).toBe(
-      "WORKER EN ROUTE",
+      "SURVEYOR EN ROUTE",
     );
     expect(selectionStatus("barracks", { ...IDLE, built: false, progress: 0.42 })).toBe(
       "WELDING 42%",

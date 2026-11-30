@@ -1,18 +1,19 @@
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { Vector3 } from "three";
+import { audioPass } from "@threenative/assets";
+import type { IAudioConfig } from "@threenative/assets";
 import { describe, expect, it } from "vitest";
 import { ENGINE_SOUND, engineRate } from "../templates/racing/src/audio/engine.js";
-import { CLIPS, synthClip } from "../templates/racing/src/audio/synth.js";
 import { FEEL } from "../templates/racing/src/entities/CarBody.js";
 import { DRIFT, Drift } from "../templates/racing/src/entities/Drift.js";
 import { NITRO, Nitro } from "../templates/racing/src/entities/Nitro.js";
-import { DRAFT, draftShare } from "../templates/racing/src/entities/Slipstream.js";
 import { GAUGES, Gauges, gearBand, rpmIn } from "../templates/racing/src/gauges.js";
+import config from "../templates/racing/threenative.config.js";
 
 /**
  * The racing kit's race feel — the rev counter, the nitro tank and the engine's pitch — as maths,
- * the slipstream, and the three clips it generates.
+ * and the three clips it plays through the shared audio pass.
  *
  * The playtests prove the wiring on a real browser (`playtests/hud.playtest.json` sees the engine
  * rate rise with speed, `playtests/nitro.playtest.json` sees a drift fill the tank). This file
@@ -137,85 +138,52 @@ describe("the engine's pitch", () => {
   });
 });
 
-describe("the generated racing clips", () => {
-  /** The wrap step against the 99th-percentile ordinary step: the ratio the audio pass fails a build on. */
-  const seamRatio = (samples: Float32Array): number => {
-    const steps: number[] = [];
-    for (let index = 1; index < samples.length; index += 1)
-      steps.push(Math.abs((samples[index] ?? 0) - (samples[index - 1] ?? 0)));
-    steps.sort((a, b) => a - b);
-    const near = steps[Math.floor(steps.length * 0.99)] ?? 0;
-    const wrap = Math.abs((samples[0] ?? 0) - (samples[samples.length - 1] ?? 0));
-    return near <= 0 ? (wrap <= 0 ? 0 : Number.POSITIVE_INFINITY) : wrap / near;
-  };
+describe("the racing clips through the shared audio pass", () => {
+  const overrides: NonNullable<IAudioConfig["overrides"]> =
+    config.assets?.audio === undefined || config.assets.audio === "none"
+      ? []
+      : (config.assets.audio.overrides ?? []);
+  const looped = overrides
+    .filter((override) => override.loop !== undefined && override.loop !== false)
+    .map((override) => override.glob)
+    .sort();
 
-  it.each(["engine", "squeal", "nitro"] as const)(
-    "%s is finite, audible and not clipped",
-    (name) => {
-      const clip = CLIPS[name]();
-      expect(clip.length).toBeGreaterThan(20_000);
-      let peak = 0;
-      for (const value of clip) {
-        expect(Number.isFinite(value)).toBe(true);
-        peak = Math.max(peak, Math.abs(value));
-      }
-      expect(peak).toBeGreaterThan(0.3);
-      expect(peak).toBeLessThanOrEqual(0.7);
+  it("declares both beds as loops and no cross-fade, because the bake's seam is exact", () => {
+    expect(looped).toEqual(["engine-loop.wav", "tyre-squeal.wav"]);
+    for (const override of overrides)
+      if (override.loop !== undefined && override.loop !== false)
+        expect(override.loop).toEqual({ crossFadeMs: 0 });
+  });
+
+  it.each(["engine-loop.wav", "tyre-squeal.wav", "nitro-burst.wav"])(
+    "ships %s as a clip the pass will not reject",
+    async (name) => {
+      const input = await readFile(path.join(TEMPLATE, "assets", name));
+      const output = await audioPass({ overrides }).apply(input, name);
+      expect(Buffer.isBuffer(output)).toBe(false);
+      const cooked = output as { buffer: Buffer; entry?: { audio?: Record<string, unknown> } };
+      expect(cooked.buffer.length).toBeGreaterThan(0);
+      const audio = cooked.entry?.audio ?? {};
+      const loop = looped.includes(name);
+      expect(audio.loop).toBe(loop);
+      // The seam ratio is what the pass fails a build on, and it is measured after the clip's own
+      // codec round trip — so this is the loop a device decodes, not the one the tool wrote.
+      expect(audio.seamRatio).toBeLessThanOrEqual(1);
+      expect(audio.conditioned).toBe(true);
+      expect(audio.frames).toBeGreaterThan(0);
+      expect(audio.sampleRate).toBe(44100);
     },
   );
 
-  it.each(["engine", "squeal"] as const)("%s loops with no click at the seam", (name) => {
-    expect(seamRatio(CLIPS[name]())).toBeLessThanOrEqual(1);
-  });
-
-  it("is the same clip every time, so two runs sound alike", () => {
-    expect(CLIPS.squeal()).toEqual(CLIPS.squeal());
-    expect(CLIPS.nitro()).toEqual(CLIPS.nitro());
-  });
-
-  it("writes the clip into the bus's own context and ships no sound file", () => {
-    const written: number[] = [];
-    const context = {
-      createBuffer: (channels: number, length: number, rate: number) => {
-        expect([channels, rate]).toEqual([1, 44100]);
-        const data = new Float32Array(length);
-        written.push(length);
-        return { getChannelData: () => data } as unknown as AudioBuffer;
-      },
-    };
-    synthClip(context, "nitro");
-    expect(written).toEqual([Math.floor(44100 * 0.7)]);
-    expect(existsSync(path.join(TEMPLATE, "assets"))).toBe(false);
-  });
-});
-
-describe("the slipstream", () => {
-  const forward = new Vector3(1, 0, 0);
-  const at = (x: number, z = 0) => new Vector3(x, 0, z);
-
-  it("tows a car close behind another, more the closer it gets", () => {
-    const far = draftShare(at(0), forward, 20, [at(20)]);
-    const near = draftShare(at(0), forward, 20, [at(6)]);
-    expect(far).toBeGreaterThan(0);
-    expect(near).toBeGreaterThan(far);
-    expect(near).toBeLessThanOrEqual(1);
-  });
-
-  it("gives nothing when the leader is behind, out of range, off the line, or the car is crawling", () => {
-    expect(draftShare(at(0), forward, 20, [at(-6)])).toBe(0);
-    expect(draftShare(at(0), forward, 20, [at(DRAFT.range + 1)])).toBe(0);
-    expect(draftShare(at(0), forward, 20, [at(8, DRAFT.halfWidth + 0.5)])).toBe(0);
-    expect(draftShare(at(0), forward, DRAFT.minSpeed - 1, [at(8)])).toBe(0);
-  });
-
-  it("follows the nose, not the world: a car facing +z drafts the leader ahead along +z", () => {
-    expect(draftShare(at(0), new Vector3(0, 0, 1), 20, [at(0, 8)])).toBeGreaterThan(0);
-    expect(draftShare(at(0), new Vector3(0, 0, 1), 20, [at(8, 0)])).toBe(0);
-  });
-
-  it("takes the strongest of several leaders", () => {
-    const both = draftShare(at(0), forward, 20, [at(20), at(5)]);
-    expect(both).toBe(draftShare(at(0), forward, 20, [at(5)]));
+  it("ships the bytes the checked-in tool bakes, so the clips are not hand-edited", () => {
+    // `--check` re-bakes from the seed and compares against `assets/`, and it also re-asserts the
+    // tool's own gates: the seam, the pitch bin, the peak and run-to-run determinism.
+    expect(() =>
+      execFileSync("node", [path.join(TEMPLATE, "tools", "make-racing-audio.mjs"), "--check"], {
+        cwd: TEMPLATE,
+        stdio: "pipe",
+      }),
+    ).not.toThrow();
   });
 });
 

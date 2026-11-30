@@ -449,6 +449,10 @@ TN_EXPORT tn_status_t tn_construct(tn_context_t *context, const char *class_name
                                    uint32_t arg_count, tn_handle_t *out_object, tn_diagnostic_t *diagnostic);
 TN_EXPORT tn_status_t tn_invoke(tn_handle_t self, const char *method, const tn_value_t *args, uint32_t arg_count,
                                 tn_value_t *result, tn_diagnostic_t *diagnostic);
+/* \`object.updateMatrix()\` with no named lookup and no marshalled arguments: three's instancing idiom
+ * recomposes a helper object once an instance a frame. Same result as tn_invoke(self, "updateMatrix");
+ * an object whose class has no updateMatrix returns TN_ERROR_UNSUPPORTED. */
+TN_EXPORT tn_status_t tn_update_matrix(tn_handle_t self, tn_diagnostic_t *diagnostic);
 TN_EXPORT tn_status_t tn_get(tn_handle_t self, const char *path, tn_value_t *result, tn_diagnostic_t *diagnostic);
 TN_EXPORT tn_status_t tn_set(tn_handle_t self, const char *path, const tn_value_t *value, tn_diagnostic_t *diagnostic);
 

@@ -33,6 +33,11 @@
       "noNetworkErrors": true,
       "runtimeReady": true
     },
+    "performance": {
+      "maxDrawCalls": 330,
+      "maxTriangles": 52000,
+      "minFps": 30
+    },
     "resources": [
       {
         "id": "state",

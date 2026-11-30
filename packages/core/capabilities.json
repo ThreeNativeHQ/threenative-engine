@@ -2014,6 +2014,29 @@
     {
       "aliases": [],
       "constraints": [
+        "add through `ctx.add` for fixed-step simulation and automatic GPU cleanup",
+        "resolution is an even integer from 2 to 128; the domain is a sealed unit box",
+        "the samplers are numeric and use normalized box coordinates"
+      ],
+      "example": "const gas = new FluidField3D({ resolution: 32 });\nctx.add(gas);\ngas.splat({ x: 0.5, y: 0.1, z: 0.5 }, { x: 0, y: 0, z: 0 }, 1, 2);",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "pressureIterations, timeStep, vorticity, splatRadius, gravity, thermalBuoyancy and densityBuoyancy"
+      ],
+      "package": "@threenative/core",
+      "signature": "export class FluidField3D extends Group { … }",
+      "situations": [
+        "simulate buoyant smoke filling a three-dimensional room",
+        "sample gas density, temperature or velocity in a game-owned volume renderer"
+      ],
+      "summary": "Solve rising smoke and gas in a closed 3D room on the GPU.",
+      "supersedes": [],
+      "symbol": "FluidField3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "add the fluid through `ctx.add` so renderer attachment, fixed-step dispatch, and release are automatic",
         "a renderer without WebGPU compute throws a named error at attach; it never draws nothing",
         "`emit` recycles the oldest slot once `capacity` slots have been used; `fill` stops at capacity",
@@ -3626,14 +3649,14 @@
       "aliases": [],
       "constraints": [
         "it draws nothing; the game supplies the mesh, the material and every colour",
-        "add its height to an analytic swell, never in place of one",
-        "the patch is finite and its rim absorbs; call recenter to keep it over the action",
-        "there is no obstacle mask, because a mask is only correct for a body that never moves"
+        "use a fixed patch for a pool; add its height to an analytic swell and recenter for open water",
+        "displace uses the before and after depths from sphere bottom to waterline in metres; pass each non-overlapping sphere separately"
       ],
-      "example": "const ripples = new RippleField({ resolution: 128, size: 400 });\nripples.impulse(hit.x, hit.z, 6, -40, 0.5);\nripples.advance(dt);\nconst lift = ripples.heightAt(boat.x, boat.z);",
+      "example": "const ripples = new RippleField({ resolution: 64, size: 8, boundary: \"reflect\" });\nripples.displace(ball.x, ball.z, ball.radius, depthBefore, depthAfter);\nripples.advance(dt);\nconst lift = ripples.heightAt(ball.x, ball.z);",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
+        "boundary: \"absorb\" (default) for open water or boundary: \"reflect\" for closed walls; debug() reports the active boundary",
         "speed, damping, foamHalfLife, current, step and maxSteps tune the solve; the default"
       ],
       "package": "@threenative/core",
@@ -3643,7 +3666,9 @@
         "show the sea reacting to a bomb, shell, or torpedo hitting it",
         "leave a foam trail behind something moving through water",
         "disturb a water surface the player can see respond",
-        "spread and drift foam on a water surface over time"
+        "spread and drift foam on a water surface over time",
+        "reflect water rings off the walls of a closed pool",
+        "drop a ball into a pool and the water rises"
       ],
       "summary": "Propagate a disturbance across a patch of water surface and let it fade. step is 1/60s or the CFL stability limit for the given resolution and speed, whichever is smaller",
       "supersedes": [],
@@ -6914,6 +6939,33 @@
     {
       "aliases": [],
       "constraints": [
+        "it draws nothing; the game supplies the mesh, the material and every colour",
+        "the domain edge is a wall; drain is the only sink and recenter drops what scrolls out",
+        "volume is conserved to float rounding; no momentum advection, so no hydraulic jumps"
+      ],
+      "example": "import { ShallowWaterField } from \"@threenative/core/world\";\nconst flood = new ShallowWaterField({ ground: terrain, resolution: 128, size: 128 });\nflood.source(reservoir.x, reservoir.z, 12, 4_000);\nflood.advance(dt);\nconst water = flood.sample(crate.x, crate.z);",
+      "importPath": "@threenative/core/world",
+      "kind": "class",
+      "overrides": [
+        "friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step"
+      ],
+      "package": "@threenative/core",
+      "requires": ["@threenative/core/world Heightfield, or any ground with heightAt(x, z)"],
+      "signature": "export class ShallowWaterField { … }",
+      "situations": [
+        "flood a valley when a dam breaks and let the water find its own level",
+        "pour a river or spring into a pit, crater or basin and fill it up",
+        "let water run downhill over a heightfield and pool in the low ground",
+        "carry a floating crate, boat or debris along with flowing flood water",
+        "make a boat push a bow wave and leave a trough in water that flows"
+      ],
+      "summary": "Shallow water over the game's terrain, solved at a fixed step on the CPU. splits itself by the CFL limit of the fastest wave it carried",
+      "supersedes": [],
+      "symbol": "ShallowWaterField"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "heights are row-major, `resolution` by `resolution`, across `size` metres; measured once, never per frame"
       ],
       "example": "const { distance, exposed } = shoreField(world.heights, world.resolution, world.size, world.waterLevel);",
@@ -7444,6 +7496,29 @@
       "summary": "Give a physics body a Three.js collision shape.",
       "supersedes": [],
       "symbol": "CollisionShape3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "supply hull points and a fluid with sample(x, z); displace makes it two-way"
+      ],
+      "example": "new FluidForce3D({ body, fluid: flood, hullPoints, density: 1_000, drag: 1 });",
+      "importPath": "@threenative/physics",
+      "kind": "class",
+      "overrides": [
+        "displace: false keeps the coupling one way; force: false stops forces, measurement stays"
+      ],
+      "package": "@threenative/physics",
+      "requires": ["npm i @threenative/physics"],
+      "signature": "export class FluidForce3D { … }",
+      "situations": [
+        "carry a floating crate, log or boat along with flood water or a river current",
+        "make a boat push a bow wave in shallow water it moves through",
+        "float a body on FluidParticles3D water, which does not push bodies by itself"
+      ],
+      "summary": "Couple a rigid body both ways to a fluid that flows: buoyancy and drag toward the fluid's own velocity under each hull point, and the body's volume written back so it pushes the water aside.",
+      "supersedes": [],
+      "symbol": "FluidForce3D"
     },
     {
       "aliases": [],
@@ -13624,6 +13699,11 @@
       "situations": ["runtime wind sway shader", "wind animation render system for leaves"]
     },
     {
+      "guidance": "The framework owns no caustics or pool-water look: refraction light patterns are your look, in your project's src/render/. Install the opt-in Clearwater module: node node_modules/create-threenative/template-assets/clearwater/install.mjs copies MIT source into src/ (render/clearwaterCaustics.ts is a refracted-grid caustic pass driven by the same RippleField and SpectralOcean as the surface). Then const water = createClearwater(ctx, { size, center, level, depth, sunDirection }); water.disturb(x, z, radius, amplitude) on impacts and water.follow(x, z) on the player. Options caustics, causticsResolution (64-1024, default 512), causticsSegments (8-256, default 128) and causticsStrength (0-1, default 0.65) tune the pass. To float a body, give Buoyancy3D from @threenative/physics a surface whose sample(x, z) returns { height: water.sampleHeight(x, z)?.height ?? level }, because sampleHeight is undefined until the GPU readback arrives.",
+      "id": "pool-caustics",
+      "situations": ["caustics on a pool floor", "refracted sunlight caustics in a swimming pool"]
+    },
+    {
       "guidance": "The framework owns no IK system. Copy the MIT source in examples/integrations/ik/src/ (https://github.com/ThreeNativeHQ/threenative/tree/develop/examples/integrations/ik) into your src/ and follow its README: it needs the closed-chain-ik/core dependency its own package.json pins, three keeps the only rendered pose, and new ConstrainedIK({root, joints: [{bone, axes, min, max}], effectors: [{bone, orientation?}], iterations, positionTolerance, rotationTolerance}) admits direct Bone hierarchies under rigid or positive-uniform-scale parents (shear, reflection, non-uniform or singular scale throws before the pose is touched). Call ik.update(targets) once per frame after AnimationPlayer/mixer and before render, with one world-space metre position per effector in order plus an optional quaternion only where the effector declared orientation: true; it never starts a loop, never moves the root and installs no bone translation or root-motion controller. Joint limits are X/Y/Z offsets relative to the animation pose supplied that call, so reapply the animation pose before solving to avoid accumulation, and the solver only rotates: bone lengths hold to under 1e-15 m. Iterations are 1-128; an unreachable goal returns converged false with finite residuals and never throws, a solver failure restores the original pose, and dispose() at scene teardown. Worked demo: the rifle grip game in examples/constrained-ik/, which plays on web, desktop native and Android.",
       "id": "constrained-ik",
       "situations": [
@@ -13638,9 +13718,9 @@
   ],
   "starterKits": [
     {
-      "blurb": "Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment.",
+      "blurb": "A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet.",
       "name": "action-rpg",
-      "title": "Melee RPG",
+      "title": "Action RPG",
       "words": [
         "action-rpg",
         "diablo",
@@ -13652,9 +13732,9 @@
       ]
     },
     {
-      "blurb": "A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time.",
+      "blurb": "Wren crosses a sunlit clearing and a three-room moss dungeon with lock-on sword combat, a shield, a block-and-switch puzzle, a small key and the Stone Warden mini-boss.",
       "name": "adventure",
-      "title": "Action adventure",
+      "title": "Lantern Vale",
       "words": ["adventure", "zelda", "ocarina", "action-adventure"]
     },
     {
@@ -13693,15 +13773,15 @@
       ]
     },
     {
-      "blurb": "A Super Mario 64 style 3D collectathon on a grey test-lab grid: a mannequin with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound, ledge grab and swimming, collecting three stars past walkers, hoppers and spiked walkers.",
+      "blurb": "A stout sprout-keeper in a knit beanie runs one free-roam island with a triple jump, long jump, backflip, side flip, wall kick, dive, ground pound and ledge grab, collecting three Sunseeds past bumblets, hoppers and spiked thornbacks.",
       "name": "collectathon",
-      "title": "Collectathon",
-      "words": ["collectathon", "mario", "sm64", "super-mario", "super-mario-64", "3d-platformer"]
+      "title": "Hop Garden",
+      "words": ["collectathon", "super-mario"]
     },
     {
-      "blurb": "Till, plant, water and ship seasonal crops. Sleep to advance the day.",
+      "blurb": "A grey-grid farm on a day clock: till, plant and water a tile field, grow seasonal crops, ship them, sleep.",
       "name": "farming",
-      "title": "Crop Cycle",
+      "title": "Farm life",
       "words": [
         "farming",
         "harvest-moon",
@@ -13728,9 +13808,9 @@
       ]
     },
     {
-      "blurb": "After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band.",
+      "blurb": "Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band.",
       "name": "kart",
-      "title": "Kart race",
+      "title": "Clover Cup",
       "words": ["kart-racer", "mario-kart", "mariokart", "mario-kart-64", "mk64", "kart"]
     },
     {
@@ -13811,9 +13891,9 @@
       ]
     },
     {
-      "blurb": "A runner crosses a grey-grid route of decks and stompable walkers to a goal with Super Mario 64 and Crash Bandicoot moves: triple jump, long jump, ground pound, wall kick, dash.",
+      "blurb": "A fox runs ninety-seven metres of floating meadow, rope bridges and stompable walkers to a goal flag, with three hearts, five gems and a double jump.",
       "name": "platformer",
-      "title": "3D platformer",
+      "title": "Fox Dash",
       "words": [
         "platformer",
         "3d-platformer",
@@ -13835,18 +13915,17 @@
         "portal-2",
         "portal-gun",
         "test-chamber",
-        "first-person-puzzle",
-        "physics-puzzle"
+        "first-person-puzzle"
       ]
     },
     {
-      "blurb": "Push solid crates, cross phase crates and trigger the pressure plate.",
+      "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
       "name": "puzzle",
-      "title": "Crate-Push Puzzle",
+      "title": "Physics puzzle",
       "words": ["physics-puzzle", "box-push", "crate-push", "sokoban-style"]
     },
     {
-      "blurb": "A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow.",
+      "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
       "name": "racing",
       "title": "Circuit racing",
       "words": [
@@ -13872,6 +13951,12 @@
         "space-shooter",
         "arwing-like"
       ]
+    },
+    {
+      "blurb": "A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer.",
+      "name": "rain",
+      "title": "Rain",
+      "words": ["rain"]
     },
     {
       "blurb": "A grid-material stage with a beat clock and a teacher who calls a line of button prompts: answer on the beat, graded cool, good, bad or miss, ride a rating meter up to freestyle or fall off the bottom.",
@@ -13917,7 +14002,7 @@
       ]
     },
     {
-      "blurb": "Command workers, infantry and vehicles in a grid test lab with fog of war, research and formation orders.",
+      "blurb": "Three commanders, a seeded world, fog of war and a deterministic 0.05 s simulation headless in src/sim/.",
       "name": "rts",
       "title": "Real-time strategy",
       "words": [
@@ -13931,13 +14016,13 @@
       ]
     },
     {
-      "blurb": "Switch lanes and jump over obstacles on a track that builds ahead of you.",
+      "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
       "name": "runner",
-      "title": "Obstacle Runner",
+      "title": "Endless runner",
       "words": ["endless-runner", "subway-surfers", "runner", "lane-runner"]
     },
     {
-      "blurb": "A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks.",
+      "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",
       "name": "sailing",
       "title": "Sailing",
       "words": [
@@ -13953,10 +14038,16 @@
       ]
     },
     {
-      "blurb": "Counter-Strike and Quake III style arena shooter on a grey grid: patrolling soldiers, hold-to-fire rifle with recoil, aim down the sights, reload, crouch, stairs, decks and scoring plates.",
+      "blurb": "Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you.",
       "name": "shooter",
       "title": "First-person shooter",
       "words": ["shooter", "counter-strike", "cs", "quake", "fps", "first-person-shooter"]
+    },
+    {
+      "blurb": "Deformable snow that remembers every footstep, a ball that carves its own track, and weather you can turn into a blizzard.",
+      "name": "snow",
+      "title": "Snow glade",
+      "words": ["snow"]
     },
     {
       "blurb": "A grey-grid field and a swarm of small followers: whistle to call them, throw them at a target, crews that carry loads home by count, a predator that eats them, and a day that ends at sunset.",
@@ -14024,7 +14115,7 @@
       "words": ["tomb-explorer", "tomb-raider", "tombraider", "lara-croft", "tomb-exploration"]
     },
     {
-      "blurb": "Place, upgrade and recycle four tower types. Set target priorities, time area strikes and protect your lives across twelve waves.",
+      "blurb": "Four towers with three upgrade levels, twelve waves, two bosses and an orbital strike on a mossy diorama.",
       "name": "tower-defense",
       "title": "Tower defense",
       "words": [
