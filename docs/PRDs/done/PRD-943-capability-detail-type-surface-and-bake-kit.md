@@ -7,7 +7,7 @@ prd_contract: v1
 **Closed:** 2026-11-30 at `34880476e`, PR #820, archived to `done/`.
 
 **Status:** DONE — 2026-11-30. Every phase and acceptance box verified.
-**Priority:** P2 — AC-1 to AC-5 are open; Sol still reads `.d.ts` files 579 times and 17 bake scripts still hand-write a loft.
+**Priority:** P2
 **Complexity:** 3 (LOW) — 1-5 implementation files (1): `build-capability-manifest.ts`, `engine-mcp` detail, `core/src/bake.ts`, the racing template; crosses the MCP server release boundary (+2); risk override: none
 **Owner:** João
 **Depends on:** None. Related: Studio PRD-139 (`threenative-live-studio`, points Studio's prompts at `@threenative/core/bake`), PRD-926 (done, added `@threenative/core/bake`)
@@ -86,6 +86,8 @@ Risks:
 - [x] AC-5 [local]: `engine_search_capabilities` with "loft a car body from cross-sections" and with "glass and rubber material for a baked prop" returns the new symbols in its top 3 — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts` — Evidence: 137 passed. "loft a car body from cross-sections" returns `loftSections` at rank 1 (score 1.625, the only hit); "glass and rubber material for a baked prop" returns `pbrPreset` at rank 1 (1.215), ahead of `createPbrMaterial` (0.766).
 
 ## Integration Ledger
+
+PR #820 also clears two failures inherited from `develop`. Biome formats the browser ABI type. Both PR and base CI built threaded Wasm at 4,457,891 bytes against a 4,456,448-byte cap. With Emscripten 6.0.11, compiling the standard shader emitter at `-Oz` builds 4,333,733-byte single-threaded and 4,343,627-byte threaded modules locally. The single-threaded web host ABI check passed.
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 |---|---|---|---|
