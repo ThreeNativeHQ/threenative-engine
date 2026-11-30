@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-948 — Water that floods terrain and pushes the bodies in it
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Priority:** P2 — Every box is open: no capability lets water flow over terrain (dam break, flood, a river that pours into a pit), and no fluid pushes a physics body back.
 **Complexity:** 7 (HIGH) — new GPU solver, physics coupling across two packages, native proof. Risk override: none.
 **Owner:** unassigned
@@ -74,14 +74,22 @@ Borrow the stage order, the data layout and the guards. Do not copy the code.
 
 #### Phase 3: A dam break plays on web and native
 
-**Status:** NOT STARTED
-**Files:** a scenario on an existing terrain example, `packages/core/capabilities.json` (rebuilt), the Unreal feature map.
+**Status:** DONE
+**Files:** `examples/prd493-terrain-splat/src/game.ts` (`FloodScene`), `src/flood-game.ts` (the native entry), `src/render/flood-water.ts` (the look), `playtests/dam-break.playtest.json` and `dam-break-desktop.playtest.json`, the Unreal feature map.
 
-- [ ] A playtest breaks a dam over terrain, and a floating crate reaches the valley floor. proof: `node packages/playtest/dist/runner/cli.js <scenario>.playtest.json --browser-recipe webgpu`
-- [ ] The same scenario passes on the native desktop host. proof: `--target desktop`
-- [ ] The Niagara shallow-water stack is mapped in the Unreal feature map. proof: `pnpm unreal:status` then `pnpm check:docs`
+- [x] A playtest breaks a dam over terrain, and a floating crate reaches the valley floor. proof: `node packages/playtest/dist/runner/cli.js examples/prd493-terrain-splat/playtests/dam-break.playtest.json --url http://127.0.0.1:5193/?scene=flood --browser-recipe webgpu` exit 0, twice, adapter nvidia/turing (RTX 2080): 1500 m³ released at (10, 1), crate x 10 → -13.96 and ground under it 1.20 → -1.86 m (pit floor -2.38 m), 41% submerged, volume 1500 ± 0 after 26.5 s. Visual judge (fresh subagent, 2 runs per arm): IMPROVEMENT; the water pools in the pit with the crate, no sheet before the ground streams in. Frames: `~/Downloads/prd948-dam-break/web-{before,after}-{1,2}.png`.
+- [x] The same scenario passes on the native desktop host. proof: `bundle-native-engine.mjs --engine native --game-runtime v8 --entry examples/prd493-terrain-splat/src/flood-game.ts`, then `cli.js playtests/dam-break-desktop.playtest.json --target desktop --executable tn-native-engine-player-v8 --project examples/prd493-terrain-splat` exit 0: crate x 9.86 → -13.96, ground 1.20 → -1.86 m, 40% submerged, volume 1500. The player's terrain tiles stream slower than the web's (1 of 8 in view loaded at 26 s), so the scenario asserts the physics, not the frame.
+- [x] The Niagara shallow-water stack is mapped in the Unreal feature map. proof: `PORT` row 948 and the Niagara data-interfaces subsystem in the map HTML; `pnpm unreal:status` wrote the map, SVG and README; `pnpm check:docs` exit 0.
+
+## Acceptance criteria
+
+- [x] Water released over a heightfield keeps its volume and comes to rest at one level. proof: Phase 1 boxes; `pnpm exec vitest run packages/core/__tests__/shallow-water-field.spec.ts packages/physics/__tests__/fluid-force.spec.ts` ✅ 8/8 pass (2026-11-30).
+- [x] A current carries a body, and the body moves the water it displaces. proof: Phase 2 boxes, same run.
+- [x] A dam break floods real terrain and carries a crate to the valley floor on web and the native desktop host. proof: Phase 3 boxes.
 
 ## Decisions
+
+- 2026-11-30 (agent): the dam break runs from the first step; only the water sheet and the crate wait until the terrain in view has streamed in, so a slow-streaming host plays the same flood. The native player has no query string, so `src/flood-game.ts` is the native entry that starts the flood scene.
 
 - 2026-11-30 (agent): the solve runs on the CPU at the fixed step, like `SnowField` and `RippleField`, not as a GPU grid. A physics body must read the very step the water took; `GPUReadback` lands frames late, and core runs unmodified on the native host. Encoding the depth into a texture for rendering stays game code under `src/render/`.
 - 2026-11-30 (agent): no momentum advection (`Grid2D_SW_Advect`). A semi-Lagrangian pass pumped energy in at wet/dry fronts (red: a basin still sloshing at 0.9 m/s after 90 s); without it the basin rests at the analytic level. Add a conservative advection when a game needs hydraulic jumps.
