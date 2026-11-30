@@ -3,6 +3,9 @@ import { ShallowWaterField } from "../src/shallow-water-field.js";
 
 const flat = { heightAt: () => 0 };
 
+/** Flat ground at 0 for x < 0, a 1 m bank for x >= 0. */
+const bank = { heightAt: (x: number) => (x < 0 ? 0 : 1) };
+
 /** A paraboloid basin whose rim stands at `rim` metres, flat beyond it. */
 const basin = (rim: number) => ({
   heightAt: (x: number, z: number) => Math.min(rim, 0.02 * (x * x + z * z)),
@@ -128,6 +131,19 @@ describe("ShallowWaterField", () => {
     expect(total()).toBeCloseTo(held, 6);
     second?.release();
     expect(total()).toBeCloseTo(0, 6);
+  });
+
+  it("reads a pool's own level at its edge, and no water on the dry bank beside it", () => {
+    // A 0.5 m pool on x < 0 against a 1 m bank on x > 0; cell centres at -0.5 and 0.5.
+    const water = new ShallowWaterField({ ground: bank, resolution: 16, size: 16 });
+    for (let k = 0; k < water.depth.length; k++) if (k % 16 < 8) water.depth[k] = 0.5;
+    const shore = water.sample(-0.25, 0);
+    expect(shore?.height).toBeCloseTo(0.5, 6);
+    expect(shore?.depth).toBeCloseTo(0.25, 6);
+    const dry = water.sample(0.25, 0);
+    expect(dry?.depth).toBe(0);
+    expect(dry?.height).toBeCloseTo(0.75, 6);
+    expect(water.surfaceAt(0.25, 0)).toBeUndefined();
   });
 
   it("drains, recenters and answers the WaterBodies queries", () => {

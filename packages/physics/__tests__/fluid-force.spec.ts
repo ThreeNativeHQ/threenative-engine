@@ -145,6 +145,23 @@ describe("FluidForce3D", () => {
     water.detach();
   });
 
+  it("gives no lift to a crate resting on the dry bank beside a pool", async () => {
+    const { ctx, plugin } = await setup(0);
+    // A 0.5 m pool on x < 0 against a 1 m bank; the crate's near corners stand 0.25 m onto the bank.
+    const water = new ShallowWaterField({
+      ground: { heightAt: (x: number) => (x < 0 ? 0 : 1) },
+      resolution: 16,
+      size: 16,
+    });
+    for (let k = 0; k < water.depth.length; k++) if (k % 16 < 8) water.depth[k] = 0.5;
+    const { body } = crate(ctx, 0.75, 1.5, 500);
+    const coupling = new FluidForce3D({ body, fluid: water, hullPoints: corners, pointSpacing: 1 });
+    plugin.update?.(ctx, 1 / 60);
+    expect(coupling.submergedFraction).toBe(0);
+    expect(body.linearVelocity.y).toBe(0);
+    coupling.dispose();
+  });
+
   it("fails closed on a missing fluid, empty hull or negative drag", async () => {
     const { ctx } = await setup();
     const { body } = crate(ctx, 0, 0, 1);

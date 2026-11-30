@@ -504,8 +504,12 @@ export class ShallowWaterField {
     const j0 = Math.min(n - 2, Math.floor(fj));
     const a = fi - i0;
     const c = fj - j0;
-    let height = 0;
-    let depth = 0;
+    // The ground blends all four corners; the surface and the flow blend only the wet ones, so a
+    // dry bank beside a pool neither lifts the pool's level nor reads as water itself.
+    let ground = 0;
+    let surface = 0;
+    let body = 0;
+    let wet = 0;
     let vx = 0;
     let vz = 0;
     for (let q = 0; q < 4; q++) {
@@ -515,8 +519,11 @@ export class ShallowWaterField {
       if (w === 0) continue;
       const k = j * n + i;
       const d = this.depth[k] as number;
-      height += w * ((this.bottom[k] as number) + d + (this.occupied[k] as number));
-      depth += w * d;
+      ground += w * (this.bottom[k] as number);
+      if (d <= DRY) continue;
+      wet += w;
+      surface += w * ((this.bottom[k] as number) + d);
+      body += w * (this.occupied[k] as number);
       vx +=
         w *
         0.5 *
@@ -527,10 +534,12 @@ export class ShallowWaterField {
         0.5 *
         ((this.velocityZ[j * n + i] as number) + (this.velocityZ[(j + 1) * n + i] as number));
     }
-    out.height = height;
+    // `depth` is water only; `height` is the surface a body floats on, bodies included.
+    const depth = wet === 0 ? 0 : Math.max(0, surface / wet - ground);
+    out.height = depth === 0 ? ground : (surface + body) / wet;
     out.depth = depth;
-    out.velocity.x = vx;
-    out.velocity.z = vz;
+    out.velocity.x = depth === 0 ? 0 : vx / wet;
+    out.velocity.z = depth === 0 ? 0 : vz / wet;
     return out;
   }
 
