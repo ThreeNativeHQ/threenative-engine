@@ -2,7 +2,11 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test-support/temp-dir.js";
-import { checkCoreBoundary, checkWorkerGlobals } from "../check-core-boundary.js";
+import {
+  checkCoreBoundary,
+  checkScaffoldHygiene,
+  checkWorkerGlobals,
+} from "../check-core-boundary.js";
 
 const temporaryRoots: string[] = [];
 
@@ -207,6 +211,18 @@ describe("core boundary gate", () => {
 
     await expect(checkCoreBoundary(root)).resolves.toEqual([]);
   });
+
+  // The allowlist above is only as good as the tree it admits. A kit that reaches for a symbol
+  // nobody listed fails here in the unit lane, instead of an hour later in `build-artifacts`.
+  it(
+    "finds every real template's generated render source portable",
+    { timeout: 60_000 },
+    async () => {
+      await expect(
+        checkScaffoldHygiene(path.resolve(import.meta.dirname, "../..")),
+      ).resolves.toEqual([]);
+    },
+  );
 });
 
 describe("core reaches worker-missing globals only through platform.ts (PRD-752)", () => {

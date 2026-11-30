@@ -124,6 +124,13 @@ describe("capability recall gate", () => {
     );
   });
 
+  // A kit may be renamed; its corpus provenance may not silently rot. The shipped corpus is
+  // resolved here in the unit lane, so `budgets` cannot be the first job to notice.
+  it("should resolve every shipped corpus row against the tree", { timeout: 30_000 }, async () => {
+    const corpus = await loadCorpus();
+    await expect(resolveCorpusSources(corpus.rows)).resolves.toBeUndefined();
+  });
+
   it("should count a row as a miss when no expected symbol is returned", () => {
     const measurement = measureRecall([row()], manifestFile, (() => []) as CapabilitySearcher);
     expect(measurement.metrics.recallAtK).toBe(0);
