@@ -224,7 +224,7 @@ export class Effects {
     if (this.#sparkMesh.instanceColor !== null) this.#sparkMesh.instanceColor.needsUpdate = true;
   }
 
-  /** The area strike's column of light from the sky. */
+  /** The orbital strike's column of light from the sky. */
   column(at: Vector3, color: number): void {
     this.#top.set(at.x, 15, at.z);
     this.beam(this.#top, at, color, 0.5, 0.9);

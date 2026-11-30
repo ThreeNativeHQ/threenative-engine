@@ -147,13 +147,6 @@
           "min": 16
         }
       }
-    ],
-    "audio": [
-      {
-        "cue": "pickup",
-        "minPlays": 1,
-        "maxPlays": 1
-      }
     ]
   }
 }

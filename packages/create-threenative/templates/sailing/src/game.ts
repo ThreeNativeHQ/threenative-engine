@@ -31,12 +31,6 @@ const game = defineGame<GameState, IPhysicsContext>({
     sheets: { down: ["ArrowDown", "KeyS"], up: ["ArrowUp", "KeyW"] },
     // The loss path `playtests/fail.playtest.json` drives; deliberately not in the players' hint.
     capsize: { keys: ["KeyC"] },
-    // Playtest stations: each puts the ship on a point of sail (see `Sailing.ts`).
-    station1: { keys: ["Digit1"] },
-    station2: { keys: ["Digit2"] },
-    station3: { keys: ["Digit3"] },
-    station4: { keys: ["Digit4"] },
-    station5: { keys: ["Digit5"] },
     restart: { keys: ["KeyR"] },
   },
   plugins: [rapier({ gravity: { x: 0, y: -9.81, z: 0 } }), playtest()],

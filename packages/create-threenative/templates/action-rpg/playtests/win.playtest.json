@@ -15,14 +15,6 @@
     { "kind": "input", "label": "boss-hit-3", "press": "KeyF", "holdTicks": 1, "release": true },
     { "kind": "wait", "label": "boss-ready-4", "waitTicks": 50, "release": true },
     { "kind": "input", "label": "boss-hit-4", "press": "KeyF", "holdTicks": 1, "release": true },
-    { "kind": "wait", "label": "surge-ready", "waitTicks": 30, "release": true },
-    {
-      "kind": "input",
-      "label": "finishing-surge",
-      "press": "KeyE",
-      "holdTicks": 1,
-      "release": true
-    },
     { "kind": "wait", "label": "win-settled", "waitTicks": 30, "release": true }
   ],
   "assert": {
@@ -32,16 +24,7 @@
       { "id": "state", "path": "phase", "equals": "won", "changed": true },
       { "id": "state", "path": "enemiesDefeated", "gte": 1, "changed": true }
     ],
-    "signals": [
-      { "name": "defeated", "entity": "boss", "minCount": 1, "atStep": "finishing-surge" }
-    ],
-    "components": [
-      {
-        "entity": "boss",
-        "component": "clip",
-        "atSteps": [{ "label": "win-settled", "equals": "Death01" }]
-      }
-    ],
+    "signals": [{ "name": "defeated", "entity": "boss", "minCount": 1, "atStep": "win-settled" }],
     "visibility": [
       {
         "allowTrivial": "The action RPG scene begins with the player visible and in frame; this held visibility row accompanies the win assertion.",

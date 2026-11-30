@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildFixtureGlb } from "../../../test-support/generate-fixture-model.js";
 import { rgbaPng } from "../../../test-support/png.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
-import { sine, wavClip } from "../../assets/__tests__/audio-fixtures.js";
 import {
   assertNativeAssetsCompatible,
   assertNativeBundleCompatible,
@@ -170,14 +169,11 @@ describe("threenative build", () => {
       { install: false, target: "game", template: "starter" },
       root,
     );
-    // Exercise the audio worker pool with one WAV and no other asset passes.
-    const assets = path.join(target, "assets");
-    await rm(assets, { force: true, recursive: true });
-    await mkdir(assets);
-    await writeFile(
-      path.join(assets, "worker-pool.wav"),
-      wavClip({ frames: 4_410, sample: sine(440) }),
-    );
+    // Keep pickup.wav to exercise the audio worker pool without basis-heavy fixtures.
+    for (const name of await readdir(path.join(target, "assets"))) {
+      if (name !== "pickup.wav")
+        await rm(path.join(target, "assets", name), { force: true, recursive: true });
+    }
     await installDeterministicVite(target);
     const cli = path.resolve("packages/create-threenative/dist/threenative.js");
 

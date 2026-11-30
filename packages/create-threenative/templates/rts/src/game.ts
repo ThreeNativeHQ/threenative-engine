@@ -36,11 +36,6 @@ const game = defineGame<GameState, undefined>({
     idle: { keys: ["F4"] },
     moveOrder: { keys: ["KeyM"] },
     retreat: { keys: ["KeyV"] },
-    // The scene answers these stations only under the playtest runner.
-    stationTerrain: { keys: ["Digit6"] },
-    stationFormation: { keys: ["Digit7"] },
-    stationResearch: { keys: ["Digit8"] },
-    stationFog: { keys: ["Digit9"] },
     stopOrder: { keys: ["KeyS"] },
   },
   // `playtest()` installs the bridge a scenario needs to observe entities and state. Without it,

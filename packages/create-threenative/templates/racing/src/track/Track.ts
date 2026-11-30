@@ -11,8 +11,8 @@ import {
   Vector3,
 } from "three";
 import { Boost } from "../kart/boost.js";
-import { createMaterials } from "../render/materials.js";
-import { grandstand, tyreStackGeometry } from "../render/shapes.js";
+import { type IGrassMaps, createMaterials } from "../render/materials.js";
+import { grandstand, treeGeometry, tyreStackGeometry } from "../render/shapes.js";
 import type { GameState } from "../state.js";
 import { Checkline, type ChecklineId } from "./Checkline.js";
 import type { IRayHit, IntersectRay } from "./TrackSector.js";
@@ -201,17 +201,17 @@ function fixedTrimesh(
 }
 
 /** The ground is drawn this far below the height the road is laid to. A 5 m grid cannot follow a
- *  banked cross-section exactly, and where it errs high the ground shows through the tarmac in
+ *  banked cross-section exactly, and where it errs high the grass shows through the tarmac in
  *  patches; sinking it 30 cm turns that into a road bed standing proud of the field. */
 const TERRAIN_SINK = 0.3;
 
 /**
- * How far the ground collider sits below the drawn ground under the road.
+ * How far the grass collider sits below the drawn grass under the road.
  *
  * The 5 m ground grid can interpolate a few centimetres above the banked ribbon on a tight corner
- * even after {@link TERRAIN_SINK}; a wheel ray that finds it rides the ground and beaches the car.
+ * even after {@link TERRAIN_SINK}; a wheel ray that finds it rides the grass and beaches the car.
  * Under the ribbon that disagreement is hidden by the tarmac, so the collider is lowered there and
- * the drawn ground is left alone — outside the corridor the collider is the drawn surface exactly.
+ * the drawn grass is left alone — outside the corridor the collider is the drawn surface exactly.
  */
 const GROUND_CLEARANCE = 0.4;
 
@@ -278,13 +278,13 @@ function buildTerrain(ctx: TrackCtx, materials: ReturnType<typeof createMaterial
   geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  // The ground is a surface the wheels can stand on, not just a picture: a car that gets past the
+  // The grass is a surface the wheels can stand on, not just a picture: a car that gets past the
   // armco (a jump, or the rail's old floating collider) lands on it instead of falling to the
-  // rescue. One heightfield shares the drawn grid's samples, so the collider is the visible ground
+  // rescue. One heightfield shares the drawn grid's samples, so the collider is the visible grass
   // outside the ribbon and a clearance below it under the tarmac, where the 5 m grid could
   // otherwise interpolate above the banked road and beach the car. The field layer is deliberate:
-  // wheel rays scan it, and `TrackSector`'s road probe does not, so ground is not mistaken for road.
-  const ground = new Mesh(geometry, materials.ground);
+  // wheel rays scan it, and `TrackSector`'s road probe does not, so grass is not mistaken for road.
+  const ground = new Mesh(geometry, materials.grass);
   ground.receiveShadow = true;
   ctx.add(ground);
   const field = new Heightfield({
@@ -485,7 +485,7 @@ function buildKerbs(
  * centreline — so the inside follows the local radius and stops 1.2 m past the white line, while
  * the outside keeps the full run-off. The caller owns the **sign**: the returned distance is always
  * positive, and forgetting `side *` built both barriers on the right and none on the left — which
- * is exactly how a car left the circuit onto the ground.
+ * is exactly how a car left the circuit onto the grass.
  */
 function barrierOffset(station: IStation, side: 1 | -1): number {
   const curvature = station.sample.curvature;
@@ -536,7 +536,7 @@ function buildBarriers(
     ctx.add(armco);
 
     // The rail floats 40 cm above the ground and the car's chassis is lower than that: it drove
-    // under the rail. This wall starts below the drawn ground and ends at the rail's top, with both
+    // under the rail. This wall starts below the drawn grass and ends at the rail's top, with both
     // windings so a solver that culls back faces still meets it from the track. It is never drawn.
     const wall = coarse.map((station) => {
       const offset = side * barrierOffset(station, side);
@@ -804,6 +804,88 @@ function dressCircuit(
   }
   const tyreMesh = tyres.build({ castShadow: true, name: "tyre-walls" });
   if (tyreMesh !== undefined) ctx.add(tyreMesh);
+
+  let midX = 0;
+  let midZ = 0;
+  for (const station of all) {
+    midX += station.sample.point.x;
+    midZ += station.sample.point.z;
+  }
+  midX /= all.length;
+  midZ /= all.length;
+
+  // **Trees** beyond the circuit, on a seeded jitter so two captures frame the same world. The
+  // distance test is why a conifer never stands in the run-off.
+  const pine = treeGeometry();
+  const trunks = new InstancedBatch({ geometry: pine.trunk, material: materials.trunk });
+  const canopies = new InstancedBatch({ geometry: pine.canopy, material: materials.canopy });
+  let seed = 6132;
+  const jitter = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let index = 0; index < 190; index += 1) {
+    const angle = (index / 190) * Math.PI * 2 + jitter() * 0.09;
+    const reach = 230 + jitter() * 150;
+    const x = midX + Math.cos(angle) * reach;
+    const z = midZ + Math.sin(angle) * reach;
+    let near = Number.POSITIVE_INFINITY;
+    for (const station of all) {
+      const gap = (station.sample.point.x - x) ** 2 + (station.sample.point.z - z) ** 2;
+      if (gap < near) near = gap;
+    }
+    if (near < 36 * 36) continue;
+    const scale = 1.7 + jitter() * 2.4;
+    const placement = {
+      position: [x, terrainHeight(x, z), z] as [number, number, number],
+      rotation: [0, jitter() * Math.PI, 0] as [number, number, number],
+      scale: [scale, scale, scale] as [number, number, number],
+    };
+    trunks.place(placement);
+    canopies.place(placement);
+  }
+  for (const [batch, name] of [
+    [trunks, "treeline-trunks"],
+    [canopies, "treeline-canopies"],
+  ] as const) {
+    const mesh = batch.build({ castShadow: true, name });
+    if (mesh !== undefined) ctx.add(mesh);
+  }
+
+  // **Distant hills**, so the horizon has a shape instead of a line. Placed relative to the
+  // circuit's own centre and at least 380 m out: a fixed world coordinate here reads as a nearby
+  // wall the moment the circuit's layout or orientation changes, because the two stop agreeing on
+  // where "far away" is. Several boxes per hill, jittered in height and offset, so the skyline is
+  // a ridge rather than one flat-faced slab.
+  let hillSeed = 4021;
+  const hillJitter = (): number => {
+    hillSeed = (hillSeed * 1103515245 + 12345) & 0x7fffffff;
+    return hillSeed / 0x7fffffff;
+  };
+  // Small and far, and buried to three quarters of their own height: a box this close to the
+  // camera's forward view reads as a wall, not a hill, the moment it is tall enough to fill more
+  // than a sliver of the horizon. A real hill's silhouette is a low ridge, not a slab.
+  for (const [angle, radius, reach] of [
+    [0.15, 55, 620],
+    [1.9, 70, 660],
+    [3.4, 50, 640],
+    [5.0, 60, 700],
+  ] as const) {
+    const cx = midX + Math.cos(angle) * reach;
+    const cz = midZ + Math.sin(angle) * reach;
+    for (let lump = 0; lump < 4; lump += 1) {
+      const lumpRadius = radius * (0.6 + hillJitter() * 0.5);
+      const x = cx + (hillJitter() - 0.5) * radius * 2.2;
+      const z = cz + (hillJitter() - 0.5) * radius * 2.2;
+      const hill = new Mesh(
+        new BoxGeometry(lumpRadius * 2, lumpRadius, lumpRadius * 2),
+        materials.distant,
+      );
+      hill.rotation.y = hillJitter() * Math.PI;
+      hill.position.set(x, terrainHeight(x, z) - lumpRadius * 0.78, z);
+      ctx.add(hill);
+    }
+  }
 }
 
 export function gridPosition(slot: number, target: Vector3): Vector3 {
@@ -880,8 +962,8 @@ export interface ITrackBuild {
   readonly roadMeshes: readonly Mesh[];
 }
 
-export function buildTrack(ctx: TrackCtx): ITrackBuild {
-  const materials = createMaterials();
+export function buildTrack(ctx: TrackCtx, grass?: IGrassMaps): ITrackBuild {
+  const materials = createMaterials(grass);
   buildTerrain(ctx, materials);
   const all = buildRoad(ctx, materials);
   buildKerbs(ctx, all, materials);

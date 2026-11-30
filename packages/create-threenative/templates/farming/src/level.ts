@@ -60,6 +60,18 @@ export const SHOP_ZONE: IZone = { x: SHOP.x, z: SHOP.z - 1.8, radius: 2.4 };
 /** The fenced farm: the farmer walks inside this box. */
 export const BOUNDS = { minX: -22, maxX: 22, minZ: -21, maxZ: 14 } as const;
 
+/** Trees on the far side of the fence, as [x, z, scale]. */
+export const TREES: readonly (readonly [number, number, number])[] = [
+  [-26, -14, 1.3],
+  [-27, 2, 1.1],
+  [-25, 9, 1.4],
+  [26, -12, 1.2],
+  [27, 4, 1.4],
+  [25, 11, 1.1],
+  [-12, -24, 1.2],
+  [14, -25, 1.4],
+];
+
 export function inZone(zone: IZone, x: number, z: number): boolean {
   return Math.hypot(x - zone.x, z - zone.z) <= zone.radius;
 }

@@ -41,7 +41,7 @@
         "component": "groundY",
         "gte": -0.3,
         "lte": 0.3,
-        "allowTrivial": "The capsule's origin is the waist, so a ground line near zero after 300 ticks proves the hero stands on the floor on the native host too."
+        "allowTrivial": "The capsule's origin is the waist, so a ground line near zero after 300 ticks proves the hero stands on the island floor on the native host too."
       }
     ],
     "movement": {

@@ -1,7 +1,7 @@
 {
   "name": "sailing",
   "title": "Sailing",
-  "blurb": "A grey-grid sailing passage: wind direction, points of sail, a no-go zone to tack out of, cloth sails, buoyancy and four ordered marks.",
+  "blurb": "A wind-and-wave sailing starter with buoyancy, ordered course buoys, and a ship you can reshape.",
   "genre": "sailing",
   "aliases": [
     "sailing",

@@ -4,8 +4,6 @@ Kit-specific facts moved out of the kit `AGENTS.md`. Shared conventions: `conven
 
 ## Ownership
 
-Reference game: casino-defender (waves, wave gate, targeting, three-level upgrades, bounty, leak costs lives). Cards: `engine_search_references {situation: "casino-defender"}`; each borrowed rule cites its card line in a source comment, and every number without one is kit tuning.
-
 This repository owns the road, pads, enemies, towers, economy, waves, HUD, and look; `src/game.ts` is portable and React mounts only from `src/main.ts`.
 
 
@@ -26,4 +24,4 @@ The shared look comes from core through `src/render/quality.ts`; the filmic curv
 
 ## Optional multiplayer transport
 
-Kit facts: `1`-`4` arm a tower and a click picks a pad, `B` builds on the best free pad, `Space` launches a wave, `U`/`X` upgrade or recycle, `F` fires the strike, `P` pauses, `H` opens the field guide, `R` restarts; right-drag, the wheel and `Q`/`E` move the camera. Four towers (Sentry, Mortar, Arc coil, Cryo) have three levels and three targeting modes, Heavy bosses arrive on waves 6 and 12, and one area strike recharges every 30 s. The grid and atmosphere are procedural. Towers and heavy tracked enemies use primitives. Standard and fast humanoids use `assets/mannequin-combat.glb` and play Quaternius clips in `src/enemies/Enemy.ts`.
+Kit facts: `1`-`4` arm a tower and a click picks a pad, `B` builds on the best free pad, `Space` launches a wave, `U`/`X` upgrade or recycle, `F` fires the strike, `P` pauses, `H` opens the field guide, `R` restarts; right-drag, the wheel and `Q`/`E` move the camera. Four towers (Sentry, Mortar, Arc coil, Cryo) have three levels and three targeting modes, Titans arrive on waves 6 and 12, and one orbital strike recharges every 30 s. The only texture is the Poly Haven CC0 sky; every tower and enemy is built in `src/render/shapes.ts`.

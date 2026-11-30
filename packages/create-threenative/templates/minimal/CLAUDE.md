@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Movement Sandbox, the minimal template)
+# AGENTS.md — __PROJECT_NAME__ (Minimal, the minimal template)
 
-Walk and jump around a physics test arena. Routing words: minimal, movement-sandbox. `CLAUDE.md` is a copy of this file.
+The smallest ThreeNative project for learning the framework and building from scratch. Routing words: minimal, movement-sandbox. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,15 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `render/`, `scenes/`, `state.ts`.
-8 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+7 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-minimal.md`.
 <!-- /shared -->
 
-No React or Tailwind. `src/entities/Player.ts` drives `assets/mannequin-combat.glb` through `SkeletalMesh3D`; the arena is one `Group` given to `buildStaticColliders`; `src/render/camera.ts` follows from `afterPhysics`.
+No React or Tailwind. `src/entities/Player.ts` drives `assets/mannequin.glb` through `SkeletalMesh3D`; the arena is one `Group` given to `buildStaticColliders`; `src/render/camera.ts` follows from `afterPhysics`.
 On a touch-primary device `src/render/touch-controls.ts` adds a stick and a jump button; keep the keyboard mapping as the desktop fallback. Use portable `ctx` and Three.js: this template targets every platform.
-
-Keys: WASD/arrows move; Space jumps.
 
 <!-- shared: kit-commands -->
 ## Commands

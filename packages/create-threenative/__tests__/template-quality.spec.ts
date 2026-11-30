@@ -192,9 +192,6 @@ describe("template quality tiers", () => {
         const renderer = {
           kind: "webgpu",
           raw: {},
-          // The lab's filmic output can be installed directly when no post stages are requested.
-          setOutputNode: vi.fn(),
-          clearOutputNode: vi.fn(),
           // A working chain runs what it was asked for; a kit that fails closed when its own
           // stage is missing (rain) must see it applied, as it would on a real renderer.
           createRenderChain: (options?: { request?: { stages?: readonly string[] } }) => ({
@@ -204,13 +201,7 @@ describe("template quality tiers", () => {
         };
         const reported = (environment: Parameters<typeof post.setupPost>[3]): string => {
           info.mockClear();
-          const postProcessing = post.setupPost(
-            renderer,
-            new Scene(),
-            new PerspectiveCamera(),
-            environment,
-          );
-          postProcessing.dispose?.();
+          post.setupPost(renderer, new Scene(), new PerspectiveCamera(), environment);
           // The chain prints its own report after the tier line, so pick that line out.
           return (
             info.mock.calls

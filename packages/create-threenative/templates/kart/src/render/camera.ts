@@ -12,7 +12,7 @@ import type { Kart } from "../entities/Kart.js";
 export const CHASE = {
   /** Metres behind and above the kart, and how far ahead of it the camera looks. */
   behind: 6.2,
-  height: 2.9,
+  height: 2.3,
   ahead: 5,
   lookHeight: 0.9,
   fov: 62,

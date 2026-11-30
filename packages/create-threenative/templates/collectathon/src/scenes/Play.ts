@@ -14,32 +14,28 @@ import {
   buildStaticColliders,
 } from "@threenative/physics";
 import { type DataTexture, Euler, type PerspectiveCamera, Vector3 } from "three";
-import {
-  FOOT_OFFSET,
-  type GameCtx,
-  HERO_FEEL,
-  Hero,
-  type IMannequin,
-  WORLD_LAYER,
-} from "../entities/Hero.js";
+import { FOOT_OFFSET, type GameCtx, HERO_FEEL, Hero, WORLD_LAYER } from "../entities/Hero.js";
 import { Pickup } from "../entities/Pickup.js";
 import { Walker, type WalkerKind } from "../entities/Walker.js";
-import { COURSE, type ICourse, buildCourse } from "../level/Course.js";
+import { COURSE, type ICourse, buildCourse, makeRng } from "../level/Course.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { type WallProbe, createOrbitCamera } from "../render/camera.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
-import { setupPost } from "../render/postprocessing.js";
+import { postTier, setupPost } from "../render/postprocessing.js";
+import { GRASS_SHARE } from "../render/quality.js";
 import { setupSky, skyPixels, skyTexture } from "../render/sky.js";
+import { loadSurfaces, updateSurfaceSampling } from "../render/surface.js";
 import { TouchControls } from "../render/touch-controls.js";
+import { primeRipplePixels, ripplePixels } from "../render/water.js";
 import { type GameState, HUD_PILL } from "../state.js";
 
 export type { GameCtx };
 
 const WEDGES = 8;
-/** All three stars: the summit, the eight red gems and the wall-kick shaft. */
-const STARS = 3;
+/** All three Sunseeds: the summit, the eight red gems and the wall-kick shaft. */
+const SEEDS = 3;
 const JUMPS: ReadonlySet<string> = new Set([
   "single",
   "double",
@@ -66,8 +62,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     landings: 0,
     paused: false,
     respawns: 0,
-    starTotal: STARS,
-    stars: 0,
+    seedTotal: SEEDS,
+    seeds: 0,
     toast: "",
     uiReady: false,
     wallHits: 0,
@@ -90,48 +86,54 @@ export class Play extends Scene<GameState, IPhysicsContext> {
    * `enter()` then re-reads every placed transform.
    */
   override async load(ctx: GameCtx): Promise<void> {
-    // The cover first, before the model and the course: the page shows its CSS cover until the
+    // The cover first, before the surfaces and the course: the page shows its CSS cover until the
     // canvas draws this one, so nothing else may reach the screen in between.
     this.#loading = createLoadingScreen(ctx);
     // The HUD is page UI the cover cannot hide, so it waits for the same readiness.
     void ctx.startup.whenReady().then(() => ctx.state.set({ loaded: true }));
     // The sky is the same every run of this build: paint it once, then read the pixels back. A first
-    // visit paints it (~600 ms on a laptop) while the model downloads, not after it.
-    const [mannequin, painted] = await Promise.all([
-      ctx.assets.model<IMannequin>("mannequin-combat.glb"),
-      ctx.assets.memo("sky", () => ({ fill: skyPixels(0.3, 128), sky: skyPixels() })),
+    // visit paints it (~600 ms on a laptop) while the surface textures download, not after them.
+    const [surfaces, painted] = await Promise.all([
+      loadSurfaces(ctx.assets),
+      ctx.assets.memo("sky", () => ({
+        fill: skyPixels(0.3, 128),
+        ripples: ripplePixels(),
+        sky: skyPixels(),
+      })),
     ]);
+    primeRipplePixels(painted.ripples);
     this.#sky = skyTexture(1, 2048, painted.sky);
     this.#fill = skyTexture(0.3, 128, painted.fill);
     setupSky(ctx.scene, this.#sky, this.#fill);
-    const course = buildCourse();
+    const tier = postTier({
+      gpuClass: ctx.renderer.gpuClass?.class,
+      mobile: isMobile(),
+      software: ctx.renderer.softwareAdapter !== undefined,
+    });
+    // The island is the same every run of this build: the first run draws it, a repeat reads it
+    // back from `ctx.assets.memo` (~105 ms of the load on a laptop).
+    const course = await buildCourse(makeRng(6402), surfaces, GRASS_SHARE[tier], ctx.assets.memo);
     this.#course = course;
     ctx.add(course.group);
     ctx.entities.add("course", { debug: () => course.audit });
     const hit = { normal: new Vector3(), position: new Vector3() };
     this.#hero = ctx.entities.add(
       "player",
-      new Hero(
-        ctx,
-        mannequin,
-        course.spawn,
-        (from, to) => {
-          const found = ctx.physics.directSpaceState.intersectRay({
-            collisionMask: WORLD_LAYER,
-            from,
-            to,
-          });
-          // A ray that starts inside a box (the orbiting deck rising through an airborne hero) hits
-          // at distance 0 with a zero normal. That is no wall, and its normal would divide to NaN.
-          if (found === undefined) return undefined;
-          const n = found.normal;
-          if (n.x * n.x + n.y * n.y + n.z * n.z < 0.25) return undefined;
-          hit.position.set(found.position.x, found.position.y, found.position.z);
-          hit.normal.set(found.normal.x, found.normal.y, found.normal.z);
-          return hit;
-        },
-        COURSE.seaLevel,
-      ),
+      new Hero(ctx, course.spawn, (from, to) => {
+        const found = ctx.physics.directSpaceState.intersectRay({
+          collisionMask: WORLD_LAYER,
+          from,
+          to,
+        });
+        // A ray that starts inside a box (the orbiting deck rising through an airborne hero) hits
+        // at distance 0 with a zero normal. That is no wall, and its normal would divide to NaN.
+        if (found === undefined) return undefined;
+        const n = found.normal;
+        if (n.x * n.x + n.y * n.y + n.z * n.z < 0.25) return undefined;
+        hit.position.set(found.position.x, found.position.y, found.position.z);
+        hit.normal.set(found.normal.x, found.normal.y, found.normal.z);
+        return hit;
+      }),
     );
     const add = (name: string, pickup: Pickup): void => {
       ctx.add(pickup.mesh);
@@ -140,9 +142,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     };
     course.coins.forEach((at, i) => add(`coin.${i}`, new Pickup("coin", at)));
     course.gems.forEach((at, i) => add(`gem.${i}`, new Pickup("gem", at)));
-    for (const [name, at] of Object.entries(course.stars))
-      add(`star.${name}`, new Pickup("star", at, name));
-    // Walkers are named `<kind>.<i>`: `walker.0`, `hopper.1`, `spiked.0`.
+    for (const [name, at] of Object.entries(course.seeds))
+      add(`seed.${name}`, new Pickup("seed", at, name));
+    // Bumblets keep the `walker.<i>` names the scenarios place; the others are `hopper.<i>`, `thornback.<i>`.
     for (const [kind, homes] of Object.entries(course.walkers) as [
       WalkerKind,
       ICourse["walkers"][WalkerKind],
@@ -150,7 +152,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       homes.forEach((at, i) => {
         const walker = new Walker(kind, at, i * 1.7, course.ground);
         ctx.add(walker.mesh);
-        ctx.entities.add(`${kind}.${i}`, walker);
+        ctx.entities.add(`${kind === "bumblet" ? "walker" : kind}.${i}`, walker);
         this.#walkers.push(walker);
       });
     }
@@ -167,6 +169,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       loading === undefined
     )
       throw new Error("Play.enter ran before load() built the course.");
+    ctx.beforeRender(() => {
+      updateSurfaceSampling(
+        ctx.renderer.temporalUpscale?.() === true ? ctx.renderer.surface().resolutionScale : 1,
+      );
+    });
     // `userData.solid` marks exactly the walkable meshes in `level/Course.ts`. The shaft's walls
     // reach 16 m, so the default 4.5 m reachable ceiling is raised to keep their tops solid.
     buildStaticColliders(ctx, course.group, {
@@ -234,6 +241,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       orbit.update(hero.mesh.position, hero.body.velocity, dt, probe);
       rayClear = probe(camera.position, hero.mesh.position) === undefined;
       lighting.follow(hero.mesh.position, camera.getWorldDirection(shadowForward));
+      course.meadow.update(camera.position);
     });
 
     // Effects: four pooled emitters, every look parameter in `render/effects.ts`.
@@ -276,7 +284,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
 
     let coins = 0;
     let gems = 0;
-    let stars = 0;
+    let seeds = 0;
     let won = false;
     let defeated = 0;
     let wedges = WEDGES;
@@ -302,21 +310,21 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       defeated += 1;
       emitPlaytestEvent({ entity: "player", name: how });
     };
-    // Ticks a star sat under the HUD pill: each one fades the pill through `hudFaded`.
+    // Ticks a Sunseed sat under the HUD pill: each one fades the pill through `hudFaded`.
     const hud = { under: 0 };
     ctx.entities.add("hud", { debug: () => ({ ...hud }) });
-    const starAt = new Vector3();
-    const starUnderHud = (width: number, height: number): boolean => {
+    const seedAt = new Vector3();
+    const seedUnderHud = (width: number, height: number): boolean => {
       camera.updateMatrixWorld();
       return this.#pickups.some((pickup) => {
-        if (pickup.kind !== "star" || pickup.taken) return false;
-        const depth = -starAt.copy(pickup.mesh.position).applyMatrix4(camera.matrixWorldInverse).z;
+        if (pickup.kind !== "seed" || pickup.taken) return false;
+        const depth = -seedAt.copy(pickup.mesh.position).applyMatrix4(camera.matrixWorldInverse).z;
         if (depth <= camera.near) return false;
-        // The star and its halo reach about a metre from its centre.
+        // The seed and its halo reach about a metre from its centre.
         const r = lodPixelScale(camera, height, depth);
-        starAt.copy(pickup.mesh.position).project(camera);
-        const x = ((starAt.x + 1) / 2) * width;
-        const y = ((1 - starAt.y) / 2) * height;
+        seedAt.copy(pickup.mesh.position).project(camera);
+        const x = ((seedAt.x + 1) / 2) * width;
+        const y = ((1 - seedAt.y) / 2) * height;
         return (
           x + r > HUD_PILL.left &&
           x - r < HUD_PILL.left + HUD_PILL.width &&
@@ -399,18 +407,18 @@ export class Play extends Scene<GameState, IPhysicsContext> {
           gems += 1;
           toast(`RED GEM ${gems}/8`);
           if (gems === 8) {
-            stars += 1;
-            toast("STAR!", 2.4);
+            seeds += 1;
+            toast("SUNSEED!", 2.4);
           }
         } else {
-          stars += 1;
-          toast("STAR!", 2.4);
+          seeds += 1;
+          toast("SUNSEED!", 2.4);
         }
       }
 
-      // The course is clear the moment the third star is held: the HUD banner is the one win
+      // The course is clear the moment the third Sunseed is held: the HUD banner is the one win
       // surface and the state carries it, so a scenario asserts the end instead of inferring it.
-      if (!won && stars === STARS) {
+      if (!won && seeds === SEEDS) {
         won = true;
         emitPlaytestEvent({ entity: "player", name: "won" });
       }
@@ -435,7 +443,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         } else if (hero.hurtTimer === 0) {
           wedges -= 1;
           hero.knockBack(w);
-          // A stomp on a spiked walker lands on its spikes.
+          // A stomp on a thornback lands on its spikes.
           if (stomp) emitPlaytestEvent({ entity: "player", name: "spiked" });
           emitPlaytestEvent({ entity: "player", name: "hurt" });
           toast(stomp ? "SPIKES!" : "OUCH!", 0.9);
@@ -447,12 +455,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
           checkpoint = i;
       });
       if (at.y < HERO_FEEL.killPlane) respawn();
-      // Out of breath: the water is a fail state too, one wedge and back to the checkpoint.
-      if (hero.swimTime > HERO_FEEL.swim.breath) {
-        wedges -= 1;
-        respawn();
-        toast("OUT OF BREATH", 1.6);
-      }
       if (wedges <= 0) {
         wedges = WEDGES;
         respawn();
@@ -463,7 +465,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         frameCtx.state.set({ toast: "" });
       }
 
-      const under = starUnderHud(frameCtx.viewport.size.width, frameCtx.viewport.size.height);
+      const under = seedUnderHud(frameCtx.viewport.size.width, frameCtx.viewport.size.height);
       statePatch.hudFaded = under;
       hud.under += under ? 1 : 0;
       statePatch.action = hero.action;
@@ -474,7 +476,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       statePatch.grounded = hero.grounded;
       statePatch.landings = hero.landings;
       statePatch.respawns = respawns;
-      statePatch.stars = stars;
+      statePatch.seeds = seeds;
       statePatch.wallHits = hero.wallHits;
       statePatch.wedges = wedges;
       statePatch.won = won;

@@ -14,14 +14,14 @@ export const FLICKER_FEEL = {
   /** Its body's height over the floor while it hovers and circles. */
   hover: 1.9,
   orbitRadius: 3.6,
-  /** Radians per second round the hero. */
+  /** Radians per second round Wren. */
   orbitSpeed: 1.3,
   circleTime: 2.2,
   /** Wings spread, eyes red, hold: the tell before the swoop. */
   telegraph: 0.6,
   swoopSpeed: 8,
   swoopTime: 0.9,
-  /** Its body's height at the bottom of the dive: the hero's chest. */
+  /** Its body's height at the bottom of the dive: Wren's chest. */
   swoopLow: 0.9,
   climbTime: 0.8,
   /** A swoop the shield turns stuns it this long, low enough to cut. */
@@ -33,7 +33,7 @@ export const FLICKER_FEEL = {
 export type FlickerState = "idle" | "circle" | "telegraph" | "swoop" | "climb" | "hurt" | "dead";
 
 /**
- * A bat that circles the hero out of reach, then telegraphs and swoops through where she stood. The
+ * A bat that circles Wren out of reach, then telegraphs and swoops through where she stood. The
  * swoop costs a half-heart unless the shield turns it, which knocks it down dazed. It flies: its
  * body has no gravity, and it steers by setting the velocity that carries it to this step's goal.
  */
@@ -47,7 +47,7 @@ export class Flicker implements ITarget {
   health: number = FLICKER_FEEL.health;
   telegraphs = 0;
   swoops = 0;
-  /** Swoops that cost the hero a half-heart, and swoops her shield turned. */
+  /** Swoops that cost Wren a half-heart, and swoops her shield turned. */
   struck = 0;
   bounced = 0;
   #home = new Vector3();
@@ -152,7 +152,7 @@ export class Flicker implements ITarget {
         }
         break;
       case "swoop": {
-        // Straight through where the hero stood, dropping to her chest at the middle of the dive.
+        // Straight through where Wren stood, dropping to her chest at the middle of the dive.
         const u = this.#timer / feel.swoopTime;
         this.#goal
           .copy(at)

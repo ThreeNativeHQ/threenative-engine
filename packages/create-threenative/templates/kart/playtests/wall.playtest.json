@@ -98,7 +98,7 @@
         "entity": "player",
         "component": "longestAir",
         "gte": 0.4,
-        "allowTrivial": "The kicker before the water dip throws the kart into the air for at least 0.4 s."
+        "allowTrivial": "The kicker before the creek throws the kart into the air for at least 0.4 s."
       },
       {
         "entity": "player",

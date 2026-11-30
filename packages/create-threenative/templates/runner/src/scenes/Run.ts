@@ -10,7 +10,7 @@ import {
   isTouchscreenAvailable,
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
-import { type PerspectiveCamera, Vector3 } from "three";
+import { type PerspectiveCamera, type Texture, Vector3 } from "three";
 import { HITBOX, type IRunnerModel, Runner } from "../entities/Runner.js";
 import type { RunnerPhysics } from "../physics.js";
 import { chaseRunner, setupCamera } from "../render/camera.js";
@@ -26,15 +26,13 @@ import {
   materialLightingEnabled,
 } from "../render/quality.js";
 import { OBSTACLE_SIZE } from "../render/shapes.js";
-import { setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, INITIAL_STATE } from "../state.js";
 import { Track } from "../track.js";
 
 export type GameCtx = ICtx<GameState, RunnerPhysics>;
 
-// Run speed rises toward a cap: subway-surfers-unity speed-ramp-stretching-timer, Scripts/GameDifficultyManager.cs:7-12
-// (10 to 27 m/s in stepped gains there). The kit ramps smoothly, and 11, 26 and 0.25 are kit tuning.
 const START_SPEED = 11;
 const TOP_SPEED = 26;
 /** Metres per second gained per second run. Reach top speed at about a minute. */
@@ -46,16 +44,21 @@ export class Run extends Scene<GameState, RunnerPhysics> {
   static override readonly initialState = INITIAL_STATE;
 
   #model: IRunnerModel | undefined;
+  #sky: Texture | undefined;
 
   #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    this.#model = await ctx.assets.model<IRunnerModel>("mannequin-combat.glb");
+    [this.#model, this.#sky] = await Promise.all([
+      ctx.assets.model<IRunnerModel>("mannequin.glb"),
+      // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
+      SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
+    ]);
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -67,8 +70,8 @@ export class Run extends Scene<GameState, RunnerPhysics> {
 
   override enter(ctx: GameCtx): SceneFrame<GameState, RunnerPhysics> {
     if (this.#model === undefined)
-      throw new Error("Run.enter ran before load() loaded mannequin-combat.glb.");
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+      throw new Error("Run.enter ran before load() loaded mannequin.glb.");
+    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -177,7 +180,6 @@ export class Run extends Scene<GameState, RunnerPhysics> {
         distance += speed * dt;
         runner.update(frameCtx, dt, distance, touch);
         track.advance(chunkContext, distance);
-        // A head-on hit ends the run and stops forward motion: subway-surfers-unity end-of-run-lock, Scripts/GameManager.cs:51, Scripts/ForceReceiver.cs:91.
         if (runner.crashed) {
           status = "CRASHED";
           shake.trigger();
@@ -197,7 +199,7 @@ export class Run extends Scene<GameState, RunnerPhysics> {
             }
           }
         }
-      } else runner.updateCrashPose(dt);
+      }
       dust.visible = status === "RUNNING";
 
       const previous = frameCtx.state.getState();

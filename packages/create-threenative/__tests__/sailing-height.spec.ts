@@ -70,7 +70,7 @@ describe("Sailing chase camera startup", () => {
     followShip(camera, initialTarget, 0, 1 / 60, seaAtCamera);
 
     expect(camera.position.toArray()).toEqual([2.3, 9.5, 15.8]);
-    const aim = new Vector3(0, 2.34, 1.8);
+    const aim = new Vector3(0, 2.14, 1.8);
     const expectedDirection = aim.sub(camera.position).normalize();
     expect(camera.getWorldDirection(new Vector3()).distanceTo(expectedDirection)).toBeLessThan(
       1e-12,

@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Melee RPG, the action-rpg kit)
+# AGENTS.md — __PROJECT_NAME__ (Action RPG, the action-rpg kit)
 
-Fight through three rooms with melee attacks, a temporary damage boost, rolls, loot and equipment. Routing words: action-rpg, diablo, arpg, hack-and-slash, dungeon-crawler, gothic-ii, gothic 2. `CLAUDE.md` is a copy of this file.
+A three-room grid dungeon of mannequin fighters: melee, the Arcane Surge, loot, equipment, persistence, and a real character sheet. Routing words: action-rpg, diablo, arpg, hack-and-slash, dungeon-crawler, gothic-ii, gothic 2. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,13 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `abilities/`, `conventions.ts`, `entities/`, `game.ts`, `items/`, `loot/`, `main.ts`, `playtest-events.ts`, `progress.ts`, `render/`, `scenes/`, `state.ts`, `stats/`, `ui/`.
-12 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+11 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-action-rpg.md`.
 <!-- /shared -->
 
 This game owns dungeon, combat, stats, inventory, persistence and look; `src/game.ts` is portable, `src/main.ts` the web React mount.
-Keys: WASD/arrows move; Space/F attack; E damage boost; Shift roll; Q/U equip toggle; C/R checkpoint.
+Keys: WASD/arrows move; Space/F attack; E Arcane Surge; Shift roll; Q/U equip toggle; C/R checkpoint.
 
 <!-- shared: kit-commands -->
 ## Commands

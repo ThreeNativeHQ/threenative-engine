@@ -26,7 +26,6 @@ const MELEE_RANGE = 1.45;
 const SWING = 0.4;
 
 interface IEnemyOptions {
-  readonly armour?: number;
   readonly boss?: boolean;
   readonly health?: number;
   readonly onAttack: (amount: number) => void;
@@ -35,7 +34,6 @@ interface IEnemyOptions {
 
 export class Enemy extends Fighter {
   readonly body: CharacterBody3D;
-  readonly armour: number;
   readonly boss: boolean;
   /** The body handle's id, read once: the body is disposed on death and the map key outlives it. */
   readonly id: number;
@@ -66,7 +64,6 @@ export class Enemy extends Fighter {
       halfExtent: options.boss === true ? BOSS_HALF_HEIGHT + BOSS_RADIUS : HALF_HEIGHT + RADIUS,
       ...(options.boss === true ? { scale: BOSS_SCALE } : {}),
     });
-    this.armour = options.armour ?? 0;
     this.boss = options.boss ?? false;
     this.health = options.health ?? (this.boss ? 64 : 28);
     this.#onAttack = options.onAttack;
@@ -161,18 +158,6 @@ export class Enemy extends Fighter {
     this.animateRig(dt, heading, direction.length());
   }
 
-  /** Resolves this kit's one melee damage type before health and hit reactions. */
-  meleeDamage(strengthAndWeapon: number, glancing: boolean): number {
-    // Gothic II melee-damage-rolls: negative protection is immune (common/game/damagecalculator.cpp:149).
-    if (this.armour < 0) return 0;
-    // Strength and weapon damage share one protection value (common/game/damagecalculator.cpp:159).
-    const mitigated = Math.max(0, strengthAndWeapon - this.armour);
-    // A failed talent roll deals one tenth after mitigation (common/game/damagecalculator.cpp:161).
-    const damage = glancing ? Math.trunc((mitigated - 1) / 10) : mitigated;
-    // The minimum applies after mitigation to hits that were not immune (common/game/damagecalculator.h:13).
-    return Math.max(5, damage);
-  }
-
   takeDamage(amount: number): boolean {
     if (!this.alive || !Number.isFinite(amount) || amount <= 0) return false;
     this.health = Math.max(0, this.health - amount);
@@ -194,7 +179,6 @@ export class Enemy extends Fighter {
     return {
       action: this.action,
       alive: this.alive,
-      clip: this.character.current,
       boss: this.boss,
       health: this.health,
       lineOfSight: this.lineOfSight,
