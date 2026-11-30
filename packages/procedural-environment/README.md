@@ -46,7 +46,7 @@ under `src/`, `vendor/`, or `scans/` rebuild the package and reload the viewer.
 ### Desert Courtyard
 
 Open **Desert Courtyard → Scenes → Sandstone Market** for the complete market map. The same
-collection contains its nine component GLBs. Open **Realistic → Desert Courtyard Editor**
+collection contains its ten component GLBs. Open **Realistic → Desert Courtyard Editor**
 to change dimensions, switch the stair side wall, or choose a finish. The **Docs** tab shows
 the bake call and material slots.
 The stone and wood finishes use embedded, compressed [Poly Haven scans](scans/credits.json).
@@ -59,6 +59,7 @@ a wall run or floor.
 | --- | --- |
 | Wall, arch, window, parapet | Seat adjacent modules at `snap-left` and `snap-right`. Each node's local +Z points out of its edge. Place the parapet's origin at a bay's `snap-top`. |
 | Stairway and paving | The stairs rise towards −Z from the lower `snap-front` to the upper `snap-back`. The paving's four edge nodes sit at the walkable surface, y = 0. |
+| Timber eaves | Align `mount-back` with the facade. The braces project along +Z. |
 | Dome, crate, fan palm | Place each origin on its support surface. Stack crates at `snap-top`. The palm uses the existing Arbor fan-palm preset. |
 
 ```ts

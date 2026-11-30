@@ -1,5 +1,6 @@
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect, it } from "vitest";
 import {
   assertValidSelfContainedGlb,
@@ -71,7 +72,7 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(460);
+    expect(lib.length).toBe(461);
 
     const combined = [
       ...core.map((s) => ({
@@ -108,7 +109,11 @@ describe("seed-cf-procedural-catalog", () => {
     expect(item.prompt).toMatch(/^Sandstone Market \(Scenes; desert-courtyard;/u);
     const bytes = await bakeDescriptorBytes(item);
     assertValidSelfContainedGlb(item.slug, bytes);
-    const document = await new NodeIO().registerExtensions(ALL_EXTENSIONS).readBinary(bytes);
+    await MeshoptDecoder.ready;
+    const document = await new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
+      .readBinary(bytes);
     const root = document.getRoot();
     expect(root.listScenes().map((scene) => scene.getName())).toEqual([item.slug]);
     expect(
@@ -116,7 +121,18 @@ describe("seed-cf-procedural-catalog", () => {
         .listMaterials()
         .map((material) => material.getName())
         .sort(),
-    ).toEqual(["bark", "foliage", "iron", "masonry", "paving", "plaster", "sandstone", "wood"]);
+    ).toEqual([
+      "bark",
+      "dust",
+      "foliage",
+      "iron",
+      "masonry",
+      "paving",
+      "plaster",
+      "sandstone",
+      "tread",
+      "wood",
+    ]);
     expect(root.listTextures().length).toBeGreaterThan(12);
   });
 

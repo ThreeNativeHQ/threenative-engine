@@ -431,7 +431,9 @@ export async function bakeDescriptorBytes(
       const first = bakes[0];
       if (!first) throw new Error(`${item.slug}: bake returned no outputs`);
       const baked = new Uint8Array(await readFile(first.path));
-      bytes = baked.byteLength > COMPRESS_THRESHOLD_BYTES ? await compressGlb(baked) : baked;
+      const compress =
+        item.id === desertCourtyardScene.id || baked.byteLength > COMPRESS_THRESHOLD_BYTES;
+      bytes = compress ? await compressGlb(baked) : baked;
     } finally {
       if (ownDir !== undefined) await rm(ownDir, { force: true, recursive: true });
     }

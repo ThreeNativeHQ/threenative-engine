@@ -155,7 +155,7 @@
     }
   },
   "desertCourtyard": {
-    "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPGs resized to 512 px square. Vendored WebP q86 diffuse, q88 normal and q82 roughness. Sandstone albedo desaturated and plaster shadows lifted to keep the kit in a dry, sun-bleached palette.",
+    "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPGs resized to 512 px square. Vendored WebP q86 diffuse, q88 normal and q82 roughness. Sandstone albedo desaturated and plaster shadows lifted to keep the kit in a dry, sun-bleached palette. Rock Face 03 and Sandy Gravel use 512 px WebP q87. Rock Face 03 albedo is lifted and desaturated.",
     "surfaces": {
       "white_rough_plaster": {
         "url": "https://polyhaven.com/a/white_rough_plaster",
@@ -171,6 +171,14 @@
       },
       "rock_tile_floor": {
         "url": "https://polyhaven.com/a/rock_tile_floor",
+        "author": "Charlotte Baglioni"
+      },
+      "rock_face_03": {
+        "url": "https://polyhaven.com/a/rock_face_03",
+        "author": "Dario Barresi and Rico Cilliers"
+      },
+      "sandy_gravel": {
+        "url": "https://polyhaven.com/a/sandy_gravel",
         "author": "Charlotte Baglioni"
       }
     }

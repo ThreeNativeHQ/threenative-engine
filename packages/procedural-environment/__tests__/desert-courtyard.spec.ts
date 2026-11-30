@@ -15,6 +15,7 @@ async function glb(file: string) {
       name: string;
       pbrMetallicRoughness: { baseColorTexture?: object; roughnessFactor: number };
     }[];
+    meshes: { primitives: { attributes: { POSITION: number; COLOR_0?: number } }[] }[];
     nodes: { name: string; matrix?: number[]; translation?: number[] }[];
   };
   const bin = bytes.subarray(28 + length);
@@ -69,7 +70,38 @@ describe("Desert Courtyard modules", () => {
     expect(paving.bounds.max[1]).toBeCloseTo(0, 6);
     expect(stairs.bounds.min[0]).toBeCloseTo(-0.825);
     expect(stairs.bounds.max[0]).toBeGreaterThan(1.12);
-    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(9);
+    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(10);
+  });
+
+  it("varies the flagstone layout without moving its snaps and textures the stair treads", async () => {
+    const out = await makeTempDir("tn-courtyard-stone-");
+    const [paving, variant, stairs] = await Promise.all([
+      bakeDesertCourtyard({ module: "desert-courtyard-paving", out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-paving", seed: 9, out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-stairs", out }),
+    ]);
+    if (!paving[0] || !variant[0] || !stairs[0]) throw new Error("Missing stone bake");
+    const [stock, changed, stair] = await Promise.all([
+      glb(paving[0].path),
+      glb(variant[0].path),
+      glb(stairs[0].path),
+    ]);
+    const stonePositions = (doc: typeof stock) => {
+      const primitive = doc.meshes
+        .flatMap(({ primitives }) => primitives)
+        .find(({ attributes }) => attributes.COLOR_0 !== undefined);
+      const position = primitive && doc.accessors[primitive.attributes.POSITION];
+      if (!position) throw new Error("Missing individually shaded stones");
+      return doc.data(position.bufferView);
+    };
+    expect(Buffer.compare(stonePositions(stock), stonePositions(changed))).not.toBe(0);
+    expect(paving[0].bounds).toEqual(variant[0].bounds);
+    expect(stock.nodes.filter(({ name }) => name.startsWith("snap-"))).toEqual(
+      changed.nodes.filter(({ name }) => name.startsWith("snap-")),
+    );
+    expect(stair.materials.find(({ name }) => name === "tread")).toMatchObject({
+      pbrMetallicRoughness: { baseColorTexture: { index: expect.any(Number) } },
+    });
   });
 
   it("bakes compressed finishes and custom maps with identical geometry and sockets", async () => {

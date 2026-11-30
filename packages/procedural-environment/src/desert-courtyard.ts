@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   BoxGeometry,
-  type BufferGeometry,
+  BufferGeometry,
   CylinderGeometry,
   ExtrudeGeometry,
+  Float32BufferAttribute,
   type Group,
   MeshStandardMaterial,
   Object3D,
@@ -52,6 +53,12 @@ export const courtyardModules = [
     dimensions: { width: bay.width, height: dimensions(0.55, 1.2, 0.85), depth: bay.depth },
   },
   {
+    id: "eaves",
+    name: "Timber-Bracketed Eaves",
+    category: "Roof pieces",
+    dimensions: { width: bay.width, depth: dimensions(0.65, 1.6, 1.03) },
+  },
+  {
     id: "dome",
     name: "Sandstone Roof Dome",
     category: "Roof pieces",
@@ -89,7 +96,7 @@ export const courtyardModules = [
 
 type Module = (typeof courtyardModules)[number]["id"];
 type Dimension = "width" | "height" | "depth" | "opening" | "steps";
-type Slot = "plaster" | "sandstone" | "masonry" | "paving" | "wood" | "iron";
+type Slot = "plaster" | "sandstone" | "masonry" | "paving" | "tread" | "dust" | "wood" | "iron";
 export const courtyardFinishes = { scanned: "Poly Haven scans", solid: "Solid color" } as const;
 export type CourtyardFinish = keyof typeof courtyardFinishes;
 
@@ -98,7 +105,7 @@ export interface IBakeDesertCourtyardOptions
     IStaticKitMaterialOptions<Slot> {
   readonly out: string;
   readonly module: string;
-  /** Shifts scanned surface detail. Use the same seed across adjoining wall and paving pieces. */
+  /** Varies paving joints, stone tones and scan offsets without moving the tile edges. */
   readonly seed?: number;
   readonly finish?: CourtyardFinish;
   readonly stoneTint?: string;
@@ -168,14 +175,18 @@ const scans = {
   plaster: "white_rough_plaster",
   sandstone: "sandstone_cracks",
   masonry: "sandstone_blocks_05",
-  paving: "rock_tile_floor",
+  paving: "rock_face_03",
+  tread: "rock_face_03",
+  dust: "sandy_gravel",
 } as const;
 type Stone = keyof typeof scans;
 const tones: Record<Slot, string> = {
   plaster: "#ead2b6",
   sandstone: "#e4c9af",
   masonry: "#e8d3b9",
-  paving: "#e9cfb2",
+  paving: "#e4dbce",
+  tread: "#dfd0bb",
+  dust: "#c6a483",
   wood: "#e3cfb8",
   iron: "#40382c",
 };
@@ -184,6 +195,8 @@ const solidTones: Record<Stone, string> = {
   sandstone: "#b08c63",
   masonry: "#a78665",
   paving: "#a38f7a",
+  tread: "#ae9a84",
+  dust: "#766452",
 };
 
 async function scanMaterial(slot: Stone, tint?: string): Promise<MeshStandardMaterial> {
@@ -199,13 +212,14 @@ async function scanMaterial(slot: Stone, tint?: string): Promise<MeshStandardMat
     load("nor_gl"),
     load("rough"),
   ]);
-  const strength = slot === "plaster" ? 0.58 : 0.76;
+  const strength = slot === "plaster" ? 0.58 : slot === "tread" ? 1.05 : 0.76;
   return new MeshStandardMaterial({
     name: slot,
     color: tint ?? tones[slot],
     map,
     normalMap,
     normalScale: new Vector2(strength, strength),
+    vertexColors: slot === "paving" || slot === "tread",
     roughnessMap,
   });
 }
@@ -409,6 +423,104 @@ function dome(rig: StaticKitMesh<Slot>, w: number, h: number) {
   rig.add("iron", new SphereGeometry(0.055, 10, 6).translate(0, h * 0.915, 0));
 }
 
+function stoneRandom(seed: number) {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+/** A cropped flagstone with its four independently chipped corners and sloping nosing. */
+function flagstone(size: XYZ, center: XYZ, random: () => number, skirt: boolean): BufferGeometry {
+  const [w, thickness, d] = size;
+  const [x, y, z] = center;
+  const halfX = w / 2;
+  const halfZ = d / 2;
+  const limit = Math.min(w, d) * 0.22;
+  const cut = () => limit * (0.33 + random() * 0.63);
+  const a = cut();
+  const b = cut();
+  const c = cut();
+  const e = cut();
+  const footprint: XY[] = [
+    [-halfX + a, -halfZ],
+    [-halfX, -halfZ + a],
+    [-halfX, halfZ - b],
+    [-halfX + b, halfZ],
+    [halfX - c, halfZ],
+    [halfX, halfZ - c],
+    [halfX, -halfZ + e],
+    [halfX - e, -halfZ],
+  ];
+  const bevel = Math.min(thickness, 0.019);
+  const bottom = footprint.map(([u, v]): XYZ => [x + u, y - bevel, z + v]);
+  const top = footprint.map(([u, v]): XYZ => [x + u * 0.93, y, z + v * 0.89]);
+  const data: number[] = [];
+  const colors: number[] = [];
+  const shade = 0.69 + random() * 0.31;
+  const warm = (random() - 0.38) * 0.23;
+  const tri = (a: XYZ, b: XYZ, c: XYZ, shadeFactor: number) => {
+    data.push(...a, ...b, ...c);
+    const color = [
+      Math.min(1, shadeFactor * (1 + warm * 0.55)),
+      shadeFactor,
+      Math.min(1, shadeFactor * (1 - warm)),
+    ];
+    colors.push(...color, ...color, ...color);
+  };
+  const vertex = (arr: XYZ[], i: number) => arr[i] as XYZ;
+  for (let i = 1; i < 7; i++) tri(vertex(top, 0), vertex(top, i), vertex(top, i + 1), shade);
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8;
+    const outer = vertex(bottom, i);
+    const next = vertex(bottom, j);
+    tri(vertex(top, i), outer, next, shade * 0.88);
+    tri(vertex(top, i), next, vertex(top, j), shade * 0.88);
+    if (skirt && thickness > bevel) {
+      const low: XYZ = [outer[0], y - thickness, outer[2]];
+      const lowNext: XYZ = [next[0], y - thickness, next[2]];
+      tri(outer, low, lowNext, shade * 0.74);
+      tri(outer, lowNext, next, shade * 0.74);
+    }
+  }
+  const shape = new BufferGeometry();
+  shape.setAttribute("position", new Float32BufferAttribute(data, 3));
+  shape.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  shape.setAttribute("uv", new Float32BufferAttribute(new Float32Array((data.length / 3) * 2), 2));
+  shape.computeVertexNormals();
+  return shape;
+}
+
+function paving(rig: StaticKitMesh<Slot>, w: number, d: number, seed: number) {
+  const random = stoneRandom(seed);
+  const rows = Math.round(d / 0.51);
+  const rowDepth = d / rows;
+  rig.block("dust", [w, 0.103, d], [0, -0.0685, 0], 0);
+  const pitch = w / Math.round(w / 0.67);
+  let back = -d / 2;
+  for (let row = 0; row < rows; row++) {
+    const front =
+      row === rows - 1 ? d / 2 : -d / 2 + (row + 1) * rowDepth + (random() - 0.5) * 0.13;
+    let left = -w / 2;
+    const offset = pitch * (row % 2 ? 0.55 : 0.98);
+    for (let edge = left + offset; left < w / 2 - 0.00001; edge += pitch) {
+      const next = edge > w / 2 - pitch * 0.3 ? w / 2 : edge + (random() - 0.5) * 0.18;
+      rig.add(
+        "paving",
+        flagstone(
+          [next - left - 0.018, 0.019, front - back - 0.018],
+          [(left + next) / 2, 0, (front + back) / 2],
+          random,
+          false,
+        ),
+      );
+      left = next;
+    }
+    back = front;
+  }
+}
+
 function stairs(
   rig: StaticKitMesh<Slot>,
   w: number,
@@ -416,14 +528,27 @@ function stairs(
   d: number,
   steps: number,
   rail: string,
+  seed: number,
 ) {
+  const random = stoneRandom(seed + 10);
   const rise = h / steps;
   const run = d / steps;
   for (let i = 0; i < steps; i++) {
     const y = (i + 1) * rise;
     const z = d / 2 - (i + 0.5) * run;
-    rig.block("masonry", [w, y - rise * 0.34, run], [0, (y - rise * 0.34) / 2, z], 0);
-    rig.block("sandstone", [w, rise * 0.34, run], [0, y - rise * 0.17, z], 0);
+    const thickness = rise * 0.5;
+    rig.block("masonry", [w, y - thickness, run], [0, (y - thickness) / 2, z], 0);
+    const stones = Math.max(2, Math.round(w / 0.59));
+    let left = -w / 2;
+    for (let k = 0; k < stones; k++) {
+      const right =
+        k === stones - 1 ? w / 2 : -w / 2 + (k + 1) * (w / stones) + (random() - 0.5) * 0.15;
+      rig.add(
+        "tread",
+        flagstone([right - left - 0.009, thickness, run], [(left + right) / 2, y, z], random, true),
+      );
+      left = right;
+    }
   }
   if (rail !== "none") {
     const x = (rail === "left" ? -1 : 1) * (w / 2 + 0.16);
@@ -434,7 +559,7 @@ function stairs(
       [d / 2, 0],
     ];
     rig.add(
-      "plaster",
+      "masonry",
       polygon(profile, 0.32)
         .rotateY(Math.PI / 2)
         .translate(x, 0, 0),
@@ -542,6 +667,29 @@ function crate(rig: StaticKitMesh<Slot>, w: number, h: number, d: number) {
   }
 }
 
+function eaves(rig: StaticKitMesh<Slot>, w: number, d: number) {
+  const brackets = Math.max(4, Math.round(w / 0.67));
+  for (let i = 0; i < brackets; i++) {
+    const x = ((i + 0.5) * w) / brackets - w / 2;
+    rig.add("wood", timber([0.15, 0.18, d]).translate(x, 0.09, d / 2));
+    rig.add(
+      "wood",
+      timber([0.11, Math.hypot(d * 0.59, 0.43), 0.13])
+        .rotateX(Math.atan2(d * 0.59, 0.43))
+        .translate(x, -0.16, d * 0.32),
+    );
+  }
+  rig.add("wood", timber([w, 0.095, 0.145]).translate(0, 0.13, d - 0.07));
+  rig.block("sandstone", [w, 0.14, d], [0, 0.22, d / 2], 0.023);
+}
+
+const surfacePeriod: Partial<Record<Slot, number>> = {
+  sandstone: 1,
+  paving: 1.28,
+  tread: 0.96,
+  dust: 1.44,
+};
+
 function mapMasonry(geometry: BufferGeometry, period: number, offset: number) {
   const pos = geometry.getAttribute("position");
   const normals = geometry.getAttribute("normal");
@@ -571,7 +719,7 @@ function mapSurfaces(group: Group, seed: number, module: Module) {
       for (let i = 0; i < uv.count; i++)
         uv.setXY(i, uv.getX(i) * repeats + offset, uv.getY(i) + offset);
     } else {
-      mapMasonry(geometry, name === "sandstone" ? 1 : 2, offset);
+      mapMasonry(geometry, surfacePeriod[name as Slot] ?? 2, offset);
     }
   });
 }
@@ -608,17 +756,21 @@ export async function buildCourtyard(
       parapet(rig, w, h, d);
       stone.push("masonry", "sandstone");
       break;
+    case "eaves":
+      eaves(rig, w, d);
+      stone.push("sandstone");
+      break;
     case "dome":
       dome(rig, w, h);
       stone.push("plaster", "masonry", "sandstone");
       break;
     case "stairs":
-      stairs(rig, w, h, d, steps, options.rail ?? "left");
-      stone.push("plaster", "masonry", "sandstone");
+      stairs(rig, w, h, d, steps, options.rail ?? "left", options.seed ?? 1);
+      stone.push("masonry", "sandstone", "tread");
       break;
     case "paving":
-      rig.block("paving", [w, 0.12, d], [0, -0.06, 0], 0);
-      stone.push("paving");
+      paving(rig, w, d, options.seed ?? 1);
+      stone.push("paving", "dust");
       break;
     case "crate":
       crate(rig, w, h, d);
@@ -633,11 +785,12 @@ export async function buildCourtyard(
             name: slot,
             color: options.stoneTint ?? solidTones[slot],
             roughness: 0.88,
+            vertexColors: slot === "paving" || slot === "tread",
           })
         : await scanMaterial(slot, options.stoneTint);
     }),
   );
-  if (module === "crate") {
+  if (module === "crate" || module === "eaves") {
     const { maps } = await resolveWoodFinish(solid ? "solid" : "rough-wood");
     materials.wood = new MeshStandardMaterial({
       name: "wood",
@@ -661,6 +814,7 @@ export async function buildCourtyard(
 }
 
 function addSockets(group: Group, module: Module, w: number, h: number, d: number) {
+  if (module === "eaves") anchor(group, "mount-back", [0, 0, 0], Math.PI);
   if (
     module === "wall" ||
     module === "arch" ||
