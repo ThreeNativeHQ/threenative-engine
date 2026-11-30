@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import sharp from "sharp";
 import {
   BoxGeometry,
   BufferGeometry,
@@ -7,6 +8,7 @@ import {
   Group,
   MeshStandardMaterial,
   Object3D,
+  SphereGeometry,
   TorusGeometry,
   Vector3,
 } from "three";
@@ -26,6 +28,10 @@ export const cargoShipModules = [
   { id: "foredeck", name: "Foredeck mast and anchor winch", category: "Hull and deck" },
   { id: "deck-bay", name: "Container deck bay", category: "Hull and deck" },
   { id: "bridge", name: "Bridge and aft superstructure", category: "Ship systems" },
+  { id: "bridge-service", name: "Aft service deck and workshop", category: "Interiors" },
+  { id: "bridge-operations", name: "Aft operations deck and radio room", category: "Interiors" },
+  { id: "bridge-crew", name: "Aft crew deck and accommodation", category: "Interiors" },
+  { id: "bridge-pilothouse", name: "Glazed wheelhouse and bridge wings", category: "Interiors" },
   { id: "crane", name: "Slewing deck crane", category: "Ship systems" },
   { id: "catwalk", name: "Grated catwalk bay", category: "Access" },
   { id: "stairs", name: "Steel companionway stairs", category: "Access" },
@@ -47,9 +53,13 @@ type Finish =
   | "cream"
   | "safety"
   | "glass"
+  | "interior-floor"
   | "red"
+  | "instrument"
+  | "interior-lamp"
   | "lamp"
   | "beacon"
+  | "starboard-beacon"
   | "timber"
   | "stencil"
   | "rubber";
@@ -150,9 +160,29 @@ async function materials(accent: string, wet: boolean) {
     cream: metal("cream", 0xcec6ad, 0.53, 0.24),
     safety: metal("safety", accent, 0.5, 0.3),
     glass: bare("glass", 0x507985, 0.19, 0.37),
+    "interior-floor": bare("interior-floor", 0x4f5755, 0.82, 0.08),
     red: metal("red", 0x9b4436, 0.54, 0.26),
+    instrument: new MeshStandardMaterial({
+      name: "instrument",
+      color: 0x4d838b,
+      roughness: 0.42,
+      emissive: 0x185269,
+      emissiveIntensity: 0.78,
+    }),
+    "interior-lamp": new MeshStandardMaterial({
+      name: "interior-lamp",
+      color: 0xffe7cf,
+      emissive: 0xffcb97,
+      emissiveIntensity: 1.65,
+    }),
     lamp,
     beacon,
+    "starboard-beacon": new MeshStandardMaterial({
+      name: "starboard-beacon",
+      color: 0x25da5c,
+      emissive: 0x14d94f,
+      emissiveIntensity: 2,
+    }),
     timber: new MeshStandardMaterial({
       name: "timber",
       color: 0xa37e4e,
@@ -424,15 +454,20 @@ function catwalk(palette: Palette, length = 10): Group {
   return group;
 }
 
-function stairs(palette: Palette): Group {
+function stairs(palette: Palette, rise = 2.75, run = 5.2): Group {
   const parts = new StaticKitMesh<Finish>();
-  const run = 5.2;
-  const rise = 2.75;
-  for (let n = 0; n < 14; n++) {
-    const z = run / 2 - ((n + 0.5) * run) / 14;
-    const y = ((n + 1) * rise) / 14;
-    parts.block("steel", [1.72, 0.11, run / 14 - 0.021], [0, y - 0.055, z], 0);
-    parts.block("safety", [1.72, 0.035, 0.075], [0, y - 0.019, z + 0.134], 0);
+  const count = Math.ceil(rise / (2.75 / 14));
+  const tread = run / count;
+  for (let n = 0; n < count; n++) {
+    const z = run / 2 - ((n + 0.5) * run) / count;
+    const y = ((n + 1) * rise) / count;
+    parts.block("steel", [1.72, 0.11, tread - 0.021], [0, y - 0.055, z], 0);
+    parts.block(
+      "safety",
+      [1.72, 0.035, 0.075],
+      [0, y - 0.019, z + (tread - 5.2 / 14) / 2 + 0.134],
+      0,
+    );
   }
   for (const x of [-0.87, 0.87]) {
     beam(parts, "seam", [x, -0.15, run / 2], [x, rise - 0.15, -run / 2], 0.15);
@@ -448,8 +483,8 @@ function stairs(palette: Palette): Group {
       );
   }
   const group = parts.finish("companionway", palette);
-  anchor(group, "lower-landing", [0, 0, 2.6]);
-  anchor(group, "upper-landing", [0, rise, -2.6], Math.PI);
+  anchor(group, "lower-landing", [0, 0, run / 2]);
+  anchor(group, "upper-landing", [0, rise, -run / 2], Math.PI);
   return group;
 }
 
@@ -543,130 +578,534 @@ function crane(palette: Palette, angle: number): Group {
   return group;
 }
 
-function fixture(parts: Parts, x: number, y: number, z: number): void {
+function fixture(parts: Parts, x: number, y: number, z: number, interior = false): void {
   parts.block("seam", [1.1, 0.1, 0.31], [x, y + 0.045, z], 0);
-  parts.block("lamp", [0.92, 0.07, 0.19], [x, y, z], 0);
+  parts.block(interior ? "interior-lamp" : "lamp", [0.92, 0.07, 0.19], [x, y, z], 0);
 }
 
-function bridgeTiers(parts: Parts): void {
-  for (const [width, depth, bottom, height, z] of [
-    [27, 28, 0, 4.1, -0.7],
-    [24, 23, 4.1, 3.0, -1.5],
-    [21, 18, 7.1, 2.9, -2.5],
-  ] as const) {
-    parts.block("cream", [width, height, depth], [0, bottom + height / 2, z], 0.11);
-    parts.block("deck", [width + 0.55, 0.18, depth + 0.45], [0, bottom + height, z], 0);
-    rails(
-      parts,
-      -width / 2,
-      z + depth / 2 + 0.11,
-      width / 2,
-      z + depth / 2 + 0.11,
-      bottom + height + 0.09,
+type BridgeDeck = "service" | "operations" | "crew";
+type IBridgeDeckSpec = {
+  id: BridgeDeck;
+  half: number;
+  aft: number;
+  bow: number;
+  height: number;
+  y: number;
+  stairArrival?: number;
+};
+const bridgeDecks: Record<BridgeDeck, IBridgeDeckSpec> = {
+  service: { id: "service", half: 12.6, aft: -13.6, bow: 11.7, height: 4.1, y: 0 },
+  operations: {
+    id: "operations",
+    half: 10.9,
+    aft: -12.6,
+    bow: 9.44,
+    height: 3,
+    y: 4.1,
+    stairArrival: -1.13,
+  },
+  crew: { id: "crew", half: 9.6, aft: -11.8, bow: 7.08, height: 3, y: 7.1, stairArrival: 1.13 },
+};
+const bridgeStairRun = 6.4;
+const bridgeStairHalfRun = bridgeStairRun / 2;
+const bridgeStairWellHalfWidth = 0.96;
+const bridgeWalkways = {
+  service: { half: 14.08, aft: -14.36, bow: 13.28 },
+  operations: { half: 13.55, aft: -14.33, bow: 13.3 },
+  crew: { half: 11.95, aft: -13.45, bow: 10.45 },
+};
+
+function bridgeFloor(
+  parts: Parts,
+  half: number,
+  aft: number,
+  bow: number,
+  openingX?: number,
+  interior = false,
+): void {
+  const slab = (x0: number, x1: number, z0: number, z1: number) =>
+    parts.block(
+      interior ? "interior-floor" : "deck",
+      [x1 - x0, interior ? 0.026 : 0.2, z1 - z0],
+      [(x0 + x1) / 2, interior ? 0.001 : -0.1, (z0 + z1) / 2],
+      0,
     );
-    for (const x of [-width / 2 + 0.2, width / 2 - 0.2])
-      rails(parts, x, z - depth / 2, x, z + depth / 2, bottom + height + 0.09);
-    for (let x = -width / 2 + 1.3; x < width / 2 - 0.7; x += 2.1) {
-      parts.block(
-        "steel",
-        [0.62, 0.49, 0.1],
-        [x, bottom + height - 0.93, z + depth / 2 + 0.046],
-        0.035,
-      );
-      parts.block(
-        "glass",
-        [0.47, 0.34, 0.079],
-        [x, bottom + height - 0.93, z + depth / 2 + 0.092],
-        0.021,
-      );
-      if (Math.round(x) % 3 === 0) fixture(parts, x, bottom + height - 0.31, z + depth / 2 + 0.35);
+  if (openingX === undefined) {
+    slab(-half, half, aft, bow);
+    return;
+  }
+  const left = openingX - bridgeStairWellHalfWidth;
+  const right = openingX + bridgeStairWellHalfWidth;
+  slab(-half, left, aft, bow);
+  slab(right, half, aft, bow);
+  slab(left, right, aft, -bridgeStairHalfRun);
+  slab(left, right, bridgeStairHalfRun, bow);
+  if (!interior)
+    for (const x of [left, right]) rails(parts, x, -bridgeStairHalfRun, x, bridgeStairHalfRun, 0);
+}
+
+interface IBridgeWallOpening {
+  at: number;
+  width: number;
+  bottom: number;
+  top: number;
+}
+type BridgeWall = (
+  slot: Finish,
+  at: number,
+  y: number,
+  width: number,
+  height: number,
+  depth: number,
+  offset?: number,
+) => void;
+
+function bridgeWall(
+  parts: Parts,
+  panes: Parts,
+  direction: "x" | "z",
+  plane: number,
+  start: number,
+  end: number,
+  height: number,
+  openings: IBridgeWallOpening[],
+  interior = false,
+): void {
+  const panel =
+    (target: Parts): BridgeWall =>
+    (slot, at, y, width, h, thick, offset = 0) => {
+      const face = plane + Math.sign(plane) * offset;
+      if (direction === "x") target.block(slot, [width, h, thick], [at, y, face], 0);
+      else target.block(slot, [thick, h, width], [face, y, at], 0);
+    };
+  const paint = panel(parts);
+  const sheet = (from: number, to: number, bottom: number, top: number) => {
+    if (to - from > 0.005 && top - bottom > 0.005)
+      paint("cream", (from + to) / 2, (top + bottom) / 2, to - from, top - bottom, 0.18);
+  };
+  const baseTrim = (from: number, to: number) => {
+    if (to - from > 0.005) paint("steel", (from + to) / 2, 0.21, to - from, 0.065, 0.045, 0.12);
+  };
+  let trimStart = start;
+  let cursor = start;
+  for (const { at, width, bottom, top } of openings.sort((a, b) => a.at - b.at)) {
+    const left = at - width / 2;
+    const right = at + width / 2;
+    sheet(cursor, left, 0, height);
+    sheet(left, right, 0, bottom);
+    sheet(left, right, top, height);
+    for (const x of [left, right])
+      paint("steel", x, (top + bottom) / 2, 0.099, top - bottom + 0.12, 0.26);
+    paint("steel", at, top + 0.029, width + 0.12, 0.09, 0.27);
+    paint("steel", at, bottom + 0.028, width + 0.08, 0.055, 0.25);
+    if (bottom > 0) {
+      panel(panes)("glass", at, (top + bottom) / 2, width, top - bottom, 0.035);
+    } else {
+      baseTrim(trimStart, left);
+      trimStart = right;
+      paint("safety", at, 0.013, width + 0.02, 0.024, 0.38);
+      paint("seam", at, top + 0.19, width * 0.48, 0.22, 0.16, 0.16);
+      paint(interior ? "interior-lamp" : "lamp", at, top + 0.18, width * 0.4, 0.09, 0.075, 0.259);
     }
-    for (const side of [-1, 1]) {
-      for (let nz = -depth / 2 + 1.2; nz < depth / 2 - 0.6; nz += 2.7) {
-        parts.block(
-          "steel",
-          [0.12, 0.49, 0.66],
-          [side * (width / 2 + 0.04), bottom + height - 0.93, z + nz],
-          0.035,
-        );
-        parts.block(
-          "glass",
-          [0.08, 0.33, 0.48],
-          [side * (width / 2 + 0.09), bottom + height - 0.93, z + nz],
-          0.019,
-        );
-      }
+    cursor = right;
+  }
+  sheet(cursor, end, 0, height);
+  baseTrim(trimStart, end);
+  paint("steel", (start + end) / 2, height - 0.14, end - start, 0.065, 0.045, 0.12);
+}
+
+function bridgeDoor(at: number, width = 1.38, top = 2.19): IBridgeWallOpening {
+  return { at, width, bottom: 0, top };
+}
+
+function bridgeWindow(at: number, height: number): IBridgeWallOpening {
+  const bottom = Math.min(1.5, height - 1.62);
+  return { at, width: 1, bottom, top: bottom + 0.8 };
+}
+
+function bridgeRoom(id: BridgeDeck, palette: Palette, hasExteriorStair = false): Group {
+  const spec = bridgeDecks[id];
+  const { half, aft, bow, height } = spec;
+  const parts = new StaticKitMesh<Finish>();
+  const panes = new StaticKitMesh<Finish>();
+  const walkway = bridgeWalkways[id];
+  bridgeFloor(parts, walkway.half, walkway.aft, walkway.bow, spec.stairArrival);
+  bridgeFloor(parts, half - 0.04, aft + 0.04, bow - 0.04, spec.stairArrival, true);
+  const edge = walkway.half - 0.12;
+  const back = walkway.aft + 0.12;
+  rails(parts, -edge, back, -edge, walkway.bow, 0);
+  if (id === "crew" && hasExteriorStair) {
+    rails(parts, edge, back, edge, -9.02, 0);
+    rails(parts, edge, -7.71, edge, walkway.bow, 0);
+  } else {
+    rails(parts, edge, back, edge, walkway.bow, 0);
+  }
+  rails(parts, -edge, back, edge, back, 0);
+  const front =
+    id === "service"
+      ? [bridgeDoor(0, 4.62, 2.92), ...[-9.5, -6.1, 6.1, 9.5].map((x) => bridgeWindow(x, height))]
+      : [
+          bridgeDoor(-8.1),
+          bridgeDoor(8.1),
+          ...[-5.8, -3.8, -1.8, 1.8, 3.8, 5.8].map((x) => bridgeWindow(x, height)),
+        ];
+  if (id === "operations") {
+    for (const [left, right] of [
+      [-edge, -12.13],
+      [-10.27, 10.27],
+      [12.13, edge],
+    ] as const)
+      rails(parts, left, walkway.bow, right, walkway.bow, 0);
+  }
+  if (id === "crew") rails(parts, -edge, walkway.bow, edge, walkway.bow, 0);
+  for (const x of [-half, half]) {
+    bridgeWall(parts, panes, "z", x, aft, bow, height, [
+      bridgeDoor(-5.3),
+      ...[-10.5, -8.1, -2.0, 1, 4.8].map((z) => bridgeWindow(z, height)),
+    ]);
+    // External stiffeners, pipe runs, emergency grilles and rain gutters.
+    for (const z of [-11.5, -7.4, -3.5, 2.8, 5.7]) {
+      parts.block("steel", [0.075, height - 0.28, 0.08], [x * 1.006, height / 2, z], 0);
+      parts.block("seam", [0.16, 0.37, 0.58], [x * 1.009, 0.68, z + 0.35], 0);
+      for (const y of [0.57, 0.68, 0.79])
+        parts.block("steel", [0.18, 0.024, 0.51], [x * 1.011, y, z + 0.35], 0);
     }
   }
+  bridgeWall(parts, panes, "x", bow, -half, half, height, front);
+  for (const x of [-7.02, -4.72, 4.72, 7.02])
+    parts.block("steel", [0.043, height - 0.27, 0.044], [x, height / 2, bow + 0.096], 0);
+  if (id === "service") {
+    for (const x of [-2.49, 2.49])
+      parts.block("hull", [0.33, 3.41, 0.69], [x, 1.705, bow + 0.12], 0.025);
+    parts.block("hull", [5.31, 0.46, 0.78], [0, 3.18, bow + 0.18], 0.034);
+    for (let y = 3.015; y < 3.37; y += 0.095)
+      parts.block("steel", [4.58, 0.025, 0.024], [0, y, bow + 0.58], 0);
+    fixture(parts, 0, 2.98, bow + 0.49);
+  }
+  bridgeWall(parts, panes, "x", aft, -half, half, height, [
+    bridgeDoor(0),
+    ...[-7.2, -4.8, 4.8, 7.2].map((x) => bridgeWindow(x, height)),
+  ]);
+  for (const x of [-6.3, 6.3]) {
+    for (const z of [-7.8, -1.8, 4.4]) fixture(parts, x, height - 0.3, z, true);
+  }
+  for (const z of [-10.8, -5.9, 4.35]) {
+    parts.block("steel", [half * 1.97, 0.18, 0.21], [0, height - 0.295, z], 0.015);
+  }
+  for (const x of [-half + 0.27, half - 0.27])
+    tube(parts, "steel", [x, height - 0.43, aft + 0.12], [x, height - 0.43, bow - 0.12], 0.075);
+  if (id === "crew") {
+    for (const x of [-3.75, 3.75])
+      bridgeWall(parts, panes, "z", x, -9.6, 3.8, 2.99, [bridgeDoor(-4.9), bridgeDoor(0.55)], true);
+  }
+  if (id === "operations") {
+    bridgeWall(
+      parts,
+      panes,
+      "x",
+      -6.2,
+      3.5,
+      half,
+      2.99,
+      [bridgeDoor(4.65), { at: 7.84, width: 3.62, bottom: 1.04, top: 2.47 }],
+      true,
+    );
+  }
+
+  const room = parts.finish(`bridge-${id}-deck`, palette);
+  room.add(panes.finish(`bridge-${id}-windows`, palette));
+  room.add(bridgeFurnishings(id, palette));
+  anchor(room, "aft-deck-entry", [0, 0, aft], Math.PI);
+  anchor(room, id === "service" ? "weather-deck-entry" : "forward-deck-entry", [
+    id === "service" ? 0 : 8.1,
+    0,
+    bow,
+  ]);
+  anchor(room, "port-deck-entry", [-half, 0, -5.3], -Math.PI / 2);
+  anchor(room, "starboard-deck-entry", [half, 0, -5.3], Math.PI / 2);
+  return room;
+}
+
+function bridgeFurnishings(id: BridgeDeck, palette: Palette): Group {
+  const parts = new StaticKitMesh<Finish>();
+  if (id === "service") {
+    for (const x of [-8.6, 8.6]) {
+      parts.block("steel", [4.8, 0.25, 3.2], [x, 0.125, -5.9], 0.025);
+      tube(parts, "hull", [x, 0.96, -7.1], [x, 0.96, -4.7], 0.64);
+      tube(parts, "steel", [x, 0.96, -7.26], [x, 0.96, -6.98], 0.71);
+      for (const z of [-6.75, -5.1]) parts.block("seam", [0.79, 0.25, 0.25], [x, 0.375, z], 0.015);
+      for (const dx of [-1.15, 1.15]) {
+        tube(parts, "red", [x + dx, 0.32, -7.3], [x + dx, 2.68, -7.3], 0.105);
+        tube(parts, "red", [x + dx, 2.68, -7.3], [x + dx, 2.68, -12.5], 0.105);
+        for (const y of [0.58, 1.56, 2.62])
+          tube(parts, "steel", [x + dx, y - 0.04, -7.3], [x + dx, y + 0.04, -7.3], 0.15);
+        parts.block("steel", [0.58, 0.37, 0.38], [x + dx, 1.16, -4.75], 0.02);
+        tube(parts, "steel", [x + dx * 0.44, 1.16, -4.75], [x + dx, 1.16, -4.75], 0.09);
+      }
+      parts.block("seam", [4.2, 1.04, 0.71], [x, 0.52, -10.68], 0.035);
+      parts.block("timber", [4.25, 0.09, 0.84], [x, 1.08, -10.68], 0.02);
+      for (const dx of [-1.55, -0.53, 0.49, 1.51]) {
+        parts.block("steel", [0.92, 0.65, 0.062], [x + dx, 0.61, -10.28], 0.012);
+        parts.block("seam", [0.23, 0.035, 0.067], [x + dx, 0.82, -10.24], 0);
+      }
+      const valve = new TorusGeometry(0.25, 0.035, 8, 20);
+      valve.translate(x - 1.15, 1.13, -7.14);
+      parts.add("safety", valve);
+      parts.block("safety", [0.42, 0.046, 0.046], [x - 1.15, 1.13, -7.14], 0);
+    }
+    for (const x of [-2.48, 2.48]) parts.block("safety", [0.065, 0.012, 7.25], [x, 0.021, 7.63], 0);
+  } else if (id === "operations") {
+    for (const x of [-6.9, 6.9]) {
+      parts.block("hull", [3.7, 0.96, 1.3], [x, 0.48, -2.4], 0.035);
+      parts.block("timber", [4.1, 0.11, 1.53], [x, 1.01, -2.4], 0.02);
+      parts.block("stencil", [1.18, 0.012, 0.79], [x + 0.58, 1.073, -2.4], 0);
+      for (const offset of [-1.21, -0.41, 0.39])
+        parts.block("steel", [0.012, 0.017, 0.57], [x + 0.62 + offset * 0.46, 1.083, -2.39], 0);
+      for (const dx of [-1.25, 0, 1.25]) {
+        parts.block("seam", [1.09, 2.03, 0.7], [x + dx, 1.015, -9.5], 0.027);
+        parts.block("steel", [0.98, 1.75, 0.045], [x + dx, 1.09, -9.126], 0);
+        parts.block("instrument", [0.55, 0.33, 0.024], [x + dx, 1.51, -9.087], 0);
+        for (const y of [0.64, 0.88, 1.1])
+          parts.block("seam", [0.72, 0.06, 0.027], [x + dx, y, -9.084], 0);
+      }
+      bridgeChair(parts, x - 0.75, -1.19, Math.PI);
+      bridgeChair(parts, x + 0.75, -1.19, Math.PI);
+    }
+  } else {
+    for (const x of [-6.75, 6.75]) {
+      for (const z of [-7.5, 1.7]) {
+        for (const y of [0.48, 1.55]) {
+          parts.block("steel", [0.89, 0.11, 2.02], [x, y, z], 0.018);
+          parts.block("stencil", [0.8, 0.13, 1.92], [x, y + 0.1, z], 0.025);
+          parts.block("hull", [0.77, 0.13, 1.34], [x, y + 0.17, z + 0.23], 0.026);
+        }
+        for (const dx of [-0.46, 0.46])
+          for (const dz of [-1.01, 1.01])
+            parts.block("steel", [0.06, 1.76, 0.07], [x + dx, 0.88, z + dz], 0);
+        for (let y = 0.27; y <= 1.6; y += 0.24)
+          parts.block("steel", [0.42, 0.045, 0.065], [x, y, z - 1.035], 0);
+        for (const dx of [-0.21, 0.21])
+          parts.block("steel", [0.051, 1.76, 0.07], [x + dx, 0.88, z - 1.035], 0);
+        parts.block("timber", [0.088, 2.62, 1.22], [x * 1.35, 1.32, z], 0.018);
+      }
+      for (const dx of [-0.82, 0, 0.82]) {
+        parts.block("steel", [0.79, 1.9, 0.52], [x + dx, 0.95, -10.35], 0.022);
+        parts.block("seam", [0.07, 0.18, 0.035], [x + dx + 0.22, 1.02, -10.067], 0);
+      }
+      parts.block("timber", [1.94, 0.09, 0.78], [x, 0.81, -2.75], 0.018);
+      for (const dx of [-0.86, 0.86])
+        parts.block("steel", [0.075, 0.79, 0.7], [x + dx, 0.395, -2.75], 0.012);
+      bridgeChair(parts, x, -1.88, Math.PI);
+    }
+  }
+  return parts.finish(`bridge-${id}-furnishings`, palette);
+}
+
+function bridgeChair(parts: Parts, x: number, z: number, yaw = 0): void {
+  tube(parts, "steel", [x, 0.044, z], [x, 0.565, z], 0.093);
+  tube(parts, "rubber", [x, 0.039, z], [x, 0.086, z], 0.24);
+  parts.block("rubber", [0.53, 0.13, 0.56], [x, 0.63, z], 0.045);
+  parts.block("rubber", [0.52, 0.54, 0.1], [x, 0.89, z - 0.23 * Math.cos(yaw)], 0.045);
+  for (const dx of [-0.29, 0.29]) {
+    parts.block("steel", [0.038, 0.16, 0.035], [x + dx, 0.68, z], 0);
+    parts.block("rubber", [0.06, 0.044, 0.32], [x + dx, 0.762, z], 0.012);
+  }
+}
+
+function bridgeConsole(parts: Parts, x: number, z: number): void {
+  parts.block("seam", [2.04, 0.71, 0.78], [x, 0.37, z], 0.045);
+  parts.block("steel", [2.12, 0.15, 1.05], [x, 0.8, z], 0.028, 0);
+  const screen = new BoxGeometry(1.48, 0.41, 0.068);
+  screen.rotateX(-0.67);
+  screen.translate(x - 0.05, 1.05, z + 0.19);
+  parts.add("seam", screen);
+  for (const side of [-0.45, 0.4]) {
+    const display = new BoxGeometry(0.58, 0.26, 0.025);
+    display.rotateX(-0.67);
+    display.translate(x + side, 1.055, z + 0.153);
+    parts.add("instrument", display);
+    const symbology = new BoxGeometry(0.42, 0.013, 0.008);
+    symbology.rotateX(-0.67);
+    symbology.translate(x + side, 1.095, z + 0.104);
+    parts.add("stencil", symbology);
+    for (let column = 0; column < 5; column++)
+      parts.block(
+        "safety",
+        [0.023, 0.012, 0.026],
+        [x + side - 0.19 + column * 0.075, 0.885, z - 0.321],
+        0,
+      );
+  }
+  for (const dx of [-0.77, 0.81]) {
+    tube(parts, "steel", [x + dx, 0.88, z - 0.21], [x + dx, 0.94, z - 0.21], 0.057);
+  }
+}
+
+function pilothouse(palette: Palette): Group {
+  const parts = new StaticKitMesh<Finish>();
+  const panes = new StaticKitMesh<Finish>();
+  bridgeFloor(parts, 12.65, -12.7, 7.32, -1.13);
+  bridgeFloor(parts, 10.96, -5.81, 5.84, -1.13, true);
+  parts.block("steel", [22.3, 0.27, 11.95], [0, 3.06, 0.0], 0.045);
+  parts.block("cream", [23.14, 0.19, 12.25], [0, 3.245, 0.13], 0.045);
+  parts.block("cream", [22.15, 0.69, 0.26], [0, 0.345, 5.73], 0.02);
+  parts.block("cream", [22.15, 0.32, 0.56], [0, 2.9, 5.99], 0.02);
+  parts.block("steel", [22.76, 0.11, 0.64], [0, 2.88, 6.37], 0.023);
+  for (const x of [-11, 11]) {
+    bridgeWall(parts, panes, "z", x, -5.86, 5.74, 3.04, [
+      bridgeDoor(-4.65),
+      ...[-2.6, -0.6, 1.4, 3.4, 4.97].map((z) => ({ at: z, width: 1.31, bottom: 0.69, top: 2.64 })),
+    ]);
+    beam(parts, "steel", [x, 0.68, 5.73], [x, 2.74, 6.28], 0.17);
+    rails(parts, x * 1.13, -12.55, x * 1.13, 7.16, 0);
+    for (const z of [-8.6, -3.2, 2.8, 5.1])
+      beam(parts, "steel", [x * 1.1, -0.17, z], [x * 0.881, -1.1, z], 0.17);
+    parts.block("seam", [0.63, 0.12, 3.16], [x * 1.105, 0.016, -2.85], 0.02);
+  }
+  rails(parts, -12.43, -12.55, 12.43, -12.55, 0);
+  rails(parts, -12.43, 7.16, 12.43, 7.16, 0);
+  bridgeWall(parts, panes, "x", -5.86, -11, 11, 3.04, [bridgeDoor(0)]);
+  for (let x = -11; x <= 11.01; x += 2.2)
+    beam(parts, "steel", [x, 0.68, 5.73], [x, 2.74, 6.28], 0.104);
+  const front = new BoxGeometry(21.97, 2.13, 0.036);
+  front.rotateX(0.261);
+  front.translate(0, 1.71, 6.005);
+  panes.add("glass", front);
+  for (const z of [-3.25, 0.28, 3.84])
+    parts.block("steel", [21.96, 0.15, 0.24], [0, 2.85, z], 0.02);
+  const helm = new TorusGeometry(0.25, 0.035, 8, 24);
+  helm.rotateX(-0.24);
+  helm.translate(0, 1.16, 4.37);
+  parts.add("steel", helm);
+  parts.block("steel", [0.48, 0.038, 0.07], [0, 1.16, 4.37], 0.015);
+  for (const x of [-8.8, -2.2, 0, 2.2, 8.8]) bridgeConsole(parts, x, 4.83);
+  for (const x of [-8.8, 0, 8.8]) {
+    bridgeChair(parts, x, 3.64);
+    fixture(parts, x, 2.87, 1.89, true);
+  }
+  for (const x of [-6.9, 6.9]) {
+    parts.block("seam", [3.05, 0.87, 1.34], [x, 0.435, -3.36], 0.034);
+    parts.block("timber", [3.21, 0.1, 1.49], [x, 0.92, -3.36], 0.03);
+    parts.block("stencil", [1.39, 0.012, 0.89], [x - 0.25, 0.976, -3.37], 0);
+    fixture(parts, x, 2.87, -3.22, true);
+  }
+  const cabin = parts.finish("bridge-wheelhouse", palette);
+  cabin.add(panes.finish("bridge-panoramic-glazing", palette));
+  anchor(cabin, "conning-position", [0, 1.75, 2.0]);
+  anchor(cabin, "pilothouse-port-door", [-11, 0, -4.65], -Math.PI / 2);
+  anchor(cabin, "pilothouse-starboard-door", [11, 0, -4.65], Math.PI / 2);
+  return cabin;
+}
+
+function bridgeRoof(palette: Palette): Group {
+  const roof = new StaticKitMesh<Finish>();
+  // Stack plinth lands on the crew-deck roof. The pilothouse has its own lower aft wall.
+  roof.block("steel", [5.63, 0.32, 4.4], [5.7, 10.26, -8.75], 0.035);
+  roof.block("red", [4.57, 6.14, 4.18], [5.7, 13.48, -8.75], 0.085);
+  roof.block("seam", [4.82, 2.08, 4.34], [5.7, 17.56, -8.75], 0.075);
+  for (const x of [4.35, 7.05]) {
+    const exhaust = new CylinderGeometry(0.59, 0.65, 1.02, 16, 1, true);
+    exhaust.translate(x, 18.79, -8.75);
+    roof.add("steel", exhaust);
+    tube(roof, "seam", [x, 18.37, -8.75], [x, 18.5, -8.75], 0.53);
+  }
+  for (const y of [10.8, 12.7, 14.6, 16.38]) {
+    roof.block("steel", [4.7, 0.058, 0.045], [5.7, y, -6.64], 0);
+    for (const x of [3.375, 8.025]) roof.block("steel", [0.046, 0.056, 4.24], [x, y, -8.75], 0);
+  }
+  for (let z = -4; z < 3.9; z += 2.02) {
+    for (const x of [-8.8, 8.8]) {
+      roof.block("cream", [0.94, 0.31, 0.83], [x, 13.58, z], 0.025);
+      for (let y = 13.47; y < 13.71; y += 0.075)
+        roof.block("seam", [0.76, 0.024, 0.038], [x, y, z + 0.43], 0);
+    }
+  }
+  const mastZ = -1.8;
+  tube(roof, "cream", [-3.2, 13.36, mastZ], [-3.2, 22.7, mastZ], 0.46, 0.08);
+  for (const height of [16.1, 18.55, 21.4]) {
+    beam(roof, "cream", [-6.0, height, mastZ], [-0.42, height, mastZ], 0.08);
+    beam(roof, "steel", [-5.75, height, mastZ], [-3.2, height - 1.1, mastZ], 0.046);
+    beam(roof, "steel", [-0.72, height, mastZ], [-3.2, height - 1.1, mastZ], 0.046);
+    for (const x of [-5.55, -0.91]) {
+      tube(roof, "steel", [x, height, mastZ], [x, height + 1.4, mastZ], 0.031);
+      roof.block("beacon", [0.15, 0.18, 0.15], [x, height + 0.13, mastZ], 0);
+    }
+  }
+  roof.block("beacon", [0.23, 0.25, 0.23], [-3.2, 22.75, mastZ], 0);
+  roof.block("cream", [5.16, 0.18, 0.33], [1.78, 16.38, 1.8], 0.02);
+  tube(roof, "steel", [1.78, 13.38, 1.8], [1.78, 16.43, 1.8], 0.27, 0.18);
+  for (const [x, z] of [
+    [5.88, 1.8],
+    [-7.78, -2.9],
+  ] as const) {
+    tube(roof, "steel", [x, 13.38, z], [x, 13.93, z], 0.38, 0.24);
+    const dome = new SphereGeometry(0.68, 16, 10);
+    dome.scale(1, 0.82, 1);
+    dome.translate(x, 14.2, z);
+    roof.add("cream", dome);
+  }
+  rails(roof, -11.35, 6.05, 11.35, 6.05, 13.44);
+  for (const x of [-11.35, 11.35]) {
+    rails(roof, x, -5.71, x, 6.05, 13.44);
+    roof.block(x < 0 ? "beacon" : "starboard-beacon", [0.22, 0.27, 0.22], [x, 13.71, 5.95], 0);
+  }
+  for (const x of [-12.9, 12.9]) {
+    const raftZ = -9.4;
+    tube(roof, "cream", [x, 4.82, raftZ - 1.23], [x, 4.82, raftZ + 1.23], 0.39);
+    for (const z of [raftZ - 0.78, raftZ + 0.78]) {
+      tube(roof, "seam", [x, 4.82, z - 0.055], [x, 4.82, z + 0.055], 0.405);
+      beam(roof, "steel", [x, 4.38, z], [x * 0.924, 4.15, z], 0.1);
+    }
+  }
+  return roof.finish("funnel-mast-and-deck-equipment", palette);
+}
+
+function bridgeExteriorStair(palette: Palette): Group {
+  const parts = new StaticKitMesh<Finish>();
+  const x = 12.83;
+  const foot = -13.1;
+  const head = -9.02;
+  parts.block("deck", [2.0, 0.2, 1.32], [12.95, 7.0, -8.36], 0);
+  parts.block("deck", [0.28, 0.2, 1.26], [13.69, 4.0, -13.57], 0);
+  rails(parts, 13.79, head, 13.79, -7.71, 7.1);
+  rails(parts, 11.82, -7.71, 13.79, -7.71, 7.1);
+  beam(parts, "steel", [13.77, 6.92, -8.36], [11.04, 4.13, -8.36], 0.18);
+  const landing = parts.finish("starboard-companionway", palette);
+  seat(landing, stairs(palette, 3, head - foot), [x, 4.1, (foot + head) / 2], Math.PI);
+  return landing;
+}
+
+async function bridgePalette(palette: Palette): Promise<Palette> {
+  const scanBytes = await readFile(new URL("../scans/rusty_metal_02-color.webp", import.meta.url));
+  const toned = await sharp(scanBytes).linear(0.4, 135).png().toBuffer();
+  const map = await staticKitTexture(toned, true, "Painted steel from Poly Haven Rusty Metal 02");
+  const cream = palette.cream.clone();
+  cream.setValues({ color: 0xd0ccc0, roughness: 0.66, metalness: 0, map });
+  cream.normalScale.setScalar(0.09);
+  const glass = palette.glass.clone();
+  glass.setValues({ roughness: 0.32, transparent: true, opacity: 0.23, depthWrite: false });
+  return { ...palette, cream, glass };
 }
 
 function bridge(palette: Palette): Group {
-  const parts = new StaticKitMesh<Finish>();
-  bridgeTiers(parts);
-  // Panoramic pilothouse with real window openings, sill, roof, mullions and separate consoles.
-  const y = 10.15;
-  parts.block("deck", [24.5, 0.25, 11.7], [0, y, 0.7], 0.045);
-  parts.block("cream", [22.9, 0.25, 10.8], [0, y + 3.09, 0.7], 0.065);
-  parts.block("cream", [22.1, 0.86, 0.29], [0, y + 0.5, 5.85], 0.035);
-  parts.block("cream", [22.1, 0.38, 0.3], [0, y + 2.88, 5.85], 0);
-  for (const x of [-11, 11]) {
-    parts.block("cream", [0.29, 0.86, 10.25], [x, y + 0.5, 0.7], 0);
-    parts.block("cream", [0.32, 0.38, 10.25], [x, y + 2.88, 0.7], 0);
-    for (const z of [-3.6, -1.2, 1.2, 3.6, 5.8])
-      beam(parts, "steel", [x, y + 0.85, z], [x, y + 2.79, z - 0.25], 0.12);
+  const group = new Group();
+  group.name = "bridge-superstructure";
+  for (const deck of Object.values(bridgeDecks))
+    seat(group, bridgeRoom(deck.id, palette, true), [0, deck.y, 0]);
+  seat(group, pilothouse(palette), [0, 10.1, 0]);
+  for (const [x, y, rise, yaw] of [
+    [-1.13, 0, 4.1, 0],
+    [1.13, 4.1, 3.0, Math.PI],
+    [-1.13, 7.1, 3.0, 0],
+  ] as const) {
+    const flight = seat(group, stairs(palette, rise, bridgeStairRun), [x, y, 0], yaw);
+    flight.name = `bridge-stair-flight-${y}`;
   }
-  for (let x = -10.9; x < 11; x += 1.98)
-    beam(parts, "steel", [x, y + 0.82, 5.93], [x, y + 2.81, 5.2], 0.135);
-  parts.block("cream", [22, 2.69, 0.3], [0, y + 1.48, -4.5], 0);
-  for (let x = -9.2; x <= 9.2; x += 2.3) {
-    parts.block("seam", [2.12, 0.78, 0.89], [x, y + 0.49, 4.39], 0.055);
-    parts.block("steel", [2.18, 0.15, 0.98], [x, y + 0.93, 4.35], 0.025);
-    parts.block("glass", [0.58, 0.032, 0.47], [x - 0.23, y + 1.017, 4.43], 0);
-    parts.block("lamp", [0.24, 0.03, 0.1], [x + 0.41, y + 1.02, 4.22], 0);
-  }
-  for (const x of [-6.6, 0, 6.6]) {
-    tube(parts, "steel", [x, y + 0.16, 2.7], [x, y + 0.61, 2.7], 0.13);
-    parts.block("rubber", [0.57, 0.12, 0.55], [x, y + 0.65, 2.7], 0.05);
-    parts.block("rubber", [0.57, 0.53, 0.12], [x, y + 0.86, 2.46], 0.05);
-    fixture(parts, x, y + 2.93, 2.16);
-  }
-  const cabin = parts.finish("bridge-superstructure", palette);
-  const panes = new StaticKitMesh<Finish>();
-  // Glass is left translucent so the instruments read from the deck and the conning view reads from inside.
-  const windows = palette.glass.clone();
-  windows.name = "bridge-glazing";
-  windows.transparent = true;
-  windows.opacity = 0.17;
-  windows.roughness = 0.28;
-  windows.depthWrite = false;
-  const front = new BoxGeometry(21.9, 1.98, 0.032);
-  front.rotateX(-0.351);
-  front.translate(0, y + 1.79, 5.57);
-  panes.add("glass", front);
-  for (const x of [-11, 11]) panes.block("glass", [0.032, 1.93, 9.96], [x, y + 1.79, 0.62], 0);
-  cabin.add(panes.finish("bridge-panoramic-glazing", { ...palette, glass: windows }));
-
-  const roof = new StaticKitMesh<Finish>();
-  roof.block("red", [5.3, 7.8, 5.1], [5.7, 16.1, -8.7], 0.12);
-  roof.block("seam", [5.5, 2.6, 5.3], [5.7, 19.9, -8.7], 0.11);
-  for (const x of [4.35, 7.05]) tube(roof, "seam", [x, 20.3, -8.7], [x, 21.95, -8.94], 0.63);
-  tube(roof, "cream", [-3.2, 13.35, -2], [-3.2, 22.7, -2], 0.56, 0.09);
-  for (const height of [16.3, 19.4, 21.65]) {
-    beam(roof, "cream", [-5.9, height, -2], [-0.52, height, -2], 0.095);
-    tube(roof, "steel", [-5.05, height, -2], [-5.05, height + 1.78, -2], 0.032);
-    tube(roof, "steel", [-1.35, height, -2], [-1.35, height + 1.78, -2], 0.032);
-  }
-  roof.block("beacon", [0.23, 0.25, 0.23], [-3.2, 22.75, -2], 0);
-  roof.block("beacon", [0.18, 0.24, 0.18], [9.1, 13.35, 4.82], 0);
-  roof.block("beacon", [0.18, 0.24, 0.18], [-9.1, 13.35, 4.82], 0);
-  tube(roof, "cream", [5.7, 13.28, 2.0], [5.7, 14.65, 2.0], 0.66, 0.37);
-  rails(roof, -10.6, 5.5, 10.6, 5.5, 13.37);
-  cabin.add(roof.finish("funnel-and-mast", palette));
-  anchor(cabin, "conning-position", [0, y + 1.7, 2.0]);
-  anchor(cabin, "funnel-outlet", [5.7, 21.92, -8.8]);
-  anchor(cabin, "navigation-beacon", [-3.2, 22.75, -2]);
-  anchor(cabin, "entry", [-10.5, 0, 13.45]);
-  return cabin;
+  group.add(bridgeRoof(palette), bridgeExteriorStair(palette));
+  anchor(group, "funnel-outlet", [5.7, 19.3, -8.75]);
+  anchor(group, "navigation-beacon", [-3.2, 22.75, -1.8]);
+  anchor(group, "entry", [-10.5, 0, 13.45]);
+  return group;
 }
 
 function crate(palette: Palette): Group {
@@ -834,10 +1273,11 @@ function assembly(
   palette: Palette,
   seed: number,
   loadContainer: (accent: string, open?: boolean) => Group,
+  aft: Group,
 ): Group {
   const group = new Group();
   seat(group, hull(palette), [0, 0, 0]);
-  seat(group, bridge(palette), [0, deckHeight, bridgeZ]);
+  seat(group, aft, [0, deckHeight, bridgeZ]);
   seat(group, foredeck(palette), [0, deckHeight, 51]);
   seat(group, crane(palette, 32), [-11.7, deckHeight, 16], 1.66);
   seat(group, deckMark(palette, "A"), [3.1, deckHeight, -26], Math.PI / 2);
@@ -865,8 +1305,8 @@ function assembly(
   seat(group, companionway, [-15.0, deckHeight, -36.6], Math.PI);
   seat(group, companionway, [14.77, deckHeight, 36.6]);
   seat(group, companionway, [14.77, deckHeight, -28.6], Math.PI);
-  seat(group, companionway, [-11.2, deckHeight, -32.1], 0).scale.y = 4.1 / 2.75;
-  seat(group, companionway, [11.2, deckHeight, -32.1], 0).scale.y = 4.1 / 2.75;
+  const aftStair = stairs(palette, 4.1);
+  for (const x of [-11.2, 11.2]) seat(group, aftStair, [x, deckHeight, -32.1]);
   seat(group, companionway, [14.7, lowerDeck, 36.5], Math.PI).scale.y =
     (deckHeight - lowerDeck) / 2.75;
   // A cutout next to the lower stair is provided by the open deck edge. The lower route remains inside the beam.
@@ -976,12 +1416,17 @@ export async function buildCargoShip(id: Module, options: ICargoShipBuild): Prom
     anchor(group, "stack-top", [0, 2.65, 0]);
     return group;
   };
+  const aft = id === "scene" || id.startsWith("bridge") ? await bridgePalette(palette) : palette;
   const builders: Record<Module, () => Group> = {
-    scene: () => assembly(palette, options.seed, container),
+    scene: () => assembly(palette, options.seed, container, bridge(aft)),
     hull: () => hull(palette),
     foredeck: () => foredeck(palette),
     "deck-bay": () => deckBay(palette, options.length),
-    bridge: () => bridge(palette),
+    bridge: () => bridge(aft),
+    "bridge-service": () => bridgeRoom("service", aft),
+    "bridge-operations": () => bridgeRoom("operations", aft),
+    "bridge-crew": () => bridgeRoom("crew", aft),
+    "bridge-pilothouse": () => pilothouse(aft),
     crane: () => crane(palette, options.boomAngle ?? cargoShipCraneAngle.default),
     catwalk: () => catwalk(palette, options.length),
     stairs: () => stairs(palette),

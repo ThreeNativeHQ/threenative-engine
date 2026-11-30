@@ -6,11 +6,12 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 | --- | --- |
 | Hull and assembled ship | `waterline-origin` aligns the ship with sea level. The hull exposes `foredeck-mount`, `bridge-mount`, `crane-mount` and `deck-origin`. |
 | Foredeck, bridge, crane | Seat at the corresponding hull mounts. The bridge exposes `conning-position` and `funnel-outlet`. The crane exposes `crane-slew`, `crane-boom-pivot`, `crane-hook` and `load-hook`. Use `boomAngle` to bake the rigging and hook for the new pose. |
+| Bridge interiors | Bake `cargo-ship-bridge` for the connected structure. The wide `weather-deck-entry` leads to the service workshop. Three stairs connect it to the operations room, crew quarters and pilothouse. Bake each room on its own with `cargo-ship-bridge-service`, `cargo-ship-bridge-operations`, `cargo-ship-bridge-crew` or `cargo-ship-bridge-pilothouse`. |
 | Catwalk, deck bay, stairs | Align `snap-front` and `snap-back`, facing opposite directions. Deck bays also snap port and starboard. Stairs climb 2.75 m towards −Z and use `lower-landing` and `upper-landing`. |
 | Cargo hold and corridor | Connect the floor-level snap nodes. Open hold doors expose a 3.1 m passage. `hold-side-opening` faces starboard. |
 | Cargo and paint | Containers have named door hinges and a `stack-top` contact. Crates also expose `stack-top`. Choose the A or B deck marking with `mark`. |
 
-In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and the exact bake call. The assembled ship's Docs link opens the WebGPU ocean preview with eight camera positions.
+In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship’s ocean preview for exterior views, the deck entry and each furnished bridge interior.
 
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";

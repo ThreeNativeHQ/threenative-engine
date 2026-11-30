@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { Raycaster, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { buildCargoShip } from "../src/cargo-ship.js";
 import { bakeCargoShip, environmentElements } from "../src/index.js";
 
 async function glb(file: string) {
@@ -60,6 +62,10 @@ describe("Cargo Ship Kit", () => {
       "foredeck",
       "crane",
       "bridge",
+      "bridge-service",
+      "bridge-operations",
+      "bridge-crew",
+      "bridge-pilothouse",
       "hold",
       "corridor",
       "catwalk",
@@ -80,9 +86,54 @@ describe("Cargo Ship Kit", () => {
       "upper-landing",
       "hold-side-opening",
       "engine-room-corridor",
+      "weather-deck-entry",
+      "bridge-service-deck",
+      "bridge-operations-deck",
+      "bridge-crew-deck",
+      "bridge-wheelhouse",
     ])
       expect(nodes.has(node)).toBe(true);
     expect(scene.bounds.min[1]).toBeLessThan(0);
     expect(scene.bounds.max[1]).toBeGreaterThan(25);
+  });
+
+  it("connects the weather-deck entry and stair flights through real openings", async () => {
+    const bridge = await buildCargoShip("bridge", { seed: 1, scale: 1, accent: "#ba843f" });
+    bridge.updateMatrixWorld(true);
+    const hits = (origin: Vector3, direction: Vector3, distance: number) =>
+      new Raycaster(origin, direction, 0, distance).intersectObject(bridge).length;
+    const inside = new Vector3(0, 0, -1);
+    const down = new Vector3(0, -1, 0);
+    expect(hits(new Vector3(0, 1.65, 13.1), inside, 3)).toBe(0);
+    expect(hits(new Vector3(0, 0.21, 13.1), inside, 3)).toBe(0);
+    expect(hits(new Vector3(4, 1.65, 13.1), inside, 3)).toBeGreaterThan(0);
+    for (const x of [-11.2, 11.2]) expect(hits(new Vector3(x, 4.82, 13.6), inside, 1)).toBe(0);
+    expect(hits(new Vector3(0, 4.65, 13.6), inside, 1)).toBeGreaterThan(0);
+
+    for (const [startY, endY, x, z] of [
+      [0, 4.1, -1.13, -3.2],
+      [4.1, 7.1, 1.13, 3.2],
+      [7.1, 10.1, -1.13, -3.2],
+    ] as const) {
+      const flight = bridge.getObjectByName(`bridge-stair-flight-${startY}`);
+      const landing = flight?.getObjectByName("upper-landing")?.getWorldPosition(new Vector3());
+      expect(landing?.distanceTo(new Vector3(x, endY, z))).toBeCloseTo(0);
+      const well = new Vector3(x, endY + 0.05, z * 0.2);
+      expect(hits(well, down, 0.26)).toBe(0);
+      expect(hits(well.clone().setX(3), down, 0.26)).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the glass material slot editable on the standalone wheelhouse", async () => {
+    const out = await makeTempDir("tn-cargo-wheelhouse-");
+    const [wheelhouse] = await bakeCargoShip({
+      module: "cargo-ship-bridge-pilothouse",
+      materials: { glass: { color: "#00ff00" } },
+      out,
+    });
+    if (!wheelhouse) throw new Error("Missing wheelhouse bake");
+    const doc = await glb(wheelhouse.path);
+    const glass = doc.materials.find(({ name }) => name === "glass");
+    expect(glass?.pbrMetallicRoughness?.baseColorFactor).toEqual([0, 1, 0, 0.23]);
   });
 });
