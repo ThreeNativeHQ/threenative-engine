@@ -50,6 +50,8 @@ The probe used the frozen game bundle (`a8033a11620b`) with a native player that
 
 The run passed both foreground checks and the load gate. Foreign load was 5.56 mean and 7.88 peak. Its 147.133 FPS and 10.587 ms pooled p95 belong to the instrumented diagnostic. The presentation acceptance still requires fresh uninstrumented pairs. The preceding launch lost X11 focus before entering the sample window and was discarded.
 
+A separate prototype kept both initial filters and packed irradiance RGB with AO in alpha for the later passes. It shared the depth and normal taps, kept distinct colour and occlusion weights, and retained the original full-resolution handoff for the packed input. It ran on the RTX 2080 with four filters and three handoffs. The corresponding GPU medians were 0.2630 ms for the gather, 0.3441 ms for denoise, 0.0770 ms for the handoffs and 0.6876 ms for the chain. The candidate held foreground and passed the load gate. Its same-executable control was discarded after KWin observed a browser window take focus during warmup. The separate diagnostic control suggests about 0.19 ms GPU savings. The matched comparison and visual quality are still unverified.
+
 #### Phase 2: Qualify the packaged change
 
 **Status:** NOT STARTED
