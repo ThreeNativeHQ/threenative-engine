@@ -167,7 +167,7 @@ describe("threenative-engine-mcp", () => {
       "steering: number",
       "engineForce: number",
       "setWheelFrictionSlip(index: number, frictionSlip: number): void",
-      "teleport(position: Pick<Object3D[\"position\"], \"x\" | \"y\" | \"z\">, yaw: number): void",
+      'teleport(position: Pick<Object3D["position"], "x" | "y" | "z">, yaw: number): void',
     ]) {
       expect(members, member).toContain(member);
     }

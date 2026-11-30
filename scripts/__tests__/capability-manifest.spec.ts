@@ -8,9 +8,9 @@ import {
 } from "../../packages/engine-mcp/src/index.js";
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import {
+  type ICapabilityManifest,
   MAX_CAPABILITY_MEMBER_CHARS,
   MAX_CAPABILITY_MEMBER_LINES,
-  type ICapabilityManifest,
   buildCapabilityManifest,
   checkCapabilityManifest,
   checkCapabilityScaffoldImports,
@@ -309,11 +309,16 @@ describe("capability manifest generator", () => {
     const entry = manifest.entries.find((candidate) => candidate.symbol === "Wide");
     const members = entry?.members ?? [];
 
-    expect(members.slice(0, 2)).toEqual(["options.mass?: number", "options.wheels: readonly number[]"]);
+    expect(members.slice(0, 2)).toEqual([
+      "options.mass?: number",
+      "options.wheels: readonly number[]",
+    ]);
     expect(members[2]).toBe("field0: number");
     expect(members.join("\n")).not.toContain("hidden");
     expect(members).toHaveLength(MAX_CAPABILITY_MEMBER_LINES);
-    expect(members.at(-1)).toMatch(/^\+\d+ more in node_modules\/@threenative\/core\/dist\/\S+\.d\.ts$/u);
+    expect(members.at(-1)).toMatch(
+      /^\+\d+ more in node_modules\/@threenative\/core\/dist\/\S+\.d\.ts$/u,
+    );
     expect(members.join("\n").length).toBeLessThanOrEqual(MAX_CAPABILITY_MEMBER_CHARS);
   });
 
@@ -334,7 +339,9 @@ describe("capability manifest generator", () => {
     ).toEqual([]);
     expect(
       manifest.entries
-        .filter((entry) => [...(entry.members ?? [])].join("\n").length > MAX_CAPABILITY_MEMBER_CHARS)
+        .filter(
+          (entry) => [...(entry.members ?? [])].join("\n").length > MAX_CAPABILITY_MEMBER_CHARS,
+        )
         .map((entry) => `${entry.importPath}#${entry.symbol}`),
     ).toEqual([]);
   });

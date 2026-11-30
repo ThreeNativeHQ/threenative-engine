@@ -389,8 +389,18 @@ export async function exportProceduralGlb(
     name: "ThreeNativeProceduralOrigin",
   }));
   const glb = (await exporter.parseAsync(scene, { binary: true })) as ArrayBuffer;
-  const { mkdir, writeFile } = await import("node:fs/promises");
-  const { dirname } = await import("node:path");
+  // Node only, and behind a specifier the bundler cannot resolve: a kit's render source imports
+  // `loftSections` from this same module, and a literal `node:` import there made every browser
+  // build of that kit warn `Module "fs/promises" has been externalized for browser compatibility`.
+  // The browser never runs this path; the specifier is built at runtime so the graph stays clean.
+  const node = "node:";
+  const { mkdir, writeFile } = (await import(/* @vite-ignore */ `${node}fs/promises`)) as {
+    readonly mkdir: typeof import("node:fs/promises").mkdir;
+    readonly writeFile: typeof import("node:fs/promises").writeFile;
+  };
+  const { dirname } = (await import(/* @vite-ignore */ `${node}path`)) as {
+    readonly dirname: typeof import("node:path").dirname;
+  };
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, new Uint8Array(glb));
   return {

@@ -13,7 +13,7 @@
 import { type ILoftSection, loftSections } from "@threenative/core/bake";
 import {
   BoxGeometry,
-  BufferGeometry,
+  type BufferGeometry,
   CapsuleGeometry,
   CircleGeometry,
   ConeGeometry,

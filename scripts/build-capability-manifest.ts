@@ -523,11 +523,7 @@ function isPrivateModifier(declaration: ts.Node): boolean {
  * `setWheelFrictionSlip(index: number, frictionSlip: number): void` for a method. The leading
  * `readonly` a caller cannot influence is dropped; the type may still carry its own.
  */
-function memberLine(
-  symbol: ts.Symbol,
-  checker: ts.TypeChecker,
-  host: ts.Node,
-): string | undefined {
+function memberLine(symbol: ts.Symbol, checker: ts.TypeChecker, host: ts.Node): string | undefined {
   const name = symbol.getName();
   // A private field and a well-known symbol member are not surface an author writes; the symbol
   // form (`__@toStringTag@1227`) also carries a program-global id, which would make the committed
@@ -579,7 +575,10 @@ function parameterLines(parameter: ts.ParameterDeclaration, checker: ts.TypeChec
         (property) =>
           property.declarations?.some(
             (declaration) =>
-              !declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/"),
+              !declaration
+                .getSourceFile()
+                .fileName.replaceAll("\\", "/")
+                .includes("/node_modules/"),
           ) === true,
       )
       .map((property) => memberLine(property, checker, parameter))
@@ -587,7 +586,9 @@ function parameterLines(parameter: ts.ParameterDeclaration, checker: ts.TypeChec
       .map((line) => `${name}.${line}`);
     if (fields.length > 0) return fields;
   }
-  return [`${name}${parameter.questionToken === undefined ? "" : "?"}: ${(typeNode === undefined ? undefined : oneLine(typeNode.getText())) ?? checker.typeToString(type, parameter)}`];
+  return [
+    `${name}${parameter.questionToken === undefined ? "" : "?"}: ${(typeNode === undefined ? undefined : oneLine(typeNode.getText())) ?? checker.typeToString(type, parameter)}`,
+  ];
 }
 
 /**
@@ -611,7 +612,8 @@ function declaresOptionsInterface(
   // A type from an installed dependency (`Page` in Playwright) is not this repository's surface:
   // its fields belong to that package's own typings, and expanding them buries the call.
   const authored = declarations.filter(
-    (declaration) => !declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/"),
+    (declaration) =>
+      !declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/"),
   );
   for (const declaration of authored) {
     if (ts.isInterfaceDeclaration(declaration)) return true;
@@ -629,11 +631,11 @@ function declaresOptionsInterface(
 
 function classMemberLines(declaration: ts.ClassDeclaration, checker: ts.TypeChecker): string[] {
   const lines: string[] = [];
-  const constructor = declaration.members.find(
+  const initializer = declaration.members.find(
     (member): member is ts.ConstructorDeclaration =>
       ts.isConstructorDeclaration(member) && member.body !== undefined,
   );
-  for (const parameter of constructor?.parameters ?? [])
+  for (const parameter of initializer?.parameters ?? [])
     lines.push(...parameterLines(parameter, checker));
   const instance = checker.getTypeAtLocation(declaration);
   const properties = checker.getPropertiesOfType(instance);
@@ -797,7 +799,11 @@ function packageExportCandidates(root: string): ICapabilityCandidate[] {
         classifyDeclaration(entry.declaration) ??
         (callable.get(source)?.has(entry.symbol) === true ? "function" : undefined);
       if (kind === undefined) return [];
-      const members = capabilityMembers(program, { packageName: name, source, symbol: entry.symbol });
+      const members = capabilityMembers(program, {
+        packageName: name,
+        source,
+        symbol: entry.symbol,
+      });
       return [
         {
           ...entry,
