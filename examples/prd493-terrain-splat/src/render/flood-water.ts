@@ -5,15 +5,25 @@
 import type { ShallowWaterField } from "@threenative/core/world";
 import { BoxGeometry, DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry } from "three";
 
-/** Water shallower than this is drawn under the ground, so a wet film does not shimmer. */
+/** Water shallower than this is not drawn, so a wet film does not shimmer. */
 const SHOWN_DEPTH = 0.03;
 
 export function floodSurface(water: ShallowWaterField): { mesh: Mesh; update(): void } {
   const n = water.resolution;
-  const geometry = new PlaneGeometry(water.size - water.dx, water.size - water.dx, n - 1, n - 1);
+  const plane = new PlaneGeometry(water.size - water.dx, water.size - water.dx, n - 1, n - 1);
   // PlaneGeometry lies in x/y with its first row at +y. A -90° turn about x puts that row at -z,
-  // where the solver's row 0 is, so vertex k sits over cell k.
-  geometry.rotateX(-Math.PI / 2);
+  // where the solver's row 0 is, so grid vertex k sits over cell k.
+  plane.rotateX(-Math.PI / 2);
+  // Each quad gets its own six vertices, and a quad that is not wet at all four corners collapses
+  // to one point. Only positions change, which every host uploads, so the dry cells need no
+  // ground over them to hide: the sheet reads right before the terrain has streamed in, and on a
+  // host where it streams slowly.
+  const corners = plane.getIndex()?.array.slice();
+  if (corners === undefined) throw new Error("floodSurface needs an indexed plane.");
+  const grid = plane.getAttribute("position");
+  const x = Float32Array.from({ length: n * n }, (_, k) => grid.getX(k));
+  const z = Float32Array.from({ length: n * n }, (_, k) => grid.getZ(k));
+  const geometry = plane.toNonIndexed();
   const mesh = new Mesh(
     geometry,
     new MeshStandardMaterial({
@@ -27,21 +37,44 @@ export function floodSurface(water: ShallowWaterField): { mesh: Mesh; update(): 
   );
   mesh.position.set(water.centerX, 0, water.centerZ);
   const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const surface = new Float32Array(n * n);
+  const wet = new Uint8Array(n * n);
   let seen = -1;
   const update = (): void => {
     if (water.version === seen) return;
     seen = water.version;
     for (let k = 0; k < n * n; k++) {
       const depth = water.depth[k] as number;
-      const ground = water.bottom[k] as number;
-      position.setY(k, depth > SHOWN_DEPTH ? ground + depth : ground - 0.25);
+      wet[k] = depth > SHOWN_DEPTH ? 1 : 0;
+      surface[k] = (water.bottom[k] as number) + depth;
+    }
+    const corner = (q: number, k: number, v: number): number =>
+      wet[k] && wet[k + 1] && wet[k + n] && wet[k + n + 1] ? (corners[q * 6 + v] as number) : k;
+    for (let q = 0; q < (n - 1) * (n - 1); q++) {
+      const k = q + Math.floor(q / (n - 1));
+      for (let v = 0; v < 6; v++) {
+        const g = corner(q, k, v);
+        const [nx, nz] = slope(surface, n, g, water.dx);
+        position.setXYZ(q * 6 + v, x[g] as number, surface[g] as number, z[g] as number);
+        normal.setXYZ(q * 6 + v, nx, 1, nz);
+      }
     }
     position.needsUpdate = true;
-    geometry.computeVertexNormals();
+    normal.needsUpdate = true;
   };
   // The first upload carries the real surface, never the flat plane the geometry was built as.
   update();
   return { mesh, update };
+}
+
+/** The surface normal at grid vertex `g` before normalising: its x and z, with y = 1. */
+function slope(surface: Float32Array, n: number, g: number, dx: number): [number, number] {
+  const i = g % n;
+  const j = (g - i) / n;
+  const at = (a: number, b: number): number =>
+    surface[Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a))] as number;
+  return [(at(i - 1, j) - at(i + 1, j)) / (2 * dx), (at(i, j - 1) - at(i, j + 1)) / (2 * dx)];
 }
 
 export function crateMesh(): Mesh {

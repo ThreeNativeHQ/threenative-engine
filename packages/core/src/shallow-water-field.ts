@@ -233,13 +233,33 @@ export class ShallowWaterField {
    * Add `volume` cubic metres of body (negative to take it away) to the cells within `radius` of
    * the point. The water there feels a surface that much higher and flows out from under it, so a
    * hull pushes a bow wave and leaves a trough; the water's own volume does not change. A body
-   * that moves removes its old volume where it was and adds it where it is.
+   * that moves removes its old volume where it was and adds it where it is. Each cell of the
+   * whole footprint carries the same share, inside the domain or not, so the same call with the
+   * opposite sign takes back exactly what is left after a `recenter` cut the footprint. `false`
+   * means no cell of the footprint is inside.
    */
   displace(x: number, z: number, radius: number, volume: number): boolean {
     finite(volume, "displace volume");
-    const cells = this.#disc(x, z, radius, Math.abs(volume), "displace");
-    if (cells === undefined) return false;
-    const add = volume / (cells.length * this.dx * this.dx);
+    finite(x, "displace x");
+    finite(z, "displace z");
+    if (!Number.isFinite(radius) || radius <= 0)
+      throw new RangeError("ShallowWaterField.displace radius must be a positive length.");
+    const n = this.resolution;
+    const fi = (x - this.centerX) / this.dx + n / 2 - 0.5;
+    const fj = (z - this.centerZ) / this.dx + n / 2 - 0.5;
+    const r = radius / this.dx;
+    const cells: number[] = [];
+    let footprint = 0;
+    const visit = (i: number, j: number): void => {
+      footprint++;
+      if (i >= 0 && i < n && j >= 0 && j < n) cells.push(j * n + i);
+    };
+    for (let j = Math.ceil(fj - r); j <= Math.floor(fj + r); j++)
+      for (let i = Math.ceil(fi - r); i <= Math.floor(fi + r); i++)
+        if ((i - fi) ** 2 + (j - fj) ** 2 <= r * r) visit(i, j);
+    if (footprint === 0) visit(Math.round(fi), Math.round(fj));
+    if (cells.length === 0) return false;
+    const add = volume / (footprint * this.dx * this.dx);
     for (const k of cells) this.occupied[k] = Math.max(0, (this.occupied[k] as number) + add);
     if (volume !== 0) this.version++;
     return true;

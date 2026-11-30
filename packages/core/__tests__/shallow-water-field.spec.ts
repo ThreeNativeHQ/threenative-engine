@@ -99,6 +99,19 @@ describe("ShallowWaterField", () => {
     for (const value of water.occupied) expect(value).toBeCloseTo(0, 6);
   });
 
+  it("takes back all of a displacement a recenter cut across the domain edge", () => {
+    const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 16 });
+    // A 2 m footprint at x = 6.5 covers cells 4.5 to 8.5; after the move the edge sits at x = 6,
+    // so the footprint's centre is outside and two of its columns are still inside.
+    expect(water.displace(6.5, 0, 2, 1)).toBe(true);
+    water.recenter(-2, 0);
+    expect(water.contains(6.5, 0)).toBe(false);
+    const left = water.occupied.reduce((sum, value) => sum + value, 0);
+    expect(left).toBeGreaterThan(0);
+    expect(water.displace(6.5, 0, 2, -1)).toBe(true);
+    expect(water.occupied.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 6);
+  });
+
   it("drains, recenters and answers the WaterBodies queries", () => {
     const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 16 });
     water.source(0, 0, 20, 64);

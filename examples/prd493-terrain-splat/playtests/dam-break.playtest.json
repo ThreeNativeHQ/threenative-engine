@@ -75,7 +75,8 @@
       {
         "component": "shown",
         "entity": "flood",
-        "equals": 1
+        "equals": 1,
+        "allowTrivial": "The water and crate are drawn from the first step; the assertion guards a regression to a hidden flood."
       }
     ],
     "visual": [

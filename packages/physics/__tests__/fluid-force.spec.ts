@@ -125,6 +125,26 @@ describe("FluidForce3D", () => {
     water.detach();
   });
 
+  it("gives no lift to a crate on the dry floor of a FluidParticles3D volume", async () => {
+    const { ctx, plugin } = await setup(0);
+    const water = new FluidParticles3D({
+      capacity: 1,
+      bounds: { min: [-2, 0, -2], max: [2, 2, 2] },
+      voxelSize: 1,
+      readbackEvery: 1,
+    });
+    // Nothing has landed yet: the volume holds no water, and the crate rests on its floor.
+    expect(water.sample(0, 0).depth).toBe(0);
+    expect(water.sample(9, 9).depth).toBe(0);
+    const { body } = crate(ctx, 0, 0.5, 500);
+    const coupling = new FluidForce3D({ body, fluid: water, hullPoints: corners, pointSpacing: 1 });
+    plugin.update?.(ctx, 1 / 60);
+    expect(coupling.submergedFraction).toBe(0);
+    expect(body.linearVelocity.y).toBe(0);
+    coupling.dispose();
+    water.detach();
+  });
+
   it("fails closed on a missing fluid, empty hull or negative drag", async () => {
     const { ctx } = await setup();
     const { body } = crate(ctx, 0, 0, 1);

@@ -120,7 +120,6 @@ class FloodScene extends TerrainSplatScene {
   #force: FluidForce3D | undefined;
   #surface: ReturnType<typeof floodSurface> | undefined;
   #seconds = 0;
-  #shown = false;
 
   override async load(ctx: ICtx): Promise<void> {
     await super.load(ctx);
@@ -162,10 +161,9 @@ class FloodScene extends TerrainSplatScene {
       type: "fixed",
     });
     water.source(RESERVOIR.x, RESERVOIR.z, RESERVOIR.radius, RESERVOIR.volume);
-    this.#surface = floodSurface(water);
-    this.#surface.mesh.visible = false;
-    this.#crate.visible = false;
-    ctx.add(this.#surface.mesh);
+    const surface = floodSurface(water);
+    this.#surface = surface;
+    ctx.add(surface.mesh);
     this.#crate.position.set(
       RESERVOIR.x,
       water.sample(RESERVOIR.x, RESERVOIR.z)?.height ?? 0,
@@ -195,7 +193,7 @@ class FloodScene extends TerrainSplatScene {
         crateY: Number(this.#crate.position.y.toFixed(2)),
         seconds: Number(this.#seconds.toFixed(2)),
         submerged: Number((this.#force?.submergedFraction ?? 0).toFixed(2)),
-        shown: this.#shown ? 1 : 0,
+        shown: surface.mesh.visible && this.#crate.visible ? 1 : 0,
         valleyFloor: Number(valleyFloor.toFixed(3)),
         volume: Number(water.volume().toFixed(1)),
       }),
@@ -207,16 +205,6 @@ class FloodScene extends TerrainSplatScene {
   }
 
   override update(ctx: ICtx, dt: number): void {
-    // The water runs from the first step; only its look waits for the ground in view, because a
-    // sheet over tiles that have not streamed in yet shows the dry cells hidden under them.
-    if (!this.#shown) {
-      const ready = this.world?.terrainReadinessInView(ctx.camera);
-      if (ready !== undefined && ready.loaded >= ready.required) {
-        this.#shown = true;
-        if (this.#surface !== undefined) this.#surface.mesh.visible = true;
-        this.#crate.visible = true;
-      }
-    }
     this.#seconds += dt;
     this.#water?.advance(dt);
     this.#surface?.update();
