@@ -17,22 +17,25 @@ import {
   If,
   Loop,
   cameraPosition,
+  dot,
   exp,
   float,
+  fract,
   length,
   max,
   min,
   mix,
   normalize,
   positionWorld,
+  sin,
   smoothstep,
   vec3,
   vec4,
 } from "three/tsl";
 import { MeshBasicNodeMaterial } from "three/webgpu";
 
-/** Extinction per unit density per world metre: a room of 2 m reads as smoke at ~0.01 density. */
-const SIGMA = 70;
+/** Extinction per unit density per world metre: soft enough that the fresh puff at the source stays translucent. */
+const SIGMA = 32;
 const STEPS = 64;
 
 /**
@@ -44,8 +47,8 @@ const STEPS = 64;
  */
 export function smokeRoom(field: FluidField3D, ember: { x: number; y: number; z: number }): Group {
   const room = new Group();
-  const wall = new MeshStandardMaterial({ color: 0x5b6069, roughness: 0.92 });
-  const floor = new MeshStandardMaterial({ color: 0x3b3631, roughness: 0.95 });
+  const wall = new MeshStandardMaterial({ color: 0x5f646c, roughness: 0.92 });
+  const floor = new MeshStandardMaterial({ color: 0x5a5148, roughness: 0.95 });
   const faces: [number, number, number, number, number, MeshStandardMaterial][] = [
     [0, -1.002, 0, -Math.PI / 2, 0, floor],
     [0, 1.002, 0, Math.PI / 2, 0, wall],
@@ -67,7 +70,7 @@ export function smokeRoom(field: FluidField3D, ember: { x: number; y: number; z:
   coal.position.set(at.x, -0.96, at.z);
   const glow = new PointLight(0xff7a30, 2.2, 2.6, 2);
   glow.position.set(at.x, -0.8, at.z);
-  room.add(coal, glow, new HemisphereLight(0xb9c6d8, 0x2a2622, 1.4));
+  room.add(coal, glow, new HemisphereLight(0xc9d4e4, 0x3a332c, 1.9));
 
   const material = new MeshBasicNodeMaterial({
     depthWrite: false,
@@ -84,10 +87,12 @@ export function smokeRoom(field: FluidField3D, ember: { x: number; y: number; z:
     const enter = max(max(max(lows.x, lows.y), lows.z), 0);
     const leave = length(positionWorld.sub(cameraPosition));
     const step = leave.sub(enter).div(STEPS);
+    // A per-pixel offset of the first sample: the fixed step count then reads as fine grain, not bands.
+    const jitter = fract(sin(dot(positionWorld, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
     const light = vec3(0).toVar();
     const transmission = float(1).toVar();
     Loop(STEPS, ({ i }) => {
-      const point = cameraPosition.add(direction.mul(enter.add(float(i).add(0.5).mul(step))));
+      const point = cameraPosition.add(direction.mul(enter.add(float(i).add(jitter).mul(step))));
       const cell = point.mul(0.5).add(0.5);
       // Fade out over the last 5% next to each wall, so pooled smoke has no hard box edge.
       const wall = min(
@@ -97,13 +102,13 @@ export function smokeRoom(field: FluidField3D, ember: { x: number; y: number; z:
       const density = field.density.sample(cell).mul(smoothstep(0, 0.05, wall));
       const surviving = exp(density.mul(-SIGMA).mul(step));
       // One tap towards the overhead key: smoke under smoke is darker.
-      const over = field.density.sample(cell.add(vec3(0, 0.1, 0)));
-      const key = exp(over.mul(-SIGMA * 0.6));
+      const over = field.density.sample(cell.add(vec3(0, 0.05, 0)));
+      const key = exp(over.mul(-SIGMA * 1.6));
       // Grey smoke, lit from above, with the ember's orange on what hangs low near it.
-      const lit = mix(vec3(0.07, 0.07, 0.08), vec3(0.46, 0.47, 0.5), key).mul(
+      const lit = mix(vec3(0.16, 0.16, 0.18), vec3(0.86, 0.87, 0.9), key).mul(
         cell.y.mul(0.5).add(0.5),
       );
-      const warmth = exp(length(cell.sub(vec3(ember.x, ember.y - 0.1, ember.z))).mul(-7));
+      const warmth = exp(length(cell.sub(vec3(ember.x, ember.y + 0.04, ember.z))).mul(-7));
       const shade = lit.add(vec3(0.55, 0.22, 0.06).mul(warmth));
       light.addAssign(shade.mul(transmission).mul(float(1).sub(surviving)));
       transmission.mulAssign(surviving);

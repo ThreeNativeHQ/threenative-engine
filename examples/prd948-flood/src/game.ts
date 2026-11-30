@@ -37,6 +37,21 @@ const CRATE_START = { x: -42, z: -42 } as const;
 const CRATE = { size: 2, mass: 3200 } as const;
 
 /**
+ * A berm along the square's border: the ground rises 3 m over the last 12 m, so the flood pools
+ * inside the canyon instead of standing against the solver's wall at the edge of the world.
+ */
+function rim(x: number, z: number): number {
+  const edge = Math.min(
+    x - EXTENT.minX,
+    EXTENT.minX + EXTENT.sizeX - x,
+    z - EXTENT.minZ,
+    EXTENT.minZ + EXTENT.sizeZ - z,
+  );
+  const t = Math.min(1, Math.max(0, 1 - edge / 12));
+  return 3 * t * t * (3 - 2 * t);
+}
+
+/**
  * PRD-948's dam break: the reservoir pours off the mesa into the canyon and carries a crate down
  * with it. `ShallowWaterField` moves the water over the heightfield the ground is drawn from,
  * `FluidForce3D` lets it carry the crate and the crate push back, and a heightfield collider keeps
@@ -58,7 +73,7 @@ class FloodScene extends Scene {
       depth: EXTENT.sizeZ,
       origin: { x: EXTENT.minX + EXTENT.sizeX / 2, z: EXTENT.minZ + EXTENT.sizeZ / 2 },
       rows: TERRAIN.rows,
-      sampleHeight: (x, z) => raw(x, z) - TERRAIN.heightMin,
+      sampleHeight: (x, z) => raw(x, z) - TERRAIN.heightMin + rim(x, z),
       width: EXTENT.sizeX,
     });
     this.#water = new ShallowWaterField({
@@ -95,7 +110,7 @@ class FloodScene extends Scene {
       type: "fixed",
     });
     water.source(RESERVOIR.x, RESERVOIR.z, RESERVOIR.radius, RESERVOIR.volume);
-    const surface = floodSurface(water);
+    const surface = floodSurface(water, ground);
     this.#surface = surface;
     ctx.add(surface.mesh);
     const crate = crateMesh(CRATE.size);

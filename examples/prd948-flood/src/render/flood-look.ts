@@ -27,7 +27,7 @@ import {
 
 export const SKY = 0x86aed6;
 /** Where the camera stands: across the canyon, looking at the mesa the reservoir sits on. */
-export const POSE = { position: [10, 30, 14], target: [-30, 0, -30] } as const;
+export const POSE = { position: [18, 34, 22], target: [-26, 0, -26] } as const;
 
 const SAND = new Color(0xd6ad78);
 const STONE = new Color(0xb0603a);
@@ -101,65 +101,113 @@ export function groundSkirt(ground: Heightfield, size: number): Mesh {
   return mesh;
 }
 
-/** Water shallower than this sinks under the ground, so the shoreline is where the sheet meets it. */
-const SHOWN_DEPTH = 0.02;
-/** How far a dry vertex sinks: deeper than the ground mesh bends between two water cells. */
-const SUNK = 0.8;
-/** Silty canyon water. One colour: the native engine does not re-upload a changed colour stream. */
-const WATER = 0x2f6f78;
+/** Silty canyon water, and the wet sand it fades to in the last few centimetres at the shore. */
+const WATER = new Color(0x2f6f78);
+const WET_SAND = new Color(0x9c7c58);
+
+/** Two passes of a separable 3-tap box blur, edges clamped: `into` gets a smooth copy of `from`. */
+function blur(from: Float32Array, into: Float32Array, scratch: Float32Array, n: number): void {
+  const at = (i: number, j: number, a: Float32Array): number =>
+    a[Math.min(n - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))] as number;
+  into.set(from);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++)
+        scratch[j * n + i] = (at(i - 1, j, into) + at(i, j, into) + at(i + 1, j, into)) / 3;
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++)
+        into[j * n + i] = (at(i, j - 1, scratch) + at(i, j, scratch) + at(i, j + 1, scratch)) / 3;
+  }
+}
 
 /**
- * Where vertex k of the sheet sits. A dry vertex beside water carries its wet neighbours' level,
- * so the flat sheet meets the ground along the ground's own contour instead of along the cell
- * edges. Far from water it sinks out of sight.
+ * The sheet's height over its own ground at a vertex. `wet` is the blurred wet/dry mask: the
+ * waterline runs along its 0.5 level, the midline through the solver's cell steps, so it is a
+ * smooth curve along a wall as well as across a thin flood front. Through that line the sheet
+ * dips steeply enough for the depth buffer to resolve the crossing; deep water sits at its real
+ * level, and a vertex far from water sinks half a metre under the finer ground mesh.
  */
-function vertexLevel(water: ShallowWaterField, wet: Uint8Array, k: number): number {
-  const bottom = water.bottom[k] as number;
-  if (wet[k]) return bottom + (water.depth[k] as number);
-  const shore = wetNeighbourLevel(water, wet, k);
-  return Number.isNaN(shore) ? bottom - SUNK : Math.min(shore, bottom + 0.3);
+function sheetOverGround(depth: number, smooth: number, wet: number): number {
+  const shore = Math.min(0.5 * (wet - 0.5), smooth);
+  if (depth <= 0.01) return Math.min(shore, 0.02) - 0.5 * Math.max(0, 1 - wet / 0.2);
+  const deep = Math.min(1, Math.max(0, (depth - 0.1) / 0.3));
+  return shore + (depth - shore) * deep * deep * (3 - 2 * deep);
 }
 
-/** The mean surface of vertex k's wet 4-neighbours, or NaN when none is wet. */
-function wetNeighbourLevel(water: ShallowWaterField, wet: Uint8Array, k: number): number {
+/**
+ * The water sheet, on the ground's own grid: each vertex sits over a ground vertex and reads the
+ * solver's cells bilinearly, so the line where the sheet meets the ground is the blurred depth's
+ * contour, not a zigzag between two triangulations.
+ */
+export function floodSurface(
+  water: ShallowWaterField,
+  ground: Heightfield,
+): { mesh: Mesh; update(): void } {
   const n = water.resolution;
-  const i = k % n;
-  let sum = 0;
-  let count = 0;
-  const add = (m: number): void => {
-    if (!wet[m]) return;
-    sum += (water.bottom[m] as number) + (water.depth[m] as number);
-    count++;
-  };
-  if (i > 0) add(k - 1);
-  if (i < n - 1) add(k + 1);
-  if (k >= n) add(k - n);
-  if (k < n * n - n) add(k + n);
-  return count > 0 ? sum / count : Number.NaN;
-}
-
-export function floodSurface(water: ShallowWaterField): { mesh: Mesh; update(): void } {
-  const n = water.resolution;
-  const geometry = new PlaneGeometry(water.size - water.dx, water.size - water.dx, n - 1, n - 1);
-  // PlaneGeometry's first row sits at +y; a -90° turn about x puts it at -z, where the solver's
-  // row 0 is, so grid vertex k sits over cell k.
+  const geometry = new PlaneGeometry(
+    ground.width,
+    ground.depth,
+    ground.columns - 1,
+    ground.rows - 1,
+  );
   geometry.rotateX(-Math.PI / 2);
+  const position = geometry.getAttribute("position");
+  const count = position.count;
+  const colors = new Float32Array(count * 3);
+  geometry.setAttribute("color", new BufferAttribute(colors, 3));
   const material = floodMaterial();
   const mesh = new Mesh(geometry, material);
-  mesh.position.set(water.centerX, 0, water.centerZ);
+  mesh.position.set(ground.origin.x, 0, ground.origin.z);
   mesh.receiveShadow = true;
-  const position = geometry.getAttribute("position");
-  const wet = new Uint8Array(n * n);
+  // Per vertex, once: its ground height and the four solver cells around it with their weights.
+  const groundY = new Float32Array(count);
+  const cell = new Int32Array(count);
+  const fx = new Float32Array(count);
+  const fz = new Float32Array(count);
+  const first = water.size / 2 - water.dx / 2;
+  for (let k = 0; k < count; k++) {
+    const x = ground.origin.x + position.getX(k);
+    const z = ground.origin.z + position.getZ(k);
+    groundY[k] = ground.heightAt(x, z);
+    const u = Math.min(n - 1.001, Math.max(0, (x - water.centerX + first) / water.dx));
+    const v = Math.min(n - 1.001, Math.max(0, (z - water.centerZ + first) / water.dx));
+    cell[k] = Math.floor(v) * n + Math.floor(u);
+    fx[k] = u - Math.floor(u);
+    fz[k] = v - Math.floor(v);
+  }
+  const lerp = (field: Float32Array, k: number): number => {
+    const c = cell[k] as number;
+    const a = fx[k] as number;
+    const b = fz[k] as number;
+    const top = (field[c] as number) * (1 - a) + (field[c + 1] as number) * a;
+    const bottom = (field[c + n] as number) * (1 - a) + (field[c + n + 1] as number) * a;
+    return top * (1 - b) + bottom * b;
+  };
+  const depth = new Float32Array(n * n);
+  const smooth = new Float32Array(n * n);
+  const wet = new Float32Array(n * n);
+  const mask = new Float32Array(n * n);
+  const scratch = new Float32Array(n * n);
+  const tint = new Color();
   let seen = -1;
   const update = (): void => {
     // The ripples drift with the clock, whether or not the water moved.
     material.normalMap?.offset.set(performance.now() * 2e-5, performance.now() * 1.2e-5);
     if (water.version === seen) return;
     seen = water.version;
-    for (let k = 0; k < n * n; k++) wet[k] = (water.depth[k] as number) > SHOWN_DEPTH ? 1 : 0;
-    for (let k = 0; k < n * n; k++) position.setY(k, vertexLevel(water, wet, k));
+    depth.set(water.depth);
+    blur(depth, smooth, scratch, n);
+    for (let c = 0; c < n * n; c++) mask[c] = (depth[c] as number) > 0.01 ? 1 : 0;
+    blur(mask, wet, scratch, n);
+    for (let k = 0; k < count; k++) {
+      const s = lerp(smooth, k);
+      position.setY(k, (groundY[k] as number) + sheetOverGround(lerp(depth, k), s, lerp(wet, k)));
+      tint.copy(WET_SAND).lerp(WATER, Math.min(1, Math.max(0, s / 0.25)));
+      tint.toArray(colors, k * 3);
+    }
     geometry.computeVertexNormals();
     position.needsUpdate = true;
+    geometry.getAttribute("color").needsUpdate = true;
   };
   // The first upload carries the real surface, never the flat plane the geometry was built as.
   update();
@@ -167,7 +215,7 @@ export function floodSurface(water: ShallowWaterField): { mesh: Mesh; update(): 
 }
 
 /**
- * Glossy water: one silty colour, and a scrolling tiled ripple normal map (the
+ * Glossy water: silty, fading to wet sand at the shore, and a scrolling tiled ripple normal map (the
  * collectathon kit's pattern) breaks the sky and sun into glints. A classic material, because
  * the native engine draws it the same way the web does.
  */
@@ -180,8 +228,8 @@ function floodMaterial(): MeshStandardMaterial {
     normalScale: new Vector2(0.6, 0.6),
     opacity: 0.8,
     roughness: 0.05,
-    color: WATER,
     transparent: true,
+    vertexColors: true,
   });
 }
 

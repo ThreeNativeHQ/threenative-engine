@@ -4,7 +4,8 @@ import { Color } from "three";
 import { smokeRoom } from "./render/smoke.js";
 
 const origin = { x: 0.5, y: 0.16, z: 0.5 };
-const stationary = { x: 0, y: 0, z: 0 };
+/** Where the ember burns: on the floor under the conformance origin, so the plume leaves the coal. */
+const ember = { x: 0.5, y: 0.04, z: 0.5 };
 
 interface ISmokeState extends Record<string, unknown> {
   steps: number;
@@ -47,12 +48,12 @@ class SmokeScene extends Scene<ISmokeState> {
   };
 
   override enter(ctx: ICtx<ISmokeState>): SceneFrame<ISmokeState> {
-    const field = new FluidField3D({ resolution: 64, pressureIterations: 3, splatRadius: 0.13 });
+    const field = new FluidField3D({ resolution: 64, pressureIterations: 3, splatRadius: 0.07 });
     ctx.add(field);
     ctx.scene.background = new Color(0x05070e);
     ctx.camera.position.set(1.25, 0.3, 3.9);
     ctx.camera.lookAt(0, -0.08, 0);
-    ctx.add(smokeRoom(field, origin));
+    ctx.add(smokeRoom(field, ember));
 
     let startedAt: number | undefined;
 
@@ -81,7 +82,8 @@ class SmokeScene extends Scene<ISmokeState> {
       }
       if (startedAt === undefined) return;
       const elapsed = field.steps - startedAt;
-      if (elapsed < 15) field.splat(origin, stationary, 0.35, 0.9);
+      // A steady burn for one second, not one dense burst, so the source reads as a rising plume.
+      if (elapsed < 60) field.splat(ember, { x: 0, y: 1.4, z: 0 }, 0.07, 0.9);
       ctx.state.set({ steps: elapsed });
       if (elapsed !== 180 || requested) return;
       requested = true;
