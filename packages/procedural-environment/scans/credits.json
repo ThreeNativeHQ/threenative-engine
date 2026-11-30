@@ -173,6 +173,11 @@
         "url": "https://polyhaven.com/a/rock_tile_floor",
         "author": "Charlotte Baglioni"
       },
+      "hessian_380": {
+        "url": "https://polyhaven.com/a/hessian_380",
+        "author": "colormass and Rico Cilliers",
+        "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px square and exported as WebP q84. Diffuse desaturated and brightened for dye tints."
+      },
       "rock_face_03": {
         "url": "https://polyhaven.com/a/rock_face_03",
         "author": "Dario Barresi and Rico Cilliers"

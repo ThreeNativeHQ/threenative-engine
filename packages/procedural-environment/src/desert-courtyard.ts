@@ -14,6 +14,12 @@ import {
   Vector2,
 } from "three";
 import {
+  type MarketSlot,
+  buildMarketProp,
+  isMarketProp,
+  marketAccents,
+} from "./desert-market-props.js";
+import {
   type IStaticKitMaterialOptions,
   resolveWoodFinish,
   staticKitTexture,
@@ -82,6 +88,12 @@ export const courtyardModules = [
     dimensions: { width: dimensions(2, 8, 4, 2), depth: dimensions(2, 8, 4, 2) },
   },
   {
+    id: "yard",
+    name: "Packed Desert Ground Tile",
+    category: "Ground pieces",
+    dimensions: { width: dimensions(4, 12, 8), depth: dimensions(4, 12, 8) },
+  },
+  {
     id: "crate",
     name: "Braced Timber Crate",
     category: "Props",
@@ -92,6 +104,50 @@ export const courtyardModules = [
     },
   },
   { id: "palm", name: "Fan Palm", category: "Props", dimensions: {} },
+  {
+    id: "stall",
+    name: "Striped Canvas Market Stall",
+    category: "Props",
+    dimensions: {
+      width: dimensions(2, 4.8, 3.2),
+      height: dimensions(2.4, 3.4, 2.8),
+      depth: dimensions(1.4, 3, 2.05),
+    },
+  },
+  {
+    id: "awning",
+    name: "Wall-Mounted Cloth Awning",
+    category: "Props",
+    dimensions: { width: dimensions(1.6, 4, 2.8), depth: dimensions(0.7, 1.8, 1.25) },
+  },
+  {
+    id: "amphora",
+    name: "Twin-Handled Clay Amphora",
+    category: "Props",
+    dimensions: { width: dimensions(0.3, 0.85, 0.55), height: dimensions(0.42, 1.25, 0.88) },
+  },
+  {
+    id: "basket",
+    name: "Woven Produce Basket",
+    category: "Props",
+    dimensions: { width: dimensions(0.3, 0.9, 0.52), height: dimensions(0.15, 0.45, 0.23) },
+  },
+  {
+    id: "sack",
+    name: "Tied Burlap Sack",
+    category: "Props",
+    dimensions: {
+      width: dimensions(0.35, 0.8, 0.58),
+      height: dimensions(0.42, 0.95, 0.68),
+      depth: dimensions(0.3, 0.65, 0.46),
+    },
+  },
+  {
+    id: "lantern",
+    name: "Wrought-Iron Wall Lantern",
+    category: "Props",
+    dimensions: { height: dimensions(0.42, 0.95, 0.66), depth: dimensions(0.3, 0.65, 0.38) },
+  },
 ] as const;
 
 type Module = (typeof courtyardModules)[number]["id"];
@@ -102,13 +158,17 @@ export type CourtyardFinish = keyof typeof courtyardFinishes;
 
 export interface IBakeDesertCourtyardOptions
   extends Partial<Record<Dimension, number>>,
-    IStaticKitMaterialOptions<Slot> {
+    IStaticKitMaterialOptions<Slot | MarketSlot> {
   readonly out: string;
   readonly module: string;
   /** Varies paving joints, stone tones and scan offsets without moving the tile edges. */
   readonly seed?: number;
   readonly finish?: CourtyardFinish;
   readonly stoneTint?: string;
+  /** Canvas dye for stalls and awnings, or clay color for amphorae. */
+  readonly accent?: string;
+  /** Include produce in a woven basket. Defaults to true. */
+  readonly filled?: boolean;
   /** The stairway's side wall as viewed from the lower landing. */
   readonly rail?: "left" | "right" | "none";
 }
@@ -145,7 +205,8 @@ function validateFinish(id: Module, finish?: CourtyardFinish, stoneTint?: string
     typeof stoneTint !== "string" ||
     !/^#[\da-f]{6}$/iu.test(stoneTint) ||
     id === "crate" ||
-    id === "palm"
+    id === "palm" ||
+    isMarketProp(id)
   )
     throw new Error(
       "bakeDesertCourtyard: stoneTint must be a six-digit hex color on a stone module",
@@ -153,18 +214,33 @@ function validateFinish(id: Module, finish?: CourtyardFinish, stoneTint?: string
 }
 
 export function resolveCourtyard(options: IBakeDesertCourtyardOptions) {
-  const { module, seed = 1, finish, stoneTint, rail } = options;
+  const { module, seed = 1, finish, stoneTint, rail, accent, filled } = options;
   const entry = courtyardModules.find(({ id }) => module === `${courtyardId}-${id}`);
   if (!entry) throw new Error(`bakeDesertCourtyard: unknown module "${module}"`);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
     throw new Error("bakeDesertCourtyard: seed must be an unsigned 32-bit integer");
   validateFinish(entry.id, finish, stoneTint);
+  const baseAccent = Object.hasOwn(marketAccents, entry.id)
+    ? marketAccents[entry.id as keyof typeof marketAccents]
+    : undefined;
+  if (
+    accent !== undefined &&
+    (!baseAccent || typeof accent !== "string" || !/^#[\da-f]{6}$/iu.test(accent))
+  )
+    throw new Error(
+      "bakeDesertCourtyard: accent must be a six-digit hex color on a stall, awning or amphora",
+    );
+  if (filled !== undefined && (entry.id !== "basket" || typeof filled !== "boolean"))
+    throw new Error("bakeDesertCourtyard: filled is a boolean on the produce basket");
   if (rail !== undefined && (entry.id !== "stairs" || !["left", "right", "none"].includes(rail)))
     throw new Error("bakeDesertCourtyard: rail must be left, right or none on the stairs");
   const { values, changes } = resolveDimensions(entry.dimensions, options);
   if (finish === "solid") changes.finish = finish;
   if (rail !== undefined && rail !== "left") changes.rail = rail;
   if (stoneTint !== undefined) changes.stoneTint = stoneTint.toLowerCase();
+  if (accent !== undefined && accent.toLowerCase() !== baseAccent)
+    changes.accent = accent.toLowerCase();
+  if (filled === false) changes.filled = "false";
   const variant = Object.keys(changes).length
     ? `-${createHash("sha256").update(JSON.stringify(changes)).digest("hex").slice(0, 16)}`
     : "";
@@ -743,6 +819,16 @@ export async function buildCourtyard(
   }: Partial<Record<Dimension, number>>,
   options: IBakeDesertCourtyardOptions,
 ) {
+  if (isMarketProp(module))
+    return buildMarketProp(
+      module,
+      w,
+      h,
+      d,
+      options.finish === "solid",
+      options.accent,
+      options.filled,
+    );
   const rig = new StaticKitMesh<Slot>();
   const stone: Stone[] = [];
   switch (module) {
@@ -771,6 +857,10 @@ export async function buildCourtyard(
     case "paving":
       paving(rig, w, d, options.seed ?? 1);
       stone.push("paving", "dust");
+      break;
+    case "yard":
+      rig.block("dust", [w, 0.12, d], [0, -0.06, 0], 0);
+      stone.push("dust");
       break;
     case "crate":
       crate(rig, w, h, d);
@@ -820,12 +910,13 @@ function addSockets(group: Group, module: Module, w: number, h: number, d: numbe
     module === "arch" ||
     module === "window" ||
     module === "parapet" ||
-    module === "paving"
+    module === "paving" ||
+    module === "yard"
   ) {
     anchor(group, "snap-left", [-w / 2, 0, 0], -Math.PI / 2);
     anchor(group, "snap-right", [w / 2, 0, 0], Math.PI / 2);
   }
-  if (module === "paving" || module === "stairs" || module === "arch") {
+  if (module === "paving" || module === "yard" || module === "stairs" || module === "arch") {
     anchor(group, "snap-front", [0, 0, d / 2]);
     anchor(group, "snap-back", [0, module === "stairs" ? h : 0, -d / 2], Math.PI);
   }

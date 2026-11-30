@@ -70,7 +70,7 @@ describe("Desert Courtyard modules", () => {
     expect(paving.bounds.max[1]).toBeCloseTo(0, 6);
     expect(stairs.bounds.min[0]).toBeCloseTo(-0.825);
     expect(stairs.bounds.max[0]).toBeGreaterThan(1.12);
-    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(10);
+    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(17);
   });
 
   it("varies the flagstone layout without moving its snaps and textures the stair treads", async () => {
@@ -150,5 +150,37 @@ describe("Desert Courtyard modules", () => {
     await expect(
       bakeDesertCourtyard({ module: "desert-courtyard-stairs", steps: 6.5, out }),
     ).rejects.toThrow("steps must be an integer");
+  });
+
+  it("exports mountable awnings and separately bakeable stocked and empty baskets", async () => {
+    const out = await makeTempDir("tn-market-props-");
+    const [[stockAwning], [dyedAwning], [stockBasket], [emptyBasket]] = await Promise.all([
+      bakeDesertCourtyard({ module: "desert-courtyard-awning", out, width: 3.6, depth: 1.2 }),
+      bakeDesertCourtyard({
+        module: "desert-courtyard-awning",
+        out,
+        width: 3.6,
+        depth: 1.2,
+        accent: "#3e6277",
+      }),
+      bakeDesertCourtyard({ module: "desert-courtyard-basket", out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-basket", out, filled: false }),
+    ]);
+    if (!stockAwning || !dyedAwning || !stockBasket || !emptyBasket)
+      throw new Error("Missing Market prop bake");
+    const [stock, dyed, filled, empty] = await Promise.all(
+      [stockAwning, dyedAwning, stockBasket, emptyBasket].map(({ path }) => glb(path)),
+    );
+    expect(stock?.socket("mount-back")).toEqual([0, 0, 0]);
+    expect(dyedAwning.bounds).toEqual(stockAwning.bounds);
+    expect(dyed?.nodes).toEqual(stock?.nodes);
+    expect(dyedAwning.path).not.toBe(stockAwning.path);
+    expect(dyed?.materials.find(({ name }) => name === "canvas")?.pbrMetallicRoughness).not.toEqual(
+      stock?.materials.find(({ name }) => name === "canvas")?.pbrMetallicRoughness,
+    );
+    expect(empty?.socket("rim")).toEqual(filled?.socket("rim"));
+    expect(filled?.materials.map(({ name }) => name)).toContain("fruit");
+    expect(empty?.materials.map(({ name }) => name)).not.toContain("fruit");
+    expect(emptyBasket.path).not.toBe(stockBasket.path);
   });
 });

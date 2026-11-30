@@ -14,6 +14,7 @@ import {
   courtyardId,
   courtyardModules,
 } from "./desert-courtyard.js";
+import { isMarketProp, marketAccents } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
 import type { EnvironmentKind } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
@@ -180,8 +181,26 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         group: "Materials",
         default: "#e8d3b9",
         only: courtyardModules
-          .filter(({ id }) => id !== "palm" && id !== "crate")
+          .filter(({ id }) => id !== "palm" && id !== "crate" && !isMarketProp(id))
           .map(({ id }) => `${courtyardId}-${id}`),
+      },
+      ...Object.entries(marketAccents).map(
+        ([id, color]): IControl => ({
+          key: "accent",
+          label: id === "amphora" ? "Clay color" : "Canvas dye",
+          type: "color",
+          group: "Materials",
+          default: color,
+          only: [`${courtyardId}-${id}`],
+        }),
+      ),
+      {
+        key: "filled",
+        label: "Stock with produce",
+        type: "toggle",
+        group: "Geometry",
+        default: true,
+        only: [`${courtyardId}-basket`],
       },
     ],
     mechanism: [
@@ -591,6 +610,8 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("rail", (q.get("rail") as "left" | "right" | "none" | null) ?? undefined),
         ...opt("finish", (q.get("finish") as CourtyardFinish | null) ?? undefined),
         ...opt("stoneTint", q.get("stoneTint") ?? undefined),
+        ...opt("accent", q.get("accent") ?? undefined),
+        ...opt("filled", toggle(q, "filled")),
       });
     case "mechanism":
       return pkg.bakeMechanism({
