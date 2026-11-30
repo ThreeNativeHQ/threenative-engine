@@ -43,6 +43,36 @@ bake call and mesh attributes, and the Stats tab shows dimensions and triangle c
 Story links retain the controls, such as `#/rock/cliff?biome=coastal&module=1`. Changes
 under `src/`, `vendor/`, or `scans/` rebuild the package and reload the viewer.
 
+### Desert Courtyard
+
+Open **Desert Courtyard → Scenes → Sandstone Market** for the complete market map. The same
+collection contains its nine component GLBs. Open **Realistic → Desert Courtyard Editor**
+to change dimensions, switch the stair side wall, or choose a finish. The **Docs** tab shows
+the bake call and material slots.
+The stone and wood finishes use embedded, compressed [Poly Haven scans](scans/credits.json).
+
+Default wall, arch, and window bays share a 4 m span and a 3.8 m top. Coordinates are in metres,
+with +Y up and +Z facing forward. Match dimensions where pieces meet and use the same seed across
+a wall run or floor.
+
+| Pieces | Placement |
+| --- | --- |
+| Wall, arch, window, parapet | Seat adjacent modules at `snap-left` and `snap-right`. Each node's local +Z points out of its edge. Place the parapet's origin at a bay's `snap-top`. |
+| Stairway and paving | The stairs rise towards −Z from the lower `snap-front` to the upper `snap-back`. The paving's four edge nodes sit at the walkable surface, y = 0. |
+| Dome, crate, fan palm | Place each origin on its support surface. Stack crates at `snap-top`. The palm uses the existing Arbor fan-palm preset. |
+
+```ts
+import { bakeDesertCourtyard } from "@threenative/procedural-environment";
+
+await bakeDesertCourtyard({
+  module: "desert-courtyard-arch",
+  width: 4.5,
+  opening: 2.5,
+  materials: { sandstone: { color: "#dfc5a2", roughness: 0.85 } },
+  out: "assets/desert-courtyard",
+});
+```
+
 ### Furniture finishes
 
 The Tavern and Workshop kits share **Cherry veneer**, **Rough wood**, and **Solid color**.

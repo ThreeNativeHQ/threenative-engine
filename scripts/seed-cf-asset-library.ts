@@ -16,6 +16,7 @@ import { proceduralEnvironmentSource } from "../packages/procedural-environment/
 import {
   type IEnvironmentBake,
   bakeCity,
+  bakeDesertCourtyard,
   bakeFrontier,
   bakeLogistics,
   bakeMechanism,
@@ -29,6 +30,7 @@ import {
   bakeWorkshop,
 } from "../packages/procedural-environment/dist/index.js";
 import { createStylizedAsset } from "../packages/procedural-environment/dist/stylized.js";
+import { bakeDesertCourtyardScene, desertCourtyardScene } from "./desert-courtyard-scene.js";
 
 export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
@@ -240,7 +242,7 @@ export async function assetLibraryCatalog(): Promise<IAssetLibraryDescriptor[]> 
     kinds: Record<string, { runtime?: boolean }>;
   };
   const seen = new Set<string>();
-  return catalog.elements.map((element) => {
+  return [...catalog.elements, desertCourtyardScene].map((element) => {
     const slug = slugForElement(element.kind, element.id);
     if (seen.has(slug)) throw new Error(`Duplicate Asset Library slug "${slug}"`);
     seen.add(slug);
@@ -401,6 +403,10 @@ async function runBakeDescriptor(
       return await bakeLogistics({ module: item.id, out, seed: 1 });
     case "workshop":
       return await bakeWorkshop({ module: item.id, out, seed: 1 });
+    case "desert-courtyard":
+      return item.id === desertCourtyardScene.id
+        ? [await bakeDesertCourtyardScene(out)]
+        : await bakeDesertCourtyard({ module: item.id, out });
     case "tavern":
       return await bakeTavern({ module: item.id, out, seed: 1 });
     default:

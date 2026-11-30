@@ -1,4 +1,5 @@
 import { NodeIO } from "@gltf-transform/core";
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { describe, expect, it } from "vitest";
 import {
   assertValidSelfContainedGlb,
@@ -67,10 +68,10 @@ describe("seed-cf-procedural-catalog", () => {
     expect(Buffer.from(String(sent[0]?.body.glbBase64), "base64")).toEqual(Buffer.from(fern.bytes));
   });
 
-  it("produces unique valid slugs, prompts, and tags across wolf, floor, and all 450 Asset Library items", async () => {
+  it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(450);
+    expect(lib.length).toBe(460);
 
     const combined = [
       ...core.map((s) => ({
@@ -97,6 +98,26 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
     }
+  });
+
+  it("packages Sandstone Market as a single textured scene", { timeout: 30_000 }, async () => {
+    const item = (await assetLibraryCatalog()).find(
+      ({ slug }) => slug === "desert-courtyard-scene",
+    );
+    if (!item) throw new Error("Sandstone Market is missing from the seeder");
+    expect(item.prompt).toMatch(/^Sandstone Market \(Scenes; desert-courtyard;/u);
+    const bytes = await bakeDescriptorBytes(item);
+    assertValidSelfContainedGlb(item.slug, bytes);
+    const document = await new NodeIO().registerExtensions(ALL_EXTENSIONS).readBinary(bytes);
+    const root = document.getRoot();
+    expect(root.listScenes().map((scene) => scene.getName())).toEqual([item.slug]);
+    expect(
+      root
+        .listMaterials()
+        .map((material) => material.getName())
+        .sort(),
+    ).toEqual(["bark", "foliage", "iron", "masonry", "paving", "plaster", "sandstone", "wood"]);
+    expect(root.listTextures().length).toBeGreaterThan(12);
   });
 
   it(

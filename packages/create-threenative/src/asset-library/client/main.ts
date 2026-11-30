@@ -19,7 +19,7 @@ import type {
   IAssetViewContext,
 } from "../types.js";
 import { currentSection, initDashboard, onSection } from "./dashboard.js";
-import { BUILT_IN_KINDS, builtInView, createViewerHost, fileUrl } from "./viewers.js";
+import { BUILT_IN_KINDS, builtInView, createViewerHost, fileUrl, trianglesOf } from "./viewers.js";
 
 export interface IShellConfig {
   /** Where the library is mounted, with a trailing slash (`/__assets/`, `/`). */
@@ -439,7 +439,9 @@ function renderDocs(element: IAssetElement, baked: IAssetReport, model: three.Ob
   const dl = rowsInto(el("dl", DL), [
     ["Id", element.id],
     ["Kind", kindName(element.kind)],
-    ["Visual style", styleNames(element).join(", ")],
+    ...(element.styleTags.length
+      ? [["Visual style", styleNames(element).join(", ")] as [string, string]]
+      : []),
     ...(element.settingTags?.length
       ? [["Setting", settingNames(element).join(", ")] as [string, string]]
       : []),
@@ -652,22 +654,24 @@ async function assetOf(element: IAssetElement, lod = state.lod): Promise<IAssetL
   const baked = await bakeOf(element, lod);
   const { model, windy } = await modelOf(element, baked);
   if (baked.triangles === 0) {
-    let triangles = 0;
-    model.traverse((node) => {
-      const mesh = node as three.Mesh & three.InstancedMesh;
-      if (!mesh.isMesh) return;
-      const count = mesh.isInstancedMesh ? mesh.count : 1;
-      const verts =
-        mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position")?.count ?? 0;
-      triangles += (verts / 3) * count;
-    });
+    const materialSlots = new Set<string>();
+    if (element.collection) {
+      model.traverse((node) => {
+        const mesh = node as three.Mesh;
+        if (!mesh.isMesh) return;
+        for (const material of [mesh.material].flat()) {
+          if (material.name) materialSlots.add(material.name);
+        }
+      });
+    }
     const box = new three.Box3().setFromObject(model);
     return {
       model,
       animated: windy,
       report: {
         ...baked,
-        triangles: Math.round(triangles),
+        triangles: trianglesOf(model),
+        ...(materialSlots.size ? { materialSlots: [...materialSlots].sort() } : {}),
         bounds: box.isEmpty() ? baked.bounds : { min: box.min.toArray(), max: box.max.toArray() },
       },
     };
@@ -863,6 +867,7 @@ function visible(e: IAssetElement): boolean {
     e.kind,
     kindName(e.kind),
     e.category,
+    e.collection && catalog.collections?.[e.collection],
     ...styleNames(e),
     ...settingNames(e),
     ...(e.settingTags ?? []),
@@ -1009,6 +1014,16 @@ function kindSection(kind: string, rows: IAssetElement[], searching: boolean) {
     el("span", "font-normal text-muted", String(rows.length)),
   );
   const section = folder(kind, searching || route.kind === kind, summary);
+  appendKindContents(section, kind, rows, searching);
+  return section;
+}
+
+function appendKindContents(
+  section: HTMLElement,
+  kind: string,
+  rows: IAssetElement[],
+  searching: boolean,
+) {
   section.append(
     leaf(hashOf(kind), "Overview", "story", here(kind) && tab !== "docs", "pl-10", "controls"),
   );
@@ -1024,7 +1039,6 @@ function kindSection(kind: string, rows: IAssetElement[], searching: boolean) {
         (route.category === category || members.some((e) => e.id === route.id)));
     section.append(categoryNode(kind, category, members, open));
   }
-  return section;
 }
 
 function renderTree(): void {
@@ -1033,9 +1047,11 @@ function renderTree(): void {
   const nav = $("tree");
   nav.replaceChildren();
   // collections first, then one pack per kind inside each
-  for (const [style, label] of Object.entries(catalog.styles)) {
+  for (const [id, label] of Object.entries({ ...catalog.collections, ...catalog.styles })) {
     const packs = kinds()
-      .map((kind) => matching.filter((e) => e.kind === kind && e.styleTags[0] === style))
+      .map((kind) =>
+        matching.filter((e) => e.kind === kind && (e.collection ?? e.styleTags[0]) === id),
+      )
       .filter((rows) => rows.length);
     if (!packs.length) continue;
     const summary = el(
@@ -1051,8 +1067,14 @@ function renderTree(): void {
         String(packs.reduce((n, rows) => n + rows.length, 0)),
       ),
     );
-    const collection = folder(`style/${style}`, true, summary);
-    for (const rows of packs) collection.append(kindSection(rows[0]?.kind ?? "", rows, filtering));
+    const collection = folder(`collection/${id}`, true, summary);
+    const [only] = packs;
+    if (catalog.collections?.[id] && packs.length === 1 && only?.[0]) {
+      appendKindContents(collection, only[0].kind, only, filtering);
+    } else {
+      for (const rows of packs)
+        collection.append(kindSection(rows[0]?.kind ?? "", rows, filtering));
+    }
     nav.append(collection);
   }
   if (!nav.childElementCount) nav.append(el("p", "px-1 py-3 text-muted", "No matching assets"));
