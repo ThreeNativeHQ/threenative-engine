@@ -8,6 +8,20 @@ const basin = (rim: number) => ({
   heightAt: (x: number, z: number) => Math.min(rim, 0.02 * (x * x + z * z)),
 });
 
+/** The fastest x-face between two cells that both hold more than 1 cm of water. */
+function fastestWetFace(water: ShallowWaterField): number {
+  const n = water.resolution;
+  let fastest = 0;
+  for (let j = 0; j < n; j++)
+    for (let i = 1; i < n; i++)
+      if (
+        (water.depth[j * n + i - 1] as number) > 0.01 &&
+        (water.depth[j * n + i] as number) > 0.01
+      )
+        fastest = Math.max(fastest, Math.abs(water.velocityX[j * (n + 1) + i] as number));
+  return fastest;
+}
+
 describe("ShallowWaterField", () => {
   it("conserves a released column's volume to 0.1% over 600 steps on flat ground", () => {
     const water = new ShallowWaterField({ ground: flat, resolution: 64, size: 32 });
@@ -37,27 +51,19 @@ describe("ShallowWaterField", () => {
     for (let step = 0; step < 60 * 60; step++) water.advance(1 / 60);
     expect(water.volume()).toBeCloseTo(300, 2);
     const levels: number[] = [];
-    let fastest = 0;
     const n = water.resolution;
     for (let k = 0; k < n * n; k++) {
       const depth = water.depth[k] as number;
       if (depth > 0.01) levels.push((water.bottom[k] as number) + depth);
     }
-    // Rest is measured where there is water to move: a film a tenth of a millimetre deep may
-    // still trickle down the bank, carrying nothing.
-    for (let j = 0; j < n; j++)
-      for (let i = 1; i < n; i++)
-        if (
-          (water.depth[j * n + i - 1] as number) > 0.01 &&
-          (water.depth[j * n + i] as number) > 0.01
-        )
-          fastest = Math.max(fastest, Math.abs(water.velocityX[j * (n + 1) + i] as number));
     const high = Math.max(...levels);
     const low = Math.min(...levels);
     expect(high - low).toBeLessThan(0.01);
     expect(high).toBeLessThan(rim);
     expect((high + low) / 2).toBeCloseTo(1.954, 1);
-    expect(fastest).toBeLessThan(0.02);
+    // Rest is measured where there is water to move: a film a tenth of a millimetre deep may
+    // still trickle down the bank, carrying nothing.
+    expect(fastestWetFace(water)).toBeLessThan(0.02);
   });
 
   it("throws a named error for an invalid domain or a non-finite source", () => {
