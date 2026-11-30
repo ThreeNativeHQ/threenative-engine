@@ -107,9 +107,8 @@ interface IRenderCounters {
  */
 interface IInfoCounters {
   /**
-   * The owned (Wasm) engine draws its shadow passes inside its one render call, so `info.render` adds them to the
-   * main camera's. It reports the two apart here, and the recorder files them as `main` and `shadow`, as three's nested
-   * shadow renders are.
+   * The owned engine adds its shadow draws to the main camera's in `info.render`. It also reports
+   * the two separately for the pass budget. On a deferred renderer this is the last completed frame.
    */
   readonly engine?:
     | {
@@ -468,6 +467,18 @@ export class RenderPassBudget {
     if (target.drawsAfterFrame === true || installed.has(target)) return undefined;
     if (readCounters(target) === undefined) return undefined;
     return new RenderPassBudget(target);
+  }
+
+  static completedPasses(target: IRenderPassTarget): readonly IRenderPassSample[] | undefined {
+    if (target.drawsAfterFrame !== true) return undefined;
+    const split = target.info?.engine?.frameSplit;
+    if (split === undefined) return undefined;
+    const passes: IRenderPassSample[] = [
+      { kind: "main", draws: split.mainDraws, triangles: split.mainTriangles },
+    ];
+    if (split.shadowDraws > 0)
+      passes.push({ kind: "shadow", draws: split.shadowDraws, triangles: split.shadowTriangles });
+    return passes;
   }
 
   /** The renderer's authored root/camera, including scene passes nested beneath post processing. */

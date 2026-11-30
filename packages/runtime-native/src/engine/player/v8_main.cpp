@@ -304,6 +304,9 @@ class V8Game {
     // The last frame the player drew: three's `renderer.info.render` draw calls and triangles.
     uint32_t drawCalls_ = 0;
     uint64_t triangles_ = 0;
+    uint32_t shadowDraws_ = 0;
+    uint64_t shadowTriangles_ = 0;
+    bool hasFrameStats_ = false;
     uint64_t pipelineCompiles_ = 0;  // pipelines the renderer has compiled so far, cumulative
     // The newest resolved GPU time, as the Wasm engine reports it (tnw_web_frame 7..9, 19..23). Timing is off until a
     // reader asks (`tn.setGpuTimer`), since a timed frame resolves and reads back a query set every frame.
@@ -321,6 +324,7 @@ class V8Game {
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void requestAdapter(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void surfaceSize(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::Local<v8::Value> adapterValue();
@@ -329,8 +333,12 @@ class V8Game {
     void frameDrawn(const Renderer& renderer) {
         // three's renderer.info.render counts every pass of a render(): the shadow pass's draws and
         // triangles are in it, so a scene is counted the same on both backends.
-        drawCalls_ = renderer.lastFrame().draws + renderer.lastFrame().shadowDraws;
-        triangles_ = renderer.lastFrame().triangles + renderer.lastFrame().shadowTriangles;
+        const auto& stats = renderer.lastFrame();
+        shadowDraws_ = stats.shadowDraws;
+        shadowTriangles_ = stats.shadowTriangles;
+        drawCalls_ = stats.draws + shadowDraws_;
+        triangles_ = stats.triangles + shadowTriangles_;
+        hasFrameStats_ = true;
         pipelineCompiles_ = renderer.pipelines().compiles();
         gpuTimerRuns_ = renderer.gpuTimerEnabled();
         gpuSamples_ = renderer.gpuSamples();
@@ -800,6 +808,20 @@ void V8Game::renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info) {
     timing->Set(ctx, v8str(isolate, "segments"), v8::Array::New(isolate, segments, kGpuSegments)).Check();
     record->Set(ctx, v8str(isolate, "gpuTiming"), timing).Check();
     info.GetReturnValue().Set(record);
+}
+
+// The frame budget reads the last completed pass counts without building the full renderer report.
+void V8Game::renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    if (!game.hasFrameStats_) return;
+    auto* isolate = info.GetIsolate();
+    auto ctx = isolate->GetCurrentContext();
+    auto split = v8::Object::New(isolate);
+    split->Set(ctx, v8str(isolate, "mainDraws"), v8::Number::New(isolate, game.drawCalls_ - game.shadowDraws_)).Check();
+    split->Set(ctx, v8str(isolate, "mainTriangles"), v8::Number::New(isolate, static_cast<double>(game.triangles_ - game.shadowTriangles_))).Check();
+    split->Set(ctx, v8str(isolate, "shadowDraws"), v8::Number::New(isolate, game.shadowDraws_)).Check();
+    split->Set(ctx, v8str(isolate, "shadowTriangles"), v8::Number::New(isolate, static_cast<double>(game.shadowTriangles_))).Check();
+    info.GetReturnValue().Set(split);
 }
 
 // `tn.setGpuTimer(on)`: the first reader of GPU times turns frame timing on; a game that never reads them pays nothing.
@@ -1610,6 +1632,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "setRendererState"), v8::Function::New(ctx, &setRendererState, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "requestAdapter"), v8::Function::New(ctx, &requestAdapter, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderInfo"), v8::Function::New(ctx, &renderInfo, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "renderPassInfo"), v8::Function::New(ctx, &renderPassInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setGpuTimer"), v8::Function::New(ctx, &setGpuTimer, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "surfaceSize"), v8::Function::New(ctx, &surfaceSize, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "presentMode"), v8str(isolate_, player::presentModeName())).Check();

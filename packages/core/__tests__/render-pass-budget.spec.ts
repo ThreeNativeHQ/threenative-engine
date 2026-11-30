@@ -112,6 +112,49 @@ describe("render pass budget", () => {
     expect(raw.render).toBe(render);
   });
 
+  it("records a deferred renderer's completed main and shadow submissions", () => {
+    let frameSplit:
+      | {
+          mainDraws: number;
+          mainTriangles: number;
+          shadowDraws: number;
+          shadowTriangles: number;
+        }
+      | undefined;
+    const raw = {
+      drawsAfterFrame: true,
+      info: {
+        engine: {
+          get frameSplit() {
+            return frameSplit;
+          },
+        },
+        render: {
+          get drawCalls(): number {
+            throw new Error("Deferred submissions have no synchronous deltas");
+          },
+        },
+      },
+      render() {},
+    };
+
+    expect(RenderPassBudget.completedPasses(raw)).toBeUndefined();
+    frameSplit = { mainDraws: 5, mainTriangles: 60, shadowDraws: 2, shadowTriangles: 33 };
+    expect(RenderPassBudget.completedPasses(raw)).toEqual([
+      { kind: "main", draws: 5, triangles: 60 },
+      { kind: "shadow", draws: 2, triangles: 33 },
+    ]);
+
+    frameSplit.shadowDraws = 0;
+    frameSplit.shadowTriangles = 0;
+    expect(RenderPassBudget.completedPasses(raw)).toEqual([
+      { kind: "main", draws: 5, triangles: 60 },
+    ]);
+    expect(RenderPassBudget.completedPasses({ ...raw, drawsAfterFrame: false })).toBeUndefined();
+    frameSplit = undefined;
+    expect(RenderPassBudget.completedPasses(raw)).toBeUndefined();
+  });
+
   it("should attribute each nested render to its innermost active call", () => {
     const raw = fakeRenderer();
     const budget = RenderPassBudget.install(raw);

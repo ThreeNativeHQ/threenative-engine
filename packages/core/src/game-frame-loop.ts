@@ -278,10 +278,9 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
   // Per-pass draws and triangles ride the frame budget's window by default. The same property
   // that makes `info.render` an aggregate — one reset per frame before the world render, and
   // nested shadow/reflection renders sharing that counter — is what this recorder unwinds.
+  const passTarget = renderer.raw as Parameters<typeof RenderPassBudget.install>[0];
   const renderPassBudget =
-    frameBudget === undefined
-      ? undefined
-      : RenderPassBudget.install(renderer.raw as Parameters<typeof RenderPassBudget.install>[0]);
+    frameBudget === undefined ? undefined : RenderPassBudget.install(passTarget);
   // Spans are a diagnostic, never a convention: nothing installs them unless `TN_FRAME_SPANS`
   // asks for them, and every call site below is one guarded return when it does not. They wrap
   // three's own render path rather than reimplementing it, so what they measure is the path that
@@ -630,8 +629,9 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
           // Read the split before the overlay renders: the overlay is its own draw, not part of the
           // world pass, and the budget window already accounts for it in its own phase.
           worldPasses = renderPassBudget?.passes();
-          if (worldPasses !== undefined && worldPasses.length > 0)
-            frameBudget?.addRenderPasses(worldPasses);
+          frameBudget?.addRenderPasses(
+            worldPasses ?? RenderPassBudget.completedPasses(passTarget) ?? [],
+          );
           // After the passes are read, so the rows reconcile against this frame's own totals.
           if (capturing)
             geometryCapture.finishFrame(worldPasses ?? [], {
