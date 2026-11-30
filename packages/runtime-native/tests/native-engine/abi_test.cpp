@@ -3690,7 +3690,9 @@ void denoise_over_a_red_field_keeps_one_lane() {
     const auto packed = tn::abi::tslCall(
         "denoise", nullptr, {TslArg::of(hitShare), TslArg::of(depth), TslArg::of(normal),
                             TslArg::other(), TslArg::of(1.0)}, serial);
-    const auto packedPasses = g::postPasses(g::swizzle(packed, "a"));
+    const auto bothFields = g::add(g::swizzle(packed, "r"), g::swizzle(packed, "a"));
+    const auto packedPasses = g::postPasses(bothFields);
+    CHECK(packedPasses.size() == g::postPasses(g::swizzle(packed, "a")).size());
     const auto checkPackedPass = [&](const g::Node& node, bool convertsHitShare) {
         const auto pass = std::find_if(packedPasses.begin(), packedPasses.end(), [&](const g::PostPass& candidate) {
             return candidate.output == node->name;

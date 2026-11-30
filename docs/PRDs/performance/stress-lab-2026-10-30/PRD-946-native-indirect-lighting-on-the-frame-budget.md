@@ -41,10 +41,10 @@ If eligible copies cannot save enough, test an equivalent combined pass or a com
 
 #### Phase 1: Prove a cheaper texture handoff
 
-**Status:** IN PROGRESS
+**Status:** COMPLETE
 
 - [x] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: the same-executable RTX 2080 pair below used the packaged Stress Lab, `TN_GPU_PASSES=1`, and 1,000 resolved GPU frames per arm.
-- [ ] Exercise the optimized handoff through the production graph and keep reference output through resize, subrect, different formats, disabled lighting and shared sampling. proof: extend the real DenoiseNode and RTT fixtures in `packages/runtime-native/tests/native-engine/abi_test.cpp` and the `tsl-post-ao` conformance case. Capture target counts and pixel tolerances on the RTX 2080.
+- [x] Exercise the optimized handoff through the production graph and keep reference output through resize, subrect, different formats, disabled lighting and shared sampling. proof: the real ABI and RTX 2080 renderer tests verified R32Float and RGBA32Float targets, one shared producer for two channels, the two packed channels within 2/255 at 16×16 and 28×28, and the unfiltered frame after removing the graph and resizing to 20×20. Both existing AO conformance cases passed. The focused subrect tests verified ordinary resize with unsupported stages.
 
 The probe used the frozen game bundle (`a8033a11620b`) with a native player that reports the resolved post allocation. The gather writes 640×360 RGBA16Float. Its RGB goes straight to the first irradiance filter. The AO term maps the gather’s alpha into 1280×720 RGBA16Float before its first filter. All six filters write 640×360 RGBA32Float. The four inter-filter copies linearly resample to 1280×720 RGBA16Float. All the traced inputs use linear minification and magnification. Those four copies affect both precision and sampling. Even removing all five input passes would recover about 0.11 ms. The named control measured median GPU times of 0.2603 ms for gather, 0.5103 ms for denoise, 0.1065 ms for handoffs and 0.8804 ms for the chain.
 
@@ -69,7 +69,7 @@ The next prototype control reached 171.167 FPS / 8.263 ms p95 as mean foreign lo
 
 The native player's framebuffer readback captured both arms at the 10- and 24-second exterior camera poses. The four captures are nonblank at 1280×720 and each launch reproduced the eight frozen workload counts on the RTX 2080. The independent visual judge returned **NEUTRAL** at both poses. Alley and tree contact shadows, warm bounce on the walls, roof edges and the distant tree line held with no visible new noise, halos or banding. Moving disocclusion and dark-interior coverage remain open.
 
-The candidate now routes the packed filter through the owned `WorldEnvironment`, with the existing split filters for a cache fallback, custom radius, a single filter pass or upstream three. The native ABI regression failed before the mode was wired and passed afterwards. The RTX 2080 renderer test preserved the red-only face-normal result and read back the two packed channels after a 16×16 to 28×28 resize. The starter post bindings case and both `tsl-post-ao` render conformance cases passed. All 29 tests in the focused SSGI and resolution-subrect run passed. They cover the selected filter modes, disabled gather and denoise, and the renderer's ordinary resize when a stage declines subrect sampling. An in-game check of target lifetimes when the effect is disabled remains open.
+The candidate now routes the packed filter through the owned `WorldEnvironment`, with the existing split filters for a cache fallback, custom radius, a single filter pass or upstream three. The native ABI regression failed before the mode was wired and passed afterwards. After uninstalling the graph and resizing, the RTX 2080 renderer drew fewer passes, reported zero auxiliary passes and returned the original red patch. The starter post bindings case and both `tsl-post-ao` render conformance cases passed. All 29 tests in the focused SSGI and resolution-subrect run passed. They cover the selected filter modes, disabled gather and denoise, and ordinary resize while SSGI uses full-target sampling.
 
 #### Phase 2: Qualify the packaged change
 
@@ -82,16 +82,18 @@ Both desktop packages use the PRD-945 source packager with the frozen fixture. T
 
 The corrected packages completed an RTX 2080 GPU-only trace using the same 1280×720 virtual X11 output and 4× MSAA. The last 1,000 resolved GPU frames per arm measured **3.8449 → 2.5479 ms** median for the chain, a **1.2970 ms saving**, with six filters and five handoffs reduced to three and two. Mean foreign load was 1.33 and 1.41. The virtual-output control took longer than the earlier desktop diagnostic. The physical-display GPU trace and acceptance FPS and p95 measurements remain open.
 
-The independent reviewer rated the corrected packages **NEUTRAL** at 10 seconds outdoors and at 12.24 and 12.49 seconds during and immediately after the fast turn. Newly revealed walls, tree silhouettes, contact shade and torch falloff held in the sampled frames. Continuous flicker and the shaded interior remain unverified.
+The independent reviewer rated all three exterior orbit pairs from the corrected packages **NEUTRAL** at 10, 12.24 and 12.49 seconds. Two more pairs at 12.24 and 12.49 seconds explicitly used the authored fast turn. The revealed alley kept its ground contact shade, the roof eave stayed clean, and the wall bounce held. The reviewer rated both turn pairs and the interior's dark doorway and firelit bounce **NEUTRAL**. The stills cover the sampled moving poses. Continuous flicker remains unverified.
 
 The unmodified template `render-chain` replay failed the same four assertions in both early packages. The frozen Stress Lab preset has no odometer, SSR, vignette or screen-space AA. With the assertions aligned to that preset, both corrected packages passed the 660-tick replay for AO, SSGI and bloom activation, order and output contribution. The frozen Midway package also passed its 2,011-frame live-clock takeoff with each player. The physical Midway deck timing holdout remains open.
 
-Both Wasm packages built and passed their stamp checks. The package served each pinned threaded module in headed Brave on the RTX 2080, with cross-origin isolation, the eight frozen workload counts and a 1280×720 drawing buffer with 4× MSAA. This boot check used a virtual X11 display. The physical-display timing pairs remain open. Both Wasm variants exceed the existing 4,456,448-byte cap on this baseline.
+Both Wasm packages built and passed their stamp checks. The package served each pinned threaded module in headed Brave on the RTX 2080, with cross-origin isolation, the eight frozen workload counts and a 1280×720 drawing buffer with 4× MSAA. With the same SSGI preset enabled in separate boot-check copies, the control and candidate reported SSGI output contribution and rendered without GPU or page errors. These boot checks used a virtual X11 display. The physical-display timing pairs remain open. Both Wasm variants exceed the existing 4,456,448-byte cap on this baseline.
 
 | Wasm variant | Control | Candidate | Increase |
 | --- | ---: | ---: | ---: |
 | Single thread | 4,459,340 bytes | 4,461,034 bytes | 1,694 bytes |
 | Threaded | 4,469,522 bytes | 4,471,259 bytes | 1,737 bytes |
+
+Running the existing Wasm optimizer at `-Oz` on copies reduced the candidate modules to 4,425,929 and 4,436,502 bytes. Both fit under the cap in the diagnostic. The standard linker build, module stamp and performance of that option remain open.
 
 ## Decisions
 

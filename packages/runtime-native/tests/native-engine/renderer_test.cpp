@@ -3958,6 +3958,19 @@ void denoiseFaceNormal() {
         CHECK(std::abs(result[at] - 64) <= 2);
         CHECK(std::abs(result[at + 1] - 191) <= 2);
     }
+    const auto packedDraws = renderer.lastFrame().draws;
+    renderer.setPostGraph(nullptr);
+    renderer.setSize(20, 20);
+    for (int frame = 0; frame < 3; ++frame)
+        renderer.render(std::span<const DrawItem>(items.data(), items.size()), camera(1), LightState{}, {0,0,0,0});
+    CHECK(renderer.lastFrame().draws < packedDraws);
+    CHECK(renderer.lastFrame().auxPasses == 0);
+    const auto unfiltered = read(renderer, events);
+    CHECK(unfiltered.size() == 20 * 20 * 4);
+    if (unfiltered.size() == 20 * 20 * 4) {
+        const auto at = (10 * 20 + 10) * 4;
+        CHECK(unfiltered[at] > 200 && unfiltered[at + 1] < 20 && unfiltered[at + 2] < 20);
+    }
 }
 // A material that authors its own normal (three's `normalNode`) writes that normal to the normal target, as three's
 // `normalView` MRT slot does, so a post graph that reads it draws the surface it lights. Both masks: the normal alone
