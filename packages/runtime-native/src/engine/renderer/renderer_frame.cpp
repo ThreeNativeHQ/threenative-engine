@@ -2409,9 +2409,37 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         int firstMoverFace = passCount;
         if (virtualMap && !compilation)
             for (int face = passCount - 1; face >= 0 && soloPages[std::size_t(face)]->mover; --face) firstMoverFace = face;
+        const bool cullMoverPages = pageIndex && firstMoverFace < passCount;
+        std::vector<Box3> moverBounds;
+        if (cullMoverPages) {
+            moverBounds.resize(items.size());
+            for (const DrawItem* drawn : moverCasters) {
+                if (!drawn->skinnedRig || !drawn->boneMatrices || drawn->gpuJoints || drawn->instanceMatrices ||
+                    drawn->morphGeometry || drawn->indirect || drawn->nodes->vertexNode || displaced(drawn) ||
+                    !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
+                    continue;
+                // A compute dispatch can change the rendered attributes without changing their CPU copies.
+                const auto& cache = geometry_->cache;
+                if (cache.usedAsStorage(*drawn->positions) || cache.usedAsStorage(*drawn->skinIndices) ||
+                    cache.usedAsStorage(*drawn->skinWeights))
+                    continue;
+                Box3 box;
+                if (!drawn->skinnedRig->boneReachBounds(box, planStamp)) continue;
+                Matrix4 model;
+                model.elements = drawn->matrixWorld;
+                box = shadows::affineTransformBox(box, model);
+                if (box.isEmpty() || !std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z))
+                    continue;
+                Box3& padded = moverBounds[std::size_t(drawn - items.data())];
+                padded = box;
+                const double coordinates = std::max({1.0, std::abs(box.min.x), std::abs(box.min.y), std::abs(box.min.z),
+                    std::abs(box.max.x), std::abs(box.max.y), std::abs(box.max.z)});
+                padded.expandByScalar(0.002 * coordinates);
+            }
+        }
         std::size_t firstMoverPass = 0;
         const auto selectFace = [&](std::size_t face) {
-            if (int(face) > firstMoverFace) return;
+            if (int(face) > firstMoverFace && !cullMoverPages) return;
             try {
                 const shadows::AtlasPage* page = virtualMap && !compilation ? soloPages[face] : nullptr;
                 std::vector<const DrawItem*>& selected = selectedCasters[face];
@@ -2422,9 +2450,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         : &levelPages[levelSlot.at(page->level)].cell[std::size_t(page->y) * std::size_t(atlas.tiles(page->level)) + std::size_t(page->x)];
                     // The index is conservative, so the bounds test still decides — as it did for every caster of
                     // the flat scan — and a caster on a page's edge is on every cell it reaches.
+                    Frustum moverFrustum;
+                    if (page->mover && cullMoverPages) {
+                        Matrix4 transform;
+                        transform.multiplyMatrices(page->projection, page->view);
+                        moverFrustum.setFromProjectionMatrix(transform, CoordinateSystem::WebGPU, false);
+                    }
                     for (const DrawItem* drawn : *candidates) {
                         if (!page->mover && bounded(drawn) && !drawn->gpuJoints &&
                             !atlas.overlaps(*page, casterOf(drawn).bounds)) continue;
+                        if (page->mover && cullMoverPages) {
+                            const Box3& box = moverBounds[std::size_t(drawn - items.data())];
+                            if (!box.isEmpty() && !frustumIntersectsBox(moverFrustum, box)) continue;
+                        }
                         selected.push_back(drawn);
                     }
                 } else if (lamp) {
@@ -2786,8 +2824,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         if (face == firstMoverFace) firstMoverPass = shadowPasses.size() - 1;
         if (face > firstMoverFace) {
-            pass.draws = shadowPasses[firstMoverPass].draws;
-            continue;
+            int shared = firstMoverFace;
+            if (cullMoverPages)
+                while (shared < face && selectedCasters[std::size_t(shared)] != selectedCasters[std::size_t(face)])
+                    ++shared;
+            if (shared < face) {
+                pass.draws = shadowPasses[firstMoverPass + std::size_t(shared - firstMoverFace)].draws;
+                continue;
+            }
         }
         // The error a coarser rung may have on this page: its texels in world units, along the window's
         // wider axis (see PageAtlas::update), times the budget the node allows.
