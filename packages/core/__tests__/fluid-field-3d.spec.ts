@@ -10,6 +10,10 @@ import { describe, expect, it, vi } from "vitest";
 import { FluidField3D } from "../src/fluid-field-3d.js";
 import type { IRendererLike } from "../src/renderer.js";
 
+/** A sampler is an element node over the field's storage buffer; `.node` is outside three's typings. */
+const storageOf = (sample: unknown) =>
+  (sample as { node: { storageBufferNode: { access: string } } }).node.storageBufferNode;
+
 describe("FluidField3D", () => {
   it("publishes stable read-only density, temperature and velocity samplers", () => {
     const field = new FluidField3D({ resolution: 32, pressureIterations: 2 });
@@ -41,10 +45,10 @@ describe("FluidField3D", () => {
     ]);
     expect(field.splatsApplied).toBe(1);
     expect(field.density.sample(point)).toMatchObject({
-      node: { storageBufferNode: density.node.storageBufferNode },
+      node: { storageBufferNode: storageOf(density) },
     });
-    expect(field.temperature.sample(point).node.storageBufferNode.access).toBe("readOnly");
-    expect(field.velocity.sample(point).node.storageBufferNode.access).toBe("readOnly");
+    expect(storageOf(field.temperature.sample(point)).access).toBe("readOnly");
+    expect(storageOf(field.velocity.sample(point)).access).toBe("readOnly");
     parent.remove(field);
     expect(field.released).toBe(true);
     expect(() => field.attachRenderer(gpu)).toThrow(/release/u);

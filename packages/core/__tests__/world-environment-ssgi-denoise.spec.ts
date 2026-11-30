@@ -62,14 +62,15 @@ it.each([
       kind: "webgpu",
       raw: { info: ownedEngine ? { engine: {} } : {} },
       createRenderChain({ request, stages }) {
-        expect(request.stages.includes("ssgi")).toBe(ssgiEnabled);
+        const requested = request?.stages ?? [];
+        expect(requested.includes("ssgi")).toBe(ssgiEnabled);
         if (ssgiEnabled) {
           const stage = stages?.find((entry) => entry.name === "ssgi");
           if (!stage) throw new Error("missing ssgi stage");
           expect(stage.supportsResolutionSubrect ?? false).toBe(false);
           stage.build(vec4(1), { tier: "high" });
         }
-        return { applied: { stages: request.stages, dropped: [] }, dispose() {} };
+        return { applied: { stages: requested, dropped: [] }, dispose() {} };
       },
     };
     new WorldEnvironment({
