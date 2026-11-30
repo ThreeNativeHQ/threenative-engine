@@ -1,17 +1,21 @@
-# PRD-950: Fable-Kawaii props in the Asset Library, hosted on Hugging Face
+# PRD-950: Fable-Kawaii props in the shared Cloudflare Asset Library
 
 Status: PARTIAL.
 **Priority:** P2 — the Asset Library has no Fable-Kawaii props until phases 1-3 and the publish land.
 
  Owner request 2026-11-30: add the 3D content of
 `huggingface.co/datasets/liumindmind/Fable-Kawaii-3D-ThreeJS` (MIT, 3,822 Three.js HTML scenes) to the
-shared Asset Library, hosted on Hugging Face instead of R2, and cut into reusable props instead of whole
-dioramas.
+shared Asset Library, cut into reusable props instead of whole dioramas. Hosting moved from Hugging Face to
+the shared Cloudflare catalog (owner, 2026-11-30: "to put these glbs on the CF asset library").
 
 ## Contract (every lane codes against it)
 
-- HF repo: `datasets/jonit-dev/fable-kawaii-props` (public). Layout: `catalog.json` + `props/<scene-id>/<name>.glb` + `LICENSE` + `README.md` (attribution to liumindmind, MIT).
-- `catalog.json`: `{ "version": 1, "source": "Fable-Kawaii-3D-ThreeJS", "license": "MIT", "author": "liumindmind", "items": [row] }`.
+- Hosting: the shared Cloudflare public catalog (`POST /ops/asset-cache/public`, the route `scripts/seed-cf-procedural-catalog.ts` uses).
+  Each prop is one row: slug `kawaii-<name>-<level>-<scene number>`, origin `custom`, license MIT, author liumindmind, the GLB, the
+  256 px preview, and the source `LICENSE` as a `license` companion with provenance. The route has no metadata fields, so the prompt
+  carries them: `Label. Description (category; fable-kawaii; <height>m; <settingTags>; <biomes>)`; `tags` (200 chars) carries
+  category + search keywords + setting tags. `cloudflare-source.ts` parses that suffix into the "Kawaii Dioramas" collection.
+- Local publish dir (input to the seeder): `catalog.json`: `{ "version": 1, "source": "Fable-Kawaii-3D-ThreeJS", "license": "MIT", "author": "liumindmind", "items": [row] }`.
   Row: `{ id, name, category, scene, level, tris, bytes, size: [x, y, z], path }`. `id` = `<scene-id>--<name>`; `level` is a number 1-5 (`L3` → 3); `category` = the scene domain (`Nature Terrain`, `Markets Shops`, ...); `path` is relative to the repo root.
 - **Catalog v2** (owner, 2026-11-30: "properly catalog stuff, add metadata, see what the model is"). `catalog.json` `version: 2`; each row:
   `{ id, name (slug), label (1-4 words, Title Case), description (one sentence: what it is, look, use), category, tags (5-12 lowercase keywords),
@@ -24,8 +28,8 @@ dioramas.
   - Scale: the GLB is rescaled at catalog time so its height equals `heightMeters` (one metre is one metre); `size` is after rescale.
   - `preview`: `previews/<scene-id>/<slug>.png`, 256 px, neutral background, rendered from the published GLB.
 - Bake output per scene: `<out>/<scene-id>/props/<kind>--<name>.glb` + `report.json`. Kinds: `prop` (library candidate), `base`, `decal`, `dup`, `loose` (reassembly only).
-- Code: `scripts/fable-kawaii/` (`bake.js` in-page cutter, `run.mjs` driver, `catalog.mjs`, `upload.mjs`).
-  Library source: `packages/create-threenative/src/asset-library/huggingface-source.ts`.
+- Code: `scripts/fable-kawaii/` (`bake.js` in-page cutter, `run.mjs` driver, `label.mjs`, `catalog.mjs`, `thumbs.mjs`, `verify.mjs`, `seed-cf.mjs`).
+  Library source: `packages/create-threenative/src/asset-library/cloudflare-source.ts` (kawaii rows).
 
 ### Phase 1 — cutting rules (Opus, lane O)
 
@@ -36,24 +40,24 @@ dioramas.
 
 ### Phase 2 — library source (leanpi, lane A)
 
-- [x] `huggingface-source.ts`: fetch `catalog.json`, lazy-load and disk-cache each GLB, `save` copies into `assets/models/<id>.glb`. proof: spec below, 4 cases incl. path traversal and offline
-- [x] Unit spec with a fake fetcher, wired in `plugin.ts`; `pnpm typecheck` and the spec pass. 7/7 with the cloudflare spec, `tsc --noEmit` exit 0. proof: `pnpm exec vitest run packages/create-threenative/__tests__/*huggingface*`
+- [x] ~~`huggingface-source.ts`~~ replaced by the CF path: `cloudflare-source.ts` maps `kawaii-*` rows (label, category, settingTags, biomes, description, height) into the "Kawaii Dioramas" collection; lazy-load, disk cache and `save` are the existing CF ones. proof: `asset-library-cloudflare.spec.ts` 3/3, red on the old source (1 failed), green after; `tsc --noEmit` exit 0
 
 ### Phase 3 — bulk runner, catalog, upload (leanpi, lane B)
 
 - [x] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20 + 1 planted broken scene → ok=20 error=1; rerun skipped=20
-- [x] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: pilot4 catalog 242 rows → `huggingFaceCatalogSource` lists 242 elements (tsx end-to-end, fake fetcher)
-- [x] `upload.mjs`: `--dry-run` by default, uploads with the token in `~/.cache/huggingface/token`. proof: dry run 244 files, 71.7 MB, exit 0 (the `--yes` path is unexercised until the owner OK)
-- [ ] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 run, 0 aborted scenes
-- [ ] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 catalog counts
-- [ ] Previews + source v2: one PNG per published prop; `huggingface-source.ts` maps label, category, tags, settingTags, biomes. proof: spec + pilot5 previews
+- [x] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: pilot4 catalog 242 rows
+- [x] `seed-cf.mjs`: dry run by default; `--yes` upserts with `OPS_TOKEN`; skips rows whose prompt and tags already match the public catalog. proof: pilot dry run rows=100 toUpload=100 failed=0, 39.9 MB
+- [x] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 20/20 scenes labeled, 0 aborted
+- [x] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 266 candidates → 106 rows (155 dropped by label, 5 by tris)
+- [x] Previews: one PNG per published prop. proof: pilot5 106/106 previews rendered
+- [ ] `verify.mjs`: a vision model names each preview blind; a disagreement goes to an arbiter; fragments drop, wrong labels relabel. proof: pilot5 106 checked → 93 kept, 7 relabeled, 6 dropped, $0.50
 - [ ] Judge: labels match the preview images and kept props are GOOD. proof: judge verdict on pilot5
 
 ## Acceptance criteria
 
 - [ ] Full bake of 3,822 scenes (desktop + laptop shards); per-scene errors listed. proof: `summary.json`
 - [ ] Judge passes one prop sheet per domain (8). proof: judge verdict
-- [ ] The Asset Library shows a "Kawaii Dioramas" collection from Hugging Face, with no R2 objects created; a prop loads and saves. proof: library run on the HF catalog
+- [ ] The Asset Library shows a "Kawaii Dioramas" collection from the CF catalog; a prop loads and saves. proof: library run against gateway.threenative.com
 
 ## Known gaps
 
@@ -61,4 +65,4 @@ dioramas.
 
 ## Blocked on
 
-- Upload to the public HF repo: owner OK on the dry-run report.
+- Nothing. The seed to production runs after the label judge passes (owner order: "to put these glbs on the CF asset library").

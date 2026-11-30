@@ -10,7 +10,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { type IDashboardApi, createDashboardApi } from "../dashboard/api.js";
 import { WEB_ENGINE_ID } from "../web-engine.js";
 import { cloudflareCatalogSource } from "./cloudflare-source.js";
-import { huggingFaceCatalogSource } from "./huggingface-source.js";
 import { projectSource } from "./project-source.js";
 import type { IAssetCatalog, IAssetLibraryServer, IAssetLibrarySource } from "./types.js";
 
@@ -36,8 +35,6 @@ export interface IAssetLibraryOptions {
   readonly vfx?: boolean;
   /** Attach the lazy-loading Cloudflare public catalog (`gateway.threenative.com`, or pass a custom origin). */
   readonly cloudflare?: boolean | string;
-  /** Attach the lazy-loading Fable-Kawaii catalog on Hugging Face (default repo, or pass a repo). */
-  readonly huggingface?: boolean | string;
 }
 
 /** The slice of Vite's plugin surface this plugin uses, so the type needs no `vite` import. */
@@ -544,18 +541,6 @@ if (import.meta.hot) import.meta.hot.accept(${spec}, (next) => next && handle.re
           }),
         );
       };
-      const attachHuggingFace = (target: typeof sources, root: string): void => {
-        if (options.huggingface === false || target.some((s) => s.id === "huggingface")) return;
-        const explicit = options.huggingface === true || typeof options.huggingface === "string";
-        if (!explicit && process.env.VITEST) return;
-        target.push(
-          huggingFaceCatalogSource({
-            repo: typeof options.huggingface === "string" ? options.huggingface : undefined,
-            root,
-            save: options.project !== false,
-          }),
-        );
-      };
       const pose =
         options.project === false ? Promise.resolve(undefined) : poseLab(server.config.root);
       const ready = (async () => {
@@ -571,7 +556,6 @@ if (import.meta.hot) import.meta.hot.accept(${spec}, (next) => next && handle.re
           if (vfx) sources.push(vfx);
         }
         attachCloudflare(sources, server.config.root);
-        attachHuggingFace(sources, server.config.root);
         for (const source of sources) source.configureServer?.(server);
         return handler;
       })();

@@ -152,11 +152,13 @@ const boxOf = (items) => items.reduce((b, it) => b.union(it.box), new T.Box3());
 
 function collectLeaves(scene) {
   const leaves = [];
-  const skipped = { sprites: 0, shadowOnly: 0, hidden: 0 };
+  const skipped = { sprites: 0, shadowOnly: 0, hidden: 0, shader: 0 };
   scene.traverse((o) => {
     if (o.isSprite) skipped.sprites++;
     if (!(o.isMesh || o.isLine || o.isPoints) || !o.geometry?.attributes?.position) return;
     if (!visibleChain(o)) skipped.hidden++;
+    // Shader effects (no .color) crash the r160 exporter and are never library props.
+    else if ([o.material].flat().some((m) => !m.color)) skipped.shader++;
     else if ([o.material].flat().every((m) => m.isShadowMaterial)) skipped.shadowOnly++;
     else leaves.push({ o, box: ownBox(o), path: frameNames(stackOf(o)).reverse() }); // outer -> inner
   });
