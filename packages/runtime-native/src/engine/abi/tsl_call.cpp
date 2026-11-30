@@ -382,10 +382,15 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         const bool denoise = name == "denoise";
         if (args.size() < (denoise ? 3u : 2u)) throw std::runtime_error("expected the effect's texture inputs");
         const auto optional = [&](size_t i) { return args[i].kind == TslArg::Kind::Node ? arg(i) : g::Node{}; };
+        if (!denoise) return g::effectNode(g::gtaoEffect(arg(0), optional(1)));
+        auto layout = g::DenoiseInput::Colour;
+        if (args.size() > 4) {
+            const double mode = number(args[4]);
+            if (mode != 1 && mode != 2) throw std::runtime_error("invalid packed SSGI denoise input");
+            layout = static_cast<g::DenoiseInput>(mode);
+        }
         // three's denoise converts its input itself (DenoiseNode.js: convertToTexture(node)).
-        const auto effect = denoise ? g::denoiseEffect(toTexture(arg(0)), arg(1), optional(2), static_cast<uint32_t>(++serial))
-                                    : g::gtaoEffect(arg(0), optional(1));
-        return g::effectNode(effect);
+        return g::effectNode(g::denoiseEffect(toTexture(arg(0)), arg(1), optional(2), static_cast<uint32_t>(++serial), layout));
     }
     if (name == "pipelineOutput") {
         arity(2);
