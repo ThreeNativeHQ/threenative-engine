@@ -12,7 +12,7 @@ import { CIRCUIT } from "../track/circuit.js";
  * dial from the gauges the engine sound is pitched from. No second source of truth.
  */
 
-const RIVAL_NAMES = ["Rival 1", "Rival 2", "Rival 3", "Rival 4", "Rival 5"] as const;
+const RIVAL_NAMES = ["Carter", "Vega", "Ruiz", "Monroe", "Blake"] as const;
 
 function racerName(id: string): string {
   if (id === "player") return "Player";
@@ -389,18 +389,12 @@ export function Hud() {
   return (
     <div className="pointer-events-none absolute inset-0 select-none overflow-hidden font-racing uppercase italic">
       <div className="absolute left-5 top-4">
-        <div className="text-[10px] font-bold tracking-[0.3em] text-white/45">circuit</div>
+        <div className="text-[10px] font-bold tracking-[0.3em] text-white/45">northern loop</div>
         <div id="position" className="mt-1 flex items-baseline text-accent">
           <span className="text-[58px] font-black leading-none">{state.place}</span>
           <span className="ml-1 text-[26px] font-bold leading-none text-white/55">
             /{state.racers}
           </span>
-        </div>
-        <div
-          id="draft"
-          className={`mt-1 text-[10px] font-bold tracking-[0.3em] ${state.draft > 0 ? "text-accent" : "text-white/75"}`}
-        >
-          draft {Math.round(state.draft * 100)}%
         </div>
         <div
           className={`mt-1 text-[11px] font-bold tracking-[0.28em] ${statusClass}`}

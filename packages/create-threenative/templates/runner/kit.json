@@ -1,8 +1,8 @@
 {
   "name": "runner",
-  "title": "Obstacle Runner",
-  "blurb": "Switch lanes and jump over obstacles on a track that builds ahead of you.",
+  "title": "Endless runner",
+  "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
   "genre": "endless-runner",
-  "kit": true,
-  "aliases": ["subway-surfers", "runner", "lane-runner"]
+  "aliases": ["subway-surfers", "runner", "lane-runner"],
+  "kit": true
 }

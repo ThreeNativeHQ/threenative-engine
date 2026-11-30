@@ -8,14 +8,18 @@
 // dark. The engine meters the frame (auto exposure) and maps it through the filmic curve, so these
 // numbers say how the sky and mist relate to the sun, not how bright the screen is.
 import {
+  AdditiveBlending,
   Color,
+  CylinderGeometry,
   DataTexture,
   DataUtils,
   EquirectangularReflectionMapping,
   FogExp2,
   HalfFloatType,
+  InstancedMesh,
   LinearFilter,
   LinearSRGBColorSpace,
+  Object3D,
   RGBAFormat,
   type Scene,
   Vector3,
@@ -27,16 +31,24 @@ import {
   exp2,
   float,
   fog,
+  hash,
+  instanceIndex,
   max,
   mix,
+  normalView,
+  positionViewDirection,
   positionWorld,
   pow,
   saturate,
   select,
+  sin,
+  smoothstep,
   uniform,
+  uv,
   vec3,
 } from "three/tsl";
-import { C, palette } from "./palette.js";
+import { MeshBasicNodeMaterial } from "three/webgpu";
+import { palette } from "./palette.js";
 
 /**
  * Unit vector toward the sun: high in the north-west, ahead of a camera that looks down the path,
@@ -61,7 +73,7 @@ const MIST = {
   vale: { distance: 0.016, density: 0.005, glow: 0.8 },
   hollow: { distance: 0.004, density: 0.002, glow: 0.5 },
   heightFalloff: 0.3,
-  /** Metres of clear air before the mist starts, so the ground at the hero's feet stays crisp. */
+  /** Metres of clear air before the mist starts, so the ground at Wren's feet stays crisp. */
   startDistance: 10,
   /** Sun lobe sharpness: up for a tighter glow round the sun. */
   sunExponent: 5,
@@ -69,10 +81,12 @@ const MIST = {
   sunStartDistance: 6,
 };
 const SUN_COLOUR = new Color(0xffe2b0);
+/** A shaft's added light at its brightest, in the sun's colour; the meter keeps it relative. */
+const SHAFT_BRIGHTNESS = 0.3;
 
 function gradient(elevation: number): Color {
-  const high = new Color(C.skyHigh);
-  const low = new Color(C.skyLow);
+  const high = new Color(palette.skyHigh);
+  const low = new Color(palette.skyLow);
   const horizon = new Color(palette.horizon);
   if (elevation <= 0) return horizon;
   return elevation < 0.25
@@ -203,3 +217,55 @@ export function setMist(scene: Scene, indoors: boolean): void {
 }
 /** The Hollow's thin haze: cool grey, never the forest's green. */
 const HOLLOW_MIST = 0x8a96a4;
+
+/**
+ * Sun shafts through the canopy: soft open tubes along the sun's direction, added on top of the
+ * frame. A tube fades to nothing where its side turns away from the eye, at both ends and close to
+ * the lens, and streaks along its length, so it reads as lit mist rather than a solid; it casts and
+ * takes no light. Each entry is the x, z where a shaft meets the ground and its radius in metres.
+ * Cost: one draw, a few hundred triangles, additive overdraw only where a shaft is on screen.
+ */
+export function sunShafts(
+  feet: readonly (readonly [number, number, number])[],
+  height: (x: number, z: number) => number,
+): InstancedMesh {
+  const length = 18;
+  const material = new MeshBasicNodeMaterial({
+    blending: AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    transparent: true,
+  });
+  const facing = normalView.dot(positionViewDirection).abs();
+  const along = uv().y;
+  const strength = hash(instanceIndex).mul(hash(instanceIndex)).mul(0.8).add(0.2);
+  const streaks = sin(
+    uv()
+      .x.mul(Math.PI * 14)
+      .add(hash(instanceIndex.add(7)).mul(40)),
+  )
+    .mul(0.3)
+    .add(0.7);
+  material.colorNode = vec3(SUN_COLOUR.r, SUN_COLOUR.g, SUN_COLOUR.b).mul(SHAFT_BRIGHTNESS);
+  material.opacityNode = pow(facing, 2.5)
+    .mul(smoothstep(0, 0.12, along))
+    .mul(smoothstep(1, 0.45, along))
+    .mul(smoothstep(2, 7, positionWorld.distance(cameraPosition)))
+    .mul(streaks)
+    .mul(strength);
+  const geometry = new CylinderGeometry(1, 1, 1, 14, 1, true).translate(0, 0.5, 0);
+  const mesh = new InstancedMesh(geometry, material, feet.length);
+  mesh.name = "sun-shafts";
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  const place = new Object3D();
+  place.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), SUN_DIRECTION);
+  feet.forEach(([x, z, radius], i) => {
+    place.position.set(x, height(x, z) - 0.5, z);
+    place.scale.set(radius, length, radius);
+    place.updateMatrix();
+    mesh.setMatrixAt(i, place.matrix);
+  });
+  return mesh;
+}

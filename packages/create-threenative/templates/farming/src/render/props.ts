@@ -91,7 +91,7 @@ export function createToolRack(): IToolRack {
   };
 }
 
-/** The crop the farmer holds: one fruit per crop, one shown at a time. */
+/** The crop the farmer carries overhead: one fruit per crop, one shown at a time. */
 export function createCarried(): {
   readonly root: Group;
   readonly show: (crop: CropId | undefined) => void;

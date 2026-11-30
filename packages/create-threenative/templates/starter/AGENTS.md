@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Physics Sandbox, the starter template)
+# AGENTS.md — __PROJECT_NAME__ (Starter, the starter template)
 
-Run, jump, collect pickups and reach the finish platform. Routing words: starter, physics-sandbox. `CLAUDE.md` is a copy of this file.
+A polished default project with a React HUD, physics, and a ready-to-edit scene. Routing words: starter, physics-sandbox. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -38,13 +38,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `render/`, `scenes/`, `state.ts`, `ui/`, `worker-page.ts`, `worker.ts`.
-6 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+5 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-starter.md`.
 <!-- /shared -->
 
-The test arena and its metre grid are in `src/render/arena.ts`; pickup, crate and jump gap in `src/scenes/Play.ts`; React in `src/ui/`.
-Keys: WASD/arrows move; Shift runs; Space jumps; G gusts; R resets.
+`Play`: a grid test arena (`src/render/arena.ts`) with a pickup, crate, jump gap and spawn; `platform()` builds both course ends.
+React mounts from `src/main.ts`; `src/game.ts` is portable. This repository owns gameplay and every visible choice in `src/render/`.
 
 <!-- shared: kit-commands -->
 ## Commands

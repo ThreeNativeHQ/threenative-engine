@@ -16,7 +16,7 @@ const game = defineGame<GameState, IPhysicsContext>({
       right: ["ArrowRight", "KeyD"],
       up: ["ArrowUp", "KeyW"],
     },
-    /** Sword slash: J or the gamepad. Needs the sword from the clearing chest. */
+    /** Sword slash: J or the gamepad. Needs the Ember Blade from the clearing chest. */
     attack: { buttons: [2], keys: ["KeyJ"] },
     /**
      * Sword slash on the left click, read apart from `attack` because the first click only

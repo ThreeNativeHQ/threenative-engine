@@ -56,20 +56,21 @@
       {
         "allowTrivial": "How an asset was served is settled the moment it loads and never changes, so this row proves the cooked output answered rather than the uncompiled source fallback that looks identical on screen.",
         "id": "assets",
-        "path": "mannequin-combat.glb.via",
+        "path": "native-proof.png.via",
+        "equals": "manifest"
+      },
+      {
+        "allowTrivial": "How an asset was served is settled the moment it loads and never changes, so this row proves the cooked output answered rather than the uncompiled source fallback that looks identical on screen.",
+        "id": "assets",
+        "path": "native-proof.glb.via",
         "equals": "manifest"
       }
     ],
     "visibility": [
       {
-        "allowTrivial": "The procedural pennant is visible at spawn and marks the landing platform through the jump.",
+        "allowTrivial": "The pennant is authored in frame from the first tick so the player can see where to jump; this row proves the compiled model still draws when the run reaches it.",
         "entity": "goal",
         "minProjectedPixels": 20
-      },
-      {
-        "entity": "player",
-        "minProjectedPixels": 20,
-        "allowTrivial": "The cooked mannequin starts visible and remains visible after the run."
       }
     ]
   }

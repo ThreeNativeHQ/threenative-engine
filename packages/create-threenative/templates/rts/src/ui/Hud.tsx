@@ -3,7 +3,7 @@ import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import { STARTS } from "../sim/terrain.js";
 import { type EntityType, TYPES } from "../sim/types.js";
 import type { GameState } from "../state.js";
-import { Icon } from "./icons.js";
+import { Icon, TrooperPortrait } from "./icons.js";
 import { selectionDamage, selectionDamageIsHealing, selectionStatus } from "./labels.js";
 
 /** Read a `"<type>:<progress 0..1>"` pair back apart. */
@@ -54,7 +54,7 @@ export function Hud() {
       <QuickBar />
       <div className="statusbar">
         <span>
-          <span className="live-dot" /> STRATEGY TEST LAB
+          <span className="live-dot" /> ASTRA EXPEDITIONARY CORPS
         </span>
         <span>
           DRAG SELECT <i>·</i> RIGHT-CLICK ORDER <i>·</i> ARROWS / EDGE PAN <i>·</i> SCROLL ZOOM
@@ -101,13 +101,13 @@ function TopBar() {
           </svg>
           <div>
             <strong>
-              STRATEGY<span> LAB</span>
+              ASTRA<span>CRAFT</span>
             </strong>
-            <small>REAL-TIME STRATEGY</small>
+            <small>AIRBORNE FRONT · 3.0</small>
           </div>
         </div>
         <div className="top-location">
-          <span className="live-dot" /> 3-WAY SKIRMISH{" "}
+          <span className="live-dot" /> KEPLER–09 <i>/</i> 3-WAY SKIRMISH{" "}
           <span className="clock" id="clock">
             {clock(state.simTime / 20)}
           </span>
@@ -171,12 +171,12 @@ function TopBar() {
       {help ? (
         <div className="modal-backdrop" data-tn-interactive>
           <section className="modal panel">
-            <div className="eyebrow">{"STRATEGY TEST LAB // FIELD MANUAL"}</div>
+            <div className="eyebrow">{"ASTRA EXPEDITIONARY CORPS // FIELD MANUAL"}</div>
             <h2>Welcome, commander.</h2>
             <p>
               Build an economy, raise a strike force and destroy both rival{" "}
-              <strong>command networks</strong>: the orange and purple rivals. They also fight each
-              other.
+              <strong>command networks</strong>: orange Dominion and purple Eclipse. They also fight
+              each other.
             </p>
             <div className="manual-grid">
               <div>
@@ -196,7 +196,7 @@ function TopBar() {
                 </p>
               </div>
               <div>
-                <h3>BUILD YOUR BASE</h3>
+                <h3>BUILD YOUR FRONTIER</h3>
                 <p>
                   <kbd>Construct</kbd> Pick a structure, then click the ground
                   <br />
@@ -249,17 +249,19 @@ function Mission() {
   if (state === undefined) return null;
   return (
     <section className="mission">
-      <div className="eyebrow">MATCH OBJECTIVES</div>
-      <h1>Defeat both rivals.</h1>
-      <p>Destroy both rival headquarters.</p>
-      <Objective done={state.skyport}>Construct an airfield</Objective>
+      <div className="eyebrow">
+        <span>03</span> OPERATION: AIRBORNE FRONT
+      </div>
+      <h1>Own the ground. Rule the sky.</h1>
+      <p>Eliminate both rival command networks.</p>
+      <Objective done={state.skyport}>Construct a Skyport</Objective>
       <Objective done={state.airWing >= 2}>Field a wing of 2 aircraft</Objective>
       <div className={`objective final ${state.defeated === 2 ? "complete" : ""}`}>
         <span className="objective-box" />
         <span id="cores-progress">Commanders defeated: {state.defeated} / 2</span>
       </div>
       <div className="mission-coordinates">
-        BATTLEFIELD <span>224 × 224 M</span>
+        SHATTERED REACH <span>224 × 224 M</span>
       </div>
     </section>
   );
@@ -275,8 +277,8 @@ function Objective({ children, done }: { readonly children: string; readonly don
 }
 
 const RIVALS = [
-  { css: STARTS[1]?.css ?? "#ff9568", name: "ORANGE RIVAL", tag: "GROUND ARMY" },
-  { css: STARTS[2]?.css ?? "#bb95ff", name: "PURPLE RIVAL", tag: "AIR AND GROUND" },
+  { css: STARTS[1]?.css ?? "#ff9568", name: "DOMINION", tag: "ARMORED LEGION" },
+  { css: STARTS[2]?.css ?? "#bb95ff", name: "ECLIPSE", tag: "STRIKE COLLECTIVE" },
 ];
 
 function Rivals() {
@@ -326,7 +328,7 @@ function Toast() {
 
 const MODE_LABELS: Record<string, string> = {
   attack: "ATTACK-MOVE · CLICK THE BATTLEFIELD",
-  garrison: "GARRISON · CLICK A FRIENDLY BUNKER · RIFLE INFANTRY ONLY",
+  garrison: "GARRISON · CLICK A FRIENDLY BUNKER · VANGUARDS ONLY",
   move: "MOVE ORDER · CLICK TO CONFIRM",
   rally: "SET RALLY POINT · CLICK TO CONFIRM",
   repair: "REPAIR · CLICK A DAMAGED FRIENDLY STRUCTURE",
@@ -342,7 +344,7 @@ function ModeBanner() {
   const label =
     building === undefined
       ? (MODE_LABELS[state.mode] ?? "ISSUE AN ORDER")
-      : `BUILD ${building.name.toUpperCase()} · WORKER MUST REMAIN ON SITE`;
+      : `BUILD ${building.name.toUpperCase()} · SURVEYOR MUST REMAIN ON SITE`;
   return <div className="mode-banner">{label} · ESC TO CANCEL</div>;
 }
 
@@ -368,7 +370,7 @@ function QuickBar() {
         data-tn-interactive
         data-testid="order-base"
         onClick={() => send("base")}
-        title="Center on the Headquarters [Space]"
+        title="Center on the Command Core [Space]"
         type="button"
       >
         <Icon name="core" />
@@ -388,7 +390,7 @@ function QuickBar() {
         data-tn-interactive
         data-testid="idle"
         onClick={() => send("idle")}
-        title="Select idle workers [F4]"
+        title="Select idle Surveyors [F4]"
         type="button"
       >
         IDLE <span id="idle-count">{state.idleWorkers}</span>
@@ -500,7 +502,11 @@ export function Selection() {
       <div className="selection-content">
         <div className="portrait">
           <div className="portrait-grid" />
-          <Icon className="portrait-art schematic" name={state.primaryType || "core"} />
+          {state.primaryType === "ranger" ? (
+            <TrooperPortrait />
+          ) : (
+            <Icon className="portrait-art schematic" name={state.primaryType || "core"} />
+          )}
           <div className="portrait-code">{code}</div>
           <div className="portrait-led" />
         </div>
@@ -618,12 +624,12 @@ function Result() {
   return (
     <div className="modal-backdrop" data-tn-interactive>
       <section className="modal panel">
-        <div className="eyebrow">{win ? "AREA SECURED" : "COMMAND SIGNAL LOST"}</div>
-        <h2 id="result">{win ? "Victory, commander." : "Base lost."}</h2>
+        <div className="eyebrow">{win ? "FRONTIER SECURED" : "COMMAND SIGNAL LOST"}</div>
+        <h2 id="result">{win ? "Victory, commander." : "The frontier has fallen."}</h2>
         <p>
           {win
-            ? "Both rival headquarters are destroyed."
-            : "Your Headquarters has been destroyed. Regroup and redeploy."}
+            ? "Both rival command networks have fallen. Shattered Reach is yours."
+            : "Your Command Core has been destroyed. Regroup and redeploy."}
         </p>
         <div className="end-stats">
           <div>

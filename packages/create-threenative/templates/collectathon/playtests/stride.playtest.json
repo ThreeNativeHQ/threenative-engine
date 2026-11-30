@@ -36,16 +36,16 @@
         "entity": "player",
         "component": "stride",
         "path": "clip",
-        "equals": "Jog_Fwd_Loop",
+        "equals": "run",
         "changed": true,
         "atSteps": [
           {
             "label": "walk",
-            "equals": "Walk_Loop"
+            "equals": "walk"
           },
           {
             "label": "run",
-            "equals": "Jog_Fwd_Loop"
+            "equals": "run"
           }
         ]
       },
@@ -96,15 +96,15 @@
         "entity": "player",
         "component": "stride",
         "path": "skate",
-        "lte": 1.6,
-        "allowTrivial": "Zero before the run; over the planted run frames the sole slides at most 1.6 m/s against 9.6 m/s of travel. The mannequin's jog plants its ball at 5.9 m/s while the engine's stride measure reads 4.96, so a synced run keeps about 1.4 m/s."
+        "lte": 1,
+        "allowTrivial": "Zero before the run; over the planted run frames the sole slides at most 1 m/s against 9.6 m/s of travel, about 10%."
       }
     ],
     "footSlip": [
       {
         "atStep": "run",
         "feet": ["footL", "footR"],
-        "maxSlideSpeed": 1.6
+        "maxSlideSpeed": 1
       }
     ]
   }

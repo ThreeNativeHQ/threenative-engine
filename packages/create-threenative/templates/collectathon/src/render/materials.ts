@@ -1,180 +1,195 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
-// The prototype look every engine ships a new project with: a light metre grid underfoot, a dark
-// one on everything structural, and one saturated gold for what you collect. It reads as "a real
-// engine" only because `sky.ts` gives every surface an environment to reflect: roughness then
-// decides how much sky a surface mirrors, so keep it varied between neighbours.
+// One material per colour, cached: the island is hundreds of small meshes sharing a dozen colours,
+// and a fresh material per mesh is a fresh shader compile per mesh. `lit` is the physically based
+// surface the sun and the sky light; `flat` is the unlit variant for the water sheen and the
+// contact shadow; `mottle` bakes per-facet brightness so a box reads as stone with no texture.
 import {
+  BufferAttribute,
   type BufferGeometry,
+  type ColorRepresentation,
   DataTexture,
-  Float32BufferAttribute,
+  LinearFilter,
   LinearMipmapLinearFilter,
-  MathUtils,
+  type Material,
+  MeshBasicMaterial,
   MeshStandardMaterial,
+  NoColorSpace,
+  RGBAFormat,
   RepeatWrapping,
   SRGBColorSpace,
-  Vector2,
-  Vector3,
+  UnsignedByteType,
 } from "three";
 import { palette } from "./palette.js";
 
-/**
- * One metre of grid: a heavy line on the metre, faint lines every 25 cm, a faint per-texel grain so
- * large areas do not band. Built from bytes rather than a canvas so it runs the same in the browser
- * and in the native host.
- */
-function gridTexture(base: number, line: number, size = 256): DataTexture {
-  const data = new Uint8Array(size * size * 4);
-  const minorEvery = size / 4;
-  let seed = 7;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const major = x < 3 || y < 3;
-      const minor = x % minorEvery < 1 || y % minorEvery < 1;
-      const weight = major ? 0.92 : minor ? 0.22 : 0;
-      seed = (seed * 16807) % 2147483647;
-      const grain = 1 + (seed / 2147483647 - 0.5) * 0.04;
-      const index = (y * size + x) * 4;
-      for (let channel = 0; channel < 3; channel += 1) {
-        const shift = 16 - channel * 8;
-        const from = ((base >> shift) & 0xff) * grain;
-        const to = (line >> shift) & 0xff;
-        data[index + channel] = Math.min(255, Math.round(from * (1 - weight) + to * weight));
-      }
-      data[index + 3] = 255;
-    }
-  }
-  const texture = new DataTexture(data, size, size);
-  texture.colorSpace = SRGBColorSpace;
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.anisotropy = 16;
-  texture.needsUpdate = true;
-  return texture;
+const cache = new Map<string, Material>();
+
+function cached<T extends Material>(key: string, make: () => T): T {
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit as T;
+  const material = make();
+  cache.set(key, material);
+  return material;
 }
 
-const _normal = new Vector3();
-
 /**
- * A faint cast-concrete grain as a tangent-space normal map: two octaves of smoothed value noise,
- * tiling every metre like the grid. It is what stops a large flat face reading as an untextured
- * blockout under a low sun — the light breaks up across it instead of sliding off in one tone.
- * Bytes, not a file, so it costs nothing to ship and runs on every target.
+ * Lit surface. Rough and non-metal, like the stock Unreal default material, so the tone curve and
+ * the meter see a world of albedos rather than of glints. `emissive` is for the collectibles and the
+ * hero's eye whites: a gold that glows a little reads as "take me" against grass at any exposure.
  */
-function grainNormalTexture(size = 128): DataTexture {
-  const cells = [8, 32];
-  const lattice = cells.map((count) => {
-    const values = new Float32Array(count * count);
-    let seed = count * 7919;
-    for (let index = 0; index < values.length; index += 1) {
-      seed = (seed * 16807) % 2147483647;
-      values[index] = seed / 2147483647;
-    }
-    return { count, values };
-  });
-  const height = (x: number, y: number): number => {
-    let total = 0;
-    for (const [octave, { count, values }] of lattice.entries()) {
-      const u = (x / size) * count;
-      const v = (y / size) * count;
-      const x0 = Math.floor(u);
-      const y0 = Math.floor(v);
-      const fx = u - x0;
-      const fy = v - y0;
-      const sx = MathUtils.smoothstep(fx, 0, 1);
-      const sy = MathUtils.smoothstep(fy, 0, 1);
-      const at = (i: number, j: number): number =>
-        values[(((j % count) + count) % count) * count + (((i % count) + count) % count)] ?? 0;
-      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
-      const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
-      total += (top + (bottom - top) * sy) * (octave === 0 ? 1 : 0.5);
-    }
-    return total;
-  };
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = height(x + 1, y) - height(x - 1, y);
-      const dy = height(x, y + 1) - height(x, y - 1);
-      _normal.set(-dx * 4, -dy * 4, 1).normalize();
-      const index = (y * size + x) * 4;
-      data[index] = Math.round((_normal.x * 0.5 + 0.5) * 255);
-      data[index + 1] = Math.round((_normal.y * 0.5 + 0.5) * 255);
-      data[index + 2] = Math.round((_normal.z * 0.5 + 0.5) * 255);
-      data[index + 3] = 255;
-    }
-  }
-  const texture = new DataTexture(data, size, size);
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+export function lit(
+  color: ColorRepresentation,
+  options: {
+    flat?: boolean;
+    vertexColors?: boolean;
+    roughness?: number;
+    metalness?: number;
+    emissive?: number;
+  } = {},
+): MeshStandardMaterial {
+  return cached(
+    `lit|${String(color)}|${JSON.stringify(options)}`,
+    () =>
+      new MeshStandardMaterial({
+        color,
+        emissive: options.emissive === undefined ? 0x000000 : color,
+        emissiveIntensity: options.emissive ?? 0,
+        flatShading: options.flat ?? false,
+        metalness: options.metalness ?? 0,
+        roughness: options.roughness ?? 0.8,
+        vertexColors: options.vertexColors ?? false,
+      }),
+  );
 }
 
-const grain = grainNormalTexture();
+/** Unlit; opacity below 1 enables transparency. */
+export function flat(
+  color: ColorRepresentation,
+  options: { depthWrite?: boolean; opacity?: number } = {},
+): MeshBasicMaterial {
+  return cached(
+    `flat|${String(color)}|${JSON.stringify(options)}`,
+    () =>
+      new MeshBasicMaterial({
+        color,
+        ...options,
+        transparent: options.opacity !== undefined && options.opacity < 1,
+      }),
+  );
+}
 
 /**
- * Rewrites a geometry's UVs as world metres, projected along each face's dominant axis, so one grid
- * tile is one metre on every face of every prop regardless of its size. Call it after the geometry
- * is translated into place (merged geometry included), before it is given to a mesh.
+ * Bake a per-facet brightness variation into a geometry as vertex colours: two triangles share one
+ * tint, so a quad reads as a flat stone facet rather than a smooth gradient.
  */
-export function worldGridUVs<T extends BufferGeometry>(geometry: T): T {
-  const position = geometry.getAttribute("position");
-  const normal = geometry.getAttribute("normal");
-  const uv = new Float32Array(position.count * 2);
-  for (let index = 0; index < position.count; index += 1) {
-    _normal.fromBufferAttribute(normal, index);
-    const x = position.getX(index);
-    const y = position.getY(index);
-    const z = position.getZ(index);
-    const ax = Math.abs(_normal.x);
-    const ay = Math.abs(_normal.y);
-    const az = Math.abs(_normal.z);
-    const [u, v] = ay >= ax && ay >= az ? [x, z] : ax >= az ? [z, y] : [x, y];
-    uv[index * 2] = u;
-    uv[index * 2 + 1] = v;
+export function mottle(
+  geometry: BufferGeometry,
+  variance: number,
+  rng: () => number,
+  /** Darken the first metre above the ground, where stone meets grass and the sky light is low. */
+  footing = false,
+  /**
+   * Masonry: each 1 m course (by height) takes one tint from this range, on top of the per-facet
+   * `variance`, so a wall reads as stacked stone rows instead of a checkerboard of random squares.
+   */
+  courses = 0,
+): BufferGeometry {
+  const g = geometry.index === null ? geometry : geometry.toNonIndexed();
+  const position = g.attributes.position;
+  const count = position?.count ?? 0;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 6) {
+    let k = 1 - variance / 2 + rng() * variance;
+    if (courses > 0) {
+      let y = 0;
+      for (let v = 0; v < 6 && i + v < count; v += 1) y += position?.getY(i + v) ?? 0;
+      const row = Math.floor(y / Math.min(6, count - i));
+      const tint = (Math.sin((row + 0.5) * 12.9898) * 43758.5453) % 1;
+      k *= 1 - courses / 2 + Math.abs(tint) * courses;
+    }
+    for (let v = 0; v < 6 && i + v < count; v += 1) {
+      const y = position?.getY(i + v) ?? 1;
+      const foot = footing ? 0.62 + 0.38 * Math.min(1, Math.max(0, y / 1.2)) : 1;
+      colors.fill(k * foot, (i + v) * 3, (i + v) * 3 + 3);
+    }
   }
-  geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  g.setAttribute("color", new BufferAttribute(colors, 3));
+  return g;
+}
+
+/**
+ * Bake broad lawn patches into a grass geometry as vertex colours: about ±6% in sRGB value (±15%
+ * linear, which is what a vertex colour multiplies; more reads as dark smudges), drifting between a yellow-green and a
+ * blue-green over 10–30 m, from the world position, so a mown field reads as ground rather than
+ * one flat colour. Smooth per vertex, so the geometry needs interior vertices (a fan shows its
+ * spokes).
+ */
+export function patches(geometry: BufferGeometry): BufferGeometry {
+  const position = geometry.attributes.position;
+  const count = position?.count ?? 0;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    const x = position?.getX(i) ?? 0;
+    const z = position?.getZ(i) ?? 0;
+    const value =
+      1 + 0.15 * Math.sin(x * 0.31 + Math.sin(z * 0.23) * 2) * Math.cos(z * 0.27 - x * 0.09);
+    const hue = 0.5 + 0.5 * Math.sin(x * 0.13 - z * 0.17 + 1.3);
+    // Yellow-green (warm, less blue) to blue-green (cool, less red).
+    colors[i * 3] = value * (1.15 - 0.35 * hue);
+    colors[i * 3 + 1] = value;
+    colors[i * 3 + 2] = value * (0.7 + 0.6 * hue);
+  }
+  geometry.setAttribute("color", new BufferAttribute(colors, 3));
   return geometry;
 }
 
-/** Light grid: the island's ground and every lawn-top. */
-export const floorMaterial = new MeshStandardMaterial({
-  map: gridTexture(palette.floor, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
-  roughness: 0.62,
-  metalness: 0,
-});
+/**
+ * A repeating texture painted in code, texel by texel: `paint` returns 0..1 RGB. `srgb` for an
+ * albedo or an emblem, linear for a detail or normal map. Mipmapped, so it does not shimmer far off.
+ * This is how the kit has stone, roof tiles and stained glass with no image file.
+ */
+export function paintedTexture(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => readonly [number, number, number],
+  srgb: boolean,
+): DataTexture {
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const [r, g, b] = paint(x, y);
+      const i = (y * width + x) * 4;
+      data[i] = Math.round(255 * Math.min(1, Math.max(0, r)));
+      data[i + 1] = Math.round(255 * Math.min(1, Math.max(0, g)));
+      data[i + 2] = Math.round(255 * Math.min(1, Math.max(0, b)));
+      data[i + 3] = 255;
+    }
+  }
+  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
 
-/** Dark grid: tiers, walls, the moving platform. */
-export const structureMaterial = new MeshStandardMaterial({
-  map: gridTexture(palette.structure, palette.gridLine),
-  normalMap: grain,
-  normalScale: new Vector2(0.18, 0.18),
-  roughness: 0.7,
-  metalness: 0,
-});
-
-/** The one saturated colour: what the hero collects. A little glow so it reads at any exposure. */
-export const accentMaterial = new MeshStandardMaterial({
-  color: palette.accent,
-  emissive: palette.accent,
-  emissiveIntensity: 0.3,
-  roughness: 0.35,
-  metalness: 0,
-});
-
-/** Translucent water: the sea round the island, the sky's blue seen through one flat sheet. */
-export const waterMaterial = new MeshStandardMaterial({
-  color: palette.sky,
-  depthWrite: false,
-  opacity: 0.55,
-  roughness: 0.15,
-  transparent: true,
-});
+/** A seeded 0..1 random source (an LCG), for texture painting that must be the same every build. */
+export function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+/** The surfaces the island is made of, resolved once. */
+export function createMaterials() {
+  return {
+    grass: lit(palette.grass, { vertexColors: true }),
+    rock: lit(palette.rock, { flat: true, vertexColors: true }),
+  };
+}

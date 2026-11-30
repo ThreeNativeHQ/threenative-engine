@@ -6,7 +6,7 @@ import type { GameCtx } from "./Hero.js";
 /**
  * A passage that is shut until something opens it. A `locked` door spends a small key; a grate is
  * opened by its switch and closes again when the switch is released. Either way the leaf is a
- * kinematic body that slides out of the frame, so what blocks the hero is exactly what she sees.
+ * kinematic body that slides out of the frame, so what blocks Wren is exactly what she sees.
  */
 export class Door {
   readonly mesh: Group;

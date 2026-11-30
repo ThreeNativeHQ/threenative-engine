@@ -3,7 +3,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)
 
-A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow. Routing words: racing, need-for-speed, nfs, most-wanted, vdrift, nascar-98, slipstream. `CLAUDE.md` is a copy of this file.
+Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking. Routing words: racing, need-for-speed, nfs, most-wanted, vdrift, nascar-98, slipstream. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,14 +40,13 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `audio/`, `conventions.ts`, `entities/`, `game.ts`, `gauges.ts`, `kart/`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `track/`, `ui/`.
-19 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+18 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-racing.md`.
 <!-- /shared -->
 
 `src/track/Track.ts` owns the circuit, its collision layers and the grid; `Lap.ts` orders `Area3D` gates and counts a lap on the car's measured travel direction; `TrackSector.ts` ray-probes the road for rescue.
-`src/conventions.ts` scales the car; suspension and snap-to-ground own floor contact. `Slipstream.ts` is the tow (NASCAR 98 draft).
-Keys: Up throttle; Down brake, reverse; Left/Right steer; Shift handbrake; Space nitro; P autopilot; R restart.
+`src/conventions.ts` scales the car; suspension and snap-to-ground own floor contact.
 
 <!-- shared: kit-commands -->
 ## Commands

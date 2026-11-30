@@ -7,10 +7,17 @@ import {
   getPlatform,
   isMobile,
 } from "@threenative/core";
-import { PLAYTEST_RUNNER_EXPECTED_GLOBAL } from "@threenative/core/playtest";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
-import type { AnimationClip, Group, Mesh, Object3D, PerspectiveCamera, Quaternion } from "three";
+import type {
+  AnimationClip,
+  Group,
+  Mesh,
+  Object3D,
+  PerspectiveCamera,
+  Quaternion,
+  Texture,
+} from "three";
 import {
   AdditiveBlending,
   Box3,
@@ -25,7 +32,6 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
 import { BreakableField } from "../entities/Breakables.js";
 import { Enemy } from "../entities/Enemy.js";
 import { FpsPlayer } from "../entities/FpsPlayer.js";
-import { GRENADE, Grenade, splashDamage } from "../entities/Grenade.js";
 import { MAGAZINE, RESERVE, Rifle } from "../entities/Rifle.js";
 import { Target } from "../entities/Target.js";
 import { TouchControls } from "../entities/TouchControls.js";
@@ -45,7 +51,8 @@ import {
   materialLightingEnabled,
 } from "../render/quality.js";
 import { scale } from "../render/scale.js";
-import { setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { loadSurfaces } from "../render/surface.js";
 import { TOWN_HALF, type Town, type TownCollider, buildTown } from "../render/town.js";
 import { createTownMaterials } from "../render/townMaterials.js";
 import { type GameState, TARGET_GOAL } from "../state.js";
@@ -88,7 +95,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     aiming: false,
     ammo: MAGAZINE,
     blips: [],
-    grenades: GRENADE.carried,
     distanceMoved: 0,
     health: 100,
     hitFlash: 0,
@@ -105,21 +111,42 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     timeRemaining: RUN_SECONDS,
   };
 
-  #enemy: LoadedModel | undefined;
+  #assets:
+    | {
+        enemy: LoadedModel;
+        viewmodel: LoadedModel;
+        sky: Texture | undefined;
+      }
+    | undefined;
 
   #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    // One rig: the soldiers are `mannequin-combat.glb`, Quaternius' UAL mannequin (CC0). The arena
-    // is procedural (`render/town.ts`), the rifle is primitives (`entities/Rifle.ts`) and the sky is
-    // computed, so nothing else downloads. No per-asset progress is published to the HUD:
-    // `src/render/loading.ts` is the one boot surface, it rides `ctx.startup`.
-    this.#enemy = await ctx.assets.model<LoadedModel>("mannequin-combat.glb");
+    // Three files, and one of them is the whole town: the geometry is procedural
+    // (`render/town.ts`), so the only downloads are two rigs and one photograph.
+    //
+    //  - `mannequin-combat.glb` is Quaternius' UAL mannequin (CC0), the soldiers.
+    //  - `player-viewmodel.glb` is "Animated FPS hands (rifle animation pack)" by
+    //    Cransh, CC-BY-4.0 — https://sketchfab.com/3d-models/animated-fps-hands-rifle-animation-pack-5f2d0ed780a94724b36ab505f7564057
+    //  - `sky.jpg` is Poly Haven's "Kloofendal 48d Partly Cloudy (Pure Sky)" by
+    //    Greg Zaal and Jarod Guest, CC0 (https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky),
+    //    and is background, environment light and fog colour at once (`render/sky.ts`).
+    // No per-asset progress is published to the HUD: `src/render/loading.ts` is the one boot
+    // surface, it rides `ctx.startup`, and a second bar drawn over it was the two-bar screen.
+    const [enemy, viewmodel, sky] = await Promise.all([
+      ctx.assets.model<LoadedModel>("mannequin-combat.glb"),
+      ctx.assets.model<LoadedModel>("player-viewmodel.glb"),
+      // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
+      SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
+    ]);
+    // The town's five generated surfaces (`render/surface.ts`), before `enter` builds the town.
+    await loadSurfaces(ctx.assets);
+    this.#assets = { enemy, viewmodel, sky };
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, this.#assets.sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -142,12 +169,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    const enemy = this.#enemy;
-    if (enemy === undefined)
-      throw new Error("Play.enter ran before load() loaded mannequin-combat.glb.");
+    const assets = this.#assets;
+    if (assets === undefined) throw new Error("Town assets did not load.");
 
     const camera = ctx.camera as PerspectiveCamera;
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, assets.sky, ctx.renderer.softwareAdapter !== undefined);
     // The shadow map is fitted to the town, not to the arena this template's lighting was
     // written for, and both this call and the post chain below are told whether this is a phone
     // — a 2048² map and the `low` tier instead of a 4096² map plus full-resolution GTAO over 832
@@ -311,7 +337,12 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const touch = new TouchControls();
     ctx.entities.remove("touch");
     ctx.entities.add("touch", touch);
-    const rifle = new Rifle(camera, ctx.scene);
+    const rifle = new Rifle(
+      camera,
+      assets.viewmodel.scene as Object3D,
+      assets.viewmodel.animations,
+      ctx.scene,
+    );
     ctx.entities.add("rifle", rifle);
 
     // Five soldiers patrol the ground lanes, one per route — a full T side holding
@@ -344,8 +375,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       // welded to its right hand, so a shared skeleton would be scaled twice.
       const soldier = new Enemy(
         ctx,
-        cloneSkeleton(enemy.scene),
-        enemy.animations,
+        cloneSkeleton(assets.enemy.scene),
+        assets.enemy.animations,
         town.colliders,
         index === 0 && frozenSpawn !== undefined
           ? {
@@ -705,91 +736,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       },
     };
 
-    // Hand grenades (Quake III Arena, `entities/Grenade.ts`): G throws along the aim, the arc
-    // bounces off the town's solids and the fuse ends it. The splash hurts every soldier and the
-    // player alike, falling off with distance and stopped by walls.
-    const live: Grenade[] = [];
-    const blasts = {
-      carried: GRENADE.carried,
-      thrown: 0,
-      detonations: 0,
-      bounces: 0,
-      fuseSeconds: 0,
-      enemyDamage: 0,
-      playerDamage: 0,
-    };
-    const playerBlast = new Vector3();
-    const detonate = (frameCtx: GameCtx, grenade: Grenade): void => {
-      const at = grenade.mesh.position.clone();
-      blasts.detonations += 1;
-      blasts.bounces = grenade.bounces;
-      blasts.fuseSeconds = grenade.age;
-      impacts.spawn(at, impactUp, "stone");
-      for (const soldier of enemies) {
-        if (!soldier.alive) continue;
-        const chest = soldier.group.position.clone().setY(soldier.group.position.y + 1);
-        const damage = splashDamage(
-          Math.max(0, chest.distanceTo(at) - 0.45),
-          lineOfSight(at, chest),
-        );
-        if (damage <= 0) continue;
-        blasts.enemyDamage += damage;
-        const earned = soldier.hurt(frameCtx, damage);
-        if (earned > 0) {
-          frameCtx.state.set((state) => ({
-            score: state.score + earned,
-            targetsHit: state.targetsHit + 1,
-          }));
-        }
-      }
-      playerBlast.set(player.mesh.position.x, player.mesh.position.y, player.mesh.position.z);
-      const own = splashDamage(
-        Math.max(0, playerBlast.distanceTo(at) - 0.45),
-        lineOfSight(at, playerBlast),
-      );
-      if (own > 0) {
-        blasts.playerDamage += own;
-        hooks.damagePlayer(own);
-      }
-    };
-    const throwGrenade = (
-      frameCtx: GameCtx,
-      aimRay: { origin: Vector3; direction: Vector3 },
-    ): void => {
-      if (blasts.carried <= 0) return;
-      blasts.carried -= 1;
-      blasts.thrown += 1;
-      const grenade = new Grenade(aimRay.origin, aimRay.direction);
-      frameCtx.scene.add(grenade.mesh);
-      live.push(grenade);
-    };
-    // Playtest-only station (Digit1): a primed grenade resting two metres ahead of the player.
-    const underPlaytest =
-      (globalThis as Record<string, unknown>)[PLAYTEST_RUNNER_EXPECTED_GLOBAL] === true;
-    const stationGrenade = (frameCtx: GameCtx): void => {
-      const ahead = player.aimRay().direction.setY(0).normalize();
-      const resting = new Grenade(
-        player.mesh.position.clone().setY(GRENADE.size).addScaledVector(ahead, 2),
-        ahead,
-      );
-      resting.velocity.set(0, 0, 0);
-      resting.resting = true;
-      resting.fuse = 0.05;
-      frameCtx.scene.add(resting.mesh);
-      live.push(resting);
-    };
-    const stepGrenades = (frameCtx: GameCtx, dt: number): void => {
-      for (let index = live.length - 1; index >= 0; index -= 1) {
-        const grenade = live[index] as Grenade;
-        if (!grenade.step(dt, town.colliders)) continue;
-        detonate(frameCtx, grenade);
-        grenade.mesh.removeFromParent();
-        live.splice(index, 1);
-      }
-    };
-    ctx.entities.remove("grenades");
-    ctx.entities.add("grenades", { debug: () => ({ ...blasts, inFlight: live.length }) });
-
     // What the renderer actually drew last frame, so a scenario can fail on an empty picture.
     //
     // Every gate in this project is blind to how the game looks, and that is not a slogan: a
@@ -925,7 +871,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       const aimRay = player.aimRay();
       rifle.converge(aimRay.origin, aimRay.direction);
       // The bob and the walk clip follow the body's speed, which eases in and out, not the keys.
-      rifle.update(dt, player.aiming, player.speed);
+      rifle.update(dt, player.aiming, player.speed, player.sprinting);
       // Held, not tapped. The trigger is polled every frame and `Rifle` decides which of those
       // frames sends a round, so a held button fires at the weapon's cyclic rate instead of asking
       // the player to produce ten clicks a second by hand.
@@ -933,9 +879,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (frameCtx.input.justPressed("reload") || player.touch?.reload === true) {
         rifle.reload(frameCtx);
       }
-      if (frameCtx.input.justPressed("grenade")) throwGrenade(frameCtx, aimRay);
-      if (underPlaytest && frameCtx.input.justPressed("stationGrenade")) stationGrenade(frameCtx);
-      stepGrenades(frameCtx, dt);
 
       eye.set(player.eye.x, player.eye.y, player.eye.z);
       for (const soldier of enemies) {
@@ -950,7 +893,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       frameCtx.state.set({
         aiming: player.aiming,
         ammo: rifle.ammo,
-        grenades: blasts.carried,
         blips: enemies.map((soldier, index) => ({
           id: index,
           alive: soldier.alive,

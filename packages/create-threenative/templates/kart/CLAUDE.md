@@ -1,9 +1,9 @@
 <!-- Generated mirror of AGENTS.md. Do not edit; edit AGENTS.md. -->
 
 <!-- shared: kit-identity -->
-# AGENTS.md — __PROJECT_NAME__ (Kart race, the kart kit)
+# AGENTS.md — __PROJECT_NAME__ (Clover Cup, the kart kit)
 
-After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band. Routing words: kart-racer, mario-kart, mariokart, mario-kart-64, mk64, kart. `CLAUDE.md` is a copy of this file.
+Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band. Routing words: kart-racer, mario-kart, mariokart, mario-kart-64, mk64, kart. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
@@ -40,14 +40,12 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `track/`, `ui/`.
-18 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+15 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-kart.md`.
 <!-- /shared -->
 
-`KART_FEEL` in `src/entities/Kart.ts` is the one table of metres, seconds and ticks, each cited to its MK64 source; change a number and the pads, jump and walls change meaning. `Kart.step(input, dt)` is the whole model, including the draft and the staged spin-out; `entities/Retrieval.ts` is the out-of-bounds lift and return.
-Karts and items are primitives on the metre-grid materials of `src/render/materials.ts`; a racer is one body colour, with no driver figure.
+`KART_FEEL` in `src/entities/Kart.ts` is the one table of metres, seconds and ticks, each cited to its MK64 source; change a number and the pads, jump and walls change meaning. `Kart.step(input, dt)` is the whole model.
 `playtests/explore.playtest.json` drives 7200 ticks of seeded random input; a new key binding joins its `move` or `actions`.
-Keys: W/Up accelerate; S/Down brake; A D/arrows steer; Space or Shift hop, hold through a turn to drift; E or X item; P autopilot; R restart.
 
 <!-- shared: kit-commands -->
 ## Commands

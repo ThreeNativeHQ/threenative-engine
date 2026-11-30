@@ -34,7 +34,7 @@ export const PLAYER_STAND_Y = HALF_HEIGHT + RADIUS;
 const VISUAL_ATTACHMENT_TOLERANCE = 0.1;
 const SPAWN = { x: -2, y: PLAYER_STAND_Y, z: 0 } as const;
 
-/** The clips `assets/mannequin-combat.glb` ships, by the name this file plays them under. */
+/** The clips `assets/mannequin.glb` ships, by the name this file plays them under. */
 const CLIPS = {
   idle: "Idle_Loop",
   walk: "Walk_Loop",
@@ -73,7 +73,7 @@ export class Player {
   #conventions: IStarterConventions;
 
   /**
-   * `model` is the loaded `mannequin-combat.glb` — Quaternius' Universal Animation Library mannequin
+   * `model` is the loaded `mannequin.glb` — Quaternius' Universal Animation Library mannequin
    * (CC0), recoloured and cut to the locomotion clips. Swap in any rigged glTF with the same clip
    * roles by editing `CLIPS`; `requiredClips` fails the load, by name, if one is missing.
    */
@@ -268,7 +268,7 @@ export class Player {
     const grounded = this.body.grounded;
     this.#landing -= dt;
     if (jumped) this.character.play(CLIPS.jumpStart, { fade: 0.08, mode: "once" });
-    else if (!grounded && this.body.velocity.y <= 0)
+    else if (!grounded && this.character.finished)
       this.character.play(CLIPS.jumpLoop, { fade: 0.15 });
     else if (grounded && !this.#wasGrounded) {
       this.#landing = 0.25;

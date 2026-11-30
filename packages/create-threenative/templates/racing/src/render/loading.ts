@@ -14,14 +14,14 @@ import { palette } from "./palette.js";
 /* BEGIN THREENATIVE LOADING APPEARANCE */
 /** Racing keeps its own amber composition; all behavior is authored here. */
 export const loading = {
-  backgroundColor: palette.horizon,
+  backgroundColor: palette.skyLow,
   backgroundImage: undefined as string | undefined,
   enabled: true,
   fillImage: undefined as string | undefined,
   logoImage: undefined as string | undefined,
   progressColor: palette.accent,
   showStatus: false,
-  trackColor: 0x2f3640,
+  trackColor: palette.skyHigh,
   bar: { anchorX: 0.5, anchorY: 0.7, height: 9, maxWidth: 560, minWidth: 1, width: 0.64 },
 } as const;
 /* END THREENATIVE LOADING APPEARANCE */

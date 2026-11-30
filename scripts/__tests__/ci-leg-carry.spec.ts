@@ -94,8 +94,8 @@ describe("which changed path reaches a leg", () => {
     const file = (name: string) => `packages/create-threenative/templates/${name}/src/main.ts`;
     expect(reaches(shooter, file("shooter"), isProse)).toBe(true);
     expect(reaches(shooter, file("racing"), isProse)).toBe(false);
-    // `examples/native-smoke/src/adapter-policy.mjs` reads templates/minimal, so every kit path
-    // reaches a native leg (sailing included).
+    // `examples/native-smoke/src/adapter-policy.mjs` reads templates/minimal, and a native-engine test
+    // reads templates/sailing/assets/ship.glb.
     expect(reaches(native, file("minimal"), isProse)).toBe(true);
     expect(reaches(native, file("sailing"), isProse)).toBe(true);
     expect(reaches(workspace, file("racing"), isProse)).toBe(true);

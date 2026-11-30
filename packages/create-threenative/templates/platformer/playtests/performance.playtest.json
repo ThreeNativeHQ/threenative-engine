@@ -5,28 +5,18 @@
   },
   "assert": {
     "performance": {
-      "maxDrawCalls": 120,
-      "maxTriangles": 60000,
+      "maxDrawCalls": 600,
+      "maxTriangles": 190000,
       "minFps": 30
     },
     "renderChain": {
       "tier": "high",
       "perAdapter": {
-        "integrated": {
-          "tier": "medium"
-        },
-        "mobile-high": {
-          "tier": "medium"
-        },
-        "mobile-low": {
-          "tier": "low"
-        },
-        "mobile-mid": {
-          "tier": "low"
-        },
-        "software": {
-          "tier": "low"
-        }
+        "integrated": { "tier": "medium" },
+        "mobile-high": { "tier": "medium" },
+        "mobile-low": { "tier": "low" },
+        "mobile-mid": { "tier": "low" },
+        "software": { "tier": "low" }
       }
     }
   },

@@ -37,7 +37,10 @@ function countTriangles(document: ReturnType<Document["getRoot"]>): number {
 describe("modelPass", () => {
   it("should not grow a 150-byte source image", async () => {
     const image = await readFile(
-      new URL("../../../test-support/fixtures/native-proof.png", import.meta.url),
+      new URL(
+        "../../create-threenative/templates/starter/assets/native-proof.png",
+        import.meta.url,
+      ),
     );
     expect(image.byteLength).toBe(150);
     const document = buildFixtureDocument();

@@ -94,19 +94,3 @@ export function stairView(
   view.y = Math.min(bodyY + STAIR_VIEW_MAX_GAP, Math.max(bodyY - STAIR_VIEW_MAX_GAP, view.y));
   return view;
 }
-
-/**
- * Fall damage, after Quake III Arena's landing severity (id-Software/Quake-III-Arena@dbe4ddb):
- * severity is the square of the impact speed times 0.0001 (code/game/bg_pmove.c:956), doubled when
- * crouched (:960); above 40 the landing costs 5 health (:987, g_active.c:568) and above 60 it costs
- * 10 (:985, g_active.c:566). Quake's world is 32 units to the metre (Grenade.ts uses that). This 100
- * is kit tuning, not a Quake value: it makes a drop off the 2.4 m back plat a medium landing and
- * the 4.8 m heaven deck a hard one.
- */
-export const FALL_UNITS_PER_METRE = 100;
-export function fallDamage(impactSpeed: number, crouched: boolean): number {
-  const units = impactSpeed * FALL_UNITS_PER_METRE;
-  const severity = units * units * 0.0001 * (crouched ? 2 : 1);
-  if (severity > 60) return 10;
-  return severity > 40 ? 5 : 0;
-}

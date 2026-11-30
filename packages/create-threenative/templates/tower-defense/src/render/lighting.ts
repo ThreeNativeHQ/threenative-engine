@@ -1,5 +1,18 @@
-import { Color, DirectionalLight, PCFSoftShadowMap, type Scene, Vector3 } from "three";
-import { SUN_DIRECTION } from "./sky.js";
+// Generated for you. This is ordinary Three.js — edit or delete it freely.
+// ThreeNative does not read this file.
+//
+// Three lights, each with one job: a warm low sun that carves every facet and throws the shadows, a
+// cool sky-to-moss hemisphere that keeps the shaded sides from going black, and a faint cold rim from
+// behind that separates the towers from the slab. The photographed sky in `sky.ts` is the fourth
+// source: it is what metal reflects.
+import {
+  Color,
+  DirectionalLight,
+  HemisphereLight,
+  PCFSoftShadowMap,
+  type Scene,
+  Vector3,
+} from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 
@@ -10,8 +23,11 @@ export function setupLighting(
 ): { key: DirectionalLight } {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
-  const key = new DirectionalLight(0xfff3df, 4.6);
-  key.position.copy(SUN_DIRECTION).multiplyScalar(40);
+  // Sun 4.6 against a fill of 1 (hemisphere) plus the sky at 0.7 (`sky.ts`): the metered exposure sets
+  // the level, so the sun-to-shade ratio is what gives the board its depth.
+  scene.add(new HemisphereLight(0xcfe3ec, 0x3a4435, 1));
+  const key = new DirectionalLight(0xffe3b1, 4.6);
+  key.position.set(-18, 30, 17);
   key.castShadow = true;
   const size = mobile ? 2048 : 4096;
   key.shadow.mapSize.set(size, size);
@@ -26,6 +42,9 @@ export function setupLighting(
   key.shadow.bias = -0.0003;
   key.shadow.normalBias = 0.03;
   scene.add(key);
+  const rim = new DirectionalLight(0xa6d6c4, 0.9);
+  rim.position.set(15, 12, -18);
+  scene.add(rim);
   // The key light is returned because `WorldEnvironment`'s godrays stage raymarches against its
   // shadow map, so `setupPost` needs the light itself.
   return { key };

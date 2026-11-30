@@ -9,21 +9,36 @@ import {
 } from "@threenative/core";
 import { type IEnvironmentSample, sampleEnvironment } from "@threenative/core/render/environment";
 import { CollisionShape3D, type IPhysicsContext, RigidBody3D } from "@threenative/physics";
-import { type Material, type PerspectiveCamera, type Quaternion, Vector3 } from "three";
+import {
+  BufferAttribute,
+  type Group,
+  type Material,
+  Mesh,
+  NearestFilter,
+  type PerspectiveCamera,
+  type Quaternion,
+  Vector3,
+} from "three";
 import { Crate, type CrateKind, WORLD_LAYER } from "../entities/Crate.js";
 import { Seal } from "../entities/Seal.js";
-import { type IPlayerModel, WARDEN_SPAWN, Warden } from "../entities/Warden.js";
+import { WARDEN_SPAWN, Warden } from "../entities/Warden.js";
 import { createVaultCamera } from "../render/camera.js";
 import { CRATE_SIZE } from "../render/crateShape.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
-import { crateMaterials, phaseMaterial } from "../render/materials.js";
+import {
+  crateBraceMaterial,
+  crateMaterials,
+  createBannerMaterial,
+  phaseCoreMaterial,
+  phaseMaterial,
+} from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
 import { setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
-import { SEAL, createVaultRoom } from "../render/vault.js";
+import { SEAL, VAULT, createVaultRoom } from "../render/vault.js";
 import type { GameState } from "../state.js";
 
 export type GameCtx = ICtx<GameState, IPhysicsContext>;
@@ -95,7 +110,7 @@ interface IPose {
 }
 
 export class Play extends Scene<GameState, IPhysicsContext> {
-  #playerModel: IPlayerModel | undefined;
+  #banner: Mesh | undefined;
   #statics: RigidBody3D[] = [];
 
   #environmentSample: IEnvironmentSample | undefined;
@@ -138,8 +153,54 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   };
 
   override async load(ctx: GameCtx): Promise<void> {
-    this.#playerModel = await ctx.assets.model<IPlayerModel>("mannequin-combat.glb");
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    // The packaged proof pair still loads, and still prints the marker the desktop asset gate
+    // greps for. In this game the triangle earns its place as the pennant on the east wall
+    // rather than as a debug object parked over the level.
+    const [texture, model] = await Promise.all([
+      ctx.assets.texture("native-proof.png"),
+      ctx.assets.model<{ scene: Group }>("native-proof.glb"),
+    ]);
+    // A 16-pixel check filtered smoothly is a grey smear at banner size; nearest keeps it square.
+    texture.magFilter = NearestFilter;
+    let banner: Mesh | undefined;
+    model.scene.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      if (banner !== undefined) throw new Error("Proof glTF must contain exactly one mesh.");
+      object.material = createBannerMaterial(texture);
+      // The packaged proof carries positions and indices only. Without UVs the sampler reads one
+      // corner texel for every fragment and it renders flat white — a loaded texture that proves
+      // nothing you can see. Plane-project the triangle, measuring each axis from the array so a
+      // quantized (KHR_mesh_quantization) build projects identically.
+      const position = object.geometry.getAttribute("position");
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (let index = 0; index < position.count; index += 1) {
+        minX = Math.min(minX, position.getX(index));
+        maxX = Math.max(maxX, position.getX(index));
+        minY = Math.min(minY, position.getY(index));
+        maxY = Math.max(maxY, position.getY(index));
+      }
+      const spanX = Math.max(maxX - minX, Number.EPSILON);
+      const spanY = Math.max(maxY - minY, Number.EPSILON);
+      const uv = new Float32Array(position.count * 2);
+      for (let index = 0; index < position.count; index += 1) {
+        uv[index * 2] = (position.getX(index) - minX) / spanX;
+        uv[index * 2 + 1] = (position.getY(index) - minY) / spanY;
+      }
+      object.geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+      // A clone, because `ctx.add` REPARENTS what it is handed. Adding the loaded mesh itself
+      // empties `model.scene`, the asset loader hands the same cached object back on the next
+      // load, and the scene `R` rebuilds throws "did not contain a mesh" — leaving the game dead
+      // on a keypress the HUD advertises. The clone shares geometry and material, so nothing is
+      // duplicated but the node.
+      banner = object.clone();
+    });
+    if (banner === undefined) throw new Error("Proof glTF did not contain a mesh.");
+    this.#banner = banner;
+    console.info("TN_NATIVE_STARTER_ASSETS_LOADED:texture,glb");
+    setupSky(ctx.scene);
     this.#environmentSample = await sampleEnvironment(
       ctx.renderer.raw,
       ctx.scene,
@@ -148,11 +209,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    const playerModel = this.#playerModel;
-    if (playerModel === undefined) throw new Error("Puzzle scene did not finish loading.");
+    const bannerMesh = this.#banner;
+    if (bannerMesh === undefined) throw new Error("Vault scene did not finish loading.");
 
     // --- room ------------------------------------------------------------------------------
-    setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene);
     const sun = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
@@ -186,6 +247,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
           type: "fixed",
         }),
     );
+
+    bannerMesh.scale.setScalar(0.24);
+    bannerMesh.position.set(VAULT.halfX - 0.1, 1.38, 2.6);
+    bannerMesh.rotation.set(0, -Math.PI / 2, 0);
+    ctx.add(bannerMesh);
 
     const camera = createVaultCamera(ctx.camera as PerspectiveCamera);
     camera.snap();
@@ -249,7 +315,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         `The vault needs at least 30 solid bodies and one the warden walks through; this layout has ${solidCount} and ${authored.length - solidCount}.`,
       );
 
-    const warden = ctx.entities.add("player", new Warden(ctx, playerModel));
+    const warden = ctx.entities.add("player", new Warden(ctx));
     const seal = ctx.entities.add("seal.area", new Seal(ctx, room.seal));
 
     // --- the run's own bookkeeping ----------------------------------------------------------
@@ -552,11 +618,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
  * capsule does not collide with, and its glass shell is the only thing that says so before the
  * player tries.
  */
-function crateFinishes(plan: Pick<ICrateAuthoring, "colour" | "kind">): Material {
-  if (plan.kind === "phase") return phaseMaterial;
+function crateFinishes(plan: Pick<ICrateAuthoring, "colour" | "kind">): readonly Material[] {
+  if (plan.kind === "phase") return [phaseMaterial, phaseCoreMaterial];
   const tint = crateMaterials[plan.colour % crateMaterials.length];
   if (tint === undefined) throw new Error("Crate colour index fell outside the palette.");
-  return tint;
+  return [tint, crateBraceMaterial];
 }
 
 /** The glowing ward's footprint, used to count the warden walking through it. */

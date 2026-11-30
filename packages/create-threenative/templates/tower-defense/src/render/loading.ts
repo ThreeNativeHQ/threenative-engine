@@ -14,14 +14,14 @@ import { palette } from "./palette.js";
 /* BEGIN THREENATIVE LOADING APPEARANCE */
 /** Tower defense look and composition; edit this generated source to change the screen. */
 export const loading = {
-  backgroundColor: palette.world.backdrop,
+  backgroundColor: palette.world.void,
   backgroundImage: undefined as string | undefined,
   enabled: true,
   fillImage: undefined as string | undefined,
   logoImage: undefined as string | undefined,
   progressColor: palette.accent,
   showStatus: false,
-  trackColor: palette.world.slabBase,
+  trackColor: palette.world.slabMid,
   bar: { anchorX: 0.5, anchorY: 0.76, height: 11, maxWidth: 520, minWidth: 1, width: 0.6 },
 } as const;
 /* END THREENATIVE LOADING APPEARANCE */

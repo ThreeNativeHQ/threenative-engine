@@ -36,7 +36,7 @@ export interface IDustOptions {
   readonly process: (buffers: IDustBuffers) => ComputeNode;
 }
 
-const AMOUNT = 80;
+const AMOUNT = 220;
 const LIFETIME = 0.9;
 /** Metres per second the trail drifts backwards. It is the track that moves, so this is small. */
 const DRIFT = 2.6;
@@ -92,7 +92,7 @@ export function createDustTrail(): IDustOptions {
   });
   // Fragments below this alpha are discarded, so the quad's transparent corners write nothing to
   // the scene pass's depth and normal buffers — AO would otherwise darken the whole square.
-  material.alphaTest = 0.08;
+  material.alphaTest = 0.15;
   const life = varying(phase());
   material.scaleNode = vec2(0.42).mul(mix(0.5, 1.5, life));
   const birth = new Array(3)
@@ -109,7 +109,7 @@ export function createDustTrail(): IDustOptions {
     ),
     puff()
       .mul(float(1).sub(smoothstep(0.55, 1, life)))
-      .mul(0.3),
+      .mul(0.55),
   );
 
   const start = ({ positions, velocities }: IDustBuffers): ComputeNode =>

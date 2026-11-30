@@ -1,7 +1,7 @@
 {
   "name": "kart",
-  "title": "Kart race",
-  "blurb": "After Mario Kart 64: eight karts race three laps of a figure-8 loop with a bridge, a jump over a water dip and boost pads, with a hop into a power-slide, mini-turbo sparks, a draft behind the kart ahead, staged spin-outs, out-of-bounds retrieval, item boxes with traps, shots and boosts, and seven CPU drivers on a rubber band.",
+  "title": "Clover Cup",
+  "blurb": "Eight karts race three laps of Clover Loop, a figure-8 with a bridge, a jump over a creek and boost pads, with a hop into a power-slide, mini-turbo sparks, item boxes with burrs, acorns and nitro cans, and seven CPU drivers on a rubber band.",
   "genre": "kart-racer",
   "aliases": ["mario-kart", "mariokart", "mario-kart-64", "mk64", "kart", "kart-racer"],
   "kit": true

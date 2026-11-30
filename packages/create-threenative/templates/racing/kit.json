@@ -1,7 +1,7 @@
 {
   "name": "racing",
   "title": "Circuit racing",
-  "blurb": "A grey-grid circuit with five rivals: laps, checklines, rescue, boost, nitro, drift scoring and a slipstream tow.",
+  "blurb": "Three laps, ordered checklines, rescue sectors, boost pads, and route-progress ranking.",
   "genre": "racing",
   "aliases": [
     "racing",

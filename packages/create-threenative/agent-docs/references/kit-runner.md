@@ -4,8 +4,6 @@ Kit-specific facts moved out of the kit `AGENTS.md`. Shared conventions: `conven
 
 ## Ownership
 
-Reference game: subway-surfers-unity (three lanes, jump, speed ramp, chunk streaming, head-on crash). Cards: `engine_search_references {situation: "subway-surfers-unity"}`; the kit has no roll, coins, bump or lives yet. Numbers without a cited line are kit tuning.
-
 This repository owns the track, the runner, the obstacles, the dust, the HUD and the look; `src/game.ts` is portable and React mounts only from `src/main.ts`.
 
 

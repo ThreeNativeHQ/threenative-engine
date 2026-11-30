@@ -1,5 +1,5 @@
 import { type Group, MathUtils, type Object3D, Vector3 } from "three";
-import { hopperModel, spikedModel, walkerModel } from "../render/props.js";
+import { hopperModel, thornbackModel, walkerModel } from "../render/props.js";
 
 /**
  * The key `@threenative/playtest` sets on an entity a scenario placed with `frozen: true`. Written
@@ -9,12 +9,12 @@ import { hopperModel, spikedModel, walkerModel } from "../render/props.js";
 const PLAYTEST_FROZEN = "__threenativeFrozen";
 
 /**
- * The three walkers. A walker waddles after the hero; a hopper crouches (its telegraph), then
- * hops at the hero; a spiked walker rears and bristles (its telegraph), then charges in a straight line.
- * Walkers and hoppers can be stomped; a spiked walker's spikes hurt a stomp, so only a ground pound or
+ * The three walkers. A bumblet waddles after the hero; a hopper crouches (its telegraph), then
+ * hops at the hero; a thornback rears and bristles (its telegraph), then charges in a straight line.
+ * Bumblets and hoppers can be stomped; a thornback's spikes hurt a stomp, so only a ground pound or
  * a dive beats it.
  */
-export type WalkerKind = "walker" | "hopper" | "spiked";
+export type WalkerKind = "bumblet" | "hopper" | "thornback";
 
 const WALKER = {
   /** Wander speed around home, and chase speed toward a hero inside `sight`. */
@@ -28,11 +28,11 @@ const WALKER = {
   height: 1.2,
   /** Hopper: seconds resting, crouching (the telegraph) and in the air; a hop's reach and height. */
   hop: { rest: 0.5, crouch: 0.45, air: 0.6, reach: 2.6, height: 1.3 },
-  /** Spiked walker: seconds rearing (the telegraph), charging and resting; charge speed in m/s. */
+  /** Thornback: seconds rearing (the telegraph), charging and resting; charge speed in m/s. */
   charge: { rear: 0.7, run: 0.9, rest: 1.2, speed: 5.5 },
 } as const;
 
-const MODELS = { walker: walkerModel, hopper: hopperModel, spiked: spikedModel } as const;
+const MODELS = { bumblet: walkerModel, hopper: hopperModel, thornback: thornbackModel } as const;
 
 /**
  * A walker: it wanders a circle round its home and goes for the hero inside its sight.
@@ -41,7 +41,7 @@ const MODELS = { walker: walkerModel, hopper: hopperModel, spiked: spikedModel }
 export class Walker {
   readonly mesh: Group;
   readonly tags = ["walker"];
-  /** Whether a stomp defeats it; a spiked walker's spikes hurt the stomper instead. */
+  /** Whether a stomp defeats it; a thornback's spikes hurt the stomper instead. */
   readonly stompable: boolean;
   alive = true;
   /** Telegraphs shown (a crouch or a rear) and the attacks that followed (hops or charges). */
@@ -71,7 +71,7 @@ export class Walker {
   ) {
     this.mesh = MODELS[kind]();
     this.mesh.position.set(at[0], at[1], at[2]);
-    this.stompable = kind !== "spiked";
+    this.stompable = kind !== "thornback";
     this.#spikes = this.mesh.getObjectByName("spikes");
     this.#phase = phase;
     this.settle();
@@ -126,7 +126,7 @@ export class Walker {
     }
     this.#timer += dt;
     if (this.kind === "hopper") this.#hop();
-    else if (this.kind === "spiked") this.#charge(dt, time, chasing);
+    else if (this.kind === "thornback") this.#charge(dt, time, chasing);
     else {
       this.#walk(dt, chasing ? WALKER.chaseSpeed : WALKER.wanderSpeed);
       const waddle = Math.sin(time * 9 + this.#phase);

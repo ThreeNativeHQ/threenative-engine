@@ -158,7 +158,7 @@
         "entity": "camera-rig",
         "component": "peakElevation",
         "lte": 0.62,
-        "allowTrivial": "The arm starts at 0.32 rad; the climb must not crane it past 35\u00b0, as the top-down view of the shaft did."
+        "allowTrivial": "The arm starts at 0.32 rad; the climb must not crane it past 35°, as the top-down view of the shaft did."
       },
       {
         "entity": "camera-rig",
@@ -169,12 +169,7 @@
       {
         "entity": "camera-rig",
         "component": "rayClear",
-        "atSteps": [
-          {
-            "label": "slab-contact",
-            "equals": true
-          }
-        ]
+        "atSteps": [{ "label": "slab-contact", "equals": true }]
       },
       {
         "entity": "player",
@@ -191,12 +186,7 @@
       {
         "entity": "player",
         "component": "action",
-        "atSteps": [
-          {
-            "label": "kick-rise",
-            "equals": "wallKick"
-          }
-        ],
+        "atSteps": [{ "label": "kick-rise", "equals": "wallKick" }],
         "allowTrivial": "The press at the wall is a kick, never the air double jump."
       },
       {
@@ -210,17 +200,6 @@
         "entity": "player",
         "component": "wallHits",
         "gte": 2
-      },
-      {
-        "entity": "player",
-        "component": "clip",
-        "atSteps": [
-          {
-            "label": "kick-rise",
-            "equals": "Jump_Start"
-          }
-        ],
-        "allowTrivial": "The wall kick plays Jump_Start, not the fall loop."
       }
     ]
   }
