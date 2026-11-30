@@ -466,6 +466,11 @@ public:
     /** Records `dispatches` into one compute pass and one submission; a dispatch that throws goes to `failed`, records nothing, and the rest still run. */
     void dispatchCompute(std::span<const ComputeDispatch> dispatches, const std::function<void(const std::string&)>& failed);
     GpuStatus readStorage(const BufferAttribute& attribute, ReadbackCallback done);
+    struct StorageRead {
+        const BufferAttribute& attribute;
+        ReadbackCallback done;
+    };
+    void readStorages(std::span<const StorageRead> reads);
     void releaseStorage(const BufferAttribute& attribute);
 
     // Internal production admission: resources are validated before Bone boundaries become live.
@@ -1310,6 +1315,7 @@ private:
     void releaseMaterialTextures();
     /** Releases what the caches built for textures that no longer exist. */
     void sweepTextures();
+    GpuResources::BufferRead storageRead(const BufferAttribute& attribute, ReadbackCallback done);
     void dropMapGroups();
     /**
      * The PMREM cube of an equirectangular environment, built on first use and rebuilt when the

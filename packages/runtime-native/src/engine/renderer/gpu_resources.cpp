@@ -383,6 +383,46 @@ GpuStatus GpuResources::readBuffer(Handle buffer, uint64_t offset, uint64_t size
     return GpuStatus::Ok;
 }
 
+bool GpuResources::readBuffers(std::vector<BufferRead>& reads) {
+    if (reads.size() < 2) return false;
+    uint64_t total = 0;
+    std::vector<WGPUBuffer> sources;
+    sources.reserve(reads.size());
+    for (const BufferRead& read : reads) {
+        GpuStatus status;
+        const Record* source = record(read.buffer, kBuffer, status);
+        if (!source || read.size == 0 || read.size % 4 || read.size > source->size ||
+            read.size > kMaxIdleStagingBytes - total) return false;
+        sources.push_back(source->buffer);
+        total += read.size;
+    }
+    WGPUBuffer staging = leaseStaging(total);
+    if (!staging) return false;
+    WGPUCommandEncoderDescriptor descriptor = {};
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &descriptor);
+    if (!encoder) {
+        wgpuBufferRelease(staging);
+        return false;
+    }
+    uint64_t offset = 0;
+    for (size_t i = 0; i < reads.size(); ++i) {
+        wgpuCommandEncoderCopyBufferToBuffer(encoder, sources[i], 0, staging, offset, reads[i].size);
+        offset += reads[i].size;
+    }
+    auto callbacks = std::make_shared<std::vector<BufferRead>>(std::move(reads));
+    readInto(encoder, staging, total,
+        [callbacks](const uint8_t* bytes) {
+            for (const BufferRead& read : *callbacks) {
+                read.done(GpuStatus::Ok, std::vector<uint8_t>(bytes, bytes + read.size));
+                bytes += read.size;
+            }
+        },
+        [callbacks](GpuStatus status, std::vector<uint8_t>) {
+            for (const BufferRead& read : *callbacks) read.done(status, {});
+        });
+    return true;
+}
+
 GpuStatus GpuResources::readTexture(Handle texture, ReadbackCallback done) {
     GpuStatus status;
     Record* source = record(texture, kTexture, status);
@@ -506,9 +546,35 @@ struct Batched {
     std::optional<std::vector<WGPUBuffer>> reads;  // none: any buffer of `table`, or of a table that does not batch
 };
 struct Batch {
+    std::mutex mutex;
     WGPUQueue queue = nullptr;
+    std::shared_ptr<GpuThread> thread;
     std::vector<Batched> waiting;
     std::atomic<uint64_t> queueSubmits = 0;  // a GPU thread's submits count too
+
+    void flush(void (*complete)(const std::shared_ptr<void>&, uint64_t)) {
+        if (waiting.empty()) return;
+        auto send = [this, queue = std::exchange(queue, nullptr), entries = std::move(waiting), complete] {
+            std::vector<WGPUCommandBuffer> commands;
+            commands.reserve(entries.size());
+            for (const Batched& entry : entries) commands.push_back(entry.commands);
+            wgpuQueueSubmit(queue, commands.size(), commands.data());
+            waste::debugAdd(waste::counters().queueSubmits);
+            ++queueSubmits;
+            for (WGPUCommandBuffer command : commands) wgpuCommandBufferRelease(command);
+            // Completion is in order: one callback per submission table, for its last serial.
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const Batched& entry = entries[i];
+                bool last = true;
+                for (size_t j = i + 1; j < entries.size() && last; ++j)
+                    last = entries[j].owner.owner_before(entry.owner) || entry.owner.owner_before(entries[j].owner);
+                if (last) onWorkDone(queue, entry.owner, entry.events, entry.serial, complete);
+            }
+        };
+        waiting.clear();
+        if (auto worker = std::move(thread)) worker->post(std::move(send));
+        else send();
+    }
 };
 Batch& batch() {
     static Batch instance;
@@ -519,23 +585,8 @@ Batch& batch() {
 
 void GpuResources::flushSubmits() {
     Batch& b = batch();
-    if (b.waiting.empty()) return;
-    std::vector<WGPUCommandBuffer> commands;
-    commands.reserve(b.waiting.size());
-    for (const Batched& entry : b.waiting) commands.push_back(entry.commands);
-    wgpuQueueSubmit(b.queue, commands.size(), commands.data());
-    waste::debugAdd(waste::counters().queueSubmits);
-    ++b.queueSubmits;
-    for (WGPUCommandBuffer command : commands) wgpuCommandBufferRelease(command);
-    // Completion is in order: one callback per submission table, for the last serial it waited with.
-    for (size_t i = 0; i < b.waiting.size(); ++i) {
-        const Batched& entry = b.waiting[i];
-        bool last = true;
-        for (size_t j = i + 1; j < b.waiting.size() && last; ++j)
-            last = b.waiting[j].owner.owner_before(entry.owner) || entry.owner.owner_before(b.waiting[j].owner);
-        if (last) onWorkDone(b.queue, entry.owner, entry.events, entry.serial, complete);
-    }
-    b.waiting.clear();
+    const std::lock_guard lock(b.mutex);
+    b.flush(complete);
 }
 
 uint64_t GpuResources::queueSubmits() { return batch().queueSubmits; }
@@ -548,7 +599,10 @@ void GpuResources::complete(const std::shared_ptr<void>& owner, uint64_t serial)
 }
 
 bool GpuResources::waitingMayRead(WGPUBuffer buffer) const {
-    for (const Batched& entry : batch().waiting) {
+    Batch& b = batch();
+    const std::lock_guard lock(b.mutex);
+    if (b.queue != queue_) return false;
+    for (const Batched& entry : b.waiting) {
         if (entry.reads ? std::find(entry.reads->begin(), entry.reads->end(), buffer) != entry.reads->end()
                         : !batching_ || entry.table == this)
             return true;
@@ -568,16 +622,15 @@ uint64_t GpuResources::submit(WGPUCommandBuffer commands, bool batch_, std::vect
         std::lock_guard lock(shared_->mutex);
         serial = ++shared_->submitted;
     }
-    if (batch_ && !shared_->thread) {
-        batch().queue = queue_;
-        batch().waiting.push_back(Batched{commands, this, std::weak_ptr<void>(shared_), &events_, serial,
-                                          reads ? std::optional(std::move(*reads)) : std::nullopt});
-        return serial;
-    }
-    if (!shared_->thread && !batch().waiting.empty()) {
-        // The waiting work and this submit reach the queue together, in order.
-        batch().waiting.push_back(Batched{commands, this, std::weak_ptr<void>(shared_), &events_, serial, std::nullopt});
-        flushSubmits();
+    Batch& b = batch();
+    const std::lock_guard lock(b.mutex);
+    if (!b.waiting.empty() && (b.queue != queue_ || b.thread != shared_->thread)) b.flush(complete);
+    if (batch_ || !b.waiting.empty()) {
+        b.queue = queue_;
+        b.thread = shared_->thread;
+        b.waiting.push_back(Batched{commands, this, std::weak_ptr<void>(shared_), &events_, serial,
+                                    reads ? std::optional(std::move(*reads)) : std::nullopt});
+        if (!batch_) b.flush(complete);
         return serial;
     }
     post([queue = queue_, commands, owner = std::weak_ptr<void>(shared_), events = &events_, serial] {
