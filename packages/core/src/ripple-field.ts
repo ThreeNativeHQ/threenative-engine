@@ -45,7 +45,18 @@ export interface IRippleFieldOptions {
   readonly step?: number;
   /** Substeps one `advance` will run before it drops the rest of the frame's time. */
   readonly maxSteps?: number;
+  /**
+   * Height in metres below which the whole patch counts as flat. Once every cell's height and
+   * wave amplitude is under it, and every foam and flow value is under a thousandth, the patch is
+   * cleared to exactly zero and stops solving until the next impulse. Default 1e-4 (a tenth of a
+   * millimetre). `false` is the named override: solve a struck patch forever.
+   */
+  readonly settle?: number | false;
 }
+
+/** Foam density and flow speed (m/s) under which a settling patch counts as still. */
+const SETTLED_FOAM = 1e-3;
+const SETTLED_FLOW = 1e-3;
 
 export class RippleField {
   readonly resolution: number;
@@ -55,6 +66,8 @@ export class RippleField {
   readonly damping: number;
   readonly step: number;
   readonly maxSteps: number;
+  /** Height in metres under which the patch clears itself, or `false` when it never does. */
+  readonly settle: number | false;
   foamHalfLife: number;
   current: IRippleFieldFlow;
 
@@ -80,12 +93,14 @@ export class RippleField {
   #loss: Float32Array;
   #remainder = 0;
   #foamClock = 0;
+  /** Largest foam value the last transport pass wrote; 1 until one has run after a deposit. */
+  #foamPeak = 0;
   /**
    * Exactly, provably flat: every cell of every array is zero. Not "small", not "quiet", not "no
-   * recent events" — an epsilon or an energy threshold would delete a real wave that had simply got
-   * far from the camera, and an event clock would delete a foam trail that is still drifting. This
-   * is only ever true because the field was constructed, reset, or cleared whole; the first
-   * accepted impulse or foam deposit ends it immediately.
+   * recent events" — an event clock would delete a foam trail that is still drifting. This is true
+   * because the field was constructed, reset, cleared whole, or settled: every cell fell under the
+   * `settle` height, which bounds each cell's own amplitude, so a real wave far from the camera is
+   * never mistaken for a faint one. The first accepted impulse or foam deposit ends it.
    */
   #empty = true;
 
@@ -112,6 +127,9 @@ export class RippleField {
     if (!(this.step > 0) || this.step > limit)
       throw new RangeError(`step must be positive and at most the CFL limit ${limit.toFixed(5)}s`);
     this.maxSteps = options.maxSteps ?? 8;
+    this.settle = options.settle ?? 1e-4;
+    if (this.settle !== false && !(this.settle > 0))
+      throw new RangeError("settle must be a positive height in metres or false");
     if (!Number.isInteger(this.maxSteps) || this.maxSteps < 1)
       throw new RangeError("maxSteps must be a positive integer");
 
@@ -229,6 +247,7 @@ export class RippleField {
         this.#velocity[k] = (this.#velocity[k] as number) + amplitude * (1 - q - correction) * g;
         if (foam !== 0) this.foam[k] = clamp((this.foam[k] as number) + g * foam, 0, 1);
       }
+    if (foam !== 0) this.#foamPeak = 1;
     this.#empty = false;
     this.version++;
     return true;
@@ -261,6 +280,7 @@ export class RippleField {
         const g = Math.exp(-(((i - ix) ** 2 + (j - iz) ** 2) / (r * r)));
         this.foam[k] = clamp((this.foam[k] as number) + g * amount, 0, 1);
       }
+    this.#foamPeak = 1;
     this.#empty = false;
     this.version++;
     return true;
@@ -271,6 +291,7 @@ export class RippleField {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError("dt must be finite and non-negative");
     this.#remainder += Math.min(dt, this.step * this.maxSteps);
     let steps = 0;
+    const wasEmpty = this.#empty;
     while (this.#remainder + 1e-10 >= this.step && steps < this.maxSteps) {
       this.#remainder -= this.step;
       this.time += this.step;
@@ -279,7 +300,8 @@ export class RippleField {
     }
     this.#remainder = Math.max(0, this.#remainder);
     // Time passing over a flat patch changes no cell, so it is not a new texture image.
-    if (steps > 0 && !this.#empty) this.version++;
+    // Settling clears the last image once, so it is a change too.
+    if (steps > 0 && !(wasEmpty && this.#empty)) this.version++;
     return steps;
   }
 
@@ -300,6 +322,11 @@ export class RippleField {
     const { foam, flowX, flowZ, dx } = this;
     const loss = this.#loss;
     const c = (this.speed * this.speed) / (dx * dx);
+    // A cell's wave amplitude is its height plus its velocity over the fastest grid frequency.
+    const toAmplitude = dx / (2 * this.speed);
+    let peak = 0;
+    let flowPeak = 0;
+    let broke = 0;
     for (let j = 1; j < n - 1; j++)
       for (let i = 1; i < n - 1; i++) {
         const k = j * n + i;
@@ -316,6 +343,8 @@ export class RippleField {
         const gz = (e - d) / (2 * dx);
         flowX[k] = clamp(((flowX[k] as number) - 9.81 * gx * dt) / (1 + 0.65 * dt), -9, 9);
         flowZ[k] = clamp(((flowZ[k] as number) - 9.81 * gz * dt) / (1 + 0.65 * dt), -9, 9);
+        peak = Math.max(peak, Math.abs(next[k] as number) + Math.abs(v[k] as number) * toAmplitude);
+        flowPeak = Math.max(flowPeak, Math.abs(flowX[k] as number) + Math.abs(flowZ[k] as number));
         // A crest that is both steep and collapsing is a crest that is breaking, and a breaking
         // crest is white. Calm swell never satisfies both and so never invents foam.
         // `Math.sqrt` of the squares, not `Math.hypot`: V8's hypot pays for an overflow-safe
@@ -330,7 +359,9 @@ export class RippleField {
               Math.min(3, Math.abs(v[k] as number))
             : 0;
         if (breaking > 0) foam[k] = clamp((foam[k] as number) + breaking * dt * 0.55, 0, 1);
+        broke += breaking;
       }
+    if (broke > 0) this.#foamPeak = 1;
     this.height = next;
     this.#scratch = h;
     this.#foamClock += dt;
@@ -338,6 +369,17 @@ export class RippleField {
       this.#transportFoam(this.#foamClock);
       this.#foamClock = 0;
     }
+    this.#settleIfStill(peak, flowPeak);
+  }
+
+  /** Clear the patch to exactly empty once its largest amplitude, flow and foam are all invisible. */
+  #settleIfStill(peak: number, flowPeak: number): void {
+    // A patch the moving camera has scrolled its last wave out of holds exact zeros, and exact
+    // zeros are flat under any policy, `settle: false` included.
+    const exact = peak === 0 && flowPeak === 0 && this.#foamPeak === 0;
+    const limit = this.settle === false ? 0 : this.settle;
+    const faint = peak < limit && flowPeak < SETTLED_FLOW && this.#foamPeak < SETTLED_FOAM;
+    if (exact || faint) this.#clear();
   }
 
   /** Semi-Lagrangian transport at 30 Hz. Foam drifts and spreads; it does not sit where it fell. */
@@ -346,6 +388,7 @@ export class RippleField {
     const { foam, flowX, flowZ, dx, current } = this;
     const next = this.#foamScratch;
     const decay = Math.exp((-Math.LN2 * dt) / this.foamHalfLife);
+    let foamPeak = 0;
     next.fill(0);
     for (let j = 1; j < n - 1; j++)
       for (let i = 1; i < n - 1; i++) {
@@ -366,8 +409,11 @@ export class RippleField {
           (foam[k - n] as number) +
           (foam[k + n] as number) -
           4 * (foam[k] as number);
-        next[k] = clamp((back + lap * 0.06 * dt) * decay, 0, 1);
+        const value = clamp((back + lap * 0.06 * dt) * decay, 0, 1);
+        next[k] = value;
+        if (value > foamPeak) foamPeak = value;
       }
+    this.#foamPeak = foamPeak;
     this.foam = next;
     this.#foamScratch = foam;
   }
@@ -417,6 +463,13 @@ export class RippleField {
 
   /** Flatten the patch and forget every disturbance. Position, options and time survive. */
   reset(): void {
+    this.#clear();
+    this.#remainder = 0;
+    this.#foamClock = 0;
+    this.version++;
+  }
+
+  #clear(): void {
     this.height.fill(0);
     this.foam.fill(0);
     this.flowX.fill(0);
@@ -424,9 +477,7 @@ export class RippleField {
     this.#velocity.fill(0);
     this.#scratch.fill(0);
     this.#foamScratch.fill(0);
-    this.#remainder = 0;
-    this.#foamClock = 0;
+    this.#foamPeak = 0;
     this.#empty = true;
-    this.version++;
   }
 }
