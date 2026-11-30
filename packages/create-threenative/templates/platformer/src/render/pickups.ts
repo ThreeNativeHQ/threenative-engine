@@ -1,49 +1,80 @@
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 //
-// What the runner collects, all in the one accent colour: a spinning coin, an octahedral token
-// that counts toward the run, and the big bonus ring. Each is a `Group` whose local origin is its
-// own centre. `coinArc` is how a line of coins becomes a jump arc, and `burst` is the pop a pickup
-// or a stomp leaves.
+// What the fox collects: a spinning coin, a faceted gem, and the big gold star that ends the run.
+// Each is a `Group` whose local origin is its own centre, so a pickup's world position is its
+// rotation as well as its bob — and `coinArc` is how a line of coins becomes a jump arc.
 import {
   CylinderGeometry,
+  ExtrudeGeometry,
   Group,
   Mesh,
-  MeshBasicMaterial,
   type Object3D,
   OctahedronGeometry,
+  PointLight,
+  Shape,
   SphereGeometry,
   TorusGeometry,
   Vector3,
 } from "three";
-import { propMaterial } from "./materials.js";
+import { flat, toon } from "./materials.js";
+import { C } from "./palette.js";
 
 const TAU = Math.PI * 2;
 
-/** A coin: a flat accent disc standing on its edge. */
+/** Spinning coin with an embossed star on both faces. */
 export function coin(): Group {
   const group = new Group();
-  const disc = new Mesh(new CylinderGeometry(0.42, 0.42, 0.1, 14), propMaterial);
+  const disc = new Mesh(new CylinderGeometry(0.42, 0.42, 0.1, 14), toon(C.gold));
   disc.rotation.x = Math.PI / 2;
   disc.castShadow = true;
   group.add(disc);
+  group.add(new Mesh(new TorusGeometry(0.42, 0.07, 6, 16), toon(C.goldDark)));
+  // One emboss, not two: the rim already reads as a coin from the side, and the sixty coins on
+  // this route are the single biggest draw count in the game.
+  const star = new Mesh(new CylinderGeometry(0.2, 0.2, 0.02, 5), toon(C.goldDark));
+  star.rotation.x = Math.PI / 2;
+  star.position.z = 0.07;
+  group.add(star);
   return group;
 }
 
-/** A token: the five the run asks for, an octahedron. */
-export function token(): Group {
+/** Blue octahedral gem. */
+export function gem(): Group {
   const group = new Group();
-  const body = new Mesh(new OctahedronGeometry(0.45), propMaterial);
+  const body = new Mesh(new OctahedronGeometry(0.45), toon(C.gem));
   body.castShadow = true;
   group.add(body);
+  const shine = new Mesh(new OctahedronGeometry(0.46), flat(C.gemLight, { opacity: 0.45 }));
+  shine.scale.set(0.5, 1, 0.5);
+  group.add(shine);
   return group;
 }
 
-/** The big bonus pickup: a ring, well above the ground, so it is a target and not litter. */
-export function bonus(): Group {
+/** The big collectible star, with the light that makes it read as the goal from a distance. */
+export function star(): Group {
   const group = new Group();
-  const ring = new Mesh(new TorusGeometry(0.55, 0.14, 8, 18), propMaterial);
-  ring.castShadow = true;
-  group.add(ring);
+  const shape = new Shape();
+  for (let i = 0; i < 10; i += 1) {
+    const r = i % 2 === 0 ? 0.62 : 0.27;
+    const a = (i / 10) * TAU + Math.PI / 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  const geometry = new ExtrudeGeometry(shape, {
+    bevelEnabled: true,
+    bevelSegments: 1,
+    bevelSize: 0.07,
+    bevelThickness: 0.07,
+    depth: 0.18,
+  });
+  geometry.center();
+  const body = new Mesh(geometry, toon(C.gold));
+  body.castShadow = true;
+  group.add(body);
+  group.add(new PointLight(0xffe27a, 8, 6));
   return group;
 }
 
@@ -62,7 +93,7 @@ export function burst(
 ): (dt: number) => boolean {
   const group = new Group();
   group.position.copy(position);
-  const material = new MeshBasicMaterial({ color, transparent: true });
+  const material = flat(color);
   const bits: Mesh[] = [];
   for (let i = 0; i < count; i += 1) {
     const bit = new Mesh(new SphereGeometry(0.09 + Math.random() * 0.07, 5, 4), material);

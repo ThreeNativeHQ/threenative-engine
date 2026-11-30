@@ -232,29 +232,6 @@
         "component": "sideflipFacingError",
         "lte": 0.35,
         "allowTrivial": "Facing the stick within 20 degrees on landing is the side flip's defining property; zero is the target."
-      },
-      {
-        "entity": "player",
-        "component": "clip",
-        "atSteps": [
-          {
-            "label": "running-jump-fall",
-            "equals": "Jump_Start"
-          },
-          {
-            "label": "long-jump-fall",
-            "equals": "Jump_Loop"
-          },
-          {
-            "label": "backflip-fall",
-            "equals": "Roll"
-          },
-          {
-            "label": "sideflip-fall",
-            "equals": "Roll"
-          }
-        ],
-        "allowTrivial": "Each jump plays its own mannequin clip: the hop's Jump_Start, the long jump's held Jump_Loop, the flips' Roll."
       }
     ]
   }

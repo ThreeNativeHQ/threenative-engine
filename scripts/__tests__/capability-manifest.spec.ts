@@ -9,6 +9,8 @@ import {
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import {
   type ICapabilityManifest,
+  MAX_CAPABILITY_MEMBER_CHARS,
+  MAX_CAPABILITY_MEMBER_LINES,
   buildCapabilityManifest,
   checkCapabilityManifest,
   checkCapabilityScaffoldImports,
@@ -100,6 +102,34 @@ const documentedClass = [
   "export class DocumentedCapability {}",
   "",
 ].join("\n");
+
+/**
+ * A fixture whose option interface and class body are both wider than the 40-line member cap, so
+ * one build proves the surface is recorded and the list is bounded with a pointer to the typings.
+ */
+function wideFixture(members: number): string {
+  return [
+    "/**",
+    " * A wide fixture option bag.",
+    " */",
+    "export interface IWideOptions {",
+    "  /** The chassis mass. */",
+    "  readonly mass?: number;",
+    "  readonly wheels: readonly number[];",
+    "}",
+    "/**",
+    " * A wide fixture class.",
+    " * @situation a fixture with many members",
+    " * @example new Wide({ mass: 1 });",
+    " */",
+    "export class Wide {",
+    "  constructor(options: IWideOptions) { void options; }",
+    "  private hidden = 1;",
+    ...Array.from({ length: members }, (_, index) => `  readonly field${index} = 1;`),
+    "}",
+    "",
+  ].join("\n");
+}
 
 describe("capability manifest generator", () => {
   it("includes subpath exports with the literal import path", async () => {
@@ -268,6 +298,52 @@ describe("capability manifest generator", () => {
     expect(() => validateNotOwned(entries, notOwned)).toThrow(
       /notOwned 'inventory-system'.*InventoryCapability/u,
     );
+  });
+
+  it("carries a class's option fields and public members, capped with a pointer to the typings (PRD-943)", async () => {
+    const root = await makeTempDir("threenative-capability-members-");
+    temporaryRoots.push(root);
+    await writePackage(root, "core", "@threenative/core", wideFixture(60));
+
+    const manifest = buildCapabilityManifest(root);
+    const entry = manifest.entries.find((candidate) => candidate.symbol === "Wide");
+    const members = entry?.members ?? [];
+
+    expect(members.slice(0, 2)).toEqual([
+      "options.mass?: number",
+      "options.wheels: readonly number[]",
+    ]);
+    expect(members[2]).toBe("field0: number");
+    expect(members.join("\n")).not.toContain("hidden");
+    expect(members).toHaveLength(MAX_CAPABILITY_MEMBER_LINES);
+    expect(members.at(-1)).toMatch(
+      /^\+\d+ more in node_modules\/@threenative\/core\/dist\/\S+\.d\.ts$/u,
+    );
+    expect(members.join("\n").length).toBeLessThanOrEqual(MAX_CAPABILITY_MEMBER_CHARS);
+  });
+
+  it("gives every class entry a non-empty member list inside the cap (PRD-943)", async () => {
+    const manifest = await checkedWorkspaceManifest();
+    const classes = manifest.entries.filter((entry) => entry.kind === "class");
+
+    expect(classes.length).toBeGreaterThan(0);
+    expect(
+      classes
+        .filter((entry) => (entry.members ?? []).length === 0)
+        .map((entry) => `${entry.importPath}#${entry.symbol}`),
+    ).toEqual([]);
+    expect(
+      manifest.entries
+        .filter((entry) => (entry.members ?? []).length > MAX_CAPABILITY_MEMBER_LINES)
+        .map((entry) => `${entry.importPath}#${entry.symbol}`),
+    ).toEqual([]);
+    expect(
+      manifest.entries
+        .filter(
+          (entry) => [...(entry.members ?? [])].join("\n").length > MAX_CAPABILITY_MEMBER_CHARS,
+        )
+        .map((entry) => `${entry.importPath}#${entry.symbol}`),
+    ).toEqual([]);
   });
 
   it("writes and checks a generated manifest instead of accepting a stale copy", async () => {

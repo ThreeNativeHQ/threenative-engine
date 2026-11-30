@@ -82,6 +82,12 @@
         "component": "pillars",
         "gte": 4,
         "allowTrivial": "Measured once at load: the bridge stands on pillars."
+      },
+      {
+        "entity": "course",
+        "component": "trees",
+        "gte": 150,
+        "allowTrivial": "Measured once at load: trees and bushes stand round the course."
       }
     ],
     "movement": {

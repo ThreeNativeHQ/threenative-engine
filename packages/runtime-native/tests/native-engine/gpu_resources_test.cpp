@@ -240,7 +240,7 @@ void gpuThreadOrdering() {
 
 // Render target tables batch their submits: two target draws and the frame's submit reach the queue as one
 // wgpuQueueSubmit, and a target's second write after its own waiting draw still lands after that draw.
-void batchedSubmits() {
+void batchedSubmitsOnQueue(bool threaded) {
     Device device;
     CHECK(device.ok);
     if (!device.ok) return;
@@ -248,6 +248,12 @@ void batchedSubmits() {
     WGPUDevice gpuDevice = device.context.getDevice();
     WGPUQueue queue = device.context.getQueue();
     GpuResources frame(instance, gpuDevice, queue, device.events, 1);
+    const auto worker = threaded ? std::make_shared<tn::engine::GpuThread>() : nullptr;
+    if (worker) frame.setThread(worker);
+    const auto submits = [&] {
+        if (worker) worker->wait();  // Count posted work without flushing commands still in the batch.
+        return GpuResources::queueSubmits();
+    };
     GpuResources first(instance, gpuDevice, queue, device.events, 1), second(instance, gpuDevice, queue, device.events, 1);
     for (GpuResources* target : {&first, &second}) {
         target->shareSubmissions(frame);
@@ -269,23 +275,23 @@ void batchedSubmits() {
     const Handle secondIn = second.createBuffer(256, usage), secondOut = second.createBuffer(256, usage);
     const Handle frameIn = frame.createBuffer(256, usage), frameOut = frame.createBuffer(256, usage);
 
-    const uint64_t before = GpuResources::queueSubmits();
+    const uint64_t before = submits();
     CHECK(first.writeBuffer(uniforms, 0, a.data(), a.size()) == GpuStatus::Ok);
     copy(first, uniforms, firstOut);
     CHECK(second.writeBuffer(secondIn, 0, b.data(), b.size()) == GpuStatus::Ok);  // another table: no flush
     copy(second, secondIn, secondOut);
-    CHECK(GpuResources::queueSubmits() == before);  // both draws wait
+    CHECK(submits() == before);  // both draws wait
     CHECK(frame.writeBuffer(frameIn, 0, c.data(), c.size()) == GpuStatus::Ok);  // the frame's write sends them
     const uint64_t frameSerial = copy(frame, frameIn, frameOut);
-    CHECK(GpuResources::queueSubmits() == before + 2);
+    CHECK(submits() == before + 2);
     CHECK(pump(frame, device.events, [&] { return frame.completedSerial() >= frameSerial; }));
 
     // Without the frame's write in between: the two draws and the frame submit are one queue submit.
-    const uint64_t merged = GpuResources::queueSubmits();
+    const uint64_t merged = submits();
     copy(first, uniforms, firstOut);
     copy(second, secondIn, secondOut);
     const uint64_t last = copy(frame, frameIn, frameOut);
-    CHECK(GpuResources::queueSubmits() == merged + 1);
+    CHECK(submits() == merged + 1);
     CHECK(pump(frame, device.events, [&] { return frame.completedSerial() >= last; }));
 
     // A second write by a table whose draw waits goes after that draw, as an unbatched queue would order it.
@@ -321,17 +327,22 @@ void batchedSubmits() {
         wgpuCommandEncoderRelease(encoder);
     };
     const Handle other = frame.createBuffer(256, usage);
-    const uint64_t dispatched = GpuResources::queueSubmits();
+    const uint64_t dispatched = submits();
     CHECK(frame.writeBuffer(frameIn, 0, a.data(), a.size()) == GpuStatus::Ok);
     dispatch(frameIn, frameOut);
     CHECK(frame.writeBuffer(other, 0, c.data(), c.size()) == GpuStatus::Ok);
-    CHECK(GpuResources::queueSubmits() == dispatched);  // the dispatch binds no `other`
+    CHECK(submits() == dispatched);  // the dispatch binds no `other`
     CHECK(frame.writeBuffer(frameIn, 0, b.data(), b.size()) == GpuStatus::Ok);
-    CHECK(GpuResources::queueSubmits() == dispatched + 1);
+    CHECK(submits() == dispatched + 1);
     std::vector<uint8_t> readDispatch;
     CHECK(frame.readBuffer(frameOut, 0, 256, into(readDispatch)) == GpuStatus::Ok);
     CHECK(pump(frame, device.events, [&] { return reads == 4; }));
     CHECK(readDispatch == a);
+}
+
+void batchedSubmits() {
+    batchedSubmitsOnQueue(false);
+    batchedSubmitsOnQueue(true);
 }
 
 // A completed read returns its staging lease to the owner's idle pool, so serial reads of one size

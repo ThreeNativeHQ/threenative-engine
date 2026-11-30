@@ -1,17 +1,41 @@
+import { ScatterField3D } from "@threenative/core";
 import {
+  Box3,
   BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
+  type BufferGeometry,
   CylinderGeometry,
   Group,
+  type Material,
   MathUtils,
   Mesh,
   type Object3D,
   PlaneGeometry,
   Vector3,
 } from "three";
-import { flat, floorMaterial, structureMaterial, worldGridUVs } from "../render/materials.js";
-import { createSign } from "../render/props.js";
+import {
+  type FloorKind,
+  type IValeSite,
+  floorPart,
+  plantVale,
+  valeGround,
+} from "../render/foliage.js";
+import { flat, mottle } from "../render/materials.js";
+import { C } from "../render/palette.js";
+import { createHut, createPitcherLantern, createSign } from "../render/props.js";
+import { surfaced } from "../render/surface.js";
+
+/** A small seeded generator, so the clearing is the same clearing every run. */
+export function makeRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    // eslint-disable-next-line no-restricted-syntax -- The clearing is authored against this mulberry32 stream; the engine's seeded RNG is an LCG, so swapping it builds a different level.
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 export interface IVale {
   /** Everything the clearing draws. Meshes with `userData.solid` become fixed colliders. */
@@ -26,12 +50,25 @@ export interface IVale {
   readonly sign: { readonly at: Vector3; readonly text: string };
   /** Walking into this point enters the Hollow. */
   readonly caveMouth: Vector3;
-  /** Where the hero stands when she comes back out of the Hollow. */
+  /** Where Wren stands when she comes back out of the Hollow. */
   readonly caveExit: Vector3;
+  /** The lantern-keeper's hut: where it stands and how many lanterns hang from it. */
+  readonly hut: { readonly at: Vector3; readonly lanterns: number };
+  /** Flagstones laid along the path, and the share of the path's centre line they cover. */
+  readonly path: { readonly stones: number; readonly cover: number };
+  /** True on open ground: off the path, out of the ruin's lane and clear of the play spaces. */
+  readonly clear: (x: number, z: number, width: number) => boolean;
+  /** The old trees that frame the clearing, with the trunk radius nothing scatters inside. */
+  readonly trees: readonly { readonly radius: number; readonly x: number; readonly z: number }[];
+  /**
+   * 0..1 leaf litter under the old trees, easing out to the open meadow. The ground paints its soil
+   * by it, the grass thins by it and the debris scatters by it, so the three cannot disagree.
+   */
+  readonly floorZone: (x: number, z: number) => number;
 }
 
 // ------------------------------------------------------------------------------------ the ground
-// One height function is the whole landform: the floor the hero walks (a trimesh collider), the floor
+// One height function is the whole landform: the floor Wren walks (a trimesh collider), the floor
 // she sees, and the height every plant, prop, entity and playtest placement stands at. Metres, y up.
 
 const smooth = (a: number, b: number, t: number): number => {
@@ -42,7 +79,7 @@ const smooth = (a: number, b: number, t: number): number => {
 const wave = (x: number, z: number, f: number): number =>
   0.5 + 0.25 * (Math.sin(x * f + z * f * 0.55) + Math.sin(z * f * 1.4 - x * f * 0.37 + 1.3));
 
-/** The path's centre line, x at a given z: it winds from the hero's start to the cave mouth at x = 0. */
+/** The path's centre line, x at a given z: it winds from Wren's start to the cave mouth at x = 0. */
 export const pathX = (z: number): number =>
   Math.sin((9 - z) * 0.3) * 1.4 * Math.min(1, Math.max(0, (z + 20) / 5));
 
@@ -64,7 +101,7 @@ const PADS: readonly (readonly [number, number, number])[] = [
   [12, -2, 5.5],
   [7, -9, 2.5],
 ];
-/** A raised round ledge north-east of the path: x, z, ledge radius, ledge height. */
+/** The lantern-keeper's hut on its ledge, north-east of the path: x, z, ledge radius, ledge height. */
 const HUT = { x: 10.5, z: -13.5, radius: 3.6, lift: 0.6 };
 /** Steep mossy outcrops, x, z, radius, height: their sides pass the walk limit, so they are walls. */
 const OUTCROPS: readonly (readonly [number, number, number, number])[] = [
@@ -87,7 +124,7 @@ export const STREAM = {
   water: -0.3,
 };
 
-/** Plain length: `Math.hypot` costs several times more and this runs per height sample. */
+/** Plain length: `Math.hypot` costs several times more, and the grass asks once per blade. */
 const hyp = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz);
 
 /** Squared distance to a segment; the caller takes one square root for the nearest. */
@@ -117,6 +154,24 @@ export function streamDistance(x: number, z: number): number {
   }
   return Math.sqrt(best);
 }
+
+/** Where the streamed grass grows, 0..1: bare on the path, in the stream, under the hut and in the cave mouth. */
+export function grassCover(x: number, z: number): number {
+  if (z < CLEARING.north + 1 && Math.abs(x) < 3.5) return 0;
+  return (
+    smooth(1.5, 2.3, Math.abs(x - pathX(z))) *
+    smooth(1.3, 2.4, streamDistance(x, z)) *
+    smooth(2.4, 3.4, hyp(x - HUT.x, z - HUT.z))
+  );
+}
+
+/** The square the grass grows in: the clearing and the first hills round it. */
+export const GRASS_BOUNDS = {
+  maxX: CLEARING.half + 10,
+  maxZ: CLEARING.south + 10,
+  minX: -CLEARING.half - 10,
+  minZ: CLEARING.north - 6,
+};
 
 /** 1 on a play space, the path or the cave approach, easing to 0 over a few metres round them. */
 function flatness(x: number, z: number): number {
@@ -179,52 +234,14 @@ export function measureRelief(walkLimit = Math.PI / 4): {
   return { levelShare: level / samples, range: high - low, steepShare: steep / samples };
 }
 
-/** A grid of the height function over x0..x1, z0..z1 at `step`: the floor the hero sees and stands on. */
-function heightGrid(
-  x0: number,
-  x1: number,
-  z0: number,
-  z1: number,
-  step: number,
-  lower: (x: number, z: number) => number,
-  skip?: (x: number, z: number) => boolean,
-): BufferGeometry {
-  const nx = Math.round((x1 - x0) / step);
-  const nz = Math.round((z1 - z0) / step);
-  const position = new Float32Array((nx + 1) * (nz + 1) * 3);
-  for (let j = 0; j <= nz; j += 1) {
-    for (let i = 0; i <= nx; i += 1) {
-      const x = x0 + i * step;
-      const z = z0 + j * step;
-      position.set([x, valeHeight(x, z) - lower(x, z), z], (j * (nx + 1) + i) * 3);
-    }
-  }
-  const index: number[] = [];
-  for (let j = 0; j < nz; j += 1) {
-    for (let i = 0; i < nx; i += 1) {
-      if (skip?.(x0 + (i + 0.5) * step, z0 + (j + 0.5) * step) === true) continue;
-      const a = j * (nx + 1) + i;
-      const c = a + nx + 1;
-      index.push(a, c, a + 1, a + 1, c, c + 1);
-    }
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(position, 3));
-  geometry.setIndex(index);
-  geometry.computeVertexNormals();
-  return worldGridUVs(geometry);
-}
-
-/** The fine floor's extent: the clearing, its banks and the cave tunnel. */
-const INNER = { x0: -26.25, x1: 26.25, z0: -30, z1: 22.5, step: 0.75 };
-
 /**
- * The clearing: a walled yard on one rolling ground, a path-width corridor to a cave mouth in the
- * north cliff, banks and outcrops between the play spaces, a stream bed, a ledge, a ruined wall the
- * Mosslings must go around, two practice dummies, the sword chest, a signpost, a Flicker and a
- * Thornback. Every surface is a metre grid. Coordinates are metres; north is -Z.
+ * The clearing: a forest glade under old trees, a winding flagstone path from Wren's start to the
+ * cave mouth in the north cliff, banks and mossy outcrops between the play spaces, a stream bed, the
+ * lantern-keeper's hut on its ledge, a ruined wall the Mosslings must go around, two practice
+ * dummies, the sword chest, signposts, a Flicker and a Thornback. Coordinates are metres; north is
+ * -Z. The planting and the floor's look are `render/foliage.ts`; this file decides what blocks.
  */
-export function buildVale(): IVale {
+export function buildVale(rng: () => number): IVale {
   const group = new Group();
   group.name = "vale";
   const solid = (mesh: Mesh): Mesh => {
@@ -239,45 +256,41 @@ export function buildVale(): IVale {
   };
   const at = (x: number, z: number, lift = 0): Vector3 =>
     new Vector3(x, valeHeight(x, z) + lift, z);
-  const stoneBox = (w: number, h: number, d: number, x: number, z: number, y = 0): Mesh =>
-    solid(
-      new Mesh(
-        worldGridUVs(new BoxGeometry(w, h, d).translate(x, y + h / 2, z)),
-        structureMaterial,
-      ),
+  const stoneBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    z: number,
+    y = 0,
+    variance = 0.22,
+  ): Mesh => {
+    const segments = (n: number): number => Math.max(1, Math.min(8, Math.round(n / 1.5)));
+    const geometry = mottle(
+      new BoxGeometry(w, h, d, segments(w), segments(h), segments(d)),
+      variance,
+      rng,
     );
+    geometry.translate(x, y + h / 2, z);
+    return solid(new Mesh(geometry, surfaced(C.cliff, "rock", { flat: true, vertexColors: true })));
+  };
 
-  // The ground: a fine grid where the hero walks (also her collider) and a coarse one for the hills.
-  const inner = new Mesh(
-    heightGrid(INNER.x0, INNER.x1, INNER.z0, INNER.z1, INNER.step, () => 0),
-    floorMaterial,
-  );
-  inner.name = "vale-floor";
-  inner.receiveShadow = true;
-  solid(inner);
-  // The hills skip what the fine grid covers, and dip a little under its rim so the two never fight.
-  const outer = new Mesh(
-    heightGrid(
-      -72,
-      72,
-      -72,
-      72,
-      4,
-      (x, z) =>
-        x > INNER.x0 - 4 && x < INNER.x1 + 4 && z > INNER.z0 - 4 && z < INNER.z1 + 4 ? 0.25 : 0,
-      (x, z) => x > INNER.x0 + 2 && x < INNER.x1 - 2 && z > INNER.z0 + 2 && z < INNER.z1 - 2,
-    ),
-    floorMaterial,
-  );
-  outer.receiveShadow = true;
-  group.add(outer);
-
-  // The north cliff with the cave mouth at x = 0: buttresses of even height, so the mouth reads.
+  // The north cliff with the cave mouth at x = 0: buttresses of uneven height and depth, so its
+  // skyline and its face break up, and two ledges. Their feet sink into the rise.
   const top = valeHeight(0, -19);
-  for (const side of [-1, 1])
-    for (let i = 0; i < 4; i += 1) stoneBox(7.4, 8.5, 3.4, side * (5.2 + i * 7), -21.7, top - 1);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i += 1) {
+      const w = 7 + rng() * 0.6;
+      const h = 7.4 + rng() * 3.2;
+      const d = 3 + rng() * 1.4;
+      stoneBox(w, h, d, side * (1.7 + 3.5 + i * 7), -20 - d / 2, top - 1, 0.32);
+    }
+    stoneBox(3.2, 0.7, 1.1, side * (6 + rng() * 3), -20.1, top + 3.4 + rng(), 0.3);
+    stoneBox(2.4, 0.6, 0.9, side * (13 + rng() * 3), -20.1, top + 5.2 + rng(), 0.3);
+  }
   stoneBox(3.4, 5.4, 3, 0, -21.5, top + 3.6);
-  // The walls that close the clearing stand where the banks steepen: they hold the hero in.
+  // The walls that close the clearing stand where the banks steepen into the woods: they hold Wren
+  // in, but the bank, the rocks and the trees are what she sees.
   hidden(new Mesh(new BoxGeometry(2, 6, 40).translate(-21, 3, -2)));
   hidden(new Mesh(new BoxGeometry(2, 6, 40).translate(21, 3, -2)));
   hidden(new Mesh(new BoxGeometry(44, 6, 2).translate(0, 3, 17.5)));
@@ -288,71 +301,308 @@ export function buildVale(): IVale {
   back.position.set(0, top + 2, -28.8);
   group.add(back);
   const roof = new Mesh(
-    worldGridUVs(new BoxGeometry(5, 1, 6).translate(0, top + 4.1, -26)),
-    structureMaterial,
+    new BoxGeometry(5, 1, 6).translate(0, top + 4.1, -26),
+    surfaced(C.stoneDark, "rock", { flat: true }),
   );
   roof.castShadow = true;
   group.add(roof);
-
-  // The ledge row west of the spawn on level ground: a hop, a step-up and a hanging pull-up, from
-  // lowest to highest (heights in metres above the floor).
-  for (const [height, z] of [
-    [0.55, 12.5],
-    [0.85, 9.5],
-    [1.5, 6.5],
-  ] as const)
-    stoneBox(2, height + 0.5, 2.4, -16, z, -0.5);
 
   // The ruin the Mosslings have to walk around.
   stoneBox(6, 1.6, 0.6, -6, -6);
   stoneBox(1.2, 0.5, 0.9, -2.4, -6.4);
 
-  // Ten pillars frame the path; each is solid at its trunk.
-  const pillars: [number, number, number][] = [
-    [-11, 12, 1.25],
-    [-16, -9, 1.35],
-    [-13.5, -15.5, 1.5],
-    [15.5, -12.5, 1.4],
-    [9, 6.5, 1.15],
-    [-4.3, -12.8, 1.15],
-    [4.4, -13.2, 1.2],
-    [6, 13.5, 1.25],
-    [-6.5, 15, 1.05],
-    [16.5, 2.5, 1.1],
+  // Old trees: a few giants inside the clearing that frame the path, and two rings of woods on the
+  // hills round it. `giant` trees carry roots and the full crown; the far rings a lighter cut.
+  const trees: [number, number, number, "giant" | "far"][] = [
+    [-11, 12, 1.25, "giant"],
+    [-16, -9, 1.35, "giant"],
+    [-13.5, -15.5, 1.5, "giant"],
+    [15.5, -12.5, 1.4, "giant"],
+    [9, 6.5, 1.15, "giant"],
+    [-4.3, -12.8, 1.15, "giant"],
+    [4.4, -13.2, 1.2, "giant"],
+    [6, 13.5, 1.25, "giant"],
+    [-6.5, 15, 1.05, "giant"],
+    [16.5, 2.5, 1.1, "giant"],
   ];
-  for (const [x, z, s] of pillars) {
-    const y = valeHeight(x, z);
-    const pillar = new Mesh(
-      worldGridUVs(new CylinderGeometry(0.5 * s, 0.6 * s, 4, 10).translate(x, y + 2, z)),
-      structureMaterial,
-    );
-    solid(pillar);
+  for (let i = 0; i < 22; i += 1) {
+    const a = (i / 22) * Math.PI * 2 + rng() * 0.15;
+    trees.push([
+      Math.cos(a) * (25 + rng() * 5),
+      Math.sin(a) * (23 + rng() * 5) - 2,
+      1.1 + rng() * 0.5,
+      "far",
+    ]);
   }
+  for (let i = 0; i < 18; i += 1) {
+    const a = (i / 18) * Math.PI * 2 + 0.17;
+    trees.push([
+      Math.cos(a) * (36 + rng() * 8),
+      Math.sin(a) * (33 + rng() * 8) - 2,
+      1.3 + rng() * 0.6,
+      "far",
+    ]);
+  }
+  for (const [x, z, s, kind] of trees) {
+    if (kind !== "giant") continue;
+    // A giant is solid at the trunk; its roots are scenery Wren walks over.
+    const w = 1.2 * s;
+    hidden(new Mesh(new BoxGeometry(w, 4, w).translate(x, valeHeight(x, z) + 1.5, z)));
+  }
+
+  // The lantern-keeper's hut on its ledge, its round door to the path; solid at the trunk-house.
+  const hutAt = at(HUT.x, HUT.z);
+  const hut = createHut();
+  hut.group.position.copy(hutAt);
+  hut.group.rotation.y = Math.atan2(pathX(HUT.z) - HUT.x, 2) + Math.PI / 2;
+  group.add(hut.group);
+  hidden(new Mesh(new CylinderGeometry(2.2, 2.4, 4, 10).translate(hutAt.x, hutAt.y + 2, hutAt.z)));
 
   const sign = createSign();
   sign.position.copy(at(3.5, 9.5));
   sign.rotation.y = -0.4;
   group.add(sign);
+  const hutSign = createSign();
+  hutSign.position.copy(at(5.4, -11.2));
+  hutSign.rotation.y = -0.9;
+  group.add(hutSign);
+  const pitcher = createPitcherLantern();
+  pitcher.position.copy(at(4.3, 3));
+  group.add(pitcher);
 
+  // Planting and the floor. The open spaces: the path, the spawn yard with the dummies and the
+  // chest, the ruin's lane, the cave mouth and the hut's door.
+  const open: [number, number, number][] = [
+    [0, 6, 4.5],
+    [-6, -6, 3.5],
+    [-6, -2.5, 3],
+    [0, -19, 3],
+    [HUT.x, HUT.z, HUT.radius],
+  ];
+  const site: IValeSite = {
+    clear: (x, z, width) =>
+      Math.abs(x - pathX(z)) > 1.8 + width / 2 &&
+      open.every(([ox, oz, r]) => Math.hypot(x - ox, z - oz) > r + width / 2),
+    clearing: CLEARING,
+    height: valeHeight,
+    pathX,
+    rng,
+    stream: { ...STREAM, distance: streamDistance },
+    trees,
+    walls: [
+      [-14, top + 4.5, -19.95, 12, 7, 0],
+      [14, top + 4.5, -19.95, 12, 7, 0],
+      [-6, 0.8, -5.65, 6, 1.6, 0],
+      [-6, 0.8, -6.35, 6, 1.6, Math.PI],
+    ],
+  };
+  const planting = plantVale(site);
+  const ground = valeGround(site, planting.shade);
+  // The floor Wren sees is the floor she stands on: its inner, detailed part is the collider.
+  ground.inner.userData.solid = true;
+  group.add(planting.group, ground.inner, ground.outer);
+
+  const oldTrees = trees.map(([x, z, s]) => ({ radius: 0.6 * s, x, z }));
   return {
     caveExit: at(0, -17),
+    clear: site.clear,
+    floorZone: (x, z) => {
+      let zone = 0;
+      for (const tree of oldTrees) {
+        const d = Math.hypot(x - tree.x, z - tree.z);
+        zone = Math.max(zone, 1 - smooth(tree.radius * 2.4, tree.radius * 8, d));
+      }
+      return zone;
+    },
+    trees: oldTrees,
     caveMouth: at(0, -23),
     dummies: [at(-1.6, 4), at(1.8, 4.5)],
-    flickers: [at(12, -6)],
     group,
+    hut: { at: hutAt, lanterns: hut.lanterns },
     mosslings: [at(-6, -10), at(7, -9)],
+    flickers: [at(12, -6)],
+    path: planting.path,
+    thornbacks: [{ at: at(-13, 5), yaw: Math.PI / 2 }],
     sign: {
       at: at(3.5, 9.5),
-      text: "ADVENTURE KIT: the cave to the north leads to the dungeon. Mind the boss.",
+      text: "LANTERN VALE — The Moss Hollow lies north. Mind the Warden.",
     },
     spawn: at(0, 8),
     spawnYaw: Math.PI,
     swordChest: { at: at(-1.6, 8.4), yaw: Math.PI / 2 },
-    thornbacks: [{ at: at(-14, 1.5), yaw: Math.PI / 2 }],
   };
 }
 
 /** True for the meshes `buildStaticColliders` should turn into fixed bodies. */
 export function isSolid(object: Object3D): boolean {
   return object.userData.solid === true;
+}
+
+// ------------------------------------------------------------------------- the woodland floor
+// Baked props, streamed round Wren. The generators live in @threenative/procedural-environment and
+// the bytes in ../template-assets/assets (regenerate with `pnpm tsx scripts/bake-floor-assets.ts`);
+// the material is the kit's own, in render/foliage.ts.
+
+/** What this needs of the loader: `ctx.assets` satisfies it. */
+export interface IFloorLoader {
+  model(path: string): Promise<{ readonly scene: Object3D }>;
+}
+
+/** One baked prop, its levels of detail near to far, and how many a square metre holds. */
+interface IFloorProp {
+  readonly density: number;
+  readonly drawDistance: number;
+  readonly files: readonly string[];
+  readonly kind: FloorKind;
+  readonly scale: readonly [number, number];
+}
+
+const FLOOR_PROPS: Readonly<Record<string, IFloorProp>> = {
+  // The kit's grass stands knee-high, so a prop that should read is sized to clear it.
+  fern: {
+    density: 0.5,
+    drawDistance: 24,
+    files: ["floor-fern-0.glb"],
+    kind: "frond",
+    scale: [1.5, 2.2],
+  },
+  litter: {
+    density: 1.6,
+    drawDistance: 18,
+    files: ["floor-litter-0.glb"],
+    kind: "litter",
+    scale: [2.2, 3.2],
+  },
+  log: {
+    density: 0.08,
+    drawDistance: 30,
+    files: ["floor-log-0.glb", "floor-log-1.glb"],
+    kind: "wood",
+    scale: [1.6, 2.2],
+  },
+  stump: {
+    density: 0.07,
+    drawDistance: 30,
+    files: ["floor-stump-0.glb"],
+    kind: "wood",
+    scale: [1.5, 2.1],
+  },
+  twig: {
+    density: 0.35,
+    drawDistance: 20,
+    files: ["floor-twig-0.glb"],
+    kind: "wood",
+    scale: [2.2, 3.2],
+  },
+};
+
+export interface IWoodlandFloor {
+  readonly group: Group;
+  /** One streamed field per prop; the playtest reads their totals. */
+  readonly fields: readonly ScatterField3D[];
+  /** Builds every tile on the next update regardless of budget: on load, behind the curtain. */
+  prewarm(): void;
+  update(follow: Vector3): void;
+}
+
+/** 0..1 from a point and a salt: a placement is the same whatever order the tiles build in. */
+const jitter = (x: number, z: number, salt: number): number => {
+  const h = Math.sin(x * 127.1 + z * 311.7 + salt * 74.7) * 43758.5453;
+  return h - Math.floor(h);
+};
+
+/** A loaded GLB's primitives in the kit's look: one part per glTF material. */
+function chainsOf(
+  model: { readonly scene: Object3D },
+  kind: FloorKind,
+): {
+  geometries: BufferGeometry[];
+  material: Material;
+}[] {
+  const chains: { geometries: BufferGeometry[]; material: Material }[] = [];
+  model.scene.traverse((object) => {
+    const mesh = object as Mesh;
+    if (mesh.isMesh !== true) return;
+    const part = floorPart(mesh, kind);
+    chains.push({ geometries: [part.geometry], material: part.material });
+  });
+  return chains;
+}
+
+/**
+ * The forest floor: logs, stumps, twigs and leaf litter under the old trees, with ferns among them.
+ * Every prop is a baked GLB streamed by `ScatterField3D`, placed off the path, out of the play spaces
+ * and clear of the trunks, so nothing floats over the ruin's lane or grows out of a tree.
+ */
+export async function buildWoodlandFloor(
+  assets: IFloorLoader,
+  vale: IVale,
+  seed = 1986,
+): Promise<IWoodlandFloor> {
+  const group = new Group();
+  group.name = "woodland floor";
+  const fields: ScatterField3D[] = [];
+  let salt = 1;
+  for (const [name, prop] of Object.entries(FLOOR_PROPS)) {
+    const models = await Promise.all(prop.files.map((file) => assets.model(file)));
+    const near = models[0] as { scene: Object3D };
+    // Each baked level replaces its part's geometry; the kit's material and the instances stay.
+    const chains = chainsOf(near, prop.kind);
+    for (const model of models.slice(1)) {
+      chainsOf(model, prop.kind).forEach((deeper, index) => {
+        const chain = chains[index];
+        if (chain !== undefined) chain.geometries.push(...deeper.geometries);
+      });
+    }
+    const propSalt = salt;
+    salt += 1;
+    // The bake leaves each prop where its own generator put it — a fern's fronds start 0.19 m under
+    // its origin, a stump's base 0.06 m over — so the prop is lifted by its own lowest point once
+    // the instance scale is known, and nothing floats or sinks.
+    const sunk = new Box3().setFromObject(near.scene).min.y;
+    const lift = Number.isFinite(sunk) ? -sunk : 0;
+    const field = new ScatterField3D({
+      // A tile draws once per part, so the floor takes tiles four times the default area: five
+      // fields at 16 m tiles add enough lone draws to tip the scene's projection to declining.
+      chunkSize: 32,
+      density: prop.density,
+      drawDistance: prop.drawDistance,
+      // The same zone the ground paints and the grass thins by: debris gathers at the foot of the
+      // old trees instead of sprinkling evenly over ground that is all grass.
+      getDensity: (x, z) => vale.floorZone(x, z),
+      getHeight: valeHeight,
+      parts: chains.map(({ geometries, material }) => ({ lods: geometries, material })),
+      place: (point, out) => {
+        if (!vale.clear(point.x, point.z, 0.9)) return false;
+        // Deadwood and litter gather at the foot of the old trees, so only the trunk itself is out of
+        // bounds: a prop half a metre from a trunk is the look, one inside it is a clipped mesh.
+        for (const tree of vale.trees)
+          if (Math.hypot(point.x - tree.x, point.z - tree.z) < tree.radius) return false;
+        out.x = point.x;
+        out.z = point.z;
+        out.yaw = jitter(point.x, point.z, propSalt) * Math.PI * 2;
+        out.scale =
+          prop.scale[0] + jitter(point.x, point.z, propSalt + 7) * (prop.scale[1] - prop.scale[0]);
+        out.y = point.y + lift * out.scale + 0.002;
+        return true;
+      },
+      farDensity: 0.45,
+      seed: seed + propSalt,
+      thinEnd: 24,
+      thinStart: 8,
+    });
+    field.name = `floor ${name}`;
+    fields.push(field);
+    group.add(field);
+  }
+  return {
+    fields,
+    group,
+    prewarm: () => {
+      for (const field of fields) field.prewarm();
+    },
+    update: (follow) => {
+      for (const field of fields) field.update(follow);
+    },
+  };
 }

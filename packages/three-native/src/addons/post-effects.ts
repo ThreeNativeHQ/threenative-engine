@@ -259,16 +259,16 @@ export function definePostEffects(tsl: IEffectTsl) {
       depthNode: unknown,
       normalNode: unknown,
       camera: unknown,
+      ssgiInput?: 1 | 2,
     ): IEffectNode =>
       scaled(
         stageLabel(
-          uniforms(tsl.denoise(node, depthNode, normalNode ?? null, camera), [
-            "lumaPhi",
-            "depthPhi",
-            "normalPhi",
-            "radius",
-            "index",
-          ]),
+          uniforms(
+            ssgiInput === undefined
+              ? tsl.denoise(node, depthNode, normalNode ?? null, camera)
+              : tsl.denoise(node, depthNode, normalNode ?? null, camera, ssgiInput),
+            ["lumaPhi", "depthPhi", "normalPhi", "radius", "index"],
+          ),
         ),
       ),
     smaa: (node: unknown): IEffectNode => tsl.smaa(node),

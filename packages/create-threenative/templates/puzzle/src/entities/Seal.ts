@@ -17,10 +17,6 @@ import type { GameState } from "../state.js";
  * distance check, no timer, no "close enough". If the solver never reports contact the run never
  * ends, which is the point: a proximity test would pass on a warden standing on the far side of a
  * crate it could not actually move.
- *
- * The plate is active while any object occupies it, warden or crate: buffalocat-sokoban-3d pressure-plate-occupancy,
- * src/pressswitch.cpp:32, :42, :50. The kit latches the first contact into "won" and has no gate or door; the
- * exit-door rule (src/door.cpp:55) is not ported. The plate size and height are kit tuning.
  */
 export class Seal {
   readonly area: Area3D;

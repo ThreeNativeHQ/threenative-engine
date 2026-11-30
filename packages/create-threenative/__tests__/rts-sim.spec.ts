@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Game } from "../templates/rts/src/sim/game.js";
 import { clearMovement, travelEntity } from "../templates/rts/src/sim/movement.js";
-import { startResearch } from "../templates/rts/src/sim/research.js";
 import { type EntityType, TYPES, dist } from "../templates/rts/src/sim/types.js";
 
-/** Three headquarters and one idle worker, so one rule is readable in state. */
+/** Three cores and one idle Surveyor: every other unit removed so a rule is readable in state. */
 function sandbox(seed = 3): Game {
   const game = new Game({ ai: false, seed });
   const worker = game.own(0).find((e) => e.type === "worker");
@@ -461,9 +460,10 @@ describe("rts order records", () => {
     // The pair is spread around the point it was given, each keeping its own slot: the layout is
     // the formation's business, the point is that one record is not holding both orders.
     expect(ranger.order).not.toEqual(other.order);
-    const destination = { x: -20, z: 20 };
-    expect(dist(ranger.order, destination)).toBeLessThanOrEqual(ranger.r * 6 + 1e-9);
-    expect(dist(other.order, destination)).toBeLessThanOrEqual(other.r * 6 + 1e-9);
+    expect(Math.abs(ranger.order.x + 20)).toBeLessThanOrEqual(2.05);
+    expect(Math.abs(ranger.order.z - 20)).toBeLessThanOrEqual(2.05);
+    expect(Math.abs(other.order.x + 20)).toBeLessThanOrEqual(2.05);
+    expect(Math.abs(other.order.z - 20)).toBeLessThanOrEqual(2.05);
 
     // An idle unit shares one order record, so writing into a unit's current order would rewrite
     // every idle unit's order with it.
@@ -474,49 +474,6 @@ describe("rts order records", () => {
     game.command([idle.id], "move", { x: -5, z: -5 });
     expect(idle.order).toEqual({ kind: "move", x: -5, z: -5 });
     expect(other.order).toEqual(otherBefore);
-  });
-
-  it("keeps the formation pace and offset when a queued move starts", () => {
-    const { game, ranger } = rangerAt(34);
-    const hover = game.spawn("hover", 0, ranger.x + 4, ranger.z);
-    const selection = [ranger.id, hover.id];
-    expect(game.command(selection, "move", { x: ranger.x + 7, z: ranger.z })).toMatchObject({
-      ok: true,
-      count: 2,
-    });
-    expect(
-      game.command(selection, "move", { x: ranger.x + 14, z: ranger.z }, 0, true),
-    ).toMatchObject({ ok: true, count: 2 });
-    const next = hover.orders[0];
-    expect(next).toMatchObject({ kind: "move", x: ranger.x + 14, z: ranger.z, pace: 5 });
-    stepsUntil(game, () => hover.order === next, 160);
-    expect(hover.order).toBe(next);
-    expect(hover.order).toMatchObject({ pace: 5 });
-    expect(game.command([hover.id], "move", { x: hover.x + 10, z: hover.z }).ok).toBe(true);
-    expect(hover.order).not.toMatchObject({ pace: 5 });
-  });
-});
-
-describe("rts research", () => {
-  it("pauses with the lab gone and lets a replacement finish without a second payment", () => {
-    const game = sandbox();
-    const original = game.spawn("factory", 0, -54, 74);
-    game.resources.ore = 224;
-    expect(startResearch(game, original.id, "track-drives").ok).toBe(false);
-    game.resources.ore = 225;
-    expect(startResearch(game, original.id, "track-drives").ok).toBe(true);
-    game.step();
-    const research = game.players[0]?.research;
-    expect(research).toMatchObject({ points: 60, active: "track-drives", tier: 0 });
-    game.damage(original, original.hp, 1);
-    game.step();
-    expect(research).toMatchObject({ points: 60, active: "track-drives", tier: 0 });
-    const replacement = game.spawn("factory", 0, -54, 74);
-    expect(startResearch(game, replacement.id, "track-drives").ok).toBe(true);
-    stepsUntil(game, () => research?.tier === 1, 120);
-    expect(research).toMatchObject({ points: 7200, active: null, tier: 1 });
-    expect(game.players[1]?.research.tier).toBe(0);
-    expect(game.resources.ore).toBe(0);
   });
 });
 
@@ -625,22 +582,26 @@ describe("rts determinism", () => {
     expect(play(19).midway).not.toBe(first.midway);
   }, 300_000);
 
-  // The terrain speed, fog, formation and research rules deliberately changed the replay state.
-  // Pin the new checkpoints so later allocation work still preserves the match played here.
+  // Replaying a seed against itself only proves the match is deterministic, not that it is the
+  // same match. An allocation rewrite passed the case above and still ended seed 18 at 149.6 s
+  // instead of 230.95 s, because two commander decisions were transposed on the way to being
+  // allocation-free — the army took its defender and then attacked the nearest shed. These are the
+  // pre-rewrite states, so any semantic change to the rules shows up here as a different hash
+  // rather than as a slower, differently-shaped game nobody notices.
   //
   // What `serialize()` covers is the played state: every entity's order, queue, path and supplies,
   // the resource totals and the built flags. It does not cover the RNG's internal position, a
   // commander's private state, or the event stream, so this is a fence on the match the player saw,
   // not a claim that the two sources execute identical machine instructions.
-  describe("the match follows the pinned rules", () => {
+  describe("the match is the one that was played before the rewrite", () => {
     const digest = (game: Game) =>
       createHash("sha256").update(game.serialize()).digest("hex").slice(0, 16);
 
     const CHECKPOINTS = [
-      [1000, "4e16169ff7eda82a"],
-      [2000, "d300acddb3c22925"],
-      [3000, "90d8f291b56c1ae3"],
-      [6000, "1312f58b5549a370"],
+      [1000, "0496d97bfe4c5132"],
+      [2000, "cf946d59db620c5d"],
+      [3000, "4f30b8a55d355cb2"],
+      [6000, "6d79264916495caa"],
     ] as const;
 
     it("replays seed 18 to the same match, step for step", () => {
@@ -652,8 +613,8 @@ describe("rts determinism", () => {
       }
       for (const [step, expected] of CHECKPOINTS)
         expect(seen.get(step), `seed 18 at step ${step}`).toBe(expected);
-      expect(game.time).toBeCloseTo(221.45, 6);
-      expect(game.kills).toBe(7);
+      expect(game.time).toBeCloseTo(230.95, 6);
+      expect(game.kills).toBe(6);
       expect(game.result).toBe("defeat");
     }, 300_000);
 
@@ -661,10 +622,10 @@ describe("rts determinism", () => {
       // The other seed is the one that must still differ, so its checkpoints prove the fence is
       // pinned to this match and not to "every match hashes the same".
       const other = [
-        [1000, "ecf1009dea6b2575"],
-        [2000, "1cc08dd6a395e1b6"],
-        [3000, "3d547ada6edb20cc"],
-        [6000, "3d547ada6edb20cc"],
+        [1000, "250e71a712596ee0"],
+        [2000, "a3afc3fb6841ca19"],
+        [3000, "432fa5f7732ff6fc"],
+        [6000, "ee270f78dd8e9059"],
       ] as const;
       const game = new Game({ ai: true, seed: 19 });
       const seen = new Map<number, string>();

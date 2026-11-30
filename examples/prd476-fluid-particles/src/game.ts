@@ -2,6 +2,7 @@ import { FluidParticles3D, type ICtx, Scene, type SceneFrame, defineGame } from 
 import { playtest } from "@threenative/core/playtest";
 import { type IPhysicsContext, rapier } from "@threenative/physics";
 import { CouplingScene } from "./coupling.js";
+import { PoolScene } from "./pool.js";
 import { createPointsView } from "./render/points.js";
 import { type IFluidParticlesState, INITIAL_STATE } from "./state.js";
 
@@ -103,15 +104,14 @@ class DamBreakScene extends Scene<IFluidParticlesState, IPhysicsContext> {
   }
 }
 
+const scene = new URLSearchParams(globalThis.location?.search ?? "").get("scene");
+
 const game = defineGame<IFluidParticlesState, IPhysicsContext>({
   step: 1 / 60,
   plugins: [rapier({ gravity: { x: 0, y: -9.81, z: 0 } }), playtest()],
   renderer: { preferWebGPU: true },
-  scenes: { coupling: CouplingScene, dam: DamBreakScene },
-  start:
-    new URLSearchParams(globalThis.location?.search ?? "").get("scene") === "coupling"
-      ? "coupling"
-      : "dam",
+  scenes: { coupling: CouplingScene, dam: DamBreakScene, pool: PoolScene },
+  start: scene === "coupling" || scene === "pool" ? scene : "dam",
 });
 
 export default game;

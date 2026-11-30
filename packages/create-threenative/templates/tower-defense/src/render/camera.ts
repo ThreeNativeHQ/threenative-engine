@@ -1,6 +1,6 @@
 import type { PerspectiveCamera } from "three";
 
-/** Radians above the ground plane, and the yaw the game opens on. */
+/** Radians above the ground plane, and the yaw the game opens on. Bastion's own diorama angle. */
 export const ELEVATION = 0.83;
 export const START_YAW = 0.34;
 /** Metres from the board's centre at zoom 1. Zoom divides it. */
@@ -12,7 +12,6 @@ export function setupCamera(camera: PerspectiveCamera): void {
   camera.fov = 32;
   camera.near = 1;
   camera.far = 320;
-  camera.updateProjectionMatrix();
   placeCamera(camera, START_YAW, 1);
 }
 
@@ -35,4 +34,5 @@ export function placeCamera(
     panZ + Math.cos(yaw) * flat,
   );
   camera.lookAt(panX, 0, panZ + 1.2);
+  camera.updateProjectionMatrix();
 }

@@ -17,7 +17,7 @@ import {
   dist,
 } from "./types.js";
 
-/** The nearest idle worker, or the one named by the order. A builder owns one site at a time. */
+/** The nearest idle Surveyor, or the one named by the order. A builder owns one site at a time. */
 export function availableBuilder(
   game: Game,
   x: number,
@@ -117,7 +117,7 @@ export function beginConstruction(
   if (!worker) {
     return {
       ok: false,
-      message: "An available friendly worker is required. Builders cannot work on two sites.",
+      message: "An available friendly Surveyor is required. Builders cannot work on two sites.",
     };
   }
   if (!canAfford(game, type, team)) return { ok: false, message: "Insufficient minerals or gas." };
@@ -125,7 +125,7 @@ export function beginConstruction(
   if (!point) {
     return {
       ok: false,
-      message: "The worker cannot reach this site. Clear a route or choose another location.",
+      message: "The Surveyor cannot reach this site. Clear a route or choose another location.",
     };
   }
   const resume: Order = worker.order.kind === "gather" ? { ...worker.order } : IDLE_ORDER;
@@ -176,7 +176,7 @@ export function releaseBuilder(game: Game, site: IEntity, resume = true): void {
 export function abandonConstruction(
   game: Game,
   site: IEntity | undefined,
-  reason = "Worker left the site",
+  reason = "Surveyor left the site",
   refund = 0,
   resume = false,
 ): boolean {
@@ -224,7 +224,7 @@ export function updateBuilder(game: Game, worker: IEntity, dt: number): void {
     return;
   }
   if (site.constructionStarted && dist(worker, site) > site.r + 3.1) {
-    abandonConstruction(game, site, "Worker moved out of range");
+    abandonConstruction(game, site, "Surveyor moved out of range");
     return;
   }
   worker.working = dist(worker, site.workPoint) < 0.8;
@@ -246,22 +246,21 @@ export function updateConstruction(game: Game, site: IEntity, dt: number): void 
     worker.order.kind !== "construct" ||
     worker.order.id !== site.id
   ) {
-    abandonConstruction(game, site, "Worker lost or reassigned");
+    abandonConstruction(game, site, "Surveyor lost or reassigned");
     return;
   }
   if (site.constructionStarted && dist(worker, site) > site.r + 3.1) {
-    abandonConstruction(game, site, "Worker moved out of range");
+    abandonConstruction(game, site, "Surveyor moved out of range");
     return;
   }
   if (!worker.working || dist(worker, site) > site.r + 3.1) {
     if (!site.constructionStarted && game.time - site.createdAt > 60) {
-      abandonConstruction(game, site, "Worker could not reach the site");
+      abandonConstruction(game, site, "Surveyor could not reach the site");
     }
     return;
   }
   site.constructionStarted = true;
   const d = TYPES[site.type];
-  // Warzone 2100 structure-construction: accumulate progress per update, src/structure.cpp:1002.
   const delta = Math.min(1 - site.progress, dt / d.time);
   site.progress = Math.min(1, site.progress + delta);
   site.hp = Math.min(site.maxHp, site.hp + site.maxHp * 0.8 * delta);
@@ -321,7 +320,7 @@ export function buildCheck(
       ok: false,
       message:
         type === "core"
-          ? "Send a worker to establish this expansion."
+          ? "Send a Surveyor to establish this expansion."
           : "Build within 30 meters of your base.",
     };
   }

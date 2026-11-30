@@ -1,5 +1,5 @@
 import type { Vector3 } from "three";
-import { RUNNER_FEEL } from "../entities/Runner.js";
+import { FOX_FEEL } from "../entities/Fox.js";
 
 type RespawnTarget = {
   body: { teleport(p: Vector3): void; velocity: { set(x: number, y: number, z: number): void } };
@@ -7,10 +7,10 @@ type RespawnTarget = {
 };
 
 /**
- * Hearts, the invulnerability window, and the ordered points a fall puts the runner back at.
+ * Hearts, the invulnerability window, and the ordered points a fall puts the fox back at.
  *
- * Three lives and a checkpoint per walkable stretch, which is the whole of the runner's failure
- * state: run out of hearts and the runner respawns at the last point it passed with a full set,
+ * Three lives and a checkpoint per walkable stretch, which is the whole of the fox's failure
+ * state: run out of hearts and the fox respawns at the last point it passed with a full set,
  * rather than the run ending. That is why this game has no lose screen, and why `hearts` reaching
  * zero is a transition rather than a terminal state.
  */
@@ -40,9 +40,9 @@ export class Checkpoints {
     this.#invulnerable = Math.max(0, this.#invulnerable - dt);
   }
 
-  /** The runner blinks while invulnerable; the frame it is hidden on is the one it would read as a flicker. */
+  /** The fox blinks while invulnerable; the frame it is hidden on is the one it would read as a flicker. */
   blinks(time: number): boolean {
-    return !this.invulnerable || Math.floor(time * RUNNER_FEEL.blinkRate) % 2 === 0;
+    return !this.invulnerable || Math.floor(time * FOX_FEEL.blinkRate) % 2 === 0;
   }
 
   pass(position: Vector3): void {
@@ -56,10 +56,10 @@ export class Checkpoints {
   hurt(target: RespawnTarget, fromX: number): boolean {
     if (this.#invulnerable > 0 || this.hearts <= 0) return false;
     this.hearts -= 1;
-    this.#invulnerable = RUNNER_FEEL.invulnerabilityTime;
+    this.#invulnerable = FOX_FEEL.invulnerabilityTime;
     // Knocked away from whatever hit it, and up, so a mushroom cannot chain into a second one.
     const away = Math.sign(target.mesh.position.x - fromX) || -1;
-    target.body.velocity.set(away * RUNNER_FEEL.dashSpeed * 0.4, RUNNER_FEEL.jumpSpeed * 0.4, 0);
+    target.body.velocity.set(away * FOX_FEEL.dashSpeed * 0.4, FOX_FEEL.jumpSpeed * 0.4, 0);
     return true;
   }
 
@@ -71,9 +71,9 @@ export class Checkpoints {
     this.respawns += 1;
   }
 
-  /** Out of hearts: the runner is put back with a full set, which is this game's only failure. */
+  /** Out of hearts: the fox is put back with a full set, which is this game's only failure. */
   restore(): void {
     this.hearts = this.maxHearts;
-    this.#invulnerable = RUNNER_FEEL.invulnerabilityTime;
+    this.#invulnerable = FOX_FEEL.invulnerabilityTime;
   }
 }

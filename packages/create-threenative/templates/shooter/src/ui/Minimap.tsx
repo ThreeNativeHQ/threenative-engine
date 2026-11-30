@@ -76,13 +76,13 @@ export function Minimap({
         role="img"
         aria-label={`Town map: the player, their view cone, and ${blips.filter((b) => b.alive).length} soldiers still standing`}
       >
-        <title>Arena map</title>
+        <title>Bayview town map</title>
         <defs>
-          <clipPath id="arena-map-disc">
+          <clipPath id="bayview-map-disc">
             <circle cx="0" cy="0" r="49" />
           </clipPath>
         </defs>
-        <g clipPath="url(#arena-map-disc)">
+        <g clipPath="url(#bayview-map-disc)">
           {/* Sea east of the deck edge, and the dock pier reaching into it. */}
           <rect
             x={schematic.sea.edgeX}

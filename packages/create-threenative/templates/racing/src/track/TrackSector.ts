@@ -100,7 +100,7 @@ export class TrackSector {
       this.#offRoadTime = 0;
       return true;
     }
-    // Off the surface is a run wide; **below** it is a car with no world under its wheels. The ground
+    // Off the surface is a run wide; **below** it is a car with no world under its wheels. The grass
     // is a collider now, so this is the last-resort net for a jump or a future gap, caught the tick
     // it happens rather than after the run-wide delay, which by then is seconds of falling.
     const ground = this.#groundAt?.(position.x, position.z);

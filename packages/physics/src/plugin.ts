@@ -62,9 +62,13 @@ export interface IPhysicsContext {
   remove(body: PhysicsBody3D): void;
   addArea(area: Area3D): void;
   removeArea(area: Area3D): void;
-  addBuoyancy(buoyancy: Buoyancy3D): void;
-  removeBuoyancy(buoyancy: Buoyancy3D): void;
+  /** A fixed-step fluid force (`Buoyancy3D`, `FluidForce3D`), applied before each backend step. */
+  addBuoyancy(buoyancy: IFixedStepForce): void;
+  removeBuoyancy(buoyancy: IFixedStepForce): void;
 }
+
+/** What the fixed step calls on a fluid force: apply before the backend step, dispose at exit. */
+export type IFixedStepForce = Pick<Buoyancy3D, "apply" | "dispose">;
 
 export type PhysicsPlugin = IGamePluginHooks<Record<string, unknown>, IPhysicsContext>;
 
@@ -131,7 +135,7 @@ export function rapier(options: IPhysicsOptions = {}): PhysicsPlugin {
   const bodies = new Set<PhysicsBody3D>();
   const bodiesById = new Map<number, PhysicsBody3D>();
   const areas = new Map<number, Area3D>();
-  const buoyancies = new Set<Buoyancy3D>();
+  const buoyancies = new Set<IFixedStepForce>();
   const areaMembershipBuffers = new Map<number, IAreaMembershipBuffers>();
   const kinematicMotions = new Map<
     number,

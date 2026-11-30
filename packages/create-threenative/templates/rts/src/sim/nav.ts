@@ -232,8 +232,6 @@ export function findRoute(
         if (mask[id] || closed[id] || (dx && dz && (mask[cz * size + x] || mask[z * size + cx]))) {
           continue;
         }
-        // Zero Hour astar-pathfinding-grid uses the same orthogonal/diagonal step weighting.
-        // GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPathfind.cpp:1691.
         const cost = (costs[cur] ?? Number.POSITIVE_INFINITY) + (dx && dz ? Math.SQRT2 : 1);
         if (cost >= (costs[id] ?? Number.POSITIVE_INFINITY)) continue;
         costs[id] = cost;

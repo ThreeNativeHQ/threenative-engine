@@ -1,7 +1,7 @@
 import { useUiState } from "@threenative/ui";
 import type { GameState } from "../state.js";
 
-// The controls card sits in the top-right corner, where the follow camera never puts the hero (she
+// The controls card sits in the top-right corner, where the follow camera never puts Wren (she
 // stands in the lower middle of the frame). `scenes/Play.ts` checks that against `HINT`.
 export function Menu() {
   if (useUiState<GameState>() === undefined) return null;

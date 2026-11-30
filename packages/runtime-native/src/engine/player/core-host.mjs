@@ -10,8 +10,18 @@ const timers = new Map();
 const listeners = new Map();
 const held = new Set();
 
+// The canvas is the player's drawing buffer (`--width`/`--height`, a resized window): the player owns the
+// window, so a write (three's setSize) changes nothing and a read answers the real size.
+const surface = () => globalThis.tn.surfaceSize();
+const ignoreWrite = () => {};
 export const canvas = {
-  width: 1280, height: 720, clientWidth: 1280, clientHeight: 720, parentElement: null,
+  get width() { return surface().width; },
+  set width(_) { ignoreWrite(); },
+  get height() { return surface().height; },
+  set height(_) { ignoreWrite(); },
+  get clientWidth() { return surface().width; },
+  get clientHeight() { return surface().height; },
+  parentElement: null,
   addEventListener(type, callback) {
     if (!listeners.has(type)) listeners.set(type, new Set());
     listeners.get(type).add(callback);
@@ -57,7 +67,17 @@ const runnerAttached = () => globalThis.TN_PLAYTEST_ENDPOINT !== undefined;
 // Frame callbacks follow the presented frame, never the 60 Hz tick: one callback per drawn frame, as a page's
 // requestAnimationFrame. Flushing them per catch-up tick ran core's whole frame (update, matrix walk, cull)
 // up to five times per drawn frame, and each pass made the next frame later (PRD-610).
+// A window the person resized reaches core's viewport (camera aspect) before the next frame draws.
+const resizeCallbacks = new Set();
+let lastSize = "";
 globalThis.tn.onFrame((frameMs) => {
+  const { width, height } = surface();
+  const size = `${width}x${height}`;
+  if (size !== lastSize) {
+    const first = lastSize === "";
+    lastSize = size;
+    if (!first) for (const callback of [...resizeCallbacks]) callback();
+  }
   const pending = [...frames.values()];
   frames.clear();
   for (const callback of pending) callback(frameMs);
@@ -140,13 +160,20 @@ globalThis.tn.onUpdate((dt) => {
   audio.updateAudio();
 });
 
-const readSize = () => ({ width: canvas.width, height: canvas.height, aspect: canvas.width / canvas.height });
+const readSize = () => {
+  const { width, height } = surface();
+  return { width, height, aspect: width / height };
+};
+const observeResize = (_canvas, resize) => {
+  resizeCallbacks.add(resize);
+  return () => resizeCallbacks.delete(resize);
+};
 export const platform = {
   // The player's navigator.getGamepads (v8_main.cpp: scePad on PS4, SDL3 on desktop) in the W3C standard mapping.
   input: () => globalThis.navigator?.getGamepads?.() ?? [],
   inputTarget: canvas,
-  renderer: { createCanvas: () => canvas, hasWebGPU: () => true, readSize: () => [1280, 720], observeResize: () => () => {} },
-  viewport: { readSize, observeResize: () => () => {} },
+  renderer: { createCanvas: () => canvas, hasWebGPU: () => true, readSize: () => [canvas.width, canvas.height], observeResize },
+  viewport: { readSize, observeResize },
   mountCanvas() {},
   unmountCanvas() {},
 };

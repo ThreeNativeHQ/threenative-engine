@@ -58,6 +58,12 @@ const RENDER_PORTABLE_CORE_SYMBOLS: ReadonlySet<string> = new Set([
   // PRD-632: Unreal's Substrate slab diffuse is the default look of a rough surface; the game turns it
   // off per material (`material.roughDiffuse = false`) or per tree (`useRoughDiffuse(root, false)`).
   "useRoughDiffuse",
+  // PRD-943: the cross-section sweep every hand-written car body, fuselage and trunk rebuilt moved
+  // into the bake kit. It decides nothing: the sections carry every dimension, so a game changes
+  // the shape completely without editing package code. It is reachable through `core/bake`, and
+  // only a name on this list is admitted from there.
+  "loftSections",
+  "ILoftSection",
   // PRD-833: the environment measure-and-sample mechanism moved out of the twelve kits that held
   // byte-identical copies. None of it decides how anything looks — it reads the scene's own
   // environment and refuses by name — so it is reachable from its own subpath. The backlight is NOT
@@ -69,6 +75,13 @@ const RENDER_PORTABLE_CORE_SYMBOLS: ReadonlySet<string> = new Set([
 // whitelisted symbol is the same admission as importing it, whether the file uses it or passes it on.
 /** The one core subpath a kit's `src/render/` may import from; its entry file is the whole list. */
 const RENDER_ENVIRONMENT_SUBPATH = "core/render/environment";
+
+/**
+ * The core subpaths that carry a mechanism a render source may name, each still gated per symbol by
+ * `RENDER_PORTABLE_CORE_SYMBOLS`: `core/bake` also exports the node-side exporter and the material
+ * factories, and a kit that reached for those in render source would not be plain Three.js.
+ */
+const RENDER_PORTABLE_CORE_SUBPATHS: ReadonlySet<string> = new Set(["core", "core/bake"]);
 
 const FRAMEWORK_IMPORT =
   /(?:import|export)\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']@threenative\/([^"']+)["'];?/gu;
@@ -99,7 +112,7 @@ function withoutPortableImports(source: string): string {
     if (specifier === RENDER_ENVIRONMENT_SUBPATH) return "";
     const names = importedNames(clause);
     if (names.length === 0) return statement;
-    if (specifier !== "core") return statement;
+    if (!RENDER_PORTABLE_CORE_SUBPATHS.has(specifier)) return statement;
     return names.every((name) => RENDER_PORTABLE_CORE_SYMBOLS.has(name)) ? "" : statement;
   });
 }
@@ -153,7 +166,7 @@ async function checkEntityRegistry(root: string): Promise<string[]> {
   return findings;
 }
 
-async function checkScaffoldHygiene(root: string): Promise<string[]> {
+export async function checkScaffoldHygiene(root: string): Promise<string[]> {
   const templateRoot = path.join(root, "packages/create-threenative/templates");
   if (!existsSync(templateRoot)) return [];
   const findings: string[] = [];

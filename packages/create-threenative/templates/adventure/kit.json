@@ -1,7 +1,7 @@
 {
   "name": "adventure",
-  "title": "Action adventure",
-  "blurb": "A grey-grid clearing and dungeon in the style of Ocarina of Time: lock-on sword combat, combo, spin attack, shield, ledge climb, a block-and-switch puzzle, a small key and a boss. Reference game: Ocarina of Time.",
+  "title": "Lantern Vale",
+  "blurb": "Wren crosses a sunlit clearing and a three-room moss dungeon with lock-on sword combat, a shield, a block-and-switch puzzle, a small key and the Stone Warden mini-boss.",
   "genre": "adventure",
   "aliases": ["zelda", "ocarina", "action-adventure", "adventure"],
   "kit": true,

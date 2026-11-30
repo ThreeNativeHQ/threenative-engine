@@ -33,11 +33,11 @@ export function setupCamera(camera: PerspectiveCamera): void {
  * metre below the hull's own waterline, the line of sight to the keel clears it, and the whole
  * bottom of the boat hangs in the air in front of the sea behind it.
  */
-const CHASE = { astern: 8.8, height: 5.6, starboard: 2.3 } as const;
+const CHASE = { astern: 8.8, height: 4.3, starboard: 2.3 } as const;
 /** How far ahead of the bow the camera looks, so the next mark is in frame before it is reached. */
 const LEAD = 5.2;
 /** Where the lens looks, above the sea beside the hull. Together with the offset this is the horizon. */
-const AIM = 2.1;
+const AIM = 1.9;
 /** The least water the camera keeps under it, in metres. */
 const FREEBOARD = 1.5;
 

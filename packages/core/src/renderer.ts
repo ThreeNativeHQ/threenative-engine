@@ -1854,11 +1854,15 @@ function addResizeHandling(
   const resize = () => {
     let [width, height] =
       source?.readSize(renderer.domElement) ?? readCanvasSize(renderer.domElement);
+    // When the buffer equals the layout (ratio 1, scale 1), an echo and a real layout read the same
+    // and nothing compounds: pinning then froze a CSS-sized canvas at its boot size (Midway's
+    // fullscreen left a band under the game).
     if (
       layout !== undefined &&
       applied !== undefined &&
       width === applied[0] &&
-      height === applied[1]
+      height === applied[1] &&
+      (applied[0] !== layout[0] || applied[1] !== layout[1])
     ) {
       [width, height] = layout;
       // The echo proves the canvas has no size of its own, so the page would show it at its buffer:

@@ -275,7 +275,7 @@ export const BURSTS = {
   streak: { emitter: "sparkle", count: 3, shape: [0.2, 0.1, 0.15] },
   coin: { emitter: "sparkle", count: 14, shape: [2.4, 3.5, 0.2] },
   gem: { emitter: "sparkle", count: 22, shape: [3, 4, 0.3] },
-  star: { emitter: "sparkle", count: 60, shape: [4.5, 6, 0.4] },
+  seed: { emitter: "sparkle", count: 60, shape: [4.5, 6, 0.4] },
   glint: { emitter: "sparkle", count: 1, shape: [0.3, 0.8, 0.35] },
   pollen: { emitter: "pollen", count: 3, shape: [0.5, 0.35, 14] },
 } as const satisfies Record<

@@ -1,16 +1,22 @@
-import { type ICtx, normaliseToMetres, softCircleDataTexture } from "@threenative/core";
+import {
+  AnimationPlayer,
+  type ICtx,
+  normaliseToMetres,
+  softCircleDataTexture,
+} from "@threenative/core";
 import type { IPhysicsContext } from "@threenative/physics";
 import {
   AdditiveBlending,
+  type AnimationClip,
   Box3,
-  BoxGeometry,
   CircleGeometry,
   ConeGeometry,
   Group,
+  type Material,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
+  type Object3D,
   type PerspectiveCamera,
   PlaneGeometry,
   PointLight,
@@ -22,8 +28,7 @@ import { FIRST_PERSON } from "../render/camera.js";
 import { PooledBillboards } from "../render/pooled-billboards.js";
 import { scale } from "../render/scale.js";
 import type { GameState } from "../state.js";
-import { buildRifle } from "./Enemy.js";
-import { WALK_SPEED } from "./FpsPlayer.js";
+import { SPRINT_SPEED, WALK_SPEED } from "./FpsPlayer.js";
 
 type GameCtx = ICtx<GameState, IPhysicsContext>;
 
@@ -31,23 +36,56 @@ export const MAGAZINE = 30;
 export const RESERVE = 90;
 const RELOAD_SECONDS = 0.7;
 /**
- * 600 rounds a minute, the AK's cyclic rate: Counter-Strike 1.6's cycle is 0.0955 s
- * (rehlds/ReGameDLL_CS@1f16a7f regamedll/dlls/wpn_shared/wpn_ak47.cpp:85, card `rifle-spread-accuracy`),
- * rounded to 0.1 s so it lands on the 60 Hz step. The trigger is held, not tapped: the scene reads
+ * 600 rounds a minute, the AK's cyclic rate. The trigger is held, not tapped: the scene reads
  * `input.pressed("fire")` and this cooldown is what turns a held button into a cadence.
  */
 const CYCLIC_SECONDS = 0.1;
 
 /**
- * Hip and aimed rest poses, in camera space. The viewmodel is the soldier's five-box rifle
- * (`buildRifle`) plus a sight, built pointing +z with its origin at the grip, so the only fixed
- * correction is a half turn; everything else is pose.
+ * Hip and aimed rest poses, in camera space. The shipped viewmodel is authored
+ * at life scale pointing +z with its origin at the shoulder, so the only fixed
+ * correction is a half turn; everything else is pose. The asset must keep float skinned
+ * positions: a quantized re-encode folds its scale into the inverse-bind matrices and renders
+ * the forearm as a sleeve filling the screen, whatever this pose says.
  */
-const HIP = { x: 0.2, y: -0.2, z: -0.45, pitch: -0.03, yaw: 0.12, roll: 0.04 };
-const AIM_Z = -0.5;
+const HIP = { x: 0.22, y: -0.29, z: -0.15, pitch: -0.03, yaw: 0.12, roll: 0.04 };
+/** Measured on the shipped viewmodel's ADS capture: scope body spans 190..455 px, window center at ~265 px down from top. */
+const SIGHT_WINDOW_FROM_TOP = 0.28;
+const AIM_Z = -0.16;
 const ZERO_DISTANCE = 25;
 const MAX_CONVERGENCE_DEGREES = 8;
 const UP = new Vector3(0, 1, 0);
+/** Below this share of a gait's speed the clip stops slowing: a crawl still reads as a walk. */
+const MIN_LOCOMOTION_RATE = 0.6;
+
+export type LocomotionClip = "Idle" | "Walk" | "Run";
+
+export interface ILocomotion {
+  readonly clip: LocomotionClip;
+  /** Playback rate: the authored rate at full gait speed, slower below it, never faster. */
+  readonly timeScale: number;
+  /** Fraction of the procedural sway and bob that survives beside the clip. */
+  readonly bobScale: number;
+}
+
+/**
+ * The clip, rate and procedural-bob weight for a body speed.
+ *
+ * Walking plays Walk and only a sprint plays Run, each at its authored rate (about 1.2 and 1.5
+ * cycles a second) at full gait speed and slower while the body eases in. Never faster: the
+ * hands are the closest thing on screen, and a sped-up cycle reads as a seizure, not as speed.
+ * While a locomotion clip plays it owns the motion, so the procedural bob is off; two unrelated
+ * oscillations on the same hands beat against each other.
+ */
+export function locomotion(speed: number, sprinting: boolean): ILocomotion {
+  if (speed <= WALK_SPEED * 0.05) return { bobScale: 1, clip: "Idle", timeScale: 1 };
+  // Run only once the body is actually past walking pace; the key alone at a standstill is not a gait.
+  const run = sprinting && speed >= WALK_SPEED;
+  const gaitSpeed = run ? SPRINT_SPEED : WALK_SPEED;
+  const timeScale = MathUtils.clamp(speed / gaitSpeed, MIN_LOCOMOTION_RATE, 1);
+  return { bobScale: 0, clip: run ? "Run" : "Walk", timeScale };
+}
+
 export type AimRay = { origin: Vector3; direction: Vector3 };
 
 export class Rifle {
@@ -73,6 +111,13 @@ export class Rifle {
   #sway = 0;
   #lowered = 0;
 
+  #animation: AnimationPlayer | undefined;
+  /** Clip seconds the playing clip advanced, and the game seconds that took, since it started. */
+  #handsClip: string | undefined;
+  #handsClipSeconds = 0;
+  #handsSeconds = 0;
+  #clips: ReadonlySet<string>;
+  #shootFor = 0;
   #camera: PerspectiveCamera;
   #barrelTipLocal = new Vector3();
   #geometryTipLocal = new Vector3();
@@ -83,49 +128,49 @@ export class Rifle {
   #hasAimRay = false;
   #viewmodelLength = 0;
 
-  constructor(camera: PerspectiveCamera, scene: ThreeScene) {
+  constructor(
+    camera: PerspectiveCamera,
+    viewmodel: Object3D,
+    clips: readonly AnimationClip[],
+    scene: ThreeScene,
+  ) {
     this.#camera = camera;
-    const viewmodel = buildRifle();
-    viewmodel.name = "rifle-viewmodel";
-    // The soldier's rifle has no sight, so the viewmodel carries one: an open frame on the receiver
-    // (four bars around a window the target shows through), named for the optic lookup below and
-    // for the red dot that sits in its middle. The stock is left off: aimed, it would hide the target.
-    viewmodel.getObjectByName("stock")?.removeFromParent();
-    const sight = new Group();
-    sight.name = "sight";
-    sight.position.set(0, 0.085, 0.1);
-    const barMaterial = new MeshStandardMaterial({
-      color: 0x1b1d20,
-      roughness: 0.5,
-      metalness: 0.5,
-    });
-    for (const [width, height, x, y] of [
-      [0.05, 0.005, 0, 0.0225],
-      [0.05, 0.005, 0, -0.0225],
-      [0.005, 0.04, 0.0225, 0],
-      [0.005, 0.04, -0.0225, 0],
-    ] as const) {
-      const bar = new Mesh(new BoxGeometry(width, height, 0.012), barMaterial);
-      bar.position.set(x, y, 0);
-      sight.add(bar);
-    }
-    viewmodel.add(sight);
+    // Asset scenes are cached between restarts. Reset the outer transform before measuring so a
+    // previous normalisation cannot compound into a giant weapon on the second run.
+    viewmodel.removeFromParent();
+    viewmodel.position.set(0, 0, 0);
+    viewmodel.rotation.set(0, 0, 0);
+    viewmodel.scale.setScalar(1);
     normaliseToMetres(viewmodel, { axis: "longest", metres: scale.rifleLength });
     viewmodel.traverse((object) => {
       object.castShadow = false;
       object.receiveShadow = false;
       object.frustumCulled = false;
-      // The viewmodel is drawn over the world, so nothing in the arena can clip it.
+      // The viewmodel is drawn over the world, so nothing in the yard can clip it.
       const mesh = object as Mesh;
       if (mesh.isMesh === true) mesh.renderOrder = 20;
+      // The scope glass is 58% opaque dark navy. It makes the view center black while aiming.
+      // Alpha test keeps only the opaque frame, so the window stays clear.
+      const material = mesh.material as Material | undefined;
+      if (material?.name === "Scope") {
+        material.alphaTest = 0.9;
+        material.transparent = false;
+        material.depthWrite = true;
+        material.needsUpdate = true;
+      }
     });
-    // The fixed half-turn faces the muzzle down the camera's -z; the barrel axis and tip below are
-    // measured after this transform, so no caller has to guess where the muzzle ends.
+    // The fixed half-turn is the authored asset correction; the barrel axis and tip below are
+    // measured after this transform, so no caller has to guess where the suppressor ends.
     const fit = new Group();
     fit.rotation.y = Math.PI;
     fit.add(viewmodel);
     this.group.add(fit);
     this.#measureBarrel(fit, viewmodel);
+    this.#clips = new Set(clips.map((clip) => clip.name));
+    if (clips.length > 0) {
+      this.#animation = new AnimationPlayer({ clips, root: fit });
+      this.#play("Idle", 0);
+    }
     this.group.renderOrder = 20;
     // A suppressed muzzle makes a tight, forward-pointing flame. The old 60 cm
     // camera-facing card sat well to the right of the visible suppressor and could
@@ -154,13 +199,13 @@ export class Rifle {
     this.#light = new PointLight(0xffc46a, 0, 6, 2);
     this.#light.position.copy(this.#barrelTipLocal);
     this.group.add(this.#light);
-    // The dot radius is 3 px at 1280x720 with the aim FOV. At the optic distance d, the view
+    // The dot radius is 1.75 px at 1280x720 with the aim FOV. At the optic distance d, the view
     // is 2 d tan(FOV / 2) meters tall. It spans 720 px, so one pixel is that height divided by 720.
     const opticDistance = -(AIM_Z + this.#opticLocal.z);
     const halfFov = MathUtils.degToRad(FIRST_PERSON.aimFov) / 2;
     const metresPerPixel = (2 * opticDistance * Math.tan(halfFov)) / 720;
     this.#reticle = new Mesh(
-      new CircleGeometry(3 * metresPerPixel, 16),
+      new CircleGeometry(1.75 * metresPerPixel, 16),
       new MeshBasicMaterial({
         color: 0xff2a2a,
         depthTest: false,
@@ -189,11 +234,11 @@ export class Rifle {
       renderOrder: 29,
     });
     camera.add(this.group);
-    this.#apply(0);
+    this.#apply(0, 0);
   }
 
   /** Measure the final-scale viewmodel in group space, including the visible suppressor tip. */
-  #measureBarrel(fit: Group, viewmodel: Group): void {
+  #measureBarrel(fit: Group, viewmodel: Object3D): void {
     fit.updateWorldMatrix(true, true);
     const worldBounds = new Box3().setFromObject(viewmodel);
     const fitInverse = fit.matrixWorld.clone().invert();
@@ -212,15 +257,62 @@ export class Rifle {
     );
     this.#geometryTipLocal.copy(tipInFit).applyMatrix4(fit.matrix);
     this.#barrelTipLocal.copy(this.#geometryTipLocal);
-    // The rifle's forward +z transformed through the fit's half-turn is the visible -z barrel axis.
+    // The asset's forward +z transformed through the fit's half-turn is the visible -z barrel
+    // axis. Object3D's +z convention makes this less error-prone than a hand-typed direction.
     this.#barrelAxisLocal.set(0, 0, 1).applyQuaternion(fit.quaternion).normalize();
     const size = fitBounds.getSize(new Vector3());
     this.#viewmodelLength = Math.max(size.x, size.y, size.z);
-    const optic = viewmodel.getObjectByName("sight");
-    if (optic === undefined) throw new Error("The rifle viewmodel lost its sight block.");
-    this.#opticLocal
-      .copy(fit.worldToLocal(optic.getWorldPosition(new Vector3())))
-      .applyMatrix4(fit.matrix);
+    let namedOptic: Object3D | undefined;
+    viewmodel.traverse((object) => {
+      if (namedOptic === undefined && /sight|optic|rail|dot/i.test(object.name))
+        namedOptic = object;
+    });
+    if (namedOptic !== undefined) {
+      this.#opticLocal
+        .copy(fit.worldToLocal(namedOptic.getWorldPosition(new Vector3())))
+        .applyMatrix4(fit.matrix);
+      return;
+    }
+
+    // This viewmodel has no optic node. Select the compact mesh at the top of the receiver as a
+    // geometric rail fallback; hands and the long receiver are deliberately excluded by size.
+    const overall = fitBounds.getSize(new Vector3());
+    const candidate = new Box3();
+    let bestScore = Number.POSITIVE_INFINITY;
+    viewmodel.traverse((object) => {
+      const mesh = object as Mesh;
+      if (mesh.isMesh !== true) return;
+      const world = new Box3().setFromObject(mesh);
+      const local = new Box3();
+      for (const x of [world.min.x, world.max.x]) {
+        for (const y of [world.min.y, world.max.y]) {
+          for (const z of [world.min.z, world.max.z]) {
+            local.expandByPoint(new Vector3(x, y, z).applyMatrix4(fitInverse));
+          }
+        }
+      }
+      const meshSize = local.getSize(new Vector3());
+      const compact = meshSize.y < overall.y * 0.5 && meshSize.z < overall.z * 0.35;
+      if (!compact || local.max.y < fitBounds.max.y - overall.y * 0.35) return;
+      const score = Math.abs(local.getCenter(new Vector3()).z - this.#barrelTipLocal.z * 0.28);
+      if (score < bestScore) {
+        bestScore = score;
+        candidate.copy(local);
+      }
+    });
+    if (bestScore < Number.POSITIVE_INFINITY) {
+      const center = candidate.getCenter(new Vector3());
+      center.y = candidate.max.y - (candidate.max.y - candidate.min.y) * SIGHT_WINDOW_FROM_TOP;
+      this.#opticLocal.copy(center).applyMatrix4(fit.matrix);
+    } else {
+      this.#opticLocal
+        .set(
+          (fitBounds.min.x + fitBounds.max.x) / 2,
+          fitBounds.max.y - overall.y * 0.16,
+          fitBounds.max.z - overall.z * 0.42,
+        )
+        .applyMatrix4(fit.matrix);
+    }
   }
 
   get ready(): boolean {
@@ -238,6 +330,8 @@ export class Rifle {
     this.ammo -= 1;
     this.shots += 1;
     this.#kick = 1;
+    this.#shootFor = 0.12;
+    this.#play("Shoot", 0.02);
     this.#flashLife = 0.045;
     (this.#flash.material as MeshBasicMaterial).opacity = 1;
     this.#flash.rotateOnAxis(this.#barrelAxisLocal, this.shots * 1.7);
@@ -288,6 +382,7 @@ export class Rifle {
     if (this.reloading || this.reserve <= 0 || this.ammo >= MAGAZINE) return;
     this.reloading = true;
     this.onMagOut?.();
+    this.#play("Reload", 0.05);
     ctx.after(RELOAD_SECONDS, () => {
       const moved = Math.min(MAGAZINE - this.ammo, this.reserve);
       this.ammo += moved;
@@ -296,6 +391,12 @@ export class Rifle {
       this.reloading = false;
       this.onMagIn?.();
     });
+  }
+
+  #play(name: string, fade = 0.14): void {
+    if (this.#animation === undefined || !this.#clips.has(name)) return;
+    if (this.#animation.current === name) return;
+    this.#animation.play(name, { fade });
   }
 
   converge(origin: Vector3, direction: Vector3): void {
@@ -332,7 +433,14 @@ export class Rifle {
     return (this.#flash.material as MeshBasicMaterial).opacity;
   }
 
-  update(dt: number, aiming: boolean, speed: number): void {
+  update(dt: number, aiming: boolean, speed: number, sprinting: boolean): void {
+    this.#shootFor = Math.max(0, this.#shootFor - dt);
+    const gait = locomotion(speed, sprinting);
+    if (this.reloading) this.#play("Reload");
+    else if (this.#shootFor > 0) this.#play("Shoot", 0.02);
+    else this.#play(gait.clip);
+    this.#syncPlayback(gait);
+    this.#advance(dt);
     this.decay(dt);
     // The sights drop while the magazine is out and come back up after.
     const wantLowered = this.reloading ? 1 : 0;
@@ -340,14 +448,21 @@ export class Rifle {
     this.#blend += ((aiming && !this.reloading ? 1 : 0) - this.#blend) * Math.min(1, dt * 12);
     const moving = Math.min(1, speed / WALK_SPEED);
     this.#sway += dt * (2.6 + moving * 4.4);
-    this.#apply(moving);
+    this.#apply(moving, gait.bobScale);
   }
 
-  #apply(moving: number): void {
+  #syncPlayback(gait: ILocomotion): void {
+    if (this.#animation === undefined || !this.#clips.has(gait.clip)) return;
+    this.#animation.mixer
+      .clipAction(this.#animation.clip(gait.clip))
+      .setEffectiveTimeScale(gait.timeScale);
+  }
+
+  #apply(moving: number, bobScale: number): void {
     const t = this.#blend;
     const hipMotion = 1 - t;
-    const bob = Math.sin(this.#sway) * 0.008 * (0.35 + moving) * hipMotion;
-    const bobY = Math.abs(Math.cos(this.#sway)) * 0.01 * (0.25 + moving) * hipMotion;
+    const bob = Math.sin(this.#sway) * 0.008 * (0.35 + moving) * hipMotion * bobScale;
+    const bobY = Math.abs(Math.cos(this.#sway)) * 0.01 * (0.25 + moving) * hipMotion * bobScale;
     const kick = this.#kick * this.#kick;
     this.group.position.set(
       HIP.x + (-this.#opticLocal.x - HIP.x) * t + bob,
@@ -377,8 +492,35 @@ export class Rifle {
     this.group.quaternion.premultiply(correction);
   }
 
+  /** Advance the hands and measure how fast the playing clip actually ran, wraps included. */
+  #advance(dt: number): void {
+    const animation = this.#animation;
+    if (animation === undefined) return;
+    const name = animation.current;
+    const action =
+      name === undefined ? undefined : animation.mixer.clipAction(animation.clip(name));
+    const before = action?.time ?? 0;
+    animation.update(dt);
+    if (action === undefined || dt <= 0) return;
+    if (name !== this.#handsClip) {
+      this.#handsClip = name;
+      this.#handsClipSeconds = 0;
+      this.#handsSeconds = 0;
+    }
+    const duration = action.getClip().duration;
+    let advanced = action.time - before;
+    if (advanced < 0 && duration > 0) advanced += duration;
+    this.#handsClipSeconds += advanced;
+    this.#handsSeconds += dt;
+  }
+
+  #handsRate(): number {
+    return this.#handsSeconds > 0 ? this.#handsClipSeconds / this.#handsSeconds : 1;
+  }
+
   debug(): {
     barrelAxisErrorDeg: number;
+    handsRate: number;
     flashOpacity: number;
     muzzleLocal: number[];
     tipGapToGeometry: number;
@@ -397,10 +539,15 @@ export class Rifle {
       tipGapToGeometry: this.#flash.position.distanceTo(this.#geometryTipLocal),
       opticScreen: { x: (optic.x + 1) / 2, y: (1 - optic.y) / 2 },
       viewmodelLength: this.#viewmodelLength,
+      // Clip seconds per game second the playing clip actually ran since it started. Above 1 is
+      // the hands sped past their authored cycle: stride sync once read the camera carrying them
+      // as walking and played them at up to 3x.
+      handsRate: this.#handsRate(),
     };
   }
 
   dispose(): void {
+    this.#animation?.dispose();
     this.group.removeFromParent();
   }
 }

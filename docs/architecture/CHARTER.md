@@ -290,6 +290,8 @@ the load and every response coefficient, and no renderer or GPU encoding is invo
 **`FlightModel`** (lift, drag, thrust, stall,
 control moments and the carrier-deck run for a fixed-wing aircraft; every mass, wing area, power,
 inertia, wind and damage multiplier comes from the game, which the model moves but never dresses);
+**`FluidField3D`** (closed-grid GPU gas transport, pressure projection and numeric density,
+temperature and velocity samplers, PRD-949; the game supplies and owns the volume renderer);
 **automatic discrete LOD** (error-driven level selection for a model the asset cook baked a
 `TN_discrete_lod` chain into: the loader builds index-only levels sharing the authored vertices and
 the engine swaps to the cheapest one the camera's projected error allows. It owns selection only —
@@ -623,7 +625,7 @@ with only cost caps is a brake with no steering wheel.
 ### 10a. Performance — the target, because "close to native" needs a number
 
 **Reference workload:** the `platformer` template, unmodified, as scaffolded. It is the reference
-template with the broadest scenario suite: 26 playtest files, and it is what a user actually
+template with the broadest scenario suite: 21 playtest files, and it is what a user actually
 receives. A performance claim measured on a spinning cube is not a performance claim.
 
 | Lane | Reference hardware | Budget |

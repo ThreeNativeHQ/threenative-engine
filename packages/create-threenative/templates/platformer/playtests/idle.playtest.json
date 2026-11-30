@@ -31,17 +31,9 @@
     "components": [
       {
         "entity": "player",
-        "component": "clip",
-        "atSteps": [
-          {
-            "label": "run",
-            "equals": "Jog_Fwd_Loop"
-          },
-          {
-            "label": "standing",
-            "equals": "Idle_Loop"
-          }
-        ]
+        "component": "standingSwing",
+        "lte": 0.05,
+        "allowTrivial": "0 until the fox stands; after a run, a fox standing still on the ground keeps its legs still, so the widest standing swing stays under 0.05 rad (3 degrees)."
       }
     ],
     "movement": {

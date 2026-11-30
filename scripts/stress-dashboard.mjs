@@ -22,6 +22,7 @@ const SHORT = {
   "threenative-threejs": "ThreeNative (three.js)",
   "three-vanilla": "Vanilla three.js",
   unreal: "Unreal",
+  godot: "Godot",
 };
 const SHADOW = { virtual: "VSM", plain: "plain sun" };
 
@@ -547,11 +548,11 @@ export function rankOf(value, values, margin = 0) {
 const bar = (fraction, cls) =>
   `<span class="score-track"><span class="score-fill ${cls}" style="width:${(Math.max(0, Math.min(1, fraction)) * 100).toFixed(1)}%"></span></span>`;
 
-/** The latest valid uncapped load 1 row of one Unreal setup. Each setup keeps its own bar: they are different pictures. */
-const unrealRow = (rows, ctx, setup) =>
+/** The latest valid uncapped load 1 row of one rival setup. Each setup keeps its own bar: they are different pictures. */
+const rivalRow = (rows, ctx, engine, setup) =>
   scoreboardRows(rows).findLast(
     (row) =>
-      row.engine === "unreal" &&
+      row.engine === engine &&
       flagsOf(row.variant).includes(setup) &&
       passOf(row) === "uncapped" &&
       isValid(row, ctx.loadVoid),
@@ -572,8 +573,10 @@ function scoreGroups(rows, ctx) {
       "Virtual shadows",
       [
         ["ThreeNative (Wasm)", virtual.baseline],
-        ["Unreal 5.8.3, no Lumen", unrealRow(rows, ctx, "tnmatched")],
-        ["Unreal 5.8.3, stock (Lumen on)", unrealRow(rows, ctx, "stock")],
+        ["Unreal 5.8.3, no Lumen", rivalRow(rows, ctx, "unreal", "tnmatched")],
+        ["Unreal 5.8.3, stock (Lumen on)", rivalRow(rows, ctx, "unreal", "stock")],
+        // PRD-944: Godot's four sun cascades are camera-centred levels, as the clip levels are.
+        ["Godot 4.7, matched look", rivalRow(rows, ctx, "godot", "tnmatched")],
       ],
     ],
   ];
@@ -655,7 +658,7 @@ export function verdictStrip(verdict) {
 }
 
 /** One bar per engine on the same scene. A group ranks only engines with the same shadow technique. */
-function scorePanel(rows, ctx) {
+function scorePanel(rows, ctx, comparison) {
   const groups = scoreGroups(rows, ctx);
   /** What a reader sees: the rounded score, the rounded share of each goal. Equal numbers are a tie. */
   const shown = (row) => {
@@ -696,12 +699,17 @@ function scorePanel(rows, ctx) {
     })
     .join("");
   const { stale, ageHours } = verdictOf(rows, ctx);
-  return `<figure class="card mb-3"><figcaption>Engine score <span class="dim">(uncapped, load 1, same scene, ${esc(gpuOf(scoreboardRows(rows).at(-1) ?? {}) || "one")} GPU only: 100 = the 120 fps goal)</span>${stale ? ` <b>⚠️ STALE: these rows are ${ageHours} h old, the current engine has no score yet</b>` : ""}</figcaption>
+  const historyAge = stale
+    ? ` <b>⚠️ STALE: these rows are ${ageHours} h old${comparison === undefined ? ", the current engine has no score yet" : ""}</b>`
+    : "";
+  return `<figure class="card mb-3" id="engine-score"><figcaption>Engine score <span class="dim">(uncapped, load 1, same scene, ${esc(gpuOf(scoreboardRows(rows).at(-1) ?? {}) || "one")} GPU only: 100 = the 120 fps goal)</span>${comparison === undefined ? historyAge : ""}</figcaption>
+${matchedRuntimeTable(comparison, rows)}
+${comparison === undefined ? "" : `<h3>Historical scores${historyAge}</h3>`}
 <div class="scroll"${stale ? ' style="opacity:.5"' : ""}><table class="t score"><thead><tr><th>Engine</th><th>Score</th><th class="n">/100</th>${SCORE_PARTS.map(({ short, weight }) => `<th class="n">${esc(short)} <span class="dim">${weight}%</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
 <p class="mt-1 text-[11px] text-dim">Green wins its group, yellow ties at the top, red loses, grey has nothing to compare with yet. Each timing earns goal / value, so half the speed earns half its points, capped at the goal. The small bar under a value is its share of the goal. Compare only inside one group: the groups have different shadow work. Unreal stock also pays for Lumen, a richer picture.</p></figure>`;
 }
 
-function overviewTab(rows, ctx, extra, goals) {
+function overviewTab(rows, ctx, extra, goals, comparison) {
   const lanes = [];
   for (const shadow of ["virtual", "plain"])
     for (const pass of PASSES) lanes.push(laneOf(rows, ctx, shadow, pass));
@@ -733,7 +741,7 @@ function overviewTab(rows, ctx, extra, goals) {
         `<tr><td>${laneName(lane)}</td><td>${lane.pass}</td>${cell(lane.baseline)}${cell(lane.kept)}${lane.shadow === "plain" ? cell(lane.vanilla) : `<td class="dim">no equivalent</td>`}${verdict(lane)}</tr>`,
     )
     .join("")}</tbody></table></div>`;
-  return `${scorePanel(rows, ctx)}<div class="grid items-start gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+  return `${scorePanel(rows, ctx, comparison)}<div class="grid items-start gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
 <figure class="card"><figcaption>120 fps goal ladder · presented p95 <span class="dim">(ms, load 1)</span></figcaption>${ladder(lanes)}<p class="mt-1 text-[11px] text-dim"><span style="color:var(--s1)">●</span> latest develop baseline · <span style="color:var(--ok)">◆</span> best kept arm · <span style="color:var(--s3)">■</span> vanilla three.js (plain sun only) · rungs 8.33 / 11.1 / 16.67 ms</p></figure>
 <div><h2>Where it stands</h2>${table}<p class="mt-1 text-[11px] text-dim">VSM is <code>?stress</code>; plain sun is <code>?stress&amp;plainShadow</code>; play adds <code>&amp;play</code> (textured materials, mesh variety, a street camera, object churn). A vsync pass floors at 16.7 ms on a 60 Hz display, so only the uncapped pass can show 90 or 120 fps. Baseline is the latest <code>develop</code>, <code>head</code> or <code>stack*</code> arm.</p></div></div>
 ${extra}
@@ -869,6 +877,46 @@ function ledgerTab(rows, ctx) {
 <div class="scroll tall"><table class="t ledger"><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="24" class="dim">pending</td></tr>`}</tbody></table></div></div>`;
 }
 
+/** Each runtime pair uses its own frame clock. Historical rows stay outside the ranking. */
+function matchedRuntimeTable(comparison, rows) {
+  if (comparison === undefined) return "";
+  const metrics = (arm) => {
+    if (![arm?.fps, arm?.p95Ms].every((value) => Number.isFinite(value) && value > 0))
+      throw new Error("Matched runtime results need finite positive FPS and p95");
+    return `${arm.fps.toFixed(2)} / ${arm.p95Ms.toFixed(3)} ms`;
+  };
+  const pairedRow = (label, clock, { threeNative, godot }) => {
+    const threeNativeMetrics = metrics(threeNative);
+    const godotMetrics = metrics(godot);
+    const delta = (mine, theirs) => {
+      const percent = ((mine / theirs - 1) * 100).toFixed(1);
+      return `${Number(percent) > 0 ? "+" : ""}${percent}%`;
+    };
+    const result =
+      threeNative.fps > godot.fps && threeNative.p95Ms <= godot.p95Ms
+        ? "ThreeNative leads"
+        : godot.fps > threeNative.fps && godot.p95Ms <= threeNative.p95Ms
+          ? "Godot leads"
+          : "Split result";
+    return `<tr><th scope="row">${label}<small class="d">${clock}</small></th><td class="n">${threeNativeMetrics}</td><td class="n">${godotMetrics}</td><td>${result}<small class="d">${delta(threeNative.fps, godot.fps)} FPS · ${delta(threeNative.p95Ms, godot.p95Ms)} p95 for ThreeNative</small></td></tr>`;
+  };
+  const { native, web, isolatedMsaa, unrealRow } = comparison;
+  const historical = rows.find((row) => row.id === unrealRow && row.engine === "unreal");
+  const reference =
+    historical === undefined
+      ? ""
+      : `<p class="dim">Historical Unreal 5.8.3 #${historical.id} · ${metrics({ fps: historical.metrics.fps, p95Ms: historical.metrics.presentedP95Ms })} · ${Math.round(historical.seconds)}-second windows</p>`;
+  return `<section data-matched-runtime><h3>Matched ThreeNative vs Godot</h3>
+<p class="dim">Ryzen 9 5900X · RTX 2080 · 1280×720 · 4× MSAA · 30-second steady windows</p>
+<div class="scroll"><table class="t"><thead><tr><th scope="col">Runtime</th><th scope="col" class="n">ThreeNative FPS / p95</th><th scope="col" class="n">Godot 4.7.1 FPS / p95</th><th scope="col">Result</th></tr></thead><tbody>
+${pairedRow("Native desktop", "Vulkan present intervals", native)}
+${pairedRow("Browser · Wasm vs Godot Web", "Browser frame-start intervals", web)}
+</tbody></table></div>
+<p class="dim">Isolated native 4× MSAA trial · ${metrics(isolatedMsaa)} · Experimental</p>
+${reference}
+<p class="dim"><a href="https://github.com/ThreeNativeHQ/threenative-engine/pull/821">PRD-945 benchmark evidence</a></p></section>`;
+}
+
 /** Tabs, filters and sorting. No template placeholders or backticks: this string is embedded as written. */
 const SCRIPT = `
 const tabs=[...document.querySelectorAll('[role=tab]')],panels=[...document.querySelectorAll('[data-panel]')];
@@ -958,7 +1006,7 @@ export function renderDashboard(ledger, now, ctx, parts) {
 <header class="mb-2 flex flex-wrap items-baseline gap-x-3"><h1 class="m-0 text-lg font-semibold">Stress lab</h1><span class="text-[11.5px] text-dim">${esc(parts.header)} Snapshot ${esc(now.toISOString())}.</span></header>
 <p class="m-0 mb-2 text-[11px] text-dim">${esc(stats)}. The <code>pnpm dashboard</code> Stress lab tab renders <code>docs/stress-loop/ledger.json</code> on each load.</p>
 <nav class="mb-3 flex overflow-x-auto border-b border-line" role="tablist" aria-label="Stress lab sections">${nav}</nav>
-<section data-panel="overview">${overviewTab(rows, ctx, parts.overview, parts.goals)}</section>
+<section data-panel="overview">${overviewTab(rows, ctx, parts.overview, parts.goals, ledger.matchedRuntime)}</section>
 <section data-panel="ramp" hidden>${rampTab(rows, ctx)}</section>
 <section data-panel="arms" hidden>${armsTab(rows, ctx, parts.comparison)}</section>
 <section data-panel="ledger" hidden>${ledgerTab(rows, ctx)}</section>

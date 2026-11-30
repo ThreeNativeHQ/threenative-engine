@@ -2,7 +2,7 @@ import type { Group, PerspectiveCamera, Vector3 } from "three";
 import { Box3, MathUtils, Mesh, Vector3 as V3 } from "three";
 import { createReticle } from "../render/creatures.js";
 
-/** Anything the hero can lock onto and cut: Mosslings, the Warden, the practice dummies. */
+/** Anything Wren can lock onto and cut: Mosslings, the Warden, the practice dummies. */
 export interface ITarget {
   readonly id: string;
   readonly mesh: Group;

@@ -1,60 +1,27 @@
-// The board uses the clear procedural atmosphere as backdrop and indirect light.
+// Generated for you. This is ordinary Three.js — edit or delete it freely.
+//
+// The sky photograph (`assets/sky.jpg`, Poly Haven's "Kloofendal 48d Partly Cloudy (Pure Sky)" by Greg
+// Zaal and Jarod Guest, CC0) is the *environment* here, not the backdrop: it lights and reflects, and
+// the diorama floats in a dark green void, so a photographed cloud never competes with the board.
+// Swap the file for any equirectangular image, or delete the environment line for a fully lit-by-lamps look.
 import {
-  DataTexture,
+  Color,
   EquirectangularReflectionMapping,
   Fog,
-  LinearFilter,
   SRGBColorSpace,
   type Scene,
-  Vector3,
+  type Texture,
 } from "three";
-import { SUN_ILLUMINANCE, SUN_KELVIN, bakeSkyRadiance, temperatureColour } from "./atmosphere.js";
 import { palette } from "./palette.js";
 
-export const SUN_DIRECTION = new Vector3(-18, 30, 17).normalize();
+/** How much of the sky's light reaches the board. The JPEG holds radiance x 0.4; 0.7 keeps the sun, not the sky, the main light so shade reads deep (PRD-723). */
+const ENVIRONMENT = 0.7;
 
-const RADIANCE_RANGE = 4;
-const environments = new Map<boolean, DataTexture>();
-
-function bakeEnvironment(softwareAdapter: boolean): DataTexture {
-  const width = softwareAdapter ? 32 : 64;
-  const height = width / 2;
-  const radiance = bakeSkyRadiance(SUN_DIRECTION, width, height, true);
-  const tint = temperatureColour(SUN_KELVIN);
-  const pixels = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const source = (y * width + x) * 3;
-      const target = ((height - y - 1) * width + x) * 4;
-      for (let channel = 0; channel < 3; channel += 1) {
-        const value = Math.min(
-          1,
-          ((radiance[source + channel] ?? 0) * (tint[channel] ?? 0) * SUN_ILLUMINANCE) /
-            RADIANCE_RANGE,
-        );
-        const srgb = value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
-        pixels[target + channel] = Math.round(255 * srgb);
-      }
-      pixels[target + 3] = 255;
-    }
-  }
-  const texture = new DataTexture(pixels, width, height);
-  texture.mapping = EquirectangularReflectionMapping;
-  texture.colorSpace = SRGBColorSpace;
-  texture.minFilter = texture.magFilter = LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-export function setupSky(scene: Scene, softwareAdapter = false): void {
-  let environment = environments.get(softwareAdapter);
-  if (environment === undefined) {
-    environment = bakeEnvironment(softwareAdapter);
-    environments.set(softwareAdapter, environment);
-  }
-  scene.background = environment;
-  scene.backgroundIntensity = RADIANCE_RANGE;
-  scene.environment = environment;
-  scene.environmentIntensity = RADIANCE_RANGE;
-  scene.fog = new Fog(palette.world.horizon, 75, 155);
+export function setupSky(scene: Scene, sky: Texture): void {
+  sky.mapping = EquirectangularReflectionMapping;
+  sky.colorSpace = SRGBColorSpace;
+  scene.background = new Color(palette.world.void);
+  scene.environment = sky;
+  scene.environmentIntensity = ENVIRONMENT;
+  scene.fog = new Fog(palette.world.void, 62, 130);
 }

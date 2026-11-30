@@ -81,13 +81,15 @@ export const reflector = defineReflector(globalThis.tsl.reflector, { Object3D, P
 
 // saturate, densityFogFactor, fog, context, velocity and materialReference: plain JS over the engine's TSL functions,
 // shared with the Wasm back end.
-export const { saturate, densityFogFactor, fog, context, velocity, materialReference } = defineTslExtras({
+export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float } = defineTslExtras({
   materialReferenceOpacity,
   get cameraNear() { return globalThis.tsl.cameraNear; },
   get cameraFar() { return globalThis.tsl.cameraFar; },
   clamp: (...args) => globalThis.tsl.clamp(...args),
   float: (value) => globalThis.tsl.float(value),
   linearDepth: () => globalThis.tsl.linearDepth(),
+  mx_noise_float,
+  vec3,
   vec4: (...args) => vec4(...args),
 });
 

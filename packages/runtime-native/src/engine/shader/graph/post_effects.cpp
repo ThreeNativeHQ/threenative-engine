@@ -430,15 +430,35 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
 // r185 DenoiseNode.setup, including its exact noise channel expression and rotation matrix.
 TN_WGSL_STRIPPED(kDenoise, R"WGSL(
 fn luma(color: vec3<f32>) -> f32 { return dot(color,vec3<f32>(0.2126,0.7152,0.0722)); }
-fn denoiseSample(center: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, coord: vec2<f32>, neighborNormal: vec3<f32>) -> vec4<f32> {
-    let texel = textureSampleLevel(t_input,smp_input,coord,0.0);
+fn denoiseTexel(coord: vec2<f32>) -> vec4<f32> {
+    var texel = textureSampleLevel(t_input,smp_input,coord,0.0);
+    if (aoFromHitShare) { texel.a = clamp(1.0-texel.a,0.0,1.0); }
+    return texel;
+}
+struct DenoiseTap { weighted: vec4<f32>, weight: vec2<f32> }
+fn denoiseSample(center: vec2<f32>, normal: vec3<f32>, position: vec3<f32>, clipPlane: vec4<f32>,
+                 clipW: vec4<f32>, coord: vec2<f32>, neighborNormal: vec3<f32>) -> DenoiseTap {
+    let texel = denoiseTexel(coord);
     let depth = sampleDepth(coord);
+    let facing = max(dot(normal,neighborNormal),0.0);
+    if (packedSsgi) {
+        // Reuse the depth and normal rejection for both channels. Evaluate the view-space plane
+        // directly in clip space to skip reconstructing each tap's full position.
+        let clip = vec4<f32>(vec2<f32>(coord.x,1.0-coord.y)*2.0-1.0,depth,1.0);
+        let facing2 = facing*facing;
+        var normalSimilarity = facing2*facing2*facing;
+        if (u.normalPhi != 5.0) { normalSimilarity = pow(facing,u.normalPhi); }
+        let depthSimilarity = max(1.0-abs(dot(clipPlane,clip)/dot(clipW,clip))/u.depthPhi,0.0);
+        let tapLuma = vec2<f32>(luma(texel.rgb),luma(vec3<f32>(texel.a)));
+        let w = max(vec2<f32>(1.0)-abs(tapLuma-center)/u.lumaPhi,vec2<f32>(0.0))*depthSimilarity*normalSimilarity;
+        return DenoiseTap(texel*vec4<f32>(w.x,w.x,w.x,w.y),w);
+    }
     let neighborPosition = viewPosition(coord,depth);
-    let normalSimilarity = pow(max(dot(normal,neighborNormal),0.0),u.normalPhi);
-    let lumaSimilarity = max(1.0-abs(luma(texel.rgb)-luma(center))/u.lumaPhi,0.0);
+    let normalSimilarity = pow(facing,u.normalPhi);
+    let lumaSimilarity = max(1.0-abs(luma(texel.rgb)-center.x)/u.lumaPhi,0.0);
     let depthSimilarity = max(1.0-abs(dot(position-neighborPosition,normal))/u.depthPhi,0.0);
     let w = lumaSimilarity*depthSimilarity*normalSimilarity;
-    return vec4<f32>(texel.rgb*w,w);
+    return DenoiseTap(vec4<f32>(texel.rgb*w,0.0),vec2<f32>(w,0.0));
 }
 @fragment fn main(@location(0) coord: vec2<f32>) -> @location(0) vec4<f32> {
     // sampleNormal's depth-derived fallback (nine depth loads) cost the filter about half its time by register
@@ -451,24 +471,29 @@ fn denoiseSample(center: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, coor
     let face = cross(dpdx(position),-dpdy(position));
     let own = sampleNormalRaw(coord);
     let n = select(face,own,dot(own,own)>0.0);
-    let texel = textureSampleLevel(t_input,smp_input,coord,0.0);
+    let texel = denoiseTexel(coord);
     if (depth>=1.0 || dot(n,n)==0.0) { return texel; }
     let normal = normalize(n);
+    let inverse = u._cameraProjectionMatrixInverse;
+    let clipW = vec4<f32>(inverse[0].w,inverse[1].w,inverse[2].w,inverse[3].w);
+    let clipPlane = vec4<f32>(normal,-dot(normal,position))*inverse;
+    let center = vec2<f32>(luma(texel.rgb),luma(vec3<f32>(texel.a)));
     let noiseUv = vec2<f32>(coord.x,1.0-coord.y)*vec2<f32>(textureDimensions(t_input))/vec2<f32>(textureDimensions(t_noise));
     let noise = textureSampleLevel(t_noise,smp_noise,noiseUv,0.0);
     let channel = i32((u.index-floor(u.index/4.0)*4.0)*2.0*3.141592653589793);
     let x = sin(noise[channel]); let y = cos(noise[channel]);
     let rotation = mat2x2<f32>(x,-y,x,y);
-    var totalWeight = 1.0; var denoised = texel.rgb;
+    var totalWeight = vec2<f32>(1.0); var denoised = texel;
     for (var i=0; i<16; i++) {
         let dir = samples[i];
         let offset = rotation*(dir.xy*(1.0+dir.z*(u.radius-1.0)))/vec2<f32>(textureDimensions(t_input));
         let tap = sampleNormalRaw(coord+offset);
-        let result = denoiseSample(texel.rgb,normal,position,coord+offset,select(normal,normalize(tap),dot(tap,tap)>0.0));
-        denoised += result.xyz; totalWeight += result.w;
+        let result = denoiseSample(center,normal,position,clipPlane,clipW,coord+offset,select(normal,normalize(tap),dot(tap,tap)>0.0));
+        denoised += result.weighted; totalWeight += result.weight;
     }
-    if (totalWeight>0.0) { denoised /= totalWeight; }
-    return vec4<f32>(denoised,texel.a);
+    if (packedSsgi) { return denoised/vec4<f32>(totalWeight.x,totalWeight.x,totalWeight.x,totalWeight.y); }
+    if (totalWeight.x>0.0) { return vec4<f32>(denoised.rgb/totalWeight.x,texel.a); }
+    return vec4<f32>(denoised.rgb,texel.a);
 }
 )WGSL");
 
@@ -647,6 +672,9 @@ PostPass rawPass(const PostEffect& effect, std::string output, const char* body,
     }
     if (effect.kind == "DenoiseNode") {
         const auto& samples = effect.parameters.at("sampleVectors");
+        code += effect.denoiseInput != DenoiseInput::Colour ? "const packedSsgi = true;\n" : "const packedSsgi = false;\n";
+        code += effect.denoiseInput == DenoiseInput::IrradianceHitShare
+            ? "const aoFromHitShare = true;\n" : "const aoFromHitShare = false;\n";
         code += "const samples = array<vec3<f32>,16>(\n";
         for (size_t i = 0; i < 16; i++)
             code += "vec3<f32>(" + literal(samples[i * 3]) + "," + literal(samples[i * 3 + 1]) + "," +
@@ -1062,7 +1090,7 @@ std::shared_ptr<PostEffect> ssrEffect(Node color, Node depth, Node normal, Node 
     return effect;
 }
 
-std::shared_ptr<PostEffect> denoiseEffect(Node input, Node depth, Node normal, uint32_t seed) {
+std::shared_ptr<PostEffect> denoiseEffect(Node input, Node depth, Node normal, uint32_t seed, DenoiseInput layout) {
     requireTexture(input, "denoise input");
     requireTexture(depth, "denoise depth");
     if (normal) requireTexture(normal, "denoise normal");
@@ -1071,6 +1099,9 @@ std::shared_ptr<PostEffect> denoiseEffect(Node input, Node depth, Node normal, u
     effect->output = liveName();
     effect->inputs = normal ? std::vector<Node>{input, depth, normal} : std::vector<Node>{input, depth};
     effect->normal = normal != nullptr;
+    effect->denoiseInput = layout;
+    if (layout != DenoiseInput::Colour && denoiseOfOneField(*effect))
+        throw std::runtime_error("packed SSGI denoise requires an RGBA input");
     // generateDenoiseSamples(16, 2, 1): float32, as the uniform array stores them.
     std::vector<double> samples;
     for (int i = 0; i < 16; ++i) {

@@ -1,0 +1,20 @@
+{
+  "name": "smoke-fills-a-sealed-room",
+  "schemaVersion": 1,
+  "viewport": { "width": 640, "height": 480 },
+  "artifacts": { "screenshots": true, "console": true },
+  "steps": [
+    { "kind": "wait", "label": "empty", "waitTicks": 1, "screenshot": "empty" },
+    { "kind": "input", "label": "ignite", "press": "Space", "holdTicks": 2, "release": true },
+    { "kind": "wait", "label": "source", "waitTicks": 14, "screenshot": "source" },
+    { "kind": "wait", "label": "ceiling", "waitTicks": 190, "screenshot": "ceiling" }
+  ],
+  "assert": {
+    "resources": [
+      { "id": "GameState", "path": "sampleStep", "equals": 180 },
+      { "id": "GameState", "path": "ceilingDenser", "equals": true },
+      { "id": "GameState", "path": "divergencePass", "equals": true },
+      { "id": "GameState", "path": "wallsSealed", "equals": true }
+    ]
+  }
+}

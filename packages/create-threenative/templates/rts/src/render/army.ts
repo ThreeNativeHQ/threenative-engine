@@ -22,13 +22,11 @@ import {
   RingGeometry,
   Vector3,
 } from "three";
-import { type IMannequin, Infantry, infantryDeathClip, isInfantry } from "../entities/Infantry.js";
 import type { Game } from "../sim/game.js";
 import { HALF, STARTS, terrainHeight } from "../sim/terrain.js";
 import { type IEntity, TYPES } from "../sim/types.js";
-import { gridMaterial } from "./materials.js";
 import type { IUnitModels } from "./models.js";
-import { palette } from "./palette.js";
+import { legacyColor, palette } from "./palette.js";
 
 /** Copies one (type, team) can be on screen at once. The supply cap is 120 for the whole map. */
 const CAPACITY = 128;
@@ -86,10 +84,6 @@ export interface IArmy {
     /** Where the camera draws this frame from, so a bar's edges land on whole pixels. */
     eye: Vector3,
   ) => void;
-  readonly rig: (id: number) => Infantry["rig"] | undefined;
-  readonly fallen: (id: number, visible: boolean) => void;
-  /** Prepare and retire skeletons on the rules clock, outside the render sync. */
-  readonly prepareInfantry: (game: Game) => void;
   readonly dispose: () => void;
 }
 
@@ -108,21 +102,10 @@ const _offset = new Vector3();
 
 export function createArmy(
   models: IUnitModels,
-  mannequin: IMannequin,
   receivers: { added?: (mesh: Object3D) => void; removed?: (mesh: Object3D) => void } = {},
 ): IArmy {
   const root = new Object3D();
   const batches = new Map<string, IBatch>();
-  const infantry = new Map<number, Infantry>();
-  const dying = new Map<number, Infantry>();
-  const skins = STARTS.map((start) => gridMaterial(start.color));
-  const repairSkins = STARTS.map((start) =>
-    gridMaterial(new Color(start.color).lerp(new Color(0xffffff), 0.4).getHex()),
-  );
-  const deathDuration = mannequin.animations.find(
-    (clip) => clip.name === infantryDeathClip,
-  )?.duration;
-  if (deathDuration === undefined) throw new Error(`Missing animation ${infantryDeathClip}`);
   const markers: IMarker[] = [];
   for (let index = 0; index < MARKERS; index += 1) markers.push({ life: 0, x: 0, z: 0 });
 
@@ -134,7 +117,7 @@ export function createArmy(
       new InstancedMesh(
         new RingGeometry(1, 1.095, 40).rotateX(-Math.PI / 2),
         new MeshBasicMaterial({
-          color: start.color,
+          color: legacyColor(start.color),
           depthWrite: false,
           opacity: 0.75,
           transparent: true,
@@ -153,10 +136,7 @@ export function createArmy(
   const ringTeams = STARTS.map((start, index) => start.team ?? index);
 
   // A dark border keeps the order marker readable on bright ground.
-  const backingMaterial = new MeshBasicMaterial({
-    color: palette.terrain.unseen,
-    depthWrite: false,
-  });
+  const backingMaterial = new MeshBasicMaterial({ color: palette.unseen, depthWrite: false });
   const markerBackings = new InstancedMesh(
     new RingGeometry(0.47, 0.69, 24).rotateX(-Math.PI / 2),
     backingMaterial,
@@ -337,27 +317,9 @@ export function createArmy(
       for (const entry of batches.values()) entry.list.length = 0;
       for (const entity of game.entities) {
         if (entity.garrisonId !== null) continue;
-        if (isInfantry(entity)) {
-          const figure = infantry.get(entity.id);
-          if (figure !== undefined) {
-            figure.body.visible = entity.team === 0 || game.visibleAt(entity.x, entity.z);
-            if (figure.body.visible) figure.sync(entity, pose(entity), dt);
-          }
-          continue;
-        }
         // The fog of war is the fog of war: an enemy in a cell you cannot see is not drawn.
-        if (
-          entity.team > 0 &&
-          !(entity.building ? seen(game, entity) : game.visibleAt(entity.x, entity.z))
-        )
-          continue;
+        if (entity.team > 0 && !seen(game, entity)) continue;
         batch(entity.type, entity.team).list.push(entity);
-      }
-      for (const [id, corpse] of dying) {
-        if (corpse.advanceDeath(dt)) continue;
-        corpse.dispose();
-        // Death animation has completed and the render-only body can leave.
-        dying.delete(id);
       }
       for (const entry of batches.values()) {
         const list = entry.list;
@@ -458,44 +420,7 @@ export function createArmy(
       upload(markerRings.instanceMatrix, live);
       upload(markerBackings.instanceMatrix, live);
     },
-    prepareInfantry: (game) => {
-      for (const entity of game.entities) {
-        if (!isInfantry(entity) || infantry.has(entity.id) || entity.hp <= 0) continue;
-        if (entity.team !== 0 && !game.visibleAt(entity.x, entity.z)) continue;
-        const material = (entity.type === "medic" ? repairSkins : skins)[entity.team];
-        if (material === undefined) throw new Error(`No infantry material for team ${entity.team}`);
-        const figure = new Infantry(mannequin, entity, material);
-        figure.body.visible = false;
-        infantry.set(entity.id, figure);
-        root.add(figure.body);
-      }
-      for (const [id, figure] of infantry) {
-        const entity = game.get(id);
-        if (entity === undefined) {
-          figure.dispose();
-          // The entity has left the simulation and its rig cannot be reused.
-          infantry.delete(id);
-        } else if (entity.garrisonId !== null) figure.body.visible = false;
-      }
-    },
-    rig: (id) => infantry.get(id)?.rig ?? dying.get(id)?.rig,
-    fallen: (id, visible) => {
-      const figure = infantry.get(id);
-      if (figure === undefined || !visible || !figure.body.visible) return;
-      // Keep the body render-only for the length of the death clip.
-      infantry.delete(id);
-      figure.die(deathDuration);
-      dying.set(id, figure);
-    },
     dispose: () => {
-      for (const figure of infantry.values()) figure.dispose();
-      for (const corpse of dying.values()) corpse.dispose();
-      infantry.clear();
-      dying.clear();
-      for (const material of [...skins, ...repairSkins]) {
-        material.map?.dispose();
-        material.dispose();
-      }
       // The model geometries belong to `models`, which frees them; the materials are shared by
       // every model and by a later rebuild, so nothing here disposes one.
       for (const entry of batches.values())

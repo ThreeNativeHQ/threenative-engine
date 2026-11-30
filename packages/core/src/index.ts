@@ -1688,6 +1688,20 @@ export type {
 export { FluidField2D } from "./fluid-field.js";
 export type { IFluidFieldOptions, IFluidFieldSampler, IFluidFieldVector2 } from "./fluid-field.js";
 /**
+ * Solve rising smoke and gas in a closed 3D room on the GPU.
+ * @situation simulate buoyant smoke filling a three-dimensional room
+ * @situation sample gas density, temperature or velocity in a game-owned volume renderer
+ * @constraint add through `ctx.add` for fixed-step simulation and automatic GPU cleanup
+ * @constraint resolution is an even integer from 2 to 128; the domain is a sealed unit box
+ * @constraint the samplers are numeric and use normalized box coordinates
+ * @override pressureIterations, timeStep, vorticity, splatRadius, gravity, thermalBuoyancy and densityBuoyancy
+ * @example const gas = new FluidField3D({ resolution: 32 });
+ * ctx.add(gas);
+ * gas.splat({ x: 0.5, y: 0.1, z: 0.5 }, { x: 0, y: 0, z: 0 }, 1, 2);
+ */
+export { FluidField3D } from "./fluid-field-3d.js";
+export type { IFluidField3DOptions, IFluidFieldVector3 } from "./fluid-field-3d.js";
+/**
  * Simulate liquid as GPU particles (pour, splash, dam break, waterfall) and expose positions, a density volume and a surface height while the game owns every look.
  * @situation pour, splash, or dam-break water that fills a container and flows around obstacles
  * @situation simulate water or another liquid as particles in a fluid simulation
@@ -1717,16 +1731,18 @@ export type {
  * @situation leave a foam trail behind something moving through water
  * @situation disturb a water surface the player can see respond
  * @situation spread and drift foam on a water surface over time
+ * @situation reflect water rings off the walls of a closed pool
+ * @situation drop a ball into a pool and the water rises
  * @constraint it draws nothing; the game supplies the mesh, the material and every colour
- * @constraint add its height to an analytic swell, never in place of one
- * @constraint the patch is finite and its rim absorbs; call recenter to keep it over the action
- * @constraint there is no obstacle mask, because a mask is only correct for a body that never moves
+ * @constraint use a fixed patch for a pool; add its height to an analytic swell and recenter for open water
+ * @constraint displace uses the before and after depths from sphere bottom to waterline in metres; pass each non-overlapping sphere separately
+ * @override boundary: "absorb" (default) for open water or boundary: "reflect" for closed walls; debug() reports the active boundary
  * @override speed, damping, foamHalfLife, current, step and maxSteps tune the solve; the default
  * step is 1/60s or the CFL stability limit for the given resolution and speed, whichever is smaller
- * @example const ripples = new RippleField({ resolution: 128, size: 400 });
- * ripples.impulse(hit.x, hit.z, 6, -40, 0.5);
+ * @example const ripples = new RippleField({ resolution: 64, size: 8, boundary: "reflect" });
+ * ripples.displace(ball.x, ball.z, ball.radius, depthBefore, depthAfter);
  * ripples.advance(dt);
- * const lift = ripples.heightAt(boat.x, boat.z);
+ * const lift = ripples.heightAt(ball.x, ball.z);
  */
 export { RippleField } from "./ripple-field.js";
 export type { IRippleFieldFlow, IRippleFieldOptions } from "./ripple-field.js";

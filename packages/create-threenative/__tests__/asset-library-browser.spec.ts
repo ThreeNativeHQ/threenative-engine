@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { createAssetLibraryPlugin } from "../src/asset-library.js";
 
-const FIXTURES = path.resolve("test-support/fixtures");
+const STARTER = path.resolve("packages/create-threenative/templates/starter");
 
 let server: ViteDevServer;
 let browser: Browser;
@@ -24,7 +24,7 @@ beforeAll(async () => {
   root = await makeTempDir("tn-asset-library-browser-");
   await mkdir(path.join(root, "assets/props"), { recursive: true });
   await copyFile(
-    path.join(FIXTURES, "native-proof.glb"),
+    path.join(STARTER, "assets/native-proof.glb"),
     path.join(root, "assets/props/crate.glb"),
   );
   await writeFile(
@@ -68,6 +68,30 @@ afterAll(async () => {
 });
 
 describe("asset library in a browser", () => {
+  it("gives the standalone library the full width with its asset tree still visible", async () => {
+    const standalone = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0, host: "127.0.0.1" },
+      plugins: [createAssetLibraryPlugin({ project: false })],
+    });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    try {
+      await standalone.listen();
+      const local = standalone.resolvedUrls?.local[0];
+      if (!local) throw new Error("Standalone library has no local URL");
+      await page.goto(new URL("__assets/?section=stage", local).href);
+      await page.waitForFunction(() => document.documentElement.dataset.section === "assets");
+      expect(await page.getByRole("navigation", { name: "Dashboard" }).isVisible()).toBe(false);
+      expect(await page.getByRole("navigation", { name: "Assets" }).isVisible()).toBe(true);
+      expect((await page.locator("#sidebar").boundingBox())?.x).toBe(0);
+    } finally {
+      await page.close();
+      await standalone.close();
+    }
+  });
+
   it("combines visual style, setting, category and search without duplicating results", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     try {

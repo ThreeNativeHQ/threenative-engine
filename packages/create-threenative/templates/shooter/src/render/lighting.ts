@@ -11,7 +11,7 @@ import {
   sunLightTransmittance,
   temperatureColour,
 } from "./atmosphere.js";
-import { SUN_DIRECTION } from "./sky.js";
+import { SKY_OPTIONS, SUN_DIRECTION } from "./sky.js";
 
 /** The sun as Unreal's default level has it: 6 lux at 6500 K, tinted by the air it crosses. */
 function atmosphereSun(): DirectionalLight {
@@ -54,8 +54,9 @@ export function setupLighting(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
 
-  // The sun is tinted by the air it crosses (`atmosphere.ts`).
-  const key = atmosphereSun();
+  // Warm white, matched by eye to the photographed midday sun against its own sky (owner
+  // The photo sky keeps the warm white matched by eye to its photographed midday sun.
+  const key = SKY_OPTIONS.sky === "photo" ? new DirectionalLight(0xfff1e0, 4.5) : atmosphereSun();
   // The light sits outside the map's own box, so its near plane is not inside the town.
   key.position.copy(SUN_DIRECTION).multiplyScalar(halfExtent * 2);
   key.castShadow = true;

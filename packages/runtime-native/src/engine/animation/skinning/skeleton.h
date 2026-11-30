@@ -124,6 +124,7 @@ class Skeleton {
      *  Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1514 sends bones only when marked). */
     [[nodiscard]] uint64_t poseVersion() const { return poseVersion_->load(std::memory_order_relaxed); }
     void markPoseChanged() { poseVersion_->fetch_add(1, std::memory_order_relaxed); }
+    [[nodiscard]] uint64_t inverseRevision() const { return inverseRevision_; }
     /** The RenderDatabase prepare that last ran updateAfterWorldWalk: a rig's second mesh skips it. */
     uint64_t renderedBy = 0;
     /** The first bone whose name matches, or null. A null slot is skipped, never dereferenced. */
@@ -173,7 +174,7 @@ class Skeleton {
     std::vector<Vector3> centers_;
     std::array<double, 16> centerInverse_{};
     uint64_t centerStamp_ = 0;
-    uint64_t boneMatricesVersion_ = 1;
+    uint64_t boneMatricesVersion_ = 1, inverseRevision_ = 0;
     uint64_t lastPalettePoseVersion_ = 0;
     std::vector<uint64_t> lastBoneEvaluations_;
 };
@@ -235,7 +236,9 @@ class SkinnedMesh : public Mesh {
     mutable std::vector<double> boneReach_;
     mutable const void* boneReachGeometry_ = nullptr;
     mutable const void* boneReachSkeleton_ = nullptr;
-    mutable uint64_t boneReachRevision_ = 0;
+    mutable uint64_t boneReachRevision_ = 0, boneReachInverseRevision_ = 0;
+    mutable std::array<uint64_t, 9> boneReachAttributes_{};
+    mutable std::array<double, 16> boneReachBind_{};
     mutable bool boneReachHolds_ = false;
     // The box the last call built, and what it was built from: a rig that moved rigidly builds it once. The box is
     // `inv(mesh world) * bone position` over the bones, so it is fixed by the local pose, the rig-relative root and

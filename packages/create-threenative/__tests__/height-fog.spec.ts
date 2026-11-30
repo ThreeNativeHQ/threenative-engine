@@ -1,14 +1,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { FogExp2, Scene, Texture } from "three";
+import { type FogExp2, Scene, Texture } from "three";
 import { describe, expect, it } from "vitest";
-import { heightFogDepth as minimalHeightFogDepth } from "../templates/minimal/src/render/heightFog.js";
-import { setupSky as setupRtsSky } from "../templates/rts/src/render/sky.js";
 import {
   HEIGHT_FOG,
   type HeightFogParams,
   heightFogDepth,
 } from "../templates/starter/src/render/heightFog.js";
+import { SKY_OPTIONS, setupSky } from "../templates/starter/src/render/sky.js";
 
 const params: HeightFogParams = { ...HEIGHT_FOG };
 
@@ -39,13 +38,11 @@ describe("height fog", () => {
       }
     }
     for (const [cameraY, fragmentY, length] of cases) {
+      const closed = heightFogDepth(params, cameraY, fragmentY, length);
       const numeric = march(params, cameraY, fragmentY, length);
-      for (const depth of [heightFogDepth, minimalHeightFogDepth]) {
-        const closed = depth(params, cameraY, fragmentY, length);
-        expect(Math.abs(closed - numeric)).toBeLessThanOrEqual(
-          0.01 * Math.max(numeric, 1e-9) + 1e-12,
-        );
-      }
+      expect(Math.abs(closed - numeric)).toBeLessThanOrEqual(
+        0.01 * Math.max(numeric, 1e-9) + 1e-12,
+      );
     }
   });
 
@@ -60,6 +57,21 @@ describe("height fog", () => {
     const low = transmittance(params, 2, 2, 400);
     const ridge = transmittance(params, 2, 150, 400);
     expect(low).toBeLessThan(ridge);
+  });
+
+  it("should keep the old eye-level haze within 2%", () => {
+    const scene = new Scene();
+    // The photo sky's contract; the atmosphere sky takes Unreal's fog (PRD-633).
+    const sky = SKY_OPTIONS.sky;
+    SKY_OPTIONS.sky = "photo";
+    setupSky(scene, new Texture());
+    SKY_OPTIONS.sky = sky;
+    const dist = (scene.fog as FogExp2).density;
+    expect(scene.fogNode).toBeTruthy();
+    const total = Math.exp(-((dist * 150) ** 2)) * transmittance(params, 2, 2, 150);
+    expect(Math.abs(total - Math.exp(-((0.003 * 150) ** 2)))).toBeLessThan(
+      0.02 * Math.exp(-((0.003 * 150) ** 2)),
+    );
   });
 
   it("should never be more transparent than the distance term, and stay opaque where it is", () => {
@@ -80,25 +92,33 @@ describe("height fog", () => {
   });
 });
 
-// The platformer left this list for the atmosphere sky (PRD-929): like `stealth`, it has no
-// photo-sky eye-level haze to preserve, so there is no old FogExp2 value to match. What the two
-// cases above guarded is that fog stays height fog, so the test-lab equivalent is that its sky
-// installs the height fog node over a zero-density FogExp2 that only carries the colour.
-describe("platformer atmosphere fog", () => {
-  it("should install the height fog node over a zero-density distance term", async () => {
-    const { setupSky: setup } = await import("../templates/platformer/src/render/sky.js");
-    const scene = new Scene();
-    setup(scene, true);
-    expect((scene.fog as FogExp2 | null)?.density).toBe(0);
-    expect(scene.fogNode).toBeTruthy();
-  });
-});
-
-// Each remaining photo-sky kit (racing and sailing moved to the procedural sky, so they carry no
-// eye-level haze constant) keeps the eye-level haze its fog had before the height term: at the
+// Every FogExp2 kit keeps the eye-level haze its fog had before the height term: at the
 // `EYE_LEVEL` distance and camera height, the distance term and the height term together transmit
 // what the old FogExp2 did, within 2%.
-const FOG_KITS = ["snow"] as const;
+const FOG_KITS = [
+  "action-rpg",
+  "minimal",
+  "platformer",
+  "puzzle",
+  "racing",
+  "rts",
+  "runner",
+  "sailing",
+  "shooter",
+  "snow",
+  "starter",
+] as const;
+
+/** The kits whose old fog was 0.003 at 150 m from 2 m up: height fog carries most of that haze. */
+const CONTRAST_KITS = [
+  "action-rpg",
+  "minimal",
+  "platformer",
+  "runner",
+  "sailing",
+  "shooter",
+  "starter",
+] as const;
 
 async function loadKit(kit: string) {
   const root = path.join(import.meta.dirname, "..", "templates", kit, "src", "render");
@@ -147,20 +167,15 @@ describe.each(FOG_KITS)("%s height fog", (kit) => {
   });
 });
 
-it("keeps the RTS lab's distance haze within 2% at battlefield scale", () => {
-  const scene = new Scene();
-  const sky = setupRtsSky(scene);
-  expect(scene.fog).toBeInstanceOf(FogExp2);
-  const fog = scene.fog as FogExp2;
-  const transmission = (density: number, distance: number) =>
-    Math.exp(-((density * distance) ** 2));
-  for (const distance of [60, 150, Math.hypot(224, 224)]) {
-    const expected = transmission(0.0016, distance);
-    expect(Math.abs(transmission(fog.density, distance) - expected)).toBeLessThan(0.02 * expected);
-  }
-  sky.dispose();
+describe.each(CONTRAST_KITS)("%s ridge contrast", (kit) => {
+  it("should fog low ground at least 10 points more than a ridge 330 m away", async () => {
+    const k = await loadKit(kit);
+    const fog = (fragmentY: number) => {
+      const length = Math.hypot(330, fragmentY - 3);
+      const distanceFog = (k.distanceDensity * length) ** 2;
+      return 1 - Math.exp(-distanceFog) * 2 ** -k.depth(k.params, 3, fragmentY, length);
+    };
+    // A 30 m block on the ground (centre 15 m) against the same block 70 m higher (centre 85 m).
+    expect(fog(15) - fog(85)).toBeGreaterThanOrEqual(0.1);
+  });
 });
-
-// The per-kit ridge-contrast case had two kits, platformer and sailing; both moved to the procedural
-// atmosphere sky (PRD-929), so no kit keeps the old 0.003 FogExp2 haze it measured. The property
-// itself stays guarded by "should fog low ground more than a ridge at the same distance" above.

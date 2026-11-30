@@ -42,7 +42,7 @@ describe("stress-fair (PRD-770)", () => {
       variant: "plainShadow",
     });
     expect(parseArm("three-vanilla=http://x:5736/main.html?stress").variant).toBe("stress");
-    expect(() => parseArm("godot=http://x/")).toThrow(/engine/u);
+    expect(() => parseArm("bevy=http://x/")).toThrow(/engine/u);
     expect(() => parseArm("http://x/")).toThrow(/engine/u);
   });
 

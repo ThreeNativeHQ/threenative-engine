@@ -1,4 +1,3 @@
-import { attachToBone } from "@threenative/core";
 import { CharacterBody3D, CollisionShape3D } from "@threenative/physics";
 import type { Vector2, Vector3 } from "three";
 import { PLAYER_LAYER, WORLD_LAYER } from "../level.js";
@@ -13,7 +12,6 @@ import { Fighter, type GameCtx, type IMannequin } from "./Fighter.js";
 
 /** The clips `assets/mannequin-combat.glb` ships, by the work this file plays them under. */
 const CLIPS = {
-  carry: "Spell_Simple_Idle_Loop",
   /** A hoe or a hammer: the sword's overhead chop. */
   chop: "Sword_Attack",
   faint: "Death01",
@@ -62,7 +60,8 @@ export class Farmer extends Fighter {
     this.rack = rack;
     dress(this.character.root, farmerMaterial);
     this.mesh.position.copy(spawn);
-    attachToBone(this.character.root, "hand_l", this.carriedCrop.root);
+    this.carriedCrop.root.position.y = 1.28;
+    this.mesh.add(this.carriedCrop.root);
     this.body = new CharacterBody3D({
       collisionLayer: PLAYER_LAYER,
       collisionMask: WORLD_LAYER,
@@ -153,17 +152,12 @@ export class Farmer extends Fighter {
     this.body.moveAndSlide(dt);
     this.conventions.applyGrounding(0, dt);
     this.speed = Math.hypot(this.body.velocity.x, this.body.velocity.z);
-    this.idleAction = this.carriedCrop.root.visible ? "carry" : "idle";
     this.walkAction = maxSpeed < 2.5 ? "tired" : "walk";
     this.animateRig(
       dt,
       walking ? Math.atan2(this.body.velocity.x, this.body.velocity.z) : undefined,
       this.speed,
     );
-  }
-
-  debug(): Record<string, unknown> {
-    return { clip: this.character.current };
   }
 
   /** Stand still while the night screen shows. */

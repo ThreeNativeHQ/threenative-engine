@@ -392,6 +392,23 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         );
         return readValue(out);
       }),
+    ...(abi._tn_update_matrix === undefined
+      ? {}
+      : {
+          updateMatrix: (self: IEngineRef) =>
+            scoped(() => {
+              countCall("call", self, "updateMatrix");
+              const diag = diagnostic();
+              check(
+                (abi._tn_update_matrix as (self: number, diag: number) => number)(
+                  handleOf(self),
+                  diag,
+                ),
+                diag,
+                "updateMatrix()",
+              );
+            }),
+        }),
     ...(abi._tn_ownership_epoch === undefined
       ? {}
       : { ownershipEpoch: () => (abi._tn_ownership_epoch as () => number)() }),

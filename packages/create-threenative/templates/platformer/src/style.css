@@ -7,18 +7,16 @@
    profile failure. Tailwind scans what it is told to scan. */
 @source not "./render";
 
-/* The same roles as `src/render/palette.ts`, in the two places the UI can reach: the HUD is a
-   web view, so it cannot import a Three.js palette. Keep the two lists in step when you repaint. */
 @theme {
-  --color-ink: #acb1c1;
-  --color-panel: #2b2c2f;
-  --color-line: #6d6e71;
-  --color-lume: #8fb4ff;
-  --color-warn: #f2b134;
-  --color-heart: #d8452f;
-  --color-text: #e6e4e1;
-  --color-dim: #9a9997;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-ink: #1d3a5c;
+  --color-panel: #2a1a0e;
+  --color-line: #ffffff40;
+  --color-lume: #ffb35c;
+  --color-warn: #f2b01e;
+  --color-heart: #e5484d;
+  --color-text: #fff4dc;
+  --color-dim: #e9c98a;
+  --font-mono: ui-rounded, "Nunito", "Trebuchet MS", system-ui, sans-serif;
 }
 
 html,
