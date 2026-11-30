@@ -9685,6 +9685,27 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "metres, +Y up, +Z front, center of footprint at y=0; paving's walkable surface is at y=0, stairs rise towards -Z",
+        "wall bays, parapet and paving have named edge sockets; the stairs have lower and upper landing sockets; wall bays and crate have a top socket",
+        "dimensional, finish and named material overrides write distinct filenames; finishes keep the geometry and sockets"
+      ],
+      "example": "await bakeDesertCourtyard({ module: \"desert-courtyard-arch\", opening: 2.5, out: \"assets/courtyard\" });",
+      "importPath": "@threenative/procedural-environment",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "signature": "export async function bakeDesertCourtyard( options: IBakeDesertCourtyardOptions, ): Promise<IEnvironmentBake[]> { … }",
+      "situations": [
+        "bake modular realistic desert sandstone and plaster courtyard walls, a passage arch, lattice window, parapet, dome, paving, stairs or timber crate"
+      ],
+      "summary": "Bake an original sandstone courtyard module or the kit's existing fan palm to a self-contained GLB.",
+      "supersedes": [],
+      "symbol": "bakeDesertCourtyard"
+    },
+    {
+      "aliases": [],
       "constraints": ["models use metres, +Y up and a ground-level origin; scale from 0.5 to 2"],
       "example": "await bakeFrontier({ module: \"frontier-command\", accent: \"#628ac4\", scale: 1.5, out: \"assets/frontier\" });",
       "importPath": "@threenative/procedural-environment",
