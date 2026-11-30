@@ -63,14 +63,22 @@ The full-chain median dropped **0.3144 ms** across the two diagnostic arms. Both
 
 The first presentation pilot disabled GPU pass tracing and held foreground in both arms. The control measured **112.133 FPS / 13.722 ms p95** and the prototype measured **139.533 FPS / 9.417 ms p95**. The control fell well outside the 211.000 FPS / 6.201 ms scored baseline and ran at 8.01 mean foreign load versus 4.57 for the prototype. Present-call p95 was 2.668 ms in the control versus 0.066 ms in the last comparable run of the scored package. KDE reported zero screens with `Placeholder-1` active, and Linux reported every NVIDIA connector disconnected. This pilot is excluded from acceptance. Both outputs subsequently returned at 1920×1080 and 60 Hz. The calibration now requires an active desktop display as well as one minute below a host load of 5, and validates the same output during steady sampling.
 
+The restored desktop replay of the scored package measured **209.367 FPS / 6.267 ms p95** over 6,281 present completions, within 1.1% of each scored baseline metric. The run held foreground on the same output and passed the load gate at 2.87 mean and 3.59 peak foreign load. Its p99 was 7.462 ms, maximum was 13.886 ms and present-call p95 was back to 0.091 ms.
+
+The next prototype control reached 171.167 FPS / 8.263 ms p95 as mean foreign load rose to 5.61. GPU p95 stayed at 4.24 ms, and CPU p95 rose from 3.60 to 4.74 ms. This control was excluded and the queued prototype arm was stopped before launch.
+
 The native player's framebuffer readback captured both arms at the 10- and 24-second exterior camera poses. The four captures are nonblank at 1280×720 and each launch reproduced the eight frozen workload counts on the RTX 2080. The independent visual judge returned **NEUTRAL** at both poses. Alley and tree contact shadows, warm bounce on the walls, roof edges and the distant tree line held with no visible new noise, halos or banding. Moving disocclusion and dark-interior coverage remain open.
+
+The candidate now routes the packed filter through the owned `WorldEnvironment`, with the existing split filters for a cache fallback, custom radius, a single filter pass or upstream three. The native ABI regression failed before the mode was wired and passed afterwards. The RTX 2080 renderer test preserved the red-only face-normal result and read back the two packed channels after a 16×16 to 28×28 resize. The starter post bindings case and all 32 focused WorldEnvironment tests passed. Subrect and conformance validation remain open.
 
 #### Phase 2: Qualify the packaged change
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - [ ] Measure the native Stress Lab with the packaged release player, the frozen 120-walker scene, load 1, uncapped, 1280×720, 4× MSAA and the original filtered indirect-lighting preset. proof: PRD-945's quiet-host paired present run on the Ryzen 9 5900X / RTX 2080 desktop. Pin executable and game-bundle hashes. Collect clocks, p99, max and memory for both arms with profiling disabled in the acceptance run.
 - [ ] Preserve the smaller and inactive workloads within **3%** on throughput and p95, with no new persistent targets after resize or when the effect is disabled. proof: rerun Stress Lab's `native-playtests/render-chain.playtest.json` and the Midway Open Pacific deck holdout and takeoff from PRD-945. Compare control and candidate at the same time and pose.
+
+The desktop packager produced the matched control and candidate from the same fixture. Their player SHA-256 prefixes are `2b930ede63e8` and `d5960ca43746`, and their game bundles are `d017d8cd8979` and `5e13b7b5147f`. The assets pack, HUD entry and launch configuration match byte for byte. The production timing series has started.
 
 ## Decisions
 

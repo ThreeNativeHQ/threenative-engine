@@ -3933,6 +3933,31 @@ void denoiseFaceNormal() {
     CHECK(edge[2] > 200 && edge[0] < 20);  // the plane is blue
     CHECK(centre[0] > 20);                 // the patch is there
     CHECK(centre[2] > 20);                 // and its lit neighbours filter into it
+
+    const auto gather = std::make_shared<g::NodeData>();
+    gather->kind = g::Kind::RenderTexture;
+    gather->name = "testPackedGiGather";
+    gather->type = shader::Type::vec(4);
+    gather->args = {g::vec4({g::float_(0.25), g::float_(0), g::float_(0), g::float_(0.25)}), g::uv()};
+    gather->scale = 0.5;
+    const auto depth = g::texture("depth", g::uv());
+    const auto normal = g::texture("normal", g::uv());
+    const auto first = g::denoiseEffect(gather, depth, normal, 1, g::DenoiseInput::IrradianceHitShare);
+    const auto second = g::denoiseEffect(g::effectNode(first), depth, normal, 2, g::DenoiseInput::IrradianceOcclusion);
+    first->resolutionScale = second->resolutionScale = 0.5;
+    const auto packed = g::effectNode(second);
+    renderer.setPostGraph(g::vec4({g::swizzle(packed, "r"), g::swizzle(packed, "a"), g::float_(0), g::float_(1)}));
+    for (const uint32_t size : {16u, 28u}) {
+        renderer.setSize(size, size);
+        for (int frame = 0; frame < 3; ++frame)
+            renderer.render(std::span<const DrawItem>(items.data(), items.size()), camera(1), LightState{}, {0,0,0,0});
+        const auto result = read(renderer, events);
+        CHECK(result.size() == size * size * 4);
+        if (result.size() != size * size * 4) return;
+        const auto at = ((size / 2) * size + (size / 2)) * 4;
+        CHECK(std::abs(result[at] - 64) <= 2);
+        CHECK(std::abs(result[at + 1] - 191) <= 2);
+    }
 }
 // A material that authors its own normal (three's `normalNode`) writes that normal to the normal target, as three's
 // `normalView` MRT slot does, so a post graph that reads it draws the surface it lights. Both masks: the normal alone

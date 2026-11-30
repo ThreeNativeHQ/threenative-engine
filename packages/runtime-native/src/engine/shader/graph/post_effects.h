@@ -17,6 +17,7 @@ struct PostImage {
     std::vector<uint8_t> bytes;
     bool nearest = false, repeat = false;
 };
+enum class DenoiseInput : uint8_t { Colour, IrradianceOcclusion, IrradianceHitShare };
 struct PostEffect {
     std::string kind, output;
     std::vector<Node> inputs;
@@ -27,6 +28,7 @@ struct PostEffect {
     bool viewOffset = false;
     std::array<double, 16> originalProjection{};
     uint8_t stage = kStageNone;
+    DenoiseInput denoiseInput = DenoiseInput::Colour;
 };
 struct PostPass {
     std::shared_ptr<RttState> rtt;
@@ -69,7 +71,8 @@ std::shared_ptr<PostEffect> gtaoEffect(Node depth, Node normal);
 std::shared_ptr<PostEffect> ssrEffect(Node color, Node depth, Node normal, Node metalness, Node roughness);
 /** DenoiseNode(input, depth, normal, camera). `seed` draws the SimplexNoise permutation three draws
  *  from Math.random; a fixed seed keeps a native frame reproducible. */
-std::shared_ptr<PostEffect> denoiseEffect(Node input, Node depth, Node normal, uint32_t seed);
+std::shared_ptr<PostEffect> denoiseEffect(Node input, Node depth, Node normal, uint32_t seed,
+                                         DenoiseInput layout = DenoiseInput::Colour);
 /** SMAANode(input) with three's embedded area and search tables. */
 std::shared_ptr<PostEffect> smaaEffect(Node input);
 /** A `bloom()` node's uniform for BloomNode's `strength`, `radius`, `threshold` or `smoothWidth`; null
