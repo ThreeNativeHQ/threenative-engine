@@ -3626,14 +3626,14 @@
       "aliases": [],
       "constraints": [
         "it draws nothing; the game supplies the mesh, the material and every colour",
-        "add its height to an analytic swell, never in place of one",
-        "the patch is finite and its rim absorbs; call recenter to keep it over the action",
-        "there is no obstacle mask, because a mask is only correct for a body that never moves"
+        "use a fixed patch for a pool; add its height to an analytic swell and recenter for open water",
+        "displace uses the before and after depths from sphere bottom to waterline in metres; pass each non-overlapping sphere separately"
       ],
-      "example": "const ripples = new RippleField({ resolution: 128, size: 400 });\nripples.impulse(hit.x, hit.z, 6, -40, 0.5);\nripples.advance(dt);\nconst lift = ripples.heightAt(boat.x, boat.z);",
+      "example": "const ripples = new RippleField({ resolution: 64, size: 8, boundary: \"reflect\" });\nripples.displace(ball.x, ball.z, ball.radius, depthBefore, depthAfter);\nripples.advance(dt);\nconst lift = ripples.heightAt(ball.x, ball.z);",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
+        "boundary: \"absorb\" (default) for open water or boundary: \"reflect\" for closed walls; debug() reports the active boundary",
         "speed, damping, foamHalfLife, current, step and maxSteps tune the solve; the default"
       ],
       "package": "@threenative/core",
@@ -3643,7 +3643,9 @@
         "show the sea reacting to a bomb, shell, or torpedo hitting it",
         "leave a foam trail behind something moving through water",
         "disturb a water surface the player can see respond",
-        "spread and drift foam on a water surface over time"
+        "spread and drift foam on a water surface over time",
+        "reflect water rings off the walls of a closed pool",
+        "drop a ball into a pool and the water rises"
       ],
       "summary": "Propagate a disturbance across a patch of water surface and let it fade. step is 1/60s or the CFL stability limit for the given resolution and speed, whichever is smaller",
       "supersedes": [],

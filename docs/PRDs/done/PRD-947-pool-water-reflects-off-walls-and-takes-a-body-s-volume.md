@@ -4,8 +4,8 @@ prd_contract: v1
 
 # PRD-947 — Pool water reflects off its walls and takes a body's volume
 
-**Status:** PARTIAL (phases 1 and 2 done)
-**Priority:** P2 — Phase 3 still needs an integrated ball-drop playtest and capability discovery.
+**Status:** DONE
+**Priority:** P2 — Closed pools retain ripples and a ball moves water as it enters.
 **Complexity:** 4 (MEDIUM) — 3 implementation files, one new solver boundary, one new public method. Risk override: none.
 **Owner:** unassigned
 **Depends on:** none
@@ -59,21 +59,22 @@ The Niagara Fluids graphs are `.uasset` files, but `strings -n 20 <file>.uasset`
 **Status:** DONE
 **Files:** `packages/core/src/ripple-field.ts`, `packages/core/__tests__/ripple-field.spec.ts`.
 
-- [x] With `boundary: "reflect"`, a centre impulse keeps at least 90% of its `energy()` after the first ring reaches the wall, and the default `"absorb"` keeps less than 10%. proof: `pnpm exec vitest run packages/core/__tests__/ripple-field.spec.ts` (5 new checks red before implementation; after the first bounce at 1.9 s, 100.67% reflecting and 4.79% absorbing relative to 0.7 s, with equal zero bulk damping)
+- [x] With `boundary: "reflect"`, a centre impulse keeps at least 90% of its `energy()` after the first ring reaches the wall, and the default `"absorb"` keeps less than 10%. proof: `pnpm exec vitest run packages/core/__tests__/ripple-field.spec.ts` (5 new checks red before implementation; after the first bounce at 1.9 s, 100.67% reflecting and 5.00% absorbing relative to each field at 0.7 s, with equal zero bulk damping)
 - [x] `displace` conserves total height to 1e-4 of the moved volume, and a sinking sphere raises the cells outside its footprint. proof: same spec; the 1 m radius hemisphere redistributes 2π/3 m³ in both modes and a corner drop in the closed pool stays within 1e-4 m³ over 120 frames.
 - [x] `displace` rejects a non-finite or negative depth and a non-positive radius with a named error. proof: same spec; negative, NaN and infinite depths, plus zero, negative, NaN and infinite radii throw before any mutation.
 
 #### Phase 3: A ball in a pool bobs, and the pool rings back
 
-**Status:** NOT STARTED
-**Files:** a scenario on an existing water template or example (pick the one that already ships `RippleField` plus `Buoyancy3D`), `packages/core/capabilities.json` (rebuilt).
+**Status:** DONE
+**Files:** `examples/prd476-fluid-particles/playtests/pool-water.playtest.json` and its Pool scene, `packages/core/src/index.ts`, `packages/core/capabilities.json` (rebuilt). The existing fluid-particles example already demonstrates `Buoyancy3D`, so the Pool scene reuses that example's Rapier and playtest setup and supplies a `RippleField` as its height source.
 
-- [ ] A playtest drops a ball into a reflecting pool. The ball settles at its buoyant depth, and the surface energy at 3 s is above zero while the absorbing control reaches zero. proof: `node packages/playtest/dist/runner/cli.js <scenario>.playtest.json --browser-recipe webgpu`
-- [ ] The capability rows for `boundary` and `displace` carry their situations and overrides. proof: `pnpm build` then `engine_search_capabilities "drop a ball into a pool and the water rises"` returns `RippleField`
+- [x] A playtest drops a ball into a reflecting pool. The ball settles at its buoyant depth, and the surface energy at 3 s is above zero while the absorbing control reaches zero. proof: headed `node packages/playtest/dist/runner/cli.js examples/prd476-fluid-particles/playtests/pool-water.playtest.json --url 'http://127.0.0.1:5197/?scene=pool' --server-command 'pnpm --filter prd476-fluid-particles dev --host 127.0.0.1 --port 5197 --strictPort' --browser-recipe webgpu` passed twice on NVIDIA Turing WebGPU. At 3 s energy was 1.31472 reflecting and exactly 0 absorbing, from a control peak of 4.56605. At 7 s depth error was 1.79 mm and vertical speed was 1.59 mm/s. Water outside the footprint rose 12.08 mm. The visual judge gave IMPROVEMENT in both runs, with visible bands at the walls and still present at 3 s. The ball stayed at the waterline with no geometry or framing regression. [Paired captures](https://github.com/ThreeNativeHQ/threenative-engine/tree/ddc767c7c2cfee13df0d565a3a9b28e171916b83).
+- [x] Capability discovery covers `boundary` and `displace`. proof: `pnpm capabilities:sync` rebuilt the manifest and `pnpm capabilities:check` reported 708 entries and 6 notOwned rows. `node packages/engine-mcp/dist/index.js engine_search_capabilities '{"situation":"drop a ball into a pool and the water rises"}'` ranked `RippleField` first, with the boundary override, depth contract and `displace` example. The closed-wall query also ranked it first. `packages/engine-mcp/__tests__/caustics-discovery.spec.ts` was red for ball-drop discovery before the manifest changed and passed afterward.
 
 ## Decisions
 
 - 2026-11-29 (agent, on the owner's "worth adding" question): the ray-traced SDF pool walls and the GLSL shaders stay out of core. They decide appearance, so they belong in generated `src/render/` source.
+- 2026-11-30 (agent): the drop fixture measures displaced volume against the resting pool level and samples buoyancy outside the object's footprint. This keeps input volume independent of the body's own wave while allowing the returning waves to move the ball.
 - 2026-11-29 (agent): no GPU port of `RippleField`. A 128² CPU grid already covers a pool, and a GPU solver needs a measured frame cost first.
 
 ## Blocked on

@@ -14,3 +14,21 @@ describe("pool caustics discovery", () => {
     expect(response.guidance).toContain("createClearwater");
   });
 });
+
+it("finds closed pool walls and a ball's volume displacement from a gameplay request", () => {
+  const response = searchCapabilities(
+    "drop a ball into a pool and the water rises",
+    manifest,
+    "mechanic",
+  );
+  const pool = response.results.find(({ symbol }) => symbol === "RippleField");
+  expect(pool?.importPath).toBe("@threenative/core");
+  expect(pool?.overrides?.join(" ")).toContain('boundary: "reflect"');
+  expect(pool?.example).toContain(".displace(");
+  const walls = searchCapabilities(
+    "reflect water rings off the walls of a closed pool",
+    manifest,
+    "mechanic",
+  );
+  expect(walls.results[0]?.symbol).toBe("RippleField");
+});

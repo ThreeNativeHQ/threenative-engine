@@ -73,6 +73,7 @@ describe("RippleField", () => {
     run(reflected, 0.7);
     run(absorbed, 0.7);
     const incident = reflected.energy();
+    const controlIncident = absorbed.energy();
     const approachingWall = Math.abs(reflected.heightAt(4.9, 0));
     let wallPeak = 0;
     for (let frame = 0; frame < 72; frame++) {
@@ -82,7 +83,8 @@ describe("RippleField", () => {
     }
     expect(incident).toBeGreaterThan(0);
     expect(reflected.energy() / incident).toBeGreaterThanOrEqual(0.9);
-    expect(absorbed.energy() / incident).toBeLessThan(0.1);
+    expect(controlIncident).toBeGreaterThan(0);
+    expect(absorbed.energy() / controlIncident).toBeLessThan(0.1);
     expect(wallPeak).toBeGreaterThan(10 * approachingWall);
     expect(Math.abs(reflected.heightAt(3, 0))).toBeGreaterThan(Math.abs(absorbed.heightAt(3, 0)));
   });

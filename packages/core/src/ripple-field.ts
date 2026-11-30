@@ -6,7 +6,7 @@
  *
  * The solve is the 2-D wave equation on a regular grid, plus an advected foam density. It owns no
  * Three.js object, no material and no colour: it reports height, foam and horizontal flow, and the
- * game decides what those look like. Add its height to an analytic swell; do not replace one.
+ * game decides what those look like. An open sea can add its height to an analytic swell.
  *
  * There is deliberately no obstacle or hull mask. A mask is only correct for a body that does not
  * move, and a game whose hulls move is better served drawing the displacement those hulls make
@@ -199,7 +199,7 @@ export class RippleField {
 
   /**
    * Move the patch so it covers the action. The grid shifts by whole cells and the newly exposed
-   * band arrives flat, which is what the sponge rim had already damped it to.
+   * band arrives flat. Keep a closed pool fixed so its walls stay in world space.
    */
   recenter(x: number, z: number): void {
     finite(x, "x");
