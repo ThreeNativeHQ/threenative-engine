@@ -846,11 +846,9 @@ export async function ledgerTab(
     return page(`<p><b>pending</b>: no ledger at <code>${file}</code> yet.</p>`);
   const loop = await import(new URL(LEDGER_TABS[tab].module, import.meta.url).href);
   try {
-    const ledger = loop.readLedger(file);
     return withNav(
-      loop.renderHtml(ledger, new Date(), { serving: true }),
+      loop.renderHtml(loop.readLedger(file), new Date(), { serving: true }),
       `/${tab}`,
-      tab === "stress-lab" && ledger.matchedRuntime !== undefined ? "" : undefined,
     );
   } catch (error) {
     const reason = String(error instanceof Error ? error.message : error).replace(/[<>&]/gu, "");

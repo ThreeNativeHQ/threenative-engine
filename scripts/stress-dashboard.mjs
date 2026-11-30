@@ -998,7 +998,7 @@ export function renderDashboard(ledger, now, ctx, parts) {
 <header class="mb-2 flex flex-wrap items-baseline gap-x-3"><h1 class="m-0 text-lg font-semibold">Stress lab</h1><span class="text-[11.5px] text-dim">${esc(parts.header)} Snapshot ${esc(now.toISOString())}.</span></header>
 <p class="m-0 mb-2 text-[11px] text-dim">${esc(stats)}. The <code>pnpm dashboard</code> Stress lab tab renders <code>docs/stress-loop/ledger.json</code> on each load.</p>
 <nav class="mb-3 flex overflow-x-auto border-b border-line" role="tablist" aria-label="Stress lab sections">${nav}</nav>
-<section data-panel="overview">${matchedRuntimeTable(ledger.matchedRuntime, rows)}${ledger.matchedRuntime === undefined ? overviewTab(rows, ctx, parts.overview, parts.goals) : `<details><summary>Historical stress scores and trends</summary>${overviewTab(rows, ctx, parts.overview, parts.goals)}</details>`}</section>
+<section data-panel="overview">${matchedRuntimeTable(ledger.matchedRuntime, rows)}${overviewTab(rows, ctx, parts.overview, parts.goals)}</section>
 <section data-panel="ramp" hidden>${rampTab(rows, ctx)}</section>
 <section data-panel="arms" hidden>${armsTab(rows, ctx, parts.comparison)}</section>
 <section data-panel="ledger" hidden>${ledgerTab(rows, ctx)}</section>

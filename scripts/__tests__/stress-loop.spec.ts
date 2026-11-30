@@ -168,7 +168,9 @@ describe("stress-loop", () => {
       /Wasm vs Godot Web<small[^>]+>Browser frame-start intervals.*178\.00 \/ 8\.080 ms.*101\.00 \/ 11\.600 ms.*ThreeNative leads/u,
     );
     expect(html).toContain("219.30 / 5.940 ms · Experimental");
-    expect(html).toContain("Historical stress scores and trends");
+    expect(html).toContain("120 fps goal ladder");
+    expect(html).toContain("Where it stands");
+    expect(html).toContain('role="tab"');
     ledger.matchedRuntime.web.godot.fps = Number.NaN;
     expect(() => renderHtml(ledger, new Date(0))).toThrow(/finite positive FPS and p95/u);
   });
