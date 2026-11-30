@@ -71,6 +71,12 @@ The Niagara Fluids graphs are `.uasset` files, but `strings -n 20 <file>.uasset`
 - [x] A playtest drops a ball into a reflecting pool. The ball settles at its buoyant depth, and the surface energy at 3 s is above zero while the absorbing control reaches zero. proof: headed `node packages/playtest/dist/runner/cli.js examples/prd476-fluid-particles/playtests/pool-water.playtest.json --url 'http://127.0.0.1:5197/?scene=pool' --server-command 'pnpm --filter prd476-fluid-particles dev --host 127.0.0.1 --port 5197 --strictPort' --browser-recipe webgpu` passed twice on NVIDIA Turing WebGPU. At 3 s energy was 1.31472 reflecting and exactly 0 absorbing, from a control peak of 4.56605. At 7 s depth error was 1.79 mm and vertical speed was 1.59 mm/s. Water outside the footprint rose 12.08 mm. The visual judge gave IMPROVEMENT in both runs, with visible bands at the walls and still present at 3 s. The ball stayed at the waterline with no geometry or framing regression. [Paired captures](https://github.com/ThreeNativeHQ/threenative-engine/tree/ddc767c7c2cfee13df0d565a3a9b28e171916b83).
 - [x] Capability discovery covers `boundary` and `displace`. proof: `pnpm capabilities:sync` rebuilt the manifest and `pnpm capabilities:check` reported 708 entries and 6 notOwned rows. `node packages/engine-mcp/dist/index.js engine_search_capabilities '{"situation":"drop a ball into a pool and the water rises"}'` ranked `RippleField` first, with the boundary override, depth contract and `displace` example. The closed-wall query also ranked it first. `packages/engine-mcp/__tests__/caustics-discovery.spec.ts` was red for ball-drop discovery before the manifest changed and passed afterward.
 
+## Acceptance criteria
+
+- [x] An agent that searches for pool caustics finds the Clearwater module. proof: Phase 1 boxes.
+- [x] A closed pool keeps its ring energy, and `displace` conserves volume and rejects bad input. proof: Phase 2 boxes.
+- [x] A ball settles in a reflecting pool on web WebGPU, and search returns `RippleField` for the request. proof: Phase 3 boxes.
+
 ## Decisions
 
 - 2026-11-29 (agent, on the owner's "worth adding" question): the ray-traced SDF pool walls and the GLSL shaders stay out of core. They decide appearance, so they belong in generated `src/render/` source.
