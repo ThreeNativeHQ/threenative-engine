@@ -232,8 +232,48 @@ describe("RippleField on an exactly empty patch", () => {
     expect(f.version).toBe(before + 2);
   });
 
-  it("never sleeps on a small but real wave, however long it has been running", () => {
+  it("settles to an exactly empty patch once every cell is below a visible tenth of a millimetre", () => {
+    // Midway struck its field once and then solved 192² cells at 120 Hz, and re-uploaded the
+    // texture, for the rest of the session: 0.9 ms a frame for water that had long gone flat.
     const f = field({ damping: 1.4 });
+    f.impulse(0, 0, 6, -40, 0.5);
+    run(f, 0.2);
+    const struck = f.version;
+    expect(Math.max(...f.height.map(Math.abs))).toBeGreaterThan(1e-4);
+    run(f, 60);
+    expect(f.energy()).toBe(0);
+    expect(Math.max(...f.foam)).toBe(0);
+    expect(f.version).toBeGreaterThan(struck);
+    // Asleep: whole steps over the settled patch announce no new image.
+    const settled = f.version;
+    run(f, 1);
+    expect(f.version).toBe(settled);
+    // And it wakes on the next splash.
+    f.impulse(0, 0, 6, -40);
+    expect(f.version).toBe(settled + 1);
+    f.advance(1 / 60);
+    expect(f.version).toBe(settled + 2);
+  });
+
+  it("sleeps once the moving patch has scrolled its last wave out, even under `settle: false`", () => {
+    // Midway, 114 s after its last splash: every cell exactly zero, and still 139 new texture
+    // images a second, because only reset or a whole-patch jump ever restored the empty state.
+    const f = new RippleField({ resolution: 96, size: 192, settle: false });
+    f.impulse(0, 0, 6, -40);
+    run(f, 0.2);
+    for (let x = 0; x < 300; x += f.dx) {
+      f.recenter(x, 0);
+      f.advance(1 / 60);
+    }
+    expect(f.energy()).toBe(0);
+    const scrolled = f.version;
+    run(f, 1);
+    f.recenter(400, 0);
+    expect(f.version).toBe(scrolled);
+  });
+
+  it("never sleeps on a small but real wave under the named `settle: false` override", () => {
+    const f = new RippleField({ resolution: 96, size: 192, damping: 1.4, settle: false });
     f.impulse(0, 0, 6, -40);
     run(f, 25);
     // Long decayed and far below any epsilon a sleep heuristic would pick, and still not asleep:
