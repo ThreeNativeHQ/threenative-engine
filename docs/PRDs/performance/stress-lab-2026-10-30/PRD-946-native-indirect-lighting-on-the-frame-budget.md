@@ -69,7 +69,7 @@ The next prototype control reached 171.167 FPS / 8.263 ms p95 as mean foreign lo
 
 The native player's framebuffer readback captured both arms at the 10- and 24-second exterior camera poses. The four captures are nonblank at 1280×720 and each launch reproduced the eight frozen workload counts on the RTX 2080. The independent visual judge returned **NEUTRAL** at both poses. Alley and tree contact shadows, warm bounce on the walls, roof edges and the distant tree line held with no visible new noise, halos or banding. Moving disocclusion and dark-interior coverage remain open.
 
-The candidate now routes the packed filter through the owned `WorldEnvironment`, with the existing split filters for a cache fallback, custom radius, a single filter pass or upstream three. The native ABI regression failed before the mode was wired and passed afterwards. The RTX 2080 renderer test preserved the red-only face-normal result and read back the two packed channels after a 16×16 to 28×28 resize. The starter post bindings case and all 32 focused WorldEnvironment tests passed. Subrect and conformance validation remain open.
+The candidate now routes the packed filter through the owned `WorldEnvironment`, with the existing split filters for a cache fallback, custom radius, a single filter pass or upstream three. The native ABI regression failed before the mode was wired and passed afterwards. The RTX 2080 renderer test preserved the red-only face-normal result and read back the two packed channels after a 16×16 to 28×28 resize. The starter post bindings case and both `tsl-post-ao` render conformance cases passed. All 29 tests in the focused SSGI and resolution-subrect run passed. They cover the selected filter modes, disabled gather and denoise, and the renderer's ordinary resize when a stage declines subrect sampling. An in-game check of target lifetimes when the effect is disabled remains open.
 
 #### Phase 2: Qualify the packaged change
 
@@ -78,7 +78,20 @@ The candidate now routes the packed filter through the owned `WorldEnvironment`,
 - [ ] Measure the native Stress Lab with the packaged release player, the frozen 120-walker scene, load 1, uncapped, 1280×720, 4× MSAA and the original filtered indirect-lighting preset. proof: PRD-945's quiet-host paired present run on the Ryzen 9 5900X / RTX 2080 desktop. Pin executable and game-bundle hashes. Collect clocks, p99, max and memory for both arms with profiling disabled in the acceptance run.
 - [ ] Preserve the smaller and inactive workloads within **3%** on throughput and p95, with no new persistent targets after resize or when the effect is disabled. proof: rerun Stress Lab's `native-playtests/render-chain.playtest.json` and the Midway Open Pacific deck holdout and takeoff from PRD-945. Compare control and candidate at the same time and pose.
 
-The desktop packager produced the matched control and candidate from the same fixture. Their player SHA-256 prefixes are `2b930ede63e8` and `d5960ca43746`, and their game bundles are `d017d8cd8979` and `5e13b7b5147f`. The assets pack, HUD entry and launch configuration match byte for byte. The production timing series has started.
+Both desktop packages use the PRD-945 source packager with the frozen fixture. Their player SHA-256 prefixes are `2b930ede63e8` and `d5960ca43746`, and their game bundles are `1d792c471223` and `35d245ff9721`. The assets pack, HUD entry and launch configuration match byte for byte, and the bundle diff contains only the lighting changes. The production presentation series is queued for an active physical display. An earlier pack used the installed release's JavaScript and left out the native main and shadow counters. Its gameplay and GPU timing are excluded.
+
+The corrected packages completed an RTX 2080 GPU-only trace using the same 1280×720 virtual X11 output and 4× MSAA. The last 1,000 resolved GPU frames per arm measured **3.8449 → 2.5479 ms** median for the chain, a **1.2970 ms saving**, with six filters and five handoffs reduced to three and two. Mean foreign load was 1.33 and 1.41. The virtual-output control took longer than the earlier desktop diagnostic. The physical-display GPU trace and acceptance FPS and p95 measurements remain open.
+
+The independent reviewer rated the corrected packages **NEUTRAL** at 10 seconds outdoors and at 12.24 and 12.49 seconds during and immediately after the fast turn. Newly revealed walls, tree silhouettes, contact shade and torch falloff held in the sampled frames. Continuous flicker and the shaded interior remain unverified.
+
+The unmodified template `render-chain` replay failed the same four assertions in both early packages. The frozen Stress Lab preset has no odometer, SSR, vignette or screen-space AA. With the assertions aligned to that preset, both corrected packages passed the 660-tick replay for AO, SSGI and bloom activation, order and output contribution. The frozen Midway package also passed its 2,011-frame live-clock takeoff with each player. The physical Midway deck timing holdout remains open.
+
+Both Wasm packages built and passed their stamp checks. The package served each pinned threaded module in headed Brave on the RTX 2080, with cross-origin isolation, the eight frozen workload counts and a 1280×720 drawing buffer with 4× MSAA. This boot check used a virtual X11 display. The physical-display timing pairs remain open. Both Wasm variants exceed the existing 4,456,448-byte cap on this baseline.
+
+| Wasm variant | Control | Candidate | Increase |
+| --- | ---: | ---: | ---: |
+| Single thread | 4,459,340 bytes | 4,461,034 bytes | 1,694 bytes |
+| Threaded | 4,469,522 bytes | 4,471,259 bytes | 1,737 bytes |
 
 ## Decisions
 

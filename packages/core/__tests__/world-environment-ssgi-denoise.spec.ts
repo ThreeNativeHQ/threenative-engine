@@ -39,36 +39,48 @@ vi.mock("three/addons/tsl/display/SSGINode.js", async (actual) => {
 // Lantern Vale at 2560x1440 on an RTX 2080: the SSGI denoise filtered at full resolution over a gather taken at
 // half, 3.7 ms of a 15 ms GPU frame. It filters at the gather's resolution, as the AO denoise filters at the AO's.
 it.each([
-  { ownedEngine: true, radius: undefined, inputs: [2, 1] },
-  { ownedEngine: true, radius: 4, inputs: Array(4).fill(undefined) },
-  { ownedEngine: false, radius: undefined, inputs: Array(4).fill(undefined) },
+  { name: "owned gather", inputs: [2, 1] },
+  { name: "custom radius", radius: 4, inputs: Array(4).fill(undefined) },
+  { name: "upstream gather", ownedEngine: false, inputs: Array(4).fill(undefined) },
+  { name: "single pass", passes: 1, inputs: [undefined, undefined] },
+  { name: "disabled denoise", denoiseEnabled: false, inputs: [] },
+  { name: "disabled gather", ssgiEnabled: false, inputs: [] },
 ])(
-  "filters SSGI at the gather's resolution with $ownedEngine owned and $radius radius",
-  ({ ownedEngine, radius, inputs }) => {
+  "routes $name at the gather's resolution",
+  ({
+    ownedEngine = true,
+    radius,
+    passes = 2,
+    denoiseEnabled = true,
+    ssgiEnabled = true,
+    inputs,
+  }) => {
     filters.length = 0;
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const target: OutputRenderer = {
       kind: "webgpu",
       raw: { info: ownedEngine ? { engine: {} } : {} },
-      createRenderChain({ stages }) {
-        const stage = stages?.find((entry) => entry.name === "ssgi");
-        if (!stage) throw new Error("missing ssgi stage");
-        try {
+      createRenderChain({ request, stages }) {
+        expect(request.stages.includes("ssgi")).toBe(ssgiEnabled);
+        if (ssgiEnabled) {
+          const stage = stages?.find((entry) => entry.name === "ssgi");
+          if (!stage) throw new Error("missing ssgi stage");
+          expect(stage.supportsResolutionSubrect ?? false).toBe(false);
           stage.build(vec4(1), { tier: "high" });
-        } catch {
-          // The fake gather is enough to reach the denoise; the rest of the composite is not under test.
         }
-        return { applied: { stages: ["ssgi"], dropped: [] }, dispose() {} };
+        return { applied: { stages: request.stages, dropped: [] }, dispose() {} };
       },
     };
     new WorldEnvironment({
       autoExposureEnabled: false,
       tonemapMode: "aces",
-      ssgiEnabled: true,
+      gtaoEnabled: true,
+      denoiseEnabled,
+      ssgiEnabled,
       ssgiResolutionScale: 0.5,
       ...(radius === undefined ? {} : { ssgiDenoiseRadius: radius }),
-      giDenoisePasses: 2,
+      giDenoisePasses: passes,
       bloomEnabled: false,
       screenSpaceAA: "disabled",
     })
