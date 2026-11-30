@@ -2409,7 +2409,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         int firstMoverFace = passCount;
         if (virtualMap && !compilation)
             for (int face = passCount - 1; face >= 0 && soloPages[std::size_t(face)]->mover; --face) firstMoverFace = face;
-        const bool cullMoverPages = pageIndex && firstMoverFace < passCount;
+        const bool cullMoverPages = features().cullSkinnedMoverPages && pageIndex && firstMoverFace < passCount;
         std::vector<Box3> moverBounds;
         if (cullMoverPages) {
             moverBounds.resize(items.size());

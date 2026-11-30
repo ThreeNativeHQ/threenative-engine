@@ -18,6 +18,8 @@ struct RenderFeatures {
     bool batchSlotReuse = true;
     /** A re-recorded main bundle names its cause (order, offsets) from per-draw hashes, else only "other". */
     bool recordCauseHashes = true;
+    /** CPU-skinned mover bounds repay their planning cost on native; the web host replays the shared caster list. */
+    bool cullSkinnedMoverPages = true;
 
     constexpr bool operator==(const RenderFeatures&) const = default;
 
@@ -25,7 +27,7 @@ struct RenderFeatures {
     static constexpr RenderFeatures native() { return {}; }
     /** The web host's choices (Decision 2026-11-08): depth-first opaque order, no stable passes, no cause hashes.
      *  A batch keeps its slot, so frustum culling and a moving camera rewrite no batch's buffers (PRD-754). */
-    static constexpr RenderFeatures web() { return {false, false, true, false}; }
+    static constexpr RenderFeatures web() { return {false, false, true, false, false}; }
 };
 
 /**

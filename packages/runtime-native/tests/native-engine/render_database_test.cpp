@@ -8903,6 +8903,8 @@ void virtualShadowRigsBatchInMainPass() {
 // casters with the same matrices, so this case plans the same scene with the lever off and on and compares
 // the rows, the casters each row draws and the frame's pixels.
 struct ShadowInstanceArm {
+    explicit ShadowInstanceArm(RenderFeatures features = kBuildRenderFeatures) : database(features) {}
+
     Scene scene;
     PerspectiveCamera camera{50, 4.0 / 3, 0.1, 200};
     DirectionalLight sun{Color(1, 1, 1), 3};
@@ -8988,7 +8990,8 @@ void setShadowInstanceLever(bool on) {
 }
 
 void buildSkinnedShadowInstanceArm(ShadowInstanceArm& arm, mystral::webgpu::Context& context, bool clonedSkeletons = false) {
-    arm.renderer = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), arm.events);
+    arm.renderer = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(),
+                                              arm.events, arm.database.features());
     arm.renderer->setSize(192, 192);
     arm.scene.enableTrackedTransform();
     arm.camera.position.set(0, 20, 0.001);
@@ -9428,9 +9431,11 @@ void skinnedPalettesShareByBytes() {
 void moverPagesKeepEnteringSkinnedCasters() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
-    std::array<ShadowInstanceArm, 3> arms;
+    std::array<ShadowInstanceArm, 5> arms{
+        ShadowInstanceArm{}, ShadowInstanceArm{}, ShadowInstanceArm{},
+        ShadowInstanceArm{RenderFeatures::web()}, ShadowInstanceArm{RenderFeatures::web()}};
     for (auto& arm : arms) buildSkinnedShadowInstanceArm(arm, context);
-    auto& computeArm = arms.back();
+    auto& computeArm = arms[2];
     auto& mesh = dynamic_cast<SkinnedMesh&>(*computeArm.bones.front()->parent->children.at(1));
     auto weights = mesh.geometry->getAttribute("skinWeight");
     namespace g = shader::graph;
@@ -9440,10 +9445,10 @@ void moverPagesKeepEnteringSkinnedCasters() {
     const auto weight = storage.element(g::instanceIndex());
     copy.assign(weight, g::vec4({g::float_(1), g::float_(0), g::float_(0), g::float_(0)}));
     computeArm.renderer->dispatchCompute(ComputeDispatch::of(g::computeNode(copy.node(), weights->count())));
-    std::array<std::array<ShadowPlanCapture, 2>, 3> observed;
+    std::array<std::array<ShadowPlanCapture, 2>, 5> observed;
     for (std::size_t armIndex = 0; armIndex < arms.size(); ++armIndex) {
         auto& arm = arms[armIndex];
-        flatShadowSelection() = armIndex == 0;
+        flatShadowSelection() = armIndex == 0 || armIndex == 3;
         for (std::size_t phase = 0; phase < observed[armIndex].size(); ++phase) {
             arm.bones.front()->parent->position.x = phase == 0 ? 31 : 7;
             for (int f = 0; f < 6; ++f) {
@@ -9471,6 +9476,12 @@ void moverPagesKeepEnteringSkinnedCasters() {
     CHECK(sharedOutside.pixels == outside.pixels && sharedInside.pixels == inside.pixels);
     CHECK(sharedOutside.stats.shadowTriangles > culledOutside.stats.shadowTriangles);
     CHECK(sharedInside.stats.shadowTriangles == inside.stats.shadowTriangles);
+    const auto& [flatWebOutside, flatWebInside] = observed[3];
+    const auto& [webOutside, webInside] = observed[4];
+    CHECK(!webOutside.pixels.empty() && webOutside.pixels == flatWebOutside.pixels);
+    CHECK(!webInside.pixels.empty() && webInside.pixels == flatWebInside.pixels);
+    CHECK(webOutside.stats.shadowTriangles == flatWebOutside.stats.shadowTriangles);
+    CHECK(webInside.stats.shadowTriangles == flatWebInside.stats.shadowTriangles);
 }
 
 void shadowPagesInstanceSkinnedCasters() {
