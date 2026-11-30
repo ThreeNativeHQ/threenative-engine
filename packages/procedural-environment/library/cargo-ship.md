@@ -11,7 +11,7 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 | Cargo hold and corridor | Connect the floor-level snap nodes. Open hold doors expose a 3.1 m passage. `hold-side-opening` faces starboard. |
 | Cargo and paint | Containers have named door hinges and a `stack-top` contact. Crates also expose `stack-top`. Choose the A or B deck marking with `mark`. |
 
-In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship’s ocean preview for exterior views, the deck entry and each furnished bridge interior.
+In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship preview for exterior views, the deck entry and each furnished bridge interior.
 
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";
@@ -30,6 +30,6 @@ GLB carries the geometry, PBR materials, and anchors. To add the animated sea to
 node node_modules/create-threenative/template-assets/realistic-ocean/install.mjs
 ```
 
-Use the Three.js WebGPU renderer (`engine: "threejs"`). The preview uses ThreeNative's `SpectralOcean` for waves, `WaterSurface3D` for the ship reflection, and the installed realistic ocean source for crest foam and hull wash. Add the ship at the origin and leave the sea at world Y = 0. The repository preview shows the wave state, crew-height cameras, and hull wash settings in `packages/procedural-environment/library/cargo-ship-preview.ts`.
+For the optional ocean in a game, use the Three.js WebGPU renderer (`engine: "threejs"`). Place the ship at the origin and set the sea to world Y = 0.
 
 Textures use [Rusty Metal 02](https://polyhaven.com/a/rusty_metal_02) by Rob Tuytel, [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal) by Amal Kumar, and [Rough Wood](https://polyhaven.com/a/rough_wood) by Rob Tuytel. Preview lighting uses [Kloofendal Overcast (Pure Sky)](https://polyhaven.com/a/kloofendal_overcast_puresky) by Greg Zaal. All four are CC0.

@@ -382,9 +382,9 @@ const client: IAssetLibraryClient = {
   resize(width, height) {
     toyboxPost?.setSize(width, height);
   },
-  pointer(hit, ctx) {
-    // Toybox grass and leaves part around the pointer, as they would round a player (toyboxPush).
-    if (ctx.route.kind !== "toybox") return;
+  // Toybox grass and leaves part around the pointer, as they would round a player (toyboxPush).
+  pointerKinds: ["toybox"],
+  pointer(hit) {
     if (hit) toyboxPush(0, hit.x, hit.y, hit.z, 0.7);
     else toyboxPush(0, 0, -1e4, 0, 0);
   },

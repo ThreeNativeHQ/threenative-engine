@@ -136,4 +136,20 @@ describe("Cargo Ship Kit", () => {
     const glass = doc.materials.find(({ name }) => name === "glass");
     expect(glass?.pbrMetallicRoughness?.baseColorFactor).toEqual([0, 1, 0, 0.23]);
   });
+
+  it("uses one continuous deck surface across the aft walkways", async () => {
+    const ship = await buildCargoShip("scene", { seed: 1, scale: 1, accent: "#ba843f" });
+    ship.updateMatrixWorld(true);
+    const deck = (x: number, y: number, z: number) =>
+      new Raycaster(new Vector3(x, y, z), new Vector3(0, -1, 0), 0, 0.2).intersectObject(ship);
+    expect(deck(10.15, 7.12, -61.94)).toHaveLength(1);
+    expect(deck(3.17, 11.24, -36.3)).toHaveLength(1);
+    expect(deck(4.28, 14.24, -38.56)).toHaveLength(1);
+    expect(deck(4.32, 17.24, -40.92)).toHaveLength(1);
+    const [left] = deck(-0.19, 11.24, -35.73);
+    const [right] = deck(-0.15, 11.24, -35.73);
+    expect(left?.uv).toBeDefined();
+    expect(right?.uv).toBeDefined();
+    expect((right?.uv?.x ?? 0) - (left?.uv?.x ?? 0)).toBeCloseTo(0.04 / 3.3, 5);
+  });
 });
