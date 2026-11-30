@@ -46,7 +46,7 @@ the shared Cloudflare catalog (owner, 2026-11-30: "to put these glbs on the CF a
 
 - [x] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20 + 1 planted broken scene → ok=20 error=1; rerun skipped=20
 - [x] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: pilot4 catalog 242 rows
-- [x] `seed-cf.mjs`: dry run by default; `--yes` upserts with `OPS_TOKEN`; skips rows whose prompt and tags already match the public catalog. proof: pilot dry run rows=100 toUpload=100 failed=0, 39.9 MB
+- [x] `seed-cf.mjs`: dry run by default; `--yes` upserts with `OPS_TOKEN`; skips rows whose prompt and tags already match the public catalog. proof: pilot dry run rows=100 toUpload=100 failed=0, 39.9 MB `--prune` deletes `kawaii-*` rows the catalog no longer lists (relabels rename slugs). proof: pilot re-seed with the DeepSeek arbiter: unchanged 64, uploaded 36, pruned 32, failed 0; live catalog holds exactly 100 kawaii rows
 - [x] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 20/20 scenes labeled, 0 aborted
 - [x] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 266 candidates → 106 rows (155 dropped by label, 5 by tris)
 - [x] Previews: one PNG per published prop. proof: pilot5 106/106 previews rendered

@@ -2,6 +2,7 @@
 //   node seed-cf.mjs --dest <publish dir>                 # dry run: validate rows, print what would change
 //   OPS_TOKEN=… node seed-cf.mjs --dest <dir> --yes       # upsert into https://studio.threenative.com
 //   … --only <slug,slug> --target http://127.0.0.1:8787   # a few rows, or a local Worker
+//   … --prune                                           # also delete kawaii-* rows this catalog no longer lists
 // Same operator route as scripts/seed-cf-procedural-catalog.ts. The route upserts by slug, and rows whose
 // prompt and tags already match the public catalog are skipped, so a rerun uploads nothing.
 import { readFile } from "node:fs/promises";
@@ -47,6 +48,8 @@ const dest = path.resolve(args.dest);
 const yes = process.argv.includes("--yes");
 const target = args.target ?? "https://studio.threenative.com";
 const only = args.only ? new Set(args.only.split(",")) : undefined;
+const prune = process.argv.includes("--prune");
+if (prune && only) throw new Error("--prune needs the whole catalog, not --only");
 
 /** `kawaii-<label slug>-<level>-<scene number>`: unique per scene, readable, under the route's 64 chars. */
 export function cfSlug(row) {
@@ -148,7 +151,27 @@ for (const row of catalog.items) {
     console.error(`FAIL ${slug} ${res.status} ${(await res.text()).slice(0, 200)}`);
   }
 }
+// A relabel renames the slug, so the old row stays live until it is pruned.
+const stale = prune
+  ? [...existing.values()].filter((item) => item.slug.startsWith("kawaii-") && !seen.has(item.slug))
+  : [];
+stats.pruned = 0;
+for (const item of stale) {
+  if (!yes) {
+    console.log(`would prune ${item.slug}`);
+    continue;
+  }
+  const res = await fetch(new URL(`/ops/asset-cache/${item.id}`, target), {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (res.ok) stats.pruned++;
+  else {
+    stats.failed++;
+    console.error(`FAIL prune ${item.slug} ${res.status} ${(await res.text()).slice(0, 200)}`);
+  }
+}
 console.log(
-  `${yes ? "seeded" : "dry run"}: rows=${stats.rows} unchanged=${stats.unchanged} toUpload=${stats.upload} uploaded=${stats.uploaded} failed=${stats.failed} bytes=${stats.bytes}`,
+  `${yes ? "seeded" : "dry run"}: rows=${stats.rows} unchanged=${stats.unchanged} toUpload=${stats.upload} uploaded=${stats.uploaded} stale=${stale.length} pruned=${stats.pruned} failed=${stats.failed} bytes=${stats.bytes}`,
 );
 if (stats.failed) process.exitCode = 1;
