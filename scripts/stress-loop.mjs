@@ -22,6 +22,7 @@ export const ENGINES = [
   { key: "threenative-threejs", short: "ThreeNative (three.js engine)" },
   { key: "three-vanilla", short: "Vanilla three.js" },
   { key: "unreal", short: "Unreal 5.8.3" },
+  { key: "godot", short: "Godot 4.7" },
 ];
 const PENDING =
   "pending: no stress-lab iterations yet. Run the stress-lab sandbox scene, then `pnpm stress:loop record <report.json> --label ...`";
