@@ -39,6 +39,12 @@ const views: Record<string, IView> = {
   catwalk: { label: "Catwalk", eye: [-14.65, 11.5, -11], look: [-12.7, 11.1, 18] },
   hold: { label: "Cargo hold", eye: [16.9, 4.45, -8.6], look: [8.1, 4.18, -5.0] },
   corridor: { label: "Engine corridor", eye: [14.15, 4.45, -14.2], look: [14.75, 4.27, -31] },
+  aft: { label: "Aft decks", eye: [35, 32, -22], look: [0, 15.5, -50] },
+  stern: { label: "Stern", eye: [31, 26, -83], look: [0, 15.1, -51] },
+  entry: { label: "Weather deck entry", eye: [0.8, 8.72, -33.6], look: [-0.5, 8.9, -47.2] },
+  service: { label: "Service workshop", eye: [5.6, 8.6, -44], look: [8.3, 8.2, -54.3] },
+  operations: { label: "Operations room", eye: [4.7, 12.74, -43.1], look: [7.3, 12.12, -55.5] },
+  crew: { label: "Crew quarters", eye: [-4.5, 15.78, -44.3], look: [-7.1, 15.1, -54.3] },
   bridge: { label: "Bridge", eye: [3.2, 18.94, -49.5], look: [-2.8, 18.25, -42.9] },
 };
 
@@ -58,11 +64,11 @@ async function loadShip(): Promise<Object3D> {
   return (await new GLTFLoader().loadAsync(url)).scene;
 }
 
-function practicalLight(center: Vector3): PointLight {
-  const interior = center.y < 6.9 || (center.y > 19 && center.z < -40);
+function practicalLight(center: Vector3, bridgeInterior: boolean): PointLight {
+  const interior = bridgeInterior || center.y < 6.9 || (center.y > 19 && center.z < -40);
   const light = new PointLight(
     interior ? 0xffdabb : 0xffb873,
-    interior ? 24 : 65,
+    bridgeInterior ? 22 : interior ? 24 : 65,
     interior ? 7 : 10.2,
     2,
   );
@@ -113,14 +119,16 @@ async function main(): Promise<void> {
   const point = new Vector3();
   ship.traverse((part) => {
     const mesh = part as Mesh;
-    if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.material.name !== "lamp") return;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const interior = mesh.material.name === "interior-lamp";
+    if (!interior && mesh.material.name !== "lamp") return;
     const vertices = mesh.geometry.getAttribute("position");
     // Each fixture lens is an unrounded box of twelve triangles in the shared mesh.
     for (let n = 0; n < vertices.count; n += 36) {
       center.set(0, 0, 0);
       for (let i = n; i < n + 36; i++) center.add(point.fromBufferAttribute(vertices, i));
       mesh.localToWorld(center.multiplyScalar(1 / 36));
-      const light = practicalLight(center);
+      const light = practicalLight(center, interior);
       scene.add(light);
     }
   });
