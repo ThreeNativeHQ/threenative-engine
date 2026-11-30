@@ -175,7 +175,10 @@ type AbiCall =
 export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   Partial<
     Record<
-      "_tnw_attribute_view" | "_tnw_attribute_view_release" | "_tn_ownership_epoch" | "_tn_update_matrix",
+      | "_tnw_attribute_view"
+      | "_tnw_attribute_view_release"
+      | "_tn_ownership_epoch"
+      | "_tn_update_matrix",
       (...args: number[]) => number
     >
   > &
