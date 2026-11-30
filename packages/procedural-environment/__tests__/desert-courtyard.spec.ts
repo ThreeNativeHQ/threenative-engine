@@ -32,6 +32,20 @@ async function glb(file: string) {
 }
 
 describe("Desert Courtyard modules", () => {
+  it("grounds the loading cart and keeps its axle pivots clear of the bed", async () => {
+    const out = await makeTempDir("tn-courtyard-cart-");
+    const [stock, longer] = await Promise.all([
+      bakeDesertCourtyard({ module: "desert-courtyard-handcart", out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-handcart", depth: 2, out }),
+    ]);
+    if (!stock[0] || !longer[0]) throw new Error("Missing handcart bake");
+    const [a, b] = await Promise.all([glb(stock[0].path), glb(longer[0].path)]);
+    expect(a.socket("wheel-left")).toEqual(b.socket("wheel-left"));
+    expect(a.socket("wheel-right")).toEqual(b.socket("wheel-right"));
+    expect(a.socket("cart-bed")).toEqual(b.socket("cart-bed"));
+    expect(stock[0].bounds.min[1]).toBeCloseTo(0, 5);
+    expect(longer[0].bounds.max[2]).toBeGreaterThan(stock[0].bounds.max[2]);
+  });
   it("seats resized bays, roof and landings on compatible sockets", async () => {
     const out = await makeTempDir("tn-courtyard-sockets-");
     const [wall] = await bakeDesertCourtyard({ module: "desert-courtyard-wall", width: 5, out });
@@ -70,7 +84,7 @@ describe("Desert Courtyard modules", () => {
     expect(paving.bounds.max[1]).toBeCloseTo(0, 6);
     expect(stairs.bounds.min[0]).toBeCloseTo(-0.825);
     expect(stairs.bounds.max[0]).toBeGreaterThan(1.12);
-    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(17);
+    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(19);
   });
 
   it("varies the flagstone layout without moving its snaps and textures the stair treads", async () => {

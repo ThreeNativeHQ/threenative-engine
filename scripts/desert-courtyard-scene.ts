@@ -38,6 +38,8 @@ const modules = [
   "basket",
   "sack",
   "lantern",
+  "well",
+  "handcart",
 ] as const;
 const pavingVariants = ["paving", "paving-2", "paving-3", "paving-4", "paving-5"] as const;
 type ScenePart =
@@ -51,7 +53,8 @@ type ScenePart =
   | "basket-empty"
   | "barrel"
   | "table"
-  | "mountain"
+  | "bench"
+  | "bucket"
   | "boulder";
 const halfTurn = Math.PI;
 const quarterTurn = Math.PI / 2;
@@ -216,17 +219,115 @@ function depotAndServiceStreet(put: PlacePart) {
   put("palm", 1, 0, -24, 0.6);
   put("palm", -25.4, 0, -15.2, -0.5, [0.88, 0.88, 0.88]);
 
-  put("mountain", -24, -1, -40, 0.4);
-  put("mountain", -6, -1, -45, -0.5, [1.32, 1.3, 1.29]);
-  put("mountain", 14, -1, -41, -0.2, [1.19, 0.85, 1.06]);
-  put("mountain", 29, -1, -38, 0.27, [0.89, 1.1, 0.99]);
   for (const [x, z, rotation] of [
     [-28, -23, 2.3],
-    [28, 21.5, -2.4],
+    [29.5, 17.3, -2.4],
     [-26, 24.5, 0.7],
     [19, -21, -0.5],
   ] as const)
     put("boulder", x, -0.04, z, rotation);
+}
+
+interface IShopfront {
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  facing?: number;
+  upper?: boolean;
+  shade?: "awning" | "awning-rust" | "eaves";
+}
+
+/** A roofed shop with an open ground-floor bay, using the same widths and wall seams as the market. */
+function shopfront(put: PlacePart, { x, z, width, depth, facing = 0, upper, shade }: IShopfront) {
+  const place: PlacePart = (part, dx, y, dz, yaw, scale) =>
+    put(
+      part,
+      x + Math.cos(facing) * dx + Math.sin(facing) * dz,
+      y,
+      z - Math.sin(facing) * dx + Math.cos(facing) * dz,
+      facing + (yaw ?? 0),
+      scale,
+    );
+  const face = depth / 2 - 0.275;
+  const bay: [number, number, number] = [width / 4, 1, 1];
+  for (const y of upper ? [0, 3.8] : [0]) {
+    place(y === 0 ? "arch" : "window", 0, y, face, 0, bay);
+    place("wall", 0, y, -face, halfTurn, bay);
+    for (const side of [-1, 1])
+      place("wall", side * (width / 2 - 0.275), y, 0, quarterTurn, [(depth - 1.1) / 4, 1, 1]);
+  }
+  const height = upper ? 7.6 : 3.8;
+  place("yard", 0, height - 0.016, 0, 0, [width / 8, 1, depth / 8]);
+  place("parapet", 0, height, face, 0, bay);
+  if (shade) place(shade, 0, upper ? 6.98 : 3.58, depth / 2 + 0.008, 0, bay);
+  place("lantern", width * 0.38, 2.67, depth / 2 + 0.008);
+}
+
+function fillNorthAndWest(put: PlacePart) {
+  for (const shop of [
+    { x: -24.7, z: -27.7, width: 4.8, depth: 5.9, upper: true, shade: "eaves" },
+    { x: -17, z: -27.4, width: 5.4, depth: 5.6, shade: "awning" },
+    { x: -8.9, z: -28.3, width: 4.25, depth: 5.3, upper: true, shade: "awning-rust" },
+    { x: -1.5, z: -28.3, width: 5.15, depth: 4.8, shade: "eaves" },
+    { x: 25, z: -26.1, width: 7.2, depth: 6.4, upper: true, shade: "eaves" },
+    { x: -29.15, z: 5.9, width: 5.2, depth: 3.95, facing: quarterTurn, shade: "awning" },
+    {
+      x: -28.85,
+      z: 14.8,
+      width: 5.5,
+      depth: 4.15,
+      facing: quarterTurn,
+      upper: true,
+      shade: "eaves",
+    },
+  ] satisfies IShopfront[])
+    shopfront(put, shop);
+
+  put("handcart", -17.7, 0, -23.4, 0.15);
+  put("sack", -17.7, 0.59, -23.62);
+  put("crate", -23.7, 0, -22.5, -0.21);
+  put("bench", -1.75, 0, -24.88);
+  put("amphora-green", -4.27, 0, -24.2, -0.1);
+  put("barrel", -26.7, 0, 4.16);
+  put("crate", -25.78, 0, 5.38, 0.21);
+  put("stall-sand", -24.65, 0, 15.35, quarterTurn);
+  put("basket", -24, 0.94, 15.32);
+  put("handcart", 24.7, 0, -21.2, -0.9);
+  put("basket-empty", 24.99, 0.59, -21.42);
+}
+
+function fillSouthAndEast(put: PlacePart) {
+  for (const shop of [
+    { x: -23, z: 27.5, width: 5.7, depth: 5.5, facing: halfTurn, shade: "awning" },
+    { x: -15.3, z: 27.8, width: 5.5, depth: 5.2, facing: halfTurn, upper: true, shade: "eaves" },
+    { x: -8.4, z: 28.3, width: 4.7, depth: 5.4, facing: halfTurn, shade: "awning-rust" },
+    { x: 16.2, z: 28.2, width: 5.3, depth: 5.1, facing: halfTurn, shade: "awning" },
+    { x: 26.2, z: 24.7, width: 6.1, depth: 4.8, facing: -quarterTurn, upper: true, shade: "eaves" },
+    { x: 26.6, z: 11.1, width: 6.3, depth: 4.8, facing: -quarterTurn, shade: "awning-rust" },
+  ] satisfies IShopfront[])
+    shopfront(put, shop);
+
+  put("paving-4", 3.15, 0.024, 26.8);
+  put("well", 3.15, 0.024, 26.8, -0.35);
+  put("bucket", 3.98, 0.024, 27.64, 0.18);
+  put("bench", 1.65, 0.024, 26.72, quarterTurn, [0.85, 0.85, 0.85]);
+  put("bench", 3.27, 0.024, 28.41);
+  put("handcart", -6.55, 0, 25.7, -0.73);
+  put("amphora", -6.72, 0.59, 25.5, 0.3, [0.68, 0.68, 0.68]);
+  put("stall-indigo", -15.1, 0, 22.5);
+  put("basket", -15.52, 0.94, 23.13);
+  put("basket-empty", -14.77, 0.94, 23.14, -0.53);
+  put("barrel", -17.03, 0, 22.2);
+  put("table", 17.01, 0, 23.1, 0.33);
+  put("basket", 16.73, 0.754, 23.2);
+  put("bench", 17.02, 0, 22.44, 0.33);
+  put("handcart", 22.85, 0, 9.69, -0.3);
+  put("sack", 22.8, 0.59, 9.48);
+  put("crate", 23.9, 0, 12.6);
+  put("crate", 23.9, 1.25, 12.6, -0.07, [0.76, 0.76, 0.76]);
+  put("handcart", 3.97, 0, 6.48, quarterTurn - 0.2);
+  put("basket-empty", 4.03, 0.59, 6.48);
 }
 
 function marketLayout(assets: ReadonlyMap<ScenePart, string>): IBundleRequest {
@@ -339,6 +440,8 @@ function marketLayout(assets: ReadonlyMap<ScenePart, string>): IBundleRequest {
   westernPassage(put);
   southernForecourt(put);
   depotAndServiceStreet(put);
+  fillNorthAndWest(put);
+  fillSouthAndEast(put);
 
   return {
     name: desertCourtyardScene.id,
@@ -374,19 +477,20 @@ export async function bakeDesertCourtyardScene(out: string) {
       return [id, path.relative(out, entry.path)] as const;
     }),
   );
-  for (const id of ["barrel", "table"] as const) {
+  for (const id of ["barrel", "table", "bench", "bucket"] as const) {
     const [entry] = await bakeTavern({ module: `tavern-${id}`, out: working });
     if (!entry) throw new Error(`Sandstone Market could not bake its ${id}`);
     entries.push([id, path.relative(out, entry.path)]);
   }
-  for (const [form, size] of [
-    ["mountain", [24, 13, 12]],
-    ["boulder", [2.4, 1.3, 1.65]],
-  ] as const) {
-    const [entry] = await bakeRock({ form, biome: "desert", size, detail: 0.15, out: working });
-    if (!entry) throw new Error(`Sandstone Market could not bake its ${form}`);
-    entries.push([form, path.relative(out, entry.path)]);
-  }
+  const [boulder] = await bakeRock({
+    form: "boulder",
+    biome: "desert",
+    size: [2.4, 1.3, 1.65],
+    detail: 0.15,
+    out: working,
+  });
+  if (!boulder) throw new Error("Sandstone Market could not bake its boulder");
+  entries.push(["boulder", path.relative(out, boulder.path)]);
   const layout = marketLayout(new Map(entries));
   const { written, report } = await writeBundle(out, source, layout);
   return {

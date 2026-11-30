@@ -104,7 +104,7 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(468);
+    expect(lib.length).toBe(470);
 
     const combined = [
       ...core.map((s) => ({
@@ -151,8 +151,11 @@ describe("seed-cf-procedural-catalog", () => {
     const [scene] = root.listScenes();
     if (!scene) throw new Error("Missing Sandstone Market scene");
     const { min, max } = getBounds(scene);
-    expect(max[0] - min[0]).toBeGreaterThanOrEqual(63.9);
-    expect(max[2] - min[2]).toBeGreaterThanOrEqual(63.9);
+    for (const axis of [0, 2] as const) {
+      expect(min[axis]).toBeGreaterThan(-32.15);
+      expect(max[axis]).toBeLessThan(32.15);
+      expect(max[axis] - min[axis]).toBeGreaterThanOrEqual(63.9);
+    }
     expect(terraceCornerFaces(document)).toBe(1);
     const materials = new Set(root.listMaterials().map((material) => material.getName()));
     for (const slot of [
@@ -163,6 +166,7 @@ describe("seed-cf-procedural-catalog", () => {
       "foliage",
       "fruit",
       "glass",
+      "grout",
       "iron",
       "masonry",
       "paving",
@@ -171,6 +175,7 @@ describe("seed-cf-procedural-catalog", () => {
       "sandstone",
       "tread",
       "trim",
+      "water",
       "wicker",
       "wood",
     ]) {

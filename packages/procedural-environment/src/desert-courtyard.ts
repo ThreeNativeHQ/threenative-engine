@@ -148,6 +148,18 @@ export const courtyardModules = [
     category: "Props",
     dimensions: { height: dimensions(0.42, 0.95, 0.66), depth: dimensions(0.3, 0.65, 0.38) },
   },
+  {
+    id: "well",
+    name: "Sandstone Hoist Well",
+    category: "Props",
+    dimensions: { width: dimensions(1.7, 2.8, 2.14), height: dimensions(2.05, 3.25, 2.59) },
+  },
+  {
+    id: "handcart",
+    name: "Two-Wheeled Timber Handcart",
+    category: "Props",
+    dimensions: { width: dimensions(0.9, 1.75, 1.33), depth: dimensions(1.1, 2.35, 1.64) },
+  },
 ] as const;
 
 type Module = (typeof courtyardModules)[number]["id"];

@@ -15,7 +15,16 @@ import {
 import { resolveWoodFinish, staticKitTexture } from "./static-kit-materials.js";
 import { StaticKitMesh, type XYZ } from "./static-kit-mesh.js";
 
-export const marketPropIds = ["stall", "awning", "amphora", "basket", "sack", "lantern"] as const;
+export const marketPropIds = [
+  "stall",
+  "awning",
+  "amphora",
+  "basket",
+  "sack",
+  "lantern",
+  "well",
+  "handcart",
+] as const;
 type MarketProp = (typeof marketPropIds)[number];
 export type MarketSlot =
   | "wood"
@@ -25,7 +34,10 @@ export type MarketSlot =
   | "clay"
   | "wicker"
   | "fruit"
-  | "glass";
+  | "glass"
+  | "grout"
+  | "masonry"
+  | "water";
 type Rig = StaticKitMesh<MarketSlot>;
 export const marketAccents = { stall: "#9d4836", awning: "#467776", amphora: "#a75c39" } as const;
 
@@ -271,6 +283,146 @@ function lantern(rig: Rig, h: number, d: number) {
   }
 }
 
+const wellRim = 0.86;
+const wellWater = 0.47;
+function well(rig: Rig, w: number, h: number) {
+  const radius = w / 2;
+  const inner = radius - 0.24;
+  const innerGrout = inner + 0.016;
+  const recessed = radius - 0.135;
+  rig.add(
+    "grout",
+    new LatheGeometry(
+      [
+        [innerGrout, 0],
+        [recessed, 0],
+        [recessed, 0.83],
+        [innerGrout, 0.83],
+        [innerGrout, 0],
+      ].map(([x, y]) => new Vector2(x, y)),
+      40,
+    ),
+  );
+  for (const [course, y, height, edge] of [
+    [0, 0, 0.26, 0],
+    [1, 0.26, 0.27, -0.085],
+    [2, 0.53, 0.21, -0.085],
+    [3, 0.74, 0.12, 0.035],
+  ] as const) {
+    const outer = radius + edge;
+    const shape = [
+      [inner, y],
+      [outer - 0.025, y],
+      [outer, y + 0.03],
+      [outer, y + height - 0.025],
+      [outer - 0.028, y + height],
+      [inner + 0.018, y + height],
+      [inner, y + height - 0.022],
+      [inner, y],
+    ].map(([x, ordinate]) => new Vector2(x, ordinate));
+    const blocks = Math.round(w * 6);
+    const pitch = (Math.PI * 2) / blocks;
+    for (let i = 0; i < blocks; i++) {
+      const block = new LatheGeometry(shape, 3, pitch * (i + course * 0.5) + 0.012, pitch - 0.024);
+      const uv = block.getAttribute("uv");
+      for (let j = 0; j < uv.count; j++)
+        uv.setXY(j, uv.getX(j) * 0.48 + (i % 3) * 0.26, uv.getY(j) * 0.84);
+      rig.add("masonry", block);
+    }
+  }
+  rig.add(
+    "water",
+    new CylinderGeometry(radius - 0.216, radius - 0.216, 0.025, 36).translate(
+      0,
+      wellWater - 0.0125,
+      0,
+    ),
+  );
+  for (const x of [-radius - 0.12, radius + 0.12]) {
+    rig.block("wood", [0.17, h - 0.13, 0.19], [x, (h - 0.13) / 2, 0]);
+    rig.block("iron", [0.12, 0.17, 0.221], [x, h - 0.65, 0]);
+  }
+  rig.block("wood", [w + 0.48, 0.15, 0.22], [0, h - 0.1, 0]);
+  const pulley = h - 0.64;
+  rig.add(
+    "wood",
+    new CylinderGeometry(0.075, 0.075, w + 0.47, 14).rotateZ(Math.PI / 2).translate(0, pulley, 0),
+  );
+  for (const x of [-0.1, 0.1])
+    rig.add(
+      "iron",
+      new TorusGeometry(0.085, 0.016, 6, 16).rotateY(Math.PI / 2).translate(x, pulley, 0),
+    );
+  const bucketTop = 1.16;
+  rig.add(
+    "trim",
+    new CylinderGeometry(0.017, 0.017, pulley - bucketTop, 6).translate(
+      0,
+      (pulley + bucketTop) / 2,
+      0.074,
+    ),
+  );
+  rig.add(
+    "wood",
+    vessel(
+      [
+        [0, 0],
+        [0.74, 0],
+        [1, 1],
+        [0.82, 1],
+        [0.65, 0.16],
+        [0, 0.16],
+      ],
+      0.28,
+      0.29,
+    ).translate(0, bucketTop - 0.29, 0.074),
+  );
+}
+
+const wheelRadius = 0.42;
+const cartBed = 0.59;
+function handcart(rig: Rig, w: number, d: number) {
+  const bedWidth = w - 0.24;
+  const plank = bedWidth / 6;
+  for (let i = 0; i < 6; i++)
+    rig.block("wood", [plank - 0.008, 0.063, d], [(i - 2.5) * plank, cartBed - 0.0315, 0], 0.012);
+  for (const x of [-bedWidth / 2 + 0.055, bedWidth / 2 - 0.055]) {
+    rig.block("wood", [0.095, 0.14, d + 0.64], [x, 0.46, 0.25]);
+    rig.block("wood", [0.065, 0.18, d - 0.04], [x, 0.68, -0.018]);
+    rig.block("wood", [0.075, 0.39, 0.08], [x, 0.195, d / 2 + 0.22]);
+    for (const z of [-d / 2 + 0.13, d / 2 - 0.13])
+      rig.block("wood", [0.083, 0.32, 0.09], [x, 0.59, z]);
+  }
+  rig.block("wood", [bedWidth, 0.18, 0.06], [0, 0.68, -d / 2 + 0.03]);
+  rig.add(
+    "iron",
+    new CylinderGeometry(0.045, 0.045, w + 0.065, 10)
+      .rotateZ(Math.PI / 2)
+      .translate(0, wheelRadius, 0),
+  );
+}
+
+function cartWheel(materials: Record<MarketSlot, MeshStandardMaterial>, name: string, x: number) {
+  const wheel = new StaticKitMesh<MarketSlot>();
+  wheel.add("iron", new TorusGeometry(wheelRadius - 0.032, 0.032, 6, 32));
+  wheel.add("wood", new TorusGeometry(wheelRadius - 0.066, 0.042, 7, 32));
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    wheel.block(
+      "wood",
+      [0.049, 0.32, 0.042],
+      [-Math.sin(angle) * 0.19, Math.cos(angle) * 0.19, 0],
+      0.01,
+      angle,
+    );
+  }
+  wheel.add("iron", new CylinderGeometry(0.066, 0.066, 0.11, 14).rotateX(Math.PI / 2));
+  const group = wheel.finish(name, materials);
+  group.position.set(x, wheelRadius, 0);
+  group.rotation.y = Math.PI / 2;
+  return group;
+}
+
 async function marketMaterials(module: MarketProp, solid: boolean, accent?: string) {
   const hasCanopy = module === "stall" || module === "awning";
   const fabric = hasCanopy || module === "sack" || module === "basket";
@@ -278,15 +430,23 @@ async function marketMaterials(module: MarketProp, solid: boolean, accent?: stri
     readFile(new URL(`../scans/hessian_380-${role}.webp`, import.meta.url)).then((bytes) =>
       staticKitTexture(bytes, role === "diff", `hessian_380 ${role}`),
     );
-  const [map, normal, wood, clay] = await Promise.all([
+  const masonry = (role: "diff" | "nor_gl") =>
+    readFile(new URL(`../scans/sandstone_blocks_05-${role}.webp`, import.meta.url)).then((bytes) =>
+      staticKitTexture(bytes, role === "diff", `sandstone_blocks_05 ${role}`),
+    );
+  const [map, normal, wood, clay, stoneMap, stoneNormal] = await Promise.all([
     fabric && !solid ? textile("diff") : null,
     fabric && !solid ? textile("nor_gl") : null,
-    hasCanopy ? resolveWoodFinish(solid ? "solid" : "rough-wood") : undefined,
+    hasCanopy || module === "well" || module === "handcart"
+      ? resolveWoodFinish(solid ? "solid" : "rough-wood")
+      : undefined,
     module === "amphora" && !solid
       ? readFile(new URL("../scans/white_rough_plaster-nor_gl.webp", import.meta.url)).then(
           (bytes) => staticKitTexture(bytes, false, "white_rough_plaster nor_gl"),
         )
       : null,
+    module === "well" && !solid ? masonry("diff") : null,
+    module === "well" && !solid ? masonry("nor_gl") : null,
   ]);
   return {
     wood: new MeshStandardMaterial({
@@ -340,6 +500,15 @@ async function marketMaterials(module: MarketProp, solid: boolean, accent?: stri
       emissiveIntensity: 0.22,
       roughness: 0.38,
     }),
+    masonry: new MeshStandardMaterial({
+      name: "masonry",
+      color: "#dfc59e",
+      map: stoneMap,
+      normalMap: stoneNormal,
+      roughness: 0.9,
+    }),
+    grout: new MeshStandardMaterial({ name: "grout", color: "#927752", roughness: 0.96 }),
+    water: new MeshStandardMaterial({ name: "water", color: "#375e55", roughness: 0.2 }),
   };
 }
 
@@ -378,11 +547,23 @@ export async function buildMarketProp(
       lantern(rig, h, d);
       anchors.push(["mount-back", [0, 0, 0]]);
       break;
+    case "well":
+      well(rig, w, h);
+      anchors.push(["rim", [0, wellRim, 0]], ["waterline", [0, wellWater, 0]]);
+      break;
+    case "handcart":
+      handcart(rig, w, d);
+      anchors.push(["cart-bed", [0, cartBed, 0]], ["handle", [0, 0.46, d / 2 + 0.57]]);
+      break;
   }
-  const group = rig.finish(
-    `desert-courtyard-${module}`,
-    await marketMaterials(module, solid, accent),
-  );
+  const materials = await marketMaterials(module, solid, accent);
+  const group = rig.finish(`desert-courtyard-${module}`, materials);
+  if (module === "handcart") {
+    group.add(
+      cartWheel(materials, "wheel-left", -w / 2),
+      cartWheel(materials, "wheel-right", w / 2),
+    );
+  }
   for (const [name, position] of anchors) {
     const node = new Object3D();
     node.name = name;

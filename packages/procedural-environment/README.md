@@ -46,7 +46,7 @@ under `src/`, `vendor/`, or `scans/` rebuild the package and reload the viewer.
 ### Desert Courtyard
 
 Open **Desert Courtyard → Scenes → Sandstone Market** for the complete market map. The same
-collection contains 17 standalone GLBs for architecture, ground, and market props.
+collection contains 19 standalone GLBs for architecture, ground, and market props.
 Open **Realistic → Desert Courtyard Editor** to size parts, dye awnings, stock baskets, or choose a finish. The **Docs** tab shows
 the bake call and material slots.
 Stone, wood, and cloth use embedded, compressed [Poly Haven scans](scans/credits.json).
@@ -61,6 +61,7 @@ a wall run or floor.
 | Stairway, paving, packed ground | The stairs rise towards −Z from the lower `snap-front` to the upper `snap-back`. Ground tile edge nodes sit at the walkable surface, y = 0. |
 | Timber eaves, awning, lantern | Align `mount-back` with the facade. Each piece projects along +Z. |
 | Market stall, amphora, basket, sack | Place the origin on its support. Use `counter-top` for display placement, `mouth` for the vessel opening, and `rim` for both basket states. |
+| Hoist well and handcart | Both stand on y = 0. The well marks `rim` and `waterline`. The cart exposes `cart-bed` and `handle`; `wheel-left` and `wheel-right` rotate around their local Z. |
 | Dome, crate, fan palm | Place each origin on its support surface. Stack crates at `snap-top`. The palm uses the existing Arbor fan-palm preset. |
 
 ```ts
