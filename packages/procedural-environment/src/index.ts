@@ -10,6 +10,15 @@ import ForestKit, {
 } from "../vendor/forest-kit/index.js";
 import Outcrop from "../vendor/outcrop.js";
 import { BIOMES, type IEnvironmentBiome } from "./biomes.js";
+import {
+  type IBakeCargoShipOptions,
+  buildCargoShip,
+  cargoShipAccent,
+  cargoShipCraneAngle,
+  cargoShipKind,
+  cargoShipLengths,
+  cargoShipModules,
+} from "./cargo-ship.js";
 import { type IBakeCityOptions, buildCity, cityModules, exportStaticGlb } from "./city.js";
 import {
   type IBakeDesertCourtyardOptions,
@@ -82,6 +91,7 @@ export type { IEnvironmentBiome } from "./biomes.js";
 export type { IBakeCityOptions } from "./city.js";
 export type { IBakeDesertCourtyardOptions, CourtyardFinish } from "./desert-courtyard.js";
 export type { IBakeFrontierOptions } from "./frontier.js";
+export type { IBakeCargoShipOptions } from "./cargo-ship.js";
 export type { IBakeLogisticsOptions } from "./logistics.js";
 export type { IBakeMechanismOptions } from "./mechanisms.js";
 export type { IBakePickupOptions } from "./pickups.js";
@@ -679,7 +689,8 @@ export type EnvironmentKind =
   | "logistics"
   | "workshop"
   | "tavern"
-  | "desert-courtyard";
+  | "desert-courtyard"
+  | typeof cargoShipKind;
 
 export interface IEnvironmentElement {
   readonly id: string;
@@ -718,6 +729,7 @@ const KINDS: readonly EnvironmentKind[] = [
   "workshop",
   "tavern",
   courtyardId,
+  cargoShipKind,
 ];
 
 /**
@@ -880,6 +892,16 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
       bake: `bakeDesertCourtyard({ module: "${courtyardId}-${id}", out: "assets/environment" })`,
     }),
   );
+  const cargoShip = cargoShipModules.map(
+    ({ id, name, category }): IEnvironmentElement => ({
+      id: `${cargoShipKind}-${id}`,
+      name,
+      kind: cargoShipKind,
+      biomes: [],
+      category,
+      bake: `bakeCargoShip({ module: "${cargoShipKind}-${id}", out: "assets/cargo-ship" })`,
+    }),
+  );
   const elements = [
     ...plants,
     ...rocks,
@@ -894,6 +916,7 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     ...workshop,
     ...tavern,
     ...courtyard,
+    ...cargoShip,
   ];
   return elements.filter((element) => {
     if (biome !== undefined && !element.biomes.includes(biome.id)) return false;
@@ -1443,7 +1466,7 @@ export async function bakeLogistics(options: IBakeLogisticsOptions): Promise<IEn
 export async function bakeTavern(options: IBakeTavernOptions): Promise<IEnvironmentBake[]> {
   const kit = resolvePaintedKit(options, "bakeTavern", "tavern", tavernModules, tavernAccent);
   const range = tavernModules.find(({ id }) => id === kit.id)?.width;
-  const widthSuffix = furnitureDimension(
+  const widthSuffix = kitDimensionSuffix(
     "bakeTavern",
     "width",
     options.width,
@@ -1491,21 +1514,21 @@ export async function bakeWorkshop(options: IBakeWorkshopOptions): Promise<IEnvi
     workshopModules,
     workshopAccent,
   );
-  const widthSuffix = furnitureDimension(
+  const widthSuffix = kitDimensionSuffix(
     "bakeWorkshop",
     "width",
     options.width,
     workshopWidths[kit.id],
     options.module,
   );
-  const heightSuffix = furnitureDimension(
+  const heightSuffix = kitDimensionSuffix(
     "bakeWorkshop",
     "height",
     options.height,
     workshopHeights[kit.id],
     options.module,
   );
-  const tiltSuffix = furnitureDimension(
+  const tiltSuffix = kitDimensionSuffix(
     "bakeWorkshop",
     "tilt",
     options.tilt,
@@ -1568,9 +1591,9 @@ function workshopState(
   return value ? `-${key}` : "";
 }
 
-function furnitureDimension(
+function kitDimensionSuffix(
   caller: string,
-  key: "width" | "height" | "tilt",
+  key: "width" | "height" | "tilt" | "length" | "boomAngle",
   value: number | undefined,
   range: { min: number; max: number; default: number } | undefined,
   module: string,
@@ -1642,6 +1665,45 @@ export async function bakeDesertCourtyard(
   }
   const group = await buildCourtyard(id, dimensions, options);
   return writeStaticKit(group, out, `${module}-${seed}${variant}.glb`, options.materials, true);
+}
+
+/**
+ * Bake the cargo ship, its access, interiors or individual deck equipment as a textured GLB.
+ * @situation bake a modular cargo ship freighter with a navigable deck, lower hold, catwalk, bridge and loading crane
+ * @situation bake marine service corridors, grated catwalks, cargo containers or a ship winch for dock and factory scenes
+ * @constraint metres, +Y up, +Z towards the bow; the hull and scene origins are on the waterline
+ * @constraint use matching scale for adjoining pieces and align the named snap or landing anchors
+ * @requires npm i -D @threenative/procedural-environment
+ * @example await bakeCargoShip({ module: "cargo-ship-catwalk", length: 12, out: "assets/cargo-ship" });
+ */
+export async function bakeCargoShip(options: IBakeCargoShipOptions): Promise<IEnvironmentBake[]> {
+  const caller = "bakeCargoShip";
+  const kit = resolvePaintedKit(options, caller, cargoShipKind, cargoShipModules, cargoShipAccent);
+  const { length, boomAngle, open, mark, wet } = options;
+  const lengths = cargoShipLengths[kit.id as keyof typeof cargoShipLengths];
+  if (length !== undefined && !lengths)
+    throw new Error(`${caller}: ${kit.id} has no length control`);
+  if (boomAngle !== undefined && kit.id !== "crane")
+    throw new Error(`${caller}: only the crane has a boom angle`);
+  if (open !== undefined && (typeof open !== "boolean" || !["container", "hold"].includes(kit.id)))
+    throw new Error(`${caller}: open is a boolean for the container or hold`);
+  if (mark !== undefined && (kit.id !== "deck-mark" || !["A", "B"].includes(mark)))
+    throw new Error(`${caller}: the deck mark is A or B`);
+  if (wet !== undefined && typeof wet !== "boolean")
+    throw new Error(`${caller}: wet must be a boolean`);
+  const variant =
+    kitDimensionSuffix(caller, "length", length, lengths, kit.id) +
+    kitDimensionSuffix(caller, "boomAngle", boomAngle, cargoShipCraneAngle, kit.id) +
+    (open !== undefined && open !== (kit.id === "hold") ? (open ? "-open" : "-closed") : "") +
+    (mark === "B" ? "-mark-b" : "") +
+    (wet === false ? "-dry" : "");
+  return writeStaticKit(
+    await buildCargoShip(kit.id, { ...options, ...kit }),
+    options.out,
+    kit.filename.replace(/\.glb$/u, `${variant}.glb`),
+    options.materials,
+    true,
+  );
 }
 
 async function writeStaticKit(

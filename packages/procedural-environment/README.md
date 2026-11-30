@@ -214,6 +214,12 @@ import { bakeLogistics } from "@threenative/procedural-environment";
 await bakeLogistics({ module: "logistics-rack", shelves: 4, out: "assets/cargo" });
 ```
 
+### Cargo Ship Kit
+
+The assembled freighter and its hull, foredeck, bridge, crane, access routes and cargo are
+bakeable GLBs. Use `bakeCargoShip` to adjust lengths, crane pose, doors, markings and materials.
+See the [Cargo Ship Kit guide](library/cargo-ship.md) for snap points and the WebGPU sea preview.
+
 ### Sports Kit
 
 Open **Sports Kit** for a soccer goal, basketball hoop and backboard, a court net, and

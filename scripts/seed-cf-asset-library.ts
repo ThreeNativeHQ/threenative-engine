@@ -15,6 +15,7 @@ import { MeshoptEncoder } from "meshoptimizer";
 import { proceduralEnvironmentSource } from "../packages/procedural-environment/dist/asset-library.js";
 import {
   type IEnvironmentBake,
+  bakeCargoShip,
   bakeCity,
   bakeDesertCourtyard,
   bakeFrontier,
@@ -35,6 +36,7 @@ import { bakeDesertCourtyardScene, desertCourtyardScene } from "./desert-courtya
 export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const ASSET_LIBRARY_LICENSE = "MIT";
+export const CARGO_SCENE_SLUG = "cargo-ship-scene";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
@@ -57,6 +59,8 @@ export interface ISeedEntry {
   readonly tags: string;
   readonly bytes: Uint8Array;
   readonly license?: string;
+  readonly preview?: Uint8Array;
+  readonly guide?: string;
 }
 
 interface IRawCatalogElement {
@@ -399,6 +403,8 @@ async function runBakeDescriptor(
       return await bakeRail({ module: item.id, out, seed: 1 });
     case "sports":
       return await bakeSports({ module: item.id, out, seed: 1 });
+    case "cargo-ship":
+      return await bakeCargoShip({ module: item.id, out });
     case "logistics":
       return await bakeLogistics({ module: item.id, out, seed: 1 });
     case "workshop":

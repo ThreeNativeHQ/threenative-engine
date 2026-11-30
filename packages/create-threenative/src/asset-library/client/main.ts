@@ -457,6 +457,11 @@ function renderDocs(element: IAssetElement, baked: IAssetReport, model: three.Ob
   ]);
   const call = baked.call ?? `await ${callFor(element)};`;
   const actions: HTMLElement[] = [copyButton(runtime ? "Copy code" : "Copy bake call", () => call)];
+  if (element.previewHref?.startsWith("/") && !element.previewHref.startsWith("//")) {
+    const preview = el("a", "tool w-auto justify-self-start px-2 text-ink", "Live ocean preview");
+    preview.href = element.previewHref;
+    actions.push(preview);
+  }
   const rawSave = (baked as { readonly save?: unknown }).save;
   if (typeof rawSave === "string") {
     const saveUrl = rawSave;

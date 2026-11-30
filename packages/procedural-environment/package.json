@@ -10,7 +10,15 @@
     "directory": "packages/procedural-environment"
   },
   "type": "module",
-  "files": ["dist", "vendor/apex", "README.md", "LICENSES", "scans/*.webp", "scans/credits.json"],
+  "files": [
+    "dist",
+    "vendor/apex",
+    "README.md",
+    "library/cargo-ship.md",
+    "LICENSES",
+    "scans/*.webp",
+    "scans/credits.json"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",

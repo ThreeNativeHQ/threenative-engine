@@ -20,6 +20,20 @@
     "sakura_bark",
     "tree_bark_03"
   ],
+  "marine": {
+    "rusty_metal_02": {
+      "url": "https://polyhaven.com/a/rusty_metal_02",
+      "author": "Rob Tuytel",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px. Diffuse desaturated and leveled for tinting. WebP q86 diffuse and q85 normal."
+    },
+    "rusty_painted_metal": {
+      "url": "https://polyhaven.com/a/rusty_painted_metal",
+      "author": "Amal Kumar",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px. Diffuse desaturated and leveled for tinting. WebP q86 diffuse and q85 normal."
+    }
+  },
   "furniture": {
     "cherry_veneer": {
       "url": "https://polyhaven.com/a/cherry_veneer",
