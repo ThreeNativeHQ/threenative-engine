@@ -1,4 +1,8 @@
-import { NodeIO } from "@gltf-transform/core";
+import { createRequire } from "node:module";
+import { type Document, NodeIO } from "@gltf-transform/core";
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import { getBounds } from "@gltf-transform/functions";
+import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect, it } from "vitest";
 import {
   assertValidSelfContainedGlb,
@@ -14,6 +18,37 @@ import {
   validGlb,
   wolfGlb,
 } from "../seed-cf-procedural-catalog.js";
+
+function terraceCornerFaces(document: Document) {
+  const require = createRequire(
+    new URL("../../packages/procedural-environment/package.json", import.meta.url),
+  );
+  const { Matrix4, Ray, Vector3 } = require("three");
+  const ray = new Ray(new Vector3(12.2, 2.2, 11.45), new Vector3(0, 0, -1));
+  const hit = new Vector3();
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  const element: number[] = [];
+  let faces = 0;
+  for (const node of document.getRoot().listNodes()) {
+    const matrix = new Matrix4().fromArray(node.getWorldMatrix());
+    for (const primitive of node.getMesh()?.listPrimitives() ?? []) {
+      if (primitive.getMaterial()?.getName() !== "plaster") continue;
+      const positions = primitive.getAttribute("POSITION");
+      const indices = primitive.getIndices();
+      if (!positions) throw new Error("Missing plaster geometry");
+      const vertex = (i: number) => positions.getElement(indices?.getScalar(i) ?? i, element);
+      for (let i = 0; i < (indices ?? positions).getCount(); i += 3) {
+        a.fromArray(vertex(i)).applyMatrix4(matrix);
+        b.fromArray(vertex(i + 1)).applyMatrix4(matrix);
+        c.fromArray(vertex(i + 2)).applyMatrix4(matrix);
+        if (ray.intersectTriangle(a, b, c, true, hit) && Math.abs(hit.z - 11) < 0.01) faces++;
+      }
+    }
+  }
+  return faces;
+}
 
 /** PRD-120 (Studio) AC-4 & Asset Library extension. Bakes the wolf, keeps the floor props, validates
  * every Asset Library descriptor (242 bakeable + 208 runtime kits), and proves representative GLBs
@@ -67,10 +102,10 @@ describe("seed-cf-procedural-catalog", () => {
     expect(Buffer.from(String(sent[0]?.body.glbBase64), "base64")).toEqual(Buffer.from(fern.bytes));
   });
 
-  it("produces unique valid slugs, prompts, and tags across wolf, floor, and all 450 Asset Library items", async () => {
+  it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(450);
+    expect(lib.length).toBe(482);
 
     const combined = [
       ...core.map((s) => ({
@@ -97,6 +132,63 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
     }
+  });
+
+  it("packages Sandstone Market as a single textured scene", { timeout: 60_000 }, async () => {
+    const item = (await assetLibraryCatalog()).find(
+      ({ slug }) => slug === "desert-courtyard-scene",
+    );
+    if (!item) throw new Error("Sandstone Market is missing from the seeder");
+    expect(item.prompt).toMatch(/^Sandstone Market \(Scenes; desert-courtyard;/u);
+    const bytes = await bakeDescriptorBytes(item);
+    assertValidSelfContainedGlb(item.slug, bytes);
+    await MeshoptDecoder.ready;
+    const document = await new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
+      .readBinary(bytes);
+    const root = document.getRoot();
+    expect(root.listScenes().map((scene) => scene.getName())).toEqual([item.slug]);
+    const [scene] = root.listScenes();
+    if (!scene) throw new Error("Missing Sandstone Market scene");
+    const { min, max } = getBounds(scene);
+    for (const axis of [0, 2] as const) {
+      expect(min[axis]).toBeGreaterThan(-32.15);
+      expect(max[axis]).toBeLessThan(32.15);
+      expect(max[axis] - min[axis]).toBeGreaterThanOrEqual(63.9);
+    }
+    expect(terraceCornerFaces(document)).toBe(1);
+    const meshes = root.listNodes().flatMap((node) => node.getMesh() ?? []);
+    expect(meshes.length).toBeGreaterThan(new Set(meshes).size);
+    const materials = new Set(root.listMaterials().map((material) => material.getName()));
+    for (const slot of [
+      "bark",
+      "canvas",
+      "clay",
+      "dust",
+      "foliage",
+      "foam",
+      "fruit",
+      "glass",
+      "grout",
+      "iron",
+      "masonry",
+      "paint",
+      "paving",
+      "plaster",
+      "rock",
+      "sandstone",
+      "tile",
+      "tile-trim",
+      "tread",
+      "trim",
+      "water",
+      "wicker",
+      "wood",
+    ]) {
+      expect(materials.has(slot), slot).toBe(true);
+    }
+    expect(root.listTextures().length).toBeGreaterThan(12);
   });
 
   it(

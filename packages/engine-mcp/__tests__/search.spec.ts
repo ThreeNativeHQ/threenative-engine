@@ -152,6 +152,65 @@ describe("threenative-engine-mcp", () => {
     expect(response.guidance).not.toMatch(/owns no save system/iu);
   });
 
+  // PRD-943: agents read `.d.ts` files for the fields of an options bag and for a node's own
+  // methods, because `signature` cut every declaration at its first `{`. The detail answer now
+  // carries that surface; the search answer does not, because its size belongs to Studio PRD-136.
+  it("carries the option fields and public members of a node class in detail (PRD-943)", () => {
+    const members = (
+      capabilityDetail("VehicleBody3D", workspaceManifest, "@threenative/physics").members ?? []
+    ).join("\n");
+    for (const field of ["options.mass?", "options.wheels", "options.shape"]) {
+      expect(members, field).toMatch(new RegExp(`^${field.replace("?", "\\?")}\\S*: `, "mu"));
+    }
+    for (const member of [
+      "brake: number",
+      "steering: number",
+      "engineForce: number",
+      "setWheelFrictionSlip(index: number, frictionSlip: number): void",
+      'teleport(position: Pick<Object3D["position"], "x" | "y" | "z">, yaw: number): void',
+    ]) {
+      expect(members, member).toContain(member);
+    }
+    // A private field never reaches the answer: `#brake` is not a surface an author can call.
+    expect(members).not.toContain("#");
+  });
+
+  it("carries a bake function's options fields in detail (PRD-943)", () => {
+    const members = (
+      capabilityDetail("exportProceduralGlb", workspaceManifest, "@threenative/core/bake")
+        .members ?? []
+    ).join("\n");
+    for (const field of [
+      "options.prompt: string",
+      "options.groundToZero?: boolean",
+      "options.merge?: boolean",
+      "options.validateBounds?:",
+    ]) {
+      expect(members, field).toContain(field);
+    }
+  });
+
+  // PRD-943 AC-5: the wording is the trace's own, so a bake script that asks for what it is writing
+  // finds the symbol instead of writing a fourth copy of the math.
+  it("finds the bake kit by the wording a bake script uses (PRD-943)", () => {
+    const loft = searchResults("loft a car body from cross-sections", workspaceManifest).map(
+      (result) => result.symbol,
+    );
+    const preset = searchResults(
+      "glass and rubber material for a baked prop",
+      workspaceManifest,
+    ).map((result) => result.symbol);
+
+    expect(loft.slice(0, 3)).toContain("loftSections");
+    expect(preset.slice(0, 3)).toContain("pbrPreset");
+  });
+
+  it("keeps the member list out of the search answer (PRD-943)", () => {
+    const results = searchResults("enemy walks around a wall", workspaceManifest);
+    expect(results.length).toBeGreaterThan(0);
+    for (const result of results) expect(result).not.toHaveProperty("members");
+  });
+
   it("shows near matches on a generic miss, and never a not-owned one (PRD-063)", () => {
     const miss = searchCapabilities("procedural wildlife migration", workspaceManifest, "request");
     expect(miss.verdict).toBe("none");

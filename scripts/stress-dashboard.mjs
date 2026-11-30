@@ -22,6 +22,7 @@ const SHORT = {
   "threenative-threejs": "ThreeNative (three.js)",
   "three-vanilla": "Vanilla three.js",
   unreal: "Unreal",
+  godot: "Godot",
 };
 const SHADOW = { virtual: "VSM", plain: "plain sun" };
 
@@ -547,11 +548,11 @@ export function rankOf(value, values, margin = 0) {
 const bar = (fraction, cls) =>
   `<span class="score-track"><span class="score-fill ${cls}" style="width:${(Math.max(0, Math.min(1, fraction)) * 100).toFixed(1)}%"></span></span>`;
 
-/** The latest valid uncapped load 1 row of one Unreal setup. Each setup keeps its own bar: they are different pictures. */
-const unrealRow = (rows, ctx, setup) =>
+/** The latest valid uncapped load 1 row of one rival setup. Each setup keeps its own bar: they are different pictures. */
+const rivalRow = (rows, ctx, engine, setup) =>
   scoreboardRows(rows).findLast(
     (row) =>
-      row.engine === "unreal" &&
+      row.engine === engine &&
       flagsOf(row.variant).includes(setup) &&
       passOf(row) === "uncapped" &&
       isValid(row, ctx.loadVoid),
@@ -572,8 +573,10 @@ function scoreGroups(rows, ctx) {
       "Virtual shadows",
       [
         ["ThreeNative (Wasm)", virtual.baseline],
-        ["Unreal 5.8.3, no Lumen", unrealRow(rows, ctx, "tnmatched")],
-        ["Unreal 5.8.3, stock (Lumen on)", unrealRow(rows, ctx, "stock")],
+        ["Unreal 5.8.3, no Lumen", rivalRow(rows, ctx, "unreal", "tnmatched")],
+        ["Unreal 5.8.3, stock (Lumen on)", rivalRow(rows, ctx, "unreal", "stock")],
+        // PRD-944: Godot's four sun cascades are camera-centred levels, as the clip levels are.
+        ["Godot 4.7, matched look", rivalRow(rows, ctx, "godot", "tnmatched")],
       ],
     ],
   ];

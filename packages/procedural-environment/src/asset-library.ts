@@ -8,6 +8,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Outcrop from "../vendor/outcrop.js";
 import { cityModules, cityRoadDefaults, cityRoadEdgeModules } from "./city.js";
+import {
+  type CourtyardFinish,
+  courtyardAccents,
+  courtyardFinishes,
+  courtyardId,
+  courtyardModules,
+  isReferenceModule,
+} from "./desert-courtyard.js";
+import { isMarketProp } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
 import type { EnvironmentKind } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
@@ -125,6 +134,89 @@ function controls(biomes: string[]): Record<string, IControl[]> {
     tree: [TEXTURES],
     cover: [TEXTURES],
     debris: [TEXTURES],
+    [courtyardId]: [
+      ...courtyardModules.flatMap(({ id, dimensions }) =>
+        Object.entries(dimensions).map(
+          ([key, range]): IControl => ({
+            key,
+            label:
+              {
+                width: "Width (m)",
+                height: "Height (m)",
+                depth: "Depth (m)",
+                opening: "Opening width (m)",
+                steps: "Step count",
+              }[key] ?? key,
+            group: "Geometry",
+            type: "range",
+            ...range,
+            only: [`${courtyardId}-${id}`],
+          }),
+        ),
+      ),
+      {
+        key: "rail",
+        label: "Stair side wall",
+        type: "select",
+        group: "Geometry",
+        options: ["left", "right", "none"],
+        labels: ["Left", "Right", "None"],
+        default: "left",
+        only: [`${courtyardId}-stairs`],
+      },
+      {
+        key: "finish",
+        label: "Surface finish",
+        type: "select",
+        group: "Materials",
+        default: "scanned",
+        options: Object.keys(courtyardFinishes),
+        labels: Object.values(courtyardFinishes),
+        only: courtyardModules
+          .filter(({ id }) => id !== "palm")
+          .map(({ id }) => `${courtyardId}-${id}`),
+      },
+      {
+        key: "stoneTint",
+        label: "Stone tint",
+        type: "color",
+        group: "Materials",
+        default: "#e8d3b9",
+        only: courtyardModules
+          .filter(
+            ({ id }) =>
+              id !== "palm" && id !== "crate" && !isMarketProp(id) && !isReferenceModule(id),
+          )
+          .map(({ id }) => `${courtyardId}-${id}`),
+      },
+      ...Object.entries(courtyardAccents).map(
+        ([id, color]): IControl => ({
+          key: "accent",
+          label: id === "amphora" ? "Clay color" : "Canvas dye",
+          type: "color",
+          group: "Materials",
+          default: color,
+          only: [`${courtyardId}-${id}`],
+        }),
+      ),
+      {
+        key: "filled",
+        label: "Stock with produce",
+        type: "toggle",
+        group: "Geometry",
+        default: true,
+        only: [`${courtyardId}-basket`],
+      },
+      {
+        key: "mark",
+        label: "Letter",
+        type: "select",
+        group: "Geometry",
+        options: ["A", "B"],
+        default: "A",
+        only: [`${courtyardId}-court-marker`],
+      },
+    ],
     mechanism: [
       { key: "accent", label: "Accent color", type: "color", default: mechanismAccent },
       { key: "scale", label: "Scale", type: "range", min: 0.5, max: 2, step: 0.05, default: 1 },
@@ -519,6 +611,23 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
       return rockBake(pkg, q, { seed, lods, out });
     case "city":
       return cityBake(pkg, q, { seed, out });
+    case courtyardId:
+      return pkg.bakeDesertCourtyard({
+        module: q.get("id") ?? "",
+        seed,
+        out,
+        ...opt("width", num(q, "width")),
+        ...opt("height", num(q, "height")),
+        ...opt("depth", num(q, "depth")),
+        ...opt("opening", num(q, "opening")),
+        ...opt("steps", num(q, "steps")),
+        ...opt("rail", (q.get("rail") as "left" | "right" | "none" | null) ?? undefined),
+        ...opt("finish", (q.get("finish") as CourtyardFinish | null) ?? undefined),
+        ...opt("stoneTint", q.get("stoneTint") ?? undefined),
+        ...opt("accent", q.get("accent") ?? undefined),
+        ...opt("filled", toggle(q, "filled")),
+        ...opt("mark", (q.get("mark") as "A" | "B" | null) ?? undefined),
+      });
     case "mechanism":
       return pkg.bakeMechanism({
         module: q.get("id") ?? "",
@@ -630,6 +739,7 @@ const KINDS = {
   debris: { lod: true },
   rock: { lod: true },
   city: {},
+  [courtyardId]: { name: "Desert Courtyard", pack: "Desert Courtyard Editor" },
   tavern: { name: "Tavern Kit" },
   workshop: { name: "Workshop Kit" },
   logistics: { name: "Logistics Kit" },
@@ -649,6 +759,7 @@ const STYLES = { realistic: "Realistic", stylized: "Stylized", hybrid: "Stylized
 const SETTINGS = {
   natural: "Natural",
   medieval: "Medieval",
+  desert: "Desert",
   fantasy: "Fantasy",
   modern: "Modern",
   industrial: "Industrial",
@@ -666,6 +777,7 @@ const CATALOG_TAGS: Record<
   debris: { style: "realistic", settings: ["natural"], category: "Forest debris" },
   rock: { style: "realistic", settings: ["natural"], category: "Rock formations" },
   city: { style: "realistic", settings: ["modern"] },
+  [courtyardId]: { style: "realistic", settings: ["desert", "medieval"] },
   tavern: { style: "realistic", settings: ["medieval", "fantasy"] },
   station: { style: "stylized", settings: ["sci-fi"] },
   frontier: { style: "stylized", settings: ["sci-fi", "industrial"] },

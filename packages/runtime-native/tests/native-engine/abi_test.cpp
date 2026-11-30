@@ -3683,6 +3683,29 @@ void denoise_over_a_red_field_keeps_one_lane() {
     // A denoise of a colour field (SSGI's gather) keeps its lanes.
     CHECK(wide && wide->float32);
     CHECK(wide && !wide->redFormat);
+
+    const auto hitShare = tn::abi::tslCall(
+        "denoise", nullptr, {TslArg::of(g::texture("ssgi", g::uv())), TslArg::of(depth),
+                            TslArg::of(normal), TslArg::other(), TslArg::of(2.0)}, serial);
+    const auto packed = tn::abi::tslCall(
+        "denoise", nullptr, {TslArg::of(hitShare), TslArg::of(depth), TslArg::of(normal),
+                            TslArg::other(), TslArg::of(1.0)}, serial);
+    const auto bothFields = g::add(g::swizzle(packed, "r"), g::swizzle(packed, "a"));
+    const auto packedPasses = g::postPasses(bothFields);
+    CHECK(packedPasses.size() == g::postPasses(g::swizzle(packed, "a")).size());
+    const auto checkPackedPass = [&](const g::Node& node, bool convertsHitShare) {
+        const auto pass = std::find_if(packedPasses.begin(), packedPasses.end(), [&](const g::PostPass& candidate) {
+            return candidate.output == node->name;
+        });
+        CHECK(pass != packedPasses.end());
+        if (pass == packedPasses.end()) return;
+        CHECK(pass->float32 && !pass->redFormat);
+        const auto& wgsl = pass->package.variants.at(0).stages.at(1).wgsl.code;
+        CHECK(wgsl.find("const packedSsgi = true") != std::string::npos);
+        CHECK(wgsl.find(convertsHitShare ? "const aoFromHitShare = true" : "const aoFromHitShare = false") != std::string::npos);
+    };
+    checkPackedPass(hitShare, true);
+    checkPackedPass(packed, false);
 }
 
 void starter_post_bindings() {

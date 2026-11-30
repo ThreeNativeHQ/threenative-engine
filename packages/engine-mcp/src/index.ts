@@ -27,6 +27,12 @@ export interface ICapabilityEntry {
   readonly importPath: string;
   readonly kind: string;
   readonly signature: string;
+  /**
+   * The type surface behind `signature`: an option bag's fields and a class's public members, one
+   * line each, capped at 40 lines and 3,000 characters with a `+N more in <typings>` tail. Only a
+   * detail answer carries it; a search row keeps the size Studio PRD-136 owns.
+   */
+  readonly members?: readonly string[];
   readonly summary: string;
   readonly situations: readonly string[];
   readonly aliases: readonly string[];
@@ -365,6 +371,7 @@ function validateManifest(value: unknown, file: string): ICapabilityManifest {
       !Array.isArray(raw.situations) ||
       !Array.isArray(raw.aliases) ||
       !Array.isArray(raw.constraints) ||
+      (raw.members !== undefined && !isStringArray(raw.members)) ||
       (raw.requires !== undefined && !isStringArray(raw.requires)) ||
       (raw.deprecated !== undefined && !isStringArray(raw.deprecated)) ||
       !raw.situations.every((situation) => typeof situation === "string") ||
@@ -1224,7 +1231,7 @@ const TOOL_DEFINITIONS: readonly IEngineTool[] = [
     annotations: { destructiveHint: false, openWorldHint: false, readOnlyHint: true },
     name: "engine_capability_detail",
     description:
-      "Inspect one engine capability's import, signature, example, constraints, and overrides. When several packages export the symbol, every match is returned under `matches`.",
+      "Inspect one engine capability's import, signature, type surface (option fields and public members), example, constraints, and overrides. When several packages export the symbol, every match is returned under `matches`.",
     inputSchema: {
       additionalProperties: false,
       properties: {

@@ -192,16 +192,24 @@ describe("stress-loop", () => {
       engine: "unreal",
     });
     expect(both.iterations[1]).toMatchObject({ engine: "unreal", decision: "measure" });
-    expect(() => appendRow(wasm, measureReport(report()), { label: "x", engine: "godot" })).toThrow(
+    // PRD-944: Godot is a rival arm that counts its own main and shadow passes.
+    const three = appendRow(both, measureReport(report({ adapter: "godot rtx" })), {
+      label: "godot arm",
+      decision: "measure",
+      engine: "godot",
+    });
+    expect(three.iterations[2]).toMatchObject({ engine: "godot", decision: "measure" });
+    expect(() => appendRow(wasm, measureReport(report()), { label: "x", engine: "bevy" })).toThrow(
       /engine must be one of/,
     );
-    const html = renderHtml(both, new Date(0));
+    const html = renderHtml(three, new Date(0));
     expect(html).toContain("Engine comparison");
     for (const name of [
       "ThreeNative (Wasm)",
       "ThreeNative (three.js engine)",
       "Vanilla three.js",
       "Unreal 5.8.3",
+      "Godot 4.7",
     ])
       expect(html).toContain(name);
     for (const label of [
@@ -215,6 +223,7 @@ describe("stress-loop", () => {
     ])
       expect(html).toContain(label);
     expect(html).toContain("unreal rtx");
+    expect(html).toContain("godot rtx");
     expect(html).toContain("850 ms");
   });
 
@@ -250,12 +259,15 @@ describe("stress-loop", () => {
       new Date(0),
     );
     const fps = cellsOf(html, "FPS");
-    expect(fps).toHaveLength(4);
+    expect(fps).toHaveLength(5);
     expect(fps[0]).toContain("✅");
     expect(fps[1]).toContain("❌");
     expect(fps[2]).not.toMatch(/✅|❌/u);
-    expect(fps[3]).toContain('class="n dim"');
-    expect(fps[3]).toContain("pending");
+    // Unreal and Godot have no row here: each reads pending, never a rank.
+    for (const rival of [fps[3], fps[4]]) {
+      expect(rival).toContain('class="n dim"');
+      expect(rival).toContain("pending");
+    }
     const lone = cellsOf(renderHtml(armLedger({ [WASM]: { fps: 45.39 } }), new Date(0)), "FPS");
     expect(lone.join("")).not.toMatch(/✅|❌/u);
   });
@@ -456,11 +468,18 @@ describe("stress-loop", () => {
     const tnVsm = row(WASM, "virtual", 60, "arm=develop&uncapped");
     const vanilla = (fps: number) => row("three-vanilla", "plain", fps, "arm=v&uncapped");
     const unreal = (fps: number) => row("unreal", "virtual", fps, "tnmatched&uncapped");
+    const godot = (fps: number) => row("godot", "virtual", fps, "tnmatched&uncapped");
 
     expect(verdictOf([], ctx).status).toBe("none");
     // A rival with no valid run counts as neither a win nor a loss.
     const onlyVanilla = verdictOf([tn, tnVsm, vanilla(50)], ctx);
-    expect(onlyVanilla).toMatchObject({ status: "winning", wins: 1, measured: 1, pending: 2 });
+    expect(onlyVanilla).toMatchObject({ status: "winning", wins: 1, measured: 1, pending: 3 });
+    // Godot competes in the virtual-shadow group: its cascades are camera-centred levels, as the clip levels are.
+    expect(verdictOf([tn, tnVsm, vanilla(50), godot(90)], ctx)).toMatchObject({
+      status: "mixed",
+      wins: 1,
+      measured: 2,
+    });
     expect(verdictOf([tn, tnVsm, vanilla(110)], ctx).status).toBe("losing");
     expect(verdictOf([tn, tnVsm, vanilla(50), unreal(90)], ctx)).toMatchObject({
       status: "mixed",
@@ -610,8 +629,9 @@ describe("stress-loop", () => {
     expect(panel).toContain("Vanilla three.js");
     expect(panel).toContain("Unreal 5.8.3");
     expect(panel).toContain("ThreeNative (Wasm)");
-    expect(panel.match(/class="score-fill s-/gu)?.length).toBe(5);
-    // Unreal stock has no row: it reads pending, never zero. The load 8 row is not an engine's score.
+    expect(panel).toContain("Godot 4.7, matched look");
+    expect(panel.match(/class="score-fill s-/gu)?.length).toBe(6);
+    // Unreal stock and Godot have no row: each reads pending, never zero. The load 8 row is not an engine's score.
     expect(panel).toContain("pending");
     expect(panel).not.toContain("7.92");
     // A group with one measured engine names no winner: both groups here have two.

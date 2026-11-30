@@ -290,6 +290,8 @@ the load and every response coefficient, and no renderer or GPU encoding is invo
 **`FlightModel`** (lift, drag, thrust, stall,
 control moments and the carrier-deck run for a fixed-wing aircraft; every mass, wing area, power,
 inertia, wind and damage multiplier comes from the game, which the model moves but never dresses);
+**`FluidField3D`** (closed-grid GPU gas transport, pressure projection and numeric density,
+temperature and velocity samplers, PRD-949; the game supplies and owns the volume renderer);
 **automatic discrete LOD** (error-driven level selection for a model the asset cook baked a
 `TN_discrete_lod` chain into: the loader builds index-only levels sharing the authored vertices and
 the engine swaps to the cheapest one the camera's projected error allows. It owns selection only —

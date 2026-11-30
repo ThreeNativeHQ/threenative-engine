@@ -8,7 +8,8 @@
  */
 import {
   Box3,
-  type BufferGeometry,
+  BufferAttribute,
+  BufferGeometry,
   type ColorRepresentation,
   Group,
   type Material,
@@ -34,6 +35,158 @@ export interface IPbrMaterialOptions {
   readonly metalness?: number;
   readonly name?: string;
   readonly roughness?: number;
+}
+
+/** The finishes a baked prop keeps asking for: a painted shell, glass, rubber, alloy and carbon. */
+export type PbrPresetName = "alloy" | "carbon" | "glass" | "paint" | "rubber";
+
+/** One preset's values: pass the whole object as `createPbrMaterial`'s options, `color` included. */
+export interface IPbrPreset {
+  readonly color: number;
+  readonly metalness: number;
+  readonly name: string;
+  readonly roughness: number;
+}
+
+const PBR_PRESETS: Readonly<Record<PbrPresetName, IPbrPreset>> = {
+  alloy: { color: 0xb9c0c8, metalness: 0.86, name: "alloy", roughness: 0.26 },
+  // Not black: at 0x23262b every aero part went to the same void and the tail read as a hole.
+  carbon: { color: 0x3a3f47, metalness: 0.24, name: "carbon", roughness: 0.46 },
+  glass: { color: 0x3f5a70, metalness: 0.55, name: "glass", roughness: 0.1 },
+  paint: { color: 0xd93a3a, metalness: 0.18, name: "paint", roughness: 0.3 },
+  rubber: { color: 0x1a1d22, metalness: 0, name: "rubber", roughness: 0.94 },
+};
+
+/**
+ * The racing kit's car finishes, as numbers a bake script can start from: a painted shell
+ * (18% metal, 0.3 roughness), tinted glass, tyre rubber, polished alloy and a lit dark carbon.
+ * These are the template's own values, so a preset adds no art direction of its own.
+ * @requires import { pbrPreset } from "@threenative/core/bake"
+ * @situation glass, rubber, alloy material for a baked prop
+ * @situation paint, carbon and metal finish for a baked model
+ * @constraint every field is an override: pbrPreset("paint", { color, roughness }) changes one value and keeps the rest
+ * @example const paint = pbrPreset("paint"); const body = createPbrMaterial(paint.color, paint);
+ */
+export function pbrPreset(name: PbrPresetName, overrides: Partial<IPbrPreset> = {}): IPbrPreset {
+  const preset = PBR_PRESETS[name];
+  if (preset === undefined) {
+    throw new Error(
+      `pbrPreset(${String(name)}): expected one of ${Object.keys(PBR_PRESETS).join(", ")}.`,
+    );
+  }
+  return { ...preset, ...overrides };
+}
+
+/** One cross-section of a lofted hull. */
+export interface ILoftSection {
+  /** The lowest point of the section, in metres. */
+  readonly bottom: number;
+  /** Half the widest width of the section, at its sill. */
+  readonly halfWidth: number;
+  /** The highest point of the section, in metres. */
+  readonly top: number;
+  /**
+   * The width multiplier at the top of the section. Below 1 the section narrows towards its roof,
+   * so its shoulder stays the widest part; at 1 it is a rounded slab.
+   */
+  readonly topScale: number;
+  /** Where along the length this section sits, in metres. */
+  readonly x: number;
+}
+
+export interface ILoftSectionOptions {
+  /** Points around each section. Default 20; fewer is cheaper and reads harder-edged. */
+  readonly segments?: number;
+}
+
+const LOFT_SEGMENTS = 20;
+/** Superellipse exponent. 2 is an ellipse, large is a box; 3.4 keeps a crisp shoulder crease. */
+const LOFT_SHARPNESS = 3.4;
+
+function loftPoint(
+  station: ILoftSection,
+  index: number,
+  segments: number,
+): [number, number, number] {
+  const theta = (index / segments) * Math.PI * 2;
+  const cz = Math.cos(theta);
+  const cy = Math.sin(theta);
+  const exponent = 2 / LOFT_SHARPNESS;
+  const sz = Math.sign(cz) * Math.abs(cz) ** exponent;
+  const sy = Math.sign(cy) * Math.abs(cy) ** exponent;
+  const halfHeight = (station.top - station.bottom) / 2;
+  const centre = (station.top + station.bottom) / 2;
+  // Lerp the half-width from full at the sill to `topScale` at the roof.
+  const width = station.halfWidth * (1 + (station.topScale - 1) * ((sy + 1) / 2));
+  return [station.x, centre + halfHeight * sy, width * sz];
+}
+
+/**
+ * Stitch cross-sections along a length into a closed hull with capped ends: a car body from its
+ * stations, a fuselage from its frames, a blade or a trunk from three profiles.
+ * @requires import { loftSections } from "@threenative/core/bake"
+ * @situation loft a car body from cross-sections
+ * @situation sweep a profile of stations along a length into a closed hull
+ * @constraint the sections are yours: every dimension comes from the array, so the shape changes without touching this
+ * @override segments
+ * @example const body = loftSections([{ x: 2, bottom: 0.2, top: 0.44, halfWidth: 0.36, topScale: 0.82 }, { x: -2, bottom: 0.3, top: 0.5, halfWidth: 0.4, topScale: 0.9 }], { segments: 24 });
+ */
+export function loftSections(
+  input: readonly ILoftSection[],
+  options: ILoftSectionOptions = {},
+): BufferGeometry {
+  if (input.length < 2) throw new Error("loftSections needs at least two sections.");
+  const segments = options.segments ?? LOFT_SEGMENTS;
+  if (!Number.isSafeInteger(segments) || segments < 3) {
+    throw new Error(
+      `loftSections(segments): expected a whole number of 3 or more, got ${String(segments)}.`,
+    );
+  }
+  // Sorted, not taken as given. The winding that makes a face point outwards depends on the sign
+  // of the step in x, so a station list authored nose-first builds the whole hull inside-out:
+  // backface culling then hides the body and shows its interior, and every part mounted on it
+  // appears to float in a hollow shell. Sorting here means the profile can be authored in
+  // whichever direction is clearer.
+  const stations = [...input].sort((a, b) => a.x - b.x);
+  const positions: number[] = [];
+  const push = (point: readonly [number, number, number]): void => {
+    positions.push(point[0], point[1], point[2]);
+  };
+  for (let s = 0; s < stations.length - 1; s += 1) {
+    const near = stations[s];
+    const far = stations[s + 1];
+    if (near === undefined || far === undefined) continue;
+    for (let i = 0; i < segments; i += 1) {
+      const next = (i + 1) % segments;
+      const a = loftPoint(near, i, segments);
+      const b = loftPoint(far, i, segments);
+      const c = loftPoint(far, next, segments);
+      const d = loftPoint(near, next, segments);
+      push(a);
+      push(b);
+      push(c);
+      push(a);
+      push(c);
+      push(d);
+    }
+  }
+  const cap = (station: ILoftSection, outwards: boolean): void => {
+    const centre: [number, number, number] = [station.x, (station.top + station.bottom) / 2, 0];
+    for (let i = 0; i < segments; i += 1) {
+      const next = (i + 1) % segments;
+      push(centre);
+      push(loftPoint(station, outwards ? i : next, segments));
+      push(loftPoint(station, outwards ? next : i, segments));
+    }
+  };
+  const first = stations[0];
+  const last = stations[stations.length - 1];
+  if (first !== undefined) cap(first, false);
+  if (last !== undefined) cap(last, true);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /**
@@ -236,8 +389,18 @@ export async function exportProceduralGlb(
     name: "ThreeNativeProceduralOrigin",
   }));
   const glb = (await exporter.parseAsync(scene, { binary: true })) as ArrayBuffer;
-  const { mkdir, writeFile } = await import("node:fs/promises");
-  const { dirname } = await import("node:path");
+  // Node only, and behind a specifier the bundler cannot resolve: a kit's render source imports
+  // `loftSections` from this same module, and a literal `node:` import there made every browser
+  // build of that kit warn `Module "fs/promises" has been externalized for browser compatibility`.
+  // The browser never runs this path; the specifier is built at runtime so the graph stays clean.
+  const node = "node:";
+  const { mkdir, writeFile } = (await import(/* @vite-ignore */ `${node}fs/promises`)) as {
+    readonly mkdir: typeof import("node:fs/promises").mkdir;
+    readonly writeFile: typeof import("node:fs/promises").writeFile;
+  };
+  const { dirname } = (await import(/* @vite-ignore */ `${node}path`)) as {
+    readonly dirname: typeof import("node:path").dirname;
+  };
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, new Uint8Array(glb));
   return {

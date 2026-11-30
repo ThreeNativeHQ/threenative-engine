@@ -25354,6 +25354,74 @@
       "dpr": 1,
       "pass": "uncapped",
       "shadow": "virtual"
+    },
+    {
+      "id": 414,
+      "at": "2026-11-30T05:17:48.781Z",
+      "commit": "Godot-4.7.1-stable (official)",
+      "label": "Godot 4.7.1 tnmatched, mean of 2 gated runs",
+      "decision": "measure",
+      "engine": "godot",
+      "variant": "tnmatched&uncapped",
+      "notes": "",
+      "preset": "real",
+      "layers": ["trees", "rocks", "houses", "props", "crowd", "bodies", "fires", "lights"],
+      "adapter": "NVIDIA GeForce RTX 2080",
+      "viewport": "1280x720",
+      "seconds": 14.68,
+      "windows": 23,
+      "metrics": {
+        "presentedP50Ms": 5.047,
+        "presentedP95Ms": 6.845,
+        "rafStampP95Ms": null,
+        "presentedP99Ms": 8.927,
+        "frameP99Ms": 6.867,
+        "frameWorstP95Ms": 7.507,
+        "renderSkipPct": null,
+        "fps": 192.16,
+        "gpuP50Ms": 2.668,
+        "gpuP95Ms": 3.501,
+        "gpuMainMs": null,
+        "gpuShadowMs": null,
+        "gpuOtherMs": null,
+        "renderP50Ms": 1.593,
+        "updateP50Ms": 2.41,
+        "frameP50Ms": 4.081,
+        "frameP95Ms": 5.397,
+        "mainDraws": 856,
+        "shadowDraws": 1110,
+        "mainTrianglesM": 2.109,
+        "shadowTrianglesM": 3.679,
+        "hitchesPerMin": 0,
+        "longTasks": null,
+        "loadMs": null,
+        "bridgeCrossingsP50": null,
+        "hostCallsP50": null,
+        "gpuUploadKbP50": null,
+        "jsAllocKbP50": null
+      },
+      "counts": {
+        "trees": 4000,
+        "rocks": 6000,
+        "houses": 120,
+        "props": 600,
+        "crowd": 120,
+        "bodies": 300,
+        "particles": 18000,
+        "lights": 16
+      },
+      "build": {
+        "kind": "native",
+        "sha256": "1c61519048bd",
+        "commit": "Godot-4.7.1-stable (official)"
+      },
+      "load": {
+        "peak": 12.06,
+        "samples": 154
+      },
+      "dpr": 1,
+      "pass": "uncapped",
+      "shadow": "virtual"
     }
   ]
 }

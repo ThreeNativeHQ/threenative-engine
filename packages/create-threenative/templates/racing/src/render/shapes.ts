@@ -3,17 +3,17 @@
 //
 // The car is a **lofted hull**, not a stack of boxes. A box chassis with four cylinders is what
 // this file used to hold, and the first frame read as a brick with wheels: no wedge, no shoulder,
-// no arches, so nothing in the silhouette said "car" except the colour. `loftHull` stitches a
+// no arches, so nothing in the silhouette said "car" except the colour. `loftSections` stitches a
 // series of cross-sections along the car's length instead, which is how a real body is drawn, and
-// it costs about the same number of lines.
+// the stitch itself is the one the bake kit ships — this file keeps only the sections.
 //
 // Every colour, roughness and metalness arrives as an argument. Re-livery the car by editing
 // `materials.ts`; change its shape by moving the numbers in `CAR_STATIONS`. Neither needs the
 // other.
+import { type ILoftSection, loftSections } from "@threenative/core/bake";
 import {
   BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
+  type BufferGeometry,
   CapsuleGeometry,
   CircleGeometry,
   ConeGeometry,
@@ -30,100 +30,12 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 type Materials = ReturnType<typeof import("./materials.js").createMaterials>;
 
 /**
- * One cross-section of a lofted body.
- *
- * `topScale` is what makes a car look like a car: below 1 the section narrows towards its roof, so
- * the shoulder above the wheels stays the widest part of the body and the greenhouse sits inboard
- * of it. At 1 the section is a rounded slab and the read is a bus.
- */
-interface IHullStation {
-  readonly bottom: number;
-  readonly halfWidth: number;
-  readonly top: number;
-  readonly topScale: number;
-  readonly x: number;
-}
-
-const RING_SEGMENTS = 20;
-/** Superellipse exponent. 2 is an ellipse, large is a box; 3.4 keeps a crisp shoulder crease. */
-const RING_SHARPNESS = 3.4;
-
-function ringPoint(station: IHullStation, index: number): [number, number, number] {
-  const theta = (index / RING_SEGMENTS) * Math.PI * 2;
-  const cz = Math.cos(theta);
-  const cy = Math.sin(theta);
-  const exponent = 2 / RING_SHARPNESS;
-  const sz = Math.sign(cz) * Math.abs(cz) ** exponent;
-  const sy = Math.sign(cy) * Math.abs(cy) ** exponent;
-  const halfHeight = (station.top - station.bottom) / 2;
-  const centre = (station.top + station.bottom) / 2;
-  // Lerp the half-width from full at the sill to `topScale` at the roof.
-  const width = station.halfWidth * (1 + (station.topScale - 1) * ((sy + 1) / 2));
-  return [station.x, centre + halfHeight * sy, width * sz];
-}
-
-/**
- * Stitch cross-sections into a closed hull with capped ends.
- *
- * Winding is chosen so the outward normal points away from the length axis; `computeVertexNormals`
- * then gives the smooth shading a hand-built box stack cannot.
- */
-function loftHull(input: readonly IHullStation[]): BufferGeometry {
-  if (input.length < 2) throw new Error("loftHull needs at least two stations.");
-  // Sorted, not taken as given. The winding that makes a face point outwards depends on the sign
-  // of the step in x, so a station list authored nose-first builds the whole hull inside-out —
-  // backface culling then hides the body and shows its interior, and every part mounted on it
-  // appears to float in a hollow shell. Sorting here means the profile below can be read in
-  // whichever direction is clearer.
-  const stations = [...input].sort((a, b) => a.x - b.x);
-  const positions: number[] = [];
-  const push = (point: readonly [number, number, number]): void => {
-    positions.push(point[0], point[1], point[2]);
-  };
-  for (let s = 0; s < stations.length - 1; s += 1) {
-    const near = stations[s];
-    const far = stations[s + 1];
-    if (near === undefined || far === undefined) continue;
-    for (let i = 0; i < RING_SEGMENTS; i += 1) {
-      const next = (i + 1) % RING_SEGMENTS;
-      const a = ringPoint(near, i);
-      const b = ringPoint(far, i);
-      const c = ringPoint(far, next);
-      const d = ringPoint(near, next);
-      push(a);
-      push(b);
-      push(c);
-      push(a);
-      push(c);
-      push(d);
-    }
-  }
-  const cap = (station: IHullStation, outwards: boolean): void => {
-    const centre: [number, number, number] = [station.x, (station.top + station.bottom) / 2, 0];
-    for (let i = 0; i < RING_SEGMENTS; i += 1) {
-      const next = (i + 1) % RING_SEGMENTS;
-      push(centre);
-      push(ringPoint(station, outwards ? i : next));
-      push(ringPoint(station, outwards ? next : i));
-    }
-  };
-  const first = stations[0];
-  const last = stations[stations.length - 1];
-  if (first !== undefined) cap(first, false);
-  if (last !== undefined) cap(last, true);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
  * The car's profile, nose (+X) to tail (-X), in metres.
  *
  * Read down the `top` column and you can see the wedge; read down `halfWidth` and you can see the
  * hourglass — narrow over the front axle, waisted at the doors, widest over the rear arches.
  */
-const CAR_STATIONS: readonly IHullStation[] = [
+const CAR_STATIONS: readonly ILoftSection[] = [
   { bottom: 0.2, halfWidth: 0.36, top: 0.44, topScale: 0.82, x: 2.02 },
   { bottom: 0.15, halfWidth: 0.66, top: 0.5, topScale: 0.8, x: 1.72 },
   { bottom: 0.13, halfWidth: 0.81, top: 0.56, topScale: 0.78, x: 1.16 },
@@ -144,7 +56,7 @@ const CAR_STATIONS: readonly IHullStation[] = [
  * **bodywork**, which is both how the class is built and what puts the livery colour where the
  * player is looking.
  */
-const CABIN_STATIONS: readonly IHullStation[] = [
+const CABIN_STATIONS: readonly ILoftSection[] = [
   { bottom: 0.5, halfWidth: 0.4, top: 0.58, topScale: 0.72, x: 0.58 },
   { bottom: 0.52, halfWidth: 0.52, top: 0.86, topScale: 0.66, x: 0.14 },
   { bottom: 0.54, halfWidth: 0.55, top: 0.95, topScale: 0.74, x: -0.4 },
@@ -286,8 +198,8 @@ export function vehicle(materials: Materials): Group {
   const shell = new RigidAssembly();
 
   // blockout + structural pass: the two lofted shells.
-  shell.add(part(loftHull(CAR_STATIONS), materials.body));
-  const cabin = part(loftHull(CABIN_STATIONS), materials.glass);
+  shell.add(part(loftSections(CAR_STATIONS), materials.body));
+  const cabin = part(loftSections(CABIN_STATIONS), materials.glass);
   cabin.castShadow = false;
   shell.add(cabin);
 

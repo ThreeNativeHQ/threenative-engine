@@ -1,0 +1,66 @@
+{
+  "name": "prd948-dam-break-desktop",
+  "schemaVersion": 1,
+  "subject": "a reservoir released on the north-west mesa of a terrain-MCP canyon pours into the canyon, carries a 2 m crate down at least 3 m, and loses no water on the way (PRD-948)",
+  "target": "desktop",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 0,
+  "artifacts": {
+    "screenshots": "before-after"
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "released",
+      "waitTicks": 30,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "flooded",
+      "waitTicks": 1500,
+      "release": true
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "component": "crateDrop",
+        "entity": "flood",
+        "gte": 3
+      },
+      {
+        "component": "submerged",
+        "entity": "flood",
+        "gte": 0.05,
+        "allowTrivial": "The crate floats in the reservoir from the start; the claim is that it is still afloat once it has come down off the mesa."
+      },
+      {
+        "component": "volume",
+        "entity": "flood",
+        "gte": 1199,
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with."
+      },
+      {
+        "component": "volume",
+        "entity": "flood",
+        "lte": 1201,
+        "allowTrivial": "The reservoir is the only source and the domain edge is a wall: the flood keeps every cubic metre it started with."
+      },
+      {
+        "changed": true,
+        "component": "seconds",
+        "entity": "flood"
+      },
+      {
+        "component": "shown",
+        "entity": "flood",
+        "equals": 1,
+        "allowTrivial": "The water and crate are drawn from the first step; the assertion guards a regression to a hidden flood."
+      }
+    ]
+  }
+}
