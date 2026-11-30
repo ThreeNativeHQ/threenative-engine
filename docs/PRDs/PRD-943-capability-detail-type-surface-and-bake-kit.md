@@ -77,11 +77,11 @@ Risks:
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: `engine_capability_detail` for `VehicleBody3D` lists `IVehicleBody3DOptions` fields (`mass`, `wheels`, `shape`) and the public brake and steering members, and for `exportProceduralGlb` lists the `IExportProceduralGlbOptions` fields — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts scripts/__tests__/capability-manifest.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: No class entry in the rebuilt `capabilities.json` has an empty `members`, and no `members` exceeds 3,000 chars — proof: `pnpm vitest run scripts/__tests__/capability-manifest.spec.ts` — Evidence: pending.
-- [ ] AC-3 [local]: A bake script in a fresh racing scaffold imports `loftSections` and `pbrPreset` from `@threenative/core/bake`, writes a `.glb` through `exportProceduralGlb`, and the file loads with `tnOrigin: "procedural"` — proof: `pnpm vitest run packages/core/__tests__/bake.spec.ts` — Evidence: pending.
+- [x] AC-1 [local]: `engine_capability_detail` for `VehicleBody3D` lists `IVehicleBody3DOptions` fields (`mass`, `wheels`, `shape`) and the public brake and steering members, and for `exportProceduralGlb` lists the `IExportProceduralGlbOptions` fields — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts scripts/__tests__/capability-manifest.spec.ts` — Evidence: 167 passed. `VehicleBody3D` members: `options.object`, `options.entity?`, `options.physics?`, `options.world?`, `options.shape`, `options.mass?`, `options.forwardAxis?`, `options.wheels`, `options.collisionLayer?`, `options.collisionMask?`, `object`, `wheels`, `engineForce: number`, `brake: number`, `steering: number`, `speed: number`, `setWheelFrictionSlip(index: number, frictionSlip: number): void`, `wheelFrictionSlip(index)`, `wheelContact(index)`, `wheelSuspensionLength(index)`, `wheelRotation(index)`, `teleport(position, yaw): void`, `dispose(): void`; no `#` field reaches the answer. `exportProceduralGlb` members: `root: Object3D`, `outPath: string`, `options.groundToZero?: boolean`, `options.merge?: boolean`, `options.prompt: string`, `options.validateBounds?: { readonly max?: number; readonly min?: number }`.
+- [x] AC-2 [local]: No class entry in the rebuilt `capabilities.json` has an empty `members`, and no `members` exceeds 3,000 chars — proof: `pnpm vitest run scripts/__tests__/capability-manifest.spec.ts` — Evidence: 124 class entries, 0 with an empty list (the one upstream `three/webgpu` row resolves its members from `@types/three`). Longest list 2,653 chars (`PhysicsDirectSpaceState3D`); 23 lists are cut at the 40-line cap and end `+N more in node_modules/<package>/dist/<file>.d.ts`. 5,218 member lines over 627 entries.
+- [x] AC-3 [local]: A bake script in a fresh racing scaffold imports `loftSections` and `pbrPreset` from `@threenative/core/bake`, writes a `.glb` through `exportProceduralGlb`, and the file loads with `tnOrigin: "procedural"` — proof: `pnpm vitest run packages/core/__tests__/bake.spec.ts` — Evidence: 7 passed. `packages/core/__tests__/bake.spec.ts` lofts a three-section hull, paints it with `pbrPreset("paint")`, exports through `exportProceduralGlb` and reads back `asset.extras = { tnOrigin: "procedural", tnPrompt: "lofted car body" }`, 108 triangles, grounded (`minY: 0`).
 - [ ] AC-4 [local]: The racing template uses `loftSections` from `@threenative/core/bake`, keeps no own loft copy, and its first frame pixel-diffs equal to the frame before the change — proof: template playtest frame capture + pixel diff — Evidence: pending.
-- [ ] AC-5 [local]: `engine_search_capabilities` with "loft a car body from cross-sections" and with "glass and rubber material for a baked prop" returns the new symbols in its top 3 — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts` — Evidence: pending.
+- [x] AC-5 [local]: `engine_search_capabilities` with "loft a car body from cross-sections" and with "glass and rubber material for a baked prop" returns the new symbols in its top 3 — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts` — Evidence: 137 passed. "loft a car body from cross-sections" returns `loftSections` at rank 1 (score 1.625, the only hit); "glass and rubber material for a baked prop" returns `pbrPreset` at rank 1 (1.215), ahead of `createPbrMaterial` (0.766).
 
 ## Integration Ledger
 
@@ -99,14 +99,14 @@ Risks:
 ## Execution Phases
 
 #### Phase 1: Detail carries the type surface
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `scripts/build-capability-manifest.ts` (record `members` beside `signature()`), `packages/engine-mcp/src/index.ts` (detail returns `members`), regenerated `packages/core/capabilities.json`.
 **Implementation:** Red test first: detail for `VehicleBody3D` asserts option field names. It fails today on `{ … }`. Use the checker the build already holds to resolve option types. Apply the 40-line and 3,000-char cap with a `+N more` pointer.
-- [ ] Detail answers list option fields and members within the cap — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts scripts/__tests__/capability-manifest.spec.ts` — covers AC-1, AC-2.
+- [x] Detail answers list option fields and members within the cap — proof: `pnpm vitest run packages/engine-mcp/__tests__/search.spec.ts scripts/__tests__/capability-manifest.spec.ts` — 167 passed. Covers AC-1, AC-2.
 
 #### Phase 2: The bake kit covers loft and material presets
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/core/src/bake.ts` (`loftSections`, `pbrPreset`), `packages/create-threenative/templates/racing/src/render/shapes.ts` (import, delete the copy), catalog situations.
 **Implementation:** Move the math, do not rewrite it. Red test first: a bake spec that imports both symbols fails today. Take the preset values from the template's current materials.
-- [ ] Both symbols bake a loadable `.glb` and are found by search — proof: `pnpm vitest run packages/core/__tests__/bake.spec.ts packages/engine-mcp/__tests__/search.spec.ts` — covers AC-3, AC-5.
+- [x] Both symbols bake a loadable `.glb` and are found by search — proof: `pnpm vitest run packages/core/__tests__/bake.spec.ts packages/engine-mcp/__tests__/search.spec.ts` — `bake.spec.ts` 7 passed, `search.spec.ts` 137 passed. Covers AC-3, AC-5.
 - [ ] The racing template runs on the moved loft with an equal first frame — proof: template frame capture + pixel diff — covers AC-4.
