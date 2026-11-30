@@ -43,14 +43,23 @@ If eligible copies cannot save enough, test an equivalent combined pass or a com
 
 **Status:** IN PROGRESS
 
-- [ ] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: packaged Stress Lab with `TN_GPU_PASSES=1` and the per-pass trace used in PRD-945. The 1,000-frame control measured 0.2603 ms for the gather, 0.5103 ms for the six filters, 0.1065 ms for the five input passes and 0.8804 ms for the complete chain, all medians. The candidate trace is pending.
+- [x] Attribute the cost of gather, denoise and texture handoffs with the same pass boundary in both arms. proof: the same-executable RTX 2080 pair below used the packaged Stress Lab, `TN_GPU_PASSES=1`, and 1,000 resolved GPU frames per arm.
 - [ ] Exercise the optimized handoff through the production graph and keep reference output through resize, subrect, different formats, disabled lighting and shared sampling. proof: extend the real DenoiseNode and RTT fixtures in `packages/runtime-native/tests/native-engine/abi_test.cpp` and the `tsl-post-ao` conformance case. Capture target counts and pixel tolerances on the RTX 2080.
 
-The probe used the frozen game bundle (`a8033a11620b`) with a native player that reports the resolved post allocation. The gather writes 640×360 RGBA16Float. Its RGB goes straight to the first irradiance filter. The AO term maps the gather’s alpha into 1280×720 RGBA16Float before its first filter. All six filters write 640×360 RGBA32Float. The four inter-filter copies linearly resample to 1280×720 RGBA16Float. All the traced inputs use linear minification and magnification. Those four copies affect both precision and sampling; a direct alias would change the input footprint. Even removing all five input passes would recover about 0.11 ms in this trace. The next experiment tests shared geometry work in the AO and irradiance filters.
+The probe used the frozen game bundle (`a8033a11620b`) with a native player that reports the resolved post allocation. The gather writes 640×360 RGBA16Float. Its RGB goes straight to the first irradiance filter. The AO term maps the gather’s alpha into 1280×720 RGBA16Float before its first filter. All six filters write 640×360 RGBA32Float. The four inter-filter copies linearly resample to 1280×720 RGBA16Float. All the traced inputs use linear minification and magnification. Those four copies affect both precision and sampling. Even removing all five input passes would recover about 0.11 ms. The named control measured median GPU times of 0.2603 ms for gather, 0.5103 ms for denoise, 0.1065 ms for handoffs and 0.8804 ms for the chain.
 
 The run passed both foreground checks and the load gate. Foreign load was 5.56 mean and 7.88 peak. Its 147.133 FPS and 10.587 ms pooled p95 belong to the instrumented diagnostic. The presentation acceptance still requires fresh uninstrumented pairs. The preceding launch lost X11 focus before entering the sample window and was discarded.
 
 A separate prototype kept both initial filters and packed irradiance RGB with AO in alpha for the later passes. It shared the depth and normal taps, kept distinct colour and occlusion weights, and retained the original full-resolution handoff for the packed input. It ran on the RTX 2080 with four filters and three handoffs. The corresponding GPU medians were 0.2630 ms for the gather, 0.3441 ms for denoise, 0.0770 ms for the handoffs and 0.6876 ms for the chain. The candidate held foreground and passed the load gate. Its same-executable control was discarded after KWin observed a browser window take focus during warmup. The separate diagnostic control suggests about 0.19 ms GPU savings. The matched comparison and visual quality are still unverified.
+
+The next prototype also used the gather’s alpha as the first filter’s AO input when it encodes hit share, AO intensity is one and the colour filter uses the default radius. It computes the occlusion weight separately and shares the geometry taps. This removes the initial AO texture pass and filters that term at the gather’s native extent. With the gather at 640×360, this changes the AO sampling footprint. Visual validation covers this change before promotion.
+
+| RTX 2080 arm | Gather | Denoise | Handoffs | Complete indirect-lighting chain |
+| --- | ---: | ---: | ---: | ---: |
+| Control, 6 filters and 5 handoffs | 0.2586 ms | 0.5053 ms | 0.1048 ms | 0.8683 ms |
+| Prototype, 3 filters and 2 handoffs | 0.2577 ms | 0.2506 ms | 0.0456 ms | 0.5539 ms |
+
+The full-chain median dropped **0.3144 ms** across the two diagnostic arms. Both used player SHA-256 prefix `f53e65a5e75e`. Only the trial bundle (`b05ccc671392`) routed the packed filters. Both passed the quiet and foreground checks in candidate-then-control order. Mean foreign load was 3.48 and 3.44 respectively. Instrumented presentation moved from 135.967 to 142.567 FPS and 8.934 to 8.615 ms p95. These recordings screen the prototype. Publication, independent visual review, uninstrumented presentation and rebuilt Wasm qualification remain open.
 
 #### Phase 2: Qualify the packaged change
 
