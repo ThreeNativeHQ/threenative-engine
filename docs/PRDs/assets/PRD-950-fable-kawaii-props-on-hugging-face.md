@@ -1,0 +1,46 @@
+# PRD-950: Fable-Kawaii props in the Asset Library, hosted on Hugging Face
+
+Status: PARTIAL.
+**Priority:** P2 — the Asset Library has no Fable-Kawaii props until phases 1-3 and the publish land.
+
+ Owner request 2026-11-30: add the 3D content of
+`huggingface.co/datasets/liumindmind/Fable-Kawaii-3D-ThreeJS` (MIT, 3,822 Three.js HTML scenes) to the
+shared Asset Library, hosted on Hugging Face instead of R2, and cut into reusable props instead of whole
+dioramas.
+
+## Contract (every lane codes against it)
+
+- HF repo: `datasets/jonit-dev/fable-kawaii-props` (public). Layout: `catalog.json` + `props/<scene-id>/<name>.glb` + `LICENSE` + `README.md` (attribution to liumindmind, MIT).
+- `catalog.json`: `{ "version": 1, "source": "Fable-Kawaii-3D-ThreeJS", "license": "MIT", "author": "liumindmind", "items": [row] }`.
+  Row: `{ id, name, category, scene, level, tris, bytes, size: [x, y, z], path }`. `id` = `<scene-id>--<name>`; `category` = the scene domain (`Nature Terrain`, `Markets Shops`, ...); `path` is relative to the repo root.
+- Bake output per scene: `<out>/<scene-id>/props/<kind>--<name>.glb` + `report.json`. Kinds: `prop` (library candidate), `base`, `decal`, `dup`, `loose` (reassembly only).
+- Code: `scripts/fable-kawaii/` (`bake.js` in-page cutter, `run.mjs` driver, `catalog.mjs`, `upload.mjs`).
+  Library source: `packages/create-threenative/src/asset-library/huggingface-source.ts`.
+
+## Phase 1: cutting rules (Opus, lane O)
+
+- [x] Smoke test: 2 scenes bake, reassembled GLBs match the original (mean pixel diff < 0.5 %). proof: `node scripts/fable-kawaii/run.mjs` → L2_6601 0.38 %, L5_6004 0.16 %, 11-15 s/scene
+- [ ] Call-tree cutting: a prop is the first builder frame whose spatial cluster is prop-sized; decals and same-scene duplicates are flagged. proof: pilot `summary.json` kinds
+- [ ] Pilot: 20 scenes (2+ per domain), 0 batch aborts. proof: `summary.json`
+- [ ] Fresh visual judge on pilot pairs and prop sheets: props are complete objects, materials match, no scene scraps. proof: judge verdict IMPROVEMENT or NEUTRAL
+
+## Phase 2: library source (leanpi, lane A)
+
+- [ ] `huggingface-source.ts`: fetch `catalog.json`, lazy-load and disk-cache each GLB, `save` copies into `assets/models/`. proof: spec below
+- [ ] Unit spec with a fake fetcher, wired in `plugin.ts`; `pnpm typecheck` and the spec pass. proof: `pnpm exec vitest run packages/create-threenative/__tests__/*huggingface*`
+
+## Phase 3: bulk runner, catalog, upload (leanpi, lane B)
+
+- [ ] `run.mjs`: shards (`--shard i/n`), parallel pages, resume (skip scenes with `report.json`), per-scene timeout, a failed scene never aborts the batch. proof: 20-scene run with a planted broken scene
+- [ ] `catalog.mjs`: cross-scene dedupe (name + tris + size), keeps the best, writes `catalog.json`. proof: catalog on the pilot output
+- [ ] `upload.mjs`: `--dry-run` by default, uploads with the token in `~/.cache/huggingface/token`. proof: `--dry-run` report
+
+## Acceptance
+
+- [ ] Full bake of 3,822 scenes (desktop + laptop shards); per-scene errors listed. proof: `summary.json`
+- [ ] Judge passes one prop sheet per domain (8). proof: judge verdict
+- [ ] The Asset Library shows a "Kawaii Dioramas" collection from Hugging Face, with no R2 objects created; a prop loads and saves. proof: library run on the HF catalog
+
+## Blocked on
+
+- Upload to the public HF repo: owner OK on the dry-run report.
