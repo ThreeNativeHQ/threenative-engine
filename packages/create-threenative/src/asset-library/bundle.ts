@@ -19,6 +19,8 @@ export interface IBundleRequest {
   readonly camera?: { readonly position: readonly number[]; readonly target: readonly number[] };
   /** Keep this fraction of triangles in the merged GLB (meshopt simplifier); 1 or unset keeps all. */
   readonly simplify?: number;
+  /** Keep repeated meshes shared across their placements in a single GLB. */
+  readonly sharedMeshes?: boolean;
 }
 
 export interface IBundleReport {
@@ -59,6 +61,8 @@ export function parseBundleRequest(value: unknown): IBundleRequest {
       );
   if (request.simplify !== undefined && !(request.simplify > 0 && request.simplify <= 1))
     throw new Error("simplify must be in (0, 1]");
+  if (request.sharedMeshes !== undefined && typeof request.sharedMeshes !== "boolean")
+    throw new Error("sharedMeshes must be a boolean");
   return request as IBundleRequest;
 }
 
@@ -156,7 +160,7 @@ export async function create${camel(request.name)}(ctx: {
 `;
 }
 
-/** Merges every item into one static GLB: transforms baked, materials and textures deduplicated. */
+/** Packs every item into one static GLB with shared materials and textures. */
 export async function mergedGlb(
   root: string,
   request: IBundleRequest,
@@ -204,7 +208,9 @@ export async function mergedGlb(
   for (const animation of target.getRoot().listAnimations()) animation.dispose();
   for (const skin of target.getRoot().listSkins()) skin.dispose();
   for (const extra of target.getRoot().listScenes()) if (extra !== scene) extra.dispose();
-  const steps = [functions.dedup(), functions.flatten(), functions.join(), functions.prune()];
+  const steps = [functions.dedup(), functions.flatten()];
+  if (!request.sharedMeshes) steps.push(functions.join());
+  steps.push(functions.prune());
   if (request.simplify !== undefined && request.simplify < 1) {
     const { MeshoptSimplifier } = await import("meshoptimizer");
     await MeshoptSimplifier.ready;

@@ -10,11 +10,13 @@ import Outcrop from "../vendor/outcrop.js";
 import { cityModules, cityRoadDefaults, cityRoadEdgeModules } from "./city.js";
 import {
   type CourtyardFinish,
+  courtyardAccents,
   courtyardFinishes,
   courtyardId,
   courtyardModules,
+  isReferenceModule,
 } from "./desert-courtyard.js";
-import { isMarketProp, marketAccents } from "./desert-market-props.js";
+import { isMarketProp } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
 import type { EnvironmentKind } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
@@ -181,10 +183,13 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         group: "Materials",
         default: "#e8d3b9",
         only: courtyardModules
-          .filter(({ id }) => id !== "palm" && id !== "crate" && !isMarketProp(id))
+          .filter(
+            ({ id }) =>
+              id !== "palm" && id !== "crate" && !isMarketProp(id) && !isReferenceModule(id),
+          )
           .map(({ id }) => `${courtyardId}-${id}`),
       },
-      ...Object.entries(marketAccents).map(
+      ...Object.entries(courtyardAccents).map(
         ([id, color]): IControl => ({
           key: "accent",
           label: id === "amphora" ? "Clay color" : "Canvas dye",
@@ -201,6 +206,15 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         group: "Geometry",
         default: true,
         only: [`${courtyardId}-basket`],
+      },
+      {
+        key: "mark",
+        label: "Letter",
+        type: "select",
+        group: "Geometry",
+        options: ["A", "B"],
+        default: "A",
+        only: [`${courtyardId}-court-marker`],
       },
     ],
     mechanism: [
@@ -612,6 +626,7 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("stoneTint", q.get("stoneTint") ?? undefined),
         ...opt("accent", q.get("accent") ?? undefined),
         ...opt("filled", toggle(q, "filled")),
+        ...opt("mark", (q.get("mark") as "A" | "B" | null) ?? undefined),
       });
     case "mechanism":
       return pkg.bakeMechanism({

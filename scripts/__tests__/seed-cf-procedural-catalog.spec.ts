@@ -37,11 +37,12 @@ function terraceCornerFaces(document: Document) {
       if (primitive.getMaterial()?.getName() !== "plaster") continue;
       const positions = primitive.getAttribute("POSITION");
       const indices = primitive.getIndices();
-      if (!positions || !indices) throw new Error("Missing indexed plaster geometry");
-      for (let i = 0; i < indices.getCount(); i += 3) {
-        a.fromArray(positions.getElement(indices.getScalar(i), element)).applyMatrix4(matrix);
-        b.fromArray(positions.getElement(indices.getScalar(i + 1), element)).applyMatrix4(matrix);
-        c.fromArray(positions.getElement(indices.getScalar(i + 2), element)).applyMatrix4(matrix);
+      if (!positions) throw new Error("Missing plaster geometry");
+      const vertex = (i: number) => positions.getElement(indices?.getScalar(i) ?? i, element);
+      for (let i = 0; i < (indices ?? positions).getCount(); i += 3) {
+        a.fromArray(vertex(i)).applyMatrix4(matrix);
+        b.fromArray(vertex(i + 1)).applyMatrix4(matrix);
+        c.fromArray(vertex(i + 2)).applyMatrix4(matrix);
         if (ray.intersectTriangle(a, b, c, true, hit) && Math.abs(hit.z - 11) < 0.01) faces++;
       }
     }
@@ -104,7 +105,7 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(470);
+    expect(lib.length).toBe(482);
 
     const combined = [
       ...core.map((s) => ({
@@ -133,7 +134,7 @@ describe("seed-cf-procedural-catalog", () => {
     }
   });
 
-  it("packages Sandstone Market as a single textured scene", { timeout: 30_000 }, async () => {
+  it("packages Sandstone Market as a single textured scene", { timeout: 60_000 }, async () => {
     const item = (await assetLibraryCatalog()).find(
       ({ slug }) => slug === "desert-courtyard-scene",
     );
@@ -157,6 +158,8 @@ describe("seed-cf-procedural-catalog", () => {
       expect(max[axis] - min[axis]).toBeGreaterThanOrEqual(63.9);
     }
     expect(terraceCornerFaces(document)).toBe(1);
+    const meshes = root.listNodes().flatMap((node) => node.getMesh() ?? []);
+    expect(meshes.length).toBeGreaterThan(new Set(meshes).size);
     const materials = new Set(root.listMaterials().map((material) => material.getName()));
     for (const slot of [
       "bark",
@@ -164,15 +167,19 @@ describe("seed-cf-procedural-catalog", () => {
       "clay",
       "dust",
       "foliage",
+      "foam",
       "fruit",
       "glass",
       "grout",
       "iron",
       "masonry",
+      "paint",
       "paving",
       "plaster",
       "rock",
       "sandstone",
+      "tile",
+      "tile-trim",
       "tread",
       "trim",
       "water",

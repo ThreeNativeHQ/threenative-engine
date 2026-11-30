@@ -8,6 +8,7 @@ import {
   bakeDesertCourtyard,
   bakeRock,
   bakeTavern,
+  bakeVegetation,
 } from "../packages/procedural-environment/dist/index.js";
 
 export const desertCourtyardScene = {
@@ -40,6 +41,18 @@ const modules = [
   "lantern",
   "well",
   "handcart",
+  "rampart",
+  "watchtower",
+  "gatehouse",
+  "glazed-dome",
+  "canal",
+  "canal-bridge",
+  "fountain",
+  "shade-sail",
+  "banner",
+  "planter",
+  "garden-trellis",
+  "court-marker",
 ] as const;
 const pavingVariants = ["paving", "paving-2", "paving-3", "paving-4", "paving-5"] as const;
 type ScenePart =
@@ -51,6 +64,15 @@ type ScenePart =
   | "awning-rust"
   | "amphora-green"
   | "basket-empty"
+  | "civic-gate"
+  | "court-stairs"
+  | "shade-indigo"
+  | "marker-b"
+  | "olive"
+  | "marigold"
+  | "rosemary"
+  | "azalea"
+  | "dock"
   | "barrel"
   | "table"
   | "bench"
@@ -121,46 +143,101 @@ function dressMarket(put: PlacePart) {
   put("barrel", 9.1, 0, -12.82, 0.3);
 }
 
+const outerGrid = [-28, -20, -12, -4, 4, 12, 20, 28];
+
 function districtGround(put: PlacePart) {
-  for (const x of [-28, -20, -12, -4, 4, 12, 20, 28])
-    for (const z of [-28, -20, -12, -4, 4, 12, 20, 28])
-      if (Math.abs(x) > 16 || Math.abs(z) > 16) put("yard", x, 0, z);
-  for (let bay = -30; bay <= 30; bay += 4) {
-    const ends = Math.abs(bay) > 26;
-    put(ends ? "window" : "wall", bay, 0, -31.725);
-    put(bay % 8 === 2 ? "window" : "wall", bay, 0, 31.725);
-    for (const x of [-31.725, 31.725])
-      put("wall", x, 0, (bay * 62.9) / 64, quarterTurn, [62.9 / 64, 1, 1]);
+  for (const x of outerGrid) {
+    for (const z of outerGrid) {
+      if (Math.abs(x) < 16 && Math.abs(z) < 16) continue;
+      const canal = Math.abs(x) === 20 && z >= (x > 0 ? -20 : -12) && z <= 12;
+      if (canal) {
+        put("yard", Math.sign(x) * 18, 0, z, 0, [0.5, 1, 1]);
+        put("canal", Math.sign(x) * 22, 0, z);
+      } else {
+        put("yard", x, 0, z);
+      }
+    }
   }
-  for (const z of [18, 22, 26]) {
-    put("paving-2", -2, 0.024, z);
+  for (const z of [18, 22, 26, 30]) {
+    put("paving-2", -2, 0.026, z);
     put("paving-3", 10, 0.024, z, quarterTurn);
+    if (z < 30) for (const x of [-10, 2, 6, 14]) put("paving-4", x, 0.025, z, quarterTurn);
   }
   for (const z of [-14, -10, -6, -2, 2, 6, 10, 14]) {
-    put(z % 8 === 2 ? "paving-2" : "paving-3", -22, 0.024, z);
-    put(z % 8 === 2 ? "paving-4" : "paving-5", 20, 0.024, z);
+    put("paving-2", -18, 0.024, z);
+    put("paving-3", 18, 0.024, z, quarterTurn);
   }
-  for (const z of [-22, -26]) put("paving-3", 6, 0.024, z, quarterTurn);
+  for (const z of [-26, -22, -18])
+    for (const x of [-14, -10, -6, -2, 2, 6, 10, 14, 18])
+      if (z !== -18 || x !== 6) put("paving-3", x, 0.025, z, quarterTurn);
 }
 
-function westernPassage(put: PlacePart) {
-  // Two arches enclose the covered western route, with open bypasses around it.
-  for (const z of [-6, 2]) {
-    put("arch", -22, 0, z);
-    for (const x of [-25, -19]) put("wall", x, 0, z, 0, [0.5, 1, 1]);
+function fortifyDistrict(put: PlacePart) {
+  for (const x of [-28.8, 28.8])
+    for (const z of [-28.8, 28.8]) put("watchtower", x, 0, z, ((x * z > 0 ? 1 : -1) * Math.PI) / 4);
+  for (const bay of [-24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24]) {
+    put("rampart", bay, 0, -29.6);
+    put("rampart", -29.6, 0, bay, -quarterTurn);
+    put("rampart", 29.6, 0, bay, quarterTurn);
   }
-  for (const z of [-4, 0]) {
-    put("window", -25.725, 0, z, quarterTurn, [0.864, 1, 1]);
-    put("wall", -18.275, 0, z, -quarterTurn, [0.864, 1, 1]);
-    for (const x of [-24, -20]) put("yard", x, 3.79, z, 0, [0.5, 1, 0.5]);
+  for (const [from, to] of [
+    [-26, -5.6],
+    [1.6, 26],
+  ] as const) {
+    const count = Math.ceil((to - from) / 4);
+    const span = (to - from) / count;
+    for (let i = 0; i < count; i++)
+      put("rampart", from + (i + 0.5) * span, 0, 29.6, 0, [span / 4, 1, 1]);
   }
-  for (const z of [-5.68, 1.68]) put("lantern", -20.18, 2.8, z, z > 0 ? halfTurn : 0);
-  put("crate", -24.5, 0, 2.95);
-  put("barrel", -24.3, 0, 3.97);
-  put("awning", -24.25, 3.26, 2.28);
-  put("amphora", -24.05, 0, -10.64);
-  put("stall-sand", -28.4, 0, -12.18, quarterTurn);
-  put("sack", -26.95, 0, -11.28);
+  put("gatehouse", -2, 0, 29.6);
+  for (const offset of [-2.56, 2.56]) {
+    put("banner", -2 + offset, 5.7, 31.0);
+    put("lantern", -2 + offset, 2.1, 31.0);
+  }
+}
+
+function canalsAndGardens(put: PlacePart) {
+  for (const z of [-5.79375, 3.1, 9.65625]) put("canal-bridge", -22, 0.013, z);
+  for (const z of [-18.1, -5.79375, 4.38, 13.51875]) put("canal-bridge", 22, 0.013, z);
+  for (const [x, start] of [
+    [-22, -16],
+    [22, -24],
+  ] as const) {
+    put("yard", x, -0.01, start - 0.15, 0, [0.5, 12, 0.04]);
+    put("yard", x, -0.01, 16.15, 0, [0.5, 12, 0.04]);
+  }
+  for (const z of [-24.8, -20.25]) {
+    put("garden-trellis", -25.7, 0, z);
+    for (const x of [-26.62, -24.78]) {
+      for (const dz of [-1.28, 0, 1.28]) {
+        put("marigold", x, 0.27, z + dz, (x + z + dz) * 0.63, [1.8, 1.1, 1.8]);
+        put("rosemary", x, 1.93, z + dz, (x + z + dz) * 0.44, [1.55, 0.48, 1.65]);
+      }
+    }
+  }
+  put("shade-sail", -24.8, 0, 19.6, -0.15);
+  put("well", -20.35, 0, -23.65, 0.65);
+  put("bench", -22.35, 0, -26.15, -0.1);
+  put("paving-5", -20, 0.026, -22, quarterTurn);
+  put("olive", -20.35, 0, -27.49, -1.36, [0.59, 0.56, 0.59]);
+  put("olive", -19.55, 0, -18.23, 2.5, [0.53, 0.55, 0.53]);
+  put("azalea", -27.9, 0, -17.52, 0.6, [1.28, 1.1, 1.28]);
+  put("basket", -23.28, 0, -25.62, 1.18);
+  put("amphora", -23.42, 0, -26.65, -0.28);
+  for (const z of [-11, 0.3, 11.65]) {
+    put("planter", -25.6, 0, z, 0, [0.73, 0.7, 0.73]);
+    put("olive", -25.6, 0.29, z, z * 0.7, [0.66, 0.62, 0.66]);
+  }
+  for (const [x, z, yaw] of [
+    [-24.2, -14.2, 0.9],
+    [-20.15, 6.1, 2.1],
+    [24.2, -13.2, 0.4],
+    [24.2, 6.7, 1.9],
+    [20.11, 10.15, 0.1],
+  ] as const)
+    put("dock", x, -0.03, z, yaw);
+  put("palm", 17.91, 0, -12.4, 0.9, [0.65, 0.68, 0.65]);
+  put("palm", -26.1, 0, -27, -0.6, [0.68, 0.72, 0.68]);
 }
 
 function southernForecourt(put: PlacePart) {
@@ -190,42 +267,6 @@ function southernForecourt(put: PlacePart) {
   put("stall", 20.4, 0, 23.7, -quarterTurn);
   put("basket", 19.74, 0.94, 23.91);
   put("barrel", 20.3, 0, 22.06);
-}
-
-function depotAndServiceStreet(put: PlacePart) {
-  for (const z of [-9, -5, -1, 3]) {
-    put(z === -5 ? "arch" : "window", 24.275, 0, z, -quarterTurn);
-    put("wall", 28.725, 0, z, quarterTurn);
-    put("yard", 26.5, 3.79, z, 0, [0.625, 1, 0.5]);
-  }
-  for (const z of [-10.725, 4.725]) put("wall", 26.5, 0, z, 0, [0.975, 1, 1]);
-  put("awning-rust", 23.988, 3.48, -5, -quarterTurn);
-  put("lantern", 23.988, 2.9, -7.2, -quarterTurn);
-  put("sack", 22.35, 0, -7.9);
-  put("barrel", 22.9, 0, 2.23, 0.9);
-  put("barrel", 23.5, 0, 1.4);
-  put("crate", 23.2, 0, -1.8);
-  put("crate", 23.2, 1.25, -1.8, -0.12, [0.79, 0.79, 0.79]);
-  put("sack", 18.44, 0, 6.15);
-
-  for (const x of [-11, -7, 13, 17]) put(x === -7 ? "arch" : "wall", x, 0, -23);
-  put("arch", 13, 0, -25.28, quarterTurn);
-  put("window", 18.725, 0, -25.28, quarterTurn);
-  put("wall", 16, 0, -27.28, 0, [1.53, 1, 1]);
-  put("eaves", 16.75, 3.55, -23.29, halfTurn);
-  put("barrel", 15, 0, -23.8);
-  put("crate", 15.9, 0, -25.3, -0.2);
-  put("sack", 15.6, 0, -24.7);
-  put("palm", 1, 0, -24, 0.6);
-  put("palm", -25.4, 0, -15.2, -0.5, [0.88, 0.88, 0.88]);
-
-  for (const [x, z, rotation] of [
-    [-28, -23, 2.3],
-    [29.5, 17.3, -2.4],
-    [-26, 24.5, 0.7],
-    [19, -21, -0.5],
-  ] as const)
-    put("boulder", x, -0.04, z, rotation);
 }
 
 interface IShopfront {
@@ -258,43 +299,93 @@ function shopfront(put: PlacePart, { x, z, width, depth, facing = 0, upper, shad
       place("wall", side * (width / 2 - 0.275), y, 0, quarterTurn, [(depth - 1.1) / 4, 1, 1]);
   }
   const height = upper ? 7.6 : 3.8;
-  place("yard", 0, height - 0.016, 0, 0, [width / 8, 1, depth / 8]);
+  place("paving-5", 0, height - 0.016, 0, 0, [width / 4, 1, depth / 4]);
   place("parapet", 0, height, face, 0, bay);
+  place("parapet", 0, height, -face, halfTurn, bay);
+  if (upper) {
+    place("amphora", width * 0.31, height, -depth * 0.29, 0.82, [0.74, 0.74, 0.74]);
+    place("crate", -width * 0.29, height, -depth * 0.21, -0.18, [0.62, 0.62, 0.62]);
+  }
   if (shade) place(shade, 0, upper ? 6.98 : 3.58, depth / 2 + 0.008, 0, bay);
   place("lantern", width * 0.38, 2.67, depth / 2 + 0.008);
 }
 
-function fillNorthAndWest(put: PlacePart) {
+function civicHallAndShops(put: PlacePart) {
+  const center = -2;
+  const gardenHeight = 1;
+  put("yard", center, gardenHeight, -24.4, 0, [1.25, 8.4, 1.12]);
+  for (const x of [-6.9, 2.9])
+    for (const z of [-22.4, -26.4]) put("wall", x, gardenHeight, z, quarterTurn, [1, 1.59, 1]);
+  for (const x of [-5.05, 1.05]) put("wall", x, gardenHeight, -28.5, halfTurn, [1.49, 1.59, 1]);
+  for (const x of [-4.5, 0.5])
+    for (const z of [-23.375, -27.025]) put("paving-3", x, 7.03, z, 0, [1.25, 1, 0.9125]);
+  for (const x of [-4.5, 0.5]) put("paving-5", x, 1.008, -21.5, 0, [1.25, 1, 0.79]);
+  put("civic-gate", center, gardenHeight, -21.85);
+  put("glazed-dome", center, 7.04, -25.25);
+  for (const x of [-6.1, 2.1]) {
+    put("glazed-dome", x, 7.04, -26.9, 0, [0.28, 0.43, 0.28]);
+    put("banner", x, 5.9, -20.94);
+    put("amphora", x, 1, -19.98, 0.3, [1.22, 1.22, 1.22]);
+  }
+  put("court-stairs", center, 0.02, -18.74, 0, [1.85, 0.98, 1.05]);
+  for (const x of [-6.4, 2.4]) {
+    put("planter", x, 0.99, -19.9, 0, [0.81, 0.8, 0.81]);
+    put("palm", x, 1.31, -19.9, x * 0.24, [0.7, 0.8, 0.7]);
+  }
   for (const shop of [
-    { x: -24.7, z: -27.7, width: 4.8, depth: 5.9, upper: true, shade: "eaves" },
-    { x: -17, z: -27.4, width: 5.4, depth: 5.6, shade: "awning" },
-    { x: -8.9, z: -28.3, width: 4.25, depth: 5.3, upper: true, shade: "awning-rust" },
-    { x: -1.5, z: -28.3, width: 5.15, depth: 4.8, shade: "eaves" },
-    { x: 25, z: -26.1, width: 7.2, depth: 6.4, upper: true, shade: "eaves" },
-    { x: -29.15, z: 5.9, width: 5.2, depth: 3.95, facing: quarterTurn, shade: "awning" },
+    { x: -15, z: -26.55, width: 4.35, depth: 4.0, upper: true, shade: "awning" },
+    { x: -10.35, z: -25.85, width: 4.5, depth: 4.5, shade: "eaves" },
+    { x: 8.05, z: -25.7, width: 4.6, depth: 4.3, upper: true, shade: "eaves" },
+    { x: 13.5, z: -26.15, width: 5.1, depth: 4.55, shade: "awning" },
+    { x: 18.33, z: -26.3, width: 4.05, depth: 4.6, upper: true, shade: "awning-rust" },
     {
-      x: -28.85,
-      z: 14.8,
-      width: 5.5,
-      depth: 4.15,
+      x: -27.15,
+      z: -8.4,
+      width: 4.18,
+      depth: 3.7,
       facing: quarterTurn,
       upper: true,
       shade: "eaves",
     },
+    { x: -27.15, z: 5.1, width: 4.45, depth: 3.65, facing: quarterTurn, shade: "awning" },
+    {
+      x: -27.15,
+      z: 14.3,
+      width: 4.3,
+      depth: 3.65,
+      facing: quarterTurn,
+      upper: true,
+      shade: "awning-rust",
+    },
   ] satisfies IShopfront[])
     shopfront(put, shop);
+  put("handcart", 13.25, 0.024, -22.25, 0.39);
+  put("sack", 13.2, 0.62, -22.25);
+  put("crate", -15.1, 0.024, -23.4, 0.31);
+  put("bench", -17.75, 0, -21.4, quarterTurn);
+}
 
-  put("handcart", -17.7, 0, -23.4, 0.15);
-  put("sack", -17.7, 0.59, -23.62);
-  put("crate", -23.7, 0, -22.5, -0.21);
-  put("bench", -1.75, 0, -24.88);
-  put("amphora-green", -4.27, 0, -24.2, -0.1);
-  put("barrel", -26.7, 0, 4.16);
-  put("crate", -25.78, 0, 5.38, 0.21);
-  put("stall-sand", -24.65, 0, 15.35, quarterTurn);
-  put("basket", -24, 0.94, 15.32);
-  put("handcart", 24.7, 0, -21.2, -0.9);
-  put("basket-empty", 24.99, 0.59, -21.42);
+function raisedRightCourts(put: PlacePart) {
+  for (const [z, marker, sail] of [
+    [-18.35, "court-marker", "shade-sail"],
+    [19.95, "marker-b", "shade-indigo"],
+  ] as const) {
+    const center = 27;
+    put("yard", center, 0.975, z, 0, [0.81, 8.2, 1]);
+    for (const x of [25.38, 28.62])
+      for (const offset of [-2, 2]) put("paving-4", x, 1, z + offset, 0, [0.81, 1, 1]);
+    for (const x of [24.03, 29.98])
+      for (const offset of [-2, 2])
+        put("rampart", x, -0.008, z + offset, quarterTurn, [1, 0.32, 0.56]);
+    for (const x of [25.43, 28.57]) put("rampart", x, -0.008, z - 3.82, 0, [0.72, 0.32, 0.54]);
+    for (const x of [24.78, 29.22]) put("rampart", x, -0.008, z + 3.82, 0, [0.36, 0.3, 0.54]);
+    put("court-stairs", center, 0, z + 5.23);
+    put(marker, center, 1, z + 0.84, 0, [0.83, 1, 0.83]);
+    put(sail, 27.05, 1.0, z - 1.98, 0, [0.94, 0.85, 0.75]);
+    put("crate", 28.48, 1, z - 2.33, 0.18);
+    put("crate", 28.48, 2.25, z - 2.33, -0.19, [0.73, 0.73, 0.73]);
+    put("barrel", 24.85, 1, z - 1.15);
+  }
 }
 
 function fillSouthAndEast(put: PlacePart) {
@@ -303,8 +394,16 @@ function fillSouthAndEast(put: PlacePart) {
     { x: -15.3, z: 27.8, width: 5.5, depth: 5.2, facing: halfTurn, upper: true, shade: "eaves" },
     { x: -8.4, z: 28.3, width: 4.7, depth: 5.4, facing: halfTurn, shade: "awning-rust" },
     { x: 16.2, z: 28.2, width: 5.3, depth: 5.1, facing: halfTurn, shade: "awning" },
-    { x: 26.2, z: 24.7, width: 6.1, depth: 4.8, facing: -quarterTurn, upper: true, shade: "eaves" },
-    { x: 26.6, z: 11.1, width: 6.3, depth: 4.8, facing: -quarterTurn, shade: "awning-rust" },
+    {
+      x: 27.2,
+      z: -1.8,
+      width: 5.6,
+      depth: 4.35,
+      facing: -quarterTurn,
+      upper: true,
+      shade: "eaves",
+    },
+    { x: 27.3, z: 7.7, width: 4.9, depth: 4.4, facing: -quarterTurn, shade: "awning-rust" },
   ] satisfies IShopfront[])
     shopfront(put, shop);
 
@@ -322,10 +421,10 @@ function fillSouthAndEast(put: PlacePart) {
   put("table", 17.01, 0, 23.1, 0.33);
   put("basket", 16.73, 0.754, 23.2);
   put("bench", 17.02, 0, 22.44, 0.33);
-  put("handcart", 22.85, 0, 9.69, -0.3);
-  put("sack", 22.8, 0.59, 9.48);
-  put("crate", 23.9, 0, 12.6);
-  put("crate", 23.9, 1.25, 12.6, -0.07, [0.76, 0.76, 0.76]);
+  put("handcart", 25.5, 0, 11.1, -0.3);
+  put("sack", 25.45, 0.59, 10.89);
+  put("crate", 26.9, 0, 13.4);
+  put("crate", 26.9, 1.25, 13.4, -0.07, [0.76, 0.76, 0.76]);
   put("handcart", 3.97, 0, 6.48, quarterTurn - 0.2);
   put("basket-empty", 4.03, 0.59, 6.48);
 }
@@ -358,7 +457,7 @@ function marketLayout(assets: ReadonlyMap<ScenePart, string>): IBundleRequest {
       put(variant, x, 0, z, ((hash >>> 5) % 4) * quarterTurn);
     }
     put(x === -2 || x === 10 ? "arch" : "wall", x, 0, 15.725);
-    put(x === 6 ? "arch" : "wall", x, 0, -15.725);
+    put(x === -2 || x === 6 ? "arch" : "wall", x, 0, -15.725);
   }
   // Leave the outer north gate open at both ends of its short approach.
   put("paving", 6, 0.025, -18);
@@ -435,17 +534,33 @@ function marketLayout(assets: ReadonlyMap<ScenePart, string>): IBundleRequest {
   put("crate", 11.12, 1.8, -0.38, -0.27, [0.8, 0.8, 0.8]);
   put("crate", -8.2, 0, -8.6, -0.08);
   put("crate", 5.35, 0, -12.8, 0.11);
+  put("fountain", 0.22, 0, 5.95);
+  for (const [x, z, scale] of [
+    [-7.4, 2.95, 0.89],
+    [8.43, 13.62, 0.82],
+    [-10.8, -9.3, 0.76],
+  ] as const) {
+    put("planter", x, 0, z);
+    put("olive", x, 0.42, z, x * z, [scale, scale, scale]);
+  }
+  put("azalea", -5.41, 0, 9.82, 0.2, [0.8, 0.83, 0.8]);
+  put("azalea", 8.28, 0, -13.2, 2.8);
+  put("shade-indigo", -7.6, 0, 12.2, -0.18);
+  put("stall-indigo", 5.27, 0, -6.8, -0.14);
+  put("boulder", -27.4, -0.015, 24.4, 0.61, [0.64, 0.68, 0.68]);
   dressMarket(put);
   districtGround(put);
-  westernPassage(put);
+  fortifyDistrict(put);
+  canalsAndGardens(put);
   southernForecourt(put);
-  depotAndServiceStreet(put);
-  fillNorthAndWest(put);
+  civicHallAndShops(put);
+  raisedRightCourts(put);
   fillSouthAndEast(put);
 
   return {
     name: desertCourtyardScene.id,
     output: "glb",
+    sharedMeshes: true,
     items,
     camera: { position: [-4.7, 1.85, 8.4], target: [-0.1, 2.7, -3] },
   };
@@ -469,6 +584,30 @@ export async function bakeDesertCourtyardScene(out: string) {
     ["awning-rust", { module: "desert-courtyard-awning", out: working, accent: "#9c4b39" }],
     ["amphora-green", { module: "desert-courtyard-amphora", out: working, accent: "#64806e" }],
     ["basket-empty", { module: "desert-courtyard-basket", out: working, filled: false }],
+    [
+      "civic-gate",
+      {
+        module: "desert-courtyard-gatehouse",
+        out: working,
+        width: 9.4,
+        height: 6.15,
+        depth: 1.65,
+        opening: 4.07,
+      },
+    ],
+    [
+      "court-stairs",
+      {
+        module: "desert-courtyard-stairs",
+        out: working,
+        width: 2.65,
+        height: 1,
+        depth: 2.45,
+        rail: "none",
+      },
+    ],
+    ["shade-indigo", { module: "desert-courtyard-shade-sail", out: working, accent: "#466d9b" }],
+    ["marker-b", { module: "desert-courtyard-court-marker", out: working, mark: "B" }],
   );
   const entries = await Promise.all(
     [...stock, ...variants].map(async ([id, options]) => {
@@ -481,6 +620,15 @@ export async function bakeDesertCourtyardScene(out: string) {
     const [entry] = await bakeTavern({ module: `tavern-${id}`, out: working });
     if (!entry) throw new Error(`Sandstone Market could not bake its ${id}`);
     entries.push([id, path.relative(out, entry.path)]);
+  }
+  for (const preset of ["olive", "marigold", "rosemary", "azalea", "dock"] as const) {
+    const [entry] = await bakeVegetation({
+      preset,
+      out: working,
+      lods: [preset === "olive" ? 1 : 0],
+    });
+    if (!entry) throw new Error(`Sandstone Market could not bake its ${preset}`);
+    entries.push([preset, path.relative(out, entry.path)]);
   }
   const [boulder] = await bakeRock({
     form: "boulder",

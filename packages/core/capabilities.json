@@ -9700,7 +9700,8 @@
       "signature": "export async function bakeDesertCourtyard( options: IBakeDesertCourtyardOptions, ): Promise<IEnvironmentBake[]> { … }",
       "situations": [
         "bake modular realistic desert sandstone and plaster courtyard walls, a passage arch, lattice window, parapet, dome, paving, stairs or timber crate",
-        "dress a desert market, medieval village or trading outpost with striped stalls, wall awnings, amphorae, woven baskets, burlap sacks, lanterns, a hoist well and timber handcarts"
+        "dress a desert market, medieval village or trading outpost with striped stalls, wall awnings, amphorae, woven baskets, burlap sacks, lanterns, a hoist well and timber handcarts",
+        "assemble a fortified sandstone market with ramparts, watchtowers, gatehouses, blue-glazed domes, canals, bridges, fountains, shade sails, banners, planters, trellises and court markings"
       ],
       "summary": "Bake an original sandstone courtyard module, market prop, or the kit's existing fan palm to a self-contained GLB.",
       "supersedes": [],

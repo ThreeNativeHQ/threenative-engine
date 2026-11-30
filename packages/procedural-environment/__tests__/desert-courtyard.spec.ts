@@ -84,7 +84,32 @@ describe("Desert Courtyard modules", () => {
     expect(paving.bounds.max[1]).toBeCloseTo(0, 6);
     expect(stairs.bounds.min[0]).toBeCloseTo(-0.825);
     expect(stairs.bounds.max[0]).toBeGreaterThan(1.12);
-    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(19);
+    expect(environmentElements({ biome: "desert", kind: "desert-courtyard" })).toHaveLength(31);
+  });
+
+  it("exports joinable waterworks and separately bakeable court markings", async () => {
+    const out = await makeTempDir("tn-market-landmarks-");
+    const [[canal], [bridge], [a], [b]] = await Promise.all([
+      bakeDesertCourtyard({ module: "desert-courtyard-canal", depth: 6, out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-canal-bridge", width: 5, out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-court-marker", mark: "A", out }),
+      bakeDesertCourtyard({ module: "desert-courtyard-court-marker", mark: "B", out }),
+    ]);
+    if (!canal || !bridge || !a || !b) throw new Error("Missing landmark bake");
+    const [water, span, roundelA, roundelB] = await Promise.all([
+      glb(canal.path),
+      glb(bridge.path),
+      glb(a.path),
+      glb(b.path),
+    ]);
+    expect(water.socket("snap-front")).toEqual([0, 0, 3]);
+    expect(water.socket("snap-back")).toEqual([0, 0, -3]);
+    expect(water.socket("waterline")).toEqual([0, -0.48, 0]);
+    expect(span.socket("snap-left")).toEqual([-2.5, 0.035, 0]);
+    expect(span.socket("snap-right")).toEqual([2.5, 0.035, 0]);
+    expect(roundelA.materials.map(({ name }) => name)).toContain("paint");
+    expect(roundelB.nodes).toEqual(roundelA.nodes);
+    expect(await readFile(a.path)).not.toEqual(await readFile(b.path));
   });
 
   it("varies the flagstone layout without moving its snaps and textures the stair treads", async () => {
