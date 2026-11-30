@@ -80,6 +80,7 @@ export type {
 
 export { ShallowWaterField } from "./shallow-water-field.js";
 export type {
+  IShallowWaterDisplacement,
   IShallowWaterFieldOptions,
   IShallowWaterGround,
   IShallowWaterSample,

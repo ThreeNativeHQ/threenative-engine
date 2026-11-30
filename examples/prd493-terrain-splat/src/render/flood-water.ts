@@ -2,7 +2,7 @@
  * The look of the flood: a translucent sheet over the solver's cells and a wooden crate. The
  * solver reports numbers only; every colour, opacity and threshold here is this example's choice.
  */
-import type { ShallowWaterField } from "@threenative/core/world";
+import type { Heightfield, ShallowWaterField } from "@threenative/core/world";
 import { BoxGeometry, DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry } from "three";
 
 /** Water shallower than this is not drawn, so a wet film does not shimmer. */
@@ -75,6 +75,32 @@ function slope(surface: Float32Array, n: number, g: number, dx: number): [number
   const at = (a: number, b: number): number =>
     surface[Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a))] as number;
   return [(at(i - 1, j) - at(i + 1, j)) / (2 * dx), (at(i, j - 1) - at(i, j + 1)) / (2 * dx)];
+}
+
+/**
+ * The ground under the flood, drawn from the heightfield the solver reads, for the frames before
+ * the streamed tiles in view are resident: the water then always has its slope and pit under it.
+ * It sits 5 cm low so a tile that has arrived draws over it, and the scene hides it once every
+ * tile in view is resident.
+ */
+export function groundStandIn(ground: Heightfield): Mesh {
+  const geometry = new PlaneGeometry(
+    ground.width,
+    ground.depth,
+    ground.columns - 1,
+    ground.rows - 1,
+  );
+  geometry.rotateX(-Math.PI / 2);
+  const position = geometry.getAttribute("position");
+  for (let k = 0; k < position.count; k++) {
+    const x = ground.origin.x + position.getX(k);
+    const z = ground.origin.z + position.getZ(k);
+    position.setY(k, ground.heightAt(x, z) - 0.05);
+  }
+  geometry.computeVertexNormals();
+  const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: 0x3b2a2c, roughness: 0.9 }));
+  mesh.position.set(ground.origin.x, 0, ground.origin.z);
+  return mesh;
 }
 
 export function crateMesh(): Mesh {

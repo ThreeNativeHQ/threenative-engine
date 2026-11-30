@@ -76,7 +76,12 @@ export type {
  * @requires npm i @threenative/physics
  */
 export { FluidForce3D } from "./fluid-force.js";
-export type { IFluidForce3DOptions, IFluidForceField, IFluidForceSample } from "./fluid-force.js";
+export type {
+  IFluidDisplacement,
+  IFluidForce3DOptions,
+  IFluidForceField,
+  IFluidForceSample,
+} from "./fluid-force.js";
 /**
  * Connect two physics bodies with a Godot-style joint.
  * @situation constrain a rigid body to another body

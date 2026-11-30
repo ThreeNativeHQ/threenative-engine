@@ -89,13 +89,13 @@ describe("ShallowWaterField", () => {
     const water = new ShallowWaterField({ ground: flat, resolution: 32, size: 16 });
     water.source(0, 0, 20, 16 * 16);
     const before = water.volume();
-    water.displace(0, 0, 1, 2);
+    const body = water.displace(0, 0, 1, 2);
     for (let step = 0; step < 120; step++) water.advance(1 / 60);
     expect(water.volume()).toBeCloseTo(before, 3);
     // Water left the cells under the body, and the level around it rose.
     expect(water.sample(0, 0)?.depth).toBeLessThan(0.9);
     expect(water.sample(6, 6)?.height).toBeGreaterThan(1);
-    water.displace(0, 0, 1, -2);
+    body?.release();
     for (const value of water.occupied) expect(value).toBeCloseTo(0, 6);
   });
 
@@ -103,13 +103,31 @@ describe("ShallowWaterField", () => {
     const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 16 });
     // A 2 m footprint at x = 6.5 covers cells 4.5 to 8.5; after the move the edge sits at x = 6,
     // so the footprint's centre is outside and two of its columns are still inside.
-    expect(water.displace(6.5, 0, 2, 1)).toBe(true);
+    const body = water.displace(6.5, 0, 2, 1);
+    expect(body).toBeDefined();
     water.recenter(-2, 0);
     expect(water.contains(6.5, 0)).toBe(false);
     const left = water.occupied.reduce((sum, value) => sum + value, 0);
     expect(left).toBeGreaterThan(0);
-    expect(water.displace(6.5, 0, 2, -1)).toBe(true);
+    body?.release();
     expect(water.occupied.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 6);
+  });
+
+  it("releases only what one displacement wrote, after the window left and came back", () => {
+    const water = new ShallowWaterField({ ground: flat, resolution: 16, size: 16 });
+    const total = () => water.occupied.reduce((sum, value) => sum + value, 0) * water.dx ** 2;
+    const first = water.displace(6.5, 0, 2, 1);
+    // The window moves until the first footprint has scrolled out, then back: its cells return
+    // empty, and a second body writes into them.
+    water.recenter(-6, 0);
+    water.recenter(0, 0);
+    const second = water.displace(6.5, 0, 2, 1);
+    const held = total();
+    expect(held).toBeGreaterThan(0.5);
+    first?.release();
+    expect(total()).toBeCloseTo(held, 6);
+    second?.release();
+    expect(total()).toBeCloseTo(0, 6);
   });
 
   it("drains, recenters and answers the WaterBodies queries", () => {

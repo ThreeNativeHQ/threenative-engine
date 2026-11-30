@@ -41,6 +41,12 @@ export interface IShallowWaterVelocity {
   z: number;
 }
 
+/** One body's volume in the water, as `displace` wrote it. */
+export interface IShallowWaterDisplacement {
+  /** Take back exactly what this displacement wrote and still holds; a second call does nothing. */
+  release(): void;
+}
+
 /** The water at one world point. `height` is the surface a body floats on, bodies included. */
 export interface IShallowWaterSample {
   height: number;
@@ -131,6 +137,11 @@ export class ShallowWaterField {
   readonly #scratch: Float32Array;
   readonly #outflow: Float32Array;
   #remainder = 0;
+  /** Whole cells the window has moved since construction, so a written cell keeps its address. */
+  #shiftI = 0;
+  #shiftJ = 0;
+  /** Each live displacement's cells (absolute column, row pairs) and the share each holds. */
+  readonly #displacements = new Set<{ cells: number[]; share: number }>();
   /** Fastest wave (|u| + sqrt(g·h)) the last substep carried; sets the next substep count. */
   #wave = 0;
 
@@ -230,20 +241,26 @@ export class ShallowWaterField {
   }
 
   /**
-   * Add `volume` cubic metres of body (negative to take it away) to the cells within `radius` of
-   * the point. The water there feels a surface that much higher and flows out from under it, so a
-   * hull pushes a bow wave and leaves a trough; the water's own volume does not change. A body
-   * that moves removes its old volume where it was and adds it where it is. Each cell of the
-   * whole footprint carries the same share, inside the domain or not, so the same call with the
-   * opposite sign takes back exactly what is left after a `recenter` cut the footprint. `false`
-   * means no cell of the footprint is inside.
+   * Add `volume` cubic metres of body to the cells within `radius` of the point. The water there
+   * feels a surface that much higher and flows out from under it, so a hull pushes a bow wave and
+   * leaves a trough; the water's own volume does not change. A body that moves releases its old
+   * displacement and writes a new one. Each cell of the whole footprint carries the same share,
+   * inside the domain or not, and the record keeps only the cells it wrote that the window still
+   * holds, so `release` takes back exactly that, whatever `recenter` or other bodies did since.
+   * `undefined` means no cell of the footprint is inside.
    */
-  displace(x: number, z: number, radius: number, volume: number): boolean {
-    finite(volume, "displace volume");
+  displace(
+    x: number,
+    z: number,
+    radius: number,
+    volume: number,
+  ): IShallowWaterDisplacement | undefined {
     finite(x, "displace x");
     finite(z, "displace z");
     if (!Number.isFinite(radius) || radius <= 0)
       throw new RangeError("ShallowWaterField.displace radius must be a positive length.");
+    if (!Number.isFinite(volume) || volume < 0)
+      throw new RangeError("ShallowWaterField.displace volume must be finite and non-negative.");
     const n = this.resolution;
     const fi = (x - this.centerX) / this.dx + n / 2 - 0.5;
     const fj = (z - this.centerZ) / this.dx + n / 2 - 0.5;
@@ -252,17 +269,33 @@ export class ShallowWaterField {
     let footprint = 0;
     const visit = (i: number, j: number): void => {
       footprint++;
-      if (i >= 0 && i < n && j >= 0 && j < n) cells.push(j * n + i);
+      if (i >= 0 && i < n && j >= 0 && j < n) cells.push(i + this.#shiftI, j + this.#shiftJ);
     };
     for (let j = Math.ceil(fj - r); j <= Math.floor(fj + r); j++)
       for (let i = Math.ceil(fi - r); i <= Math.floor(fi + r); i++)
         if ((i - fi) ** 2 + (j - fj) ** 2 <= r * r) visit(i, j);
     if (footprint === 0) visit(Math.round(fi), Math.round(fj));
-    if (cells.length === 0) return false;
-    const add = volume / (footprint * this.dx * this.dx);
-    for (const k of cells) this.occupied[k] = Math.max(0, (this.occupied[k] as number) + add);
-    if (volume !== 0) this.version++;
-    return true;
+    if (cells.length === 0) return undefined;
+    const record = { cells, share: volume / (footprint * this.dx * this.dx) };
+    this.#write(record, 1);
+    this.#displacements.add(record);
+    return {
+      release: () => {
+        if (this.#displacements.delete(record)) this.#write(record, -1);
+      },
+    };
+  }
+
+  #write(record: { cells: number[]; share: number }, sign: 1 | -1): void {
+    const n = this.resolution;
+    for (let c = 0; c < record.cells.length; c += 2) {
+      const k =
+        ((record.cells[c + 1] as number) - this.#shiftJ) * n +
+        (record.cells[c] as number) -
+        this.#shiftI;
+      this.occupied[k] = Math.max(0, (this.occupied[k] as number) + sign * record.share);
+    }
+    if (record.share !== 0) this.version++;
   }
 
   #disc(x: number, z: number, radius: number, volume: number, label: string): number[] | undefined {
@@ -305,6 +338,16 @@ export class ShallowWaterField {
     this.centerZ += dj * this.dx;
     shift(this.depth, n, n, di, dj, this.#scratch);
     shift(this.occupied, n, n, di, dj, this.#scratch);
+    this.#shiftI += di;
+    this.#shiftJ += dj;
+    // A cell that left the window took its share with it, so no record may take it back later.
+    for (const record of this.#displacements)
+      record.cells = record.cells.filter((_, c, all) => {
+        const pair = c - (c % 2);
+        const i = (all[pair] as number) - this.#shiftI;
+        const j = (all[pair + 1] as number) - this.#shiftJ;
+        return i >= 0 && i < n && j >= 0 && j < n;
+      });
     shift(this.velocityX, n + 1, n, di, dj, this.#scratchX);
     shift(this.velocityZ, n, n + 1, di, dj, this.#scratchZ);
     this.#wall();
@@ -514,6 +557,7 @@ export class ShallowWaterField {
   reset(): void {
     this.depth.fill(0);
     this.occupied.fill(0);
+    this.#displacements.clear();
     this.velocityX.fill(0);
     this.velocityZ.fill(0);
     this.#remainder = 0;

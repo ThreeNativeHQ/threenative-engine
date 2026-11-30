@@ -13,10 +13,15 @@ export interface IFluidForceSample {
   readonly velocity?: { readonly x: number; readonly z: number };
 }
 
+/** What `displace` wrote for one hull point; `release` takes exactly that back. */
+export interface IFluidDisplacement {
+  release(): void;
+}
+
 /** A fluid a body sits in. `displace` is the body-into-water half; without it coupling is one way. */
 export interface IFluidForceField {
   sample(x: number, z: number): IFluidForceSample | undefined;
-  displace?(x: number, z: number, radius: number, volume: number): boolean;
+  displace?(x: number, z: number, radius: number, volume: number): IFluidDisplacement | undefined;
 }
 
 export interface IFluidForce3DOptions {
@@ -57,8 +62,8 @@ interface IPointState {
   fraction: number;
   flowX: number;
   flowZ: number;
-  /** Where and how much this point last wrote into the fluid, so it can take it back. */
-  written: { x: number; z: number; volume: number } | undefined;
+  /** What this point last wrote into the fluid, so it can take exactly that back. */
+  written: IFluidDisplacement | undefined;
 }
 
 /** A point over less water than this is on dry ground. */
@@ -211,14 +216,11 @@ export class FluidForce3D {
     this.#take(point);
     const volume = point.volume * point.fraction;
     if (volume === 0) return;
-    if (this.fluid.displace?.(point.world.x, point.world.z, point.radius, volume))
-      point.written = { x: point.world.x, z: point.world.z, volume };
+    point.written = this.fluid.displace?.(point.world.x, point.world.z, point.radius, volume);
   }
 
   #take(point: IPointState): void {
-    const written = point.written;
-    if (written === undefined) return;
+    point.written?.release();
     point.written = undefined;
-    this.fluid.displace?.(written.x, written.z, point.radius, -written.volume);
   }
 }

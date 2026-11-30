@@ -9,8 +9,8 @@ import {
   loadTerrainSplat,
 } from "@threenative/core/world";
 import { CollisionShape3D, FluidForce3D, RigidBody3D, rapier } from "@threenative/physics";
-import { Color, DirectionalLight, Object3D, type PerspectiveCamera } from "three";
-import { FLOOD_POSE, crateMesh, floodSurface } from "./render/flood-water.js";
+import { Color, DirectionalLight, type Mesh, Object3D, type PerspectiveCamera } from "three";
+import { FLOOD_POSE, crateMesh, floodSurface, groundStandIn } from "./render/flood-water.js";
 import { heightBlend } from "./render/heightBlend.js";
 import {
   CLOSE_POSE,
@@ -120,6 +120,7 @@ class FloodScene extends TerrainSplatScene {
   #force: FluidForce3D | undefined;
   #surface: ReturnType<typeof floodSurface> | undefined;
   #seconds = 0;
+  #standIn: Mesh | undefined;
 
   override async load(ctx: ICtx): Promise<void> {
     await super.load(ctx);
@@ -164,6 +165,9 @@ class FloodScene extends TerrainSplatScene {
     const surface = floodSurface(water);
     this.#surface = surface;
     ctx.add(surface.mesh);
+    const standIn = groundStandIn(ground);
+    this.#standIn = standIn;
+    ctx.add(standIn);
     this.#crate.position.set(
       RESERVOIR.x,
       water.sample(RESERVOIR.x, RESERVOIR.z)?.height ?? 0,
@@ -194,6 +198,7 @@ class FloodScene extends TerrainSplatScene {
         seconds: Number(this.#seconds.toFixed(2)),
         submerged: Number((this.#force?.submergedFraction ?? 0).toFixed(2)),
         shown: surface.mesh.visible && this.#crate.visible ? 1 : 0,
+        standIn: standIn.visible ? 1 : 0,
         valleyFloor: Number(valleyFloor.toFixed(3)),
         volume: Number(water.volume().toFixed(1)),
       }),
@@ -205,6 +210,11 @@ class FloodScene extends TerrainSplatScene {
   }
 
   override update(ctx: ICtx, dt: number): void {
+    // The stand-in ground gives way once every streamed tile in view is resident.
+    if (this.#standIn?.visible) {
+      const ready = this.world?.terrainReadinessInView(ctx.camera);
+      if (ready !== undefined && ready.loaded >= ready.required) this.#standIn.visible = false;
+    }
     this.#seconds += dt;
     this.#water?.advance(dt);
     this.#surface?.update();
