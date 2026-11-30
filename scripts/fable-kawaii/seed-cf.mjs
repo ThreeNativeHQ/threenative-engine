@@ -77,7 +77,7 @@ const license = await fetch(`${SOURCE_URL}/resolve/main/LICENSE`, {
   .then((r) => (r.ok ? r.text() : FALLBACK_LICENSE))
   .catch(() => FALLBACK_LICENSE);
 const licenseMember = {
-  path: "LICENSE",
+  path: "LICENSE.txt",
   role: "license",
   base64: Buffer.from(license).toString("base64"),
 };

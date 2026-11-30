@@ -50,16 +50,19 @@ the shared Cloudflare catalog (owner, 2026-11-30: "to put these glbs on the CF a
 - [x] `label.mjs`: one DeepSeek call per scene names each candidate and fills the v2 metadata; keep/drop per prop. proof: pilot5 20/20 scenes labeled, 0 aborted
 - [x] `catalog.mjs` v2: label-driven rows, metres rescale, colors, `--max-tris 50000`, slug dedupe. proof: pilot5 266 candidates → 106 rows (155 dropped by label, 5 by tris)
 - [x] Previews: one PNG per published prop. proof: pilot5 106/106 previews rendered
-- [ ] `verify.mjs`: a vision model names each preview blind; a disagreement goes to an arbiter; fragments drop, wrong labels relabel. proof: pilot5 106 checked → 93 kept, 7 relabeled, 6 dropped, $0.50
-- [ ] Judge: labels match the preview images and kept props are GOOD. proof: judge verdict on pilot5
+- [x] `verify.mjs`: a vision model names each preview blind; a disagreement goes to an arbiter; fragments drop, wrong labels relabel. proof: pilot5 106 checked → 93 kept, 7 relabeled, 6 dropped, $0.50
+- [x] Judge: labels match the preview images and kept props are GOOD. proof: leanpi DeepSeek V4.1 Flash max judge, 7 sheets, 100 tiles: objects 97 GOOD / 3 FRAGMENT (target 80 %), labels 92 CORRECT / 6 WRONG / 2 VAGUE (target 85 %), category 100 OK, 1 absurd height (bee 0.6 m). The 3 fragments (blob "shells", L4_7035) are dropped before the seed.
 
 ## Acceptance criteria
 
 - [ ] Full bake of 3,822 scenes (desktop + laptop shards); per-scene errors listed. proof: `summary.json`
 - [ ] Judge passes one prop sheet per domain (8). proof: judge verdict
-- [ ] The Asset Library shows a "Kawaii Dioramas" collection from the CF catalog; a prop loads and saves. proof: library run against gateway.threenative.com
+- [x] The Asset Library shows a "Kawaii Dioramas" collection from the CF catalog; a prop loads and saves. proof: pilot seeded (97 rows, 0 failed); `cloudflareCatalogSource` on gateway.threenative.com lists 97 kawaii elements, 15 categories; served GLB `cmp`-identical; live `save` wrote assets/models/kawaii-chubby-white-bird-l2-2534.glb (34,532 B)
 
 ## Known gaps
+
+- `asset_search` (external asset MCP) does not list `origin: custom` CF rows; agents reach the props through the Asset Library. A provider for them is an asset-MCP change plus the release chain.
+- `verify.mjs` arbiter (gemini-4-argon) mostly keeps the code label: it passed the 3 blob "shells" the judge caught. Pilot cost $0.50 for 106 rows.
 
 - Reassembly of L4_6982 (D6) loses a gold wire wheel and shows a dark lawn square (polygonOffset overlay). Neither sits in a shipped prop cluster.
 
