@@ -32,6 +32,24 @@
       "author": "Amal Kumar",
       "downloaded": "2026-11-30",
       "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px. Diffuse desaturated and leveled for tinting. WebP q86 diffuse and q85 normal."
+    },
+    "metal_plate_02": {
+      "url": "https://polyhaven.com/a/metal_plate_02",
+      "author": "Rob Tuytel",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 768 px and roughness to 512 px, then encoded as WebP. Diffuse toned for a steel deck."
+    },
+    "blue_metal_plate": {
+      "url": "https://polyhaven.com/a/blue_metal_plate",
+      "author": "Rob Tuytel",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px and encoded as WebP. Diffuse leveled and desaturated for paint tinting."
+    },
+    "metal_plate": {
+      "url": "https://polyhaven.com/a/metal_plate",
+      "author": "Rob Tuytel",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px and encoded as WebP. Diffuse desaturated for stair treads."
     }
   },
   "furniture": {
