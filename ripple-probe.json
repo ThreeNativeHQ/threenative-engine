@@ -1,0 +1,252 @@
+[
+  {
+    "run": 1,
+    "momentIndex": 0,
+    "arm": "before-vs-after",
+    "moment": 0.15,
+    "advances": 9,
+    "before": {
+      "version": 10,
+      "energy": 1.0117265537342985,
+      "peak": 0.18116061389446259
+    },
+    "after": {
+      "version": 10,
+      "energy": 1.0117265537342985,
+      "peak": 0.18116061389446259
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 1,
+    "momentIndex": 1,
+    "arm": "before-vs-after",
+    "moment": 1,
+    "advances": 60,
+    "before": {
+      "version": 61,
+      "energy": 1.5443912511629942,
+      "peak": 0.03330722451210022
+    },
+    "after": {
+      "version": 61,
+      "energy": 1.5443912511629942,
+      "peak": 0.03330722451210022
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 1,
+    "momentIndex": 2,
+    "arm": "before-vs-after",
+    "moment": 5,
+    "advances": 300,
+    "before": {
+      "version": 301,
+      "energy": 0.004927041326796751,
+      "peak": 0.002195822075009346
+    },
+    "after": {
+      "version": 301,
+      "energy": 0.004927041326796751,
+      "peak": 0.002195822075009346
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 1,
+    "momentIndex": 3,
+    "arm": "before-vs-after",
+    "moment": 30,
+    "advances": 1800,
+    "before": {
+      "version": 1801,
+      "energy": 2.026367461937181e-9,
+      "peak": 8.330648029186705e-7
+    },
+    "after": {
+      "version": 679,
+      "energy": 0,
+      "peak": 0
+    },
+    "pixels": {
+      "channelsDiffering": 29,
+      "maxChannelDelta": 1,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 1,
+    "momentIndex": 4,
+    "arm": "before-vs-after",
+    "moment": 114,
+    "advances": 6840,
+    "before": {
+      "version": 6841,
+      "energy": 5.315597362754274e-23,
+      "peak": 1.8594117402476878e-13
+    },
+    "after": {
+      "version": 679,
+      "energy": 0,
+      "peak": 0
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 2,
+    "momentIndex": 0,
+    "arm": "before-vs-after",
+    "moment": 0.15,
+    "advances": 9,
+    "before": {
+      "version": 10,
+      "energy": 1.0117265537342985,
+      "peak": 0.18116061389446259
+    },
+    "after": {
+      "version": 10,
+      "energy": 1.0117265537342985,
+      "peak": 0.18116061389446259
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 2,
+    "momentIndex": 1,
+    "arm": "before-vs-after",
+    "moment": 1,
+    "advances": 60,
+    "before": {
+      "version": 61,
+      "energy": 1.5443912511629942,
+      "peak": 0.03330722451210022
+    },
+    "after": {
+      "version": 61,
+      "energy": 1.5443912511629942,
+      "peak": 0.03330722451210022
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 2,
+    "momentIndex": 2,
+    "arm": "before-vs-after",
+    "moment": 5,
+    "advances": 300,
+    "before": {
+      "version": 301,
+      "energy": 0.004927041326796751,
+      "peak": 0.002195822075009346
+    },
+    "after": {
+      "version": 301,
+      "energy": 0.004927041326796751,
+      "peak": 0.002195822075009346
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 2,
+    "momentIndex": 3,
+    "arm": "before-vs-after",
+    "moment": 30,
+    "advances": 1800,
+    "before": {
+      "version": 1801,
+      "energy": 2.026367461937181e-9,
+      "peak": 8.330648029186705e-7
+    },
+    "after": {
+      "version": 679,
+      "energy": 0,
+      "peak": 0
+    },
+    "pixels": {
+      "channelsDiffering": 29,
+      "maxChannelDelta": 1,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  },
+  {
+    "run": 2,
+    "momentIndex": 4,
+    "arm": "before-vs-after",
+    "moment": 114,
+    "advances": 6840,
+    "before": {
+      "version": 6841,
+      "energy": 5.315597362754274e-23,
+      "peak": 1.8594117402476878e-13
+    },
+    "after": {
+      "version": 679,
+      "energy": 0,
+      "peak": 0
+    },
+    "pixels": {
+      "channelsDiffering": 0,
+      "maxChannelDelta": 0,
+      "over2": 0,
+      "over8": 0
+    },
+    "renderer": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "glRenderer": "WebKit WebGL"
+  }
+]
