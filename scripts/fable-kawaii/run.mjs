@@ -351,12 +351,17 @@ async function bakeScene(file, outDir, pool) {
   };
 }
 
+// Only library-candidate kinds reach disk; base, loose, decal and dup GLBs serve the in-page
+// reassembly check alone (about 4x less disk on the full 3,822-scene run).
+const STORED_KINDS = new Set(["prop", "part", "scatter", "effect"]);
+
 async function storeScene(dir, row) {
   for (const p of row.props) {
-    await writeFile(
-      path.join(dir, "props", `${p.kind}--${p.name}.glb`),
-      Buffer.from(p.glb, "base64"),
-    );
+    if (STORED_KINDS.has(p.kind))
+      await writeFile(
+        path.join(dir, "props", `${p.kind}--${p.name}.glb`),
+        Buffer.from(p.glb, "base64"),
+      );
     p.glb = undefined;
   }
   await writeFile(path.join(dir, "pair.png"), Buffer.from(row.pair.split(",")[1], "base64"));
