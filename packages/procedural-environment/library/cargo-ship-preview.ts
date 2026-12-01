@@ -30,6 +30,8 @@ const views: Record<string, IView> = {
   foredeck: { label: "Foredeck", eye: [7.6, 11.4, 56.5], look: [-0.6, 9.7, 50] },
   deck: { label: "Container aisle", eye: [5.32, 8.76, 31.6], look: [5.35, 8.75, 6] },
   catwalk: { label: "Catwalk", eye: [-14.65, 11.5, -11], look: [-12.7, 11.1, 18] },
+  crane: { label: "Deck crane", eye: [-15, 17, 30], look: [-4, 10, -6] },
+  companionway: { label: "Starboard companionway", eye: [7.5, 10.6, 45], look: [15, 8.2, 36] },
   hold: { label: "Cargo hold", eye: [16.9, 4.45, -8.6], look: [8.1, 4.18, -5.0] },
   corridor: { label: "Engine corridor", eye: [14.15, 4.45, -14.2], look: [14.75, 4.27, -31] },
   aft: { label: "Aft decks", eye: [35, 32, -22], look: [0, 15.5, -50] },

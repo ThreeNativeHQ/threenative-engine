@@ -1701,7 +1701,7 @@ export async function bakeCargoShip(options: IBakeCargoShipOptions): Promise<IEn
     kitDimensionSuffix(caller, "hatchAngle", hatchAngle, cargoShipHatchAngle, kit.id) +
     (open !== undefined && open !== (kit.id === "hold") ? (open ? "-open" : "-closed") : "") +
     (mark === "B" ? "-mark-b" : "") +
-    (wet === false ? "-dry" : "");
+    (wet === true ? "-wet" : "");
   return writeStaticKit(
     await buildCargoShip(kit.id, { ...options, ...kit }),
     options.out,

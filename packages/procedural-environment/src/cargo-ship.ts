@@ -109,7 +109,7 @@ export interface IBakeCargoShipOptions
   readonly open?: boolean;
   /** Deck mark letter. */
   readonly mark?: "A" | "B";
-  /** Dry steel or the default wet steel. */
+  /** Rain-wet steel. The default is dry paint, which does not mirror the sky. */
   readonly wet?: boolean;
 }
 
@@ -169,7 +169,7 @@ async function materials(accent: string, wet: boolean) {
   ]);
   const bare = (name: Finish, color: number, roughness = 0.63, metalness = 0.28) =>
     new MeshStandardMaterial({ name, color, roughness, metalness });
-  const metal = (name: Finish, color: number | string, roughness: number, metalness = 0.36) => {
+  const metal = (name: Finish, color: number | string, roughness: number, metalness = 0.08) => {
     const material = new MeshStandardMaterial({
       name,
       color,
@@ -194,13 +194,13 @@ async function materials(accent: string, wet: boolean) {
     emissiveIntensity: 2,
   });
   const palette: Palette = {
-    hull: metal("hull", 0x434d56, wet ? 0.35 : 0.67, 0.47),
-    antifouling: metal("antifouling", 0x9d3f32, 0.45, 0.25),
+    hull: metal("hull", 0x434d56, wet ? 0.5 : 0.72),
+    antifouling: metal("antifouling", 0x8e3a2f, 0.78),
     deck: new MeshStandardMaterial({
       name: "deck",
       color: 0xc5ccd1,
-      roughness: wet ? 0.29 : 0.83,
-      metalness: 0.58,
+      roughness: wet ? 0.46 : 0.84,
+      metalness: 0.12,
       map: plate,
       normalMap: plateNormal,
       roughnessMap: wet ? plateRough : null,
@@ -208,33 +208,40 @@ async function materials(accent: string, wet: boolean) {
     tread: new MeshStandardMaterial({
       name: "tread",
       color: 0xc4c7c8,
-      roughness: wet ? 0.33 : 0.78,
-      metalness: 0.63,
+      roughness: wet ? 0.5 : 0.78,
+      metalness: 0.3,
       map: tread,
       normalMap: treadNormal,
     }),
     seam: bare("seam", 0x2c3237, 0.63),
-    steel: metal("steel", 0x6d7675, 0.48, 0.54),
+    steel: metal("steel", 0x6d7675, 0.62, 0.3),
     cream: new MeshStandardMaterial({
       name: "cream",
       color: 0xe3e6df,
-      roughness: 0.54,
-      metalness: 0.06,
+      roughness: 0.66,
+      metalness: 0.04,
       map: paint,
       normalMap: paintNormal,
     }),
     hatch: new MeshStandardMaterial({
       name: "hatch",
       color: 0x3e464b,
-      roughness: 0.5,
-      metalness: 0.19,
+      roughness: 0.64,
+      metalness: 0.06,
       map: paint,
       normalMap: paintNormal,
     }),
-    safety: metal("safety", accent, 0.5, 0.3),
+    safety: new MeshStandardMaterial({
+      name: "safety",
+      color: accent,
+      roughness: 0.6,
+      metalness: 0.08,
+      map: paint,
+      normalMap: paintNormal,
+    }),
     glass: bare("glass", 0x507985, 0.19, 0.37),
     "interior-floor": bare("interior-floor", 0x4f5755, 0.82, 0.08),
-    red: metal("red", 0x9b4436, 0.54, 0.26),
+    red: metal("red", 0x9b4436, 0.64),
     instrument: new MeshStandardMaterial({
       name: "instrument",
       color: 0x274c68,
@@ -287,6 +294,7 @@ async function materials(accent: string, wet: boolean) {
   palette.tread.normalScale.setScalar(0.72);
   palette.cream.normalScale.setScalar(0.28);
   palette.hatch.normalScale.setScalar(0.29);
+  palette.safety.normalScale.setScalar(0.28);
   return { palette, map: containerMap, normalMap: containerNormalMap };
 }
 
@@ -779,75 +787,120 @@ function deckBay(palette: Palette, length = 12): Group {
   return group;
 }
 
+/** A box whose cross-section narrows linearly from `foot` at z = 0 to `tip` at z = length. */
+function taperedBox(length: number, foot: [number, number], tip: [number, number]): BufferGeometry {
+  const shape = new BoxGeometry(1, 1, length).translate(0, 0, length / 2);
+  const points = shape.getAttribute("position");
+  for (let n = 0; n < points.count; n++) {
+    const t = points.getZ(n) / length;
+    points.setXY(
+      n,
+      points.getX(n) * (foot[0] + (tip[0] - foot[0]) * t),
+      points.getY(n) * (foot[1] + (tip[1] - foot[1]) * t),
+    );
+  }
+  shape.computeVertexNormals();
+  return shape;
+}
+
+// A pedestal deck crane: round column, slewing house with a side cab, A-frame and plated box boom.
 function crane(palette: Palette, angle: number): Group {
-  const plinth = new StaticKitMesh<Finish>();
-  plinth.block("seam", [5.3, 0.5, 5.2], [0, 0.25, 0], 0.07);
-  tube(plinth, "steel", [0, 0.5, 0], [0, 1.0, 0], 2.08);
-  const group = plinth.finish("crane-base", palette);
-  const tower = new StaticKitMesh<Finish>();
-  tower.block("safety", [3.5, 8.6, 3.5], [0, 4.3, 0], 0.075);
-  for (const x of [-1.78, 1.78]) {
-    for (const z of [-1.78, 1.78]) beam(tower, "seam", [x, 0, z], [x, 8.6, z], 0.14);
+  const base = new StaticKitMesh<Finish>();
+  base.add("safety", new CylinderGeometry(1.7, 1.85, 6, 36).translate(0, 3, 0));
+  for (const [y, radius, height] of [
+    [0.15, 2.15, 0.3],
+    [6.05, 2.0, 0.2],
+  ] as const)
+    base.add("steel", new CylinderGeometry(radius, radius, height, 36).translate(0, y, 0));
+  for (const y of [2, 4])
+    base.add(
+      "seam",
+      new CylinderGeometry(1.81 - y * 0.025, 1.81 - y * 0.025, 0.04, 36).translate(0, y, 0),
+    );
+  // Caged access ladder on the aft face of the column.
+  for (const x of [-0.25, 0.25]) tube(base, "steel", [x, 0.3, -1.98], [x, 6.2, -1.98], 0.03);
+  for (let y = 0.55; y < 6.1; y += 0.3)
+    tube(base, "steel", [-0.25, y, -1.98], [0.25, y, -1.98], 0.022);
+  for (let y = 2.4; y < 6.1; y += 0.9) {
+    const hoop = new TorusGeometry(0.38, 0.02, 4, 16, Math.PI)
+      .rotateX(Math.PI / 2)
+      .translate(0, y, -1.98);
+    base.add("safety", hoop);
   }
-  for (let y = 1; y <= 8; y += 1.35) tower.block("steel", [0.08, 0.11, 3.6], [1.82, y, 0], 0);
-  for (let y = 0.68; y < 8.5; y += 0.35)
-    tube(tower, "safety", [-0.36, y, -1.92], [0.36, y, -1.92], 0.028);
-  for (const x of [-0.37, 0.37]) tube(tower, "steel", [x, 0.55, -1.92], [x, 9.05, -1.92], 0.038);
-  tower.block("steel", [5.1, 0.17, 4.4], [0.4, 7.72, 0], 0);
-  rails(tower, -2.1, -2.12, 2.9, -2.12, 7.8);
-  rails(tower, 2.9, -2.12, 2.9, 2.12, 7.8);
-  tower.block("safety", [1.8, 2.0, 2.14], [1.85, 8.78, 1.22], 0.06);
-  tower.block("glass", [1.54, 0.88, 0.07], [1.85, 9.05, 2.32], 0.022);
-  tower.block("lamp", [0.63, 0.2, 0.24], [2.55, 7.44, 2.1], 0);
-  beam(tower, "steel", [0, 8.1, -1.0], [0, 12.8, -1.9], 0.34);
-  const turret = tower.finish("crane-slew", palette);
-  turret.position.y = 1;
+  const group = base.finish("crane-base", palette);
+
+  const house = new StaticKitMesh<Finish>();
+  house.add("seam", new CylinderGeometry(1.95, 1.95, 0.35, 36).translate(0, 0.175, 0));
+  house.block("steel", [4.6, 0.14, 6.6], [0, 0.42, -0.6], 0.02);
+  rails(house, -2.3, -3.9, 2.3, -3.9, 0.49);
+  rails(house, -2.3, -3.9, -2.3, 2.7, 0.49);
+  rails(house, 2.3, -3.9, 2.3, -0.1, 0.49);
+  rails(house, -2.3, 2.7, -0.95, 2.7, 0.49);
+  // Machinery house with intake louvres and the hoist winch hump on its roof.
+  house.block("safety", [3.4, 2.9, 5.0], [-0.35, 1.95, -1.2], 0.22);
+  for (const x of [-2.06, 1.36])
+    for (let y = 1.15; y < 2.9; y += 0.16) house.block("seam", [0.05, 0.05, 1.6], [x, y, -2.4], 0);
+  house.block("safety", [2.4, 0.7, 2.2], [-0.35, 3.75, -2.4], 0.18);
+  house.block("seam", [3.46, 0.1, 5.06], [-0.35, 0.62, -1.2], 0.02);
+  // Operator cab on the starboard side with a front screen, side window and sun visor.
+  house.block("safety", [1.55, 2.2, 2.0], [2.15, 2.05, 1.0], 0.14);
+  house.block("glass", [1.35, 1.2, 0.05], [2.15, 2.35, 2.01], 0.02);
+  house.block("glass", [0.05, 1.0, 1.5], [2.93, 2.35, 1.0], 0.02);
+  house.block("seam", [1.7, 0.08, 0.4], [2.15, 3.2, 2.08], 0.02);
+  for (const x of [-0.85, 0.85]) house.block("safety", [0.25, 1.4, 1.2], [x, 1.2, 1.9], 0.05);
+  const apex: XYZ = [0, 6.9, -1.7];
+  for (const x of [-1.4, 1.4])
+    for (const z of [-0.4, -3.4]) beam(house, "safety", [x, 3.4, z], apex, 0.22);
+  tube(house, "steel", [-0.45, apex[1], apex[2]], [0.45, apex[1], apex[2]], 0.32);
+  house.block("beacon", [0.16, 0.2, 0.16], [0, apex[1] + 0.42, apex[2]], 0);
+  house.block("lamp", [0.5, 0.25, 0.2], [-0.35, 3.45, 1.36], 0);
+  const turret = house.finish("crane-slew", palette);
+  turret.position.y = 6.15;
   group.add(turret);
+
   const boomParts = new StaticKitMesh<Finish>();
-  const length = 18.5;
-  for (const x of [-0.8, 0.8]) {
-    beam(boomParts, "safety", [x, 0, 0], [x * 0.36, 0, length], 0.26);
-    beam(boomParts, "safety", [x, -1.55, 0], [x * 0.36, -0.24, length], 0.23);
-    for (let bay = 0; bay < 9; bay++) {
-      const p = bay / 9;
-      const q = (bay + 1) / 9;
-      beam(
-        boomParts,
-        "safety",
-        [x * (1 - 0.64 * p), -1.55 + 1.31 * p, length * p],
-        [x * (1 - 0.64 * q), 0, length * q],
-        0.16,
-      );
-      if (x > 0)
-        beam(
-          boomParts,
-          "seam",
-          [-x * (1 - 0.64 * p), 0, length * p],
-          [x * (1 - 0.64 * q), 0, length * q],
-          0.12,
-        );
-    }
+  const length = 21;
+  const foot: [number, number] = [1.5, 1.25];
+  const end: [number, number] = [0.62, 0.6];
+  boomParts.add("safety", taperedBox(length, foot, end));
+  // Plate joints every 2.5 m read the boom as welded sections.
+  for (let z = 2.5; z < length - 1; z += 2.5) {
+    const t = z / length;
+    const width = foot[0] + (end[0] - foot[0]) * t;
+    const height = foot[1] + (end[1] - foot[1]) * t;
+    boomParts.block("seam", [width + 0.04, height + 0.04, 0.07], [0, 0, z], 0.01);
   }
-  tube(boomParts, "steel", [-0.44, 0, length], [0.44, 0, length], 0.48);
+  tube(boomParts, "steel", [-0.85, 0, 0], [0.85, 0, 0], 0.24);
+  boomParts.block("safety", [0.7, 0.95, 1.0], [0, -0.1, length + 0.25], 0.1);
+  tube(boomParts, "seam", [-0.38, -0.2, length + 0.6], [0.38, -0.2, length + 0.6], 0.42);
+  tube(boomParts, "seam", [-0.3, 0.32, length - 0.2], [0.3, 0.32, length - 0.2], 0.28);
+  boomParts.block("lamp", [0.36, 0.2, 0.18], [0, -0.42, length - 0.6], 0);
   const boom = boomParts.finish("crane-boom-pivot", palette);
-  boom.position.set(0, 8.8, 0.7);
+  boom.position.set(0, 1.3, 1.9);
   boom.rotation.x = (-angle * Math.PI) / 180;
   turret.add(boom);
-  anchor(boom, "boom-tip", [0, 0, length]);
-  const tip = new Vector3(0, 0, length).applyEuler(boom.rotation).add(boom.position);
+  anchor(boom, "boom-tip", [0, -0.2, length + 0.6]);
+  const toTurret = (point: XYZ) =>
+    new Vector3(...point).applyEuler(boom.rotation).add(boom.position);
+  const sheave = toTurret([0, -0.62, length + 0.6]);
+  const luff = toTurret([0, 0.6, length - 0.2]);
+  const hookTop = 3.3;
   const line = new StaticKitMesh<Finish>();
-  for (const x of [-0.21, 0.21]) {
-    tube(line, "seam", [x, 12.8, -1.9], [x, tip.y, tip.z], 0.028);
-    tube(line, "seam", [x, tip.y, tip.z], [x, 5.1, tip.z], 0.021);
+  for (const x of [-0.18, 0.18]) {
+    tube(line, "seam", [x, apex[1], apex[2]], [x, luff.y, luff.z], 0.03);
+    tube(line, "seam", [x, sheave.y, sheave.z], [x, hookTop, sheave.z], 0.022);
   }
   turret.add(line.finish("crane-rigging", palette));
   const hook = new StaticKitMesh<Finish>();
-  hook.block("safety", [0.71, 0.55, 0.48], [0, 0, 0], 0.07);
-  beam(hook, "steel", [0, 0, 0], [0, -0.72, 0], 0.13);
-  beam(hook, "steel", [0, -0.72, 0], [0.29, -0.65, 0], 0.13);
+  hook.block("safety", [0.62, 0.8, 0.42], [0, -0.4, 0], 0.08);
+  for (const x of [-0.33, 0.33]) hook.block("seam", [0.05, 0.62, 0.5], [x, -0.36, 0], 0.03);
+  tube(hook, "steel", [0, -0.8, 0], [0, -1.15, 0], 0.07);
+  const bend = new TorusGeometry(0.24, 0.07, 8, 20, Math.PI * 1.45);
+  bend.rotateZ(Math.PI * 0.95).translate(0.02, -1.35, 0);
+  hook.add("steel", bend);
   const hookGroup = hook.finish("crane-hook", palette);
-  hookGroup.position.set(0, 4.84, tip.z);
-  anchor(hookGroup, "load-hook", [0.24, -0.68, 0]);
+  hookGroup.position.set(0, hookTop, sheave.z);
+  anchor(hookGroup, "load-hook", [0, -1.58, 0]);
   turret.add(hookGroup);
   return group;
 }
@@ -1701,8 +1754,8 @@ function bridgePalette(palette: Palette): Palette {
   const red = palette.red.clone();
   red.setValues({
     color: 0xa73728,
-    roughness: 0.45,
-    metalness: 0.18,
+    roughness: 0.62,
+    metalness: 0.05,
     map: palette.cream.map,
     normalMap: palette.cream.normalMap,
   });
@@ -1931,6 +1984,28 @@ function assembly(
   for (const x of [-11.2, 11.2]) seat(group, aftStair, [x, deckHeight, -32.1]);
   seat(group, companionway, [14.7, lowerDeck, 36.5], Math.PI).scale.y =
     (deckHeight - lowerDeck) / 2.75;
+  // Guard and coaming around the starboard deck opening over the lower flight. Its forward end is the way in.
+  // Forward of z 37.2 the flight handrail guards the edge.
+  rails(dressing, 13.72, 33.9, 13.72, 37.2, deckHeight);
+  rails(dressing, 13.72, 33.9, 17.0, 33.9, deckHeight);
+  dressing.block("steel", [0.06, 0.25, 5.2], [13.72, deckHeight + 0.125, 36.5], 0.01);
+  dressing.block("steel", [3.28, 0.25, 0.06], [15.36, deckHeight + 0.125, 33.9], 0.01);
+  // Each flight's handrails step out to the wider catwalk rails at its top landing.
+  for (const [x, z] of [
+    [-15, 36],
+    [-15, -34],
+    [14.77, 34],
+    [14.77, -26],
+  ] as const)
+    for (const side of [-1, 1])
+      for (const height of [0.52, 1.05])
+        tube(
+          dressing,
+          "safety",
+          [x + side * 0.87, 9.75 + height, z],
+          [x + side * 1.15, 9.75 + height, z],
+          0.032,
+        );
   // A cutout next to the lower stair is provided by the open deck edge. The lower route remains inside the beam.
   const colors = [
     "#9d4e3b",
@@ -2061,12 +2136,17 @@ function assembly(
 }
 
 export async function buildCargoShip(id: Module, options: ICargoShipBuild): Promise<Group> {
-  const { palette, map, normalMap } = await materials(options.accent, options.wet !== false);
+  const { palette, map, normalMap } = await materials(options.accent, options.wet === true);
   const container = (accent: string, open = false) => {
     const group = buildLogistics("container", { seed: options.seed, accent, scale: 1, open });
     for (const slot of ["accent", "lightPaint", "base"]) {
       for (const material of staticKitMaterials(group).get(slot) ?? []) {
-        material.setValues({ map, normalMap, roughness: options.wet === false ? 0.68 : 0.44 });
+        material.setValues({
+          map,
+          normalMap,
+          roughness: options.wet === true ? 0.5 : 0.74,
+          metalness: 0.08,
+        });
         material.normalScale.setScalar(0.29);
       }
     }

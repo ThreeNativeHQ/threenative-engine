@@ -5,7 +5,7 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 | Module | Placement and controls |
 | --- | --- |
 | Hull and assembled ship | `waterline-origin` aligns the ship with sea level. The hull exposes `foredeck-mount`, `bridge-mount`, `crane-mount` and `deck-origin`. |
-| Foredeck, bridge, crane | Seat at the corresponding hull mounts. The bridge exposes `conning-position` and `funnel-outlet`. The crane exposes `crane-slew`, `crane-boom-pivot`, `crane-hook` and `load-hook`. Use `boomAngle` to bake the rigging and hook for the new pose. |
+| Foredeck, bridge, crane | Seat at the corresponding hull mounts. The bridge exposes `conning-position` and `funnel-outlet`. The pedestal crane has a slewing house with a side cab, an A-frame and a plated box boom. It exposes `crane-slew`, `crane-boom-pivot`, `crane-hook` and `load-hook`. Use `boomAngle` to bake the rigging and hook for the new pose. |
 | Bridge interiors | Bake `cargo-ship-bridge` for the connected structure. The wide `weather-deck-entry` leads to the service workshop. Three stairs connect it to the operations room, crew quarters and pilothouse. Bake each room on its own with `cargo-ship-bridge-service`, `cargo-ship-bridge-operations`, `cargo-ship-bridge-crew` or `cargo-ship-bridge-pilothouse`. |
 | Catwalk, deck bay, stairs | Align `snap-front` and `snap-back`, facing opposite directions. Deck bays also snap port and starboard. Stairs climb 2.75 m towards −Z and use `lower-landing` and `upper-landing`. |
 | Cargo hold and corridor | Connect the floor-level snap nodes. Open hold doors expose a 3.1 m passage. `hold-side-opening` faces starboard. |
@@ -13,7 +13,7 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 
 In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship preview for exterior views, the deck entry and each furnished bridge interior.
 
-Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adjusts the deck reflectivity.
+Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adds a rain sheen to the deck and hull. It is off by default, so the painted steel stays matte.
 
 The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`. Rust runs on the hull sides use the semi-transparent `grime` slot. Its texture alpha carries the streaks. Override its `color` to tint them, or its `map` to replace the streak pattern. Stacked containers carry crossed lashing rods in `steel`.
 

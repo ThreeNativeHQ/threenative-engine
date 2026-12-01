@@ -371,7 +371,7 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         label: "Wet steel",
         type: "toggle",
         group: "Materials",
-        default: true,
+        default: false,
         only: [
           ...cargoShipHatchModules,
           "hull",
