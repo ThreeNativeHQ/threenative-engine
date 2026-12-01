@@ -20,6 +20,7 @@ import { buildAnimalData, clearBuildCache } from "procedural-animals";
 import wolf from "procedural-animals/species/wolf";
 import { type IModelPreview, openModelPreview } from "./lib/model-preview.js";
 import {
+  CARGO_SCENE_SLUG,
   type ISeedEntry,
   assertValidSelfContainedGlb,
   assetLibraryCatalog,
@@ -278,6 +279,19 @@ export async function upload(
       slug: seed.slug,
       tags: seed.tags,
       type: "model",
+      ...(seed.guide
+        ? {
+            companions: {
+              members: [
+                {
+                  path: "cargo-ship.md",
+                  role: "attachment",
+                  base64: Buffer.from(seed.guide).toString("base64"),
+                },
+              ],
+            },
+          }
+        : {}),
     }),
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
@@ -373,6 +387,7 @@ interface IRunContext {
   readonly target: string;
   readonly token: string;
   readonly existing: ReadonlyMap<string, IPublicCatalogSnapshotItem>;
+  readonly cargoPreview: string | undefined;
 }
 
 /** The picture the row keeps, drawn from the same bytes sent to Studio. A seed
@@ -402,12 +417,24 @@ async function processSeed(
     );
     return "dry-run";
   }
-  if (!ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
+  const cargoPreview = seed.slug === CARGO_SCENE_SLUG ? ctx.cargoPreview : undefined;
+  if (!cargoPreview && !ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
     console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
     return "skipped";
   }
-  const previewBase64 = Buffer.from(await previewPng(seed, ctx)).toString("base64");
-  const { id, updated } = await upload({ ...seed, previewBase64 }, ctx.target, ctx.token);
+  const png = cargoPreview ? await readFile(cargoPreview) : await previewPng(seed, ctx);
+  const guide = cargoPreview
+    ? await readFile(
+        new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
+        "utf8",
+      )
+    : undefined;
+  const payload = {
+    ...seed,
+    previewBase64: Buffer.from(png).toString("base64"),
+    ...(guide ? { guide } : {}),
+  };
+  const { id, updated } = await upload(payload, ctx.target, ctx.token);
   console.info(
     `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,
   );
@@ -449,6 +476,7 @@ async function main(argv: string[]): Promise<void> {
   const target = rawTarget.includes("://") ? rawTarget : `https://${rawTarget}`;
   const publicOrigin = rawTarget === DEFAULT_OPS_TARGET ? DEFAULT_PUBLIC_ORIGIN : target;
   const out = flag("--out");
+  const cargoPreview = flag("--cargo-preview");
   const only = parseOnlyFlag(flag("--only"));
 
   await assertUniqueAllSlugs(only);
@@ -465,7 +493,16 @@ async function main(argv: string[]): Promise<void> {
 
   let counts: ICounts;
   try {
-    counts = await seedAll(only, { dryRun, existing, force, out, preview, target, token });
+    counts = await seedAll(only, {
+      cargoPreview,
+      dryRun,
+      existing,
+      force,
+      out,
+      preview,
+      target,
+      token,
+    });
   } finally {
     await (await renderer)?.close();
   }

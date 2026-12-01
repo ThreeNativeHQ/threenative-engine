@@ -19,6 +19,12 @@ const COURTYARD_KIND = "cloud-desert-courtyard";
 const COURTYARD_LABEL = "Desert Courtyard";
 const COURTYARD_META =
   /\s*\((Scenes|Wall bays|Roof pieces|Ground pieces|Props); desert-courtyard; [^)]*\)$/iu;
+const CARGO_COLLECTION = "cargo-ship";
+const CARGO_KIND = "cloud-cargo-ship";
+const CARGO_LABEL = "Cargo Ship Kit";
+const CARGO_META =
+  /\s*\((Scenes|Hull and deck|Ship systems|Access|Interiors|Cargo); cargo-ship; [^)]*\)$/iu;
+const isCargoShip = (item: IPublicCatalogItem) => item.slug.startsWith(`${CARGO_COLLECTION}-`);
 const SHARED_ASSETS = "shared-assets";
 
 /** PRD-950: `Label. Description (food-drink; fable-kawaii; 0.35m; market,town; urban)`, as
@@ -157,6 +163,20 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
       biomes: ["desert"],
     };
   }
+  if (isCargoShip(item)) {
+    return {
+      backdrop: item.slug === "cargo-ship-scene",
+      bake: `bakeCargoShip({ module: "${item.slug}", out: "assets/cargo-ship" })`,
+      category: CARGO_META.exec(item.prompt)?.[1] ?? "Models",
+      collection: CARGO_COLLECTION,
+      id: item.slug,
+      kind: CARGO_KIND,
+      name: item.prompt.replace(CARGO_META, ""),
+      source: "cloudflare",
+      styleTags: ["realistic"],
+      settingTags: ["industrial", "modern"],
+    };
+  }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
     category: categoryForSlug(item.slug),
@@ -172,17 +192,20 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
 /** Elements plus the collection, kind, setting and style labels the rows in the catalog use. */
 function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
   const courtyard = items.some(isCourtyard);
+  const cargoShip = items.some(isCargoShip);
   const elements = items.map(toAssetElement);
   const kawaii = elements.filter((element) => element.kind === KAWAII_KIND);
-  const settings: Record<string, string> = courtyard
-    ? { desert: "Desert", medieval: "Medieval" }
-    : {};
+  const settings: Record<string, string> = {
+    ...(courtyard ? { desert: "Desert", medieval: "Medieval" } : {}),
+    ...(cargoShip ? { industrial: "Industrial", modern: "Modern" } : {}),
+  };
   for (const tag of kawaii.flatMap((element) => element.settingTags ?? []))
     settings[tag] = titleCase(tag, " ");
   return {
     elements,
     collections: {
       ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
+      ...(cargoShip ? { [CARGO_COLLECTION]: CARGO_LABEL } : {}),
       ...(kawaii.length ? { [KAWAII_COLLECTION]: KAWAII_LABEL } : {}),
       [SHARED_ASSETS]: "Shared Assets",
     },
@@ -198,6 +221,9 @@ function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
             },
           }
         : {}),
+      ...(cargoShip
+        ? { [CARGO_KIND]: { lazy: true, lod: false, name: CARGO_LABEL, seed: false } }
+        : {}),
       ...(kawaii.length
         ? { [KAWAII_KIND]: { lazy: true, lod: false, name: KAWAII_LABEL, seed: false } }
         : {}),
@@ -209,7 +235,7 @@ function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
       },
     },
     styles: {
-      ...(courtyard ? { realistic: "Realistic" } : {}),
+      ...(courtyard || cargoShip ? { realistic: "Realistic" } : {}),
       ...(kawaii.length ? { stylized: "Stylized", kawaii: "Kawaii" } : {}),
     },
   };
@@ -292,9 +318,10 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
       : undefined;
     return sendJson(res, 200, {
       bounds: { max: [1, 2, 1], min: [-1, 0, -1] },
-      call: isCourtyard(item)
-        ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${courtyardBake(item.slug)}`
-        : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
+      call:
+        isCourtyard(item) || isCargoShip(item)
+          ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${isCourtyard(item) ? courtyardBake(item.slug) : `await ${toAssetElement(item).bake};`}`
+          : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
       ms: 0,
       path: `cloudflare/${item.slug}.glb`,
       ...(saveUrl ? { save: saveUrl } : {}),

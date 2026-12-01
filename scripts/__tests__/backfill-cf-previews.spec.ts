@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../test-support/temp-dir.js";
 import { type ICatalogItem, backfill, missingPreviews } from "../backfill-cf-previews.js";
 import type { IModelPreview } from "../lib/model-preview.js";
 
@@ -33,10 +33,7 @@ interface ISent {
 let out = "";
 
 beforeEach(async () => {
-  out = await mkdtemp(path.join(tmpdir(), "tn-previews-"));
-});
-afterEach(async () => {
-  await rm(out, { force: true, recursive: true });
+  out = await makeTempDir("tn-previews-");
 });
 
 const options = (over: Record<string, unknown> = {}) => ({
@@ -133,7 +130,7 @@ describe("backfill", () => {
     expect(counts).toMatchObject({ failed: 1, rendered: 1, uploaded: 1 });
     expect(sent.map((entry) => entry.body.slug)).toEqual(["mesa"]);
     // A fresh output folder, so the picture drawn above does not stand in for a render that failed.
-    out = await mkdtemp(path.join(tmpdir(), "tn-previews-"));
+    out = await makeTempDir("tn-previews-");
     const undrawable = await backfill(options(), fetcher, renderer(null));
     expect(undrawable).toMatchObject({ failed: 2, uploaded: 0 });
   });
