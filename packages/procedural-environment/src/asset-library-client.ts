@@ -325,6 +325,50 @@ const { group${built.update ? ", update" : ""} } = createStylizedAsset(${args.jo
   };
 }
 
+// The GLB carries luminous lenses. Light the nearest ones so walking does not compile a
+// WebGL shader containing a point light for every fixture along the 205 m hull.
+const updateShipLights = new WeakMap<THREE.Object3D, (camera: THREE.Vector3) => void>();
+function lightShipFixtures(model: THREE.Object3D): void {
+  const fixtures: { point: THREE.Vector3; interior: boolean; distance: number }[] = [];
+  const vertex = new THREE.Vector3();
+  model.updateWorldMatrix(true, true);
+  model.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const name = mesh.material.name;
+    if (name !== "interior-lamp" && name !== "wall-lamp" && name !== "lamp") return;
+    const vertices = mesh.geometry.getAttribute("position");
+    // An unrounded box lens contributes twelve non-indexed triangles.
+    for (let i = 0; i + 36 <= vertices.count; i += 36) {
+      const point = new THREE.Vector3();
+      for (let j = i; j < i + 36; j++) point.add(vertex.fromBufferAttribute(vertices, j));
+      mesh.localToWorld(point.multiplyScalar(1 / 36));
+      const interior = name === "interior-lamp" || point.y < 6.9;
+      point.y -= interior ? 0.28 : 0.18;
+      model.worldToLocal(point);
+      fixtures.push({ point, interior, distance: 0 });
+    }
+  });
+  const lamps = fixtures.slice(0, 6).map(() => new THREE.PointLight(0xffd3a1, 0, 8));
+  if (!lamps.length) return;
+  model.add(...lamps);
+  const eye = new THREE.Vector3();
+  updateShipLights.set(model, (camera) => {
+    model.worldToLocal(eye.copy(camera));
+    for (const fixture of fixtures) {
+      // Prefer lights on the camera's deck over fixtures across a ceiling.
+      fixture.distance = eye.distanceToSquared(fixture.point) + 4 * (eye.y - fixture.point.y) ** 2;
+    }
+    fixtures.sort((a, b) => a.distance - b.distance);
+    for (const [i, lamp] of lamps.entries()) {
+      const fixture = fixtures[i];
+      if (!fixture) continue;
+      lamp.position.copy(fixture.point);
+      lamp.intensity = fixture.interior ? 29 : 42;
+    }
+  });
+}
+
 const client: IAssetLibraryClient = {
   create,
   async dress(model, baked, ctx) {
@@ -349,6 +393,28 @@ const client: IAssetLibraryClient = {
     }
     preview = undefined;
     const kind = element?.kind ?? ctx.route.kind;
+    if (kind === "cargo-ship" && ctx.route.id === "cargo-ship-scene") {
+      ctx.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      ctx.renderer.toneMappingExposure = 1.05;
+      ctx.scene.environment = ctx.roomEnvironment;
+      ctx.scene.environmentIntensity = 0.32;
+      ctx.hemi.color.set(0xb7cce1);
+      ctx.hemi.groundColor.set(0x615451);
+      ctx.hemi.intensity = 0.65;
+      ctx.sun.color.set(0xffd39e);
+      ctx.sun.intensity = 2.3;
+      ctx.sun.shadow.normalBias = 0.025;
+      ctx.sunShadow(4096, 1);
+      ctx.sky.elevation = 28;
+      ctx.sky.azimuth = -44;
+      ctx.backgroundColor.set(0xa4b7c4);
+      fog(ctx).color.copy(ctx.backgroundColor);
+      ctx.ground.visible = false;
+      ctx.grid.visible = ctx.toggled("grid");
+      skyOf(ctx).visible = false;
+      if (loaded) lightShipFixtures(loaded.model);
+      return;
+    }
     const biome =
       ctx.touched.get("biome") ??
       ctx.catalog.controls?.[kind]?.find((c) => c.key === "biome")?.default;
@@ -375,6 +441,9 @@ const client: IAssetLibraryClient = {
     else preview?.update?.(t);
   },
   render(dt, ctx) {
+    if (ctx.route.id === "cargo-ship-scene") {
+      for (const model of ctx.content.children) updateShipLights.get(model)?.(ctx.camera.position);
+    }
     if (ctx.route.kind !== "toybox") return false;
     toyboxComposer(ctx).render(dt);
     return true;

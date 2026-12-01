@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createCanvas } from "@napi-rs/canvas";
 import {
   Box3,
   BoxGeometry,
@@ -65,6 +66,14 @@ type Finish =
   | "hatch"
   | "safety"
   | "glass"
+  | "paper-map"
+  | "radar-screen"
+  | "chart-screen"
+  | "radar"
+  | "phosphor"
+  | "chart-land"
+  | "upholstery"
+  | "canvas"
   | "interior-floor"
   | "red"
   | "instrument"
@@ -143,7 +152,175 @@ async function scan(asset: string, kind: "color" | "normal" | "rough", source = 
   );
 }
 
-async function materials(accent: string, wet: boolean) {
+/** Vector masters for the chart and PPI. The printed sheet and electronic plot share a coastline. */
+async function bridgeGraphic(kind: "paper-map" | "radar-screen" | "chart-screen") {
+  const canvas = createCanvas(960, 600);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(1.5, 1.5);
+  const paper = kind === "paper-map";
+  const radar = kind === "radar-screen";
+  const ring = (x: number, y: number, r: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  const line = (x: number, y: number, x2: number, y2: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+  ctx.fillStyle = radar ? "#06150f" : paper ? "#eae8d5" : "#142a39";
+  ctx.fillRect(0, 0, 640, 400);
+  if (radar) {
+    const x = 204;
+    const y = 202;
+    ctx.lineWidth = 1;
+    for (let n = 1; n <= 6; n++) ring(x, y, n * 28, "#2e7551");
+    for (let i = 0; i < 120; i++) {
+      const a = (i * Math.PI) / 60;
+      const major = i % 5 === 0;
+      line(
+        x + Math.sin(a) * (major ? 160 : 166),
+        y - Math.cos(a) * (major ? 160 : 166),
+        x + Math.sin(a) * 171,
+        y - Math.cos(a) * 171,
+        "#79cfa1",
+      );
+      if (i % 10 === 0) {
+        ctx.fillStyle = "#a0d4aa";
+        ctx.font = "10px monospace";
+        ctx.fillText(
+          String(3 * i).padStart(3, "0"),
+          x + Math.sin(a) * 184 - 9,
+          y - Math.cos(a) * 184 + 3,
+        );
+      }
+    }
+    line(x - 169, y, x + 169, y, "#2d7950");
+    line(x, y - 169, x, y + 169, "#2d7950");
+    for (let i = 0; i < 620; i++) {
+      const a = i * 2.39996;
+      const r = 122 + 16 * Math.sin(a * 3) + 10 * Math.sin(a * 9) + 9 * Math.sin(i * 4.11);
+      if (Math.sin(a + 0.7) < -0.12) continue;
+      ctx.fillStyle = i % 3 ? "#79b947" : "#c2dd64";
+      ctx.fillRect(x + r * Math.cos(a), y + r * Math.sin(a), 2.2, 1.4);
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = i * 3.71;
+      const r = 30 + ((i * 17) % 81);
+      const px = x + r * Math.cos(a);
+      const py = y + r * Math.sin(a);
+      ctx.strokeStyle = "#b1f5ac";
+      ctx.strokeRect(px - 2, py - 2, 5, 5);
+      line(px, py, px + 5, py - 7, "#5dca87");
+    }
+    line(x, y, x + 104, y - 134, "#8dd88e");
+  } else {
+    const coast = (y: number) =>
+      139 +
+      39 * Math.sin(y * 0.023) +
+      19 * Math.sin(y * 0.057) +
+      8 * Math.sin(y * 0.119) +
+      3 * Math.sin(y * 0.41);
+    for (const [offset, color] of [
+      [100, paper ? "#cae0dd" : "#274b62"],
+      [62, paper ? "#b4d6d0" : "#38667e"],
+      [29, paper ? "#a4cac1" : "#51869a"],
+      [0, paper ? "#ded1aa" : "#8c8a65"],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      for (let y = 0; y <= 400; y += 2)
+        ctx.lineTo(coast(y) + offset + Math.sin(y * 0.031) * offset * 0.24, y);
+      ctx.lineTo(0, 400);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = paper ? "#4e736b" : "#639194";
+      ctx.stroke();
+    }
+    ctx.font = "italic 10px serif";
+    for (let i = 0; i < 120; i++) {
+      const x = 18 + ((i * 161.6) % 604);
+      const y = 20 + ((i * 83.3) % 357);
+      if (x < coast(y) + 10) continue;
+      ctx.fillStyle = paper ? "#345650" : "#a3c6ca";
+      ctx.fillText(String(Math.round((x - coast(y)) * 0.23 + 3)), x, y);
+    }
+    for (let x = 20; x < 640; x += 75) line(x, 0, x, 400, paper ? "#899d92" : "#45606b");
+    for (let y = 20; y < 400; y += 60) line(0, y, 640, y, paper ? "#899d92" : "#45606b");
+    ctx.lineWidth = 1.8;
+    const route = [
+      [489, 371],
+      [371, 292],
+      [294, 179],
+      [312, 103],
+      [431, 33],
+    ] as const;
+    for (const [i, p] of route.entries()) {
+      const q = route[i + 1];
+      if (q) line(p[0], p[1], q[0], q[1], paper ? "#ad5267" : "#f98cad");
+      ring(p[0], p[1], 4, paper ? "#90465b" : "#f2a2b9");
+    }
+    ctx.fillStyle = paper ? "#45544d" : "#d3d5b2";
+    ctx.font = "11px serif";
+    ctx.fillText("NORTH REACH", 23, 106);
+    if (paper) {
+      ctx.fillStyle = "#efeede";
+      ctx.fillRect(392, 286, 230, 91);
+      ctx.strokeStyle = "#737d70";
+      ctx.strokeRect(392, 286, 230, 91);
+      ctx.fillStyle = "#414e4a";
+      ctx.font = "bold 16px serif";
+      ctx.fillText("OUTER APPROACHES", 404, 309);
+      ctx.font = "10px serif";
+      ctx.fillText("SOUNDINGS IN METRES    1 : 32 000", 404, 327);
+      for (let i = 0; i < 5; i++) {
+        ctx.fillStyle = i % 2 ? "#bcbcae" : "#52605a";
+        ctx.fillRect(407 + i * 29, 344, 29, 4);
+      }
+      ctx.fillStyle = "#52605a";
+      ctx.fillText("0                    1                    2 NM", 405, 364);
+    }
+  }
+  if (!paper) {
+    ctx.fillStyle = "#102025";
+    ctx.fillRect(423, 0, 217, 400);
+    ctx.fillStyle = radar ? "#8ee795" : "#b8d4dd";
+    ctx.font = "bold 20px monospace";
+    ctx.fillText(radar ? "S-BAND / PPI" : "ECDIS / PLAN", 437, 32);
+    const readings = radar
+      ? [
+          "RANGE    6.0 NM",
+          "GAIN       72 %",
+          "HEAD     034.8°",
+          "SEA         2.1",
+          "RAIN        0.0",
+          "VRM     1.32 NM",
+        ]
+      : [
+          "SOG     14.2 KT",
+          "COG      035.4°",
+          "DEPTH    23.4 M",
+          "WPT         004",
+          "XTE     0.02 NM",
+          "ETA       16:21",
+        ];
+    ctx.font = "14px monospace";
+    readings.forEach((v, i) => {
+      ctx.fillText(v, 438, 75 + i * 44);
+      line(437, 87 + i * 44, 623, 87 + i * 44, "#3b5155");
+    });
+    ctx.font = "11px monospace";
+    ctx.fillText("NORTH UP   /   UTC", 438, 373);
+  }
+  return staticKitTexture(await canvas.encode("png"), true, kind);
+}
+
+async function materials(accent: string, wet: boolean, module: Module) {
   const [
     map,
     normalMap,
@@ -158,6 +335,15 @@ async function materials(accent: string, wet: boolean) {
     tread,
     treadNormal,
     streaks,
+    rubberColor,
+    rubberNormal,
+    rubberRough,
+    fabricColor,
+    fabricNormal,
+    containerRough,
+    leatherColor,
+    leatherNormal,
+    leatherRough,
   ] = await Promise.all([
     scan("rusty_metal_02", "color"),
     scan("rusty_metal_02", "normal"),
@@ -172,6 +358,15 @@ async function materials(accent: string, wet: boolean) {
     scan("metal_plate", "color"),
     scan("metal_plate", "normal"),
     scan("Leaking012A", "color", "ambientCG"),
+    scan("rubber_tiles", "color"),
+    scan("rubber_tiles", "normal"),
+    scan("rubber_tiles", "rough"),
+    scan("fabric_pattern_05", "color"),
+    scan("fabric_pattern_05", "normal"),
+    scan("rusty_painted_metal", "rough"),
+    scan("fabric_leather_02", "color"),
+    scan("fabric_leather_02", "normal"),
+    scan("fabric_leather_02", "rough"),
   ]);
   const bare = (name: Finish, color: number, roughness = 0.63, metalness = 0.28) =>
     new MeshStandardMaterial({ name, color, roughness, metalness });
@@ -199,7 +394,24 @@ async function materials(accent: string, wet: boolean) {
     emissive: 0xff1710,
     emissiveIntensity: 2,
   });
+  const hasWheelhouse = ["scene", "bridge", "bridge-pilothouse"].includes(module);
+  const graphic = async (slot: "paper-map" | "radar-screen" | "chart-screen", used: boolean) => {
+    const map = used ? await bridgeGraphic(slot) : undefined;
+    const display = slot !== "paper-map";
+    return new MeshStandardMaterial({
+      name: slot,
+      color: display ? 0xffffff : 0xc8c5b6,
+      roughness: display ? 0.43 : 0.95,
+      map: map ?? null,
+      emissive: display ? 0xffffff : 0,
+      emissiveMap: display ? (map ?? null) : null,
+      emissiveIntensity: 0.72,
+    });
+  };
   const palette: Palette = {
+    "paper-map": await graphic("paper-map", hasWheelhouse || module === "bridge-operations"),
+    "radar-screen": await graphic("radar-screen", hasWheelhouse),
+    "chart-screen": await graphic("chart-screen", hasWheelhouse),
     hull: metal("hull", 0x434d56, wet ? 0.5 : 0.86),
     antifouling: metal("antifouling", 0x8e3a2f, 0.78),
     deck: new MeshStandardMaterial({
@@ -209,7 +421,8 @@ async function materials(accent: string, wet: boolean) {
       metalness: 0.12,
       map: plate,
       normalMap: plateNormal,
-      roughnessMap: wet ? plateRough : null,
+      roughnessMap: plateRough,
+      metalnessMap: plateRough,
     }),
     tread: new MeshStandardMaterial({
       name: "tread",
@@ -246,7 +459,38 @@ async function materials(accent: string, wet: boolean) {
       normalMap: paintNormal,
     }),
     glass: bare("glass", 0x507985, 0.19, 0.37),
-    "interior-floor": bare("interior-floor", 0x4f5755, 0.82, 0.08),
+    "interior-floor": new MeshStandardMaterial({
+      name: "interior-floor",
+      map: rubberColor,
+      normalMap: rubberNormal,
+      roughnessMap: rubberRough,
+      metalnessMap: rubberRough,
+      roughness: 0.94,
+    }),
+    radar: bare("radar", 0x0b211e, 0.42, 0),
+    phosphor: new MeshStandardMaterial({
+      name: "phosphor",
+      color: 0x9ee39a,
+      emissive: 0x4ab878,
+      emissiveIntensity: 0.8,
+      roughness: 0.59,
+    }),
+    "chart-land": bare("chart-land", 0xcfba8c, 0.88, 0),
+    upholstery: new MeshStandardMaterial({
+      name: "upholstery",
+      map: leatherColor,
+      normalMap: leatherNormal,
+      metalness: 0,
+      roughness: 0.88,
+      roughnessMap: leatherRough,
+      metalnessMap: leatherRough,
+    }),
+    canvas: new MeshStandardMaterial({
+      name: "canvas",
+      map: fabricColor,
+      normalMap: fabricNormal,
+      roughness: 0.94,
+    }),
     red: metal("red", 0x9b4436, 0.64),
     instrument: new MeshStandardMaterial({
       name: "instrument",
@@ -283,7 +527,15 @@ async function materials(accent: string, wet: boolean) {
       normalMap: wood.maps?.normal,
     }),
     stencil: bare("stencil", 0xd7d3be, 0.57, 0.03),
-    rubber: bare("rubber", 0x202326, 0.92, 0),
+    rubber: new MeshStandardMaterial({
+      name: "rubber",
+      color: 0xb1b6b5,
+      map: rubberColor,
+      normalMap: rubberNormal,
+      roughnessMap: rubberRough,
+      metalnessMap: rubberRough,
+      roughness: 0.97,
+    }),
     // Rust runs down the hull sides: the texture alpha carries the streaks, the color tints them.
     grime: new MeshStandardMaterial({
       name: "grime",
@@ -301,7 +553,15 @@ async function materials(accent: string, wet: boolean) {
   palette.cream.normalScale.setScalar(0.28);
   palette.hatch.normalScale.setScalar(0.29);
   palette.safety.normalScale.setScalar(0.28);
-  return { palette, map: containerMap, normalMap: containerNormalMap };
+  palette.upholstery.normalScale.setScalar(0.42);
+  palette.canvas.normalScale.setScalar(0.38);
+  palette["interior-floor"].normalScale.setScalar(0.55);
+  return {
+    palette,
+    map: containerMap,
+    normalMap: containerNormalMap,
+    roughnessMap: containerRough,
+  };
 }
 
 function anchor(group: Group, name: string, position: XYZ, yaw = 0): void {
@@ -847,8 +1107,8 @@ function foredeck(palette: Palette): Group {
     tube(winch, "steel", [side * 3.98, 1.31, 0], [side * 4.015, 1.31, 0], 0.37);
     for (let bolt = 0; bolt < 6; bolt++) {
       const t = (bolt * Math.PI) / 3;
-      const y = 1.31 + 0.3 * Math.cos(t),
-        z = 0.3 * Math.sin(t);
+      const y = 1.31 + 0.3 * Math.cos(t);
+      const z = 0.3 * Math.sin(t);
       tube(winch, "seam", [side * 4.014, y, z], [side * 4.052, y, z], 0.041);
     }
     const wheelX = side * 2.56;
@@ -1255,7 +1515,8 @@ function bridgeFloor(
   });
   slab.rotateX(-Math.PI / 2).translate(0, interior ? -0.012 : -bridgeSlabThickness, 0);
   const uv = slab.getAttribute("uv");
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3.3, uv.getY(i) / 3.3);
+  const tile = interior ? 2 : 3.3;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
   parts.add(interior ? "interior-floor" : "deck", slab);
 }
 
@@ -1610,6 +1871,18 @@ function bridgeFurnishings(id: BridgeDeck, palette: Palette): Group {
       parts.block("steel", [4.8, 0.25, 3.2], [x, 0.125, -5.9], 0.025);
       tube(parts, "hull", [x, 0.96, -7.1], [x, 0.96, -4.7], 0.64);
       tube(parts, "steel", [x, 0.96, -7.26], [x, 0.96, -6.98], 0.71);
+      // Motor cooling fins, inspection cover and discharge pressure gauge.
+      for (let fin = -0.48; fin <= 0.49; fin += 0.12) {
+        const height = Math.sqrt(0.64 ** 2 - fin ** 2);
+        parts.block("hull", [0.047, 0.14, 1.8], [x + fin, 0.96 + height, -5.84], 0.015);
+      }
+      tube(parts, "steel", [x, 0.96, -4.78], [x, 0.96, -4.62], 0.65);
+      for (const r of [0.22, 0.38, 0.54])
+        parts.add("seam", new TorusGeometry(r, 0.022, 6, 36).translate(x, 0.96, -4.61));
+      tube(parts, "steel", [x + 0.23, 1.52, -5.25], [x + 0.23, 1.92, -5.25], 0.045);
+      tube(parts, "steel", [x + 0.23, 1.92, -5.29], [x + 0.23, 1.92, -5.19], 0.22);
+      tube(parts, "stencil", [x + 0.23, 1.92, -5.19], [x + 0.23, 1.92, -5.18], 0.18);
+      beam(parts, "red", [x + 0.23, 1.92, -5.16], [x + 0.14, 2.02, -5.16], 0.02);
       for (const z of [-6.75, -5.1]) parts.block("seam", [0.79, 0.25, 0.25], [x, 0.375, z], 0.015);
       for (const dx of [-1.15, 1.15]) {
         tube(parts, "red", [x + dx, 0.32, -7.3], [x + dx, 2.68, -7.3], 0.105);
@@ -1647,6 +1920,19 @@ function bridgeFurnishings(id: BridgeDeck, palette: Palette): Group {
     for (const x of [-6.9, 6.9]) {
       parts.block("hull", [3.7, 0.96, 1.3], [x, 0.48, -2.4], 0.035);
       parts.block("timber", [4.1, 0.11, 1.53], [x, 1.01, -2.4], 0.02);
+      // A bolted desktop cargo-plan repeater reads from the operator side.
+      parts.block("steel", [0.46, 0.07, 0.32], [x, 1.1, -2.92], 0.02);
+      parts.block("steel", [0.1, 0.31, 0.09], [x, 1.26, -2.92], 0.015);
+      parts.block("seam", [1.48, 0.78, 0.095], [x, 1.68, -2.92], 0.03);
+      parts.block("instrument", [1.37, 0.67, 0.018], [x, 1.68, -2.865], 0);
+      for (let bay = 0; bay < 9; bay++)
+        for (let row = 0; row < 3; row++)
+          parts.block(
+            (bay + row) % 4 ? "steel" : "safety",
+            [0.089, 0.081, 0.012],
+            [x - 0.5 + bay * 0.126, 1.56 + row * 0.108, -2.849],
+            0,
+          );
       paperChart(parts, x + 0.58, 1.065, -2.4);
       parts.block("seam", [0.52, 0.19, 0.37], [x - 1.13, 1.16, -2.49], 0.021);
       parts.block("instrument", [0.29, 0.055, 0.025], [x - 1.19, 1.17, -2.295], 0);
@@ -1672,9 +1958,29 @@ function bridgeFurnishings(id: BridgeDeck, palette: Palette): Group {
         for (const y of [0.48, 1.55]) {
           parts.block("steel", [0.89, 0.11, 2.02], [x, y, z], 0.018);
           parts.block("stencil", [0.8, 0.13, 1.92], [x, y + 0.1, z], 0.025);
-          parts.block("hull", [0.77, 0.13, 1.34], [x, y + 0.17, z + 0.23], 0.026);
+          parts.block("canvas", [0.77, 0.13, 1.34], [x, y + 0.17, z + 0.23], 0.026);
           parts.block("stencil", [0.66, 0.14, 0.35], [x, y + 0.224, z - 0.72], 0.065);
           parts.block("red", [0.71, 0.069, 0.3], [x, y + 0.26, z + 0.72], 0.023);
+        }
+        // Gather the berth curtain at the foot to keep the ladder and pillow visible.
+        const inside = x - Math.sign(x) * 0.43;
+        for (const y of [0.48, 1.55]) {
+          tube(parts, "steel", [inside, y + 0.88, z - 0.97], [inside, y + 0.88, z + 0.97], 0.024);
+          const hem = new Shape();
+          for (let n = 0; n <= 30; n++) {
+            const depth = Math.cos((n * Math.PI) / 3) * 0.044;
+            if (n === 0) hem.moveTo(depth, 0);
+            else hem.lineTo(depth, n * 0.018);
+          }
+          for (let n = 30; n >= 0; n--)
+            hem.lineTo(Math.cos((n * Math.PI) / 3) * 0.044 + 0.012, n * 0.018);
+          hem.closePath();
+          parts.add(
+            "canvas",
+            new ExtrudeGeometry(hem, { depth: 0.74, bevelEnabled: false })
+              .rotateX(Math.PI / 2)
+              .translate(inside, y + 0.86, z + 0.4),
+          );
         }
         for (const dx of [-0.46, 0.46])
           for (const dz of [-1.01, 1.01])
@@ -1773,19 +2079,24 @@ function storageRack(palette: Palette): Group {
 
 function paperChart(parts: Parts, x: number, y: number, z: number): void {
   parts.block("stencil", [1.18, 0.014, 0.79], [x, y + 0.007, z], 0);
-  for (const dx of [-0.36, -0.12, 0.12, 0.36])
-    parts.block("steel", [0.009, 0.008, 0.61], [x + dx, y + 0.017, z], 0);
-  for (const dz of [-0.22, 0, 0.22])
-    parts.block("steel", [0.98, 0.008, 0.009], [x, y + 0.019, z + dz], 0);
-  beam(parts, "red", [x - 0.42, y + 0.026, z - 0.19], [x + 0.32, y + 0.026, z + 0.22], 0.014);
+  parts.add(
+    "paper-map",
+    new PlaneGeometry(1.13, 0.744).rotateX(-Math.PI / 2).translate(x, y + 0.015, z),
+  );
   parts.block("seam", [0.124, 0.02, 0.3], [x + 0.62, y + 0.012, z + 0.2], 0.012);
 }
 
 function bridgeChair(parts: Parts, x: number, z: number, yaw = 0): void {
   tube(parts, "steel", [x, 0.044, z], [x, 0.565, z], 0.093);
   tube(parts, "rubber", [x, 0.039, z], [x, 0.086, z], 0.24);
-  parts.block("rubber", [0.53, 0.13, 0.56], [x, 0.63, z], 0.045);
-  parts.block("rubber", [0.52, 0.54, 0.1], [x, 0.89, z - 0.23 * Math.cos(yaw)], 0.045);
+  parts.block("upholstery", [0.53, 0.13, 0.56], [x, 0.63, z], 0.045);
+  parts.block("upholstery", [0.52, 0.54, 0.1], [x, 0.89, z - 0.23 * Math.cos(yaw)], 0.045);
+  const back = -Math.cos(yaw);
+  parts.block("upholstery", [0.43, 0.21, 0.12], [x, 1.23, z + back * 0.245], 0.052);
+  for (const dx of [-0.215, 0.215]) {
+    parts.block("upholstery", [0.11, 0.44, 0.15], [x + dx, 0.9, z + back * 0.19], 0.045);
+    tube(parts, "steel", [x + dx, 0.55, z], [x + dx, 0.89, z + back * 0.26], 0.025);
+  }
   for (const dx of [-0.29, 0.29]) {
     parts.block("steel", [0.038, 0.16, 0.035], [x + dx, 0.68, z], 0);
     parts.block("rubber", [0.06, 0.044, 0.32], [x + dx, 0.762, z], 0.012);
@@ -1793,51 +2104,62 @@ function bridgeChair(parts: Parts, x: number, z: number, yaw = 0): void {
 }
 
 function bridgeConsole(parts: Parts, x: number, z: number): void {
-  parts.block("seam", [2.04, 0.71, 0.78], [x, 0.37, z], 0.045);
-  parts.block("steel", [2.12, 0.15, 1.05], [x, 0.8, z], 0.028, 0);
-  const screen = new BoxGeometry(1.48, 0.41, 0.068);
-  screen.rotateX(-0.67);
-  screen.translate(x - 0.05, 1.05, z + 0.19);
-  parts.add("seam", screen);
-  for (const side of [-0.45, 0.4]) {
-    const display = new BoxGeometry(0.58, 0.26, 0.025);
-    display.rotateX(-0.67);
-    display.translate(x + side, 1.055, z + 0.153);
-    parts.add("instrument", display);
-    const screenMark = (slot: Finish, sx: number, sy: number, width: number, height: number) => {
-      const detail = new BoxGeometry(width, height, 0.002);
-      detail.translate(sx, sy, slot === "steel" ? -0.014 : -0.016).rotateX(-0.67);
-      detail.translate(x + side, 1.055, z + 0.153);
-      parts.add(slot, detail);
-    };
-    if (side < 0) {
-      for (const y of [-0.07, -0.018, 0.036, 0.087]) screenMark("steel", -0.067, y, 0.35, 0.004);
-      for (const u of [-0.221, -0.12, -0.016, 0.082]) screenMark("steel", u, 0.006, 0.004, 0.167);
-      for (const [u, y] of [
-        [-0.207, -0.042],
-        [-0.13, -0.013],
-        [-0.047, -0.035],
-        [0.04, 0.015],
-        [0.112, 0.064],
-      ] as const)
-        screenMark("safety", u, y, 0.02, 0.012);
-    } else {
-      for (const [i, height] of [0.03, 0.074, 0.06, 0.117, 0.088, 0.133].entries())
-        screenMark("stencil", -0.22 + 0.052 * i, -0.071 + height / 2, 0.025, height);
-      screenMark("steel", -0.09, -0.079, 0.37, 0.006);
-    }
-    for (const [i, width] of [0.1, 0.067, 0.08, 0.052].entries())
-      screenMark("stencil", 0.198, 0.068 - i * 0.038, width, 0.006);
-    for (let column = 0; column < 5; column++)
-      parts.block(
-        "safety",
-        [0.023, 0.012, 0.026],
-        [x + side - 0.19 + column * 0.075, 0.885, z - 0.321],
-        0,
-      );
+  parts.block("rubber", [1.96, 0.12, 0.8], [x, 0.075, z], 0.025);
+  parts.block("hatch", [2.04, 0.67, 0.74], [x, 0.46, z + 0.05], 0.03);
+  for (const dx of [-0.52, 0.52]) {
+    parts.block("steel", [0.94, 0.55, 0.04], [x + dx, 0.46, z - 0.335], 0.017);
+    parts.block("rubber", [0.2, 0.045, 0.035], [x + dx + 0.28, 0.65, z - 0.37], 0.008);
+    for (const h of [0.24, 0.29, 0.34])
+      parts.block("hatch", [0.52, 0.016, 0.012], [x + dx, h, z - 0.359], 0);
   }
-  for (const dx of [-0.77, 0.81]) {
-    tube(parts, "steel", [x + dx, 0.88, z - 0.21], [x + dx, 0.94, z - 0.21], 0.057);
+  parts.block("steel", [2.13, 0.14, 1.02], [x, 0.845, z], 0.033);
+  // Screen artwork uses the same inclined plane as the bezel, facing the seated operator.
+  const face = (slot: Finish, g: BufferGeometry) => {
+    g.rotateX(0.48).translate(x, 1.13, z + 0.16);
+    parts.add(slot, g);
+  };
+  const rect = (
+    slot: Finish,
+    u: number,
+    v: number,
+    w: number,
+    h: number,
+    depth: number,
+    front: number,
+  ) => face(slot, new BoxGeometry(w, h, depth).translate(u, v, front));
+  rect("hatch", 0, 0, 2.04, 0.67, 0.17, 0);
+  for (const [index, u] of [-0.49, 0.49].entries()) {
+    rect("rubber", u, 0.015, 0.89, 0.49, 0.044, -0.093);
+    const radar = index === (x <= 0 ? 0 : 1);
+    const sounder = !radar && Math.round(Math.abs(x) / 2.2) % 2 === 1;
+    rect(
+      sounder ? "radar" : radar ? "radar-screen" : "chart-screen",
+      u,
+      0.015,
+      0.79,
+      0.408,
+      0.014,
+      -0.119,
+    );
+    if (sounder) {
+      for (let i = 0; i < 37; i++) {
+        const height =
+          0.09 + 0.039 * Math.sin(i * 0.13) + 0.034 * Math.cos(i * 0.31) + 0.006 * Math.sin(i);
+        rect("chart-land", u - 0.37 + i * 0.014, -0.174 + height / 2, 0.014, height, 0.002, -0.132);
+        rect("safety", u - 0.37 + i * 0.014, -0.17 + height, 0.014, 0.012, 0.002, -0.133);
+      }
+      for (const v of [-0.07, 0.015, 0.1])
+        rect("phosphor", u - 0.105, v, 0.52, 0.0028, 0.002, -0.134);
+      for (let i = 0; i < 6; i++)
+        rect("phosphor", u + 0.274, 0.14 - i * 0.051, 0.11 - (i % 3) * 0.018, 0.008, 0.002, -0.134);
+    }
+    for (let i = 0; i < 6; i++)
+      parts.block(
+        i === 0 ? "safety" : "rubber",
+        [0.063, 0.018, 0.055],
+        [x + u - 0.23 + i * 0.087, 0.924, z - 0.31],
+        0.005,
+      );
   }
 }
 
@@ -1899,32 +2221,106 @@ function pilothouse(palette: Palette, hatchAngle: number): Group {
   front.rotateX(0.261);
   front.translate(0, 1.71, 6.005);
   panes.add("glass", front);
+  // Suspended liner, panel joints and the two cable ladders above the window consoles.
+  parts.block("hatch", [21.96, 0.05, 11.55], [0, 2.91, -0.02], 0);
+  for (const x of [-8, -4, 0, 4, 8])
+    parts.block("steel", [0.024, 0.03, 11.55], [x, 2.875, -0.02], 0);
+  for (const x of [-3.8, 4.2]) {
+    for (const dx of [-0.25, 0.25])
+      parts.block("steel", [0.045, 0.12, 11.46], [x + dx, 2.72, 0], 0);
+    for (let z = -5.5; z < 5.65; z += 0.48)
+      parts.block("steel", [0.5, 0.035, 0.045], [x, 2.67, z], 0);
+    for (const dx of [-0.13, 0, 0.13])
+      tube(parts, "rubber", [x + dx, 2.71, -5.72], [x + dx, 2.71, 5.72], 0.034);
+  }
+  parts.block("hatch", [3.54, 0.41, 0.34], [-2.25, 2.47, 4.74], 0.036);
+  for (const x of [-3.75, -0.75]) tube(parts, "steel", [x, 2.66, 4.74], [x, 2.92, 4.74], 0.045);
+  for (let i = 0; i < 7; i++) {
+    const x = -3.63 + i * 0.46;
+    tube(parts, "rubber", [x, 2.47, 4.57], [x, 2.47, 4.52], 0.176);
+    tube(parts, i === 0 ? "safety" : "stencil", [x, 2.47, 4.52], [x, 2.47, 4.51], 0.14);
+    for (let j = 0; j < 10; j++) {
+      const t = (j * Math.PI) / 6 + Math.PI / 4;
+      tube(
+        parts,
+        "hatch",
+        [x + 0.107 * Math.sin(t), 2.47 + 0.107 * Math.cos(t), 4.504],
+        [x + 0.129 * Math.sin(t), 2.47 + 0.129 * Math.cos(t), 4.504],
+        0.006,
+      );
+    }
+    const t = 0.6 + i * 0.85;
+    tube(
+      parts,
+      "red",
+      [x, 2.47, 4.495],
+      [x + 0.107 * Math.sin(t), 2.47 + 0.107 * Math.cos(t), 4.495],
+      0.009,
+    );
+  }
   for (const z of [-3.25, 0.28, 3.84])
     parts.block("steel", [21.96, 0.15, 0.24], [0, 2.85, z], 0.02);
   const helm = new TorusGeometry(0.25, 0.035, 8, 24);
   helm.rotateX(-0.24);
   helm.translate(0, 1.16, 4.37);
   parts.add("steel", helm);
-  parts.block("steel", [0.48, 0.038, 0.07], [0, 1.16, 4.37], 0.015);
-  for (const x of [-8.8, -2.2, 0, 2.2, 8.8]) bridgeConsole(parts, x, 4.83);
+  tube(parts, "seam", [0, 1.16, 4.35], [0, 1.16, 4.52], 0.079);
+  for (const a of [0.18, Math.PI - 0.18, -Math.PI / 2]) {
+    const dy = 0.245 * Math.sin(a);
+    tube(
+      parts,
+      "steel",
+      [0, 1.16, 4.37],
+      [0.245 * Math.cos(a), 1.16 + dy * Math.cos(0.24), 4.37 - dy * Math.sin(0.24)],
+      0.018,
+    );
+  }
+  // Paired engine-order levers on the centre console.
+  for (const x of [0.53, 0.68]) {
+    parts.block("steel", [0.12, 0.14, 0.34], [x, 0.95, 4.51], 0.03);
+    tube(parts, "steel", [x, 1.01, 4.51], [x, 1.22, 4.44], 0.022);
+    tube(parts, "red", [x - 0.048, 1.22, 4.44], [x + 0.048, 1.22, 4.44], 0.041);
+  }
+  for (const x of [-8.8, -6.6, -4.4, -2.2, 0, 2.2, 4.4, 6.6, 8.8]) bridgeConsole(parts, x, 4.83);
   for (const x of [-8.8, 0, 8.8]) {
     bridgeChair(parts, x, 3.64);
     fixture(parts, x, 2.87, 1.89, true);
   }
-  for (const x of [-6.9, 6.9]) {
-    parts.block("seam", [3.05, 0.87, 1.34], [x, 0.435, -3.36], 0.034);
-    parts.block("timber", [3.21, 0.1, 1.49], [x, 0.92, -3.36], 0.03);
-    paperChart(parts, x - 0.25, 0.97, -3.37);
-    parts.block("seam", [0.43, 0.14, 0.36], [x + 0.98, 1.04, -3.7], 0.024);
-    parts.block("instrument", [0.26, 0.06, 0.024], [x + 0.98, 1.05, -3.513], 0);
-    bridgeChair(parts, x + 0.42, -2.08, Math.PI);
-    fixture(parts, x, 2.87, -3.22, true);
+  // Chart drawers stand starboard of the stairwell, with a free approach on all sides.
+  const tableX = 2.15;
+  const tableZ = 1.1;
+  parts.block("rubber", [2.45, 0.12, 1.18], [tableX, 0.075, tableZ], 0.025);
+  parts.block("steel", [2.48, 0.82, 1.24], [tableX, 0.53, tableZ], 0.035);
+  parts.block("timber", [2.61, 0.095, 1.38], [tableX, 0.98, tableZ], 0.04);
+  for (const y of [0.29, 0.48, 0.67, 0.86]) {
+    parts.block("hatch", [2.32, 0.17, 0.04], [tableX, y, tableZ - 0.64], 0.009);
+    for (const dx of [-0.74, 0.74])
+      parts.block("steel", [0.22, 0.035, 0.055], [tableX + dx, y + 0.023, tableZ - 0.68], 0.01);
   }
-  for (const x of [-5.25, 5.25]) {
-    parts.block("steel", [0.82, 0.11, 0.75], [x, 0.067, 3.95], 0.015);
-    tube(parts, "seam", [x, 0.115, 3.95], [x, 1.01, 3.95], 0.14);
-    parts.block("steel", [0.86, 0.18, 0.54], [x, 1.01, 3.95], 0.033);
-    parts.block("instrument", [0.38, 0.014, 0.245], [x, 1.104, 3.97], 0.019);
+  paperChart(parts, tableX - 0.12, 1.03, tableZ);
+  for (const dz of [0.27, 0.4])
+    tube(
+      parts,
+      "chart-land",
+      [tableX - 0.78, 1.09, tableZ + dz],
+      [tableX + 0.54, 1.09, tableZ + dz],
+      0.058,
+    );
+  const lampX = tableX + 0.98;
+  tube(parts, "hatch", [lampX, 1.025, tableZ], [lampX, 1.085, tableZ], 0.15);
+  tube(parts, "steel", [lampX, 1.07, tableZ], [lampX, 1.65, tableZ], 0.022);
+  beam(parts, "steel", [lampX, 1.65, tableZ], [lampX - 0.34, 1.73, tableZ], 0.043);
+  parts.block("hatch", [0.36, 0.07, 0.14], [lampX - 0.42, 1.72, tableZ], 0.026);
+  parts.block("interior-lamp", [0.31, 0.012, 0.105], [lampX - 0.42, 1.681, tableZ], 0);
+  for (const x of [-6.9, 6.9]) {
+    parts.block("hatch", [2.8, 0.32, 0.86], [x, 0.215, -4.98], 0.045);
+    for (const dx of [-0.9, 0, 0.9]) {
+      parts.block("upholstery", [0.87, 0.22, 0.76], [x + dx, 0.48, -4.94], 0.09);
+      parts.block("upholstery", [0.87, 0.68, 0.18], [x + dx, 0.75, -5.33], 0.075);
+    }
+    for (const dx of [-1.42, 1.42])
+      parts.block("upholstery", [0.16, 0.43, 0.83], [x + dx, 0.57, -4.98], 0.058);
+    fixture(parts, x, 2.87, -3.22, true);
   }
   const cabin = parts.finish("bridge-wheelhouse", palette);
   cabin.add(panes.finish("bridge-panoramic-glazing", palette), hatches.group);
@@ -2067,7 +2463,11 @@ function bridge(palette: Palette, hatchAngle: number, onHull = false): Group {
 
 function crate(palette: Palette): Group {
   const parts = new StaticKitMesh<Finish>();
-  parts.block("timber", [1.14, 1.07, 1.14], [0, 0.535, 0], 0.02);
+  for (let n = 0; n < 5; n++) {
+    parts.block("timber", [0.224, 1.035, 1.14], [(n - 2) * 0.228, 0.61, 0], 0.006);
+  }
+  for (const x of [-0.46, 0, 0.46])
+    parts.block("timber", [0.18, 0.095, 1.14], [x, 0.0475, 0], 0.009);
   for (const side of [-1, 1]) {
     for (const x of [-0.515, 0.515]) {
       parts.block("timber", [0.1, 1.14, 0.12], [x, 0.57, side * 0.56], 0);
@@ -2079,6 +2479,10 @@ function crate(palette: Palette): Group {
       parts.block("timber", [1.14, 0.105, 0.11], [0, y, side * 0.57], 0);
       parts.block("timber", [0.11, 0.105, 1.14], [side * 0.57, y, 0], 0);
     }
+  }
+  for (const x of [-0.32, 0.32]) {
+    parts.block("steel", [0.032, 0.012, 1.16], [x, 1.133, 0], 0);
+    for (const z of [-0.577, 0.577]) parts.block("steel", [0.032, 1.035, 0.014], [x, 0.61, z], 0);
   }
   const group = parts.finish("braced-crate", palette);
   anchor(group, "stack-top", [0, 1.14, 0]);
@@ -2095,6 +2499,13 @@ function barrels(palette: Palette): Group {
     tube(parts, slot, [x, 0, z], [x, 0.94, z], 0.31);
     for (const y of [0, 0.26, 0.68, 0.915])
       tube(parts, "steel", [x, y, z], [x, y + 0.034, z], 0.326);
+    parts.add(
+      "steel",
+      new TorusGeometry(0.28, 0.012, 6, 32).rotateX(Math.PI / 2).translate(x, 0.946, z),
+    );
+    tube(parts, "safety", [x - 0.18, 0.94, z], [x - 0.18, 0.958, z], 0.035);
+    parts.block("stencil", [0.17, 0.18, 0.012], [x, 0.51, z + 0.31], 0);
+    parts.block("hatch", [0.12, 0.022, 0.008], [x, 0.548, z + 0.32], 0);
     tube(parts, "seam", [x + 0.1, 0.94, z], [x + 0.1, 0.96, z], 0.054);
   }
   return parts.finish("steel-drums", palette);
@@ -2172,8 +2583,34 @@ function hold(palette: Palette, open: boolean): Group {
     [2.5, 1.8],
     [4.65, -1.1],
     [-4.6, 1.8],
-  ] as const)
+  ] as const) {
+    parts.block("steel", [0.38, 0.16, 0.18], [x, 3.86, z], 0);
     fixture(parts, x, 3.7, z);
+  }
+  // Timber cargo battens protect the steelwork along the stowage side.
+  for (const y of [0.56, 1.16, 1.76]) {
+    parts.block("timber", [0.105, 0.17, 7.52], [-5.54, y, 0], 0.01);
+    for (const z of [-3.5, -1.75, 0, 1.75, 3.5])
+      tube(parts, "steel", [-5.5, y, z], [-5.47, y, z], 0.034);
+  }
+  // The overhead trolley carries its chain bag and lifting hook outside the passage.
+  parts.block("hull", [0.12, 0.28, 7.6], [-1.85, 3.61, 0], 0);
+  parts.block("steel", [0.43, 0.07, 7.6], [-1.85, 3.46, 0], 0);
+  for (const x of [-2.03, -1.67]) {
+    parts.block("safety", [0.09, 0.36, 0.66], [x, 3.43, -1.4], 0.025);
+    for (const z of [-1.61, -1.19])
+      tube(parts, "steel", [x - 0.055, 3.53, z], [x + 0.055, 3.53, z], 0.11);
+  }
+  parts.block("red", [0.49, 0.38, 0.64], [-1.85, 3.13, -1.4], 0.06);
+  parts.block("rubber", [0.32, 0.4, 0.33], [-1.85, 2.8, -1.59], 0.065);
+  tube(parts, "steel", [-1.85, 3, -1.18], [-1.85, 2.24, -1.18], 0.025);
+  parts.add(
+    "safety",
+    new TorusGeometry(0.12, 0.033, 8, 24, Math.PI * 1.6)
+      .rotateZ(Math.PI * 0.45)
+      .translate(-1.85, 2.13, -1.18),
+  );
+  for (const x of [1.79, 4.67]) parts.block("safety", [0.07, 0.008, 7.75], [x, 0.004, 0], 0);
   const group = parts.finish("cargo-hold", palette);
   const load = crate(palette);
   for (const [x, z] of [
@@ -2181,7 +2618,7 @@ function hold(palette: Palette, open: boolean): Group {
     [-4.22, -1.15],
     [0.5, 1.5],
     [-0.7, 2.8],
-    [4.95, 2.8],
+    [-1.99, 2.8],
   ] as const)
     seat(group, load, [x, 0, z]);
   seat(group, load, [-4.22, 1.14, -1.15]);
@@ -2220,6 +2657,43 @@ function corridor(palette: Palette, length = 12): Group {
   }
   tube(parts, "red", [-1.23, 0.84, length * 0.27], [-1.23, 2.89, length * 0.27], 0.13);
   for (let z = -length / 2 + 1.8; z < length / 2 - 0.6; z += 3.4) fixture(parts, 0, 2.81, z);
+  const valveZ = length * 0.27;
+  tube(parts, "steel", [-1.23, 1.65, valveZ], [-0.99, 1.65, valveZ], 0.07);
+  parts.add(
+    "red",
+    new TorusGeometry(0.21, 0.029, 8, 28).rotateY(Math.PI / 2).translate(-0.99, 1.65, valveZ),
+  );
+  for (const t of [0, Math.PI / 3, -Math.PI / 3])
+    tube(
+      parts,
+      "red",
+      [-0.99, 1.65 - 0.21 * Math.cos(t), valveZ - 0.21 * Math.sin(t)],
+      [-0.99, 1.65 + 0.21 * Math.cos(t), valveZ + 0.21 * Math.sin(t)],
+      0.017,
+    );
+  // Gauge stands directly off the branch. A white dial and red needle read at eye height.
+  tube(parts, "steel", [-1.23, 2.09, valveZ], [-1.016, 2.09, valveZ], 0.128);
+  tube(parts, "stencil", [-1.016, 2.09, valveZ], [-1.006, 2.09, valveZ], 0.107);
+  tube(parts, "red", [-0.998, 2.09, valveZ], [-0.998, 2.148, valveZ - 0.044], 0.009);
+  parts.block("hull", [0.13, 1.04, 1.52], [1.4, 1.57, -serviceZ], 0.03);
+  for (const dz of [-0.36, 0.36]) {
+    parts.block("hatch", [0.05, 0.94, 0.68], [1.325, 1.57, -serviceZ + dz], 0.025);
+    parts.block("stencil", [0.014, 0.19, 0.32], [1.295, 1.82, -serviceZ + dz], 0.008);
+    tube(
+      parts,
+      "safety",
+      [1.27, 1.42, -serviceZ + dz + 0.18],
+      [1.27, 1.42, -serviceZ + dz - 0.01],
+      0.032,
+    );
+    tube(
+      parts,
+      "steel",
+      [1.27, 1.42, -serviceZ + dz + 0.18],
+      [1.32, 1.42, -serviceZ + dz + 0.18],
+      0.042,
+    );
+  }
   const group = parts.finish("engine-room-corridor", palette);
   anchor(group, "snap-front", [0, 0, length / 2]);
   anchor(group, "snap-back", [0, 0, -length / 2], Math.PI);
@@ -2237,9 +2711,9 @@ function assembly(
   seat(group, aft, [0, deckHeight, bridgeZ]);
   seat(group, foredeck(palette), [0, deckHeight + forecastleRise(fore(51)), fore(51)]);
   const deckCrane = crane(palette, 32);
-  for (const z of bay(16)) seat(group, deckCrane, [-11.7, deckHeight, z], 1.66);
+  const workingCrane = seat(group, deckCrane, [-11.7, deckHeight, 16], 0.54);
   seat(group, deckMark(palette, "A"), [3.1, deckHeight, -26], Math.PI / 2);
-  seat(group, deckMark(palette, "B"), [-4.8, deckHeight, 16], Math.PI / 2);
+  seat(group, deckMark(palette, "B"), [1.5, deckHeight, 47.4], Math.PI / 2);
   const cargo = hold(palette, true);
   for (const z of [-6, 16]) seat(group, cargo, [11.47, lowerDeck, z]);
   const passage = corridor(palette);
@@ -2321,54 +2795,100 @@ function assembly(
   });
   const tierHeight = containers[0]?.getObjectByName("stack-top")?.position.y;
   if (!tierHeight) throw new Error("Missing container stack contact");
-  // Forty-foot bays leave a continuous inspection aisle and a transverse passage under each bridge.
-  const rows = [-10.4, -7.65, -4.9, -2.15, 0.6, 3.35, 7.35, 10.1];
-  const bays = [-86, -72.5, -25, -11.5, 2, 15.5, 29, 42.5, 56, 69.5, 83];
   const gantry = new StaticKitMesh<Finish>();
   gantry.block("steel", [24, 0.18, 0.88], [0, 4.32, 0], 0);
   for (const z of [-0.39, 0.39]) {
     rails(gantry, -11.9, z, 11.9, z, 4.41);
-    for (const x of [-11.6, -5.8, 0, 8.9, 11.6]) beam(gantry, "hull", [x, 0, z], [x, 4.3, z], 0.16);
-    for (const x of [-11.6, -5.8, 0]) beam(gantry, "steel", [x, 1.9, z], [x + 2.7, 4.26, z], 0.12);
+    for (const x of [-11.6, -6.7, 6.7, 11.6]) beam(gantry, "hull", [x, 0, z], [x, 4.3, z], 0.16);
+    for (const x of [-11.6, 6.7]) beam(gantry, "steel", [x, 1.9, z], [x + 2.7, 4.26, z], 0.12);
   }
   for (const x of [-12.05, -11.55]) tube(gantry, "steel", [x, 0, 0], [x, 5.46, 0], 0.03);
   for (let y = 0.3; y <= 4.45; y += 0.3)
     tube(gantry, "steel", [-12.05, y, 0], [-11.55, y, 0], 0.025);
   const bridgeFrame = gantry.finish("lashing-bridge", palette);
-  for (const [i, z] of bays.entries()) {
-    if (bays[i + 1] === z + 13.5) {
-      const center = z + 6.75;
-      seat(group, bridgeFrame, [0, deckHeight, center]);
-      dressing.block("hatch", [1.45, 0.48, 0.08], [5.35, deckHeight + 4.69, center + 0.39], 0.02);
-      lettering(dressing, String(i * 2 + 2).padStart(2, "0"), 0.3, (u) => [
-        new Vector3(5.35 + u, deckHeight + 4.69, center + 0.44),
-        new Vector3(1, 0, 0),
-      ]);
-      dressing.block("lamp", [0.54, 0.07, 0.24], [5.35, deckHeight + 4.19, center], 0);
+  for (const [i, center] of [-79.25, -15.9, 53.6].entries()) {
+    seat(group, bridgeFrame, [0, deckHeight, center]);
+    dressing.block("hatch", [1.45, 0.48, 0.08], [0, deckHeight + 4.69, center + 0.39], 0.02);
+    lettering(dressing, String(i * 4 + 2).padStart(2, "0"), 0.3, (u) => [
+      new Vector3(u, deckHeight + 4.69, center + 0.44),
+      new Vector3(1, 0, 0),
+    ]);
+    dressing.block("lamp", [0.54, 0.07, 0.24], [0, deckHeight + 4.19, center], 0);
+  }
+
+  // The same socket bed rotates with its load, including the crossed lashings on each end.
+  const socketBeds = [1, 2].map((length) => {
+    const bed = new StaticKitMesh<Finish>();
+    const end = 3.04 * length;
+    bed.block("hatch", [2.62, 0.12, 2 * end + 0.3], [0, 0.06, 0], 0.03);
+    for (const side of [-1, 1]) {
+      for (const hand of [-1, 1])
+        tube(
+          bed,
+          "steel",
+          [-hand * 1.1, 0, side * (end + 0.2)],
+          [hand * 1.18, 2.67, side * end],
+          0.022,
+        );
     }
-    for (const [row, x] of rows.entries()) {
-      const craneBay = z === 15.5 || z === 56;
-      if ((craneBay && x < -6) || (z === 83 && x > 4)) continue;
-      const tiers = craneBay || z === 83 ? 2 : 3 + Number((i + row) % 4 !== 0 && Math.abs(x) < 9);
-      for (let tier = 0; tier < tiers; tier++) {
-        const paint = (i * 7 + row * 3 + tier * tier + seed) % colors.length;
-        const box = containers[paint];
-        if (!box) throw new Error("Missing container finish");
-        seat(group, box, [x, deckHeight + tier * tierHeight, z], (row % 2) * Math.PI).scale.z =
-          z === 83 ? 1 : 2;
-      }
-      for (const end of [-1, 1]) {
-        const face = z + end * (z === 83 ? 3.04 : 6.08);
-        for (const side of [-1, 1])
-          tube(
-            dressing,
-            "steel",
-            [x - side * 1.1, deckHeight, face + end * 0.2],
-            [x + side * 1.18, deckHeight + 2.55, face],
-            0.022,
-          );
-      }
+    return bed.finish("lashing-bed", palette);
+  });
+  // x, z, 20-foot units, tiers, quarter turn. Adjacent rows share a hatch but end at different sockets.
+  const stowage = [
+    [-9.7, -86, 2, 2, 0],
+    [-6.9, -86, 1, 1, 0],
+    [7, -72.7, 1, 1, 1],
+    [-9.8, -25.5, 2, 2, 0],
+    [-7, -24, 1, 1, 0],
+    [9.9, -8.9, 2, 1, 0],
+    [7.1, -8.9, 2, 2, 0],
+    [4.3, -5.8, 1, 1, 0],
+    [9.9, 4, 2, 2, 0],
+    [7.1, 4, 2, 1, 0],
+    [4.3, 4, 2, 2, 0],
+    [1.5, 7, 1, 1, 0],
+    [9.9, 17, 2, 1, 0],
+    [7.1, 17, 2, 2, 0],
+    [4.3, 14, 1, 1, 0],
+    [1.5, 14, 1, 2, 0],
+    [5.4, 25.2, 2, 2, 1],
+    [8.45, 28, 1, 1, 1],
+    [-10, -1, 2, 2, 0],
+    [-7.2, 2.1, 1, 1, 0],
+    [-10, 36, 2, 1, 0],
+    [-7.2, 36, 2, 2, 0],
+    [-4.4, 39.1, 1, 1, 0],
+    [-10, 48.4, 1, 1, 0],
+    [9.4, 42, 2, 1, 0],
+    [9.4, 50.1, 1, 1, 1],
+    [-3.6, 62, 2, 2, 1],
+    [-6.65, 64.8, 1, 1, 1],
+    [9.7, 66.3, 2, 2, 0],
+    [7, 69.4, 1, 1, 0],
+    [9.7, 76, 1, 1, 0],
+    [-8.4, 80.2, 1, 1, 0],
+    [-5.6, 82.4, 1, 1, 0],
+  ] as const;
+  for (const [i, [x, z, length, tiers, turn]] of stowage.entries()) {
+    const yaw = (turn / 2 + (i % 2)) * Math.PI;
+    const bed = socketBeds[length - 1];
+    if (!bed) throw new Error("Missing container socket bed");
+    seat(group, bed, [x, deckHeight, z], yaw);
+    for (let tier = 0; tier < tiers; tier++) {
+      const box = containers[(seed + i * 3 + Math.floor(i / 3) + tier * 5) % colors.length];
+      if (!box) throw new Error("Missing container finish");
+      seat(group, box, [x, deckHeight + 0.12 + tier * tierHeight, z], yaw).scale.z = length;
     }
+  }
+  // A four-point lift makes the active loading bay legible from either deck.
+  const hook = workingCrane.getObjectByName("load-hook");
+  if (!hook || !containers[0]) throw new Error("Missing crane load attachment");
+  const lift = hook.getWorldPosition(new Vector3());
+  const top = lift.y - 1.85;
+  seat(group, containers[0], [lift.x, top - tierHeight, lift.z]).name = "slung-container";
+  for (const x of [-1.17, 1.17]) {
+    for (const z of [-2.91, 2.91])
+      tube(dressing, "steel", [lift.x, lift.y, lift.z], [lift.x + x, top, lift.z + z], 0.034);
   }
   const box = crate(palette);
   const drum = barrels(palette);
@@ -2381,9 +2901,55 @@ function assembly(
   }
   seat(group, drum, [-9.8, deckHeight, -62.94], 0.53);
   seat(group, box, [9.98, deckHeight, -63.35], -0.13);
-  for (let z = -31; z < fore(42); z += 2.2) {
-    for (const x of [-11.9, 4.79, 5.97, 12.1])
-      dressing.block("safety", [0.09, 0.012, 0.87], [x, deckHeight + 0.012, z], 0);
+  // Partly emptied consignments have different row counts, footprints and stack heights.
+  for (const [x, z, rows, scale] of [
+    [7.2, -23.2, [3, 2], 1.28],
+    [-4.7, -28.8, [2], 1.12],
+    [-8.6, -10.4, [3, 1], 1.3],
+    [1, -12.1, [2, 2], 1.04],
+    [-8.3, 9.1, [3, 2], 1.15],
+    [-9, 23.5, [4, 2], 1.18],
+    [1.5, 20.4, [2], 1.4],
+    [7.3, 31.6, [3, 3, 2], 1.19],
+    [-1.7, 43.5, [2, 1], 1.13],
+    [-6.2, 50.3, [3, 2], 1.16],
+    [9.5, 57.5, [2, 2], 1.26],
+    [-7.9, 70, [3, 2], 1.18],
+    [0.4, 68.9, [2], 1.32],
+    [8.4, 82.4, [2, 1], 1.12],
+  ] as const) {
+    for (const [row, count] of rows.entries()) {
+      for (let col = 0; col < count; col++) {
+        const px = x + col * 1.29 * scale;
+        const pz = z + row * 1.29 * scale;
+        seat(group, box, [px, deckHeight, pz], ((row % 2) * Math.PI) / 2).scale.setScalar(scale);
+        if (row === 0 && col < count - 1 && count > 2)
+          seat(group, box, [px, deckHeight + 1.14 * scale, pz]).scale.setScalar(scale);
+      }
+    }
+  }
+  for (const [x, z] of [
+    [11.2, -20.1],
+    [-10.8, 23.8],
+    [6.2, 37.6],
+    [-9.6, 71.6],
+  ] as const)
+    seat(group, drum, [x, deckHeight, z]);
+  // Worn corner markings identify working aprons, leaving the through routes unstriped.
+  for (const [cx, cz, w, d] of [
+    [7.1, 5.4, 12.4, 46.5],
+    [-8.5, 40.2, 8, 20.9],
+    [-3.6, 63.4, 14, 6.7],
+    [3.1, -26, 14, 12.7],
+    [1.5, 47.4, 11, 10.4],
+  ] as const) {
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const x = cx + (sx * w) / 2;
+        const z = cz + (sz * d) / 2;
+        dressing.block("safety", [1.65, 0.012, 0.12], [x - sx * 0.79, deckHeight + 0.012, z], 0);
+        dressing.block("safety", [0.12, 0.012, 2.3], [x, deckHeight + 0.012, z - sz * 1.12], 0);
+      }
   }
   for (const side of [-1, 1]) {
     for (const z of [-31, -21, -11, -1, 9, 19, 29, 42, 50, 57].flatMap(bay)) {
@@ -2416,7 +2982,11 @@ function assembly(
 }
 
 export async function buildCargoShip(id: Module, options: ICargoShipBuild): Promise<Group> {
-  const { palette, map, normalMap } = await materials(options.accent, options.wet === true);
+  const { palette, map, normalMap, roughnessMap } = await materials(
+    options.accent,
+    options.wet === true,
+    id,
+  );
   const container = (accent: string, open = false) => {
     const group = buildLogistics("container", { seed: options.seed, accent, scale: 1, open });
     for (const slot of ["accent", "lightPaint", "base"]) {
@@ -2424,7 +2994,9 @@ export async function buildCargoShip(id: Module, options: ICargoShipBuild): Prom
         material.setValues({
           map,
           normalMap,
-          roughness: options.wet === true ? 0.5 : 0.88,
+          roughnessMap,
+          metalnessMap: roughnessMap,
+          roughness: options.wet === true ? 0.5 : 0.95,
           metalness: 0.08,
         });
         material.normalScale.setScalar(0.29);

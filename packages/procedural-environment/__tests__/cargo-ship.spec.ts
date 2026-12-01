@@ -98,37 +98,65 @@ describe("Cargo Ship Kit", () => {
     expect(scene.bounds.max[1]).toBeGreaterThan(25);
   });
 
-  it("fills a six-beam hull with supported cargo tiers and transverse lashing bridges", async () => {
+  it("groups cargo across the deck with transverse stowage and open working passages", async () => {
     const ship = await buildCargoShip("scene", { seed: 1, scale: 1, accent: "#ba843f" });
+    ship.updateMatrixWorld(true);
     const shell = ship.getObjectByName("hull");
     if (!shell) throw new Error("Missing hull");
     const size = new Box3().setFromObject(shell).getSize(new Vector3());
     expect(size.z / size.x).toBeGreaterThanOrEqual(5.5);
     expect(size.z / size.x).toBeLessThanOrEqual(6.5);
     const cargo = ship.children.filter((child) => child.name === "logistics-container");
-    const base = cargo.find((child) => child.position.y === 7);
-    const supported = cargo.find(
-      (child) =>
-        child.position.x === base?.position.x &&
-        child.position.z === base?.position.z &&
-        child.position.y > 7,
+    const transverse = cargo.filter((child) => Math.abs(Math.sin(child.rotation.y)) > 0.9);
+    expect(transverse.length).toBeGreaterThanOrEqual(3);
+    expect(cargo.filter((child) => Math.abs(child.position.x) < 4).length).toBeGreaterThanOrEqual(
+      4,
     );
-    expect(supported?.position.y).toBeCloseTo(
-      base?.getObjectByName("stack-top")?.getWorldPosition(new Vector3()).y ?? 0,
+    expect(cargo.length).toBeLessThanOrEqual(52);
+    const footprints = ship.children
+      .filter(
+        (part) =>
+          ["logistics-container", "braced-crate", "steel-drums"].includes(part.name) &&
+          part.position.y < 7.3,
+      )
+      .map((part) => ({ part, bounds: new Box3().setFromObject(part, true) }));
+    const overlaps: string[] = [];
+    for (const [i, { part, bounds }] of footprints.entries()) {
+      for (const other of footprints.slice(i + 1)) {
+        const overlap = bounds.clone().intersect(other.bounds).getSize(new Vector3());
+        if (Math.min(overlap.x, overlap.z) >= 0.06)
+          overlaps.push(
+            `${part.name} at ${part.position.toArray()} and ${other.part.name} at ${other.part.position.toArray()}`,
+          );
+      }
+    }
+    expect(overlaps).toEqual([]);
+    const upper = cargo.find((child) => child.position.y > 9);
+    const lower = cargo.find(
+      (child) =>
+        child.position.x === upper?.position.x &&
+        child.position.z === upper?.position.z &&
+        child.position.y < 9,
+    );
+    expect(upper?.position.y).toBeCloseTo(
+      lower?.getObjectByName("stack-top")?.getWorldPosition(new Vector3()).y ?? 0,
       5,
     );
-    const forwardBays = [
-      ...new Set(cargo.map((child) => child.position.z).filter((z) => z > -35)),
-    ].sort((a, b) => a - b);
-    expect(forwardBays[0]).toBeLessThan(-23);
-    expect(forwardBays.at(-1)).toBeGreaterThan(79);
-    for (const [i, z] of forwardBays.slice(1).entries()) {
-      expect(z - (forwardBays[i] ?? 0)).toBeLessThan(15);
-    }
+    expect(cargo.some((child) => child.position.z > 79)).toBe(true);
     expect(
       ship.children.filter((child) => child.name === "lashing-bridge").length,
-    ).toBeGreaterThanOrEqual(8);
-    expect(cargo.some((child) => child.position.y > 14)).toBe(true);
+    ).toBeGreaterThanOrEqual(3);
+    for (const y of [7.35, 8.15, 8.75]) {
+      for (const z of [-18, 55.6]) {
+        for (const dz of [-1.0, 0, 1.0]) {
+          expect(
+            new Raycaster(new Vector3(-8.5, y, z + dz), new Vector3(1, 0, 0), 0, 21)
+              .intersectObject(ship)
+              .map((hit) => [hit.object.name, hit.point.toArray()]),
+          ).toHaveLength(0);
+        }
+      }
+    }
   });
 
   it("connects the weather-deck entry and stair flights through real openings", async () => {
@@ -297,4 +325,41 @@ describe("Cargo ship steelwork", () => {
     expect(hitsRail(1.375 - 0.09, 0)).toBe(true);
     expect(hitsRail(2.75 + 1.05, -2.59)).toBe(true);
   });
+});
+
+it("keeps the full lower-deck hold doorway clear through the cargo and the corridor clear through its fittings", async () => {
+  const options = { seed: 1, scale: 1, accent: "#ba843f" };
+  for (const [module, lanes, length] of [
+    ["hold", [1.92, 3.23, 4.54], 7.98],
+    ["corridor", [-0.75, 0, 0.75], 11.98],
+  ] as const) {
+    const room = await buildCargoShip(module, options);
+    room.updateMatrixWorld(true);
+    for (const x of lanes)
+      for (const y of [0.15, 1.0, 1.85]) {
+        const path = new Raycaster(new Vector3(x, y, -length / 2), new Vector3(0, 0, 1), 0, length);
+        expect(path.intersectObject(room)).toHaveLength(0);
+      }
+  }
+});
+
+it("exports separate radar and chart surfaces in the wheelhouse while leaving the stair arrival clear", async () => {
+  const cabin = await buildCargoShip("bridge-pilothouse", { seed: 1, scale: 1, accent: "#ba843f" });
+  cabin.updateMatrixWorld(true);
+  for (const slot of ["paper-map", "radar-screen", "chart-screen"]) {
+    const face = cabin.getObjectByName(slot) as Mesh;
+    const panel = face.material as MeshStandardMaterial;
+    expect(panel.map?.name).toBe(slot);
+    expect(panel.map?.image).toMatchObject({ width: 960, height: 600 });
+  }
+  for (const x of [0.025, 0.72, 3.58, 4.28])
+    for (const y of [0.15, 0.92, 1.64]) {
+      const aisle = new Raycaster(new Vector3(x, y, -2), new Vector3(0, 0, 1), 0, 5.25);
+      expect(aisle.intersectObject(cabin)).toHaveLength(0);
+    }
+  expect(
+    new Raycaster(new Vector3(-1.13, 1.6, 3.22), new Vector3(0, 0, 1), 0, 0.85).intersectObject(
+      cabin,
+    ),
+  ).toHaveLength(0);
 });

@@ -51,6 +51,7 @@ export interface IAssetElement {
   readonly bake?: string;
   /** A same-origin animated demonstration of this model. */
   readonly previewHref?: string;
+  readonly previewLabel?: string;
   readonly variants?: number;
   readonly variantNames?: readonly string[];
   /** A whole scene or sky: an overview opens it alone instead of lining it up. */
