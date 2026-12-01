@@ -3,20 +3,23 @@
  * assets: the baked Procedural Animals wolf, the adventure kit's forest-floor props, and the full
  * `@threenative/procedural-environment` Asset Library (242 bakeable + 208 runtime kit models).
  *
- *   pnpm tsx scripts/seed-cf-procedural-catalog.ts --dry-run          # bake and validate, upload nothing
+ *   pnpm tsx scripts/seed-cf-procedural-catalog.ts --dry-run          # bake, draw previews, upload nothing
  *   OPS_TOKEN=… pnpm tsx scripts/seed-cf-procedural-catalog.ts        # upsert missing/changed into production
  *   OPS_TOKEN=… pnpm tsx scripts/seed-cf-procedural-catalog.ts --only tree,city,stylized
  *   OPS_TOKEN=… pnpm tsx scripts/seed-cf-procedural-catalog.ts --force --target http://127.0.0.1:8787
  *
  * The operator route upserts by slug, so a rerun with the same bytes changes nothing. By default the
  * seeder checks `public-catalog.json` first and skips unchanged slugs unless `--force` is passed.
+ * Every model it saves carries a preview picture (PRD-150): one drawn here, or the one already in `--out`.
  */
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAnimalData, clearBuildCache } from "procedural-animals";
 import wolf from "procedural-animals/species/wolf";
+import { type IModelPreview, openModelPreview } from "./lib/model-preview.js";
 import {
   type ISeedEntry,
   assertValidSelfContainedGlb,
@@ -254,8 +257,13 @@ export async function seeds(): Promise<ISeed[]> {
   ];
 }
 
+export interface ISeedUpload extends ISeed {
+  /** The row's picture, base64 PNG (PRD-150). */
+  readonly preview?: string;
+}
+
 export async function upload(
-  seed: ISeed,
+  seed: ISeedUpload,
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
@@ -266,6 +274,7 @@ export async function upload(
       glbBase64: Buffer.from(seed.bytes).toString("base64"),
       license: seed.license ?? LICENSE,
       origin: "procedural",
+      ...(seed.preview === undefined ? {} : { preview: seed.preview }),
       prompt: seed.prompt,
       slug: seed.slug,
       tags: seed.tags,
@@ -359,9 +368,22 @@ interface IRunContext {
   readonly dryRun: boolean;
   readonly force: boolean;
   readonly out: string | undefined;
+  readonly preview: IModelPreview;
   readonly target: string;
   readonly token: string;
   readonly existing: ReadonlyMap<string, IPublicCatalogSnapshotItem>;
+}
+
+/** The picture the row keeps: the PNG already in `--out`, else one drawn here and written there. A seed
+ * that cannot be drawn stops the run by slug: the Worker refuses a model without a picture, so a seed
+ * without one is a row nobody can find again. */
+async function previewPng(seed: ISeed, ctx: IRunContext): Promise<Uint8Array> {
+  const held = ctx.out === undefined ? undefined : path.join(ctx.out, `${seed.slug}.preview.png`);
+  if (held !== undefined && existsSync(held)) return new Uint8Array(await readFile(held));
+  const png = await ctx.preview.render(seed.bytes);
+  if (png === undefined) throw new Error(`TN_PREVIEW_FAILED: ${seed.slug} could not be drawn`);
+  if (held !== undefined) await writeFile(held, png);
+  return png;
 }
 
 async function processSeed(
@@ -374,18 +396,48 @@ async function processSeed(
   if (ctx.out !== undefined) await writeFile(path.join(ctx.out, `${seed.slug}.glb`), seed.bytes);
   const kb = (seed.bytes.byteLength / 1024).toFixed(1).padStart(7);
   if (ctx.dryRun) {
-    console.info(`[${ctx.count}] ${seed.slug.padEnd(32)} ${kb} KB  ${sha256.slice(0, 12)}`);
+    const png = await previewPng(seed, ctx);
+    console.info(
+      `[${ctx.count}] ${seed.slug.padEnd(32)} ${kb} KB  ${sha256.slice(0, 12)}  preview ${png.byteLength} B`,
+    );
     return "dry-run";
   }
   if (!ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
     console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
     return "skipped";
   }
-  const { id, updated } = await upload(seed, ctx.target, ctx.token);
+  const preview = Buffer.from(await previewPng(seed, ctx)).toString("base64");
+  const { id, updated } = await upload({ ...seed, preview }, ctx.target, ctx.token);
   console.info(
     `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,
   );
   return "uploaded";
+}
+
+interface ICounts {
+  readonly count: number;
+  readonly skipped: number;
+  readonly totalBytes: number;
+  readonly uploaded: number;
+}
+
+/** Every selected seed through `processSeed`, numbering them for the log. */
+async function seedAll(
+  only: readonly string[] | undefined,
+  ctx: Omit<IRunContext, "count">,
+): Promise<ICounts> {
+  let count = 0;
+  let totalBytes = 0;
+  let skipped = 0;
+  let uploaded = 0;
+  for await (const seed of iterateAllSelectedSeeds(only)) {
+    count += 1;
+    totalBytes += seed.bytes.byteLength;
+    const outcome = await processSeed(seed, { ...ctx, count });
+    if (outcome === "uploaded") uploaded += 1;
+    else if (outcome === "skipped") skipped += 1;
+  }
+  return { count, skipped, totalBytes, uploaded };
 }
 
 async function main(argv: string[]): Promise<void> {
@@ -403,28 +455,24 @@ async function main(argv: string[]): Promise<void> {
 
   const token = process.env.OPS_TOKEN ?? "";
   if (!dryRun && !token) throw new Error("OPS_TOKEN is required to upload (or pass --dry-run)");
+  if (out !== undefined) await mkdir(out, { recursive: true });
   const existing = dryRun || force ? new Map() : await fetchExistingCatalog(publicOrigin);
+  const preview = await openModelPreview();
 
-  let count = 0;
-  let totalBytes = 0;
-  let uploadedCount = 0;
-  let skippedCount = 0;
-
-  for await (const seed of iterateAllSelectedSeeds(only)) {
-    count += 1;
-    totalBytes += seed.bytes.byteLength;
-    const outcome = await processSeed(seed, { count, dryRun, existing, force, out, target, token });
-    if (outcome === "uploaded") uploadedCount += 1;
-    else if (outcome === "skipped") skippedCount += 1;
+  let counts: ICounts;
+  try {
+    counts = await seedAll(only, { dryRun, existing, force, out, preview, target, token });
+  } finally {
+    await preview.close();
   }
 
-  const totalMb = (totalBytes / (1024 * 1024)).toFixed(2);
+  const totalMb = (counts.totalBytes / (1024 * 1024)).toFixed(2);
   if (dryRun) {
-    console.info(`\n--dry-run: ${count} valid GLBs (${totalMb} MB total), nothing uploaded`);
+    console.info(`\n--dry-run: ${counts.count} valid GLBs (${totalMb} MB total), nothing uploaded`);
     return;
   }
   console.info(
-    `\nSeed complete: ${count} processed (${uploadedCount} uploaded, ${skippedCount} unchanged, ${totalMb} MB total)`,
+    `\nSeed complete: ${counts.count} processed (${counts.uploaded} uploaded, ${counts.skipped} unchanged, ${totalMb} MB total)`,
   );
 }
 
