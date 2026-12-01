@@ -50,7 +50,8 @@ describe("Cargo Ship Kit", () => {
         ?.baseColorFactor,
     ).toEqual([1, 0, 0, 1]);
     expect(variant.images.every(({ mimeType }) => mimeType === "image/webp")).toBe(true);
-    expect(variant.images).toHaveLength(2);
+    // Bare steel uses the rust scan and painted safety rails the paint scan: colour and normal each.
+    expect(variant.images).toHaveLength(4);
     await expect(bakeCargoShip({ module, out, length: 1 })).rejects.toThrow("between 4 and 16");
   });
 
