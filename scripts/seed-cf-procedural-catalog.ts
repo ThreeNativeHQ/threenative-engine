@@ -10,10 +10,9 @@
  *
  * The operator route upserts by slug, so a rerun with the same bytes changes nothing. By default the
  * seeder checks `public-catalog.json` first and skips unchanged slugs unless `--force` is passed.
- * Every model it saves carries a preview picture (PRD-150): one drawn here, or the one already in `--out`.
+ * Every model it saves carries a preview picture (PRD-150): one drawn from the GLB being seeded.
  */
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -258,8 +257,13 @@ export async function seeds(): Promise<ISeed[]> {
   ];
 }
 
+export interface ISeedUpload extends ISeed {
+  /** The row's picture, base64 PNG (PRD-150). */
+  readonly previewBase64: string;
+}
+
 export async function upload(
-  seed: ISeed,
+  seed: ISeedUpload,
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
@@ -270,11 +274,11 @@ export async function upload(
       glbBase64: Buffer.from(seed.bytes).toString("base64"),
       license: seed.license ?? LICENSE,
       origin: "procedural",
+      previewBase64: seed.previewBase64,
       prompt: seed.prompt,
       slug: seed.slug,
       tags: seed.tags,
       type: "model",
-      ...(seed.preview ? { previewBase64: Buffer.from(seed.preview).toString("base64") } : {}),
       ...(seed.guide
         ? {
             companions: {
@@ -302,6 +306,7 @@ interface IPublicCatalogSnapshotItem {
   readonly tags: string;
   readonly license: string;
   readonly contentHash: string;
+  readonly hasPreview: boolean;
 }
 
 async function fetchExistingCatalog(
@@ -324,6 +329,7 @@ function isUnchanged(
 ): boolean {
   if (!existing) return false;
   return (
+    existing.hasPreview === true &&
     existing.contentHash === sha256 &&
     existing.prompt === seed.prompt &&
     existing.tags === seed.tags &&
@@ -377,20 +383,19 @@ interface IRunContext {
   readonly dryRun: boolean;
   readonly force: boolean;
   readonly out: string | undefined;
-  readonly preview: IModelPreview;
+  readonly preview: () => Promise<IModelPreview>;
   readonly target: string;
   readonly token: string;
   readonly existing: ReadonlyMap<string, IPublicCatalogSnapshotItem>;
   readonly cargoPreview: string | undefined;
 }
 
-/** The picture the row keeps: the PNG already in `--out`, else one drawn here and written there. A seed
+/** The picture the row keeps, drawn from the same bytes sent to Studio. A seed
  * that cannot be drawn stops the run by slug: the Worker refuses a model without a picture, so a seed
  * without one is a row nobody can find again. */
 async function previewPng(seed: ISeed, ctx: IRunContext): Promise<Uint8Array> {
   const held = ctx.out === undefined ? undefined : path.join(ctx.out, `${seed.slug}.preview.png`);
-  if (held !== undefined && existsSync(held)) return new Uint8Array(await readFile(held));
-  const png = await ctx.preview.render(seed.bytes);
+  const png = await (await ctx.preview()).render(seed.bytes);
   if (png === undefined) throw new Error(`TN_PREVIEW_FAILED: ${seed.slug} could not be drawn`);
   if (held !== undefined) await writeFile(held, png);
   return png;
@@ -417,16 +422,18 @@ async function processSeed(
     console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
     return "skipped";
   }
-  const payload = cargoPreview
-    ? {
-        ...seed,
-        preview: await readFile(cargoPreview),
-        guide: await readFile(
-          new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
-          "utf8",
-        ),
-      }
-    : { ...seed, preview: await previewPng(seed, ctx) };
+  const png = cargoPreview ? await readFile(cargoPreview) : await previewPng(seed, ctx);
+  const guide = cargoPreview
+    ? await readFile(
+        new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
+        "utf8",
+      )
+    : undefined;
+  const payload = {
+    ...seed,
+    previewBase64: Buffer.from(png).toString("base64"),
+    ...(guide ? { guide } : {}),
+  };
   const { id, updated } = await upload(payload, ctx.target, ctx.token);
   console.info(
     `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,
@@ -478,7 +485,11 @@ async function main(argv: string[]): Promise<void> {
   if (!dryRun && !token) throw new Error("OPS_TOKEN is required to upload (or pass --dry-run)");
   if (out !== undefined) await mkdir(out, { recursive: true });
   const existing = dryRun || force ? new Map() : await fetchExistingCatalog(publicOrigin);
-  const preview = await openModelPreview();
+  let renderer: Promise<IModelPreview> | undefined;
+  const preview = () => {
+    renderer ??= openModelPreview();
+    return renderer;
+  };
 
   let counts: ICounts;
   try {
@@ -493,7 +504,7 @@ async function main(argv: string[]): Promise<void> {
       token,
     });
   } finally {
-    await preview.close();
+    await (await renderer)?.close();
   }
 
   const totalMb = (counts.totalBytes / (1024 * 1024)).toFixed(2);
