@@ -54,9 +54,10 @@ try {
       // Scans arrive in millimetres, props in metres: depth follows the bounds, never a fixed range.
       camera.near = Math.max(radius * 0.001, 1e-6); camera.far = radius * 100;
       camera.updateProjectionMatrix();
-      // The same angle for every model, so the tiles read as one set: 36° round, a little above the middle.
+      // The same angle for every model, so the tiles read as one set: 36° round, 19° up. The height comes
+      // from the distance, not the model: a road grime decal is a flat plane and reads as nothing edge-on.
       const distance = radius * 1.7;
-      camera.position.set(center.x + Math.sin(Math.PI / 5) * distance, center.y + size.y * 0.12,
+      camera.position.set(center.x + Math.sin(Math.PI / 5) * distance, center.y + distance * 0.35,
         center.z + Math.cos(Math.PI / 5) * distance);
       camera.lookAt(center);
       renderer.render(scene, camera);
