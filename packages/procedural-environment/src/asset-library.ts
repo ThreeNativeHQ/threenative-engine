@@ -2,7 +2,7 @@
 // source of the shared Asset Library (`createAssetLibraryPlugin` in create-threenative). The page
 // asks it for the catalog and for bakes; it calls the package's own bake functions, so the library
 // shows exactly what a game gets. `save` copies a bake into the game's `assets/`.
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -963,8 +963,7 @@ export function proceduralEnvironmentSource(
   const load = options.load ?? (() => import("./index.js"));
   let version = Date.now();
   const baked = new Map<string, Promise<unknown>>();
-  const fileUrl = (base: string, file = "") =>
-    `${base}file/${path.relative(cache, file).split(path.sep).join("/")}?v=${version}`;
+  let draining = Promise.resolve();
 
   /** One bake per distinct query, shared by every request that asks for it while it runs. */
   function bakeOnce(q: URLSearchParams, base: string): Promise<unknown> {
@@ -972,6 +971,9 @@ export function proceduralEnvironmentSource(
     const known = baked.get(key);
     if (known) return known;
     const started = performance.now();
+    const generation = version;
+    const fileUrl = (file = "") =>
+      `${base}file/${path.relative(cache, file).split(path.sep).join("/")}?v=${generation}`;
     let call = "";
     // The exact call the bake made, for the docs panel: the flat controls are nested here.
     const record = (pkg: Package): Package =>
@@ -985,18 +987,19 @@ export function proceduralEnvironmentSource(
           };
         },
       });
-    const job = load()
+    const job = draining
+      .then(load)
       .then((pkg) => bake(record(pkg), q, cache))
       .then(([entry]) => ({
         ...entry,
         call,
         ms: Math.round(performance.now() - started),
-        url: fileUrl(base, entry?.path),
+        url: fileUrl(entry?.path),
         ...(entry?.rock
           ? {
               rockMaps: {
-                detail: fileUrl(base, entry.rock.detail),
-                normal: fileUrl(base, entry.rock.normal),
+                detail: fileUrl(entry.rock.detail),
+                normal: fileUrl(entry.rock.normal),
               },
             }
           : {}),
@@ -1007,7 +1010,9 @@ export function proceduralEnvironmentSource(
           : {}),
       }));
     baked.set(key, job);
-    job.catch(() => baked.delete(key));
+    job.catch(() => {
+      if (baked.get(key) === job) baked.delete(key);
+    });
     return job;
   }
 
@@ -1074,8 +1079,10 @@ export function proceduralEnvironmentSource(
     },
     async reset() {
       version++;
+      // Finish older writes before replacing the same output. Their URLs can still be in flight.
+      draining = Promise.allSettled([draining, ...baked.values()]).then(() => {});
       baked.clear();
-      await rm(cache, { force: true, recursive: true });
+      await draining;
     },
   };
 }

@@ -98,6 +98,39 @@ describe("Cargo Ship Kit", () => {
     expect(scene.bounds.max[1]).toBeGreaterThan(25);
   });
 
+  it("fills a six-beam hull with supported cargo tiers and transverse lashing bridges", async () => {
+    const ship = await buildCargoShip("scene", { seed: 1, scale: 1, accent: "#ba843f" });
+    const shell = ship.getObjectByName("hull");
+    if (!shell) throw new Error("Missing hull");
+    const size = new Box3().setFromObject(shell).getSize(new Vector3());
+    expect(size.z / size.x).toBeGreaterThanOrEqual(5.5);
+    expect(size.z / size.x).toBeLessThanOrEqual(6.5);
+    const cargo = ship.children.filter((child) => child.name === "logistics-container");
+    const base = cargo.find((child) => child.position.y === 7);
+    const supported = cargo.find(
+      (child) =>
+        child.position.x === base?.position.x &&
+        child.position.z === base?.position.z &&
+        child.position.y > 7,
+    );
+    expect(supported?.position.y).toBeCloseTo(
+      base?.getObjectByName("stack-top")?.getWorldPosition(new Vector3()).y ?? 0,
+      5,
+    );
+    const forwardBays = [
+      ...new Set(cargo.map((child) => child.position.z).filter((z) => z > -35)),
+    ].sort((a, b) => a - b);
+    expect(forwardBays[0]).toBeLessThan(-23);
+    expect(forwardBays.at(-1)).toBeGreaterThan(79);
+    for (const [i, z] of forwardBays.slice(1).entries()) {
+      expect(z - (forwardBays[i] ?? 0)).toBeLessThan(15);
+    }
+    expect(
+      ship.children.filter((child) => child.name === "lashing-bridge").length,
+    ).toBeGreaterThanOrEqual(8);
+    expect(cargo.some((child) => child.position.y > 14)).toBe(true);
+  });
+
   it("connects the weather-deck entry and stair flights through real openings", async () => {
     const bridge = await buildCargoShip("bridge", { seed: 1, scale: 1, accent: "#ba843f" });
     bridge.updateMatrixWorld(true);
@@ -199,13 +232,20 @@ describe("Cargo Ship Kit", () => {
   it("paints the hull name, draft marks and port of registry and carries a bulbous bow", async () => {
     const hull = await buildCargoShip("hull", { seed: 1, scale: 1, accent: "#ba843f" });
     hull.updateMatrixWorld(true);
+    for (const side of ["port", "starboard"]) {
+      const bower = hull.getObjectByName(`${side}-bower-anchor`);
+      if (!bower) throw new Error(`Missing stowed ${side} anchor`);
+      const bounds = new Box3().setFromObject(bower);
+      expect(bounds.min.y).toBeGreaterThan(2.7);
+      expect(bounds.max.y).toBeGreaterThan(6);
+    }
     const paint = hull.getObjectByName("stencil");
     if (!paint) throw new Error("Missing hull lettering");
     const bounds = new Box3().setFromObject(paint);
     // Bow names on both sides, the transom name, and draft marks from 7.4 m to 11.2 m.
     expect(bounds.min.x).toBeLessThan(-17);
     expect(bounds.max.x).toBeGreaterThan(17);
-    expect(bounds.min.z).toBeCloseTo(-68.02, 1);
+    expect(bounds.min.z).toBeCloseTo(-97.02, 1);
     expect(bounds.max.z).toBeGreaterThan(87);
     expect(bounds.min.y).toBeLessThan(2.85);
     const [stem] = new Raycaster(
@@ -220,5 +260,41 @@ describe("Cargo Ship Kit", () => {
     const streaks = grime?.material as MeshStandardMaterial | undefined;
     expect(streaks?.transparent).toBe(true);
     expect(streaks?.map?.name).toBe("ambientCG Leaking012A color");
+  });
+});
+
+describe("Cargo ship steelwork", () => {
+  it("uses the alpha-masked rust scan at both pedestal welds", async () => {
+    const crane = await buildCargoShip("crane", { seed: 1, scale: 1, accent: "#ba843f" });
+    const rust = crane.children.find((child) => child.name === "grime") as Mesh | undefined;
+    expect(rust).toBeDefined();
+    if (!rust) throw new Error("Missing pedestal weathering");
+    expect((rust.material as MeshStandardMaterial).map?.name).toBe("ambientCG Leaking012A color");
+    const bounds = new Box3().setFromObject(rust);
+    expect(bounds.min.y).toBeLessThan(2);
+    expect(bounds.max.y).toBeCloseTo(4);
+  });
+
+  it("keeps the exposed windlass shaft round at foredeck inspection distance", async () => {
+    const deck = await buildCargoShip("foredeck", { seed: 1, scale: 1, accent: "#ba843f" });
+    deck.updateMatrixWorld(true);
+    const [shaft] = new Raycaster(
+      new Vector3(2.93, 3, 0),
+      new Vector3(0, -1, 0),
+      0,
+      2,
+    ).intersectObject(deck);
+    expect(shaft?.point.y).toBeCloseTo(1.31 + 0.23, 3);
+  });
+
+  it("welds the sloped handrail to its landing and supports its posts from the stringer", async () => {
+    const flight = await buildCargoShip("stairs", { seed: 1, scale: 1, accent: "#ba843f" });
+    flight.updateMatrixWorld(true);
+    const hitsRail = (y: number, z: number) =>
+      new Raycaster(new Vector3(0, y, z), new Vector3(1, 0, 0), 0, 1)
+        .intersectObject(flight)
+        .some(({ object }) => object.name === "safety");
+    expect(hitsRail(1.375 - 0.09, 0)).toBe(true);
+    expect(hitsRail(2.75 + 1.05, -2.59)).toBe(true);
   });
 });

@@ -12,19 +12,23 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(here, "../dist/index.js");
 // Built, and by a runtime import: a static import of src would make every source edit restart
 // the server, and the restarted server stops hearing the dist watcher below.
-const { proceduralEnvironmentSource } = (await import(
-  pathToFileURL(path.join(here, "../dist/asset-library.js")).href
-)) as typeof import("../src/asset-library.js");
-/** Config reloads share Node's module cache, so each import of the rebuilt dist needs a new version. */
+const api = path.join(here, "../dist/asset-library.js");
+const ready = path.join(here, "../dist/asset-library.ready");
+async function loadSource(version: number) {
+  const { proceduralEnvironmentSource } = (await import(
+    `${pathToFileURL(api).href}?v=${version}`
+  )) as typeof import("../src/asset-library.js");
+  return proceduralEnvironmentSource({
+    root: here,
+    cargoShipPreview: "/cargo-ship.html",
+    cache: path.join(here, ".cache"),
+    load: () => import(`${pathToFileURL(dist).href}?v=${version}`),
+    client: path.join(here, "../src/asset-library-client.ts"),
+  });
+}
 let version = Date.now();
-const source = proceduralEnvironmentSource({
-  root: here,
-  cargoShipPreview: "/cargo-ship.html",
-  cache: path.join(here, ".cache"),
-  // The package's built bake functions, so the library shows exactly what a game gets.
-  load: () => import(`${pathToFileURL(dist).href}?v=${version}`),
-  client: path.join(here, "../src/asset-library-client.ts"),
-});
+const initial = await loadSource(version);
+let current = Promise.resolve(initial);
 
 export default defineConfig({
   root: here,
@@ -38,15 +42,26 @@ export default defineConfig({
       cloudflare: true,
       sources: [
         {
-          ...source,
+          ...initial,
+          catalog: async () => (await current).catalog(),
+          handle: async (...args) => (await current).handle(...args),
           // Live: `tsup --watch` rewrites dist; drop every bake and reload the page on the new code.
           configureServer(server) {
             // The folder, not the file: tsup deletes and rewrites dist, and a lone file watch ends there.
             server.watcher.add(path.dirname(dist));
             server.watcher.on("all", (event, changed) => {
-              if (changed !== dist || event === "unlink") return;
-              version++;
-              void source.reset().then(() => server.ws.send({ type: "full-reload" }));
+              if (changed !== ready || event === "unlink") return;
+              const next = ++version;
+              current = current
+                .then(
+                  (source) => source.reset(),
+                  () => {},
+                )
+                .then(() => loadSource(next));
+              void current.then(
+                () => server.ws.send({ type: "full-reload" }),
+                (error: unknown) => console.error("Asset Library rebuild failed", error),
+              );
             });
           },
         },
