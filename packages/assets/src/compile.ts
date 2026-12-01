@@ -185,6 +185,17 @@ function isAccountedSharedImage(value: unknown): value is ISharedImageManifestEn
 export async function compileAssets(
   options: IAssetCompileOptions = {},
 ): Promise<IAssetCompileResult> {
+  return compileAssetsInternal(options);
+}
+
+export interface IAssetCookOptions extends IAssetCompileOptions {
+  /** Run worker-compatible passes in a worker even when concurrency is one. */
+  readonly offloadPasses?: boolean;
+}
+
+export async function compileAssetsInternal(
+  options: IAssetCookOptions,
+): Promise<IAssetCompileResult> {
   if (options.modelTranscoderBytes !== undefined) return compileOnce(options);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const manifestPath = path.join(resolveLayout(cwd, options).outputRoot, MANIFEST_NAME);
@@ -202,7 +213,7 @@ export async function compileAssets(
   return { ...second, written: result.written + second.written };
 }
 
-async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompileResult> {
+async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileResult> {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const layout = resolveLayout(cwd, options);
   const receiptPath = path.join(layout.outputRoot, RECEIPT_NAME);
@@ -363,7 +374,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
    * It was unconditional first, and that hung `threenative build` for every project shipping
    * `assets: { models: "none", textures: "none" }` — every template that targets mobile. With both
    * set to "none" the built-in chain is *empty*, and an empty `passSpecs` is what tells the driver
-   * not to create a worker pool at all (`layout.passSpecs.length > 0 && concurrency > 1`). One
+   * not to create a worker pool at all. One
    * unconditional no-op pass flipped that to a pool for a chain that can never do anything, and
    * `threenative build --target web` finished its work and then never exited — 45 minutes to a
    * job timeout in CI, reproduced locally at exit code 124.
@@ -584,7 +595,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   // serialisable mirror and runs sequential.
   const concurrency = resolveConcurrency(options.concurrency ?? layout.concurrency);
   const pool =
-    activePassSpecs.length > 0 && concurrency > 1
+    activePassSpecs.length > 0 && (concurrency > 1 || options.offloadPasses === true)
       ? createPassPool(concurrency, activePassSpecs, layout.outputRoot)
       : undefined;
 

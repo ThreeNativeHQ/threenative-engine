@@ -1,7 +1,11 @@
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { type IAssetCompileOptions, compileAssets } from "./compile.js";
+import {
+  type IAssetCompileOptions,
+  type IAssetCookOptions,
+  compileAssetsInternal,
+} from "./compile.js";
 import type { IPassCostRow } from "./report.js";
 
 /**
@@ -72,13 +76,14 @@ function messageOf(error: unknown): string {
 export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle {
   const { debounceMs, onChange, ...compileOverrides } = options;
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  // Every option but the two watch-only ones is the compiler's and is forwarded whole, so a dev
-  // loop cooking for a platform or under a concurrency bound cooks exactly what its build does.
+  // Forward compiler options so a dev loop cooking for a platform or under a concurrency bound
+  // cooks exactly what its build does. Keep built-in passes off Vite's event loop.
   // A dev loop is a web page, and absent decoders means the default web engine's, which decodes
   // neither KTX2 nor Meshopt: a pre-0.3.5 vite config names none and must still cook loadable
   // models. `threenative build` cooks the same for a game that names no engine.
-  const compileOptions: IAssetCompileOptions = {
+  const compileOptions: IAssetCookOptions = {
     ...compileOverrides,
+    offloadPasses: true,
     runtimeDecoders: compileOverrides.runtimeDecoders ?? { ktx2: false, meshopt: false },
     cwd,
   };
@@ -139,7 +144,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
 
   const flush = async (batch: readonly string[]): Promise<void> => {
     try {
-      const result = await compileAssets(compileOptions);
+      const result = await compileAssetsInternal(compileOptions);
       // The receipt names the source of every file the cook owns, so a saved path it excluded —
       // or one deleted again before the burst settled — is not announced as compiled.
       const cooked = new Set(
@@ -197,7 +202,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
 
   const ready = (async () => {
     try {
-      await compileAssets(compileOptions);
+      await compileAssetsInternal(compileOptions);
     } catch (error) {
       logFailure(`initial compile failed: ${messageOf(error)}`);
     }
