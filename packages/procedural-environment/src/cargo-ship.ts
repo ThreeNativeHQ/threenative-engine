@@ -351,7 +351,7 @@ function rails(parts: Parts, x0: number, z0: number, x1: number, z1: number, y: 
 }
 
 // +Z is bow, with the main deck at +7 m above the design waterline.
-const stations = [
+const baseStations = [
   [-68, 10.1],
   [-66, 13.1],
   [-62, 15.8],
@@ -375,11 +375,27 @@ const stations = [
   [67, 1.8],
   [68, 0.36],
 ] as const;
+type Station = readonly [z: number, halfBeam: number];
+/** The cargo section from bayStart to bayEnd repeats once ahead of itself to give a 176 m ship. */
+const cargoBay = 40;
+const bayStart = -6;
+const bayEnd = 34;
+/** Moves a z laid out on the 136 m ship forward when it lies on the bow side of the inserted bay. */
+const fore = (z: number) => (z >= bayEnd ? z + cargoBay : z);
+/** Copies of a z in the repeated band: itself, and once more ahead of the band. */
+const bay = (z: number) => (z >= bayStart && z < bayEnd ? [z, z + cargoBay] : [fore(z)]);
+const stations: readonly Station[] = [
+  ...baseStations.map(([z, width]): Station => [fore(z), width]),
+  ...baseStations
+    .filter(([z]) => z >= bayStart && z < bayEnd)
+    .map(([z, width]): Station => [z + cargoBay, width]),
+].sort((a, b) => a[0] - b[0]);
+const stern = baseStations[0];
 
 /** Half beam of the vertical hull side (y 2.7 to 7) at a station. */
 function halfBeam(z: number): number {
   for (const [n, [z1, w1]] of stations.slice(1).entries()) {
-    const [z0, w0] = stations[n] as (typeof stations)[number];
+    const [z0, w0] = stations[n] as Station;
     if (z <= z1) return w0 + ((w1 - w0) * (Math.max(z, z0) - z0)) / (z1 - z0);
   }
   return stations[stations.length - 1]?.[1] ?? 0;
@@ -495,9 +511,9 @@ function hullSide(side: number, z: number, y: number): Surface {
 
 function hullLivery(parts: Parts): void {
   for (const side of [-1, 1]) {
-    lettering(parts, "ATLANTIK", 1.5, hullSide(side, 42.5, 5.35));
+    lettering(parts, "ATLANTIK", 1.5, hullSide(side, fore(42.5), 5.35));
     // Draft marks from the keel at -4.6 m: metre numbers with an M and even decimetres between.
-    for (const z of [35.2, 3]) {
+    for (const z of [fore(35.2), 3]) {
       for (let tenths = 74; tenths <= 112; tenths += 2) {
         const metre = tenths % 10 === 0;
         const height = metre ? 0.2 : 0.1;
@@ -509,26 +525,22 @@ function hullLivery(parts: Parts): void {
   // Name and port of registry across the flat transom.
   const transom =
     (y: number): Surface =>
-    (offset) => [new Vector3(-offset, y, stations[0][0] - 0.006), new Vector3(-1, 0, 0)];
+    (offset) => [new Vector3(-offset, y, stern[0] - 0.006), new Vector3(-1, 0, 0)];
   lettering(parts, "ATLANTIK", 1.2, transom(5.3));
   lettering(parts, "VALLETTA", 0.75, transom(3.85));
 }
 
-function hullRailAndSeams(
-  parts: Parts,
-  before: (typeof stations)[number],
-  after: (typeof stations)[number],
-): void {
+function hullRailAndSeams(parts: Parts, before: Station, after: Station): void {
   for (const side of [-1, 1]) {
     const [x, , z] = [side * before[1], deckHeight, before[0]];
     const [nextX, , nextZ] = [side * after[1], deckHeight, after[0]];
     rails(parts, x * 0.98, z, nextX * 0.98, nextZ, deckHeight);
-    if (before[0] < 37)
+    if (before[0] < fore(37))
       beam(parts, "seam", [x * 1.001, 1.65, z], [nextX * 1.001, 1.65, nextZ], 0.06);
     // A plate strake seam between draft marks, broken at the starboard hull doors.
-    if (before[0] < 37 && !(side === 1 && [-10, 12].includes(z)))
+    if (before[0] < fore(37) && !(side === 1 && [-10, 12].includes(z)))
       beam(parts, "seam", [x * 1.001, 3.95, z], [nextX * 1.001, 3.95, nextZ], 0.05);
-    if (before[0] >= -60 && before[0] <= 37) {
+    if (before[0] >= -60 && before[0] <= fore(37)) {
       beam(parts, "seam", [x * 1.001, 0.85, z], [x * 1.001, 2.66, z], 0.055);
       if (!(side === 1 && [-10, -2, 12, 20].includes(z)))
         beam(parts, "seam", [x * 1.001, 2.75, z], [x * 1.001, 6.83, z], 0.055);
@@ -558,16 +570,16 @@ function hull(palette: Palette): Group {
       target.uv.push((planar ? point[0] : point[1]) / 3.3, point[2] / 3.3);
     }
   };
-  const at = (station: (typeof stations)[number], ring: number, side: number): XYZ => {
+  const at = (station: Station, ring: number, side: number): XYZ => {
     const [z, width] = station;
     const [y, beam] = rings[ring] as (typeof rings)[number];
-    return [side * width * beam, y, z - Math.max(0, z - 38) * Math.max(0, 4 - y) * 0.049];
+    return [side * width * beam, y, z - Math.max(0, z - fore(38)) * Math.max(0, 4 - y) * 0.049];
   };
   for (const [n, after] of stations.slice(1).entries()) {
-    const before = stations[n] as (typeof stations)[number];
+    const before = stations[n] as Station;
     const aftStarboard = at(before, 5, 1);
     const forwardStarboard = at(after, 5, 1);
-    if (before[0] === 33.9) {
+    if (before[0] === 33.9 + cargoBay) {
       // Opening for the starboard companionway to the lower passage.
       aftStarboard[0] = forwardStarboard[0] = 13.72;
     }
@@ -597,8 +609,8 @@ function hull(palette: Palette): Group {
     hullRailAndSeams(parts, before, after);
   }
   for (let ring = 1; ring < rings.length; ring++) {
-    const stern = stations[0];
-    const bow = stations[stations.length - 1] as (typeof stations)[number];
+    // The module-level stern station.
+    const bow = stations[stations.length - 1] as Station;
     const slot = ring <= 2 ? "antifouling" : "hull";
     quad(
       slot,
@@ -628,11 +640,11 @@ function hull(palette: Palette): Group {
   const streaks: number[] = [];
   const streakUv: number[] = [];
   for (const [n, after] of stations.slice(1).entries()) {
-    const before = stations[n] as (typeof stations)[number];
-    if (after[0] > 34) break;
+    const before = stations[n] as Station;
+    if (after[0] > fore(34)) break;
     for (const side of [-1, 1]) {
       if (side === 1 && [-10, 12].includes(before[0])) continue;
-      const corner = ([z, width]: (typeof stations)[number], top: number): XYZ => [
+      const corner = ([z, width]: Station, top: number): XYZ => [
         side * (width + 0.008),
         top ? 6.95 : 2.75,
         z,
@@ -656,7 +668,7 @@ function hull(palette: Palette): Group {
   parts.add("grime", streakStrip);
   // Bulbous bow below the waterline. Its aft half stays inside the raked stem.
   const bulb = new SphereGeometry(1, 28, 16);
-  bulb.scale(1.9, 1.5, 5.2).translate(0, -2.95, 56.2);
+  bulb.scale(1.9, 1.5, 5.2).translate(0, -2.95, fore(56.2));
   // Match the hull's 3.3 m texture tile instead of one tile over the whole bulb.
   const bulbUv = bulb.getAttribute("uv");
   for (let n = 0; n < bulbUv.count; n++)
@@ -666,19 +678,19 @@ function hull(palette: Palette): Group {
   for (const side of [-1, 1]) {
     const hawse = new TorusGeometry(0.56, 0.13, 8, 16);
     hawse.rotateY(side * 0.69);
-    hawse.translate(side * 2.34, 4.82, 66.1);
+    hawse.translate(side * 2.34, 4.82, fore(66.1));
     parts.add("steel", hawse);
     for (let link = 0; link < 14; link++) {
       const shape = new TorusGeometry(0.21, 0.071, 6, 10);
       shape.scale(0.76, 1.26, 1);
       shape.rotateY(side * 0.71 + ((link % 2) * Math.PI) / 2);
-      shape.translate(side * (2.34 + link * 0.07), 4.75 - link * 0.37, 66.18 + link * 0.16);
+      shape.translate(side * (2.34 + link * 0.07), 4.75 - link * 0.37, fore(66.18) + link * 0.16);
       parts.add("steel", shape);
     }
   }
   const group = parts.finish("hull", palette);
   anchor(group, "waterline-origin", [0, 0, 0]);
-  anchor(group, "foredeck-mount", [0, deckHeight, 51]);
+  anchor(group, "foredeck-mount", [0, deckHeight, fore(51)]);
   anchor(group, "bridge-mount", [0, deckHeight, bridgeZ]);
   anchor(group, "crane-mount", [-11.7, deckHeight, 16]);
   anchor(group, "deck-origin", [0, deckHeight, 0]);
@@ -1953,8 +1965,9 @@ function assembly(
   const group = new Group();
   seat(group, hull(palette), [0, 0, 0]);
   seat(group, aft, [0, deckHeight, bridgeZ]);
-  seat(group, foredeck(palette), [0, deckHeight, 51]);
-  seat(group, crane(palette, 32), [-11.7, deckHeight, 16], 1.66);
+  seat(group, foredeck(palette), [0, deckHeight, fore(51)]);
+  const deckCrane = crane(palette, 32);
+  for (const z of bay(16)) seat(group, deckCrane, [-11.7, deckHeight, z], 1.66);
   seat(group, deckMark(palette, "A"), [3.1, deckHeight, -26], Math.PI / 2);
   seat(group, deckMark(palette, "B"), [-4.8, deckHeight, 16], Math.PI / 2);
   const cargo = hold(palette, true);
@@ -1965,36 +1978,38 @@ function assembly(
   seat(group, corridor(palette, 14), [14.7, lowerDeck, 5]);
   seat(group, corridor(palette, 7.9), [14.7, lowerDeck, 29.95]);
   seat(group, corridor(palette, 6), [14.7, lowerDeck, 23]);
+  seat(group, corridor(palette, cargoBay), [14.7, lowerDeck, 33.9 + cargoBay / 2]);
   const walkway = catwalk(palette);
   const companionway = stairs(palette);
   const dressing = new StaticKitMesh<Finish>();
-  for (const z of [-29, -19, -9, 1, 11, 21, 31]) {
+  for (const z of [-29, -19, -9, 1, 11, 21, 31].flatMap(bay)) {
     seat(group, walkway, [-15.0, 9.75, z]);
     for (const x of [-15.7, -13.7]) {
       beam(dressing, "steel", [x, 7.01, z - 3.55], [x, 9.75, z - 3.55], 0.17);
       beam(dressing, "steel", [x, 7.01, z + 3.55], [x, 9.75, z - 3.55], 0.13);
     }
   }
-  for (const z of [-21, -11, -1, 9, 19, 29]) seat(group, walkway, [14.77, 9.75, z]);
-  seat(group, companionway, [-15.0, deckHeight, 38.6]);
+  for (const z of [-21, -11, -1, 9, 19, 29].flatMap(bay)) seat(group, walkway, [14.77, 9.75, z]);
+  seat(group, companionway, [-15.0, deckHeight, fore(38.6)]);
   seat(group, companionway, [-15.0, deckHeight, -36.6], Math.PI);
-  seat(group, companionway, [14.77, deckHeight, 36.6]);
+  seat(group, companionway, [14.77, deckHeight, fore(36.6)]);
   seat(group, companionway, [14.77, deckHeight, -28.6], Math.PI);
   const aftStair = stairs(palette, 4.1);
   for (const x of [-11.2, 11.2]) seat(group, aftStair, [x, deckHeight, -32.1]);
-  seat(group, companionway, [14.7, lowerDeck, 36.5], Math.PI).scale.y =
+  seat(group, companionway, [14.7, lowerDeck, fore(36.5)], Math.PI).scale.y =
     (deckHeight - lowerDeck) / 2.75;
   // Guard and coaming around the starboard deck opening over the lower flight. Its forward end is the way in.
   // Forward of z 37.2 the flight handrail guards the edge.
-  rails(dressing, 13.72, 33.9, 13.72, 37.2, deckHeight);
-  rails(dressing, 13.72, 33.9, 17.0, 33.9, deckHeight);
-  dressing.block("steel", [0.06, 0.25, 5.2], [13.72, deckHeight + 0.125, 36.5], 0.01);
-  dressing.block("steel", [3.28, 0.25, 0.06], [15.36, deckHeight + 0.125, 33.9], 0.01);
+  const well = 33.9 + cargoBay;
+  rails(dressing, 13.72, well, 13.72, well + 3.3, deckHeight);
+  rails(dressing, 13.72, well, 17.0, well, deckHeight);
+  dressing.block("steel", [0.06, 0.25, 5.2], [13.72, deckHeight + 0.125, well + 2.6], 0.01);
+  dressing.block("steel", [3.28, 0.25, 0.06], [15.36, deckHeight + 0.125, well], 0.01);
   // Each flight's handrails step out to the wider catwalk rails at its top landing.
   for (const [x, z] of [
-    [-15, 36],
+    [-15, fore(36)],
     [-15, -34],
-    [14.77, 34],
+    [14.77, fore(34)],
     [14.77, -26],
   ] as const)
     for (const side of [-1, 1])
@@ -2054,31 +2069,49 @@ function assembly(
     [10.85, -15.1, 2, true],
     [0.9, 22.8, 1, false, Math.PI / 2],
   ] as const;
-  for (const [n, [x, z, color, stacked, yaw = 0]] of slots.entries()) {
-    const length = yaw ? 1 : 1.29;
-    const tiers = [color, (color + 2 + n) % colors.length, (color + 5 + n) % colors.length];
-    // A third tier on the inboard rows varies the skyline and stays clear of the crane boom.
-    const height = !stacked ? 1 : Math.abs(x) < 8 && (z < 7 || z > 26) && n % 3 !== 1 ? 3 : 2;
-    for (let tier = 0; tier < height; tier++) {
-      const box = containers[tiers[tier] ?? 0];
-      if (!box) throw new Error("Cargo layout has an invalid paint index");
-      seat(group, box, [x, deckHeight + tier * 2.65, z], yaw + tier * Math.PI).scale.z = length;
-    }
-    // Crossed lashing rods on each end of a stack hold the second tier's bottom corners.
-    if (height > 1 && !yaw) {
-      for (const end of [-1, 1]) {
-        const face = z + end * 2.99 * length;
-        for (const side of [-1, 1])
-          tube(
-            dressing,
-            "steel",
-            [x - side * 1.02, deckHeight + 0.05, face + end * 0.27],
-            [x + side * 1.14, deckHeight + 2.62, face + end * 0.04],
-            0.022,
-          );
+  // Originals first, then the repeated bay's copies wherever they clear every placed footprint.
+  const placed: { x: number; z: number; hx: number; hz: number }[] = [];
+  for (const pass of [0, 1])
+    for (const [n, [x, original, color, stacked, yaw = 0]] of slots.entries()) {
+      const z = bay(original)[pass];
+      if (z === undefined) continue;
+      const length = yaw ? 1 : 1.29;
+      const [hx, hz] = yaw ? [3.04, 1.22] : [1.22, 3.035 * length];
+      if (placed.some((o) => Math.abs(o.x - x) < o.hx + hx && Math.abs(o.z - z) < o.hz + hz))
+        continue;
+      placed.push({ x, z, hx, hz });
+      const paint = n + pass * 3;
+      const tiers = [
+        color,
+        (color + 2 + paint) % colors.length,
+        (color + 5 + paint) % colors.length,
+      ];
+      // A third tier on the inboard rows varies the skyline and stays clear of the crane boom.
+      const height = !stacked
+        ? 1
+        : Math.abs(x) < 8 && (original < 7 || original > 26) && n % 3 !== 1
+          ? 3
+          : 2;
+      for (let tier = 0; tier < height; tier++) {
+        const box = containers[tiers[tier] ?? 0];
+        if (!box) throw new Error("Cargo layout has an invalid paint index");
+        seat(group, box, [x, deckHeight + tier * 2.65, z], yaw + tier * Math.PI).scale.z = length;
+      }
+      // Crossed lashing rods on each end of a stack hold the second tier's bottom corners.
+      if (height > 1 && !yaw) {
+        for (const end of [-1, 1]) {
+          const face = z + end * 2.99 * length;
+          for (const side of [-1, 1])
+            tube(
+              dressing,
+              "steel",
+              [x - side * 1.02, deckHeight + 0.05, face + end * 0.27],
+              [x + side * 1.14, deckHeight + 2.62, face + end * 0.04],
+              0.022,
+            );
+        }
       }
     }
-  }
   const box = crate(palette);
   const drum = barrels(palette);
   for (const x of [-7.15, 7.15]) {
@@ -2109,23 +2142,24 @@ function assembly(
   ] as const;
   for (const [i, [x, z]] of crates.entries()) {
     const yaw = ((seed + i * 17) % 37) / 80;
-    seat(group, box, [x, deckHeight, z], yaw);
-    if (i % 2 === 0) seat(group, box, [x + 1.25, deckHeight, z], -yaw);
-    if (i % 3 === 0) seat(group, box, [x, deckHeight + 1.14, z], yaw);
-    if (i % 3 === 1) seat(group, drum, [x + 1.1, deckHeight, z + 0.65], yaw);
+    const at = fore(z);
+    seat(group, box, [x, deckHeight, at], yaw);
+    if (i % 2 === 0) seat(group, box, [x + 1.25, deckHeight, at], -yaw);
+    if (i % 3 === 0) seat(group, box, [x, deckHeight + 1.14, at], yaw);
+    if (i % 3 === 1) seat(group, drum, [x + 1.1, deckHeight, at + 0.65], yaw);
   }
-  for (let z = -31; z < 42; z += 2.2) {
+  for (let z = -31; z < fore(42); z += 2.2) {
     for (const x of [-11.9, 12.1])
       dressing.block("safety", [0.09, 0.012, 0.87], [x, deckHeight + 0.012, z], 0);
   }
   for (const side of [-1, 1]) {
-    for (const z of [-31, -21, -11, -1, 9, 19, 29, 42, 50, 57]) {
-      const x = side * Math.min(16.8, 16.8 - Math.max(0, z - 42) * 0.5);
+    for (const z of [-31, -21, -11, -1, 9, 19, 29, 42, 50, 57].flatMap(bay)) {
+      const x = side * Math.min(16.8, 16.8 - Math.max(0, z - fore(42)) * 0.5);
       dressing.block("lamp", [0.22, 0.13, 0.47], [x, deckHeight + 0.66, z], 0);
       dressing.block("steel", [0.18, 0.71, 0.23], [x, deckHeight + 0.355, z], 0);
     }
-    for (const z of [-61, -46, 48, 59]) {
-      const x = side * (z > 54 ? 6.3 : 13.5);
+    for (const z of [-61, -46, 48, 59].map(fore)) {
+      const x = side * (z > fore(54) ? 6.3 : 13.5);
       tube(dressing, "seam", [x, deckHeight, z], [x, deckHeight + 0.92, z], 0.43);
       tube(dressing, "safety", [x, deckHeight + 0.82, z], [x, deckHeight + 0.94, z], 0.45);
     }
