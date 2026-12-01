@@ -73,7 +73,7 @@ describe("seed-cf-procedural-catalog", () => {
     expect(Math.max(...colors)).toBeLessThanOrEqual(1);
   });
 
-  it("validates every seed and uploads one with the operator token", async () => {
+  it("validates every seed and uploads one with the operator token and its picture", async () => {
     const all = await seeds();
     expect(all.map((seed) => seed.slug)).toEqual(
       expect.arrayContaining(["wolf-grey", "floor-fern-0", "floor-log-1"]),
@@ -90,13 +90,22 @@ describe("seed-cf-procedural-catalog", () => {
     }) as unknown as typeof fetch;
     const fern = all.find((seed) => seed.slug === "floor-fern-0");
     if (fern === undefined) throw new Error("no fern seed");
-    expect(await upload(fern, "http://127.0.0.1:8787", "ops", fake)).toEqual({
+    // PRD-150: the row keeps the picture the seeder drew, base64, beside the model.
+    expect(
+      await upload({ ...fern, preview: Buffer.from("png") }, "http://127.0.0.1:8787", "ops", fake),
+    ).toEqual({
       id: "id-1",
       updated: false,
     });
     expect(sent[0]).toMatchObject({
       auth: "Bearer ops",
-      body: { license: "CC0-1.0", origin: "procedural", slug: "floor-fern-0", type: "model" },
+      body: {
+        license: "CC0-1.0",
+        origin: "procedural",
+        previewBase64: "cG5n",
+        slug: "floor-fern-0",
+        type: "model",
+      },
       url: `http://127.0.0.1:8787${OPS_PATH}`,
     });
     expect(Buffer.from(String(sent[0]?.body.glbBase64), "base64")).toEqual(Buffer.from(fern.bytes));
