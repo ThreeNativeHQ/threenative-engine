@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { defineConfig } from "tsup";
 
 // A watch rebuild must not empty dist: the asset library imports it while tsup writes.
@@ -8,6 +9,8 @@ export default defineConfig([
     format: ["esm"],
     target: "es2022",
     dts: true,
+    // A dist file change fires during its write. Reload only after all server bundles finish.
+    onSuccess: clean ? undefined : () => writeFile("dist/asset-library.ready", String(Date.now())),
     splitting: false,
     clean,
     treeshake: true,
