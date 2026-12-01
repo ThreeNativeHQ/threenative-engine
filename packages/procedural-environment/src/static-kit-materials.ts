@@ -58,6 +58,34 @@ export async function staticKitTexture(
   return map;
 }
 
+// Repository bakes use local source scans. Published installs fetch the identical kit
+// textures on demand, so authors who use other kits do not download them with npm.
+const KIT_SCAN_SOURCE =
+  "https://raw.githubusercontent.com/ThreeNativeHQ/threenative-engine/3d5b717fb79952c97841feadbd9d4271cc6bfbb2/";
+const downloadedKitScans = new Map<string, Promise<Buffer>>();
+
+export async function readKitScan(name: string): Promise<Buffer> {
+  try {
+    return await readFile(new URL(`../scans/kits/${name}`, import.meta.url));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  let pending = downloadedKitScans.get(name);
+  if (!pending) {
+    pending = fetch(new URL(name, KIT_SCAN_SOURCE), { signal: AbortSignal.timeout(20_000) })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Kit scan ${name}: HTTP ${response.status}`);
+        return Buffer.from(await response.arrayBuffer());
+      })
+      .catch((error: unknown) => {
+        downloadedKitScans.delete(name);
+        throw error;
+      });
+    downloadedKitScans.set(name, pending);
+  }
+  return pending;
+}
+
 export async function resolveWoodFinish(finish = defaultWoodFinish): Promise<{
   maps?: IFurnitureWoodMaps;
   suffix: string;

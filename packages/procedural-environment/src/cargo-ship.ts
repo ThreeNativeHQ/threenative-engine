@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { createCanvas } from "@napi-rs/canvas";
 import {
   Box3,
@@ -27,6 +26,7 @@ import { cargoShipGlyphs } from "./cargo-ship-glyphs.js";
 import { buildLogistics } from "./logistics.js";
 import {
   type IStaticKitMaterialOptions,
+  readKitScan,
   resolveWoodFinish,
   staticKitTexture,
 } from "./static-kit-materials.js";
@@ -147,7 +147,7 @@ const bridgeZ = -48;
 
 async function scan(asset: string, kind: "color" | "normal" | "rough", source = "Poly Haven") {
   return staticKitTexture(
-    await readFile(new URL(`../scans/${asset}-${kind}.webp`, import.meta.url)),
+    await readKitScan(`${asset}-${kind}.webp`),
     kind === "color",
     `${source} ${asset} ${kind}`,
   );
