@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { Raycaster, Vector3 } from "three";
+import { Box3, Raycaster, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { buildCargoShip } from "../src/cargo-ship.js";
@@ -193,5 +193,26 @@ describe("Cargo Ship Kit", () => {
     expect(front(3.15, 0.94)).toBeCloseTo(9.8, 2);
     expect(front(3.15, 0.36)).toBeCloseTo(9.53, 2);
     expect(front(3.465, 0.69)).toBeGreaterThan(9.57);
+  });
+
+  it("paints the hull name, draft marks and port of registry and carries a bulbous bow", async () => {
+    const hull = await buildCargoShip("hull", { seed: 1, scale: 1, accent: "#ba843f" });
+    hull.updateMatrixWorld(true);
+    const paint = hull.getObjectByName("stencil");
+    if (!paint) throw new Error("Missing hull lettering");
+    const bounds = new Box3().setFromObject(paint);
+    // Bow names on both sides, the transom name, and draft marks from 7.4 m to 11.2 m.
+    expect(bounds.min.x).toBeLessThan(-17);
+    expect(bounds.max.x).toBeGreaterThan(17);
+    expect(bounds.min.z).toBeCloseTo(-68.02, 1);
+    expect(bounds.max.z).toBeGreaterThan(47);
+    expect(bounds.min.y).toBeLessThan(2.85);
+    const [stem] = new Raycaster(
+      new Vector3(0, -2.95, 75),
+      new Vector3(0, 0, -1),
+      0,
+      30,
+    ).intersectObject(hull);
+    expect(stem?.point.z).toBeGreaterThan(61);
   });
 });
