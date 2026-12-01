@@ -7,6 +7,7 @@ import {
   ExtrudeGeometry,
   Float32BufferAttribute,
   Group,
+  Matrix4,
   MeshStandardMaterial,
   Object3D,
   Path,
@@ -353,6 +354,144 @@ const stations = [
   [68, 0.36],
 ] as const;
 
+/** Half beam of the vertical hull side (y 2.7 to 7) at a station. */
+function halfBeam(z: number): number {
+  for (const [n, [z1, w1]] of stations.slice(1).entries()) {
+    const [z0, w0] = stations[n] as (typeof stations)[number];
+    if (z <= z1) return w0 + ((w1 - w0) * (Math.max(z, z0) - z0)) / (z1 - z0);
+  }
+  return stations[stations.length - 1]?.[1] ?? 0;
+}
+
+// Painted hull letters as straight strokes on a unit-high grid: x0, y0, x1, y1.
+type Stroke = readonly [number, number, number, number];
+const segments: Record<string, Stroke> = {
+  a: [0, 1, 0.5, 1],
+  b: [0.5, 1, 0.5, 0.5],
+  c: [0.5, 0.5, 0.5, 0],
+  d: [0, 0, 0.5, 0],
+  e: [0, 0.5, 0, 0],
+  f: [0, 1, 0, 0.5],
+  g: [0, 0.5, 0.5, 0.5],
+};
+const digits = [
+  "abcdef",
+  "bc",
+  "abdeg",
+  "abcdg",
+  "bcfg",
+  "acdfg",
+  "acdefg",
+  "abc",
+  "abcdefg",
+  "abcdfg",
+];
+const glyphs: Record<string, readonly Stroke[]> = {
+  A: [
+    [0, 0, 0.35, 1],
+    [0.35, 1, 0.7, 0],
+    [0.15, 0.36, 0.55, 0.36],
+  ],
+  E: [
+    [0, 0, 0, 1],
+    [0, 1, 0.58, 1],
+    [0, 0.5, 0.5, 0.5],
+    [0, 0, 0.58, 0],
+  ],
+  I: [[0, 0, 0, 1]],
+  K: [
+    [0, 0, 0, 1],
+    [0, 0.42, 0.62, 1],
+    [0.22, 0.62, 0.66, 0],
+  ],
+  L: [
+    [0, 1, 0, 0],
+    [0, 0, 0.56, 0],
+  ],
+  M: [
+    [0, 0, 0, 1],
+    [0, 1, 0.4, 0.36],
+    [0.4, 0.36, 0.8, 1],
+    [0.8, 1, 0.8, 0],
+  ],
+  N: [
+    [0, 0, 0, 1],
+    [0, 1, 0.66, 0],
+    [0.66, 0, 0.66, 1],
+  ],
+  T: [
+    [0, 1, 0.7, 1],
+    [0.35, 1, 0.35, 0],
+  ],
+  V: [
+    [0, 1, 0.35, 0],
+    [0.35, 0, 0.7, 1],
+  ],
+  ...Object.fromEntries(
+    digits.map((on, n) => [String(n), [...on].map((id) => segments[id] as Stroke)]),
+  ),
+};
+
+/** A surface point and the reading direction at an offset in metres from the text center. */
+type Surface = (offset: number) => readonly [Vector3, Vector3];
+
+/** Paints `text` centered on a surface, `height` metres tall, one tangent plane per glyph. */
+function lettering(parts: Parts, text: string, height: number, surface: Surface): void {
+  const weight = 0.14;
+  const gap = 0.3;
+  const glyphWidth = (char: string) =>
+    char === " " ? 0.5 : Math.max(...(glyphs[char] ?? []).flatMap(([x0, , x1]) => [x0, x1]));
+  const total = [...text].reduce((sum, char) => sum + glyphWidth(char) + gap, -gap);
+  const up = new Vector3(0, 1, 0);
+  let left = -total / 2;
+  for (const char of text) {
+    const width = glyphWidth(char);
+    const strokes = glyphs[char];
+    if (char !== " " && !strokes) throw new Error(`Hull lettering has no glyph for "${char}"`);
+    const [point, along] = surface((left + width / 2) * height);
+    const u = along.clone().normalize();
+    const basis = new Matrix4().makeBasis(u, up, u.clone().cross(up)).setPosition(point);
+    for (const [x0, y0, x1, y1] of strokes ?? []) {
+      const length = Math.hypot(x1 - x0, y1 - y0) * height;
+      const stroke = new BoxGeometry(length + weight * height, weight * height, 0.03);
+      stroke.rotateZ(Math.atan2(y1 - y0, x1 - x0));
+      stroke.translate(((x0 + x1) / 2 - width / 2) * height, ((y0 + y1) / 2 - 0.5) * height, 0);
+      parts.add("stencil", stroke.applyMatrix4(basis));
+    }
+    left += width + gap;
+  }
+}
+
+/** The vertical hull side: starboard text reads toward the stern, port text toward the bow. */
+function hullSide(side: number, z: number, y: number): Surface {
+  return (offset) => {
+    const at = z - side * offset;
+    const slope = halfBeam(at + 0.25) - halfBeam(at - 0.25);
+    return [new Vector3(side * (halfBeam(at) + 0.006), y, at), new Vector3(-2 * slope, 0, -side)];
+  };
+}
+
+function hullLivery(parts: Parts): void {
+  for (const side of [-1, 1]) {
+    lettering(parts, "ATLANTIK", 1.5, hullSide(side, 42.5, 5.35));
+    // Draft marks from the keel at -4.6 m: metre numbers with an M and even decimetres between.
+    for (const z of [35.2, 3]) {
+      for (let tenths = 74; tenths <= 112; tenths += 2) {
+        const metre = tenths % 10 === 0;
+        const height = metre ? 0.2 : 0.1;
+        const label = metre ? `${tenths / 10}M` : String(tenths % 10);
+        lettering(parts, label, height, hullSide(side, z, tenths / 10 - 4.6 + height / 2));
+      }
+    }
+  }
+  // Name and port of registry across the flat transom.
+  const transom =
+    (y: number): Surface =>
+    (offset) => [new Vector3(-offset, y, stations[0][0] - 0.006), new Vector3(-1, 0, 0)];
+  lettering(parts, "ATLANTIK", 1.2, transom(5.3));
+  lettering(parts, "VALLETTA", 0.75, transom(3.85));
+}
+
 function hullRailAndSeams(
   parts: Parts,
   before: (typeof stations)[number],
@@ -364,6 +503,9 @@ function hullRailAndSeams(
     rails(parts, x * 0.98, z, nextX * 0.98, nextZ, deckHeight);
     if (before[0] < 37)
       beam(parts, "seam", [x * 1.001, 1.65, z], [nextX * 1.001, 1.65, nextZ], 0.06);
+    // A plate strake seam between draft marks, broken at the starboard hull doors.
+    if (before[0] < 37 && !(side === 1 && [-10, 12].includes(z)))
+      beam(parts, "seam", [x * 1.001, 3.95, z], [nextX * 1.001, 3.95, nextZ], 0.05);
     if (before[0] >= -60 && before[0] <= 37) {
       beam(parts, "seam", [x * 1.001, 0.85, z], [x * 1.001, 2.66, z], 0.055);
       if (!(side === 1 && [-10, -2, 12, 20].includes(z)))
@@ -460,6 +602,15 @@ function hull(palette: Palette): Group {
     shape.computeVertexNormals();
     parts.add(slot as keyof typeof sides, shape);
   }
+  // Bulbous bow below the waterline. Its aft half stays inside the raked stem.
+  const bulb = new SphereGeometry(1, 28, 16);
+  bulb.scale(1.9, 1.5, 5.2).translate(0, -2.95, 56.2);
+  // Match the hull's 3.3 m texture tile instead of one tile over the whole bulb.
+  const bulbUv = bulb.getAttribute("uv");
+  for (let n = 0; n < bulbUv.count; n++)
+    bulbUv.setXY(n, bulbUv.getX(n) * 4.5, bulbUv.getY(n) * 1.5);
+  parts.add("antifouling", bulb);
+  hullLivery(parts);
   for (const side of [-1, 1]) {
     const hawse = new TorusGeometry(0.56, 0.13, 8, 16);
     hawse.rotateY(side * 0.69);
@@ -1410,6 +1561,9 @@ function bridgeRoof(palette: Palette): Group {
   roof.block("steel", [5.63, 0.32, 4.4], [5.7, 10.26, -8.75], 0.035);
   roof.block("red", [4.57, 6.14, 4.18], [5.7, 13.48, -8.75], 0.085);
   roof.block("seam", [4.82, 2.08, 4.34], [5.7, 17.56, -8.75], 0.075);
+  // Livery band above the starboard louver: white paint with the safety accent stripe.
+  roof.block("cream", [4.6, 0.76, 4.21], [5.7, 16.02, -8.75], 0.06);
+  roof.block("safety", [4.62, 0.17, 4.23], [5.7, 16.02, -8.75], 0.03);
   roof.block("red", [0.105, 1.59, 2.64], [7.99, 14.76, -8.74], 0.025);
   roof.block("seam", [0.09, 1.41, 2.44], [8.05, 14.76, -8.74], 0.018);
   for (let y = 14.14; y < 15.41; y += 0.15)
@@ -1734,7 +1888,16 @@ function assembly(
   seat(group, companionway, [14.7, lowerDeck, 36.5], Math.PI).scale.y =
     (deckHeight - lowerDeck) / 2.75;
   // A cutout next to the lower stair is provided by the open deck edge. The lower route remains inside the beam.
-  const colors = ["#9d4e3b", "#4d657e", "#4b6557", "#7b7665", "#854638"];
+  const colors = [
+    "#9d4e3b",
+    "#4d657e",
+    "#4b6557",
+    "#7b7665",
+    "#854638",
+    "#2c5684",
+    "#b9b6ac",
+    "#c06a2c",
+  ];
   const containers = colors.map((color) => loadContainer(color));
   // Adjoining rows shape the loading aisles. Their gaps align at the center and both marked pads.
   const slots = [
@@ -1772,13 +1935,16 @@ function assembly(
     [10.85, -15.1, 2, true],
     [0.9, 22.8, 1, false, Math.PI / 2],
   ] as const;
-  for (const [x, z, color, stacked, yaw = 0] of slots) {
+  for (const [n, [x, z, color, stacked, yaw = 0]] of slots.entries()) {
     const length = yaw ? 1 : 1.29;
-    const lower = containers[color];
-    const upper = containers[(color + 2) % colors.length];
-    if (!lower || !upper) throw new Error("Cargo layout has an invalid paint index");
-    seat(group, lower, [x, deckHeight, z], yaw).scale.z = length;
-    if (stacked) seat(group, upper, [x, deckHeight + 2.65, z], yaw + Math.PI).scale.z = length;
+    const tiers = [color, (color + 2 + n) % colors.length, (color + 5 + n) % colors.length];
+    // A third tier on the inboard rows varies the skyline and stays clear of the crane boom.
+    const height = !stacked ? 1 : Math.abs(x) < 8 && (z < 7 || z > 26) && n % 3 !== 1 ? 3 : 2;
+    for (let tier = 0; tier < height; tier++) {
+      const box = containers[tiers[tier] ?? 0];
+      if (!box) throw new Error("Cargo layout has an invalid paint index");
+      seat(group, box, [x, deckHeight + tier * 2.65, z], yaw + tier * Math.PI).scale.z = length;
+    }
   }
   const box = crate(palette);
   const drum = barrels(palette);

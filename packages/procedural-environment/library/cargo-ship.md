@@ -15,6 +15,8 @@ In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Se
 
 Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adjusts the deck reflectivity.
 
+The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`.
+
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";
 
