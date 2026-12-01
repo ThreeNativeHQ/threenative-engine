@@ -11,11 +11,11 @@ Use the assembled ship to stage a maritime environment. Use its catwalks, stairs
 | Cargo hold and corridor | Connect the floor-level snap nodes. Open hold doors expose a 3.1 m passage. `hold-side-opening` faces starboard. |
 | Cargo and paint | Containers have named door hinges and a `stack-top` contact. Crates also expose `stack-top`. Choose the A or B deck marking with `mark`. |
 
-In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Open the assembled ship preview for exterior views, the deck entry and each furnished bridge interior.
+In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Select an element and open **Docs** for its material slots and exact bake call. Select **Walk on deck** on the assembled ship. Use WASD to move, click to look with the mouse, or turn with the arrow keys. Escape returns to the camera views. **Cargo layout** shows the working deck from the side.
 
 Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adds a rain sheen to the deck and hull. It is off by default, so the painted steel stays matte.
 
-The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`. Rust runs on the hull sides use the semi-transparent `grime` slot. Its texture alpha carries the streaks. Override its `color` to tint them, or its `map` to replace the streak pattern. Transverse lashing bridges span the container bays. The marked fore-and-aft inspection aisle passes underneath them. The forward bay uses shorter containers to clear the forecastle windlass and its two anchor chains.
+The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`. Rust runs on the hull sides use the semi-transparent `grime` slot. Its texture alpha carries the streaks. Override its `color` to tint them, or its `map` to replace the streak pattern. A single working crane holds a container on a four-point sling. A mixed block of short and long containers sits to starboard. Transverse stacks, partly unloaded crates and drum consignments frame the A and B aprons. Paths turn around the loads and connect to the forecastle, bridge stairs and side catwalks.
 
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";
@@ -45,3 +45,5 @@ The exterior finishes use three CC0 scans by Rob Tuytel.
 - Stair treads and hatch thresholds use [Metal Plate](https://polyhaven.com/a/metal_plate).
 
 The hull rust runs come from the CC0 decal [Leaking 012 A](https://ambientcg.com/a/Leaking012A) on ambientCG.
+
+The interior uses CC0 scans for its rubber deck, berth fabric and upholstered seating. [Rubber Tiles](https://polyhaven.com/a/rubber_tiles) · [Fabric Pattern 05](https://polyhaven.com/a/fabric_pattern_05) · [Fabric Leather 02](https://polyhaven.com/a/fabric_leather_02)

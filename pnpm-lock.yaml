@@ -1574,6 +1574,9 @@ importers:
       publint:
         specifier: 0.3.22
         version: 0.3.22
+      three-mesh-bvh:
+        specifier: 'catalog:'
+        version: 0.9.14(three@0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119))
       tsup:
         specifier: 8.5.1
         version: 8.5.1(patch_hash=b4f0a473e2b52caec71892373dd92a98b5ddafd7c125f0a861ceb7e5c422dfa7)(@typescript/typescript6@6.0.2)(jiti@2.7.0)(postcss@8.5.25)(tsx@4.23.5)(yaml@2.9.1)

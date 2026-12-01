@@ -20,7 +20,7 @@ async function loadSource(version: number) {
   )) as typeof import("../src/asset-library.js");
   return proceduralEnvironmentSource({
     root: here,
-    cargoShipPreview: "/cargo-ship.html",
+    cargoShipPreview: "/cargo-ship.html?walk=1",
     cache: path.join(here, ".cache"),
     load: () => import(`${pathToFileURL(dist).href}?v=${version}`),
     client: path.join(here, "../src/asset-library-client.ts"),

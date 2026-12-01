@@ -1037,7 +1037,7 @@ export function proceduralEnvironmentSource(
             ...entry,
             category: entry.category ?? tags.category,
             ...(entry.id === "cargo-ship-scene"
-              ? { backdrop: true, previewHref: options.cargoShipPreview }
+              ? { backdrop: true, previewHref: options.cargoShipPreview, previewLabel: "Walk on deck" }
               : {}),
             styleTags: [tags.style],
             settingTags: SETTING_OVERRIDES[entry.id] ?? tags.settings,

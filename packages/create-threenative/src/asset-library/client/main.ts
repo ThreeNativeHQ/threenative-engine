@@ -457,11 +457,6 @@ function renderDocs(element: IAssetElement, baked: IAssetReport, model: three.Ob
   ]);
   const call = baked.call ?? `await ${callFor(element)};`;
   const actions: HTMLElement[] = [copyButton(runtime ? "Copy code" : "Copy bake call", () => call)];
-  if (element.previewHref?.startsWith("/") && !element.previewHref.startsWith("//")) {
-    const preview = el("a", "tool w-auto justify-self-start px-2 text-ink", "Live ocean preview");
-    preview.href = element.previewHref;
-    actions.push(preview);
-  }
   const rawSave = (baked as { readonly save?: unknown }).save;
   if (typeof rawSave === "string") {
     const saveUrl = rawSave;
@@ -823,6 +818,14 @@ async function single(mine: number, element: IAssetElement): Promise<boolean | u
 
 async function show(): Promise<void> {
   const mine = ++token;
+  const preview = $("asset-preview") as HTMLAnchorElement;
+  const selected = route.id ? routeElement() : undefined;
+  const href = selected?.previewHref;
+  preview.hidden = !(href?.startsWith("/") && !href.startsWith("//"));
+  if (!preview.hidden && href) {
+    preview.href = href;
+    preview.textContent = selected?.previewLabel ?? "Open preview";
+  } else preview.removeAttribute("href");
   clear();
   fixedView = undefined;
   viewerHost.leave();

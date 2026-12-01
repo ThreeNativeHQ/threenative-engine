@@ -12,9 +12,11 @@ import {
   Vector3,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { EquirectangularReflectionMapping, WebGPURenderer } from "three/webgpu";
+import { shipWalker } from "./cargo-ship-walk.js";
 
 type Point = [number, number, number];
 interface IView {
@@ -26,6 +28,7 @@ const oblique: IView = { label: "Oblique", eye: [96, 68, 128], look: [0, 8, 16] 
 
 const views: Record<string, IView> = {
   oblique,
+  stowage: { label: "Cargo layout", eye: [65, 59, 13], look: [0, 7, 29] },
   overhead: { label: "Overhead", eye: [0.35, 160, 14], look: [0, 5, 14] },
   foredeck: { label: "Foredeck", eye: [7.6, 11.4, 96.5], look: [-0.6, 9.7, 90] },
   deck: { label: "Container aisle", eye: [5.32, 8.76, 31.6], look: [5.35, 8.75, 6] },
@@ -103,11 +106,27 @@ async function main(): Promise<void> {
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.24;
-  const moon = new DirectionalLight(0xb1cdff, 1.43);
-  moon.position.set(-29, 50, 49);
-  const deckFill = new DirectionalLight(0xd6dff0, 1.05);
+  const sun = new DirectionalLight(0xffd39e, 2.3);
+  sun.position.set(-75, 48, 81);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, {
+    left: -116,
+    right: 116,
+    top: 112,
+    bottom: -112,
+    near: 0.5,
+    far: 280,
+  });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = 0.025;
+  renderer.shadowMap.enabled = true;
+  // The ship and sun are static in the preview, including while the player walks.
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
+  const deckFill = new DirectionalLight(0xc4d7ec, 0.42);
   deckFill.position.set(48, 27, -14);
-  scene.add(moon, deckFill, new HemisphereLight(0xa5bcda, 0x585769, 0.76));
+  scene.add(sun, deckFill, new HemisphereLight(0xa5bcda, 0x565057, 0.68));
 
   const [ship, sky] = await Promise.all([
     loadShip(),
@@ -115,7 +134,10 @@ async function main(): Promise<void> {
   ]);
   sky.mapping = EquirectangularReflectionMapping;
   scene.environment = sky;
-  scene.environmentIntensity = 0.3;
+  scene.environmentIntensity = 0.46;
+  scene.background = sky;
+  scene.backgroundBlurriness = 0.08;
+  scene.backgroundIntensity = 0.55;
   scene.add(ship);
   ship.updateMatrixWorld(true);
 
@@ -124,6 +146,7 @@ async function main(): Promise<void> {
   ship.traverse((part) => {
     const mesh = part as Mesh;
     if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    mesh.castShadow = mesh.receiveShadow = true;
     const interior = mesh.material.name === "interior-lamp";
     const wall = mesh.material.name === "wall-lamp";
     if (!interior && !wall && mesh.material.name !== "lamp") return;
@@ -155,7 +178,79 @@ async function main(): Promise<void> {
     button.addEventListener("click", () => setView(key));
     nav.append(button);
   }
+  const walk = document.createElement("button");
+  walk.textContent = "Walk on deck";
+  nav.prepend(walk);
+  const mouse = new PointerLockControls(camera, canvas);
+  const keys = new Set<string>();
+  const forward = new Vector3();
+  const right = new Vector3();
+  const motion = new Vector3();
+  let move: ReturnType<typeof shipWalker> | undefined;
+  let previous = 0;
+  const spawn = () => {
+    camera.position.set(0, 8.65, -32);
+    camera.lookAt(0, 8.65, 0);
+  };
+  let walking = false;
+  const startWalk = () => {
+    walking = true;
+    controls.enabled = false;
+    nav.hidden = true;
+    spawn();
+    move ??= shipWalker(ship);
+    previous = performance.now();
+    status.textContent = "WASD to walk · Mouse to look · Esc for views";
+    status.hidden = false;
+    requestDraw();
+  };
+  const stopWalk = () => {
+    walking = false;
+    keys.clear();
+    controls.enabled = true;
+    nav.hidden = false;
+    setView(params.get("view") ?? "oblique");
+    requestDraw();
+  };
+  const keyboardLook = () => {
+    status.textContent = "WASD to walk · Left/right arrows to look · Esc for views";
+  };
+  walk.onclick = () => {
+    startWalk();
+    if (canvas.requestPointerLock) mouse.lock();
+    else keyboardLook();
+  };
+  canvas.addEventListener("click", () => {
+    if (walking && !mouse.isLocked && canvas.requestPointerLock) mouse.lock();
+  });
+  mouse.addEventListener("lock", () => {
+    status.textContent = "WASD to walk · Mouse to look · Esc for views";
+  });
+  mouse.addEventListener("unlock", stopWalk);
+  document.addEventListener("pointerlockerror", keyboardLook);
+  const movementKey = (event: KeyboardEvent) => {
+    if (walking && event.code === "Escape" && !mouse.isLocked) stopWalk();
+    if (
+      !walking ||
+      !["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(
+        event.code,
+      )
+    )
+      return;
+    event.preventDefault();
+    if (event.type === "keydown") keys.add(event.code);
+    else keys.delete(event.code);
+    requestDraw();
+  };
+  window.addEventListener("keydown", movementKey);
+  window.addEventListener("keyup", movementKey);
+  window.addEventListener("blur", () => keys.clear());
   setView(params.get("view") ?? "oblique");
+  if (params.has("walk")) {
+    controls.target.set(0, 8.65, 0);
+    spawn();
+    walk.focus();
+  }
   if (params.has("capture")) nav.hidden = true;
   let pendingFrame = 0;
   let frames = 0;
@@ -163,10 +258,32 @@ async function main(): Promise<void> {
     if (pendingFrame) return;
     pendingFrame = requestAnimationFrame(() => {
       pendingFrame = 0;
-      controls.update();
+      if (walking) {
+        const now = performance.now();
+        const dt = Math.min((now - previous) / 1000, 0.075);
+        previous = now;
+        if (!mouse.isLocked)
+          camera.rotateY(
+            dt * 1.8 * (Number(keys.has("ArrowLeft")) - Number(keys.has("ArrowRight"))),
+          );
+        camera.getWorldDirection(forward).setY(0).normalize();
+        right.crossVectors(forward, camera.up);
+        const pressed = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
+        motion
+          .copy(forward)
+          .multiplyScalar(pressed("KeyW", "ArrowUp") - pressed("KeyS", "ArrowDown"))
+          .addScaledVector(right, Number(keys.has("KeyD")) - Number(keys.has("KeyA")))
+          .normalize();
+        if (motion.lengthSq()) move?.(camera.position, motion.x * dt * 4.5, motion.z * dt * 4.5);
+        canvas.dataset.walkPosition = camera.position
+          .toArray()
+          .map((n) => n.toFixed(2))
+          .join(",");
+        if (keys.size) requestDraw();
+      } else controls.update();
       renderer.render(scene, camera);
       canvas.dataset.frames = String(++frames);
-      status.hidden = true;
+      status.hidden = !walking;
     });
   };
   const resize = () => {
@@ -183,7 +300,13 @@ async function main(): Promise<void> {
   renderer.render(scene, camera);
   await renderer.whenEnvironmentReady();
   redrawOnResize();
+  if (params.has("walk") && !params.has("capture")) {
+    startWalk();
+    keyboardLook();
+    if (canvas.requestPointerLock) status.textContent += " · Click scene for mouse look";
+  }
   controls.addEventListener("change", requestDraw);
+  mouse.addEventListener("change", requestDraw);
   window.addEventListener("resize", redrawOnResize);
   window.addEventListener(
     "pagehide",
@@ -191,6 +314,10 @@ async function main(): Promise<void> {
       cancelAnimationFrame(pendingFrame);
       window.removeEventListener("resize", redrawOnResize);
       controls.removeEventListener("change", requestDraw);
+      mouse.removeEventListener("change", requestDraw);
+      mouse.dispose();
+      window.removeEventListener("keydown", movementKey);
+      window.removeEventListener("keyup", movementKey);
       controls.dispose();
       sky.dispose();
       renderer.dispose();
