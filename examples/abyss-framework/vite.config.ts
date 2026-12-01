@@ -1,5 +1,5 @@
 import tailwindcss from "@tailwindcss/vite";
-import { watchAssets } from "@threenative/assets";
+import { compileAssets, watchAssets } from "@threenative/assets";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
@@ -10,14 +10,21 @@ import config from "./threenative.config.js";
  * does not need a rebuild. Serve-only by declaration: builds compile through `threenative build`.
  */
 function assetsWatchPlugin(): Plugin {
+  const options = {
+    config: config.assets,
+    runtimeDecoders: { ktx2: false, meshopt: false },
+  };
   return {
     name: "threenative-assets-watch",
     apply: "serve",
+    async configResolved({ root }) {
+      // Vite snapshots public/ before configureServer. Index the cooked URLs before startup
+      // instead of relying on file-watch events to discover them before the first request.
+      await compileAssets({ ...options, cwd: root });
+    },
     async configureServer(server) {
-      const handle = watchAssets({ config: config.assets, cwd: server.config.root });
+      const handle = watchAssets({ ...options, cwd: server.config.root });
       server.httpServer?.once("close", () => handle.close());
-      // Nothing is served before the first cook settles: until it does, `public/` has no
-      // `assets.manifest.json` and every asset answers from its source fallback.
       await handle.ready;
     },
   };
