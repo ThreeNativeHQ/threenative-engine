@@ -9,6 +9,7 @@ import { createAssetLibraryPlugin } from "../src/asset-library/plugin.js";
 const WEB_ENGINE_ID = "\0stand-in-web-engine";
 const OAK_UUID = "11111111-1111-4111-8111-111111111111";
 const COURTYARD_UUID = "22222222-2222-4222-8222-222222222222";
+const KAWAII_UUID = "33333333-3333-4333-8333-333333333333";
 const OAK_BYTES = Buffer.from("glTF-fake-oak-glb");
 const COURTYARD_BYTES = Buffer.from("glTF-fake-courtyard-glb");
 
@@ -70,6 +71,19 @@ async function startMockCloudflare(): Promise<IMockCf> {
               license: "MIT",
               author: "threenative",
               byteSize: COURTYARD_BYTES.byteLength,
+            },
+            {
+              id: KAWAII_UUID,
+              slug: "kawaii-kawaii-duckling-l1-6005",
+              // Written by scripts/fable-kawaii/seed-cf.mjs (cfPrompt).
+              prompt:
+                "Kawaii Duckling. A round cream duckling. Fits a pond (animals; fable-kawaii; 0.35m; market,town; urban)",
+              tags: "animals duck duckling kawaii",
+              type: "model",
+              origin: "custom",
+              license: "MIT",
+              author: "liumindmind (Fable-Kawaii-3D-ThreeJS, MIT)",
+              byteSize: 10,
             },
           ],
         }),
@@ -167,7 +181,14 @@ describe("asset library cloudflare source", () => {
     const res = await fetch(`${base}/__assets/api/catalog`);
     expect(res.status).toBe(200);
     const catalog = (await res.json()) as {
-      elements: { id: string; kind: string; category?: string; source?: string; name: string }[];
+      elements: {
+        id: string;
+        kind: string;
+        category?: string;
+        source?: string;
+        name: string;
+        bake?: string;
+      }[];
       kinds: Record<string, { lazy?: boolean; name: string }>;
       collections: Record<string, string>;
     };
@@ -195,6 +216,20 @@ describe("asset library cloudflare source", () => {
       styleTags: ["realistic"],
     });
     expect(catalog.collections["desert-courtyard"]).toBe("Desert Courtyard");
+    const duck = catalog.elements.find((e) => e.id === "kawaii-kawaii-duckling-l1-6005");
+    expect(duck).toMatchObject({
+      name: "Kawaii Duckling",
+      kind: "cloud-fable-kawaii",
+      collection: "fable-kawaii",
+      category: "Animals",
+      styleTags: ["stylized", "kawaii"],
+      settingTags: ["market", "town"],
+      biomes: ["urban"],
+    });
+    expect(duck?.bake).toContain("A round cream duckling. Fits a pond");
+    expect(duck?.bake).toContain("height: 0.35 m");
+    expect(catalog.collections["fable-kawaii"]).toBe("Kawaii Dioramas");
+    expect(catalog.kinds["cloud-fable-kawaii"]?.lazy).toBe(true);
     expect(catalog.collections["shared-assets"]).toBe("Shared Assets");
     expect(catalog.kinds["cloud-desert-courtyard"]?.lazy).toBe(true);
   });
