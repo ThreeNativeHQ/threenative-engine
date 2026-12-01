@@ -92,7 +92,7 @@ describe("seed-cf-procedural-catalog", () => {
     if (fern === undefined) throw new Error("no fern seed");
     // PRD-150: the row keeps the picture the seeder drew, base64, beside the model.
     expect(
-      await upload({ ...fern, preview: "cG5n" }, "http://127.0.0.1:8787", "ops", fake),
+      await upload({ ...fern, previewBase64: "cG5n" }, "http://127.0.0.1:8787", "ops", fake),
     ).toEqual({
       id: "id-1",
       updated: false,
@@ -102,7 +102,7 @@ describe("seed-cf-procedural-catalog", () => {
       body: {
         license: "CC0-1.0",
         origin: "procedural",
-        preview: "cG5n",
+        previewBase64: "cG5n",
         slug: "floor-fern-0",
         type: "model",
       },
