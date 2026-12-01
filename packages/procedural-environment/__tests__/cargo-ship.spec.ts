@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { Box3, Raycaster, Vector3 } from "three";
+import { Box3, type Mesh, type MeshStandardMaterial, Raycaster, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { buildCargoShip } from "../src/cargo-ship.js";
@@ -214,5 +214,10 @@ describe("Cargo Ship Kit", () => {
       30,
     ).intersectObject(hull);
     expect(stem?.point.z).toBeGreaterThan(61);
+    // Rust streaks ride just proud of the side and blend through their texture alpha.
+    const grime = hull.getObjectByName("grime") as Mesh | undefined;
+    const streaks = grime?.material as MeshStandardMaterial | undefined;
+    expect(streaks?.transparent).toBe(true);
+    expect(streaks?.map?.name).toBe("ambientCG Leaking012A color");
   });
 });

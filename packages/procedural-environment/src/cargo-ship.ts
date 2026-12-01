@@ -69,7 +69,8 @@ type Finish =
   | "starboard-beacon"
   | "timber"
   | "stencil"
-  | "rubber";
+  | "rubber"
+  | "grime";
 type Palette = Record<Finish, MeshStandardMaterial>;
 type Parts = StaticKitMesh<Finish>;
 type LengthModule = "catwalk" | "corridor" | "deck-bay";
@@ -128,11 +129,11 @@ const deckHeight = 7;
 const lowerDeck = 2.7;
 const bridgeZ = -48;
 
-async function scan(asset: string, kind: "color" | "normal" | "rough") {
+async function scan(asset: string, kind: "color" | "normal" | "rough", source = "Poly Haven") {
   return staticKitTexture(
     await readFile(new URL(`../scans/${asset}-${kind}.webp`, import.meta.url)),
     kind === "color",
-    `Poly Haven ${asset} ${kind}`,
+    `${source} ${asset} ${kind}`,
   );
 }
 
@@ -150,6 +151,7 @@ async function materials(accent: string, wet: boolean) {
     paintNormal,
     tread,
     treadNormal,
+    streaks,
   ] = await Promise.all([
     scan("rusty_metal_02", "color"),
     scan("rusty_metal_02", "normal"),
@@ -163,6 +165,7 @@ async function materials(accent: string, wet: boolean) {
     scan("blue_metal_plate", "normal"),
     scan("metal_plate", "color"),
     scan("metal_plate", "normal"),
+    scan("Leaking012A", "color", "ambientCG"),
   ]);
   const bare = (name: Finish, color: number, roughness = 0.63, metalness = 0.28) =>
     new MeshStandardMaterial({ name, color, roughness, metalness });
@@ -268,6 +271,17 @@ async function materials(accent: string, wet: boolean) {
     }),
     stencil: bare("stencil", 0xd7d3be, 0.57, 0.03),
     rubber: bare("rubber", 0x202326, 0.92, 0),
+    // Rust runs down the hull sides: the texture alpha carries the streaks, the color tints them.
+    grime: new MeshStandardMaterial({
+      name: "grime",
+      color: 0x6a3b22,
+      roughness: 0.86,
+      metalness: 0.1,
+      map: streaks,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    }),
   };
   palette.deck.normalScale.setScalar(0.49);
   palette.tread.normalScale.setScalar(0.72);
@@ -602,6 +616,36 @@ function hull(palette: Palette): Group {
     shape.computeVertexNormals();
     parts.add(slot as keyof typeof sides, shape);
   }
+  // Rust-streak strips just proud of the vertical side, from the stern to the bow shoulder.
+  const streaks: number[] = [];
+  const streakUv: number[] = [];
+  for (const [n, after] of stations.slice(1).entries()) {
+    const before = stations[n] as (typeof stations)[number];
+    if (after[0] > 34) break;
+    for (const side of [-1, 1]) {
+      if (side === 1 && [-10, 12].includes(before[0])) continue;
+      const corner = ([z, width]: (typeof stations)[number], top: number): XYZ => [
+        side * (width + 0.008),
+        top ? 6.95 : 2.75,
+        z,
+      ];
+      const [a, b, c, d] = [
+        corner(before, 0),
+        corner(before, 1),
+        corner(after, 1),
+        corner(after, 0),
+      ];
+      for (const point of side === 1 ? [a, b, c, a, c, d] : [d, c, b, d, b, a]) {
+        streaks.push(...point);
+        streakUv.push(point[2] / 4.2, (point[1] - 2.75) / 4.2);
+      }
+    }
+  }
+  const streakStrip = new BufferGeometry()
+    .setAttribute("position", new Float32BufferAttribute(streaks, 3))
+    .setAttribute("uv", new Float32BufferAttribute(streakUv, 2));
+  streakStrip.computeVertexNormals();
+  parts.add("grime", streakStrip);
   // Bulbous bow below the waterline. Its aft half stays inside the raked stem.
   const bulb = new SphereGeometry(1, 28, 16);
   bulb.scale(1.9, 1.5, 5.2).translate(0, -2.95, 56.2);
@@ -1944,6 +1988,20 @@ function assembly(
       const box = containers[tiers[tier] ?? 0];
       if (!box) throw new Error("Cargo layout has an invalid paint index");
       seat(group, box, [x, deckHeight + tier * 2.65, z], yaw + tier * Math.PI).scale.z = length;
+    }
+    // Crossed lashing rods on each end of a stack hold the second tier's bottom corners.
+    if (height > 1 && !yaw) {
+      for (const end of [-1, 1]) {
+        const face = z + end * 2.99 * length;
+        for (const side of [-1, 1])
+          tube(
+            dressing,
+            "steel",
+            [x - side * 1.02, deckHeight + 0.05, face + end * 0.27],
+            [x + side * 1.14, deckHeight + 2.62, face + end * 0.04],
+            0.022,
+          );
+      }
     }
   }
   const box = crate(palette);

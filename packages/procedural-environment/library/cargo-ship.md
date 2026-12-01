@@ -15,7 +15,7 @@ In the engine checkout, run `pnpm asset-library` and open **Cargo Ship Kit**. Se
 
 Use **Hatch opening** to pose the bridge’s weather hatches. The default 112° keeps the passage clear, and 0° seats each leaf in its gasket. The exported `weather-hatch-hinge-*` nodes retain their pivots. The **Wet steel** finish adjusts the deck reflectivity.
 
-The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`.
+The hull carries a bulbous bow below the waterline. Its painted name, port of registry and draft marks use the `stencil` slot. The funnel band uses `cream` and `safety`. Rust runs on the hull sides use the semi-transparent `grime` slot. Its texture alpha carries the streaks. Override its `color` to tint them, or its `map` to replace the streak pattern. Stacked containers carry crossed lashing rods in `steel`.
 
 ```ts
 import { bakeCargoShip } from "@threenative/procedural-environment";
@@ -43,3 +43,5 @@ The exterior finishes use three CC0 scans by Rob Tuytel.
 - Deck plates use [Metal Plate 02](https://polyhaven.com/a/metal_plate_02).
 - Painted bulkheads and hatch leaves use [Blue Metal Plate](https://polyhaven.com/a/blue_metal_plate).
 - Stair treads and hatch thresholds use [Metal Plate](https://polyhaven.com/a/metal_plate).
+
+The hull rust runs come from the CC0 decal [Leaking 012 A](https://ambientcg.com/a/Leaking012A) on ambientCG.

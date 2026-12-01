@@ -50,6 +50,14 @@
       "author": "Rob Tuytel",
       "downloaded": "2026-11-30",
       "preprocessing": "Official 1K diffuse and OpenGL normal JPGs resized to 512 px and encoded as WebP. Diffuse desaturated for stair treads."
+    },
+    "Leaking012A": {
+      "provider": "ambientCG",
+      "url": "https://ambientcg.com/a/Leaking012A",
+      "license": "CC0 1.0 Universal",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "downloaded": "2026-11-30",
+      "preprocessing": "Official 1K-PNG Color inverted and leveled to a 512 px drip mask, smeared vertically into runs, faded from the top edge down, then stored as the alpha of a white RGBA WebP q80 for the cargo ship's rust streaks."
     }
   },
   "furniture": {
