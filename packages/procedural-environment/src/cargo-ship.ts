@@ -23,6 +23,7 @@ import {
   Vector2,
   Vector3,
 } from "three";
+import { cargoShipGlyphs } from "./cargo-ship-glyphs.js";
 import { buildLogistics } from "./logistics.js";
 import {
   type IStaticKitMaterialOptions,
@@ -680,75 +681,6 @@ function halfBeam(z: number): number {
   return stations[stations.length - 1]?.[1] ?? 0;
 }
 
-// Painted hull letters as straight strokes on a unit-high grid: x0, y0, x1, y1.
-type Stroke = readonly [number, number, number, number];
-const segments: Record<string, Stroke> = {
-  a: [0, 1, 0.5, 1],
-  b: [0.5, 1, 0.5, 0.5],
-  c: [0.5, 0.5, 0.5, 0],
-  d: [0, 0, 0.5, 0],
-  e: [0, 0.5, 0, 0],
-  f: [0, 1, 0, 0.5],
-  g: [0, 0.5, 0.5, 0.5],
-};
-const digits = [
-  "abcdef",
-  "bc",
-  "abdeg",
-  "abcdg",
-  "bcfg",
-  "acdfg",
-  "acdefg",
-  "abc",
-  "abcdefg",
-  "abcdfg",
-];
-const glyphs: Record<string, readonly Stroke[]> = {
-  A: [
-    [0, 0, 0.35, 1],
-    [0.35, 1, 0.7, 0],
-    [0.15, 0.36, 0.55, 0.36],
-  ],
-  E: [
-    [0, 0, 0, 1],
-    [0, 1, 0.58, 1],
-    [0, 0.5, 0.5, 0.5],
-    [0, 0, 0.58, 0],
-  ],
-  I: [[0, 0, 0, 1]],
-  K: [
-    [0, 0, 0, 1],
-    [0, 0.42, 0.62, 1],
-    [0.22, 0.62, 0.66, 0],
-  ],
-  L: [
-    [0, 1, 0, 0],
-    [0, 0, 0.56, 0],
-  ],
-  M: [
-    [0, 0, 0, 1],
-    [0, 1, 0.4, 0.36],
-    [0.4, 0.36, 0.8, 1],
-    [0.8, 1, 0.8, 0],
-  ],
-  N: [
-    [0, 0, 0, 1],
-    [0, 1, 0.66, 0],
-    [0.66, 0, 0.66, 1],
-  ],
-  T: [
-    [0, 1, 0.7, 1],
-    [0.35, 1, 0.35, 0],
-  ],
-  V: [
-    [0, 1, 0.35, 0],
-    [0.35, 0, 0.7, 1],
-  ],
-  ...Object.fromEntries(
-    digits.map((on, n) => [String(n), [...on].map((id) => segments[id] as Stroke)]),
-  ),
-};
-
 /** A surface point and the reading direction at an offset in metres from the text center. */
 type Surface = (offset: number) => readonly [Vector3, Vector3];
 
@@ -757,13 +689,15 @@ function lettering(parts: Parts, text: string, height: number, surface: Surface)
   const weight = 0.14;
   const gap = 0.3;
   const glyphWidth = (char: string) =>
-    char === " " ? 0.5 : Math.max(...(glyphs[char] ?? []).flatMap(([x0, , x1]) => [x0, x1]));
+    char === " "
+      ? 0.5
+      : Math.max(...(cargoShipGlyphs[char] ?? []).flatMap(([x0, , x1]) => [x0, x1]));
   const total = [...text].reduce((sum, char) => sum + glyphWidth(char) + gap, -gap);
   const up = new Vector3(0, 1, 0);
   let left = -total / 2;
   for (const char of text) {
     const width = glyphWidth(char);
-    const strokes = glyphs[char];
+    const strokes = cargoShipGlyphs[char];
     if (char !== " " && !strokes) throw new Error(`Hull lettering has no glyph for "${char}"`);
     const [point, along] = surface((left + width / 2) * height);
     const u = along.clone().normalize();
