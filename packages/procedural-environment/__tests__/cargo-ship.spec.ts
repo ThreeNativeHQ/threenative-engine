@@ -206,15 +206,15 @@ describe("Cargo Ship Kit", () => {
     expect(bounds.min.x).toBeLessThan(-17);
     expect(bounds.max.x).toBeGreaterThan(17);
     expect(bounds.min.z).toBeCloseTo(-68.02, 1);
-    expect(bounds.max.z).toBeGreaterThan(47);
+    expect(bounds.max.z).toBeGreaterThan(87);
     expect(bounds.min.y).toBeLessThan(2.85);
     const [stem] = new Raycaster(
-      new Vector3(0, -2.95, 75),
+      new Vector3(0, -2.95, 115),
       new Vector3(0, 0, -1),
       0,
       30,
     ).intersectObject(hull);
-    expect(stem?.point.z).toBeGreaterThan(61);
+    expect(stem?.point.z).toBeGreaterThan(101);
     // Rust streaks ride just proud of the side and blend through their texture alpha.
     const grime = hull.getObjectByName("grime") as Mesh | undefined;
     const streaks = grime?.material as MeshStandardMaterial | undefined;
