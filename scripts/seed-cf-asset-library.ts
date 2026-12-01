@@ -9,8 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeIO } from "@gltf-transform/core";
-import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { dedup, meshopt, quantize } from "@gltf-transform/functions";
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
+import { dedup, meshopt, quantize, reorder } from "@gltf-transform/functions";
 import { MeshoptEncoder } from "meshoptimizer";
 import { proceduralEnvironmentSource } from "../packages/procedural-environment/dist/asset-library.js";
 import {
@@ -272,6 +272,16 @@ async function compressGlb(bytes: Uint8Array): Promise<Uint8Array> {
   return await io.writeBinary(doc);
 }
 
+async function compressCargoModule(bytes: Uint8Array): Promise<Uint8Array> {
+  const io = await getCompressorIo();
+  const doc = await io.readBinary(bytes);
+  // Preserve the scan bytes, float attributes and component transforms.
+  await doc.transform(dedup(), reorder({ encoder: MeshoptEncoder, target: "size" }));
+  doc.createExtension(EXTMeshoptCompression).setRequired(true);
+  const compressed = await io.writeBinary(doc);
+  return compressed.byteLength < bytes.byteLength ? compressed : bytes;
+}
+
 const RUNTIME_KINDS = new Set(["stylized", "dungeon", "village", "toybox"]);
 
 type UniformColorMap = Record<
@@ -439,7 +449,9 @@ export async function bakeDescriptorBytes(
       const baked = new Uint8Array(await readFile(first.path));
       const compress =
         item.id === desertCourtyardScene.id || baked.byteLength > COMPRESS_THRESHOLD_BYTES;
-      bytes = compress ? await compressGlb(baked) : baked;
+      if (compress) bytes = await compressGlb(baked);
+      else if (item.kind === "cargo-ship") bytes = await compressCargoModule(baked);
+      else bytes = baked;
     } finally {
       if (ownDir !== undefined) await rm(ownDir, { force: true, recursive: true });
     }

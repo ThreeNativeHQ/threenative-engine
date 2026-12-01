@@ -105,7 +105,7 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(482);
+    expect(lib.length).toBe(500);
 
     const combined = [
       ...core.map((s) => ({
@@ -132,6 +132,26 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
     }
+  });
+
+  it("ships compressed cargo modules with WebP scans and named anchors", async () => {
+    const item = (await assetLibraryCatalog()).find(({ slug }) => slug === "cargo-ship-catwalk");
+    if (!item) throw new Error("Cargo ship catwalk is missing from the seeder");
+    const bytes = await bakeDescriptorBytes(item);
+    await MeshoptDecoder.ready;
+    const document = await new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
+      .readBinary(bytes);
+    const root = document.getRoot();
+    expect(root.listExtensionsRequired().map((extension) => extension.extensionName)).toContain(
+      "EXT_meshopt_compression",
+    );
+    const front = root.listNodes().find((node) => node.getName() === "snap-front");
+    expect(front?.getTranslation()).toEqual([0, 0, 5]);
+    expect(root.listTextures().map((texture) => texture.getMimeType())).toEqual(
+      Array.from({ length: 4 }, () => "image/webp"),
+    );
   });
 
   it("packages Sandstone Market as a single textured scene", { timeout: 60_000 }, async () => {
