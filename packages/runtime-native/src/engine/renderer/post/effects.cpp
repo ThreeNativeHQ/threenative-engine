@@ -312,7 +312,7 @@ bool PostEffects::syncScales() {
                     (current->second.width != r.target->width || current->second.height != r.target->height))
                     changed = true;
             }
-            if (pass.source.resolutionScale != r.scale || pass.source.width != r.width || pass.source.height != r.height) {
+            if (shader::graph::scaleDiffers(pass.source.resolutionScale, r.scale) || pass.source.width != r.width || pass.source.height != r.height) {
                 pass.source.resolutionScale = r.scale; pass.source.width = r.width; pass.source.height = r.height;
                 changed = true;
             }
