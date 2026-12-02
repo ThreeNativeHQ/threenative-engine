@@ -1,17 +1,19 @@
 // Linux proof against the production signal handler without a display or a runtime build.
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { tsImport } from "tsx/esm/api";
 
+const { makeTempDirSync } = await tsImport("../../../test-support/temp-dir.js", import.meta.url);
 const native = fileURLToPath(new URL("../", import.meta.url));
 
 test("a real signal persists a private breadcrumb which exactly one next launch can consume", async () => {
-  const root = mkdtempSync(join(tmpdir(), "tn-crash-"));
+  const root = makeTempDirSync("tn-crash-");
   try {
     const source = join(root, "probe.cpp");
     const executable = join(root, "probe");

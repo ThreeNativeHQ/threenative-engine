@@ -7,6 +7,10 @@ const tempCreatorPattern = /\bmkdtemp(?:Sync)?\s*\(/u;
 
 const allowedProductionCreators = new Map<string, string>([
   [
+    "packages/assets/src/cook-cache.ts",
+    "The cook cache stages one entry under its own version root as `.tmp-*`, renames it into the keyed directory, and removes the staging directory in finally.",
+  ],
+  [
     "packages/create-threenative/src/character-assets.ts",
     "The character-asset archive extracts into a sibling scratch directory renamed into the cache and removed in finally.",
   ],

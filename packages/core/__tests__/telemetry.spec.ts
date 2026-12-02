@@ -240,7 +240,11 @@ describe("telemetry", () => {
   it("still reports from an isolated page the endpoint's own origin serves", async () => {
     vi.resetModules();
     vi.stubGlobal("crossOriginIsolated", true);
-    vi.stubGlobal("location", { origin: "https://threenative.com", protocol: "https:", search: "" });
+    vi.stubGlobal("location", {
+      origin: "https://threenative.com",
+      protocol: "https:",
+      search: "",
+    });
     const fresh = await import("../src/telemetry.js");
     try {
       fresh.installTelemetry(undefined);
