@@ -126,6 +126,40 @@ describe("telemetry", () => {
     expect(String(event?.message).length).toBeLessThanOrEqual(200);
   });
 
+  it("keeps local diagnostics on the console without using telemetry quota", () => {
+    const warn = console.warn;
+    const error = console.error;
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    installTelemetry(undefined);
+
+    for (const marker of [
+      "TN_STARTUP_OFFSCREEN_BYTES",
+      "TN_ASSET_UNUSED",
+      "TN_BRIDGE_CENSUS",
+      "TN_PROGRAM_LATE",
+      "TN_FRAME_BUDGET",
+    ]) {
+      const line = `${marker}: local diagnostic`;
+      console.warn(line);
+      console.error(line);
+      console.log(line);
+      expect(warn).toHaveBeenCalledWith(line);
+      expect(error).toHaveBeenCalledWith(line);
+      expect(log).toHaveBeenCalledWith(line);
+    }
+    expect(sent().map((event) => event.code)).toEqual([]);
+
+    for (let index = 0; index < 48; index++) console.warn(`TN_FAULT_${index}: distinct`);
+    console.warn("TN_SCENE_LOAD_FAILED: no mesh");
+    console.error("TN_START_FAILED: launch failed");
+    expect(sent()).toHaveLength(50);
+    expect(
+      sent()
+        .slice(-2)
+        .map((event) => event.code),
+    ).toEqual(["TN_SCENE_LOAD_FAILED", "TN_START_FAILED"]);
+  });
+
   it("never sends a log or info marker such as TN_FRAME_BUDGET", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     installTelemetry(undefined);

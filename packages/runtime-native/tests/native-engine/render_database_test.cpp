@@ -42,6 +42,12 @@
 #include <string>
 #include <thread>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 extern "C" unsigned char* stbi_load(const char* filename, int* x, int* y, int* comp, int req_comp);
 extern "C" void stbi_image_free(void* data);
 
@@ -10682,7 +10688,55 @@ void lateProgramBuildsOnlyAfterReveal() {
     after->position.x = 1;
     scene.add(*after);
     scene.updateMatrixWorld(true);
+    // Capture the actual C streams, as the Wasm host routes them to different console methods.
+#ifdef _WIN32
+    const auto duplicate = ::_dup;
+    const auto redirect = ::_dup2;
+    const auto descriptor = ::_fileno;
+    const auto closeDescriptor = ::_close;
+#else
+    const auto duplicate = ::dup;
+    const auto redirect = ::dup2;
+    const auto descriptor = ::fileno;
+    const auto closeDescriptor = ::close;
+#endif
+    struct Capture {
+        std::FILE* stream;
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> file{std::tmpfile(), std::fclose};
+        int saved = -1;
+        bool redirected = false;
+    };
+    Capture output{stdout};
+    Capture errors{stderr};
+    for (auto* capture : {&output, &errors}) {
+        std::fflush(capture->stream);
+        capture->saved = duplicate(descriptor(capture->stream));
+        capture->redirected = capture->file && capture->saved >= 0 &&
+            redirect(descriptor(capture->file.get()), descriptor(capture->stream)) >= 0;
+    }
+    const bool debugWasEnabled = waste::debugEnabled();
+    waste::setDebugEnabled(true);
     database.render(renderer, scene, camera, {0, 0, 0, 1});
+    waste::setDebugEnabled(debugWasEnabled);
+    for (auto* capture : {&output, &errors}) {
+        std::fflush(capture->stream);
+        if (capture->redirected) {
+            CHECK(redirect(capture->saved, descriptor(capture->stream)) >= 0);
+        }
+        if (capture->saved >= 0) closeDescriptor(capture->saved);
+    }
+    CHECK(output.redirected && errors.redirected);
+    if (!output.redirected || !errors.redirected) return;
+    const auto hasLateMarker = [](std::FILE* file) {
+        std::rewind(file);
+        char line[1024];
+        while (std::fgets(line, sizeof(line), file)) {
+            if (std::strncmp(line, "TN_PROGRAM_LATE ", 16) == 0) return true;
+        }
+        return false;
+    };
+    CHECK(hasLateMarker(output.file.get()));
+    CHECK(!hasLateMarker(errors.file.get()));
     CHECK(renderer.lateProgramBuilds() == 1);    // the post-reveal build is the one late program
 }
 

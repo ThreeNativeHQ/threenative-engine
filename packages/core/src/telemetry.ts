@@ -24,6 +24,13 @@ import { CORE_VERSION } from "./version.js";
 const ENDPOINT = "https://threenative.com/api/telemetry";
 /** The engine's marker vocabulary: `TN_SCENE_WARNING`, `TN_ASSET_FAILED`, … */
 const MARKER = /\bTN_[A-Z0-9_]+/u;
+const NON_FAULT_MARKERS = new Set([
+  "TN_STARTUP_OFFSCREEN_BYTES",
+  "TN_ASSET_UNUSED",
+  "TN_BRIDGE_CENSUS",
+  "TN_PROGRAM_LATE",
+  "TN_FRAME_BUDGET",
+]);
 const MAX_EVENTS = 50;
 const MAX_MESSAGE = 200;
 /**
@@ -143,9 +150,9 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     if (sending || state.events >= MAX_EVENTS) return;
     const text = read();
     if (text === undefined || !text.includes("TN_") || state.seen.has(text)) return;
-    if (state.seen.size < MAX_SEEN) state.seen.add(text);
     const code = MARKER.exec(text)?.[0];
-    if (code === undefined) return;
+    if (code === undefined || NON_FAULT_MARKERS.has(code)) return;
+    if (state.seen.size < MAX_SEEN) state.seen.add(text);
     const message = scrub(text);
     const key = `${code}\n${message}`;
     if (state.sent.has(key)) return;

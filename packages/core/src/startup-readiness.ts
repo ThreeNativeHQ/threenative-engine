@@ -1,3 +1,5 @@
+import { hostDocument } from "./platform.js";
+
 export type StartupCompile = () => Promise<void> | void;
 
 /**
@@ -165,7 +167,7 @@ export class StartupReadiness {
   #afterHolds: (() => Promise<void> | void) | undefined;
   #imageReady: (() => boolean | IStartupImageState) | undefined;
   #imageTimer: ReturnType<typeof setTimeout> | undefined;
-  #imageWaitedFrom = 0;
+  #imageDocument: Document | undefined;
   #imageTimedOut = false;
   #compileTimer: ReturnType<typeof setTimeout> | undefined;
   #windowTimer: ReturnType<typeof setTimeout> | undefined;
@@ -211,6 +213,7 @@ export class StartupReadiness {
   /** Stop observing a discarded launch without publishing readiness or failure. */
   cancel(): void {
     this.#cancelled = true;
+    this.#clearImageDeadline();
     if (this.#compileTimer !== undefined) clearTimeout(this.#compileTimer);
     if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
     if (this.#imageTimer !== undefined) clearTimeout(this.#imageTimer);
@@ -347,6 +350,7 @@ export class StartupReadiness {
       ...(typeof work === "function" ? { ready: work } : {}),
     };
     this.#holds.set(label, hold);
+    this.#clearImageDeadline();
     const release = (expired: boolean): void => {
       if (this.#cancelled || hold.settled) return;
       this.#sampleHold(hold);
@@ -403,7 +407,7 @@ export class StartupReadiness {
   /**
    * The renderer's answer changes only on a frame it drew, so it is polled on rendered frames and not by a
    * timer: the compile and stable-window budgets must not release a picture the renderer says is cold. The
-   * deadline armed at the frame window is the one bound on that wait.
+   * deadline after the game holds settle bounds that wait.
    */
   #pollImage(): void {
     if (this.#ready || this.#imageReady === undefined) return;
@@ -425,19 +429,40 @@ export class StartupReadiness {
     }
   }
 
-  /**
-   * Bound the renderer's own wait, measured from the moment the framework's work ended.
-   *
-   * Everything else in a launch is bounded by its caller; this wait is not, so a game whose opening never
-   * satisfies it (`STARTUP_IMAGE_TIMEOUT_MS`) would keep its cover forever. Fails open like every other launch
-   * wait: the line names the input that never arrived, and the world shows.
-   */
+  #clearImageTimer(): void {
+    if (this.#imageTimer !== undefined) clearTimeout(this.#imageTimer);
+    this.#imageTimer = undefined;
+  }
+
+  #clearImageDeadline(): void {
+    this.#clearImageTimer();
+    this.#imageDocument?.removeEventListener("visibilitychange", this.#onImageVisibilityChange);
+    this.#imageDocument = undefined;
+  }
+
+  #onImageVisibilityChange = (): void => {
+    // Give the renderer a fresh window when frames can run again.
+    if (this.#imageDocument?.hidden === true) this.#clearImageTimer();
+    else this.#resolveIfComplete();
+  };
+
+  /** Bound the renderer's wait after the game holds settle and while the page is visible. */
   #armImageDeadline(): void {
-    if (this.#imageTimer !== undefined || this.#imageTimedOut) return;
-    this.#imageWaitedFrom = Date.now();
+    if (this.#imageDocument === undefined) {
+      const page = hostDocument();
+      if (
+        typeof page?.addEventListener === "function" &&
+        typeof page.removeEventListener === "function"
+      ) {
+        this.#imageDocument = page;
+        page.addEventListener("visibilitychange", this.#onImageVisibilityChange);
+      }
+    }
+    if (this.#imageTimer !== undefined || this.#imageDocument?.hidden === true) return;
+    const waitedFrom = Date.now();
     this.#imageTimer = setTimeout(() => {
       this.#imageTimer = undefined;
-      if (this.#ready) return;
+      if (this.#imageDocument?.hidden === true) return;
       const state = this.#imageState();
       // It arrived on its own inside the deadline: there is nothing to report.
       if (state.ready) {
@@ -449,7 +474,7 @@ export class StartupReadiness {
         `TN_STARTUP_IMAGE_TIMEOUT ${JSON.stringify({
           exposureSettled: state.exposureSettled === true,
           shadowInputsReady: state.shadowInputsReady === true,
-          waitedMs: Date.now() - this.#imageWaitedFrom,
+          waitedMs: Date.now() - waitedFrom,
         })}`,
       );
       this.#resolveIfComplete();
@@ -533,7 +558,6 @@ export class StartupReadiness {
     if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
     this.#windowTimer = undefined;
     this.#resolveFrameworkReady();
-    if (!this.#imageReadiness()) this.#armImageDeadline();
     this.#resolveIfComplete();
   }
 
@@ -543,19 +567,15 @@ export class StartupReadiness {
     // Last, because it is the only wait that is not the caller's: a renderer that has not drawn a world a
     // player may see yet keeps the cover, whatever the timers say — and no longer than its own deadline.
     if (!this.#imageTimedOut && !this.#imageReadiness()) {
-      // A picture that was warm when the frame window closed can go cold before a game hold settles
-      // (a camera cut, a streamed tier): arm the deadline here too, or nothing bounds that wait.
       this.#armImageDeadline();
       return;
     }
+    // Claim the reveal before asynchronous warm-up. Neither its success nor failure needs image observation.
     this.#finishing = true;
+    this.#clearImageDeadline();
     const finish = (): void => {
       if (this.#cancelled || this.#failed || this.#afterHoldsDone) return;
       this.#afterHoldsDone = true;
-      // `#finishing` claims the reveal before awaiting, so a hold that settles during `afterHolds`
-      // cannot re-enter; the image deadline is spent the moment the reveal is decided.
-      if (this.#imageTimer !== undefined) clearTimeout(this.#imageTimer);
-      this.#imageTimer = undefined;
       if (this.#settled === undefined) {
         this.#ready = true;
         this.#resolveReady();
