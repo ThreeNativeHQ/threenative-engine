@@ -17,8 +17,8 @@ The three Narva visual references specify a realistic, reusable Baltic city kit.
 
 ## Acceptance criteria
 
-- [x] The city editor can snap compatible road, ramp and bridge modules on a 40 m grid, rebake materials without moving connectors and reuse the district as editable child groups. Verified with the Narva integration tests and Asset Library viewer.
-- [x] The shared catalog exposes all 76 GLBs, their previews and the attached district guide. Verified by anonymous downloads and SHA-256 comparison.
+- [x] The city editor can snap compatible road, ramp and bridge modules on a 40 m grid, rebake materials without moving connectors and reuse the district as editable child groups. proof: the Narva integration tests and Asset Library viewer passed.
+- [x] The shared catalog exposes all 76 GLBs, their previews and the attached district guide. proof: anonymous downloads matched SHA-256 for all files.
 
 ## Blocked on
 
