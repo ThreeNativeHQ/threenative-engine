@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 const compiler = process.env.CXX || "c++";
 const host = readFileSync(new URL("../src/engine/wasm/web_host.cpp", import.meta.url), "utf8");
 
 function runProbe(body) {
-  const directory = mkdtempSync(join(tmpdir(), "tn-wasm-surface-"));
+  const directory = makeTempDirSync("tn-wasm-surface-");
   try {
     const source = join(directory, "probe.cpp");
     const executable = join(directory, "probe");
