@@ -15,6 +15,11 @@ The three Narva visual references specify a realistic, reusable Baltic city kit.
 - [x] Validate the selected GLBs and the asset catalog seeder. proof: `pnpm tsx scripts/seed-cf-procedural-catalog.ts --dry-run --only narva` and `pnpm exec vitest run scripts/__tests__/seed-cf-procedural-catalog.spec.ts`. Passed for 76 models and 76 previews. Khronos glTF Validator found zero errors. The combined focused run passed all 17 tests.
 - [x] Publish the Narva GLBs and verify browse, preview and download from the live Cloudflare catalog. proof: all 76 live GLBs and 76 JPEGs matched the final local files by SHA-256. The headed Asset Library loaded the shared district and displayed the bake call. The public district attachment matched the assembly guide.
 
+## Acceptance criteria
+
+- [x] The city editor can snap compatible road, ramp and bridge modules on a 40 m grid, rebake materials without moving connectors and reuse the district as editable child groups. Verified with the Narva integration tests and Asset Library viewer.
+- [x] The shared catalog exposes all 76 GLBs, their previews and the attached district guide. Verified by anonymous downloads and SHA-256 comparison.
+
 ## Blocked on
 
 None.
