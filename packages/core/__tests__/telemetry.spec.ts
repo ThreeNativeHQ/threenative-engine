@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installTelemetry, uninstallTelemetry } from "../src/telemetry.js";
 import { CORE_VERSION } from "../src/version.js";
+
+let installTelemetry: typeof import("../src/telemetry.js").installTelemetry;
+let uninstallTelemetry: typeof import("../src/telemetry.js").uninstallTelemetry;
 
 type Listener = (event: unknown) => void;
 type SendBeacon = ReturnType<typeof vi.fn>;
@@ -35,7 +37,9 @@ function bootLine(): unknown {
   return infos.at(-1)?.[0];
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ installTelemetry, uninstallTelemetry } = await import("../src/telemetry.js"));
   infos = [];
   vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
     infos.push(args);
@@ -57,10 +61,11 @@ describe("telemetry", () => {
     vi.stubGlobal("__TN_GAME__", "branded-quest");
     const warn = console.warn;
     installTelemetry(undefined);
+    beacon.mockClear();
     console.warn("TN_SOMETHING: x at https://a.b/c and /home/u/file.ts 123456");
     expect(sent()).toEqual([
       {
-        backend: "unknown",
+        backend: "wasm",
         code: "TN_SOMETHING",
         engine: CORE_VERSION,
         game: "branded-quest",
@@ -80,6 +85,7 @@ describe("telemetry", () => {
 
   it("reports an uncaught error and an unhandled rejection as error-level events", () => {
     installTelemetry(undefined);
+    beacon.mockClear();
     listeners.get("error")?.({ error: new Error("TN_PHYSICS_FAILED: the body left the world") });
     listeners.get("unhandledrejection")?.({ reason: new Error("TN_SCENE_LOAD_FAILED: no mesh") });
     expect(sent().map((event) => [event.code, event.level])).toEqual([
@@ -90,6 +96,7 @@ describe("telemetry", () => {
 
   it("takes the code from the error event's own message when it carried no error object", () => {
     installTelemetry(undefined);
+    beacon.mockClear();
     listeners.get("error")?.({ message: "TN_ASSET_FAILED: /assets/x.png 404" });
     expect(sent()).toHaveLength(1);
     expect(sent()[0]?.code).toBe("TN_ASSET_FAILED");
@@ -97,14 +104,15 @@ describe("telemetry", () => {
 
   it("sends a code once, and stops at 50 events a session", () => {
     installTelemetry(undefined);
+    beacon.mockClear();
     console.warn("TN_REPEATED: once");
     console.warn("TN_REPEATED: once");
     expect(sent()).toHaveLength(1);
     for (let index = 0; index < 51; index += 1) console.warn(`TN_CODE_${index}: distinct`);
-    expect(sent()).toHaveLength(50);
+    expect(sent()).toHaveLength(49);
   });
 
-  it("does no work per warning once the session cap is reached, and scans a bounded prefix", () => {
+  it("does no work per warning once the session cap is reached", () => {
     installTelemetry(undefined);
     for (let index = 0; index < 50; index += 1) console.warn(`TN_CAP_${index}: x`);
     let reads = 0;
@@ -117,9 +125,11 @@ describe("telemetry", () => {
     });
     console.warn(late);
     expect(reads).toBe(0);
-    uninstallTelemetry();
-    beacon.mockClear();
+  });
+
+  it("scans a bounded prefix", () => {
     installTelemetry(undefined);
+    beacon.mockClear();
     console.warn(`TN_HUGE: ${"/very/long/path".repeat(100_000)}`);
     const [event] = sent();
     expect(event?.code).toBe("TN_HUGE");
@@ -129,6 +139,7 @@ describe("telemetry", () => {
   it("never sends a log or info marker such as TN_FRAME_BUDGET", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     installTelemetry(undefined);
+    beacon.mockClear();
     console.info("TN_FRAME_BUDGET: {}");
     console.log("TN_AUTO_BATCH: {}");
     expect(sent()).toEqual([]);
@@ -169,7 +180,7 @@ describe("telemetry", () => {
     installTelemetry(undefined);
     expect(bootLine()).toBe("TN_TELEMETRY on");
     console.warn("TN_IN_A_PLAYTEST: x");
-    expect(sent()).toHaveLength(1);
+    expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START", "TN_IN_A_PLAYTEST"]);
   });
 
   it.each<[string, boolean, string]>([
@@ -205,6 +216,7 @@ describe("telemetry", () => {
     const warn = console.warn;
     const error = console.error;
     installTelemetry(undefined);
+    beacon.mockClear();
     expect(bootLine()).toBe("TN_TELEMETRY on");
     const wrapped = console.warn;
     installTelemetry(undefined);
@@ -226,8 +238,8 @@ describe("telemetry", () => {
     vi.stubGlobal("fetch", fetchMock);
     installTelemetry(undefined);
     console.warn("TN_TRANSPORT: x");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, init] = fetchMock.mock.calls[1] as [
       string,
       { body: string; keepalive: boolean; method: string },
     ];
@@ -269,10 +281,57 @@ describe("telemetry", () => {
     }
   });
 
-  it("marks a dev-run event dev and names the renderer", () => {
-    vi.stubGlobal("__TN_ENGINE__", "threenative");
+  it.each([
+    [undefined, undefined, "wasm"],
+    ["threenative", undefined, "wasm"],
+    ["threejs", undefined, "threejs"],
+    ["threejs", "WebGPU unavailable", "wasm-fallback"],
+  ])(
+    "attributes the session and early warnings for engine %s and fallback %s",
+    (engine, fallback, backend) => {
+      vi.stubGlobal("__TN_ENGINE__", engine);
+      vi.stubGlobal("__tnWebEngineFallback", fallback);
+      installTelemetry(undefined);
+      installTelemetry(undefined);
+      console.warn("TN_UI_UNMARKED_CONTROLS: early warning");
+      uninstallTelemetry();
+      installTelemetry(undefined);
+      console.warn("TN_LATER: warning after reinstall");
+      expect(sent().map((event) => [event.code, event.backend, event.mode])).toEqual([
+        ["TN_SESSION_START", backend, "dev"],
+        ["TN_UI_UNMARKED_CONTROLS", backend, "dev"],
+        ["TN_LATER", backend, "dev"],
+      ]);
+      expect(new Set(sent().map((event) => event.session)).size).toBe(1);
+    },
+  );
+
+  it("deduplicates fault cascades while preserving distinct and standalone faults", () => {
     installTelemetry(undefined);
-    console.warn("TN_DEV: x");
-    expect(sent()[0]).toMatchObject({ backend: "threenative", mode: "dev" });
+    beacon.mockClear();
+    console.error("TN_RENDERER: TN_WASM_DEVICE_ERROR: GPU memory exhausted");
+    console.error(
+      "TN_WASM_RENDERER_LOST: this renderer draws nothing after this call. TN_WASM_DEVICE_ERROR: GPU memory exhausted",
+    );
+    console.error(
+      "TN_DEVICE_LOST: The GPU device was lost (unknown): TN_WASM_DEVICE_ERROR: GPU memory exhausted",
+    );
+    console.error("TN_SCENE_LOAD_FAILED: Scene 'forest' failed to load: missing mesh");
+    console.error("TN_STARTUP_FAILED: missing mesh");
+    console.error("TN_START_FAILED: The game failed to start: missing mesh");
+    console.error("TN_WASM_DEVICE_ERROR: invalid depth attachment");
+    console.error("TN_START_FAILED: The game failed to start: invalid lighting");
+    console.error("TN_RENDERER: TN_WASM_PREPARE: invalid camera");
+    console.error("TN_WASM_PREPARE: invalid camera");
+    console.error("TN_WASM_COMPILE: missing root");
+    console.error("TN_RENDERER: TN_WASM_COMPILE: missing root");
+    expect(sent().map((event) => [event.code, event.message])).toEqual([
+      ["TN_WASM_DEVICE_ERROR", "TN_WASM_DEVICE_ERROR: GPU memory exhausted"],
+      ["TN_SCENE_LOAD_FAILED", "TN_SCENE_LOAD_FAILED: Scene 'forest' failed to load: missing mesh"],
+      ["TN_WASM_DEVICE_ERROR", "TN_WASM_DEVICE_ERROR: invalid depth attachment"],
+      ["TN_START_FAILED", "TN_START_FAILED: The game failed to start: invalid lighting"],
+      ["TN_WASM_PREPARE", "TN_WASM_PREPARE: invalid camera"],
+      ["TN_WASM_COMPILE", "TN_WASM_COMPILE: missing root"],
+    ]);
   });
 });

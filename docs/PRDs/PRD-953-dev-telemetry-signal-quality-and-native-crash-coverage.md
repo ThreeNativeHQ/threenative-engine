@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-953 — Close dev telemetry signal-quality and native crash-coverage blind spots
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Priority:** P2 — resolves AC-1 through AC-4: closes the launch-denominator, cascade-noise, desktop-player transport, and hard-crash blind spots documented in the 2026-12-01 telemetry audit
 **Complexity:** 6 (HIGH) — 3 implementation files (1), async-signal-safe crash handler & breadcrumb state (+2), TS/C++ build boundary (+2), Cloudflare telemetry API payload (+1); risk override: HIGH — touches security/privacy boundary (dev-only telemetry gate, allowlisted desktop network seam, PII-free signal handler)
 **Owner:** João
@@ -41,8 +41,8 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: Dev launches emit one `TN_SESSION_START` event per session with `"wasm"`, `"threejs"`, or `"wasm-fallback"` backend attribution (zero `"unknown"` labels and zero network events in `prod`) — proof: `pnpm --filter @threenative/core test` (session-start, prod-gate, and backend-attribution unit specs) — Evidence: pending.
-- [ ] AC-2 [local]: Downstream fault cascades (`TN_WASM_DEVICE_ERROR` -> `TN_WASM_RENDERER_LOST` -> `TN_DEVICE_LOST`; `TN_SCENE_LOAD_FAILED` -> `TN_STARTUP_FAILED` -> `TN_START_FAILED`) emit one primary error per root fault while preserving root-cause fidelity — proof: `pnpm --filter @threenative/core test` (cascade-dedup unit spec) — Evidence: pending.
+- [x] AC-1 [local]: Dev launches emit one `TN_SESSION_START` event per session with `"wasm"`, `"threejs"`, or `"wasm-fallback"` backend attribution (zero `"unknown"` labels and zero network events in `prod`) — proof: `pnpm --filter @threenative/core test` (session-start, prod-gate, and backend-attribution unit specs) — Evidence: focused telemetry specs red (launch event and backend tags absent) → green, 26 passed including production silence. Core package test passed.
+- [x] AC-2 [local]: Downstream fault cascades (`TN_WASM_DEVICE_ERROR` -> `TN_WASM_RENDERER_LOST` -> `TN_DEVICE_LOST`; `TN_SCENE_LOAD_FAILED` -> `TN_STARTUP_FAILED` -> `TN_START_FAILED`) emit one primary error per root fault while preserving root-cause fidelity — proof: `pnpm --filter @threenative/core test` (cascade-dedup unit spec) — Evidence: focused cascade spec red (9 redundant or misattributed events) → green, preserving distinct faults and original Wasm markers. Core package test passed.
 - [ ] AC-3 [local]: The default desktop player (`core-host.mjs`) delivers dev-only telemetry via an allowlisted POST seam while rejecting arbitrary URLs with `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` and making zero requests in `prod` — proof: `pnpm --filter @threenative/runtime-native test && pnpm --filter @threenative/core test` (desktop dev-vs-prod transport and allowlist rejection specs) — Evidence: pending.
 - [ ] AC-4 [local]: On Linux desktop, a fatal signal in `crash_handlers.cpp` writes an async-signal-safe PII-free breadcrumb before `_exit(1)` (Android retains `LeaveToPlatform`), and the next dev launch reports `TN_NATIVE_CRASH_PREVIOUS` once and deletes the breadcrumb (unlinking silently with zero requests in `prod`) — proof: `pnpm native:build` plus subprocess signal-handler test and next-launch breadcrumb ingestion/cleanup unit test in `packages/core/__tests__/` — Evidence: pending.
 
@@ -61,10 +61,10 @@ flowchart LR
 ## Execution Phases
 
 #### Phase 1: Dev launch denominator, cascade deduplication, and backend attribution
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/core/src/telemetry.ts`, `packages/core/__tests__/`
 **Implementation:** Record a dev-only launch event under the existing `prod` gate inside `telemetry.ts`, read `globalThis.__tnWebEngineFallback` and `__TN_ENGINE__` so `"wasm-fallback"` stays distinct from `"threejs"` without modifying `renderer.ts`, initialize backend attribution early, and filter redundant downstream cascade codes.
-- [ ] Emit dev-only `TN_SESSION_START` once per session under the existing `prod` gate, derive `"wasm"` / `"threejs"` / `"wasm-fallback"` backend attribution from `__TN_ENGINE__` and `__tnWebEngineFallback`, and suppress redundant downstream cascade codes — proof: `pnpm --filter @threenative/core test` — covers AC-1, AC-2.
+- [x] Emit dev-only `TN_SESSION_START` once per session under the existing `prod` gate, derive `"wasm"` / `"threejs"` / `"wasm-fallback"` backend attribution from `__TN_ENGINE__` and `__tnWebEngineFallback`, and suppress redundant downstream cascade codes — proof: `pnpm --filter @threenative/core test` — covers AC-1, AC-2. Focused telemetry suite red (9 failed) → green (26 passed). Core package test passed.
 
 #### Phase 2: Allowlisted dev telemetry transport for the default desktop player
 **Status:** NOT STARTED

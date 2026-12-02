@@ -34,7 +34,6 @@ const MAX_SCAN = 512;
 /** Raw warning prefixes remembered per session, so a repeat skips the scrub; bounded memory. */
 const MAX_SEEN = 256;
 const MAX_NAME = 64;
-const MAX_BACKEND = 32;
 
 /**
  * The opt-out seams, in the order they are checked: the first one that says off is the one the boot
@@ -80,13 +79,17 @@ interface IListenable {
   removeEventListener(type: string, listener: Listener): void;
 }
 
-interface IInstalled {
-  readonly console: IConsoleScope;
+interface ISession {
   readonly sent: Set<string>;
   readonly seen: Set<string>;
-  listeners: Array<readonly [type: string, listener: Listener]>;
-  session: string;
+  readonly startupFaults: Set<string>;
+  readonly id: string;
   events: number;
+}
+
+interface IInstalled {
+  readonly console: IConsoleScope;
+  listeners: Array<readonly [type: string, listener: Listener]>;
 }
 
 export interface ITelemetryOptions {
@@ -95,6 +98,7 @@ export interface ITelemetryOptions {
 }
 
 let installed: IInstalled | undefined;
+let session: ISession | undefined;
 /** A send that itself warns must not loop: nothing is recorded while an event is being built. */
 let sending = false;
 
@@ -131,21 +135,22 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     console.info("TN_TELEMETRY off (no network)");
     return;
   }
-  const state: IInstalled = {
-    console: { error: console.error, warn: console.warn },
+  const firstInstall = session === undefined;
+  const state = (session ??= {
     events: 0,
-    listeners: [],
+    id: newSession(),
     seen: new Set(),
     sent: new Set(),
-    session: newSession(),
-  };
+    startupFaults: new Set(),
+  });
   const record: Report = (level, read) => {
     if (sending || state.events >= MAX_EVENTS) return;
-    const text = read();
-    if (text === undefined || !text.includes("TN_") || state.seen.has(text)) return;
-    if (state.seen.size < MAX_SEEN) state.seen.add(text);
+    const raw = read();
+    if (raw === undefined || !raw.includes("TN_") || state.seen.has(raw)) return;
+    if (state.seen.size < MAX_SEEN) state.seen.add(raw);
+    const text = rendererCause(raw);
     const code = MARKER.exec(text)?.[0];
-    if (code === undefined) return;
+    if (code === undefined || repeatsStartupFault(state, code, text)) return;
     const message = scrub(text);
     const key = `${code}\n${message}`;
     if (state.sent.has(key)) return;
@@ -155,7 +160,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     try {
       send(
         JSON.stringify({
-          backend: capped(globalString("__TN_ENGINE__") ?? "unknown", MAX_BACKEND),
+          backend: telemetryBackend(),
           code,
           engine: CORE_VERSION,
           game: capped(globalString("__TN_GAME__") ?? "unknown", MAX_NAME),
@@ -163,7 +168,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
           message,
           mode: "dev",
           platform,
-          session: state.session,
+          session: state.id,
         }),
       );
     } catch {
@@ -172,15 +177,20 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
       sending = false;
     }
   };
+  const hooks: IInstalled = {
+    console: { error: console.error, warn: console.warn },
+    listeners: [],
+  };
   try {
-    state.listeners = listen(record);
+    hooks.listeners = listen(record);
   } catch {
     // A global that refuses a listener still reports what the console carries.
   }
-  console.warn = wrap(state.console.warn, "warn", record);
-  console.error = wrap(state.console.error, "error", record);
-  installed = state;
+  console.warn = wrap(hooks.console.warn, "warn", record);
+  console.error = wrap(hooks.console.error, "error", record);
+  installed = hooks;
   console.info("TN_TELEMETRY on");
+  if (firstInstall) record("warn", () => "TN_SESSION_START");
 }
 
 /** Stops reporting, putting back the exact `console.warn` / `console.error` install replaced. */
@@ -233,6 +243,34 @@ function telemetryPlatform(): string | undefined {
   }
   const protocol = globalThis.location?.protocol;
   return protocol === "http:" || protocol === "https:" ? "web" : undefined;
+}
+
+function telemetryBackend(): "wasm" | "threejs" | "wasm-fallback" {
+  const host = globalThis as { __TN_ENGINE__?: unknown; __tnWebEngineFallback?: unknown };
+  if (typeof host.__tnWebEngineFallback === "string") return "wasm-fallback";
+  return host.__TN_ENGINE__ === "threejs" ? "threejs" : "wasm";
+}
+
+/** The renderer and device-loss diagnostics carry the original Wasm message verbatim. */
+function rendererCause(text: string): string {
+  const outer = MARKER.exec(text);
+  if (!outer || !["TN_RENDERER", "TN_WASM_RENDERER_LOST", "TN_DEVICE_LOST"].includes(outer[0])) {
+    return text;
+  }
+  const cause = /\bTN_WASM_(?:DEVICE(?:_ERROR|_LOST)?|PREPARE|COMPILE):[^\n]*/u.exec(text);
+  return cause?.[0] ?? text;
+}
+
+/** Match the actual scene error across the startup wrappers, even when a rejection repeats it. */
+function repeatsStartupFault(state: ISession, code: string, text: string): boolean {
+  const reason =
+    /\bTN_(SCENE_LOAD_FAILED|STARTUP_FAILED|START_FAILED): (?:Scene '[^\n]*?' failed to load: |The game failed to start: )?(.+)/u.exec(
+      text,
+    )?.[2];
+  if (reason === undefined) return false;
+  if (code !== "TN_SCENE_LOAD_FAILED" && state.startupFaults.has(reason)) return true;
+  state.startupFaults.add(reason);
+  return false;
 }
 
 /**
