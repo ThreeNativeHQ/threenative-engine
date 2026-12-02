@@ -55,3 +55,6 @@ The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandb
 - Vehicle round 1: IMPROVEMENT but FAIL for wood-like striped metal. New CC0 metal maps fix the source choice; detailed CC-BY car/van donors replace road-vehicle placeholders. Thirteen related donor/override tests and typecheck passed; rendered donor judgment pending.
 - Donor slots are advertised as paint across scanned, solid and custom finishes. These new, unreleased draft models replace the legacy procedural slot sets; unsupported overrides continue to throw, and geometry stays fixed across finish overrides.
 - Coordinated wave 7 procedural build and publint passed. Whole-kit integration and publication remain open.
+
+- Wave 7 exhaustive offloaded export verification finished: 76/76 models, zero GLB errors; exact stock/solid geometry and anchor agreement. Five warning classes retained (tangent generation, unused object, empty node, NPOT images, degenerate triangles). This snapshot precedes the later industrial and sandbag geometry revisions. Combined integration suite: 47 tests passed; image budget and package contents passed.
+- Fresh vehicle round 3 verdict: utility van PASS, car FAIL (surface definition), tracked vehicle FAIL (mechanical construction). Full-kit AAA acceptance stays open.

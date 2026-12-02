@@ -90,7 +90,7 @@ Every asset requires direct review. Candidate status is not a pass.
 | narva-crater | Scatter and salvage | Pending |
 | narva-arch-obstacle | Scatter and salvage | Pending |
 | narva-car-wreck | Scatter and salvage | Pending |
-| narva-truck-wreck | Scatter and salvage | Pending |
+| narva-truck-wreck | Scatter and salvage | Provisional PASS, fresh vehicle critic round 3 |
 | narva-tracked-wreck | Scatter and salvage | Pending |
 | narva-fence | Street furniture | Pending |
 | narva-guardrail | Street furniture | Pending |
@@ -109,3 +109,6 @@ FAIL, reference wins. Fresh critic opened all eight face/orbit comparisons and o
 
 ## Ground round 1 verdict
 FAIL, reference wins. Reviewer inspected all original references and all candidate captures. Paths and localized winter deposits improved, but surfaces read as smooth colored sheets/cutouts. Next check needs detailed soil and worn paths, granular thinning snow and fractured shore ice. Builder acquired brown_mud_leaves_01 through MCP and revised the soil material. Round 2 awaits capture and fresh review.
+
+## Wave 7 integration
+All 76 stock GLBs passed Khronos validation with zero errors; stock/solid geometry bytes and anchors matched. Warning classes retained: generated tangent space, unused objects, empty nodes, non-power-of-two images, degenerate triangles. 47 focused tests, typecheck, image budget and packaging passed. The new van provisionally passed visual review; car surface definition and tracked-vehicle construction failed. No whole-kit PASS or revised publication.

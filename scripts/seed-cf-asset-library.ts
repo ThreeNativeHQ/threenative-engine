@@ -256,7 +256,12 @@ export async function assetLibraryCatalog(): Promise<IAssetLibraryDescriptor[]> 
       biomes: element.biomes ?? [],
       id: element.id,
       kind: element.kind,
-      license: ASSET_LIBRARY_LICENSE,
+      // The district embeds these attributed donors; its original kit parts remain MIT.
+      license: ["narva-car-wreck", "narva-truck-wreck", "narva-riverside-district"].includes(
+        element.id,
+      )
+        ? "CC-BY-4.0"
+        : ASSET_LIBRARY_LICENSE,
       name: element.name,
       prompt: buildPrompt(element),
       runtime,

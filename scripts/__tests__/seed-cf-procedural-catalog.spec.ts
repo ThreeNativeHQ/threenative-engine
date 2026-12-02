@@ -54,6 +54,15 @@ function terraceCornerFaces(document: Document) {
  * every Asset Library descriptor, and proves representative GLBs
  * export self-contained under 25 MB. */
 describe("seed-cf-procedural-catalog", () => {
+  it("retains CC-BY attribution licensing for Narva donors and their district", async () => {
+    const catalog = await assetLibraryCatalog();
+    for (const id of ["narva-car-wreck", "narva-truck-wreck", "narva-riverside-district"]) {
+      expect(catalog.find((item) => item.id === id)?.license).toBe("CC-BY-4.0");
+    }
+    expect(catalog.find((item) => item.id === "narva-tracked-wreck")?.license).toBe("MIT");
+    expect(catalog.find((item) => item.id === "narva-customs-plaza")?.license).toBe("MIT");
+  });
+
   it("bakes the wolf into a skinned GLB with one joint per bone", async () => {
     const data = await bakeWolfData("crowd");
     const bytes = wolfGlb(data);
