@@ -2,6 +2,7 @@ import { Group } from "three";
 import { apartment, building, landmark } from "./narva-buildings.js";
 import {
   canopy,
+  donorWreck,
   industrial,
   prop,
   streetscape,
@@ -282,8 +283,8 @@ export const narvaModules: readonly INarvaModule[] = [
       ["rubble", "Broken concrete and brick rubble", 4.2, 0.78, 3.2],
       ["crater", "Rubble lined terrain crater rim", 7.5, 0.84, 7.2],
       ["arch-obstacle", "Crossed steel wreckage sculpture", 1.8, 1.04, 1.8],
-      ["car-wreck", "Abandoned passenger car shell", 1.83, 1.49, 4.4],
-      ["truck-wreck", "Abandoned utility truck shell", 2.32, 2.43, 6.1],
+      ["car-wreck", "Abandoned passenger car shell", 1.815, 1.095, 3.977],
+      ["truck-wreck", "Abandoned utility van shell", 1.79, 1.819, 4.213],
       ["tracked-wreck", "Derelict tracked vehicle hull", 3.1, 2.17, 5.8],
     ] as const
   ).map(([id, name, w, h, d]) => {
@@ -589,8 +590,11 @@ export async function buildNarva(resolved: IResolvedNarva): Promise<Group> {
     return group;
   }
   const kit = new NarvaMesh(seed, season);
-  buildPiece(kit, dimensions, id, state);
-  const group = await kit.finish(`${narvaKind}-${id}`, finish === "scanned", tint);
+  const isDonor = id === "car-wreck" || id === "truck-wreck";
+  if (!isDonor) buildPiece(kit, dimensions, id, state);
+  const group = isDonor
+    ? await donorWreck(dimensions, id, finish === "scanned", tint)
+    : await kit.finish(`${narvaKind}-${id}`, finish === "scanned", tint);
   group.userData.dimensions = Object.fromEntries(
     Object.keys(narvaModules.find((item) => item.id === id)?.dimensions ?? {}).map((key) => [
       key,

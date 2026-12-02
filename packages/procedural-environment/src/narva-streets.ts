@@ -1,4 +1,10 @@
-import { PlaneGeometry } from "three";
+import {
+  BoxGeometry,
+  BufferGeometry,
+  DodecahedronGeometry,
+  Float32BufferAttribute,
+  PlaneGeometry,
+} from "three";
 import { faces, rubble } from "./narva-buildings.js";
 import {
   type INarvaDimensions,
@@ -42,51 +48,263 @@ function rails(kit: NarvaMesh, x: number, length: number, y: number) {
   for (const rail of [0.33, 0.67, 1]) kit.box("steel", [0.061, 0.06, length], [x, y + rail, 0]);
 }
 
-function flakes(
+function surfacePatch(
+  kit: NarvaMesh,
+  slot: NarvaSlot,
+  x: number,
+  z: number,
+  y: number,
+  radiusX: number,
+  radiusZ: number,
+  relief: number,
+  tone = 1,
+) {
+  const segments = 32;
+  const phase = kit.next() * Math.PI * 2;
+  const rings = [0.35, 0.68, 0.86, 1];
+  const positions = [x, y + relief, z];
+  const indices: number[] = [];
+  for (const [r, ring] of rings.entries()) {
+    for (let i = 0; i < segments; i++) {
+      const angle = (i / segments) * Math.PI * 2;
+      const edge = 0.77 + 0.13 * Math.sin(angle * 3 + phase) + 0.08 * Math.cos(angle * 7 - phase);
+      positions.push(
+        x + Math.cos(angle) * radiusX * ring * edge,
+        y + relief * (1 - ring) ** 1.6,
+        z + Math.sin(angle) * radiusZ * ring * edge,
+      );
+      const first = r * segments + i + 1;
+      const next = r * segments + ((i + 1) % segments) + 1;
+      if (r === 0) indices.push(0, next, first);
+      else if (slot !== "snow" || r < 3 || Math.sin(i * 5.7 + phase) > -0.4) {
+        indices.push(first - segments, next - segments, next, first - segments, next, first);
+      }
+    }
+  }
+  const indexed = new BufferGeometry();
+  indexed.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  indexed.setAttribute(
+    "uv",
+    new Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
+  );
+  indexed.setIndex(indices);
+  indexed.computeVertexNormals();
+  const geometry = indexed.toNonIndexed();
+  indexed.dispose();
+  kit.add(slot, geometry, slot === "ground" ? 1.3 : 2, (px, _py, pz) => {
+    const edge = Math.min(1, Math.hypot((px - x) / radiusX, (pz - z) / radiusZ));
+    return tone * (0.73 + 0.27 * (1 - edge ** 3));
+  });
+  if (slot !== "snow") return;
+  // Thinning snow carries wet soil into its edge, with missing outer wedges exposing the base.
+  const color = geometry.getAttribute("color");
+  const position = geometry.getAttribute("position");
+  for (let i = 0; i < color.count; i++) {
+    const height = Math.max(0, (position.getY(i) - y) / Math.max(relief, 0.001));
+    const dirt = Math.min(1, Math.max(0, 1 - height * 4));
+    const value = color.getX(i);
+    color.setXYZ(
+      i,
+      value * (1 - dirt * 0.59),
+      value * (1 - dirt * 0.66),
+      value * (1 - dirt * 0.74),
+    );
+  }
+}
+
+function iceFragment(kit: NarvaMesh, left: number, right: number, near: number, far: number) {
+  const gap = kit.next() < 0.72 ? 0.025 + kit.next() * 0.06 : 0.16 + kit.next() * 0.18;
+  const width = right - left;
+  const depth = far - near;
+  const inset = Math.min(gap, width * 0.12, depth * 0.12);
+  const x = (left + right) / 2;
+  const z = (near + far) / 2;
+  const y = 0.09 + kit.next() * 0.085;
+  const cut = 0.12 + kit.next() * 0.36;
+  // Shared fracture bounds hold adjoining plates; unequal corner cuts open wedge-shaped water gaps.
+  const corners: XYZ[] = [
+    [left + inset + width * cut, y, near + inset],
+    [right - inset, y + 0.013, near + inset + depth * kit.next() * 0.28],
+    [right - inset - width * kit.next() * 0.16, y - 0.011, far - inset - depth * cut],
+    [right - inset - width * cut, y - 0.008, far - inset],
+    [left + inset, y + 0.006, far - inset - depth * kit.next() * 0.34],
+    [left + inset + width * kit.next() * 0.1, y, near + inset + depth * cut],
+  ];
+  const points: number[] = [];
+  for (const [i, a] of corners.entries()) {
+    const b = corners[(i + 1) % corners.length];
+    if (!b) throw new Error("Missing shoreline ice corner");
+    points.push(x, y, z, ...b, ...a);
+    points.push(...a, ...b, b[0], 0.058, b[2], ...a, b[0], 0.058, b[2], a[0], 0.058, a[2]);
+  }
+  kit.add("ice", faces(points), 2, 0.62 + kit.next() * 0.3);
+}
+
+function fractureSheet(
+  kit: NarvaMesh,
+  left: number,
+  right: number,
+  near: number,
+  far: number,
+  cuts: number,
+) {
+  if (cuts === 0) {
+    iceFragment(kit, left, right, near, far);
+    return;
+  }
+  const ratio = 0.18 + kit.next() * 0.64;
+  if ((right - left) * (0.7 + kit.next()) > far - near) {
+    const split = left + (right - left) * ratio;
+    fractureSheet(kit, left, split, near, far, cuts - 1);
+    fractureSheet(kit, split, right, near, far, cuts - 1);
+  } else {
+    const split = near + (far - near) * ratio;
+    fractureSheet(kit, left, right, near, split, cuts - 1);
+    fractureSheet(kit, left, right, split, far, cuts - 1);
+  }
+}
+
+function shoreIce(kit: NarvaMesh, width: number, length: number) {
+  if (kit.season !== "winter" && kit.season !== "thaw") return;
+  const band = Math.min(width * 0.18, 6.2);
+  for (const side of [-1, 1]) {
+    let near = -length / 2 + 0.02;
+    while (near < length / 2 - 0.4) {
+      const far = Math.min(length / 2 - 0.02, near + 2.1 + kit.next() * 6.7);
+      const reach = band * (0.34 + kit.next() * 0.66) * (kit.season === "thaw" ? 0.65 : 1);
+      const shore = width / 2 - 0.02;
+      const outer = shore - kit.next() * 0.23;
+      const inner = shore - reach;
+      fractureSheet(
+        kit,
+        side < 0 ? -outer : inner,
+        side < 0 ? -inner : outer,
+        near,
+        far,
+        2 + (kit.next() < 0.3 ? 1 : 0),
+      );
+      near = far + 0.025 + kit.next() ** 4 * 0.85;
+    }
+  }
+}
+
+function accumulation(
   kit: NarvaMesh,
   width: number,
   length: number,
   y: number,
   x = 0,
   z = 0,
-  count = 48,
+  shoreline = false,
 ) {
-  if (kit.season !== "winter" && kit.season !== "thaw" && kit.season !== "autumn") return;
-  const slot = kit.season === "autumn" ? "ground" : "snow";
-  const density = kit.season === "winter" ? count : Math.ceil(count * 0.37);
-  for (let i = 0; i < density; i++) {
-    const px = x + (kit.next() - 0.5) * width * 0.94;
-    const pz = z + (kit.next() - 0.5) * length * 0.94;
-    const span = Math.min(
-      width * 0.05,
-      (0.26 + kit.next() * 0.9) * (kit.season === "winter" ? 1 : 0.67),
-    );
-    const drift = (0.6 + kit.next()) * span;
-    kit.add(
-      slot,
-      faces([
-        px - span,
-        y,
+  if (kit.season === "summer") return;
+  const winter = kit.season === "winter";
+  const autumn = kit.season === "autumn";
+  if (shoreline && autumn) return;
+  const slot = autumn ? "ground" : "snow";
+  const inset = Math.min(width * 0.12, winter ? 3.5 : 1.9);
+  const pieces = Math.max(3, Math.ceil(length / 5.8));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < pieces; i++) {
+      if (!winter && kit.next() < 0.28) continue;
+      const along = length * ((i + 0.5 + (kit.next() - 0.5) * 0.35) / pieces - 0.5);
+      const radius = inset * (0.53 + kit.next() * 0.45);
+      const px = x + side * (width / 2 - radius - 0.025);
+      const pz = z + along;
+      const run = Math.min(
+        length / 2 - Math.abs(along) - 0.025,
+        (length / pieces) * (winter ? 0.61 + kit.next() * 0.32 : 0.28 + kit.next() * 0.29),
+      );
+      surfacePatch(
+        kit,
+        slot,
+        px,
         pz,
-        px - span * 0.59,
         y,
-        pz + drift,
-        px + span,
-        y,
-        pz + drift * 0.33,
-        px - span,
-        y,
-        pz,
-        px + span,
-        y,
-        pz + drift * 0.33,
-        px + span * 0.34,
-        y,
-        pz - drift,
-      ]),
-      0.91,
-    );
+        radius,
+        run,
+        autumn ? 0.009 : winter ? 0.16 : 0.055,
+        autumn ? 0.66 : 0.73,
+      );
+      if (kit.season === "thaw" && !shoreline) {
+        surfacePatch(
+          kit,
+          "ground",
+          px - side * radius * 0.66,
+          pz + run * 0.32,
+          y - 0.002,
+          radius * 1.04,
+          run * 0.81,
+          0.001,
+          0.52,
+        );
+        surfacePatch(
+          kit,
+          "water",
+          px - side * radius * 0.7,
+          pz + run * 0.32,
+          y + 0.001,
+          radius * 0.8,
+          run * 0.64,
+          0,
+          0.67,
+        );
+      }
+    }
   }
+  if (width < 4 || shoreline) return;
+  const crossPieces = Math.max(2, Math.ceil((width - inset * 4) / 6));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < crossPieces; i++) {
+      if (!winter && kit.next() < 0.31) continue;
+      const px = x + (width - inset * 4) * ((i + 0.5) / crossPieces - 0.5);
+      const radius = Math.min(length * 0.11, inset) * (0.75 + kit.next() * 0.23);
+      surfacePatch(
+        kit,
+        slot,
+        px,
+        z + side * (length / 2 - radius - 0.025),
+        y,
+        ((width - inset * 3) / crossPieces) * 0.63,
+        radius,
+        winter ? 0.13 : 0.04,
+        autumn ? 0.65 : 0.69,
+      );
+    }
+  }
+}
+
+function soil(kit: NarvaMesh, width: number, depth: number, thickness: number, y = 0, x = 0) {
+  const geometry = new BoxGeometry(
+    width,
+    thickness,
+    depth,
+    Math.ceil(width / 0.65),
+    1,
+    Math.ceil(depth / 0.65),
+  );
+  const positions = geometry.getAttribute("position");
+  for (let i = 0; i < positions.count; i++) {
+    const px = positions.getX(i);
+    const pz = positions.getZ(i);
+    if (positions.getY(i) > 0) {
+      const edge = Math.min(1, width / 2 - Math.abs(px), depth / 2 - Math.abs(pz));
+      const hollows =
+        (Math.sin(px * 0.77 + Math.sin(pz * 0.61)) + Math.cos(pz * 0.89 - px * 0.37) + 2) / 4;
+      positions.setY(i, thickness / 2 - 0.026 * edge * hollows);
+    }
+  }
+  geometry.translate(x, y - thickness / 2, 0);
+  geometry.computeVertexNormals();
+  kit.add(
+    "ground",
+    geometry,
+    2.7,
+    (px, _py, pz) =>
+      0.7 +
+      0.17 * Math.sin(px * 0.38 + Math.sin(pz * 0.27)) +
+      0.1 * Math.cos(pz * 0.73 + px * 0.56),
+  );
 }
 
 function pavement(kit: NarvaMesh, width: number, length: number, y: number) {
@@ -228,7 +446,7 @@ export function road(kit: NarvaMesh, { width, height }: INarvaDimensions, mode: 
           if (!tee) kit.box("concrete", [armLength / count - 0.014, 0.18, 2.15], [-px, -0.018, x]);
         }
       }
-      flakes(kit, 1.65, sidewalkLength, 0.077, x, offset, 42);
+      accumulation(kit, 1.65, sidewalkLength, 0.077, x, offset);
     }
     streetlight(kit, side * (width / 2 + 0.63), side * 13, 0.072, -side);
     if (cross || mode === "road-crossing") {
@@ -256,7 +474,7 @@ export function bridge(kit: NarvaMesh, { width, height }: INarvaDimensions, mode
     kit.box("concrete", [0.25, 0.27, length], [side * (width / 2 - 0.125), height - 0.44, 0]);
     rails(kit, side * (width / 2 - 0.19), length, height + 0.091);
     streetlight(kit, side * (width / 2 - 0.53), side * 13, height + 0.093, -side);
-    flakes(kit, 0.62, length, height + 0.098, side * (width / 2 - 0.55), 0);
+    accumulation(kit, 0.62, length, height + 0.098, side * (width / 2 - 0.55));
     for (const offset of [-0.21, 0.21]) {
       kit.box(
         "concrete",
@@ -299,21 +517,51 @@ export function river(kit: NarvaMesh, { width }: INarvaDimensions) {
     );
   }
   water.computeVertexNormals();
-  kit.add("water", water, 4);
-  for (let i = 0; i < 94; i++) {
-    const x = (kit.next() - 0.5) * (width - 1.8);
-    const z = (kit.next() - 0.5) * (length - 3.3);
-    const span = 0.07 + kit.next() ** 2 * 0.36;
-    const run = 0.21 + kit.next() ** 2 * 1.31;
-    const y = 0.077;
-    kit.add(
-      "foam",
-      faces([x - span, y, z, x, y, z + run, x + span * 0.38, y, z + run * 0.33]),
-      1,
-      0.59 + 0.38 * kit.next(),
-    );
+  kit.add(
+    "water",
+    water,
+    4,
+    (x, _y, z) =>
+      0.63 + 0.18 * Math.cos(x * 0.22 + Math.sin(z * 0.18)) + 0.1 * Math.sin(z * 0.43 + x * 0.17),
+  );
+  for (const side of [-1, 1]) {
+    for (let run = 0; run < 3; run++) {
+      const points: number[] = [];
+      const centerX = side * width * (0.29 + run * 0.055);
+      const start = -length * 0.43 + run * 6.1;
+      const reach = length * 0.41;
+      for (let i = 0; i < 24; i++) {
+        const t = i / 24;
+        const next = (i + 1) / 24;
+        const px = centerX + Math.sin(t * 6.5 + run) * 0.34;
+        const nx = centerX + Math.sin(next * 6.5 + run) * 0.34;
+        const half = Math.sin(t * Math.PI) ** 2 * 0.034;
+        const nextHalf = Math.sin(next * Math.PI) ** 2 * 0.034;
+        points.push(
+          px - half,
+          0.073,
+          start + t * reach,
+          nx - nextHalf,
+          0.073,
+          start + next * reach,
+          nx + nextHalf,
+          0.073,
+          start + next * reach,
+          px - half,
+          0.073,
+          start + t * reach,
+          nx + nextHalf,
+          0.073,
+          start + next * reach,
+          px + half,
+          0.073,
+          start + t * reach,
+        );
+      }
+      kit.add("foam", faces(points), 1, 0.58);
+    }
   }
-  flakes(kit, width, length, 0.088, 0, 0, 95);
+  shoreIce(kit, width, length);
   kit.anchor("water-north", [0, 0, length / 2]);
   kit.anchor("water-south", [0, 0, -length / 2], Math.PI);
   kit.anchor("water-east", [width / 2, 0, 0], Math.PI / 2);
@@ -327,7 +575,7 @@ export function riverbank(kit: NarvaMesh, { width, height }: INarvaDimensions, m
   const waterEdge = width / 2;
   const gap = stairs ? Math.min(3.4, width * 0.28) : 0;
   const slabDepth = width - run;
-  kit.box("ground", [slabDepth, height, length], [-run / 2, height / 2, 0]);
+  soil(kit, slabDepth, length, height, height, -run / 2);
   kit.box("concrete", [1.56, 0.13, length], [waterEdge - run - 0.78, height + 0.055, 0]);
   const segments = gap
     ? ([
@@ -373,7 +621,7 @@ export function riverbank(kit: NarvaMesh, { width, height }: INarvaDimensions, m
     kit.anchor("stairs-water", [waterEdge, 0, 0], Math.PI / 2);
     kit.anchor("stairs-walk", [waterEdge - run, height, 0], -Math.PI / 2);
   }
-  flakes(kit, slabDepth, length, height + 0.012, -run / 2, 0, 90);
+  accumulation(kit, slabDepth - 1.6, length, height + 0.012, -run / 2 - 0.8);
   kit.anchor("bank-north", [0, height, length / 2]);
   kit.anchor("bank-south", [0, height, -length / 2], Math.PI);
   kit.anchor("water-edge", [waterEdge, 0, 0], Math.PI / 2);
@@ -390,9 +638,10 @@ export function yard(
   const base = parking ? "asphalt" : "ground";
   const earth = mode === "ground-tile";
   const thickness = earth ? 4 : 0.22;
-  kit.box(base, [width, thickness, depth], [0, -thickness / 2, 0]);
+  if (parking) kit.box(base, [width, thickness, depth], [0, -thickness / 2, 0]);
+  else soil(kit, width, depth, thickness);
   if (earth) {
-    flakes(kit, width, depth, 0.011, 0, 0, 200);
+    accumulation(kit, width, depth, 0.011);
     kit.anchor("ground-north", [0, 0, depth / 2]);
     kit.anchor("ground-south", [0, 0, -depth / 2], Math.PI);
     kit.anchor("ground-east", [width / 2, 0, 0], Math.PI / 2);
@@ -412,10 +661,35 @@ export function yard(
         );
       }
     }
-    if (yard) kit.box("concrete", [width * 0.92, 0.093, 1.21], [0, 0.021, side * depth * 0.31]);
+    if (yard) {
+      const slabs = Math.ceil((width * 0.92) / 1.35);
+      for (let slab = 0; slab < slabs; slab++) {
+        const span = (width * 0.92) / slabs;
+        kit.box(
+          "concrete",
+          [span - 0.025, 0.093, 1.21],
+          [(slab + 0.5 - slabs / 2) * span, 0.021, side * depth * 0.31],
+          0,
+          0.62 + kit.next() * 0.28,
+        );
+      }
+    }
   }
   if (yard) {
-    kit.box("ground", [width * 0.37, 0.038, depth * 0.28], [0, 0.019, 0], 0, 0.71);
+    surfacePatch(kit, "ground", 0, 0, 0.001, width * 0.24, depth * 0.19, 0.008, 0.65);
+    for (const side of [-1, 1]) {
+      const count = Math.ceil(width * 1.7);
+      for (let i = 0; i < count; i++) {
+        const x = (kit.next() - 0.5) * width * 0.91;
+        const z = side * (depth * 0.31 + 0.73 + kit.next() * 0.44);
+        const size = 0.035 + kit.next() * 0.075;
+        const stone = new DodecahedronGeometry(size)
+          .scale(1.4, 0.43, 0.8)
+          .rotateY(kit.next() * Math.PI)
+          .translate(x, size * 0.17, z);
+        kit.add("aggregate", stone, 0.8, 0.58 + kit.next() * 0.3);
+      }
+    }
     for (const x of [-width * 0.15, width * 0.15]) {
       for (const z of [-0.84, 0.84]) kit.beam("steel", [x, 0, z], [x, 2.83, 0], 0.073);
     }
@@ -427,9 +701,7 @@ export function yard(
     }
   }
   if (state !== "intact") rubble(kit, width * 0.25, depth * 0.21, width * 0.26, depth * 0.26, 55);
-  if (mode === "courtyard-autumn" || mode === "courtyard-thaw" || mode === "courtyard-winter") {
-    flakes(kit, width, depth, 0.012, 0, 0, 110);
-  } else flakes(kit, width, depth, 0.012);
+  accumulation(kit, width, depth, 0.012);
   kit.anchor("tile-north", [0, 0, depth / 2]);
   kit.anchor("tile-south", [0, 0, -depth / 2], Math.PI);
 }

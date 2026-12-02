@@ -46,3 +46,12 @@ The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandb
 - Architecture round 1: FAIL for shallow facade construction; round 2 deeper openings candidate has 12 passing related tests and passing typecheck, visual verdict pending.
 - Ground round 2: scanned mud/leaves and irregular seasonal patches; 10 related tests and typecheck passed, reference-quality judgment pending.
 - Coordinated procedural package build and publint passed on the round-2 source. No revamp candidates have been published.
+
+### Integrated candidate checkpoint
+
+- Architecture round 3: IMPROVEMENT but FAIL for generic material wear; round 4 changes localized weathering and MCP wall scans, with 20 related tests passing and typecheck passing. Visual review pending.
+- Ground round 3: IMPROVEMENT but FAIL for orderly ice tokens; round 4 uses unequal fractured sheets. Ten related tests and typecheck passed; visual review pending.
+- Apartments round 1: intact NEUTRAL, damaged/ruined IMPROVEMENT, overall FAIL for clean repeated cutaway geometry. Further structural revision remains open.
+- Vehicle round 1: IMPROVEMENT but FAIL for wood-like striped metal. New CC0 metal maps fix the source choice; detailed CC-BY car/van donors replace road-vehicle placeholders. Thirteen related donor/override tests and typecheck passed; rendered donor judgment pending.
+- Donor slots are advertised as paint across scanned, solid and custom finishes. These new, unreleased draft models replace the legacy procedural slot sets; unsupported overrides continue to throw, and geometry stays fixed across finish overrides.
+- Coordinated wave 7 procedural build and publint passed. Whole-kit integration and publication remain open.

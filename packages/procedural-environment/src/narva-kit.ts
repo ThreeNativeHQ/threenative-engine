@@ -27,7 +27,7 @@ export const narvaFinishes = ["scanned", "solid"] as const;
 export const narvaTint = "#ffffff";
 
 const finish = {
-  concrete: ["#c5c0b6", 0.9, "concrete_layers_02"],
+  concrete: ["#c5c0b6", 0.9, "plastered_wall_04"],
   aggregate: ["#9b9180", 0.94, "concrete_layers_02"],
   brick: ["#a69d94", 0.94, "brick_wall_001"],
   stone: ["#d0cebd", 0.94, "rustic_stone_wall_02"],
@@ -36,20 +36,21 @@ const finish = {
   asphalt: ["#828182", 0.88, "asphalt_02"],
   marking: ["#c6c5b9", 0.92, "white_rough_plaster"],
   steel: ["#666e6f", 0.59, "metal_plate_02"],
-  rust: ["#756053", 0.76, "rusty_painted_metal"],
-  plaster: ["#c9c4b6", 0.9, "white_rough_plaster"],
-  paint: ["#a78370", 0.76, "rusty_painted_metal"],
+  rust: ["#a9a8a3", 1, "rusty_metal_04"],
+  plaster: ["#c9c4b6", 0.9, "white_plaster_02"],
+  paint: ["#d5d8cb", 1, "green_metal_rust"],
   frame: ["#a7aaa2", 0.78],
   glass: ["#38464e", 0.21],
   void: ["#242322", 0.96],
   wood: ["#91816b", 0.88, "rough_wood"],
-  ground: ["#575e47", 0.98, "sandy_gravel"],
+  ground: ["#d8d3c8", 0.94, "brown_mud_leaves_01"],
   birch: ["#aaa79a", 0.96, "bark_brown_01"],
-  canvas: ["#aca18a", 0.97, "hessian_380"],
+  canvas: ["#cec4aa", 0.94, "hessian_230"],
   rubber: ["#3b3937", 0.95, "rubber_tiles"],
   water: ["#394c55", 0.34],
   foam: ["#b9c1c0", 0.71],
-  snow: ["#e1e5e6", 0.84],
+  snow: ["#d9dedc", 0.84, "snow_03"],
+  ice: ["#8aa9b1", 0.26, "snow_03"],
 } as const;
 
 export type NarvaSlot = keyof typeof finish;
@@ -107,11 +108,18 @@ export interface INarvaAnchor {
 
 const mapFiles = new Map<string, Promise<Texture>>();
 const modernMaps = new Set([
+  "white_plaster_02",
+  "plastered_wall_04",
+  "green_metal_rust",
+  "rusty_metal_04",
+  "hessian_230",
   "asphalt_02",
   "concrete_layers_02",
   "brick_wall_001",
   "clay_roof_tiles_02",
   "rustic_stone_wall_02",
+  "brown_mud_leaves_01",
+  "snow_03",
 ]);
 const oldMaps = new Set([
   "bark_brown_01",
@@ -121,10 +129,10 @@ const oldMaps = new Set([
   "rubber_tiles",
 ]);
 
-function texture(name: string, role: "color" | "normal" | "rough") {
+function texture(name: string, role: "color" | "normal" | "rough" | "metal") {
   const suffix = oldMaps.has(name)
     ? role
-    : { color: "diff", normal: "nor_gl", rough: "rough" }[role];
+    : { color: "diff", normal: "nor_gl", rough: "rough", metal: "metal" }[role];
   const file = `${name}-${suffix}`;
   let pending = mapFiles.get(file);
   if (!pending) {
@@ -156,10 +164,11 @@ export class NarvaMesh {
   add(
     slot: NarvaSlot,
     geometry: BufferGeometry,
-    uvMetres = 2.7,
+    uvMetres = slot === "paint" ? 1 : slot === "rust" ? 2 : 2.7,
     shade: number | ((x: number, y: number, z: number) => number) = 1,
     preserveUv = false,
   ) {
+    const metres = slot === "plaster" ? 1 : slot === "concrete" ? 3.2 : uvMetres;
     const position = geometry.getAttribute("position");
     const normal = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
@@ -174,7 +183,7 @@ export class NarvaMesh {
       const nz = Math.abs(normal.getZ(i));
       const u = nx > ny && nx > nz ? z : x;
       const v = ny >= nx && ny >= nz ? z : y;
-      if (!preserveUv) uv.setXY(i, u / uvMetres + phase, v / uvMetres - phase * 0.7);
+      if (!preserveUv) uv.setXY(i, u / metres + phase, v / metres - phase * 0.7);
       const tone = Math.min(
         1,
         (typeof shade === "number" ? shade : shade(x, y, z)) *
@@ -188,7 +197,7 @@ export class NarvaMesh {
   }
 
   box(slot: NarvaSlot, size: XYZ, center: XYZ, turn = 0, shade = 1) {
-    this.add(slot, new BoxGeometry(...size).rotateY(turn).translate(...center), 2.7, shade);
+    this.add(slot, new BoxGeometry(...size).rotateY(turn).translate(...center), undefined, shade);
   }
 
   cylinder(
@@ -224,7 +233,16 @@ export class NarvaMesh {
           color,
           roughness,
           vertexColors: true,
-          metalness: slot === "glass" ? 0.36 : slot === "water" ? 0.22 : slot === "steel" ? 0.4 : 0,
+          metalness:
+            slot === "glass"
+              ? 0.36
+              : slot === "water"
+                ? 0.22
+                : slot === "steel"
+                  ? 0.4
+                  : slot === "rust"
+                    ? 1
+                    : 0,
         });
         material.color.multiply(new Color(tint));
         if (scan && scanned) {
@@ -233,7 +251,8 @@ export class NarvaMesh {
             texture(scan, "normal"),
           ]);
           if (modernMaps.has(scan)) material.roughnessMap = await texture(scan, "rough");
-          material.normalScale.setScalar(0.62);
+          if (scan === "rusty_metal_04") material.metalnessMap = await texture(scan, "metal");
+          material.normalScale.setScalar(slot === "paint" || slot === "rust" ? 0.3 : 0.62);
         }
         return [slot, material] as const;
       }),

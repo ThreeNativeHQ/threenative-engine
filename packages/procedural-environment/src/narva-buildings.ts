@@ -76,25 +76,22 @@ function apartmentWindow(
     [split / 2, width - split],
   ] as const) {
     const roll = kit.next();
-    const slot: NarvaSlot =
-      roll > 0.75 ? "steel" : roll > 0.49 ? "glass" : roll > wear * 0.65 ? "glass" : "void";
+    const covered = roll > 0.82;
     kit.box(
-      slot,
-      [span - 0.04, glassY, 0.023],
+      roll < wear * 0.65 ? "void" : covered ? "canvas" : "glass",
+      [span - 0.055, glassY, 0.023],
       [x + offset, y, z - side * 0.087],
       0,
-      0.4 + kit.next() * 0.6,
+      covered ? 0.37 + kit.next() * 0.2 : 0.38 + kit.next() * 0.27,
     );
-    if (roll > 0.76) {
-      for (let ash = 0; ash < 6; ash++) {
-        kit.box(
-          "frame",
-          [span - 0.052, 0.013, 0.008],
-          [x + offset, y + (ash - 1) * height * 0.085, z - side * 0.069],
-          0,
-          0.45 + roll * 0.35,
-        );
-      }
+    if (covered) {
+      kit.box(
+        "wood",
+        [span - 0.06, 0.065, 0.034],
+        [x + offset, y - height * 0.24, z - side * 0.061],
+        0,
+        0.52,
+      );
     }
   }
   for (const offset of [-width / 2 + profile / 2, split - width / 2, width / 2 - profile / 2]) {
@@ -201,12 +198,12 @@ export function apartment(
     const style = local ? mode : i % 5 === 2 ? "stairwell" : i % 3 === 0 ? "balcony" : "panel";
     const surviving =
       state === "ruined"
-        ? Math.max(1, floors - Math.ceil(floors * (0.78 - 0.065 * edge)))
+        ? Math.max(1, floors - Math.ceil(floors * (0.75 - 0.085 * edge) + kit.next() * 0.65))
         : floors - (state === "damaged" && edge === 0 ? 1 : 0);
     for (let floor = 0; floor < surviving; floor++) {
       const base = floor * pitch;
       const exposed =
-        state === "ruined" ||
+        (state === "ruined" && (edge < count * 0.62 || floor >= surviving - 1)) ||
         (state === "damaged" &&
           edge <= 1 &&
           floor >= Math.max(1, floors - 2 - (edge === 0 ? 1 : 0)));
@@ -214,47 +211,24 @@ export function apartment(
       if (exposed) fracturedSlab(kit, x, base, bay, depth, damageSide);
       else kit.box("aggregate", [bay - 0.035, 0.21, depth - 0.03], [x, base + 0.105, -0.05]);
       if (exposed) {
-        const margin = x + (damageSide > 0 ? -bay * 0.4 : bay * 0.4);
+        const margin = x - damageSide * bay * 0.36;
+        const remnant = pitch * (0.42 + kit.next() * 0.38);
+        const edgeWidth = bay * (0.17 + kit.next() * 0.12);
         profile(
           kit,
           "concrete",
           [
-            [margin - bay * 0.09, 0.12],
-            [margin + bay * 0.08, 0.12],
-            [margin + bay * 0.04, pitch * 0.37],
-            [margin + bay * 0.1, pitch * 0.62],
-            [margin - bay * 0.05, pitch * 0.96],
-            [margin - bay * 0.12, pitch * 0.56],
+            [margin - edgeWidth / 2, 0.23],
+            [margin + edgeWidth / 2, 0.23],
+            [margin + edgeWidth / 2, remnant * 0.57],
+            [margin + edgeWidth * 0.15, remnant * 0.63],
+            [margin + edgeWidth * 0.24, remnant],
+            [margin - edgeWidth * 0.42, remnant - 0.15],
           ],
-          0.22,
-          base + 0.05,
+          0.27,
+          base,
           z,
         );
-        const offset = (kit.next() - 0.5) * 0.34;
-        profile(
-          kit,
-          "aggregate",
-          [
-            [x - bay / 2 + 0.06, 0.02],
-            [x + bay / 2 - 0.08, 0.02],
-            [x + bay * 0.33, 0.62],
-            [x + offset, 0.32],
-            [x - bay * 0.29, 0.88],
-          ],
-          0.21,
-          base + 0.15,
-          z,
-        );
-        for (let j = 0; j < 5; j++) {
-          const fracture = x + (kit.next() - 0.5) * bay * 0.82;
-          const reach = 0.15 + kit.next() * 0.35;
-          kit.beam(
-            "rust",
-            [fracture, base + 0.2, z - 0.16],
-            [fracture + 0.07, base + 0.12 + reach, z + reach],
-            0.017,
-          );
-        }
       } else {
         facade(kit, x, floor, z, bay, pitch, 1, style);
       }
@@ -270,18 +244,39 @@ export function apartment(
         );
       }
       if (exposed) {
-        kit.box(
+        const partition = -depth * 0.17;
+        const opening = Math.min(0.88, bay * 0.29);
+        const crest = pitch * (0.72 + kit.next() * 0.2);
+        // Surviving interior masonry wraps a doorway, with a torn crest above the lintel.
+        profile(
+          kit,
           "brick",
-          [bay * 0.62, pitch * 0.58, 0.16],
-          [x, base + pitch * 0.29 + 0.14, -depth * 0.17],
+          [
+            [x - bay / 2 + 0.22, 0.23],
+            [x - opening / 2, 0.23],
+            [x - opening / 2, pitch * 0.67],
+            [x + opening / 2, pitch * 0.67],
+            [x + opening / 2, 0.23],
+            [x + bay / 2 - 0.2, 0.23],
+            [x + bay / 2 - 0.2, crest * 0.77],
+            [x + bay * 0.24, crest * 0.85],
+            [x + bay * 0.1, crest - 0.07],
+            [x - bay * 0.14, crest],
+            [x - bay * 0.27, crest * 0.88],
+            [x - bay / 2 + 0.22, crest * 0.93],
+          ],
+          0.18,
+          base,
+          partition,
         );
-        for (const z of [-depth * 0.26, depth * 0.36]) {
-          kit.box(
-            "aggregate",
-            [0.26, pitch - 0.16, 0.27],
-            [x + bay / 2 - 0.21, base + pitch / 2, z],
-          );
-        }
+        kit.box("concrete", [opening + 0.3, 0.14, 0.2], [x, base + pitch * 0.67 + 0.07, partition]);
+        kit.box(
+          "wood",
+          [bay - 0.5, 0.055, depth * 0.22],
+          [x, base + 0.255, -depth * 0.32],
+          0,
+          0.47,
+        );
       }
     }
     const top = surviving * pitch;
@@ -344,11 +339,12 @@ function fracturedSlab(
   const outline: XY[] = [
     [-w, rear],
     [w, rear],
-    [w, 0.11 * depth],
-    [w * 0.62, 0.23 * depth],
-    [w * 0.31, 0.18 * depth + kit.next() * 0.15],
-    [w * 0.09, 0.37 * depth],
-    [-w * 0.38, 0.39 * depth],
+    [w, (0.09 + kit.next() * 0.13) * depth],
+    [w * 0.62, (0.17 + kit.next() * 0.12) * depth],
+    [w * 0.31, (0.18 + kit.next() * 0.15) * depth],
+    [w * 0.09, (0.24 + kit.next() * 0.13) * depth],
+    [-w * 0.38, (0.31 + kit.next() * 0.12) * depth],
+    [-w * 0.4, front],
     [-w, front],
   ];
   const shape = new Shape();
@@ -365,15 +361,21 @@ function fracturedSlab(
     1.55,
     0.76,
   );
-  kit.add(
-    "aggregate",
-    new BoxGeometry(bay * 0.33, 0.19, depth * 0.35)
-      .rotateX(0.28 + kit.next() * 0.27)
-      .rotateZ(side * 0.29)
-      .translate(x - side * w * 0.49, floor + 0.36, front * 0.52),
-    1.3,
-    0.75,
-  );
+  for (const [u, v] of outline.slice(2, -1)) {
+    const reach = 0.23 + kit.next() * 0.4;
+    kit.beam(
+      "rust",
+      [x + u * side, floor + 0.13, v - 0.18],
+      [x + u * side, floor + 0.13, v + reach],
+      0.018,
+    );
+    kit.beam(
+      "rust",
+      [x + u * side, floor + 0.13, v + reach],
+      [x + u * side + 0.08, floor + 0.02, v + reach + 0.13],
+      0.018,
+    );
+  }
 }
 
 function collapseFan(kit: NarvaMesh, x: number, depth: number, bay: number, mass: number) {
@@ -800,6 +802,50 @@ export function landmark(
   kit.anchor("wall-right", [width / 2, 0, 0], Math.PI / 2);
 }
 
+function buildingBox(
+  kit: NarvaMesh,
+  slot: NarvaSlot,
+  size: [number, number, number],
+  center: [number, number, number],
+  turn: number,
+  shade = 1,
+) {
+  const [x, y, z] = center;
+  if ((slot === "plaster" || slot === "concrete") && size[2] === 0.5) {
+    const [width, height, depth] = size;
+    const geometry = new BoxGeometry(
+      width,
+      height,
+      depth,
+      Math.max(1, Math.ceil(width * 5)),
+      Math.max(1, Math.ceil(height * 5)),
+      1,
+    )
+      .translate(x, y, z)
+      .rotateY(turn);
+    const lower = y + height / 2 < 3;
+    kit.add(slot, geometry, 2.7, (px, py, pz) => {
+      const across = px * Math.cos(turn) - pz * Math.sin(turn) - x;
+      const base = Math.exp(-py / 0.48) * (0.33 + 0.12 * Math.sin(across * 4 + 0.8) ** 2);
+      const joint = Math.exp(-(((Math.abs(across) - width / 2) / 0.085) ** 2)) * 0.08;
+      const drip = lower
+        ? Math.exp(-(((Math.abs(across) - width * 0.28) / 0.105) ** 2)) *
+          Math.exp(-(y + height / 2 - py) / 0.64) *
+          0.24
+        : 0;
+      return shade * (0.96 - base - joint - drip);
+    });
+    return;
+  }
+  kit.box(
+    slot,
+    size,
+    [x * Math.cos(turn) + z * Math.sin(turn), y, z * Math.cos(turn) - x * Math.sin(turn)],
+    turn,
+    shade,
+  );
+}
+
 function buildingWindow(
   kit: NarvaMesh,
   x: number,
@@ -808,13 +854,21 @@ function buildingWindow(
   width: number,
   height: number,
   storefront = false,
+  turn = 0,
 ) {
-  kit.box("void", [width, height, 0.035], [x, y, z - 0.12]);
+  const box = (
+    slot: NarvaSlot,
+    size: [number, number, number],
+    center: [number, number, number],
+    _rotation = 0,
+    shade = 1,
+  ) => buildingBox(kit, slot, size, center, turn, shade);
+  box("void", [width, height, 0.035], [x, y, z - 0.12]);
   const panes = storefront ? 3 : 2;
   const span = width / panes;
   for (let pane = 0; pane < panes; pane++) {
     const center = x - width / 2 + (pane + 0.5) * span;
-    kit.box(
+    box(
       "glass",
       [span - 0.065, height - 0.1, 0.025],
       [center, y, z - 0.07],
@@ -823,17 +877,71 @@ function buildingWindow(
     );
   }
   for (let post = 0; post <= panes; post++)
-    kit.box("frame", [0.055, height, 0.075], [x - width / 2 + post * span, y, z - 0.025], 0, 0.65);
+    box("frame", [0.055, height, 0.075], [x - width / 2 + post * span, y, z - 0.025], 0, 0.65);
   for (const sign of [-1, 1])
-    kit.box(
-      "frame",
-      [width, 0.055, 0.075],
-      [x, y + sign * (height / 2 - 0.025), z - 0.025],
-      0,
-      0.65,
-    );
-  if (height > 1.2)
-    kit.box("frame", [width, 0.055, 0.075], [x, y + height * 0.25, z - 0.025], 0, 0.65);
+    box("frame", [width, 0.055, 0.075], [x, y + sign * (height / 2 - 0.025), z - 0.025], 0, 0.65);
+  if (height > 1.2) box("frame", [width, 0.055, 0.075], [x, y + height * 0.25, z - 0.025], 0, 0.65);
+}
+
+function secondaryElevation(
+  kit: NarvaMesh,
+  span: number,
+  face: number,
+  height: number,
+  mode: string,
+  turn: number,
+  rear: boolean,
+) {
+  const house = mode === "house" || mode === "shed";
+  const slot: NarvaSlot = house ? "plaster" : mode === "warehouse" ? "brick" : "concrete";
+  const count = Math.max(2, Math.round(span / (house ? 3.7 : 4.6)));
+  const pitch = span / count;
+  const box = (
+    material: NarvaSlot,
+    size: [number, number, number],
+    center: [number, number, number],
+    shade = 1,
+  ) => buildingBox(kit, material, size, center, turn, shade);
+  for (let bay = 0; bay < count; bay++) {
+    const x = (bay + 0.5) * pitch - span / 2;
+    const service = !house && rear && bay === Math.floor(count / 2);
+    const sill = service ? 0.18 : house ? 0.88 : height * 0.51;
+    const top = service ? Math.min(2.6, height * 0.75) : house ? height * 0.75 : height * 0.79;
+    const opening = Math.min(pitch * 0.56, service ? 1.65 : house ? 1.55 : 2.15);
+    if (sill > 0.18) box(slot, [pitch, sill - 0.18, 0.5], [x, (sill + 0.18) / 2, face - 0.25]);
+    box(slot, [pitch, height - top, 0.5], [x, (height + top) / 2, face - 0.25]);
+    for (const sign of [-1, 1])
+      box(
+        slot,
+        [(pitch - opening) / 2, top - sill, 0.5],
+        [x + (sign * (pitch + opening)) / 4, (sill + top) / 2, face - 0.25],
+      );
+    if (service) {
+      box("steel", [opening, top - sill, 0.075], [x, (sill + top) / 2, face - 0.35], 0.64);
+      box("steel", [0.045, 0.23, 0.1], [x + opening * 0.32, 1.15, face - 0.28]);
+      box("aggregate", [opening + 0.3, 0.15, 0.8], [x, 0.1, face + 0.1]);
+      box("steel", [opening + 0.6, 0.09, 0.95], [x, top + 0.18, face + 0.28]);
+    } else buildingWindow(kit, x, (sill + top) / 2, face - 0.3, opening, top - sill, false, turn);
+    box("aggregate", [opening + 0.18, 0.09, 0.59], [x, sill - 0.035, face - 0.19]);
+    box("concrete", [opening + 0.24, 0.12, 0.55], [x, top + 0.04, face - 0.2]);
+    if (!house) {
+      box(
+        "aggregate",
+        [0.17, height - 0.18, 0.12],
+        [x - pitch / 2 + 0.085, (height + 0.18) / 2, face + 0.025],
+        0.8,
+      );
+      if (!service)
+        box(
+          "brick",
+          [pitch - 0.2, Math.min(1.05, sill - 0.3), 0.045],
+          [x, 0.3 + Math.min(1.05, sill - 0.3) / 2, face + 0.015],
+          0.8,
+        );
+    }
+  }
+  box("aggregate", [span, 0.2, 0.55], [0, 0.2, face - 0.24], 0.74);
+  box(house ? "wood" : "aggregate", [span, 0.13, 0.58], [0, height - 0.07, face - 0.22]);
 }
 
 export function building(
@@ -842,6 +950,13 @@ export function building(
   mode: string,
   state: NarvaState,
 ) {
+  const box = (
+    slot: NarvaSlot,
+    size: [number, number, number],
+    center: [number, number, number],
+    turn = 0,
+    shade = 1,
+  ) => buildingBox(kit, slot, size, center, turn, shade);
   const house = mode === "house" || mode === "shed";
   const warehouse = mode === "warehouse";
   const facadeHeight = house ? height * 0.66 : height - 0.33;
@@ -851,24 +966,22 @@ export function building(
   const glazing = front - 0.24;
   const broken = state !== "intact";
   const jamb = facadeHeight * 0.75;
-  kit.box("aggregate", [width, 0.18, depth], [0, 0.09, 0]);
-  kit.box(
-    warehouse ? "brick" : "concrete",
-    [width, facadeHeight - 0.18, 0.23],
-    [0, (facadeHeight + 0.18) / 2, -depth / 2 + 0.12],
-  );
-  for (const side of [-1, 1]) {
-    kit.box(
-      warehouse ? "brick" : "concrete",
-      [0.23, facadeHeight - 0.18, depth - 0.45],
-      [side * (width / 2 - 0.115), (facadeHeight + 0.18) / 2, 0],
-    );
-  }
+  box("aggregate", [width, 0.18, depth], [0, 0.09, 0]);
+  secondaryElevation(kit, width, depth / 2, facadeHeight, mode, Math.PI, true);
+  for (const turn of [-Math.PI / 2, Math.PI / 2])
+    secondaryElevation(kit, depth - 1, width / 2, facadeHeight, mode, turn, false);
+  if (mode === "civic")
+    for (const side of [-1, 1])
+      box(
+        "concrete",
+        [0.5, facadeHeight - 0.18, 0.5],
+        [side * (width / 2 - 0.25), (facadeHeight + 0.18) / 2, depth / 2 - 0.25],
+      );
   for (let i = 0; i < bayCount; i++) {
     const x = (i + 0.5) * pitch - width / 2;
     const lost = broken && i >= bayCount - (state === "ruined" ? Math.ceil(bayCount * 0.59) : 1);
     if (lost) {
-      kit.box(
+      box(
         "aggregate",
         [pitch * 0.19, facadeHeight * 0.62, 0.25],
         [x - pitch * 0.4, facadeHeight * 0.31, front],
@@ -880,14 +993,14 @@ export function building(
     const sill = door ? 0.24 : house ? 0.88 : 0.39;
     const w = pitch * (warehouse ? 0.72 : mode === "market" ? 0.82 : 0.59);
     const slot = warehouse ? "brick" : house ? "plaster" : "concrete";
-    kit.box(
+    box(
       slot,
       [pitch - 0.012, facadeHeight - jamb, 0.5],
       [x, (facadeHeight + jamb) / 2, front - 0.13],
     );
-    kit.box(slot, [pitch - 0.012, sill, 0.5], [x, sill / 2, front - 0.13]);
+    box(slot, [pitch - 0.012, sill, 0.5], [x, sill / 2, front - 0.13]);
     for (const side of [-1, 1]) {
-      kit.box(
+      box(
         slot,
         [(pitch - w) / 2, jamb - sill, 0.5],
         [x + (side * (pitch + w)) / 4, (jamb + sill) / 2, front - 0.13],
@@ -897,16 +1010,16 @@ export function building(
       const rows = Math.ceil((jamb - sill) * 7);
       const lift = (jamb - sill) / rows;
       for (let j = 0; j < rows; j++) {
-        kit.box("steel", [w, lift - 0.012, 0.065], [x, sill + (j + 0.5) * lift, front - 0.036]);
+        box("steel", [w, lift - 0.012, 0.065], [x, sill + (j + 0.5) * lift, front - 0.036]);
       }
     } else if (door) {
       const doorTop = Math.min(jamb, 2.55);
-      kit.box("void", [w, jamb - sill, 0.04], [x, (jamb + sill) / 2, glazing - 0.17]);
+      box("void", [w, jamb - sill, 0.04], [x, (jamb + sill) / 2, glazing - 0.17]);
       const leaves = house ? 1 : 2;
       for (let leaf = 0; leaf < leaves; leaf++) {
         const leafWidth = w / leaves;
         const center = x - w / 2 + (leaf + 0.5) * leafWidth;
-        kit.box(
+        box(
           "wood",
           [leafWidth - 0.035, doorTop - sill, 0.075],
           [center, (doorTop + sill) / 2, glazing - 0.09],
@@ -914,22 +1027,18 @@ export function building(
           0.58,
         );
         for (const y of [sill + 0.35, doorTop - 0.48])
-          kit.box(
+          box(
             house ? "wood" : "glass",
             [leafWidth - 0.18, 0.56, 0.018],
             [center, y, glazing - 0.045],
             0,
             0.48,
           );
-        kit.box("steel", [0.025, 0.23, 0.06], [center + leafWidth * 0.32, sill + 0.96, glazing]);
+        box("steel", [0.025, 0.23, 0.06], [center + leafWidth * 0.32, sill + 0.96, glazing]);
       }
       for (const side of [-1, 1])
-        kit.box(
-          "frame",
-          [0.075, jamb - sill, 0.18],
-          [x + (side * w) / 2, (jamb + sill) / 2, glazing],
-        );
-      kit.box("frame", [w, 0.08, 0.18], [x, doorTop, glazing]);
+        box("frame", [0.075, jamb - sill, 0.18], [x + (side * w) / 2, (jamb + sill) / 2, glazing]);
+      box("frame", [w, 0.08, 0.18], [x, doorTop, glazing]);
       if (jamb > doorTop + 0.1)
         buildingWindow(
           kit,
@@ -940,24 +1049,24 @@ export function building(
           jamb - doorTop - 0.08,
           mode === "market",
         );
-      kit.box("aggregate", [w + 0.34, 0.12, 0.58], [x, 0.12, front + 0.18]);
+      box("aggregate", [w + 0.34, 0.12, 0.58], [x, 0.12, front + 0.18]);
     } else {
       buildingWindow(kit, x, (jamb + sill) / 2, glazing, w, jamb - sill, mode === "market");
-      kit.box("concrete", [w + 0.24, 0.12, 0.55], [x, jamb + 0.055, front - 0.1]);
-      kit.box("aggregate", [w + 0.2, 0.085, 0.58], [x, sill - 0.035, front - 0.09]);
+      box("concrete", [w + 0.24, 0.12, 0.55], [x, jamb + 0.055, front - 0.1]);
+      box("aggregate", [w + 0.2, 0.085, 0.58], [x, sill - 0.035, front - 0.09]);
     }
     if (!house) {
-      kit.box(
+      box(
         "aggregate",
         [0.17, facadeHeight - 0.14, 0.2],
         [x - pitch * 0.48, facadeHeight / 2, front + 0.11],
       );
       if (mode === "civic" || mode === "market") {
-        kit.box("paint", [pitch - 0.024, 0.29, 0.065], [x, facadeHeight - 0.28, front + 0.15]);
+        box("paint", [pitch - 0.024, 0.29, 0.065], [x, facadeHeight - 0.28, front + 0.15]);
       }
-      kit.box("roof", [pitch, 0.17, depth], [x, facadeHeight + 0.086, 0]);
+      box("roof", [pitch, 0.17, depth], [x, facadeHeight + 0.086, 0]);
       for (const z of [-front, front])
-        kit.box("steel", [pitch, 0.23, 0.16], [x, facadeHeight + 0.21, z]);
+        box("steel", [pitch, 0.23, 0.16], [x, facadeHeight + 0.21, z]);
     }
   }
   if (house && state !== "ruined") {
@@ -1014,12 +1123,8 @@ export function building(
       );
       for (const z of [-depth / 2 - 0.2, depth / 2 + 0.2])
         kit.beam("wood", [side * half, facadeHeight, z], [0, height, z], 0.095);
-      kit.box("wood", [0.13, 0.18, depth + 0.42], [side * half, facadeHeight - 0.04, 0]);
-      kit.box(
-        "steel",
-        [0.15, 0.095, depth + 0.43],
-        [side * (half + 0.035), facadeHeight - 0.02, 0],
-      );
+      box("wood", [0.13, 0.18, depth + 0.42], [side * half, facadeHeight - 0.04, 0]);
+      box("steel", [0.15, 0.095, depth + 0.43], [side * (half + 0.035), facadeHeight - 0.02, 0]);
       kit.cylinder(
         "steel",
         0.045,
@@ -1027,30 +1132,22 @@ export function building(
         [side * (width / 2 + 0.08), facadeHeight / 2, -depth / 2 + 0.16],
         10,
       );
-      kit.box(
-        "void",
-        [0.52, 0.45, 0.03],
-        [0, facadeHeight + rise * 0.34, side * (depth / 2 + 0.005)],
-      );
+      box("void", [0.52, 0.45, 0.03], [0, facadeHeight + rise * 0.34, side * (depth / 2 + 0.005)]);
       for (let slat = 0; slat < 5; slat++)
-        kit.box(
+        box(
           "wood",
           [0.56, 0.045, 0.065],
           [0, facadeHeight + rise * 0.34 + (slat - 2) * 0.09, side * (depth / 2 + 0.025)],
         );
     }
-    kit.box("tile", [0.18, 0.12, depth + 0.44], [0, height + 0.075, 0]);
-    kit.box("brick", [0.48, 1.05, 0.52], [width * 0.19, height - 0.18, -depth * 0.19]);
-    kit.box("aggregate", [0.57, 0.09, 0.61], [width * 0.19, height + 0.36, -depth * 0.19]);
+    box("tile", [0.18, 0.12, depth + 0.44], [0, height + 0.075, 0]);
+    box("brick", [0.48, 1.05, 0.52], [width * 0.19, height - 0.18, -depth * 0.19]);
+    box("aggregate", [0.57, 0.09, 0.61], [width * 0.19, height + 0.36, -depth * 0.19]);
   }
   if (!house && state !== "ruined") {
     for (const side of [-1, 1]) {
-      kit.box("aggregate", [0.24, 0.32, depth], [side * (width / 2 - 0.1), facadeHeight + 0.16, 0]);
-      kit.box(
-        "steel",
-        [0.31, 0.045, depth + 0.08],
-        [side * (width / 2 - 0.1), facadeHeight + 0.34, 0],
-      );
+      box("aggregate", [0.24, 0.32, depth], [side * (width / 2 - 0.1), facadeHeight + 0.16, 0]);
+      box("steel", [0.31, 0.045, depth + 0.08], [side * (width / 2 - 0.1), facadeHeight + 0.34, 0]);
       kit.cylinder(
         "steel",
         0.06,
@@ -1060,14 +1157,14 @@ export function building(
       );
     }
     for (const x of [-width * 0.27, width * 0.24]) {
-      kit.box("aggregate", [0.94, 0.18, 0.94], [x, facadeHeight + 0.25, -depth * 0.2]);
-      kit.box("steel", [0.7, 0.49, 0.7], [x, facadeHeight + 0.56, -depth * 0.2]);
-      kit.box("steel", [0.91, 0.065, 0.91], [x, facadeHeight + 0.83, -depth * 0.2]);
+      box("aggregate", [0.94, 0.18, 0.94], [x, facadeHeight + 0.25, -depth * 0.2]);
+      box("steel", [0.7, 0.49, 0.7], [x, facadeHeight + 0.56, -depth * 0.2]);
+      box("steel", [0.91, 0.065, 0.91], [x, facadeHeight + 0.83, -depth * 0.2]);
     }
   }
   if (mode === "market" && state !== "ruined") {
-    kit.box("steel", [width + 0.15, 0.12, 1.05], [0, jamb + 0.16, front + 0.43]);
-    kit.box("paint", [width + 0.15, 0.27, 0.075], [0, jamb + 0.05, front + 0.94]);
+    box("steel", [width + 0.15, 0.12, 1.05], [0, jamb + 0.16, front + 0.43]);
+    box("paint", [width + 0.15, 0.27, 0.075], [0, jamb + 0.05, front + 0.94]);
     for (const side of [-1, 1])
       kit.beam(
         "steel",
@@ -1078,17 +1175,13 @@ export function building(
   }
   if (mode === "civic") {
     const arcadeDepth = depth / 2 + 1.15 - front;
-    kit.box(
-      "concrete",
-      [width + 0.2, 0.35, arcadeDepth],
-      [0, jamb + 0.18, front + arcadeDepth / 2],
-    );
-    kit.box("aggregate", [width + 0.2, 0.18, arcadeDepth], [0, 0.09, front + arcadeDepth / 2]);
+    box("concrete", [width + 0.2, 0.35, arcadeDepth], [0, jamb + 0.18, front + arcadeDepth / 2]);
+    box("aggregate", [width + 0.2, 0.18, arcadeDepth], [0, 0.09, front + arcadeDepth / 2]);
     for (let column = 0; column <= bayCount; column++) {
       const x = (column / bayCount - 0.5) * (width - 0.56);
-      kit.box("concrete", [0.48, jamb - 0.18, 0.52], [x, (jamb + 0.18) / 2, depth / 2 + 0.8]);
-      kit.box("aggregate", [0.62, 0.17, 0.66], [x, 0.265, depth / 2 + 0.8]);
-      kit.box("aggregate", [0.62, 0.16, 0.66], [x, jamb - 0.08, depth / 2 + 0.8]);
+      box("concrete", [0.48, jamb - 0.18, 0.52], [x, (jamb + 0.18) / 2, depth / 2 + 0.8]);
+      box("aggregate", [0.62, 0.17, 0.66], [x, 0.265, depth / 2 + 0.8]);
+      box("aggregate", [0.62, 0.16, 0.66], [x, jamb - 0.08, depth / 2 + 0.8]);
     }
   }
   kit.anchor("entry", [0, 0.18, depth / 2 + 0.14]);

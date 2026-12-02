@@ -5,9 +5,9 @@ The target is the complete realistic modular kit shown in the three reference im
 | Component | Ownership | Evidence | Rounds | Status |
 |---|---|---|---|---|
 | Material system | narva-kit.ts and Narva scan assets | Close-up scans and exported maps | 0 | Baseline review |
-| Architecture and damage | architecture_builder, building helpers | Recessed openings, gables and trim | 2 | Round 1 FAIL; deeper openings candidate |
-| Streets and environment | ground_builder, streets and soil material | Road seams, banks, water and seasons | 2 | Round 1 FAIL, scanned soil candidate |
-| Props and vehicles | sandbag_builder, sandbag case | Weighted cloth sacks with seams and weave | 2 | Round 2 FAIL; cloth deformation remains |
+| Architecture and damage | architecture_builder, building helpers | Recessed openings, gables and trim | 4 | Round 3 FAIL; localized architectural wear in progress |
+| Streets and environment | ground_builder, streets and soil material | Road seams, banks, water and seasons | 4 | Round 3 FAIL; irregular icefield candidate |
+| Props and vehicles | sandbag_builder, dressing geometry | Weighted cloth sacks and credible wreck silhouettes | 2 | Sandbags round 2 FAIL; donor car/van integrated, unreviewed |
 | Assembly and shared delivery | narva.ts, catalog | District and live library | 0 | Baseline review |
 
 The loop continues because the complete visual target has not passed independent review.

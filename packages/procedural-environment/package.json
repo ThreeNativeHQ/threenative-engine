@@ -18,6 +18,8 @@
     "library/narva.md",
     "LICENSES",
     "scans/*.webp",
+    "scans/narva-sack.bin",
+    "scans/narva-*-wreck.glb",
     "scans/credits.json"
   ],
   "main": "./dist/index.js",

@@ -26,7 +26,149 @@
     "brick_wall_001": "https://polyhaven.com/a/brick_wall_001",
     "clay_roof_tiles_02": "https://polyhaven.com/a/clay_roof_tiles_02",
     "rustic_stone_wall_02": "https://polyhaven.com/a/rustic_stone_wall_02",
-    "preprocessing": "CC0 official 1K JPEG diffuse, OpenGL normal and roughness maps, resized to 768 px and encoded as WebP."
+    "preprocessing": "CC0 official 1K JPEG diffuse, OpenGL normal and roughness maps, resized to 768 px and encoded as WebP.",
+    "ground": {
+      "asset": "brown_mud_leaves_01",
+      "url": "https://polyhaven.com/a/brown_mud_leaves_01",
+      "author": "Rob Tuytel",
+      "license": "CC0",
+      "source": "ThreeNative Asset MCP polyhaven_list_files and asset_download_file",
+      "surfaceMetres": 1.3,
+      "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs resized to 768 px and encoded as WebP quality 90. Original color retained.",
+      "sourceSha256": {
+        "diff": "c598c555f13cd5328409fd5e2a45496a26e319e52299e3959042f1449c2f1b06",
+        "nor_gl": "8dd5166ddcc293cefd331d491ce6b9162bc9202ddd999ac1e4141697560d38e0",
+        "rough": "9f84b7e7b5fdd2ff9798645fdec243b994fced05e543692761994b793211b5d0"
+      }
+    },
+    "sandbags": {
+      "geometry": {
+        "asset": "cement_bag",
+        "url": "https://polyhaven.com/a/cement_bag",
+        "author": "PierreB3D",
+        "license": "CC0",
+        "sha256": "6f5bb09b0a706d330b208c5a820b23b03d1ddf535fea8c459de398b55bb9e3b0",
+        "preprocessing": "Official glTF binary geometry retained. Original paper materials and branding omitted. Normalized filled sack reshaped and retextured at bake time."
+      },
+      "fabric": {
+        "asset": "hessian_230",
+        "url": "https://polyhaven.com/a/hessian_230",
+        "authors": [
+          "colormass",
+          "Rico Cilliers"
+        ],
+        "license": "CC0",
+        "repeatMetres": 0.269,
+        "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs fetched through ThreeNative Asset MCP, resized to 768 px and encoded WebP quality 84."
+      }
+    },
+    "snow": {
+      "asset": "snow_03",
+      "url": "https://polyhaven.com/a/snow_03",
+      "author": "Rob Tuytel",
+      "license": "CC0",
+      "surfaceMetres": 2,
+      "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs acquired via ThreeNative Asset MCP asset_get/asset_download; resized to 768px WebP quality 90. Original colors preserved. Ice reuses the granular scan with a blue-grey tint and lower roughness.",
+      "sourceSha256": {
+        "diff": "1210d17f1395c030c33c1a2c6dc3f5e0e9edac4c4365d163fc9ebb52416cddc3",
+        "nor_gl": "f26e3f11af257e6b46920e470299f69e24949e628a4b23059305a87842e9e8be",
+        "rough": "9ccf8f9879d94e0239918cfebbe12611239303277118c71402723f9a195f3866"
+      }
+    },
+    "vehicleMetal": {
+      "source": "ThreeNative Asset MCP polyhaven_search_assets, polyhaven_list_files, asset_download_file",
+      "license": "CC0",
+      "assets": {
+        "green_metal_rust": {
+          "author": "Rob Tuytel",
+          "url": "https://polyhaven.com/a/green_metal_rust",
+          "tileMetres": 1
+        },
+        "rusty_metal_04": {
+          "author": "Amal Kumar",
+          "url": "https://polyhaven.com/a/rusty_metal_04",
+          "tileMetres": 2
+        }
+      },
+      "preprocessing": "Official 1K JPEG color, OpenGL normal, roughness and rusty_metal_04 metalness maps resized to 768 px WebP quality 90; original colors retained.",
+      "files": [
+        {
+          "file": "green_metal_rust_nor_gl_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_nor_gl_1k.jpg",
+          "sha256": "8ecb28b0ea4026b740ce492e3f606f61a76bdce1f78cb2e29287bf9a56c54a80"
+        },
+        {
+          "file": "green_metal_rust_rough_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_rough_1k.jpg",
+          "sha256": "f214f22608dd75aa3e7b4da8bffac97c344cbacbc50f49ba0beb0236701a622c"
+        },
+        {
+          "file": "rusty_metal_04_nor_gl_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg",
+          "sha256": "9c432bee334e65e73ff0b20676dd3f0efbed3f91d261a13dc03b9c8c1a4f4eec"
+        },
+        {
+          "file": "rusty_metal_04_rough_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_rough_1k.jpg",
+          "sha256": "02c2fe5dfd5f4f7a692659261b8c99e103f33fb1a4c363c3e763542fae32d4fe"
+        },
+        {
+          "file": "rusty_metal_04_metal_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_metal_1k.jpg",
+          "sha256": "090689c9cc3d30f4d1a89dd1160fb85cec04d3492f75695bdc83bbb80b6ad30f"
+        },
+        {
+          "file": "green_metal_rust_diff_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_diff_1k.jpg",
+          "sha256": "4509ab0cb1cf6bf9b9f970450a41f83ebd9bff178006deae568ff34b404856fc"
+        },
+        {
+          "file": "rusty_metal_04_diff_1k.jpg",
+          "sourceUrl": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_diff_1k.jpg",
+          "sha256": "37c6757c5b6b2229f61423c7e5013f970e4dafb48070d35f53ed6d08958ed288"
+        }
+      ]
+    },
+    "vehicleDonors": {
+      "author": "Oleg Verenko / CG Vision",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "sourceUrl": "https://www.fab.com/listings/ed740921-9f30-4444-8c8e-c55db80c7304",
+      "acquisition": "Owned Fab listing, imported by ThreeNative Asset MCP; authenticated entitlement returned allowed CC-BY.",
+      "modifications": "Selected static car SM_asset_03 and utility van SM_asset_04 only; no foliage. Embedded authored color maps compressed to WebP; mesh centered, grounded and independently dimensioned. Original normal/roughness maps were not recovered; scalar roughness 0.8 is retained.",
+      "files": {
+        "narva-car-wreck.glb": "4430a6a74c26f0cb9746a07ea398175cb07d1a55e275b4117027ff8aacd21c02",
+        "narva-van-wreck.glb": "9e6d70014ef41719f1235134e43c5e76e901f8d80e005d40ccf729f84c44e02d"
+      }
+    },
+    "architectureMaterials": {
+      "white_plaster_02": {
+        "url": "https://polyhaven.com/a/white_plaster_02",
+        "author": "Rob Tuytel",
+        "license": "CC0",
+        "source": "ThreeNative Asset MCP polyhaven_list_files and asset_download_file",
+        "surfaceMetres": 1,
+        "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs encoded at 1024px WebP quality90; original color retained.",
+        "sourceSha256": {
+          "diff": "a1ebbe091bd1ae93d2abd5de8d69f9003a8d0ee6532bcf9a87c2492c97051f23",
+          "nor_gl": "eb572ca3630d5bfde72e2601b1f02412da23ca005cd19384dced8690be4cb783",
+          "rough": "4ff1fe957cd161b07f721fe6c28a9459c8c2e8ec65627a26c16e483a07c80d85"
+        }
+      },
+      "plastered_wall_04": {
+        "url": "https://polyhaven.com/a/plastered_wall_04",
+        "author": "Rob Tuytel",
+        "license": "CC0",
+        "source": "ThreeNative Asset MCP polyhaven_list_files and asset_download_file",
+        "surfaceMetres": 3.2,
+        "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs encoded at 1024px WebP quality90; original color retained.",
+        "sourceSha256": {
+          "diff": "52d789111bbe93d311c22e49d28b56256593c8f84c75742642403da857a36503",
+          "nor_gl": "c0a41dc06e33072ec1156d89f3bd4b481a479616791d4e9df6c5ee7b3283db82",
+          "rough": "76587f1a3cf6bc009caaf3d1d7651ee52359e43ce91bf52e8a3ed07cff9db623"
+        }
+      }
+    }
   },
   "marine": {
     "rusty_metal_02": {

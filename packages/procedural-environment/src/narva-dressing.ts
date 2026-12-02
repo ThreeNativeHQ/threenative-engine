@@ -1,13 +1,32 @@
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import {
+  Box3,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CatmullRomCurve3,
+  Color,
   CylinderGeometry,
   DodecahedronGeometry,
+  ExtrudeGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Shape,
   SphereGeometry,
+  TorusGeometry,
+  TubeGeometry,
+  Vector3,
 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import Arbor from "../vendor/arbor.js";
 import { faces, rubble } from "./narva-buildings.js";
 import { type INarvaDimensions, type NarvaMesh, type NarvaSlot, narvaGrid } from "./narva-kit.js";
+import { staticKitTexture } from "./static-kit-materials.js";
+import { StaticKitMesh } from "./static-kit-mesh.js";
 
 export function canopy(kit: NarvaMesh, { width, height, depth }: INarvaDimensions, mode: string) {
   const gas = mode === "fuel-canopy";
@@ -199,6 +218,119 @@ export function industrial(
   kit.anchor("coupler-south", [0, 0.82, -depth / 2], Math.PI);
 }
 
+let sackDonor: BufferGeometry | undefined;
+
+function sackGeometry() {
+  if (!sackDonor) {
+    // Poly Haven cement_bag CC0 geometry, with all donor materials and branding removed.
+    const bytes = readFileSync(new URL("../scans/narva-sack.bin", import.meta.url));
+    if (bytes.byteLength !== 22280) throw new Error("Invalid Narva sack geometry");
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    sackDonor = new BufferGeometry()
+      .setAttribute("position", new BufferAttribute(new Float32Array(buffer, 0, 1614), 3))
+      .setAttribute("normal", new BufferAttribute(new Float32Array(buffer, 6456, 1614), 3))
+      .setAttribute("uv", new BufferAttribute(new Float32Array(buffer, 12912, 1076), 2))
+      .setIndex(new BufferAttribute(new Uint16Array(buffer, 17216, 2532), 1))
+      .rotateY(Math.PI / 2);
+    sackDonor.computeBoundingBox();
+    const bounds = sackDonor.boundingBox;
+    if (!bounds) throw new Error("Missing Narva sack bounds");
+    const size = bounds.getSize(new Vector3());
+    const center = bounds.getCenter(new Vector3());
+    sackDonor
+      .translate(-center.x, -bounds.min.y, -center.z)
+      .scale(1 / size.x, 1 / size.y, 1 / size.z);
+  }
+  return sackDonor.clone();
+}
+
+function sandbag(
+  kit: NarvaMesh,
+  length: number,
+  height: number,
+  depth: number,
+  center: [number, number, number],
+  turn: number,
+) {
+  const donor = sackGeometry().scale(length, height, depth);
+  const body = new TessellateModifier(0.075, 4).modify(donor);
+  donor.dispose();
+  const phase = kit.next() * Math.PI * 2;
+  const tint = 0.72 + kit.next() * 0.25;
+  const add = (mesh: BufferGeometry, tone = tint) => {
+    kit.add("canvas", mesh.rotateY(turn).translate(...center), 0.269, (x, y, z) => {
+      const damp = Math.max(0, 1 - (y - center[1]) / (height * 0.46));
+      const stain = 0.5 + 0.5 * Math.sin(x * 10 + z * 8 + phase);
+      return tone - 0.19 * damp - 0.12 * stain;
+    });
+  };
+  const shape = (x: number, y: number, z: number) => {
+    const across = x / (length * 0.5);
+    const around = z / (depth * 0.5);
+    const vertical = y / height - 0.46;
+    const closure = Math.max(0, (across - 0.47) / 0.53);
+    const closedEnd = Math.max(0, (-across - 0.7) / 0.3);
+    const pinch = 1 - 0.83 * closure ** 1.8 - 0.19 * closedEnd;
+    const shoulder = 1 - 0.2 * Math.abs(across) ** 2;
+    const belly = 1 - 0.24 * Math.abs(around) ** 2;
+    const wrinkle = Math.sin(around * 15 + closure * 4 + phase) * closure * 0.055;
+    const settling = 0.025 * Math.sin(across * 4 + around * 2 + phase);
+    return new Vector3(
+      x + length * 0.012 * Math.sin(around * 5 + phase) * (1 - across ** 2),
+      Math.max(0, height * (0.46 + vertical * shoulder * belly * pinch + wrinkle + settling)),
+      z * shoulder * pinch * (1 + 0.05 * Math.sin(across * 5 + phase)) + depth * closure * 0.035,
+    );
+  };
+  const positions = body.getAttribute("position");
+  for (let i = 0; i < positions.count; i++) {
+    const point = shape(positions.getX(i), positions.getY(i), positions.getZ(i));
+    positions.setXYZ(i, point.x, point.y, point.z);
+  }
+  body.computeBoundingBox();
+  const floor = body.boundingBox?.min.y ?? 0;
+  body.translate(0, -floor, 0);
+  body.deleteAttribute("normal");
+  body.deleteAttribute("uv");
+  const smooth = mergeVertices(body, 0.00001);
+  body.dispose();
+  smooth.computeVertexNormals();
+  smooth.setAttribute(
+    "uv",
+    new BufferAttribute(new Float32Array(smooth.getAttribute("position").count * 2), 2),
+  );
+  add(smooth);
+  for (const side of [-1, 1]) {
+    const points = [-0.48, -0.35, -0.2, 0, 0.2, 0.35, 0.48].map((fraction) => {
+      const point = shape(fraction * length, height * 0.38, side * depth * 0.46);
+      point.y -= floor;
+      return point;
+    });
+    add(new TubeGeometry(new CatmullRomCurve3(points), 28, 0.0032, 4, false), tint * 0.87);
+  }
+  const mouth = shape(length * 0.5, height * 0.46, 0);
+  mouth.y -= floor;
+  const neck = new CylinderGeometry(depth * 0.065, depth * 0.024, length * 0.065, 12, 4, true)
+    .rotateZ(-Math.PI / 2)
+    .translate(mouth.x + length * 0.021, mouth.y, mouth.z);
+  const neckPositions = neck.getAttribute("position");
+  for (let i = 0; i < neckPositions.count; i++) {
+    neckPositions.setY(i, neckPositions.getY(i) + Math.sin(i * 2.37) * height * 0.025);
+  }
+  neck.computeVertexNormals();
+  add(neck, tint * 0.88);
+  const tie = new CatmullRomCurve3(
+    Array.from({ length: 13 }, (_, i) => {
+      const angle = (i / 12) * Math.PI * 2;
+      return new Vector3(
+        mouth.x + length * 0.005,
+        mouth.y + Math.cos(angle) * depth * 0.028,
+        mouth.z + Math.sin(angle) * depth * 0.032,
+      );
+    }),
+  );
+  add(new TubeGeometry(tie, 24, 0.0025, 4, false), tint * 0.62);
+}
+
 export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions, mode: string) {
   switch (mode) {
     case "barrier": {
@@ -232,18 +364,24 @@ export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions,
       break;
     }
     case "sandbags": {
-      for (let row = 0; row < Math.ceil(height / 0.18); row++) {
-        const count = Math.max(2, Math.round(width / 0.55) - (row % 2));
+      const rows = Math.max(1, Math.round(height / 0.19));
+      const sackHeight = height / (1 + (rows - 1) * 0.86);
+      const lift = sackHeight * 0.86;
+      for (let row = 0; row < rows; row++) {
+        const count = Math.max(2, Math.round(width / 0.6) - (row % 2));
         const span = width / count;
         for (let i = 0; i < count; i++) {
-          const x = ((i + 0.5) / count - 0.5) * (width - (row % 2) * 0.22);
-          const center = [x, row * 0.165 + 0.114, Math.sin(x * 1.41) * 0.16] as const;
-          const bag = new SphereGeometry(1, 12, 8).scale(
-            span * 0.54,
-            0.114,
-            depth * (0.43 + kit.next() * 0.09),
+          const x = ((i + 0.5) / count - 0.5) * width;
+          const angle = (kit.next() - 0.5) * 0.28;
+          const bagDepth = depth * (0.83 + kit.next() * 0.12);
+          sandbag(
+            kit,
+            span * 1.035,
+            sackHeight,
+            bagDepth,
+            [x, row * lift, (kit.next() - 0.5) * depth * 0.11],
+            angle,
           );
-          kit.add("canvas", bag.rotateY((kit.next() - 0.5) * 0.32).translate(...center), 0.82);
         }
       }
       kit.anchor("left", [-width / 2, 0, 0], -Math.PI / 2);
@@ -478,103 +616,196 @@ export function streetscape(
   }
 }
 
-export function wreck(kit: NarvaMesh, { width, height, depth }: INarvaDimensions, mode: string) {
-  const truck = mode === "truck-wreck";
-  const tracks = mode === "tracked-wreck";
-  const wheelRadius = tracks ? 0.43 : truck ? height * 0.19 : height * 0.2;
-  const sill = wheelRadius * 1.35;
-  const line = width * 0.41;
-  const axles = tracks
-    ? [-0.35, -0.26, -0.16, -0.05, 0.06, 0.17, 0.28, 0.36]
-    : truck
-      ? [-0.33, -0.18, 0.31]
-      : [-0.31, 0.3];
-  for (const side of [-1, 1]) {
-    for (const axle of axles)
-      wheel(
-        kit,
-        side * line,
-        wheelRadius,
-        axle * depth,
-        wheelRadius,
-        truck ? 0.33 : 0.23,
-        tracks ? "steel" : "rubber",
+/** Owned CC-BY donor geometry with authored UV atlases, normalized into the same bake contract. */
+export async function donorWreck(
+  dimensions: INarvaDimensions,
+  id: "car-wreck" | "truck-wreck",
+  scanned: boolean,
+  tint: string,
+): Promise<Group> {
+  const name = id === "car-wreck" ? "car" : "van";
+  const bytes = await readFile(new URL(`../scans/narva-${name}-wreck.glb`, import.meta.url));
+  const loader = new GLTFLoader();
+  // Replace the browser-only WebP image path with the package's existing Node decoder.
+  loader.register((parser) => ({
+    name: "EXT_texture_webp",
+    async loadTexture(index: number) {
+      const texture = parser.json.textures[index];
+      const image =
+        parser.json.images[texture.extensions?.EXT_texture_webp?.source ?? texture.source];
+      if (image.bufferView === undefined)
+        throw new Error(`Narva ${name}: donor image must be embedded`);
+      const encoded = await parser.getDependency("bufferView", image.bufferView);
+      const map = await staticKitTexture(
+        Buffer.from(encoded),
+        true,
+        image.name ?? `${name}-${index}`,
       );
-    if (tracks) {
-      for (const y of [0.06, 0.86]) {
-        for (let i = 0; i < 19; i++)
-          kit.box(
-            "rust",
-            [0.39, 0.08, depth * 0.043],
-            [side * line, y, depth * ((i + 0.5) / 19 - 0.5) * 0.84],
-          );
-      }
-    }
-  }
-  kit.box(
-    "rust",
-    [width * 0.86, height * 0.24, depth * 0.95],
-    [0, sill + height * 0.07, 0],
-    0,
-    0.78,
-  );
-  if (tracks) {
-    kit.box(
-      "steel",
-      [width * 0.88, height * 0.21, depth * 0.85],
-      [0, height * 0.56, -depth * 0.012],
-    );
-    kit.cylinder(
-      "paint",
-      width * 0.31,
-      height * 0.25,
-      [0, height * 0.76, -depth * 0.038],
-      8,
-      width * 0.24,
-    );
-    kit.box(
-      "rust",
-      [width * 0.36, 0.12, depth * 0.25],
-      [width * 0.11, height * 0.9, -depth * 0.2],
-      0.16,
-    );
-    return;
-  }
-  const cab = truck ? height * 0.62 : height * 0.64;
-  const center = truck ? depth * 0.25 : -depth * 0.06;
-  const cabin = truck ? depth * 0.27 : depth * 0.41;
-  kit.box("paint", [width * 0.85, 0.087, cabin], [0, height - 0.04, center], 0, 0.82);
+      map.flipY = false;
+      return map;
+    },
+  }));
+  const donor = (
+    await loader.parseAsync(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      "",
+    )
+  ).scene;
+  donor.updateMatrixWorld(true);
+  const bounds = new Box3().setFromObject(donor);
+  const size = bounds.getSize(new Vector3());
+  const center = bounds.getCenter(new Vector3());
+  if (Math.min(size.x, size.y, size.z) <= 0) throw new Error(`Narva ${name}: empty donor bounds`);
+  const group = new Group();
+  group.name = `narva-${id}`;
+  donor.traverse((node) => {
+    if (!(node instanceof Mesh)) return;
+    if (!(node.material instanceof MeshStandardMaterial))
+      throw new Error(`Narva ${name}: expected one PBR material per primitive`);
+    const geometry = node.geometry
+      .clone()
+      .applyMatrix4(node.matrixWorld)
+      .translate(-center.x, -bounds.min.y, -center.z)
+      .scale(dimensions.width / size.x, dimensions.height / size.y, dimensions.depth / size.z);
+    const material = node.material.clone();
+    material.name = "paint";
+    material.color.multiply(new Color(tint));
+    if (!scanned) material.map = null;
+    const part = new StaticKitMesh<"paint">();
+    part.add("paint", geometry);
+    group.add(part.finish(node.name, { paint: material }));
+  });
+  group.userData = {
+    units: "m",
+    up: "+Y",
+    front: "+Z",
+    source: {
+      author: "Oleg Verenko / CG Vision",
+      license: "CC-BY-4.0",
+      url: "https://www.fab.com/listings/ed740921-9f30-4444-8c8e-c55db80c7304",
+      modifications:
+        "Imported static geometry; embedded color atlases compressed to WebP; centered, grounded and dimensioned. Original normal and roughness maps were not recovered by import.",
+    },
+  };
+  return group;
+}
+
+// A side profile extruded across the vehicle; bevels catch light on thin metal edges.
+function vehicleProfile(
+  kit: NarvaMesh,
+  slot: NarvaSlot,
+  points: [number, number][],
+  width: number,
+  x = 0,
+) {
+  const profile = new Shape();
+  points.forEach(([z, y], i) => (i ? profile.lineTo(z, y) : profile.moveTo(z, y)));
+  profile.closePath();
+  const geometry = new ExtrudeGeometry(profile, {
+    depth: width,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+    bevelSegments: 1,
+    steps: 1,
+  })
+    .rotateY(-Math.PI / 2)
+    .translate(x + width / 2, 0, 0);
+  kit.add(slot, geometry);
+}
+
+function trackedWreck(kit: NarvaMesh, { width: w, height: h, depth: d }: INarvaDimensions) {
+  const r = h * 0.198;
+  const end = d * 0.35;
   for (const side of [-1, 1]) {
-    const x = side * width * 0.42;
-    for (const z of [-cabin * 0.46, cabin * 0.42])
-      kit.beam("rust", [x, cab, center + z * 1.25], [x * 0.91, height, center + z], 0.075);
-    kit.box("paint", [0.055, height * 0.23, cabin * 1.08], [x, cab - height * 0.1, center + 0.04]);
-    kit.box(
-      "glass",
-      [0.048, height * 0.19, cabin * 0.39],
-      [x - side * 0.032, height * 0.77, center + cabin * 0.2],
-    );
+    const x = side * w * 0.41;
+    for (let i = 0; i < 7; i++) {
+      const z = -end + (2 * end * i) / 6;
+      wheel(kit, x, r, z, r * 0.88, w * 0.105, "rubber");
+      kit.beam("steel", [x * 0.75, r * 1.6, z - r * 0.35], [x, r, z], r * 0.14);
+    }
+    // Closed capsule path: upper/lower runs and circular wrap on both sprockets.
+    for (const top of [-1, 1])
+      for (let i = 0; i < 24; i++) {
+        const z = -end + (i + 0.5) * ((end * 2) / 24);
+        // One missing upper shoe and a loose sagging shoe expose the damaged running gear.
+        if (side === -1 && top === 1 && i === 18) continue;
+        kit.box("rust", [w * 0.16, r * 0.12, ((end * 2) / 24) * 0.95], [x, r + top * r * 0.98, z]);
+      }
+    for (const direction of [-1, 1])
+      for (let i = 0; i <= 10; i++) {
+        const angle = -Math.PI / 2 + (i * Math.PI) / 10;
+        kit.add(
+          "rust",
+          new BoxGeometry(w * 0.16, r * 0.12, r * 0.3)
+            .rotateX(-direction * angle + Math.PI / 2)
+            .translate(x, r + Math.sin(angle) * r, direction * (end + Math.cos(angle) * r)),
+          2,
+        );
+      }
+    kit.box("steel", [w * 0.19, 0.045, d * 0.56], [x, r * 2.12, -d * 0.1], side * 0.025);
   }
-  kit.box(
+  vehicleProfile(
+    kit,
     "paint",
-    [width * 0.92, height * 0.12, depth * 0.22],
-    [0, cab - height * 0.09, depth * 0.37],
+    [
+      [-d * 0.43, h * 0.34],
+      [-d * 0.36, h * 0.63],
+      [d * 0.23, h * 0.63],
+      [d * 0.45, h * 0.39],
+      [d * 0.37, h * 0.28],
+    ],
+    w * 0.69,
   );
-  kit.box("steel", [width * 0.91, height * 0.09, 0.14], [0, sill, depth / 2]);
-  for (const x of [-width * 0.33, width * 0.33])
-    kit.box("void", [width * 0.19, 0.105, 0.034], [x, cab - height * 0.1, depth / 2 + 0.001]);
-  if (truck) {
-    kit.box("wood", [width * 0.98, 0.135, depth * 0.53], [0, cab - height * 0.16, -depth * 0.2]);
-    for (const x of [-width * 0.48, width * 0.48])
-      kit.box("rust", [0.086, height * 0.22, depth * 0.54], [x, cab - height * 0.06, -depth * 0.2]);
-  } else
-    kit.box(
-      "paint",
-      [width * 0.87, height * 0.12, depth * 0.27],
-      [0, cab - height * 0.11, -depth * 0.35],
-      0,
-      0.71,
-    );
+  vehicleProfile(
+    kit,
+    "paint",
+    [
+      [-d * 0.22, h * 0.66],
+      [-d * 0.14, h * 0.86],
+      [d * 0.1, h * 0.83],
+      [d * 0.19, h * 0.67],
+    ],
+    w * 0.56,
+  );
+  // Open hatch ring and displaced lid reveal a dark interior, not a solid turret cap.
+  kit.add(
+    "steel",
+    new TorusGeometry(w * 0.12, w * 0.022, 6, 24)
+      .rotateX(Math.PI / 2)
+      .translate(-w * 0.08, h * 0.87, -d * 0.06),
+    0.7,
+  );
+  kit.cylinder("void", w * 0.1, 0.018, [-w * 0.08, h * 0.855, -d * 0.06]);
+  kit.add(
+    "paint",
+    new CylinderGeometry(w * 0.13, w * 0.13, 0.04, 20)
+      .rotateX(0.95)
+      .translate(-w * 0.08, h * 0.95, -d * 0.17),
+    1,
+  );
+  kit.add(
+    "steel",
+    new CylinderGeometry(w * 0.045, w * 0.06, d * 0.25, 12)
+      .rotateX(Math.PI / 2)
+      .translate(0, h * 0.73, d * 0.27),
+    0.7,
+  );
+  kit.add(
+    "void",
+    new CylinderGeometry(w * 0.035, w * 0.035, 0.012, 12)
+      .rotateX(Math.PI / 2)
+      .translate(0, h * 0.73, d * 0.396),
+    0.7,
+  );
+  for (let i = 0; i < 9; i++)
+    kit.box("void", [w * 0.43, 0.018, 0.045], [0, h * 0.638, -d * 0.34 + i * d * 0.012]);
+  kit.box("rust", [w * 0.16, 0.06, d * 0.16], [-w * 0.43, 0.07, d * 0.33], -0.21);
+}
+
+export function wreck(kit: NarvaMesh, dimensions: INarvaDimensions, mode: string) {
+  if (mode !== "tracked-wreck") throw new Error(`Narva procedural wreck: unsupported ${mode}`);
+  trackedWreck(kit, dimensions);
 }
 
 export function winterBirch(kit: NarvaMesh, height: number) {
