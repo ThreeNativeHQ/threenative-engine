@@ -18,7 +18,11 @@ export interface IThreeNativeKitOptions {
 }
 
 interface IDevServer {
-  readonly config: { readonly root: string; readonly publicDir: string };
+  readonly config: {
+    readonly root: string;
+    readonly publicDir: string;
+    readonly logger: { info(message: string): void; error(message: string): void };
+  };
   readonly ws: { send(payload: { type: "full-reload" }): void };
   readonly httpServer?: { once(event: "close", listener: () => void): unknown } | null;
 }
@@ -53,8 +57,15 @@ export function createAssetsWatchPlugin() {
       });
       server.httpServer?.once("close", () => handle.close());
       // Nothing is served before the first cook settles: until it does, `public/` has no
-      // `assets.manifest.json` and every asset answers from its source fallback.
+      // `assets.manifest.json` and every asset answers from its source fallback, so a page loaded
+      // in that window reports `via: "source"` for every resource — the starter's asset scenario
+      // asserts the cooked output answered, and the reloads Vite sends for `public/` land on a page
+      // a playtest is driving (template-nonvisual, 2026-12-02). Serving early was tried to shorten a
+      // cold preview and it cannot be made safe: the page has no way to pick up the cook without a
+      // navigation. A consumer that only needs to know the cook finished, such as a kit bake script,
+      // waits for this log line instead of for the server.
       await handle.ready;
+      server.config.logger.info("threenative assets: first cook settled");
     },
   };
 }

@@ -11,12 +11,16 @@ import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { createAssetsWatchPlugin } from "../src/kit-plugins.js";
 
 interface IWatchOptions {
+  readonly config?: { readonly source?: string };
   readonly onChange?: (summary: { compiled: string[]; failed: string[] }) => void;
 }
 
 const watch = vi.hoisted(() => ({ fn: (_options: IWatchOptions): unknown => undefined }));
 vi.mock("@threenative/assets", () => ({
   watchAssets: (options: IWatchOptions) => watch.fn(options),
+}));
+vi.mock("../src/config.js", () => ({
+  loadConfig: async () => ({ assets: { source: "custom-assets" } }),
 }));
 
 /** The kit's asset watch, the one `threenative()` mounts, cooking through a stand-in. */
@@ -32,6 +36,40 @@ afterEach(async () => {
 });
 
 describe("the kit's asset watch under a cook", () => {
+  it("holds the server until the first cook settles, then logs that it settled", async () => {
+    let settleCook!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      settleCook = resolve;
+    });
+    const watchAssets = vi.fn(() => ({ ready, close: () => undefined }));
+    watch.fn = watchAssets;
+    const logger = { info: vi.fn(), error: vi.fn() };
+    let configured = false;
+    const setup = createAssetsWatchPlugin()
+      .configureServer({
+        config: { root: "/game", publicDir: "/game/public", logger },
+        ws: { send: vi.fn() },
+      })
+      .then(() => {
+        configured = true;
+      });
+
+    await expect.poll(() => watchAssets.mock.calls.length).toBe(1);
+    expect(watchAssets).toHaveBeenCalledWith(
+      expect.objectContaining({ config: { source: "custom-assets" } }),
+    );
+    // A page served inside the cook window reads every resource from the source fallback, so the
+    // server must not answer until the cook it started has finished, and the settle line is the only
+    // signal a bake script outside Vite gets.
+    expect(configured).toBe(false);
+    expect(logger.info).not.toHaveBeenCalled();
+
+    settleCook();
+    await setup;
+    expect(configured).toBe(true);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith("threenative assets: first cook settled");
+  });
+
   it("reloads the page once per settled cook, never once per file written into public/", async () => {
     const root = await makeTempDir("tn-assets-reload-");
     await mkdir(path.join(root, "public"), { recursive: true });
