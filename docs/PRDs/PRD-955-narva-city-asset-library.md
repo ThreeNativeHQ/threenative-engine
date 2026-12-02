@@ -1,6 +1,6 @@
 # PRD-955 — Narva City Asset Library
 
-**Status:** DONE
+**Status:** PARTIAL — AAA visual revamp
 **Complexity:** 5, medium. The existing Cloudflare seeder handles publication without API or schema changes.
 
 The three Narva visual references specify a realistic, reusable Baltic city kit. The sample assembles original scenery on a fictional grid.
@@ -28,3 +28,13 @@ None.
 
 - Use a 40 m grid for the civic district. Bridges and roads share carriageway width and face-to-face sockets, with a separate grade-to-deck ramp.
 - Reuse the engine's weathered PBR scan workflow, vegetation and animated VFX. Keep the static city GLBs editable through the procedural source.
+
+### Phase 3 — Reference-quality revamp
+
+- [ ] Replace the smooth oval sandbags with visibly weighted cloth sacks, seams and MCP-sourced PBR fabric. proof: matched close-up exported captures and fresh Gauntlet critic against the supplied reference and user screenshot.
+- [ ] Improve every remaining weak asset family against all three references. proof: per-family close-up and assembled views judged by fresh critics under .gauntlet/charter.md.
+- [ ] Integrate the improved kit and republish verified models and thumbnails. proof: whole-artifact PASS, focused tests, validated GLBs, live catalog and downloaded hash agreement.
+
+## Reopened scope
+
+The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandbag geometry as unacceptable in /tmp/codex-clipboard-NYnkM0.png. Earlier checked delivery evidence is retained. The whole-kit AAA target remains open. Existing models from the ThreeNative Asset MCP and custom retexturing are explicitly authorized.
