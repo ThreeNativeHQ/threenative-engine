@@ -77,6 +77,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     autoBatch,
     camera,
     canvasLayer,
+    checkStartupFailure,
     ctx,
     debug,
     input,
@@ -348,6 +349,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
       renderer.beginFrame?.();
     },
     onRender: (alpha) => {
+      if (checkStartupFailure()) return;
       observeCompilation();
       // Before the first world pass compiles anything: the merged meshes it compiles are the ones
       // the player will see. A scene that has not entered has nothing built to settle.
@@ -892,6 +894,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     // of 13 launches). Not a reset either: a GPU-bound world under the cover declines every other
     // frame, and a reset held every Hop launch to the 10 s window bound.
     onFrame: (frameMs) => {
+      if (checkStartupFailure()) return;
       // Slices streaming in after the reveal run once per frame, in the headroom this frame left.
       noteSliceFrame(frameMs, heldTargetFps, startup.worldRendered && !startupCoverActive());
       const skips = rendererFrameGateSkips(renderer.raw);

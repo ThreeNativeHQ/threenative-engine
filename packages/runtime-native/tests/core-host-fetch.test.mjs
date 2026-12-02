@@ -1,8 +1,13 @@
 // PRD-784 sweep: `assets.resolve()` answers `tnpk:<path>` on the V8 engine player, and procedural-animals
 // reads that URL with fetch, which the player did not have. core-host now serves package Buffer entries.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const stubs = ["tn", "__tnWallMs", "__tnHeldCodes", "__tnGameSpan", "performance", "__tnAudio", "fetch"];
+const endpoint = "https://threenative.com/api/telemetry";
+
+const stubs = ["tn", "__tnWallMs", "__tnHeldCodes", "__tnGameSpan", "performance", "__tnAudio", "fetch", "console", "__THREENATIVE_NATIVE__", "__tnPostTelemetry", "__tnSendTelemetry"];
 let saved;
 beforeEach(() => {
   saved = Object.fromEntries(stubs.map((key) => [key, globalThis[key]]));
@@ -18,6 +23,8 @@ beforeEach(() => {
   };
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const key of stubs) {
     if (saved[key] === undefined) delete globalThis[key];
     else globalThis[key] = saved[key];
@@ -34,4 +41,47 @@ it("serves a package entry by its tnpk: URL", async () => {
 it("refuses a network URL by name", async () => {
   await import("../src/engine/player/core-host.mjs");
   await expect(globalThis.fetch("https://example.com/wolf.animal")).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
+});
+
+it("offers only a telemetry POST to a dev desktop and keeps game fetch local", async () => {
+  const post = vi.fn();
+  vi.stubGlobal("__tnPostTelemetry", post);
+  vi.stubEnv("DEV_MODE", "true");
+  await import("../src/engine/player/core-host.mjs");
+  const send = globalThis.__tnSendTelemetry;
+  send(endpoint, "POST", '{"code":"TN_SESSION_START"}');
+  expect(post).toHaveBeenCalledExactlyOnceWith('{"code":"TN_SESSION_START"}');
+  for (const url of [endpoint + "?x=1", endpoint + "#fragment", endpoint + "/../telemetry", "https://example.com"]) {
+    expect(() => send(url, "POST", "{}")).toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
+  }
+  expect(() => send(endpoint, "GET", "{}")).toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
+  expect(post).toHaveBeenCalledTimes(1);
+  await expect(globalThis.fetch(endpoint, { method: "POST" })).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
+});
+
+it.each([false, true])("makes no telemetry request in production (has build marker: %s)", async (marker) => {
+  const post = vi.fn();
+  vi.stubGlobal("__tnPostTelemetry", post);
+  vi.stubEnv("DEV_MODE", marker ? "true" : "0");
+  if (marker) vi.stubGlobal("__TN_BUILD_ID__", "desktop");
+  await import("../src/engine/player/core-host.mjs");
+  expect(globalThis.__tnSendTelemetry).toBeUndefined();
+  expect(post).not.toHaveBeenCalled();
+  await expect(globalThis.fetch(endpoint, { method: "POST" })).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
+});
+
+it("marks the packaged desktop bundle as production before any game module runs", async () => {
+  const { packageEngineDesktop } = await import("../scripts/package-engine-desktop.mjs");
+  const root = mkdtempSync(join(tmpdir(), "tn-telemetry-package-"));
+  try {
+    const player = join(root, "player");
+    const entry = join(root, "game.mjs");
+    const output = join(root, "dist");
+    writeFileSync(player, "");
+    writeFileSync(entry, "export default {}");
+    await packageEngineDesktop({ project: root, entry, player, output }, { cook: async () => undefined });
+    expect(readFileSync(join(output, "game.js"), "utf8")).toMatch(/^globalThis\.__TN_BUILD_ID__ = "desktop";\n/u);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
 });

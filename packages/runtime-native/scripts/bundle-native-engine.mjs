@@ -150,7 +150,7 @@ function unboundDiagnostic(specifier, name) {
 }
 
 /** Bundle the portable entry against native imports; publish nothing when a binding is absent. */
-export async function bundleNativeEngine({ entry, outfile, boot = true, define = {}, host = boot, gameName, engine }) {
+export async function bundleNativeEngine({ entry, outfile, boot = true, define = {}, host = boot, gameName, engine, production = false }) {
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
   // on the desktop path, bundle.mjs). A caller's own define wins.
   define = { "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"), ...define };
@@ -249,6 +249,8 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // caller has neither (the conformance and load-test bundles), and JSON.stringify escapes a name
   // that carries a quote.
   const brand = [
+    // The V8 host also reads this first line before supplying a dev-only network binding.
+    production ? 'globalThis.__TN_BUILD_ID__ = "desktop";' : undefined,
     gameName === undefined ? undefined : `globalThis.__TN_GAME__ = ${JSON.stringify(gameName)};`,
     engine === undefined ? undefined : `globalThis.__TN_ENGINE__ = ${JSON.stringify(engine)};`,
   ].filter((line) => line !== undefined);

@@ -292,3 +292,6 @@ export type {
  * @example thinFoliageCards(document, 0.14);
  */
 export { thinFoliageCards } from "./lod/generate.js";
+
+/** Cache compatibility version for callers that transport cooked assets. */
+export { PIPELINE_VERSION } from "./compile-rows.js";

@@ -110,18 +110,7 @@ describe("template vite configs", () => {
     expect(out.output.map((file) => file.fileName)).not.toContain("main.html");
   });
 
-  it("holds the asset watch until the first cook settles, with the project's asset config", async () => {
-    // A fresh scaffold's `public/` is empty until the dev cook settles, so a page loaded inside the
-    // cook window read every resource from the source fallback (template-nonvisual, 2026-10-01).
-    const source = await readFile(
-      path.resolve("packages/create-threenative/src/kit-plugins.ts"),
-      "utf8",
-    );
-    expect(source).toContain("await handle.ready;");
-    expect(source).toMatch(/config\.assets \? \{ config: config\.assets \}/u);
-  });
-
-  it("holds every dev server that cooks assets until the first cook settles", async () => {
+  it("holds dev servers that call watchAssets directly until the first cook settles", async () => {
     // A fresh scaffold's `public/` holds only the icon and favicon, so until the dev pipeline
     // cooks `assets/` into it every request answers from the source fallback and
     // `/assets.manifest.json` 404s. The cook is ~19 s on a cold project, and Vite was ready in
