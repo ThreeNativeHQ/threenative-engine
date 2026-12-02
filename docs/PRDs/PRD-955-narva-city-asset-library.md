@@ -38,3 +38,11 @@ None.
 ## Reopened scope
 
 The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandbag geometry as unacceptable in /tmp/codex-clipboard-NYnkM0.png. Earlier checked delivery evidence is retained. The whole-kit AAA target remains open. Existing models from the ThreeNative Asset MCP and custom retexturing are explicitly authorized.
+
+## Current Gauntlet checks
+
+- Baseline full-family critic: FAIL against all three references; all 76 assets remain in the review inventory.
+- Sandbags round 2: IMPROVEMENT in four matched views, but FAIL for rigid bodies, weak folds/contact compression and stretched side weave. Export: 41,850 triangles, glTF zero errors; tangent warning retained.
+- Architecture round 1: FAIL for shallow facade construction; round 2 deeper openings candidate has 12 passing related tests and passing typecheck, visual verdict pending.
+- Ground round 2: scanned mud/leaves and irregular seasonal patches; 10 related tests and typecheck passed, reference-quality judgment pending.
+- Coordinated procedural package build and publint passed on the round-2 source. No revamp candidates have been published.
