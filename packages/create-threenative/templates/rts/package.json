@@ -19,21 +19,21 @@
     "format:check": "biome format src"
   },
   "dependencies": {
-    "@threenative/core": ">=0.3.30",
-    "@threenative/ui": ">=0.3.30",
+    "@threenative/core": ">=0.3.31",
+    "@threenative/ui": ">=0.3.31",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "three": "0.187.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@threenative/assets": ">=0.3.32",
-    "@threenative/playtest": ">=0.3.30",
+    "@threenative/assets": ">=0.3.33",
+    "@threenative/playtest": ">=0.3.31",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
     "@types/three": "0.187.0",
     "@vitejs/plugin-react": "6.0.5",
-    "create-threenative": "0.2.35",
+    "create-threenative": "0.2.36",
     "esbuild": "0.27.0",
     "playwright": "1.62.1",
     "tailwindcss": "4.3.3",
@@ -43,7 +43,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.31"
+    "@threenative/runtime-native": ">=0.3.32"
   },
   "overrides": {
     "sharp": ">=0.35.4",
