@@ -202,6 +202,100 @@ describe("telemetry", () => {
     }
   });
 
+  it("uses the desktop telemetry POST seam and preserves production silence", async () => {
+    vi.resetModules();
+    const send = vi.fn();
+    vi.stubGlobal("location", undefined);
+    vi.stubGlobal("__THREENATIVE_NATIVE__", {
+      platform: { formFactor: "desktop", maxTouchPoints: 0, os: "linux", runtime: "native" },
+    });
+    vi.stubGlobal("__tnSendTelemetry", send);
+    const fresh = await import("../src/telemetry.js");
+    try {
+      vi.stubGlobal("__TN_BUILD_ID__", "desktop");
+      fresh.installTelemetry(undefined);
+      console.error("TN_PROD: no request");
+      expect(send).not.toHaveBeenCalled();
+
+      vi.stubGlobal("__TN_BUILD_ID__", undefined);
+      fresh.installTelemetry(undefined);
+      console.error("TN_DESKTOP: dev fault");
+      expect(
+        send.mock.calls.map(([url, method, body]) => [url, method, JSON.parse(body).code]),
+      ).toEqual([
+        [ENDPOINT, "POST", "TN_SESSION_START"],
+        [ENDPOINT, "POST", "TN_DESKTOP"],
+      ]);
+      expect(beacon).not.toHaveBeenCalled();
+    } finally {
+      fresh.uninstallTelemetry();
+    }
+  });
+
+  it("reports a previous native crash once with only validated breadcrumb metadata", async () => {
+    vi.resetModules();
+    const send = vi.fn();
+    vi.stubGlobal("location", undefined);
+    vi.stubGlobal("__THREENATIVE_NATIVE__", {
+      platform: { formFactor: "desktop", maxTouchPoints: 0, os: "linux", runtime: "native" },
+    });
+    vi.stubGlobal("__tnSendTelemetry", send);
+    vi.stubGlobal("__TN_GAME__", "/home/joao/private-project");
+    const breadcrumb = "signal=11 version=0.3.29 platform=linux utc=1796158800";
+    vi.stubGlobal("__tnPreviousCrash", breadcrumb);
+    const fresh = await import("../src/telemetry.js");
+    try {
+      fresh.installTelemetry(undefined);
+      fresh.uninstallTelemetry();
+      fresh.installTelemetry(undefined);
+      expect(Reflect.has(globalThis, "__tnPreviousCrash")).toBe(false);
+      expect(send.mock.calls.map(([, , body]) => JSON.parse(body))).toEqual([
+        expect.objectContaining({ code: "TN_SESSION_START" }),
+        expect.objectContaining({
+          code: "TN_NATIVE_CRASH_PREVIOUS",
+          engine: "0.3.29",
+          game: "unknown",
+          level: "error",
+          message: breadcrumb,
+          mode: "dev",
+          platform: "linux",
+        }),
+      ]);
+    } finally {
+      fresh.uninstallTelemetry();
+    }
+  });
+
+  it.each(["prod", "opted out", "malformed", "other platform"])(
+    "consumes a %s breadcrumb without sending it",
+    async (reason) => {
+      vi.resetModules();
+      const send = vi.fn();
+      vi.stubGlobal("location", undefined);
+      vi.stubGlobal("__THREENATIVE_NATIVE__", {
+        platform: { formFactor: "desktop", maxTouchPoints: 0, os: "linux", runtime: "native" },
+      });
+      vi.stubGlobal("__tnSendTelemetry", send);
+      const platform = reason === "other platform" ? "windows" : "linux";
+      const metadata = `signal=11 version=0.3.29 platform=${platform} utc=1796158800`;
+      vi.stubGlobal(
+        "__tnPreviousCrash",
+        reason === "malformed" ? `${metadata} /home/alice/private.js` : metadata,
+      );
+      if (reason === "prod") vi.stubGlobal("__TN_BUILD_ID__", "desktop");
+      const fresh = await import("../src/telemetry.js");
+      try {
+        fresh.installTelemetry(reason === "opted out" ? { enabled: false } : undefined);
+        expect(Reflect.has(globalThis, "__tnPreviousCrash")).toBe(false);
+        const expected =
+          reason === "malformed" || reason === "other platform" ? ["TN_SESSION_START"] : [];
+        expect(send.mock.calls.map(([, , body]) => JSON.parse(body).code)).toEqual(expected);
+      } finally {
+        fresh.uninstallTelemetry();
+      }
+    },
+  );
+
   it("installs nothing on a host that is no platform a game runs on", () => {
     vi.stubGlobal("location", undefined);
     const warn = console.warn;
@@ -293,6 +387,7 @@ describe("telemetry", () => {
       vi.stubGlobal("__tnWebEngineFallback", fallback);
       installTelemetry(undefined);
       installTelemetry(undefined);
+      console.warn("TN_SESSION_START: repeated launch marker");
       console.warn("TN_UI_UNMARKED_CONTROLS: early warning");
       uninstallTelemetry();
       installTelemetry(undefined);
@@ -321,6 +416,7 @@ describe("telemetry", () => {
     console.error("TN_START_FAILED: The game failed to start: missing mesh");
     console.error("TN_WASM_DEVICE_ERROR: invalid depth attachment");
     console.error("TN_START_FAILED: The game failed to start: invalid lighting");
+    console.error("TN_UNRELATED: diagnostics mention TN_STARTUP_FAILED: missing mesh");
     console.error("TN_RENDERER: TN_WASM_PREPARE: invalid camera");
     console.error("TN_WASM_PREPARE: invalid camera");
     console.error("TN_WASM_COMPILE: missing root");
@@ -330,8 +426,21 @@ describe("telemetry", () => {
       ["TN_SCENE_LOAD_FAILED", "TN_SCENE_LOAD_FAILED: Scene 'forest' failed to load: missing mesh"],
       ["TN_WASM_DEVICE_ERROR", "TN_WASM_DEVICE_ERROR: invalid depth attachment"],
       ["TN_START_FAILED", "TN_START_FAILED: The game failed to start: invalid lighting"],
+      ["TN_UNRELATED", "TN_UNRELATED: diagnostics mention TN_STARTUP_FAILED: missing mesh"],
       ["TN_WASM_PREPARE", "TN_WASM_PREPARE: invalid camera"],
       ["TN_WASM_COMPILE", "TN_WASM_COMPILE: missing root"],
     ]);
+  });
+
+  it("deduplicates a multiline device error with the device-loss diagnostic", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    const fault = "TN_WASM_DEVICE_ERROR: GPU memory exhausted\nallocation failed";
+    console.error(fault);
+    console.error(`TN_WASM_RENDERER_LOST: this renderer draws nothing after this call. ${fault}`);
+    console.error(
+      `TN_DEVICE_LOST: The GPU device was lost (unknown): ${fault}\nNothing can be drawn after this. The usual causes are ...`,
+    );
+    expect(sent().map((event) => event.message)).toEqual([fault]);
   });
 });

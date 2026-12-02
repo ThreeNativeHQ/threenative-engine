@@ -4,8 +4,8 @@ prd_contract: v1
 
 # PRD-953 — Close dev telemetry signal-quality and native crash-coverage blind spots
 
-**Status:** PARTIAL
-**Priority:** P2 — resolves AC-1 through AC-4: closes the launch-denominator, cascade-noise, desktop-player transport, and hard-crash blind spots documented in the 2026-12-01 telemetry audit
+**Status:** BLOCKED — all local acceptance criteria verified. Windows and macOS live qualification remains open.
+**Priority:** P2 — Windows and macOS live native crash replay and ingestion still need qualification.
 **Complexity:** 6 (HIGH) — 3 implementation files (1), async-signal-safe crash handler & breadcrumb state (+2), TS/C++ build boundary (+2), Cloudflare telemetry API payload (+1); risk override: HIGH — touches security/privacy boundary (dev-only telemetry gate, allowlisted desktop network seam, PII-free signal handler)
 **Owner:** João
 **Depends on:** None. Prior art: `PRD-905` (`docs/PRDs/done/PRD-905-engine-telemetry-reports-tn-errors-to-cloudflare.md`), `PRD-918` (`docs/PRDs/done/PRD-918-dev-dashboard-studio-theme-settings-and-telemetry.md`). Source audit: `docs/verification/engine-crash-telemetry-cloudflare-2026-12-01.md`. Related: `PRD-951`, `PRD-952`.
@@ -42,21 +42,26 @@ flowchart LR
 ## Acceptance Criteria
 
 - [x] AC-1 [local]: Dev launches emit one `TN_SESSION_START` event per session with `"wasm"`, `"threejs"`, or `"wasm-fallback"` backend attribution (zero `"unknown"` labels and zero network events in `prod`) — proof: `pnpm --filter @threenative/core test` (session-start, prod-gate, and backend-attribution unit specs) — Evidence: focused telemetry specs red (launch event and backend tags absent) → green, 26 passed including production silence. Core package test passed.
-- [x] AC-2 [local]: Downstream fault cascades (`TN_WASM_DEVICE_ERROR` -> `TN_WASM_RENDERER_LOST` -> `TN_DEVICE_LOST`; `TN_SCENE_LOAD_FAILED` -> `TN_STARTUP_FAILED` -> `TN_START_FAILED`) emit one primary error per root fault while preserving root-cause fidelity — proof: `pnpm --filter @threenative/core test` (cascade-dedup unit spec) — Evidence: focused cascade spec red (9 redundant or misattributed events) → green, preserving distinct faults and original Wasm markers. Core package test passed.
-- [ ] AC-3 [local]: The default desktop player (`core-host.mjs`) delivers dev-only telemetry via an allowlisted POST seam while rejecting arbitrary URLs with `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` and making zero requests in `prod` — proof: `pnpm --filter @threenative/runtime-native test && pnpm --filter @threenative/core test` (desktop dev-vs-prod transport and allowlist rejection specs) — Evidence: pending.
-- [ ] AC-4 [local]: On Linux desktop, a fatal signal in `crash_handlers.cpp` writes an async-signal-safe PII-free breadcrumb before `_exit(1)` (Android retains `LeaveToPlatform`), and the next dev launch reports `TN_NATIVE_CRASH_PREVIOUS` once and deletes the breadcrumb (unlinking silently with zero requests in `prod`) — proof: `pnpm native:build` plus subprocess signal-handler test and next-launch breadcrumb ingestion/cleanup unit test in `packages/core/__tests__/` — Evidence: pending.
+- [x] AC-2 [local]: Downstream fault cascades (`TN_WASM_DEVICE_ERROR` -> `TN_WASM_RENDERER_LOST` -> `TN_DEVICE_LOST`; `TN_SCENE_LOAD_FAILED` -> `TN_STARTUP_FAILED` -> `TN_START_FAILED`) emit one primary error per root fault while preserving root-cause fidelity — proof: `pnpm --filter @threenative/core test` (cascade-dedup unit spec) — Evidence: focused cascade specs red (duplicate wrappers and cascading errors) → green, preserving distinct faults and multiline Wasm diagnostics. Core package test passed.
+- [x] AC-3 [local]: The default desktop player (`core-host.mjs`) delivers dev-only telemetry via an allowlisted POST seam while rejecting arbitrary URLs with `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` and making zero requests in `prod` — proof: `pnpm --filter @threenative/runtime-native test && pnpm --filter @threenative/core test` (desktop dev-vs-prod transport and allowlist rejection specs) — Evidence: core transport red (no desktop calls) → green. Player seam and package marking red (2 failed) → green. Real Linux V8 player sent only POSTs to the allowlisted route over a loopback TLS capture, rejected arbitrary fetch, and sent zero in prod even with inherited `DEV_MODE=1`.
+- [x] AC-4 [local]: On Linux desktop, a fatal signal in `crash_handlers.cpp` writes an async-signal-safe PII-free breadcrumb before `_exit(1)` (Android retains `LeaveToPlatform`), and the next dev launch reports `TN_NATIVE_CRASH_PREVIOUS` once and deletes the breadcrumb (unlinking silently with zero requests in `prod`) — proof: `pnpm native:build`, `node --test packages/runtime-native/tests/crash-breadcrumb.node.mjs`, and `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts` — Evidence: five core replay and cleanup cases red → green. Compiled Linux SIGABRT subprocess red (missing breadcrumb support) → green, including concurrent next launches and preserved LeaveToPlatform. Real V8 player replayed once and deleted the disk record. Prod deleted it silently with zero POSTs.
 
 ## Blocked on
 
-- Live end-to-end verification of Windows and macOS desktop crash breadcrumbs and Cloudflare ingestion on non-Linux hosts — unblocked by Windows and macOS runners or physical hardware.
+- Live end-to-end verification of Windows and macOS desktop crash breadcrumbs and Cloudflare ingestion on non-Linux hosts remains unverified. Windows and macOS runners or physical hardware unblock this deferred proof. The local Linux transport check used loopback TLS.
 
 ## Integration Ledger
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
-| Dev launch event & cascade dedup | `packages/core/src/telemetry.ts:158` reading `__TN_ENGINE__` & `__tnWebEngineFallback` | Adds dev-only `TN_SESSION_START`, `"wasm-fallback"` tag, and cascade filter | AC-1 / AC-2 |
-| Desktop player telemetry POST seam | `packages/runtime-native/src/engine/player/core-host.mjs:99-102` -> `telemetry.ts:130` | Adds narrow allowlisted dev POST transport alongside `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` | AC-3 |
-| Desktop hard-crash breadcrumb | `packages/runtime-native/src/platform/crash_handlers.cpp:39-56` -> next launch in `telemetry.ts` | Writes async-signal-safe breadcrumb on desktop (keeps Android `LeaveToPlatform`) | AC-4 |
+| Dev launch event & cascade dedup | `packages/core/src/telemetry.ts` `telemetryBackend()` reading `__TN_ENGINE__` & `__tnWebEngineFallback` | Adds dev-only `TN_SESSION_START`, `"wasm-fallback"` tag, and cascade filter | AC-1 / AC-2 |
+| Desktop player telemetry POST seam | `packages/runtime-native/src/engine/player/core-host.mjs` `__tnSendTelemetry` -> `telemetry.ts` | Adds narrow allowlisted dev POST transport alongside `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` | AC-3 |
+| Desktop hard-crash breadcrumb | `packages/runtime-native/src/platform/crash_handlers.cpp` `writeCrashBreadcrumb()` -> next launch in `telemetry.ts` | Writes async-signal-safe breadcrumb on desktop (keeps Android `LeaveToPlatform`) | AC-4 |
+
+## Decisions
+
+- Reuse the existing dev launch setting and the existing production build marker. Both desktop packaging paths write a production marker before game code runs.
+- Keep one record for each installed bundle in SDL’s per-user preferences directory. The signal handler publishes only the signal, native runtime version, platform and UTC epoch. A launch atomically claims and deletes the record before telemetry applies the existing consent and production gates.
 
 ## Execution Phases
 
@@ -64,16 +69,16 @@ flowchart LR
 **Status:** DONE
 **Files:** `packages/core/src/telemetry.ts`, `packages/core/__tests__/`
 **Implementation:** Record a dev-only launch event under the existing `prod` gate inside `telemetry.ts`, read `globalThis.__tnWebEngineFallback` and `__TN_ENGINE__` so `"wasm-fallback"` stays distinct from `"threejs"` without modifying `renderer.ts`, initialize backend attribution early, and filter redundant downstream cascade codes.
-- [x] Emit dev-only `TN_SESSION_START` once per session under the existing `prod` gate, derive `"wasm"` / `"threejs"` / `"wasm-fallback"` backend attribution from `__TN_ENGINE__` and `__tnWebEngineFallback`, and suppress redundant downstream cascade codes — proof: `pnpm --filter @threenative/core test` — covers AC-1, AC-2. Focused telemetry suite red (9 failed) → green (26 passed). Core package test passed.
+- [x] Emit dev-only `TN_SESSION_START` once per session under the existing `prod` gate, derive `"wasm"` / `"threejs"` / `"wasm-fallback"` backend attribution from `__TN_ENGINE__` and `__tnWebEngineFallback`, and suppress redundant downstream cascade codes — proof: `pnpm --filter @threenative/core test` — covers AC-1, AC-2. Initial focused suite red (9 failed) → green (26 passed). Repeated-marker and multiline-cause regressions also went red → green. Core package test passed.
 
 #### Phase 2: Allowlisted dev telemetry transport for the default desktop player
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/src/engine/player/core-host.mjs`, `packages/core/src/telemetry.ts`, `packages/runtime-native/tests/`
+**Status:** DONE
+**Files:** `packages/runtime-native/src/engine/player/`, `packages/runtime-native/src/platform/desktop_telemetry.cpp`, native bundlers, `packages/core/src/telemetry.ts`, `packages/runtime-native/tests/`
 **Implementation:** Add a tightly scoped telemetry POST helper in `core-host.mjs` restricted to the dev telemetry endpoint and hook `telemetry.ts:130` to use it without weakening sandbox network restrictions for game code.
-- [ ] Expose a narrow dev-only telemetry POST seam in `core-host.mjs` strictly allowlisted to the ingestion endpoint (retaining `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` on all other URLs) and wire `packages/core/src/telemetry.ts:130` with zero requests in `prod` — proof: `pnpm --filter @threenative/runtime-native test && pnpm --filter @threenative/core test` — covers AC-3.
+- [x] Expose a narrow dev-only telemetry POST seam in `core-host.mjs` strictly allowlisted to the ingestion endpoint (retaining `TN_NATIVE_FETCH_NETWORK_UNSUPPORTED` on all other URLs) and wire `packages/core/src/telemetry.ts:130` with zero requests in `prod` — proof: `pnpm --filter @threenative/runtime-native test && pnpm --filter @threenative/core test` — covers AC-3. Focused runtime suite 16 passed and core transport passed. A real V8 launch delivered two dev POSTs to loopback TLS and zero prod requests.
 
 #### Phase 3: Async-signal-safe desktop crash breadcrumb and next-launch dev report
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/src/platform/crash_handlers.cpp`, `packages/runtime-native/src/engine/player/core-host.mjs`, `packages/core/src/telemetry.ts`, `packages/runtime-native` tests
+**Status:** DONE
+**Files:** `packages/runtime-native/src/platform/crash_handlers.cpp`, desktop V8 player and legacy runtime entry points, `packages/core/src/telemetry.ts`, `packages/runtime-native` tests
 **Implementation:** Pre-open or compute a fixed breadcrumb path at startup, write minimal PII-free crash metadata inside the desktop signal handler using async-signal-safe syscalls before `_exit(1)` (leaving Android `LeaveToPlatform` intact), and emit `TN_NATIVE_CRASH_PREVIOUS` once on the next dev launch while deleting the breadcrumb.
-- [ ] Write an async-signal-safe PII-free crash breadcrumb before `_exit(1)` on desktop in `crash_handlers.cpp:39-56` (preserving Android `LeaveToPlatform`), emit `TN_NATIVE_CRASH_PREVIOUS` once on next dev launch (silent unlink in `prod`), and delete the breadcrumb — proof: `pnpm native:build && pnpm --filter @threenative/core test && pnpm --filter @threenative/runtime-native test` — covers AC-4.
+- [x] Write an async-signal-safe PII-free crash breadcrumb before `_exit(1)` on desktop in `crash_handlers.cpp:39-56` (preserving Android `LeaveToPlatform`), emit `TN_NATIVE_CRASH_PREVIOUS` once on next dev launch (silent unlink in `prod`), and delete the breadcrumb — proof: `pnpm native:build && pnpm --filter @threenative/core test && pnpm --filter @threenative/runtime-native test` — covers AC-4. Native build passed. Direct compiled breadcrumb probe passed (1/1) and final focused core telemetry passed (33/33). Real Linux V8 transport probe confirmed one replay, no duplicate on the following run, and silent prod unlink.

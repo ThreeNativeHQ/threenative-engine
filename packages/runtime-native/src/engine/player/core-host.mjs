@@ -107,7 +107,20 @@ globalThis.fetch = async (input, init) => {
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
 
-// The player makes no network request. The runner's desktop network check needs the
+// The host supplies a POST-only primitive on dev launches. It owns the destination and TLS.
+const postTelemetry = globalThis.__tnPostTelemetry;
+delete globalThis.__tnPostTelemetry;
+if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefined &&
+    globalThis.process?.env?.DEV_MODE === "true") {
+  globalThis.__tnSendTelemetry = (url, method, body) => {
+    if (url !== "https://threenative.com/api/telemetry" || method !== "POST") {
+      throw new TypeError("TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: the native player only allows a dev telemetry POST");
+    }
+    postTelemetry(body);
+  };
+}
+
+// Game fetch makes no network request. The runner's desktop network check needs the
 // `runtime.network` capability and a `network` observation from the bridge core installs: report the honest
 // zero, as playtest/src/three/device.ts does for the legacy host's retained fetch failures.
 {

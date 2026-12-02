@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 /**
  * Crash-signal policy.
  *
@@ -89,6 +91,9 @@ bool applyCrashHandlerPolicy(CrashHandlerPolicy policy);
 
 /** Resolves and applies in one call — what `Runtime::initialize` uses. */
 void installCrashHandlers();
+
+/** Arms a desktop breadcrumb for this bundle and atomically consumes any prior record. */
+std::string prepareCrashBreadcrumb(const char* directory, const std::string& bundle) noexcept;
 
 /**
  * A deliberate memory fault, after startup, on request. Nothing but a proof harness turns this on.

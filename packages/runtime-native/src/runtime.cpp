@@ -1017,6 +1017,14 @@ public:
             }
         }
 
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__APPLE__) && TARGET_OS_OSX)
+        const std::unique_ptr<char, decltype(&SDL_free)> crashDirectory(
+            SDL_GetPrefPath("ThreeNative", "CrashBreadcrumbs"), SDL_free);
+        const auto previous = platform::prepareCrashBreadcrumb(crashDirectory.get(), path);
+        if (!previous.empty())
+            jsEngine_->setGlobalProperty("__tnPreviousCrash", jsEngine_->newString(previous.c_str()));
+#endif
         return moduleSystem_->loadEntry(path);
     }
 

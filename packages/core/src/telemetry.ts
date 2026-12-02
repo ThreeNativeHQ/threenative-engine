@@ -24,6 +24,10 @@ import { CORE_VERSION } from "./version.js";
 const ENDPOINT = "https://threenative.com/api/telemetry";
 /** The engine's marker vocabulary: `TN_SCENE_WARNING`, `TN_ASSET_FAILED`, … */
 const MARKER = /\bTN_[A-Z0-9_]+/u;
+const SESSION_START = "TN_SESSION_START";
+const PREVIOUS_CRASH = "TN_NATIVE_CRASH_PREVIOUS";
+const BREADCRUMB =
+  /^signal=[1-9]\d{0,2} version=(\d{1,6}\.\d{1,6}\.\d{1,6}) platform=(linux|macos|windows) utc=[1-9]\d{0,11}$/u;
 const MAX_EVENTS = 50;
 const MAX_MESSAGE = 200;
 /**
@@ -62,6 +66,7 @@ const ON_FLAG: ILaunchFlagSpec = {
 };
 
 type ConsoleMethod = (...args: unknown[]) => void;
+type NativeTelemetry = (url: string, method: "POST", body: string) => void;
 type Level = "error" | "warn";
 type Listener = (event: unknown) => void;
 /** `read` runs only when an event can still be sent, so a capped session reads no argument. */
@@ -111,6 +116,7 @@ let sending = false;
  */
 export function installTelemetry(options: ITelemetryOptions | undefined): void {
   if (installed !== undefined) return;
+  const previousCrash = takePreviousCrash();
   if (globalValue("__TN_BUILD_ID__") !== undefined || !isDevLaunch()) {
     console.info("TN_TELEMETRY off (prod)");
     return;
@@ -129,29 +135,26 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     console.info("TN_TELEMETRY off (no platform)");
     return;
   }
-  // The legacy native host fetches through `__httpRequestAsync` (runtime.cpp); the engine player
-  // has no network fetch by design (`engine/player/core-host.mjs`), so it says so instead of "on".
-  if (platform !== "web" && typeof globalValue("__httpRequestAsync") !== "function") {
+  const nativeSend = globalValue("__tnSendTelemetry");
+  if (
+    platform !== "web" &&
+    typeof nativeSend !== "function" &&
+    typeof globalValue("__httpRequestAsync") !== "function"
+  ) {
     console.info("TN_TELEMETRY off (no network)");
     return;
   }
   const firstInstall = session === undefined;
-  const state = (session ??= {
+  session ??= {
     events: 0,
     id: newSession(),
     seen: new Set(),
     sent: new Set(),
     startupFaults: new Set(),
-  });
-  const record: Report = (level, read) => {
-    if (sending || state.events >= MAX_EVENTS) return;
-    const raw = read();
-    if (raw === undefined || !raw.includes("TN_") || state.seen.has(raw)) return;
-    if (state.seen.size < MAX_SEEN) state.seen.add(raw);
-    const text = rendererCause(raw);
-    const code = MARKER.exec(text)?.[0];
-    if (code === undefined || repeatsStartupFault(state, code, text)) return;
-    const message = scrub(text);
+  };
+  const state = session;
+  const emit = (level: Level, code: string, message: string, engine = CORE_VERSION) => {
+    if (state.events >= MAX_EVENTS) return;
     const key = `${code}\n${message}`;
     if (state.sent.has(key)) return;
     state.sent.add(key);
@@ -162,20 +165,42 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
         JSON.stringify({
           backend: telemetryBackend(),
           code,
-          engine: CORE_VERSION,
-          game: capped(globalString("__TN_GAME__") ?? "unknown", MAX_NAME),
+          engine,
+          game:
+            code === PREVIOUS_CRASH
+              ? "unknown"
+              : capped(globalString("__TN_GAME__") ?? "unknown", MAX_NAME),
           level,
           message,
           mode: "dev",
           platform,
           session: state.id,
         }),
+        platform !== "web" && typeof nativeSend === "function"
+          ? (nativeSend as NativeTelemetry)
+          : undefined,
       );
     } catch {
       // Telemetry must never break a game: a body that will not serialise is simply not sent.
     } finally {
       sending = false;
     }
+  };
+  const record: Report = (level, read) => {
+    if (sending || state.events >= MAX_EVENTS) return;
+    const raw = read();
+    if (raw === undefined || !raw.includes("TN_") || state.seen.has(raw)) return;
+    if (state.seen.size < MAX_SEEN) state.seen.add(raw);
+    const text = rendererCause(raw);
+    const code = MARKER.exec(text)?.[0];
+    if (
+      code === undefined ||
+      code === SESSION_START ||
+      code === PREVIOUS_CRASH ||
+      repeatsStartupFault(state, code, text)
+    )
+      return;
+    emit(level, code, scrub(text));
   };
   const hooks: IInstalled = {
     console: { error: console.error, warn: console.warn },
@@ -190,7 +215,12 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
   console.error = wrap(hooks.console.error, "error", record);
   installed = hooks;
   console.info("TN_TELEMETRY on");
-  if (firstInstall) record("warn", () => "TN_SESSION_START");
+  if (firstInstall) {
+    emit("warn", SESSION_START, SESSION_START);
+    const version = previousCrash?.[1];
+    if (previousCrash?.[2] === platform && version !== undefined)
+      emit("error", PREVIOUS_CRASH, previousCrash[0], version);
+  }
 }
 
 /** Stops reporting, putting back the exact `console.warn` / `console.error` install replaced. */
@@ -246,9 +276,19 @@ function telemetryPlatform(): string | undefined {
 }
 
 function telemetryBackend(): "wasm" | "threejs" | "wasm-fallback" {
-  const host = globalThis as { __TN_ENGINE__?: unknown; __tnWebEngineFallback?: unknown };
+  const host = globalThis as Record<string, unknown>;
   if (typeof host.__tnWebEngineFallback === "string") return "wasm-fallback";
   return host.__TN_ENGINE__ === "threejs" ? "threejs" : "wasm";
+}
+
+/** The host has already claimed and deleted the disk record, even when this launch opts out. */
+function takePreviousCrash(): RegExpExecArray | null {
+  const host = globalThis as { __tnPreviousCrash?: unknown };
+  const breadcrumb = host.__tnPreviousCrash;
+  if (breadcrumb === undefined || !Reflect.deleteProperty(host, "__tnPreviousCrash")) return null;
+  if (typeof breadcrumb !== "string" || breadcrumb.length > 128) return null;
+  const match = BREADCRUMB.exec(breadcrumb);
+  return match?.[0] === breadcrumb ? match : null;
 }
 
 /** The renderer and device-loss diagnostics carry the original Wasm message verbatim. */
@@ -257,14 +297,20 @@ function rendererCause(text: string): string {
   if (!outer || !["TN_RENDERER", "TN_WASM_RENDERER_LOST", "TN_DEVICE_LOST"].includes(outer[0])) {
     return text;
   }
-  const cause = /\bTN_WASM_(?:DEVICE(?:_ERROR|_LOST)?|PREPARE|COMPILE):[^\n]*/u.exec(text);
-  return cause?.[0] ?? text;
+  const cause = /\bTN_WASM_(?:DEVICE(?:_ERROR|_LOST)?|PREPARE|COMPILE):/u.exec(text);
+  if (cause === null) return text;
+  const reason = text.slice(cause.index);
+  return outer[0] === "TN_DEVICE_LOST"
+    ? (reason.split("\nNothing can be drawn after this.", 1)[0] ?? reason)
+    : reason;
 }
 
 /** Match the actual scene error across the startup wrappers, even when a rejection repeats it. */
 function repeatsStartupFault(state: ISession, code: string, text: string): boolean {
+  if (code !== "TN_SCENE_LOAD_FAILED" && code !== "TN_STARTUP_FAILED" && code !== "TN_START_FAILED")
+    return false;
   const reason =
-    /\bTN_(SCENE_LOAD_FAILED|STARTUP_FAILED|START_FAILED): (?:Scene '[^\n]*?' failed to load: |The game failed to start: )?(.+)/u.exec(
+    /\bTN_(SCENE_LOAD_FAILED|STARTUP_FAILED|START_FAILED): (?:Scene '[^\n]*?' failed to load: |The game failed to start: )?(.+)/su.exec(
       text,
     )?.[2];
   if (reason === undefined) return false;
@@ -389,7 +435,11 @@ function newSession(): string {
  * unload a crash often triggers; a plain string body is sent as `text/plain`, which keeps the
  * request a CORS simple request with no preflight to fail.
  */
-function send(body: string): void {
+function send(body: string, nativeSend: NativeTelemetry | undefined): void {
+  if (nativeSend !== undefined) {
+    nativeSend(ENDPOINT, "POST", body);
+    return;
+  }
   const scope = (globalThis as { navigator?: { sendBeacon?: unknown } }).navigator;
   const beacon = scope?.sendBeacon;
   if (typeof beacon === "function") {

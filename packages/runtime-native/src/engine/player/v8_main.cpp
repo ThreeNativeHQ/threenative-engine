@@ -56,6 +56,7 @@
 #include "engine/player/run.h"
 #include "runtime_scripts.h"
 #include "mystral/platform/input.h"
+#include "mystral/platform/crash_policy.h"
 #include "mystral/platform/ui_overlay.h"
 #include <SDL3/SDL.h>
 #include "engine/scene/camera.h"
@@ -75,6 +76,9 @@
 #include "mystral/physics/native_bindings.h"
 
 namespace mystral::js { std::unique_ptr<Engine> createV8Engine(); }
+#if !defined(TN_PS4)
+namespace mystral::platform { void postDesktopTelemetry(std::string body); }
+#endif
 #if TN_PLAYER_CANVAS2D
 #include "mystral/canvas/canvas2d.h"
 namespace mystral::canvas {
@@ -1565,7 +1569,42 @@ bool V8Game::start(const std::string& path, std::string& error) {
         return error = "cannot read " + path, false;
     std::stringstream source;
     source << file.rdbuf();
+    const std::string bundleSource = std::move(source).str();
 
+#if !defined(TN_PS4)
+    const std::unique_ptr<char, decltype(&SDL_free)> crashDirectory(
+        SDL_GetPrefPath("ThreeNative", "CrashBreadcrumbs"), SDL_free);
+    const std::string previousCrash = mystral::platform::prepareCrashBreadcrumb(crashDirectory.get(), path);
+    mystral::platform::installCrashHandlers();
+
+    constexpr std::string_view productionMarker = "globalThis.__TN_BUILD_ID__ = \"desktop\";";
+    const char* devMode = std::getenv("DEV_MODE");
+    const bool dev = !bundleSource.starts_with(productionMarker) && devMode && devMode[0] &&
+        std::strcmp(devMode, "0") != 0 && std::strcmp(devMode, "false") != 0;
+    if (dev) {
+        const auto global = ctx->Global();
+        if (!previousCrash.empty())
+            global->Set(ctx, v8str(isolate_, "__tnPreviousCrash"), v8str(isolate_, previousCrash)).Check();
+        const auto env = v8::Object::New(isolate_);
+        env->Set(ctx, v8str(isolate_, "DEV_MODE"), v8str(isolate_, "true")).Check();
+        for (const char* flag : {"TN_TELEMETRY", "DO_NOT_TRACK"}) {
+            if (const char* value = std::getenv(flag); value && value[0])
+                env->Set(ctx, v8str(isolate_, flag), v8str(isolate_, value)).Check();
+        }
+        const auto process = global->Get(ctx, v8str(isolate_, "process")).ToLocalChecked().As<v8::Object>();
+        process->Set(ctx, v8str(isolate_, "env"), env).Check();
+        global->Set(ctx, v8str(isolate_, "__tnPostTelemetry"), v8::Function::New(ctx,
+            [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+                if (info.Length() != 1 || !info[0]->IsString()) return;
+                const auto value = info[0].As<v8::String>();
+                if (value->Utf8Length(info.GetIsolate()) > 2048) return;
+                const v8::String::Utf8Value body(info.GetIsolate(), value);
+                if (!*body || !body.length()) return;
+                try { mystral::platform::postDesktopTelemetry(std::string(*body, body.length())); }
+                catch (const std::exception&) { /* Delivery is best effort. */ }
+            }).ToLocalChecked()).Check();
+    }
+#endif
     v8::TryCatch tryCatch(isolate_);
     v8::Local<v8::Script> prelude;
     v8::Local<v8::Value> ignored;
@@ -1642,7 +1681,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
         isolate_,
 #endif
         v8str(isolate_, path));
-    if (!v8::Script::Compile(ctx, v8str(isolate_, source.str()), &origin).ToLocal(&script) || !script->Run(ctx).ToLocal(&ignored)) {
+    if (!v8::Script::Compile(ctx, v8str(isolate_, bundleSource), &origin).ToLocal(&script) || !script->Run(ctx).ToLocal(&ignored)) {
         v8::String::Utf8Value message(isolate_, tryCatch.Exception());
         v8::Local<v8::Value> stackValue;
         v8::String::Utf8Value stack(isolate_, tryCatch.StackTrace(ctx).ToLocal(&stackValue) ? stackValue : v8::Local<v8::Value>());
