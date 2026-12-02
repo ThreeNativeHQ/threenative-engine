@@ -7,6 +7,7 @@ import {
   Shape,
   Vector2,
 } from "three";
+import { civicMural } from "./narva-facade-art.js";
 import type { INarvaDimensions, NarvaMesh, NarvaSlot, NarvaState } from "./narva-kit.js";
 
 type XY = [number, number];
@@ -199,20 +200,29 @@ export function apartment(
     const style = local ? mode : i % 5 === 2 ? "stairwell" : i % 3 === 0 ? "balcony" : "panel";
     const surviving =
       state === "ruined"
-        ? Math.max(1, floors - Math.ceil(floors * (0.75 - 0.085 * edge) + kit.next() * 0.65))
-        : floors - (state === "damaged" && edge === 0 ? 1 : 0);
+        ? Math.max(1, Math.ceil(floors * ([0.48, 0.15, 0.38, 0.22, 0.62][edge] ?? 0.78)))
+        : floors - (state === "damaged" ? ([1, Math.ceil(floors * 0.6), 2][edge] ?? 0) : 0);
     bayFloors.push(surviving);
     for (let floor = 0; floor < surviving; floor++) {
       const base = floor * pitch;
       const exposed =
-        (state === "ruined" && (edge < count * 0.62 || floor >= surviving - 1)) ||
-        (state === "damaged" &&
-          edge <= 1 &&
-          floor >= Math.max(1, floors - 2 - (edge === 0 ? 1 : 0)));
+        (state === "ruined" && floor >= Math.max(0, surviving - (edge < 4 ? 2 : 1))) ||
+        (state === "damaged" && edge < 3 && floor >= Math.max(1, surviving - 2));
+      const openFront = exposed && (edge === 1 || (state === "ruined" && edge === 3));
       const z = depth / 2 - 0.135;
-      if (exposed) fracturedSlab(kit, x, base, bay, depth, damageSide);
+      if (exposed)
+        fracturedSlab(
+          kit,
+          x,
+          base,
+          bay,
+          depth,
+          damageSide,
+          openFront,
+          floor > 0 && floor === surviving - 1 && (edge === 0 || edge === 2) ? pitch : 0,
+        );
       else kit.box("aggregate", [bay - 0.035, 0.21, depth - 0.03], [x, base + 0.105, -0.05]);
-      if (exposed) {
+      if (exposed && !openFront) {
         const margin = x - damageSide * bay * 0.36;
         const remnant = pitch * (0.42 + kit.next() * 0.38);
         const edgeWidth = bay * (0.17 + kit.next() * 0.12);
@@ -231,13 +241,13 @@ export function apartment(
           base,
           z,
         );
-      } else {
+      } else if (!exposed) {
         facade(kit, x, floor, z, bay, pitch, 1, style);
       }
       facade(kit, x, floor, -z, bay, pitch, -1, exposed && edge === 0 ? "end" : "panel");
       const wallX = x - bay / 2 + 0.11;
       if (!local || mode === "end" || mode === "corner") {
-        if (exposed) fracturedPartition(kit, wallX, base, pitch, depth, damageSide);
+        if (exposed) fracturedPartition(kit, wallX, base, pitch, depth, damageSide, openFront);
         else
           kit.box(
             "concrete",
@@ -247,7 +257,7 @@ export function apartment(
             0.98,
           );
       }
-      if (exposed) {
+      if (exposed && !openFront) {
         const partition = -depth * 0.17;
         const opening = Math.min(0.88, bay * 0.29);
         const crest = pitch * (0.72 + kit.next() * 0.2);
@@ -284,7 +294,7 @@ export function apartment(
       }
     }
     const top = surviving * pitch;
-    if (state === "intact" || (state === "damaged" && edge > 1)) {
+    if (state === "intact" || (state === "damaged" && edge > 2)) {
       kit.box("roof", [bay, 0.19, depth - 0.1], [x, top - 0.095, 0]);
       for (const z of [-depth / 2 + 0.12, depth / 2 - 0.12]) {
         kit.box("concrete", [bay, 0.24, 0.23], [x, top + 0.12, z]);
@@ -298,13 +308,13 @@ export function apartment(
         kit.box("steel", [0.78, 0.092, 0.7], [x, top + 0.51, -depth * 0.21]);
       }
     }
-    if (state !== "intact" && edge < (state === "ruined" ? count * 0.85 : 2)) {
+    if (state !== "intact" && edge < (state === "ruined" ? count * 0.85 : 3)) {
       collapseFan(
         kit,
         x,
         depth,
         bay,
-        state === "ruined" ? 0.1 + 1.25 * (1 - edge / count) ** 2 : 1 - edge * 0.45,
+        state === "ruined" ? 0.1 + 1.25 * (1 - edge / count) ** 2 : ([0.65, 1.35, 0.55][edge] ?? 0),
       );
     }
   }
@@ -348,10 +358,13 @@ function fracturedPartition(
   height: number,
   depth: number,
   side: number,
+  openFront = false,
 ) {
   const rear = -depth / 2 + 0.21;
-  const reach = depth * (side > 0 ? 0.28 : 0.06) + kit.next() * depth * 0.05;
-  const shoulder = rear + depth * (0.28 + kit.next() * 0.17);
+  const reach = openFront
+    ? -depth * 0.22
+    : depth * (side > 0 ? 0.28 : 0.06) + kit.next() * depth * 0.05;
+  const shoulder = rear + depth * (openFront ? 0.11 : 0.28 + kit.next() * 0.17);
   const outline: XY[] = [
     [-rear, 0.23],
     [-reach, 0.23],
@@ -391,21 +404,33 @@ function fracturedSlab(
   bay: number,
   depth: number,
   side: number,
+  openFront = false,
+  fallenStorey = 0,
 ) {
   const w = bay * 0.5 - 0.018;
   const rear = -depth * 0.5;
   const front = depth * 0.5;
-  const outline: XY[] = [
-    [-w, rear],
-    [w, rear],
-    [w, (0.09 + kit.next() * 0.13) * depth],
-    [w * 0.62, (0.17 + kit.next() * 0.12) * depth],
-    [w * 0.31, (0.18 + kit.next() * 0.15) * depth],
-    [w * 0.09, (0.24 + kit.next() * 0.13) * depth],
-    [-w * 0.38, (0.31 + kit.next() * 0.12) * depth],
-    [-w * 0.4, front],
-    [-w, front],
-  ];
+  const outline: XY[] = openFront
+    ? [
+        [-w, rear],
+        [w, rear],
+        [w, -depth * 0.14],
+        [w * 0.45, -depth * 0.19],
+        [w * 0.14, -depth * 0.13],
+        [-w * 0.52, -depth * 0.11],
+        [-w, -depth * 0.17],
+      ]
+    : [
+        [-w, rear],
+        [w, rear],
+        [w, (0.09 + kit.next() * 0.13) * depth],
+        [w * 0.62, (0.17 + kit.next() * 0.12) * depth],
+        [w * 0.31, (0.18 + kit.next() * 0.15) * depth],
+        [w * 0.09, (0.24 + kit.next() * 0.13) * depth],
+        [-w * 0.38, (0.31 + kit.next() * 0.12) * depth],
+        [-w * 0.4, front],
+        [-w, front],
+      ];
   const shape = new Shape();
   outline.forEach(([u, v], i) => {
     if (i === 0) shape.moveTo(u * side, -v);
@@ -420,6 +445,25 @@ function fracturedSlab(
     1.55,
     0.76,
   );
+  if (fallenStorey > 0) {
+    // Both ends land on retained rear slabs, one storey apart.
+    const run = depth * 0.18;
+    const length = Math.hypot(fallenStorey, run);
+    const remnant = new Shape([
+      new Vector2(-w * 0.64, 0),
+      new Vector2(w * 0.62, 0),
+      new Vector2(w * 0.49, -length),
+      new Vector2(-w * 0.51, -length),
+    ]);
+    kit.add(
+      "aggregate",
+      new ExtrudeGeometry(remnant, { depth: 0.17, bevelEnabled: false })
+        .rotateX(-Math.PI / 2 + Math.atan2(fallenStorey, run))
+        .translate(x, floor + 0.2, -depth * 0.32),
+      1.55,
+      0.72,
+    );
+  }
   for (const [u, v] of outline.slice(2, -1)) {
     const reach = 0.23 + kit.next() * 0.4;
     kit.beam(
@@ -1140,6 +1184,13 @@ export function building(
         [x - pitch * 0.4, facadeHeight * 0.31, front],
       );
       rubble(kit, x, depth * 0.57, pitch, 2.5, 19);
+      continue;
+    }
+    if (mode === "civic" && i === bayCount - 1) {
+      box("concrete", [pitch, facadeHeight, 0.5], [x, facadeHeight / 2, depth / 2 - 0.25]);
+      civicMural(kit, pitch, facadeHeight, x, depth / 2 + 0.006);
+      box("roof", [pitch, 0.17, depth], [x, facadeHeight + 0.086, 0]);
+      box("steel", [pitch, 0.23, 0.16], [x, facadeHeight + 0.21, depth / 2]);
       continue;
     }
     const door = warehouse || i === Math.floor(bayCount / 2);

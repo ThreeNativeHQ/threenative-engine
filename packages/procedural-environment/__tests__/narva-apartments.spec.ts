@@ -47,6 +47,79 @@ describe("Narva apartment construction", () => {
       }),
     ).toBe(true);
   });
+  it.each(["damaged", "ruined"] as const)(
+    "leaves a localized trough in %s floor silhouettes",
+    (state) => {
+      for (const floors of [5, 9]) {
+        const mesh = new NarvaMesh(1, "summer");
+        const add = vi.spyOn(mesh, "add");
+        apartment(mesh, { ...dimensions, floors }, state, "apartment");
+        const bays = Math.round(dimensions.width / 3.55);
+        const bayWidth = dimensions.width / bays;
+        const levels = Array<number>(bays).fill(0);
+        for (const [slot, geometry] of add.mock.calls) {
+          if (slot !== "aggregate") continue;
+          geometry.computeBoundingBox();
+          const b = geometry.boundingBox;
+          if (!b || b.max.y - b.min.y > 0.25 || b.max.x - b.min.x < bayWidth * 0.8) continue;
+          const i = Math.floor(((b.min.x + b.max.x) / 2 + dimensions.width / 2) / bayWidth);
+          if (i >= 0 && i < bays) levels[i] = Math.max(levels[i] ?? 0, b.min.y);
+        }
+        expect(
+          levels.some(
+            (y, i) =>
+              i > 0 &&
+              i < bays - 1 &&
+              y < (levels[i - 1] ?? Number.NEGATIVE_INFINITY) &&
+              y < (levels[i + 1] ?? Number.NEGATIVE_INFINITY),
+          ),
+        ).toBe(true);
+      }
+    },
+  );
+  it("retains rear support while removing slab fronts and leaning a remnant into the breach", () => {
+    const mesh = new NarvaMesh(1, "summer");
+    const add = vi.spyOn(mesh, "add");
+    apartment(mesh, dimensions, "ruined", "apartment");
+    const measured = add.mock.calls.map(([slot, geometry]) => {
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (!bounds) throw new Error("Missing geometry bounds");
+      return { slot, type: geometry.type, bounds };
+    });
+    const slabs = measured.filter(
+      ({ slot, type, bounds }) =>
+        slot === "aggregate" && type === "ExtrudeGeometry" && bounds.min.y > 2,
+    );
+    expect(
+      slabs.some(({ bounds }) => bounds.max.z < 0 && bounds.min.z <= -dimensions.depth * 0.49),
+    ).toBe(true);
+    const leaned = slabs.filter(
+      ({ bounds }) => bounds.max.y - bounds.min.y > dimensions.height * 0.7,
+    );
+    expect(leaned.length).toBeGreaterThan(0);
+    const horizontal = measured.filter(
+      ({ slot, bounds }) => slot === "aggregate" && bounds.max.y - bounds.min.y < 0.25,
+    );
+    for (const { bounds } of leaned) {
+      const tip = bounds.min.y;
+      const x = (bounds.min.x + bounds.max.x) / 2;
+      expect(
+        horizontal.some(
+          ({ bounds: floor }) =>
+            floor.min.x <= x &&
+            floor.max.x >= x &&
+            floor.min.y <= tip + 0.001 &&
+            floor.max.y >= tip - 0.001 &&
+            floor.min.z <= bounds.min.z &&
+            floor.max.z >= bounds.max.z,
+        ),
+      ).toBe(true);
+    }
+    for (const { bounds } of slabs.filter(({ bounds }) => bounds.max.y - bounds.min.y < 0.25)) {
+      expect(bounds.min.z).toBeLessThanOrEqual(-dimensions.depth * 0.49);
+    }
+  });
   it("concentrates collapsed rubble beneath the failed end rather than every bay equally", () => {
     const mesh = new NarvaMesh(1, "summer");
     const add = vi.spyOn(mesh, "add");

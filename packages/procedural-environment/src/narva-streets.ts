@@ -194,16 +194,20 @@ function iceFragment(kit: NarvaMesh, polygon: IcePoint[], side: number, shore: n
 
 function shoreIce(kit: NarvaMesh, width: number, length: number) {
   if (kit.season !== "winter" && kit.season !== "thaw") return;
-  const band = Math.min(width * 0.18, 6.2);
+  const band = Math.min(width * 0.23, 8.5);
+  const loadedBank = kit.next() < 0.5 ? -1 : 1;
   for (const side of [-1, 1]) {
-    const sites: IcePoint[] = Array.from({ length: 48 }, () => [
+    const bankReach = band * (side === loadedBank ? 0.72 : 0.29);
+    const gapCenter = side * length * 0.16 + (kit.next() - 0.5) * length * 0.1;
+    const gapHalf = length * (0.105 + kit.next() * 0.035);
+    const sites: IcePoint[] = Array.from({ length: 78 }, () => [
       kit.next() * band,
       (kit.next() - 0.5) * length,
     ]);
     for (const site of sites) {
-      const reach =
-        band * (0.62 + Math.sin(site[1] * 0.31 + side) * 0.19 + Math.sin(site[1] * 0.83) * 0.12);
-      if (site[0] > reach * (kit.season === "thaw" ? 0.64 : 1) || kit.next() < 0.06) continue;
+      const reach = bankReach * (0.83 + Math.sin(site[1] * 0.22 + side) * 0.17);
+      const detached = site[0] > band * 0.82 && kit.next() < 0.24;
+      if (!detached && site[0] > reach * (kit.season === "thaw" ? 0.64 : 1)) continue;
       let polygon: IcePoint[] = [
         [0, -length / 2 + 0.02],
         [band, -length / 2 + 0.02],
@@ -213,6 +217,8 @@ function shoreIce(kit: NarvaMesh, width: number, length: number) {
       for (const other of sites) {
         if (site !== other) polygon = iceCell(polygon, site, other);
       }
+      // A bank-scale clearing is independent of cell density: fragmentation cannot fill it back in.
+      if (polygon.some((point) => Math.abs(point[1] - gapCenter) < gapHalf)) continue;
       if (polygon.length >= 3) iceFragment(kit, polygon, side, width / 2 - 0.02);
     }
   }
@@ -234,16 +240,19 @@ function accumulation(
   const slot = autumn ? "ground" : "snow";
   const inset = Math.min(width * 0.12, winter ? 3.5 : 1.9);
   const pieces = Math.max(3, Math.ceil(length / 5.8));
+  const loadedSide = kit.next() < 0.5 ? -1 : 1;
   for (const side of [-1, 1]) {
+    const clearing = side * length * 0.18 + (kit.next() - 0.5) * length * 0.1;
     for (let i = 0; i < pieces; i++) {
-      if (!winter && kit.next() < 0.28) continue;
-      const along = length * ((i + 0.5 + (kit.next() - 0.5) * 0.35) / pieces - 0.5);
-      const radius = inset * (0.53 + kit.next() * 0.45);
+      if (kit.next() > (side === loadedSide ? 0.94 : 0.48)) continue;
+      const along = (kit.next() - 0.5) * length * 0.94;
+      if (Math.abs(along - clearing) < length * 0.16) continue;
+      const radius = inset * (0.3 + kit.next() * 0.68) * (side === loadedSide ? 1 : 0.64);
       const px = x + side * (width / 2 - radius - 0.025);
       const pz = z + along;
       const run = Math.min(
         length / 2 - Math.abs(along) - 0.025,
-        (length / pieces) * (winter ? 0.61 + kit.next() * 0.32 : 0.28 + kit.next() * 0.29),
+        (length / pieces) * (winter ? 0.35 + kit.next() * 0.9 : 0.18 + kit.next() * 0.63),
       );
       surfacePatch(
         kit,
@@ -285,9 +294,10 @@ function accumulation(
   if (width < 4 || shoreline) return;
   const crossPieces = Math.max(2, Math.ceil((width - inset * 4) / 6));
   for (const side of [-1, 1]) {
+    if (side === loadedSide) continue;
     for (let i = 0; i < crossPieces; i++) {
-      if (!winter && kit.next() < 0.31) continue;
-      const px = x + (width - inset * 4) * ((i + 0.5) / crossPieces - 0.5);
+      if (kit.next() < 0.55) continue;
+      const px = x + (width - inset * 4) * (kit.next() - 0.5);
       const radius = Math.min(length * 0.11, inset) * (0.75 + kit.next() * 0.23);
       surfacePatch(
         kit,
@@ -497,37 +507,90 @@ export function bridge(kit: NarvaMesh, { width, height }: INarvaDimensions, mode
   const length = narvaGrid;
   const roadWidth = width;
   width += 2.2;
-  kit.box("concrete", [width, 0.8, length], [0, height - 0.49, 0]);
+  const girderDepth = Math.min(1.25, height * 0.24);
+  const underside = height - 0.51;
+  const haunchDepth = Math.min(0.75, height * 0.1);
+  const supportZ = mode === "bridge-abutment" ? -length / 2 + 2.2 : 0;
+  const bearingTop =
+    underside - girderDepth - haunchDepth * (1 - Math.abs(supportZ) / (length / 2)) ** 2;
+  const capTop = bearingTop - 0.16;
+  const capDepth = Math.min(0.55, height * 0.13);
+  const girderXs = [-0.375, -0.125, 0.125, 0.375].map((fraction) => fraction * roadWidth);
+  kit.box("concrete", [width, 0.42, length], [0, height - 0.3, 0]);
   pavement(kit, roadWidth, length, height);
+  for (const x of girderXs) {
+    // Shallow parabolic haunches deepen over each pier and rise to the span midpoint.
+    // The endpoint profile is identical on every 40 m repeat.
+    for (let segment = 0; segment < 32; segment++) {
+      const z = -length / 2 + ((segment + 0.5) * length) / 32;
+      for (const flange of [false, true]) {
+        const beam = new BoxGeometry(flange ? 0.95 : 0.3, 1, length / 32);
+        const p = beam.getAttribute("position");
+        for (let i = 0; i < p.count; i++) {
+          const along = p.getZ(i) + z;
+          const bottom =
+            underside - girderDepth - haunchDepth * (1 - Math.abs(along) / (length / 2)) ** 2;
+          p.setY(i, p.getY(i) > 0 ? (flange ? bottom + 0.17 : underside) : bottom);
+        }
+        beam.computeVertexNormals();
+        kit.add(flange ? "aggregate" : "concrete", beam.translate(x, 0, z), 2.4);
+      }
+    }
+    kit.box("concrete", [0.8, 0.16, length], [x, underside - 0.08, 0]);
+  }
+  for (const z of [-19.7, -10, 0, 10, 19.7]) {
+    kit.box(
+      "concrete",
+      [roadWidth * 0.81, girderDepth * 0.64, 0.35],
+      [0, underside - girderDepth * 0.32, z],
+    );
+  }
   for (const side of [-1, 1]) {
     kit.box("aggregate", [1.09, 0.25, length], [side * (width / 2 - 0.545), height - 0.032, 0]);
-    kit.box("concrete", [0.25, 0.27, length], [side * (width / 2 - 0.125), height - 0.44, 0]);
+    kit.box("concrete", [0.3, 0.42, length], [side * (width / 2 - 0.15), height - 0.3, 0]);
     rails(kit, side * (width / 2 - 0.19), length, height + 0.091);
     streetlight(kit, side * (width / 2 - 0.53), side * 13, height + 0.093, -side);
     accumulation(kit, 0.62, length, height + 0.098, side * (width / 2 - 0.55));
-    for (const offset of [-0.21, 0.21]) {
-      kit.box(
-        "concrete",
-        [0.36, 0.51, length - 0.08],
-        [side * width * (0.24 + offset), height - 1.04, 0],
-      );
+  }
+  if (mode !== "bridge-span") {
+    for (const x of girderXs) {
+      kit.box("steel", [0.72, 0.16, 0.9], [x, bearingTop - 0.08, supportZ]);
     }
+    kit.box("concrete", [width * 0.91, capDepth, 3.5], [0, capTop - capDepth / 2, supportZ]);
   }
   if (mode === "bridge-abutment") {
     kit.box(
       "stone",
-      [width - 0.18, height - 0.72, 4.4],
-      [0, (height - 0.72) / 2, -length / 2 + 2.2],
+      [width * 0.86, capTop - capDepth, 4.4],
+      [0, (capTop - capDepth) / 2, supportZ],
     );
-    kit.box("aggregate", [width, 0.56, 4.7], [0, height - 0.99, -length / 2 + 2.35]);
-  } else if (mode === "bridge-pier") {
-    const lift = height - 1.33;
-    for (const x of [-width * 0.22, width * 0.22]) {
-      kit.box("stone", [2.8, 0.44, 3.8], [x, 0.22, 0]);
-      kit.box("concrete", [1.62, lift - 0.37, 2.73], [x, (lift + 0.37) / 2, 0]);
-      kit.box("aggregate", [2.05, 0.49, 3.15], [x, lift - 0.12, 0]);
+    for (const side of [-1, 1]) {
+      // Wing walls retain the approach fill and splay outward toward the bank.
+      const wing = new BoxGeometry(0.75, capTop, 7);
+      const p = wing.getAttribute("position");
+      for (let i = 0; i < p.count; i++) {
+        const outward = (p.getZ(i) + 3.5) / 7;
+        p.setX(i, p.getX(i) + side * outward * 1.1);
+        p.setY(i, p.getY(i) * (1 - outward * 0.32));
+      }
+      wing.computeVertexNormals();
+      kit.add("stone", wing.translate(side * width * 0.43, capTop / 2, -length / 2 + 3.5), 1.8);
     }
-    kit.box("concrete", [width * 0.86, 0.45, 3.3], [0, lift - 0.12, 0]);
+  } else if (mode === "bridge-pier") {
+    const footing = Math.min(0.42, height * 0.12);
+    const columnTop = capTop - capDepth;
+    for (const x of [-width * 0.22, width * 0.22]) {
+      kit.box("stone", [3.2, footing, 4.4], [x, footing / 2, 0]);
+      const column = new BoxGeometry(2.15, columnTop - footing, 3.15);
+      const p = column.getAttribute("position");
+      for (let i = 0; i < p.count; i++) {
+        const taper = 1 - (p.getY(i) / (columnTop - footing) + 0.5) * 0.22;
+        p.setX(i, p.getX(i) * taper);
+        p.setZ(i, p.getZ(i) * taper);
+      }
+      column.computeVertexNormals();
+      kit.add("concrete", column.translate(x, (footing + columnTop) / 2, 0), 2);
+    }
   }
   roadConnections(kit, length, height);
   kit.anchor("deck", [0, height, 0]);
@@ -602,11 +665,13 @@ export function riverbank(kit: NarvaMesh, { width, height }: INarvaDimensions, m
   const length = narvaGrid;
   const stairs = mode === "river-stairs";
   const run = height * 0.93;
+  const batter = height * 0.36;
   const waterEdge = width / 2;
   const gap = stairs ? Math.min(3.4, width * 0.28) : 0;
   const slabDepth = width - run;
   soil(kit, slabDepth, length, height, height, -run / 2);
-  kit.box("concrete", [1.56, 0.13, length], [waterEdge - run - 0.78, height + 0.055, 0]);
+  // The promenade and stair landing share the exact anchor elevation.
+  kit.box("concrete", [1.56, 0.13, length], [waterEdge - run - 0.78, height - 0.065, 0]);
   const segments = gap
     ? ([
         [-length / 2, -gap / 2],
@@ -614,39 +679,103 @@ export function riverbank(kit: NarvaMesh, { width, height }: INarvaDimensions, m
       ] as const)
     : ([[-length / 2, length / 2]] as const);
   for (const [low, high] of segments) {
-    kit.box(
+    const wall = new BoxGeometry(run, height, high - low);
+    const p = wall.getAttribute("position");
+    for (let i = 0; i < p.count; i++) {
+      if (p.getX(i) > 0) p.setX(i, p.getX(i) - batter * (p.getY(i) / height + 0.5));
+    }
+    wall.computeVertexNormals();
+    kit.add(
       "stone",
-      [run, height, high - low],
-      [waterEdge - run / 2, height / 2, (low + high) / 2],
+      wall.translate(waterEdge - run / 2, height / 2, (low + high) / 2),
+      1.8,
+      (_x, y) => 0.65 + 0.3 * Math.min(1, y / (height * 0.45)),
     );
-    const rows = Math.ceil(height / 0.44);
+    const rows = Math.ceil(height / 0.5);
+    const pitch = 1.5;
+    const lean = Math.atan(batter / height);
     for (let row = 0; row < rows; row++) {
-      const pitch = (high - low) / Math.ceil((high - low) / 1.21);
-      const count = Math.round((high - low) / pitch);
-      for (let i = 0; i < count; i++) {
-        kit.box(
-          "stone",
-          [0.11 + kit.next() * 0.043, height / rows - 0.022, pitch - 0.021],
-          [waterEdge - 0.006, ((row + 0.5) * height) / rows, low + (i + 0.5) * pitch],
-        );
+      const y = ((row + 0.5) * height) / rows;
+      for (let z = low - ((row % 2) * pitch) / 2; z < high; z += pitch) {
+        const start = Math.max(low, z);
+        const end = Math.min(high, z + pitch);
+        if (end - start < 0.06) continue;
+        const block = new BoxGeometry(
+          0.08 + kit.next() * 0.04,
+          height / rows / Math.cos(lean) - 0.025,
+          end - start - 0.025,
+        )
+          .rotateZ(lean)
+          .translate(waterEdge - (batter * y) / height - 0.018, y, (start + end) / 2);
+        kit.add("stone", block, 1.8, 0.72 + 0.25 * Math.min(1, y / (height * 0.5)));
       }
     }
-    kit.box(
-      "concrete",
-      [0.5, 0.19, high - low],
-      [waterEdge - 0.23, height + 0.095, (low + high) / 2],
-    );
+    // Broad cap slabs and a waterfront toe distinguish retaining work from a tiled box.
+    const topWidth = run - batter;
+    for (let z = low; z < high; z += 2.5) {
+      const span = Math.min(2.5, high - z);
+      kit.box(
+        "aggregate",
+        [topWidth, 0.12, span - 0.018],
+        [waterEdge - run + topWidth / 2, height - 0.06, z + span / 2],
+      );
+      kit.box(
+        "concrete",
+        [0.53, 0.2, span - 0.018],
+        [waterEdge - batter - 0.18, height + 0.1, z + span / 2],
+      );
+    }
+    kit.box("stone", [0.42, 0.16, high - low], [waterEdge - 0.21, 0.08, (low + high) / 2], 0, 0.6);
+    for (let z = low + 3.2; z < high - 0.8; z += 6.4) {
+      const pier = new BoxGeometry(0.3, height, 0.65);
+      const p = pier.getAttribute("position");
+      for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - batter * (p.getY(i) / height + 0.5));
+      pier.computeVertexNormals();
+      kit.add("stone", pier.translate(waterEdge - 0.06, height / 2, z), 1.8);
+      kit.box("concrete", [0.66, 0.25, 0.88], [waterEdge - batter - 0.17, height + 0.125, z]);
+      // Dark recessed weep opening sits between the major masonry joints.
+      const drainY = Math.min(0.7, height * 0.3);
+      const faceX = waterEdge - (batter * drainY) / height;
+      kit.box("void", [0.018, 0.22, 0.34], [faceX + 0.07, drainY, z + 1.4]);
+      kit.box("stone", [0.16, 0.08, 0.52], [faceX, drainY + 0.16, z + 1.4]);
+    }
+    for (let z = low + 0.5; z < high - 0.3; z += 0.9 + kit.next() * 1.5) {
+      const span = 0.17 + kit.next() * 0.2;
+      kit.add(
+        "aggregate",
+        new DodecahedronGeometry(span)
+          .scale(1, 0.48, 1.5)
+          .rotateY(kit.next() * 6.28)
+          .translate(waterEdge - span, span * 0.2, z),
+        1.5,
+        0.6,
+      );
+    }
   }
   if (stairs) {
+    const landing = Math.min(0.6, run * 0.25);
+    const stairRun = run - landing;
     const steps = Math.ceil(height / 0.18);
+    kit.box("concrete", [landing, 0.16, gap], [waterEdge - landing / 2, -0.08, 0]);
     for (let n = 1; n <= steps; n++) {
       const y = (n * height) / steps;
-      const x = waterEdge - ((n - 0.5) * run) / steps;
-      kit.box("concrete", [run / steps, y, gap], [x, y / 2, 0]);
-      kit.box("aggregate", [run / steps, 0.04, gap - 0.035], [x, y - 0.018, 0]);
+      const x = waterEdge - landing - ((n - 0.5) * stairRun) / steps;
+      kit.box("concrete", [stairRun / steps, y, gap], [x, y / 2, 0]);
+      kit.box("aggregate", [stairRun / steps, 0.04, gap - 0.035], [x, y - 0.02, 0]);
     }
-    for (const z of [-gap / 2, gap / 2]) {
-      kit.beam("steel", [waterEdge, 0.82, z], [waterEdge - run, height + 0.82, z], 0.057);
+    for (const z of [-gap / 2 + 0.1, gap / 2 - 0.1]) {
+      kit.beam("steel", [waterEdge - landing, 0.9, z], [waterEdge - run, height + 0.9, z], 0.065);
+      for (let n = 0; n <= 4; n++) {
+        const x = waterEdge - landing - (n * stairRun) / 4;
+        const y = (n * height) / 4;
+        kit.box("steel", [0.07, 0.9, 0.07], [x, y + 0.45, z]);
+      }
+      kit.beam(
+        "steel",
+        [waterEdge - run, height + 0.9, z],
+        [waterEdge - run - 0.65, height + 0.9, z],
+        0.065,
+      );
     }
     kit.anchor("stairs-water", [waterEdge, 0, 0], Math.PI / 2);
     kit.anchor("stairs-walk", [waterEdge - run, height, 0], -Math.PI / 2);

@@ -53,7 +53,10 @@
       "fabric": {
         "asset": "hessian_230",
         "url": "https://polyhaven.com/a/hessian_230",
-        "authors": ["colormass", "Rico Cilliers"],
+        "authors": [
+          "colormass",
+          "Rico Cilliers"
+        ],
         "license": "CC0",
         "repeatMetres": 0.269,
         "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs fetched through ThreeNative Asset MCP, resized to 768 px and encoded WebP quality 84."
@@ -401,5 +404,14 @@
         "author": "Charlotte Baglioni"
       }
     }
+  },
+  "narva_civic_mural": {
+    "source": "AI-assisted original facade artwork",
+    "author": "ThreeNative",
+    "model": "meta/muse-image",
+    "tool": "ThreeNative texture_project_paint",
+    "runId": "civic-panel-mx6ih6qn",
+    "date": "2026-12-02",
+    "preprocessing": "Accepted overcast wall projection, 1024 px atlas. Cropped x66 y42 width529 height693 and vertically flipped into facade-local UV orientation, WebP q92. The crop has 99.84 percent fully painted coverage. Albedo only; surrounding masonry retains Poly Haven PBR maps."
   }
 }

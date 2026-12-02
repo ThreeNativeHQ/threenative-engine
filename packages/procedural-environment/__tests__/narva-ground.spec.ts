@@ -30,6 +30,43 @@ function separated(a: import("three").BufferGeometry, b: import("three").BufferG
 }
 
 describe("Narva seasonal ground", () => {
+  it.each([1, 7])("breaks both shoreline bands with long open stretches at seed %i", (seed) => {
+    for (const width of [40, 80]) {
+      const kit = new NarvaMesh(seed, "winter");
+      const add = vi.spyOn(kit, "add");
+      river(kit, { ...dimensions, width });
+      const bounds = add.mock.calls
+        .filter(([slot]) => slot === "ice")
+        .map(([, geometry]) => {
+          geometry.computeBoundingBox();
+          if (!geometry.boundingBox) throw new Error("Missing ice bounds");
+          return geometry.boundingBox;
+        });
+      const areas: number[] = [];
+      for (const side of [-1, 1]) {
+        const bank = bounds.filter((box) => (box.min.x + box.max.x) * side > 0);
+        const intervals = bank
+          .map((box) => [box.min.z, box.max.z] as const)
+          .sort((a, b) => a[0] - b[0]);
+        let end = -20;
+        let gap = 0;
+        for (const [start, stop] of intervals) {
+          gap = Math.max(gap, start - end);
+          end = Math.max(end, stop);
+        }
+        gap = Math.max(gap, 20 - end);
+        expect(gap).toBeGreaterThan(7);
+        areas.push(
+          bank.reduce((sum, box) => sum + (box.max.x - box.min.x) * (box.max.z - box.min.z), 0),
+        );
+      }
+      expect(Math.max(...areas) / Math.min(...areas)).toBeGreaterThan(1.4);
+      expect(
+        bounds.some((box) => width / 2 - Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) > 6),
+      ).toBe(true);
+    }
+  });
+
   it("keeps snow on the perimeter with a clear central play and walking area", () => {
     const kit = new NarvaMesh(31, "winter");
     const add = vi.spyOn(kit, "add");

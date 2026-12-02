@@ -27,3 +27,8 @@ No user time, token, cost or round limit. No fixed round count.
 4. Two consecutive whole-artifact rounds yield no meaningful improvement and evidence explains why further rounds are unlikely to help.
 5. Continuing requires destructive, deceptive, unauthorized or policy-violating action.
 A stop before PASS leaves the AAA objective incomplete and identifies the highest-value next action.
+
+## Owner reference update and scene reuse
+On2026-12-02 the owner supplied references/assembled-quality.png as the visual quality target and references/scene-structure.png as the full-scene structure. These refine the existing bar; the original three sheets remain the modular coverage requirement. Match the second image's raised fortress west of the river, central bridge and opposite checkpoint, industrial/rail corridor beyond the east bank, dense apartment foreground and commercial/parking foreground west. Use the first image for believable materials, construction, water response and scene coherence, without replacing the structure reference's winter/thaw setting. Rebaseline: wave10/map-review has16matched captures and fresh overall FAIL (modest IMPROVEMENT from original).
+
+Prioritize large visible terrain, skyline, architecture and transport corridors before further small-prop details. Existing biome and other kit content may be mixed into the assembled scene only. Reuse current Cloudflare records; create no duplicate submissions for reused assets. Keep Narva standalone pieces and source IDs stable. The scene contains editable named instances/provenance; update its existing catalog record.

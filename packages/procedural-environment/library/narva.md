@@ -1,6 +1,6 @@
 # Narva City Kit
 
-Build a city with editable Baltic riverside modules. The references set the architecture, materials and seasonal treatments. The riverside district uses a fictional layout and defaults to spring thaw. Its editable child groups include the customs plaza, commercial lots, a residential street and the rail yard.
+Build a city with editable Baltic riverside modules. The references set the architecture, materials and seasonal treatments. The riverside district uses a fictional layout and defaults to spring thaw. Its editable child groups include the customs plaza, commercial lots, residential courtyards, rail yard and raised fortress precinct. The assembled scene reuses Outcrop mesa terrain and Arbor/forest-kit vegetation. These remain scene instances with source metadata; existing shared assets are not resubmitted to Cloudflare.
 
 Open the Asset Library and search **Narva**. The **Narva City Kit** section shows recipe controls and the exact TypeScript call in **Docs**. The Cloudflare catalog provides downloadable GLBs under **Shared Assets**. The Narva collection groups the same modules by category.
 

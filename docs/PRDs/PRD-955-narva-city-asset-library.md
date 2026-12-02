@@ -74,3 +74,10 @@ The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandb
 
 - Owner steering: prioritize map-visible apartment massing, fortress silhouette, bridge, road network and riverbanks before further small-prop detail. All76assets remain in scope; acceptance criteria are unchanged.
 - Ground round6 fixes shared ice normals/UV continuity and snow/wet-soil contact; six focused checks and six related checks passed. Glazing candidate has pane-local dirt/roughness and opaque dielectric response. Integration revealed six old box-call spy tests incompatible with pane-local geometry; assertions now inspect actual pane bounds, including nonempty checks, and all nine building tests pass. Across the two focused groups,51tests in11files now pass; fresh visuals remain open.
+
+### Release checkpoint
+
+- Rebuilt the district around an 80 m river, a larger raised fortress precinct, residential courts, and a distinct commercial and industrial layout. The latest independent map comparison found improvement over the baseline and did not meet the reference bar. The newer fortress layout has not had a fresh independent verdict.
+- The civic wall uses a custom Texture Projection MCP mural with its own material slot. Borrowed vegetation is placed in the district scene only.
+- Package build and publint passed. The related Narva and catalog suite passed all 76 tests, then the new below-threshold cooking regression passed separately.
+- All 76 cooked export GLBs passed Khronos validation with zero errors and produced previews. The district uses a lighter export at 25,978,052 bytes to fit the 25 MiB public model limit. The operator also requires a separate pipeline-v10 cache entry before each catalog write.

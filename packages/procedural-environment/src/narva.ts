@@ -10,6 +10,7 @@ import {
   winterBirch,
   wreck,
 } from "./narva-dressing.js";
+import { buildFortressHill } from "./narva-fortress.js";
 import {
   type IBakeNarvaOptions,
   type INarvaDimensions,
@@ -23,6 +24,11 @@ import {
   narvaTint,
   range,
 } from "./narva-kit.js";
+import {
+  type INarvaSceneNaturePlacement,
+  buildNarvaSceneNature,
+  narvaSceneBankPlantings,
+} from "./narva-scene-nature.js";
 import { bridge, river, riverbank, road, streetlight, yard } from "./narva-streets.js";
 
 export { narvaFinishes, narvaKind, narvaSeasons, narvaStates, narvaTint } from "./narva-kit.js";
@@ -133,14 +139,14 @@ export const narvaModules: readonly INarvaModule[] = [
     id: "river",
     name: "Rippling river tile",
     category: "Bridge and river",
-    dimensions: { width: range(15, 40, 40) },
+    dimensions: { width: range(15, 40, 120) },
     seasonal: true,
   },
   {
     id: "river-winter",
     name: "Winter river with shore ice",
     category: "Bridge and river",
-    dimensions: { width: range(15, 40, 40) },
+    dimensions: { width: range(15, 40, 120) },
     seasonal: true,
   },
   {
@@ -167,6 +173,7 @@ export const narvaModules: readonly INarvaModule[] = [
     ] as const
   ).map(([id, name, category, w, h, d]) => ({
     ...sizeVariant(id, name, category, w, h, d),
+    ...(id === "house" ? { dimensions: { ...dims(w, h, d), depth: range(4.875, d, 45, 0.05) } } : {}),
     state: "intact" as const,
     ...(id === "warehouse" ? { settings: industry } : {}),
   })),
@@ -462,7 +469,14 @@ function buildPiece(kit: NarvaMesh, d: INarvaDimensions, id: string, state: Narv
   }
 }
 
-type Placement = [id: string, x: number, y: number, z: number, turn?: number];
+type Placement = [
+  id: string,
+  x: number,
+  y: number,
+  z: number,
+  turn?: number,
+  dimensions?: Partial<Pick<IBakeNarvaOptions, "width" | "height" | "depth" | "floors" | "state">>,
+];
 const customs: Placement[] = [
   ["parking", 0, 0, 0],
   ["customs-canopy", -3, 0.013, 0],
@@ -474,90 +488,117 @@ const customs: Placement[] = [
   ["streetlight", -17, 0.013, 12],
   ["fence", -18, 0.013, 5, Math.PI / 2],
 ];
+// Six connected precincts follow the owner's scene structure; every placed part stays editable.
 const district: Placement[] = [
-  ...[-40, 0, 40].flatMap((z): Placement[] => [
-    ["ground-tile", -52, 4.994, z],
-    ["ground-tile", 52, 4.994, z],
-    ["ground-tile", 92, 4.994, z],
-    ["ground-tile", 132, 4.994, z],
+  ...[-160, -120, -80, -40, 0, 40, 80, 120, 160].flatMap((z): Placement[] => [
+    ...[-192, -152, -112, -72, 72, 112, 152, 192].map(
+      (x): Placement => ["ground-tile", x, 4.994, z],
+    ),
+    ["river", 0, 0, z, 0, { width: 80 }],
+    [z === -40 ? "river-stairs" : "river-bank", -46, 0, z],
+    [z === 40 ? "river-stairs" : "river-bank", 46, 0, z, Math.PI],
+    [z === 0 ? "road-cross" : z % 80 === 0 ? "road-tee" : "road-straight", 60, 5, z],
+    [
+      z === 0 ? "road-cross" : z < 0 && z % 80 === 0 ? "road-tee" : "road-straight",
+      -60,
+      5,
+      z,
+      Math.PI,
+    ],
   ]),
-  ["ground-tile", -92, 4.994, -40],
-  ["ground-tile", -92, 4.994, 0],
-  ["ground-tile", 92, 4.994, 80],
-  ["ground-tile", 132, 4.994, 80],
-  ["river", 0, 0, -40],
-  ["river", 0, 0, 0],
-  ["river", 0, 0, 40],
-  ["river-bank", -26, 0, -40],
-  ["river-stairs", -26, 0, 0],
-  ["river-bank", -26, 0, 40],
-  ["river-bank", 26, 0, -40, Math.PI],
-  ["river-bank", 26, 0, 0, Math.PI],
-  ["river-bank", 26, 0, 40, Math.PI],
-  ["bridge-pier", 0, 0, 0, Math.PI / 2],
-  ["road-straight", -40, 5, 0, Math.PI / 2],
-  ["road-cross", -80, 5, 0],
-  ["customs-plaza", -91, 5, -30],
-  ["crossing-sign", -87, 5, -9],
-  ["streetlight", -73.5, 5, -10],
-  ["streetlight", -86.7, 5, 6],
-  ["road-cross", 40, 5, 0],
-  ["road-straight", 80, 5, 0, Math.PI / 2],
-  ["road-straight", 40, 5, 40],
-  ["road-crossing", 40, 5, -40],
-  ["courtyard", 66, 5.006, 26],
-  ["courtyard-damaged", 66, 5.006, -26],
-  ["parking", 106, 5.003, 26],
-  ["parking", 106, 5.003, -26],
-  ["courtyard", -52, 5.006, -26],
-  ["courtyard", -52, 5.006, 26],
-  ["keep", -49, 5, 33],
-  ["turret", -36, 5, 13],
-  ["gatehouse", -44.5, 5, 13],
-  ["rampart-ruined", -58, 5, 13],
-  ["apartment-damaged", 62, 5, 34],
-  ["apartment", 62, 5, -34],
-  ["apartment-ruined", 101, 5, 34],
-  ["market", 103, 5, -31],
-  ["fuel-canopy", 104, 5, -13],
-  ["car-wreck", 95, 5, -16],
-  ["warehouse", 110, 5, 55],
-  ["chimney", 123, 5, 59],
-  ["storage-tank", 132, 5, 56],
-  ["track-double", 100, 5, 72, Math.PI / 2],
-  ["track-double", 140, 5, 72, Math.PI / 2],
-  ["boxcar", 103, 5.267, 69.9, Math.PI / 2],
-  ["tank-car", 122, 5.267, 74.1, Math.PI / 2],
-  ["house", -58, 5, -31],
-  ["shed", -60, 5, -14],
-  ["civic", -46, 5, -16],
-  ["apartment", 71, 5, 53, Math.PI / 2],
-  ["apartment", 86, 5, -49, Math.PI / 2],
-  ["warehouse", 142, 5, 52],
-  ["container", 120, 5, 66, Math.PI / 2],
-  ["shed", 143, 5, 35],
-  ["house", -48, 5, -39],
-  ["house", -61, 5, -48],
-  ["rampart", -58, 5, 40, Math.PI / 2],
-  ["rampart", -36, 5, 40, Math.PI / 2],
-  ["rampart", -46, 5, 49],
-  ["fence", -36, 5, -33, Math.PI / 2],
-  ["fence", -36, 5, -37, Math.PI / 2],
-  ["rubble", 58, 5, 41],
-  ["crater", 60, 5, 15],
-  ["truck-wreck", 50, 5, 10, Math.PI / 2],
-  ["truck-wreck", 98, 5, 65, Math.PI / 2],
-  ["car-wreck", 59, 5, -5, Math.PI / 2],
-  ["barrier", 57, 5, 6],
-  ["barrier", 62, 5, 6],
-  ...[-52, -44, -32, -24, -16, 15, 22, 31, 38, 48].flatMap((z): Placement[] => [
-    ["winter-birch", -34, 5, z],
-    ["winter-birch", 31, 5, z + 3],
+  ["bridge-pier", -20, 0, 0, Math.PI / 2],
+  ["bridge-pier", 20, 0, 0, Math.PI / 2],
+  ...[-100, -140, -180].map((x): Placement => ["road-straight", x, 5, 0, Math.PI / 2]),
+  ["customs-plaza", 93, 5, 0, Math.PI / 2],
+  ["road-straight", 140, 5, 0, Math.PI / 2],
+  ["road-cross", 180, 5, 0],
+  ...[-160, -80].flatMap((z): Placement[] => [
+    ...[100, 140, 180, -100, -140, -180].map((x): Placement => ["road-cross", x, 5, z]),
   ]),
-  ...[45, 54, 75, 89, 116].flatMap((x): Placement[] => [
-    ["winter-birch", x, 5, 9],
-    ["winter-birch", x, 5, -9],
+  ...[-120, -40].flatMap((z): Placement[] => [
+    ...[100, 140, 180, -100, -140, -180].map((x): Placement => ["road-straight", x, 5, z]),
   ]),
+  ...[40, 80, 120, 160].map((z): Placement => ["road-straight", 180, 5, z]),
+  ...[100, 140].map((x): Placement => ["road-straight", x, 5, 160, Math.PI / 2]),
+  ...[80, 120, 160].flatMap((x, column): Placement[] =>
+    [-60, -100, -140].flatMap((z, row): Placement[] => [
+      [
+        row === 1 && column === 1
+          ? "apartment-ruined"
+          : row === column
+            ? "apartment-damaged"
+            : "apartment",
+        x,
+        5,
+        z - 7,
+        0,
+        { width: 28, floors: 5 + ((row + column) % 3) * 2 },
+      ],
+      ["courtyard", x, 5.006, z + 8, 0, { width: 28, depth: 17 }],
+    ]),
+  ),
+  ...[-40, -80, -120, -160].map(
+    (z, i): Placement => [
+      "apartment",
+      199,
+      5,
+      z + 18,
+      Math.PI / 2,
+      { width: 28, floors: 5 + (i % 3) },
+    ],
+  ),
+  ["apartment", 80, 5, -27, 0, { width: 28, floors: 7 }],
+  ["apartment-damaged", 120, 5, -27, 0, { width: 28, floors: 9 }],
+  ["civic", -119, 5, -28],
+  ["market", -129, 5, -108],
+  ["parking", -125, 5.003, -132],
+  ["fuel-canopy", -100, 5, -95],
+  ["fuel-sign", -93, 5, -103],
+  ...[-78, -119, -160].flatMap((x, i): Placement[] => [
+    ["house", x, 5, -51, i * 0.04],
+    ["house", x + 12, 5, -66],
+    ["shed", x - 9, 5, -62],
+    ["house", x, 5, -157],
+  ]),
+  ["parking", -172, 5.003, -108],
+  ["keep", -112, 13, 72],
+  ["gatehouse", -112, 13, 42],
+  ["turret", -87, 13, 44],
+  ["turret", -137, 13, 44],
+  ...[-128, -112, -96].map((x): Placement => ["rampart", x, 13, 96]),
+  ...[56, 72, 88].flatMap((z): Placement[] => [
+    ["rampart", -137, 13, z, Math.PI / 2],
+    ["rampart", -87, 13, z, Math.PI / 2],
+  ]),
+  ["rampart-ruined", -128, 13, 44],
+  ["rampart", -96, 13, 44],
+  ["house", -112, 13, 87, Math.PI / 2, { width: 10, height: 8, depth: 40 }],
+  ["house", -130, 13, 66, 0, { width: 10, height: 8, depth: 36 }],
+  ["house", -94, 13, 66, 0, { width: 10, height: 8, depth: 36 }],
+  ...[60, 100, 140].flatMap((z): Placement[] => [
+    ["track-double", 126, 5, z],
+    ["track-double", 138, 5, z],
+  ]),
+  ["warehouse", 96, 5, 67],
+  ["warehouse", 96, 5, 118],
+  ["warehouse", 158, 5, 103, Math.PI / 2],
+  ["chimney", 81, 5, 85],
+  ["chimney", 158, 5, 143],
+  ...[75, 91, 107].map((x): Placement => ["storage-tank", x, 5, 141]),
+  ["gantry", 132, 5, 116],
+  ["boxcar", 123.9, 5.267, 60],
+  ["boxcar", 123.9, 5.267, 77],
+  ["tank-car", 140.1, 5.267, 120],
+  ["tank-car", 140.1, 5.267, 137],
+  ["container", 115, 5, 96],
+  ["container", 115, 5, 106],
+  ["truck-wreck", 74, 5, 20, Math.PI / 2],
+  ["truck-wreck", 169, 5, 92],
+  ["car-wreck", 88, 5, -47],
+  ["car-wreck", -130, 5, -133],
+  ["tracked-wreck", 62, 5, -106],
+  ["crater", 111, 5, -87],
+  ["rubble", 115, 5, -95],
 ];
 
 export async function buildNarva(resolved: IResolvedNarva): Promise<Group> {
@@ -566,20 +607,73 @@ export async function buildNarva(resolved: IResolvedNarva): Promise<Group> {
     const group = new Group();
     group.name = `${narvaKind}-${id}`;
     const placements = id === "riverside-district" ? district : customs;
+    const prototypes = new Map<string, Promise<Group>>();
     const components = await Promise.all(
-      placements.map(async ([piece, x, y, z, turn = 0], index) => {
-        const base = resolveNarva({
-          module: `${narvaKind}-${piece}`,
-          out: "",
-          seed: (seed + index) >>> 0,
-        });
-        const part = await buildNarva({ ...base, season, finish, tint });
+      placements.map(async ([piece, x, y, z, turn = 0, overrides], index) => {
+        const variantSeed = (seed + (index % 3)) >>> 0;
+        const key = JSON.stringify([piece, overrides, variantSeed]);
+        let prototype = prototypes.get(key);
+        if (!prototype) {
+          const base = resolveNarva({
+            module: `${narvaKind}-${piece}`,
+            out: "",
+            seed: variantSeed,
+            ...overrides,
+          });
+          prototype = buildNarva({ ...base, season, finish, tint });
+          prototypes.set(key, prototype);
+        }
+        const part = (await prototype).clone(true);
         part.position.set(x, y, z);
         part.rotation.y = turn;
         return part;
       }),
     );
     group.add(...components);
+    if (id === "riverside-district") {
+      const hill = await buildFortressHill({
+        width: 100,
+        depth: 100,
+        height: 8,
+        seed,
+        season,
+        finish,
+        tint,
+      });
+      hill.position.set(-112, 5, 70);
+      hill.rotation.y = Math.PI;
+      const plantings: INarvaSceneNaturePlacement[] = [
+        ...narvaSceneBankPlantings(),
+        ...[-197, -180].flatMap((x, column) =>
+          [32, 53, 77, 101, 128, 151].map(
+            (z, row): INarvaSceneNaturePlacement => ({
+              preset: row % 3 === 0 ? "oak" : "birch",
+              position: [x + Math.sin(row) * 4, 5, z],
+              variant: row % 3,
+              scale: 1 + (row % 3) * 0.13,
+              rotationY: row * 1.3 + column,
+            }),
+          ),
+        ),
+        ...[-146, -124, -97, -74].flatMap((x, row): INarvaSceneNaturePlacement[] => [
+          { preset: "oak", position: [x, 5, 149], variant: row % 3, scale: 1.15, rotationY: row },
+          { preset: "hazel", position: [x + 4, 5, 153], variant: row % 2, scale: 1.4 },
+          { preset: "rock", position: [x + 2, 5, 145], variant: row % 3, scale: 1.8 },
+        ]),
+        ...[80, 120, 160].flatMap((x) =>
+          [-60, -100, -140].map(
+            (z, i): INarvaSceneNaturePlacement => ({
+              preset: "birch",
+              position: [x - 11, 5, z + 10],
+              variant: i % 3,
+              scale: 0.7,
+              rotationY: i,
+            }),
+          ),
+        ),
+      ];
+      group.add(hill, await buildNarvaSceneNature(seed, season, finish, tint, plantings));
+    }
     group.userData = {
       units: "m",
       up: "+Y",

@@ -5,6 +5,7 @@ import { proceduralEnvironmentSource } from "../src/asset-library.js";
 import { bakeNarva, environmentElements } from "../src/index.js";
 import { landmark } from "../src/narva-buildings.js";
 import { NarvaMesh } from "../src/narva-kit.js";
+import { resolveNarva } from "../src/narva.js";
 
 interface IGlb {
   nodes: {
@@ -31,6 +32,11 @@ const position = (model: IGlb, name: string) => {
 };
 
 describe("Narva City Kit", () => {
+  it("supports long gabled wards without changing the detached house default", () => {
+    expect(resolveNarva({ module: "narva-house", depth: 40 }).dimensions.depth).toBe(40);
+    expect(resolveNarva({ module: "narva-house" }).dimensions.depth).toBe(7.5);
+    expect(() => resolveNarva({ module: "narva-house", depth: 46 })).toThrow("depth");
+  });
   it("indexes each recipe with its category, controls, and search terms", async () => {
     const rows = environmentElements({ kind: "narva" });
     expect(rows.length).toBeGreaterThanOrEqual(70);
@@ -144,8 +150,12 @@ describe("Narva City Kit", () => {
     });
     if (!district) throw new Error("Missing district assembly");
     const model = await glb(district.path);
-    expect(position(model, "narva-customs-plaza")).toEqual([-91, 5, -30]);
-    expect(position(model, "narva-fuel-canopy")).toEqual([104, 5, -13]);
+    expect(position(model, "narva-customs-plaza")).toEqual([93, 5, 0]);
+    expect(position(model, "fortress-hill")).toEqual([-112, 5, 70]);
+    expect(
+      model.nodes.filter((node) => node.name === "narva-apartment").length,
+    ).toBeGreaterThanOrEqual(10);
+    expect(position(model, "narva-fuel-canopy")).toEqual([-100, 5, -95]);
     expect(socket(model, "narva-riverside-district")?.extras?.tileMetres).toBe(40);
   });
 

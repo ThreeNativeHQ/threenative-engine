@@ -28,6 +28,7 @@ export const narvaFinishes = ["scanned", "solid"] as const;
 export const narvaTint = "#ffffff";
 
 const finish = {
+  "civic-mural": ["#ffffff", 0.94],
   concrete: ["#c5c0b6", 0.9, "plastered_wall_04"],
   aggregate: ["#9b9180", 0.94, "concrete_layers_02"],
   brick: ["#a69d94", 0.94, "brick_wall_001"],
@@ -266,6 +267,10 @@ export class NarvaMesh {
           metalness: slot === "water" ? 0.22 : slot === "steel" ? 0.4 : slot === "rust" ? 1 : 0,
         });
         material.color.multiply(new Color(tint));
+        if (slot === "civic-mural" && scanned) {
+          material.map = await texture("narva_civic_mural", "color");
+          material.vertexColors = false;
+        }
         if (slot === "glass" && scanned) {
           material.roughness = 1;
           material.roughnessMap = await glassRoughness();

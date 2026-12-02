@@ -153,6 +153,23 @@ describe("seed-cf-procedural-catalog", () => {
     }
   });
 
+  it("cooks a Narva module even below the normal compression threshold", async () => {
+    const item = (await assetLibraryCatalog()).find(({ slug }) => slug === "narva-road-bend");
+    if (!item) throw new Error("Narva road bend is missing from the seeder");
+    const bytes = await bakeDescriptorBytes(item);
+    await MeshoptDecoder.ready;
+    const document = await new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
+      .readBinary(bytes);
+    expect(
+      document
+        .getRoot()
+        .listExtensionsUsed()
+        .map(({ extensionName }) => extensionName),
+    ).toContain("EXT_meshopt_compression");
+  });
+
   it("ships compressed cargo modules with WebP scans and named anchors", async () => {
     const item = (await assetLibraryCatalog()).find(({ slug }) => slug === "cargo-ship-catwalk");
     if (!item) throw new Error("Cargo ship catwalk is missing from the seeder");

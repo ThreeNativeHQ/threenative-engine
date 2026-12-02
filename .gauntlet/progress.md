@@ -132,3 +132,8 @@ All 76 stock GLBs passed Khronos validation with zero errors; stock/solid geomet
 
 ## Map visibility priority
 The owner asks to prioritize what dominates the map. Work order is now apartment blocks, fortress, bridge/roads, riverbanks/ground and district composition. Further crate/pallet/container/car microdetail is deferred behind these, not removed from scope. The same references and acceptance bar apply. A fresh whole-artifact reviewer is capturing the current district at map and street scale. Infrastructure builder owns bridge/riverbank/rail helpers; ground6 and glazing candidates are frozen for wave11.
+
+## Rebuilt map structure candidate
+Current source expands the district into a wider river crossed by two connected40mbridge spans, an opposite-bank checkpoint, a raised fortress precinct, dense apartment courtyards, western commercial frontage and northern industrial rail. Three seeded prototypes per placement recipe share geometry/materials across editable clones. Scene-only Outcrop terrain and Arbor/forest-kit nature reuse existing kit content without new CFcatalog records. Assembly regression failed on old layout then passed on new layout; new nature integration still needs its rendered review.
+
+Checkpoint7d35a0cc6 was pushed to draftPR847. Normalprepush failed because packages/physics/dist is absent from this isolated checkout; push used the documented TN_SKIP_PREPUSH switch after focused checks. FullworkspaceCI was not claimed.

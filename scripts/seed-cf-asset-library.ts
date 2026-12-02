@@ -10,8 +10,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
-import { dedup, meshopt, quantize, reorder } from "@gltf-transform/functions";
-import { MeshoptEncoder } from "meshoptimizer";
+import {
+  dedup,
+  meshopt,
+  quantize,
+  reorder,
+  simplifyPrimitive,
+  textureCompress,
+  weld,
+} from "@gltf-transform/functions";
+import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import { proceduralEnvironmentSource } from "../packages/procedural-environment/dist/asset-library.js";
 import {
   type IEnvironmentBake,
@@ -38,6 +46,7 @@ export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const ASSET_LIBRARY_LICENSE = "MIT";
 export const CARGO_SCENE_SLUG = "cargo-ship-scene";
+const NARVA_DISTRICT_SLUG = "narva-riverside-district";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
@@ -278,6 +287,39 @@ async function compressGlb(bytes: Uint8Array): Promise<Uint8Array> {
   return await io.writeBinary(doc);
 }
 
+/** Keep individual modules intact and spend fewer triangles on their district instances. */
+export async function cookNarvaDistrict(bytes: Uint8Array): Promise<Uint8Array> {
+  const io = await getCompressorIo();
+  const doc = await io.readBinary(bytes);
+  await MeshoptSimplifier.ready;
+  await doc.transform(weld(), dedup());
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const primitive of mesh.listPrimitives()) {
+      const count = primitive.getIndices()?.getCount() ?? 0;
+      if (count < 1500) continue;
+      const surface = primitive.getMaterial()?.getName();
+      const patch = surface === "snow" || surface === "water" || surface === "ground";
+      simplifyPrimitive(primitive, {
+        simplifier: MeshoptSimplifier,
+        ratio: patch ? 0.1 : 0.22,
+        error: surface === "paint" ? 0.015 : 0.006,
+        lockBorder: patch,
+      });
+    }
+  }
+  const sharp = createRequire(
+    new URL("../packages/procedural-environment/package.json", import.meta.url),
+  )("sharp");
+  await doc.transform(
+    dedup(),
+    textureCompress({ encoder: sharp, targetFormat: "webp", resize: [512, 512], quality: 82 }),
+    meshopt({ encoder: MeshoptEncoder, quantizePosition: 13, quantizeTexcoord: 10 }),
+  );
+  const cooked = await io.writeBinary(doc);
+  assertValidSelfContainedGlb(NARVA_DISTRICT_SLUG, cooked);
+  return cooked;
+}
+
 async function compressCargoModule(bytes: Uint8Array): Promise<Uint8Array> {
   const io = await getCompressorIo();
   const doc = await io.readBinary(bytes);
@@ -456,8 +498,11 @@ export async function bakeDescriptorBytes(
       if (!first) throw new Error(`${item.slug}: bake returned no outputs`);
       const baked = new Uint8Array(await readFile(first.path));
       const compress =
-        item.id === desertCourtyardScene.id || baked.byteLength > COMPRESS_THRESHOLD_BYTES;
-      if (compress) bytes = await compressGlb(baked);
+        item.kind === "narva" ||
+        item.id === desertCourtyardScene.id ||
+        baked.byteLength > COMPRESS_THRESHOLD_BYTES;
+      if (item.slug === NARVA_DISTRICT_SLUG) bytes = await cookNarvaDistrict(baked);
+      else if (compress) bytes = await compressGlb(baked);
       else if (item.kind === "cargo-ship") bytes = await compressCargoModule(baked);
       else bytes = baked;
     } finally {
