@@ -136,6 +136,43 @@ describe("telemetry", () => {
     expect(String(event?.message).length).toBeLessThanOrEqual(200);
   });
 
+  it("keeps local diagnostics on the console without using telemetry quota", () => {
+    const warn = console.warn;
+    const error = console.error;
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    installTelemetry(undefined);
+
+    for (const marker of [
+      "TN_STARTUP_OFFSCREEN_BYTES",
+      "TN_ASSET_UNUSED",
+      "TN_BRIDGE_CENSUS",
+      "TN_PROGRAM_LATE",
+      "TN_FRAME_BUDGET",
+    ]) {
+      const line = `${marker}: local diagnostic`;
+      console.warn(line);
+      console.error(line);
+      console.log(line);
+      expect(warn).toHaveBeenCalledWith(line);
+      expect(error).toHaveBeenCalledWith(line);
+      expect(log).toHaveBeenCalledWith(line);
+    }
+    // The session start is the first of the session's 50 events (PRD-953 reports it), so 47 distinct
+    // faults plus the two named ones below fill the quota exactly: a local diagnostic that spent one
+    // would push `TN_START_FAILED`, the event a launch failure actually needs, out of the session.
+    expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START"]);
+
+    for (let index = 0; index < 47; index++) console.warn(`TN_FAULT_${index}: distinct`);
+    console.warn("TN_SCENE_LOAD_FAILED: no mesh");
+    console.error("TN_START_FAILED: launch failed");
+    expect(sent()).toHaveLength(50);
+    expect(
+      sent()
+        .slice(-2)
+        .map((event) => event.code),
+    ).toEqual(["TN_SCENE_LOAD_FAILED", "TN_START_FAILED"]);
+  });
+
   it("never sends a log or info marker such as TN_FRAME_BUDGET", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     installTelemetry(undefined);

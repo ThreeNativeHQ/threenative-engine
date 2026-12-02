@@ -135,6 +135,49 @@ describe("IGame.stop release order", () => {
     }
   });
 
+  it("releases the renderer slot after a failed launch so start can retry", async () => {
+    const canvas = testCanvas();
+    let claimed = false;
+    let attempts = 0;
+    class FailsOnce extends SceneBase {
+      static override readonly initialState = {};
+      constructor() {
+        super();
+        if (++attempts === 1) throw new Error("scene construction failed");
+      }
+    }
+    const game = defineGame({
+      renderer: {
+        canvas,
+        preferWebGPU: false,
+        webgl2Factory: () => {
+          if (claimed) throw new Error("TN_WASM_RENDERER_SINGLE: renderer slot already claimed");
+          claimed = true;
+          return {
+            dispose: () => {
+              claimed = false;
+            },
+            domElement: canvas,
+            render: () => undefined,
+            setSize: () => undefined,
+          };
+        },
+      },
+      scenes: { test: FailsOnce },
+      start: "test",
+    });
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    try {
+      await expect(game.start()).rejects.toThrow("scene construction failed");
+      expect(claimed).toBe(false);
+      await expect(game.start()).resolves.toBeUndefined();
+    } finally {
+      game.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("releases the frame budget a launch acquired before it threw, on the stop that follows", async () => {
     // The frame budget exists before the loop does (`startFrameLoop` builds the instrument, then
     // the loop that reports into it), so a launch that throws between the two must still have its

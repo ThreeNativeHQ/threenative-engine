@@ -709,7 +709,12 @@ class GameImpl<TState extends Record<string, unknown>, TPhysics>
     installQuietMarkers();
     installTelemetry({ enabled: this.#boot.config.telemetry });
     const pendingStart = this.#launch().catch((error: unknown) => {
-      this.#ui.disconnect();
+      this.#boot.aborted = true;
+      try {
+        this.#teardown();
+      } catch (cleanupError) {
+        console.error("TN_START_CLEANUP_FAILED", cleanupError);
+      }
       throw error;
     });
     this.#pendingStart = pendingStart;

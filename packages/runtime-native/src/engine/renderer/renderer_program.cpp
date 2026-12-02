@@ -573,7 +573,7 @@ Renderer::Program& Renderer::add(const std::string& key, shader::StageModule ver
     if (deferUncompiled_ && revealed_) {
         ++lateProgramBuilds_;
         if (waste::debugEnabled().load(std::memory_order_relaxed))
-            std::fprintf(stderr, "TN_PROGRAM_LATE %s\n", key.substr(0, 240).c_str());
+            std::fprintf(stdout, "TN_PROGRAM_LATE %s\n", key.substr(0, 240).c_str());
     }
     buildLayouts(*built);
     if (uniformCapacity_ != 0) {

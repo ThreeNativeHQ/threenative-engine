@@ -397,6 +397,7 @@ extern "C" void tnw_web_set_presentation_hold(int held) {
     // while the cover held, the forest's frame before the reveal compiled them in a row: 1368 ms of plan, then 2.5 s of
     // GPU wait. Async compiles run in parallel in Chrome's GPU process; field 72 keeps the cover up until they land.
     if ((held || presentationHeld) && renderer) renderer->deferUncompiledDraws(true);
+    if (presentationHeld != (held != 0)) firstPresentedSerial = 0;
     if (renderer) renderer->setPresentationRevealed(held == 0);
     presentationHeld = held != 0;
 }
@@ -426,8 +427,22 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     WGPUTextureView view = nullptr;
     const auto acquire = [&]() -> WGPUTextureView {
         wgpuSurfaceGetCurrentTexture(surface, &frame);
+        if (!wgpuSurfaceTextureStatusIsSuccess(frame.status)) {
+            if (frame.texture) wgpuTextureRelease(frame.texture);
+            frame.texture = nullptr;
+            if (wgpuSurfaceTextureStatusNeedsReconfigure(frame.status) ||
+                frame.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
+                configureWebSurface();
+                return nullptr;
+            }
+            if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) return nullptr;
+            throw std::runtime_error("TN_WASM_SURFACE: canvas acquisition failed (status " +
+                                     std::to_string(frame.status) + ")");
+        }
         if (frame.texture == nullptr) throw std::runtime_error("TN_WASM_SURFACE: no canvas texture");
-        return view = wgpuTextureCreateView(frame.texture, nullptr);
+        view = wgpuTextureCreateView(frame.texture, nullptr);
+        if (view == nullptr) throw std::runtime_error("TN_WASM_SURFACE: no canvas texture view");
+        return view;
     };
     {
         const HostMeter computeMeter(hostComputeMs, !overlay);
@@ -512,7 +527,7 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     }
     const HostMeter diagnosticsMeter(hostTailMs, !overlay);  // the gate's note and the diagnostics below, to the return
     frameGate.submitted(renderer->gpu().submittedSerial(), emscripten_get_now());
-    if (presentedWorld && firstPresentedSerial == 0) firstPresentedSerial = renderer->gpu().submittedSerial();
+    if (presentedWorld && view && firstPresentedSerial == 0) firstPresentedSerial = renderer->gpu().submittedSerial();
     // A refused program or skipped draw, as the V8 player prints it: once each, as a console error,
     // so a page that draws less than its scene says why. TN_POST_NORMAL_SKIPPED is a note, not a fault (the
     // post pass reads a depth-derived normal there), and so is TN_TRAA_VELOCITY_SKIPPED (the draw moves with

@@ -28,6 +28,15 @@ const SESSION_START = "TN_SESSION_START";
 const PREVIOUS_CRASH = "TN_NATIVE_CRASH_PREVIOUS";
 const BREADCRUMB =
   /^signal=[1-9]\d{0,2} version=(\d{1,6}\.\d{1,6}\.\d{1,6}) platform=(linux|macos|windows) utc=[1-9]\d{0,11}$/u;
+// Dev diagnostics the engine prints on purpose: they carry a `TN_` marker without being a fault,
+// so reporting them spent a session's budget on noise (PRD-951).
+const NON_FAULT_MARKERS = new Set([
+  "TN_STARTUP_OFFSCREEN_BYTES",
+  "TN_ASSET_UNUSED",
+  "TN_BRIDGE_CENSUS",
+  "TN_PROGRAM_LATE",
+  "TN_FRAME_BUDGET",
+]);
 const MAX_EVENTS = 50;
 const MAX_MESSAGE = 200;
 /**
@@ -195,6 +204,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     const code = MARKER.exec(text)?.[0];
     if (
       code === undefined ||
+      NON_FAULT_MARKERS.has(code) ||
       code === SESSION_START ||
       code === PREVIOUS_CRASH ||
       repeatsStartupFault(state, code, text)

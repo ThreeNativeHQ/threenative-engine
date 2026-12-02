@@ -12,7 +12,7 @@
  * collected wrapper releases its object.
  */
 
-import { ENGINE_COST_KNOB, createBridgeMeter } from "./bridge-meter.js";
+import { BRIDGE_CENSUS_MARKER, ENGINE_COST_KNOB, createBridgeMeter } from "./bridge-meter.js";
 import {
   type EngineValue,
   type IBrowserRuntime,
@@ -302,7 +302,10 @@ export function defineBrowserClasses(
     crossingMicros: calibratedCrossingMicros,
     typeName: (type) => typeNames.get(type) ?? String(type),
     stack: () => new Error().stack,
-    report: (line) => console.warn(line),
+    report: (line) => {
+      if (line.startsWith(`${BRIDGE_CENSUS_MARKER}:`)) console.log(line);
+      else console.warn(line);
+    },
   });
   const runtime: IBrowserRuntime = {
     ...source,

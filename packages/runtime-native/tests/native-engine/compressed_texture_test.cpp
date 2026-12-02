@@ -270,7 +270,36 @@ void bc7RefusedWithoutFeature() {
     CHECK(error == "TN_NATIVE_TEXTURE_UNSUPPORTED: BC7 needs the device feature texture-compression-bc");
 }
 
+void invalidDescriptorsAreRefusedBeforeGpuUse() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    auto map = std::make_shared<Texture>();
+    const auto refused = [&] {
+        try {
+            drawn(renderer, events, map);
+            return false;
+        } catch (const std::runtime_error& error) {
+            return std::string(error.what()).find("TN_NATIVE_TEXTURE_INVALID:") == 0;
+        }
+    };
+
+    map->width = renderer.deviceLimits().maxTextureDimension2D + 1;
+    map->height = 1;
+    map->dataReady = false;
+    CHECK(refused());
+
+    map->width = map->height = 8;
+    map->allocateMipmaps(kTextureBC7Format, 3);
+    map->mipmaps[0].data.resize(64);
+    map->mipmaps[2].data.resize(16);
+    map->needsUpdate();
+    CHECK(refused());
+}
+
 }  // namespace
 
 TN_TEST_MAIN({"bc7_draws", bc7Draws}, {"bc7_refused_without_feature", bc7RefusedWithoutFeature},
-             {"finer_level_writes_in_place", finerLevelWritesInPlace})
+             {"finer_level_writes_in_place", finerLevelWritesInPlace},
+             {"invalid_descriptors", invalidDescriptorsAreRefusedBeforeGpuUse})
