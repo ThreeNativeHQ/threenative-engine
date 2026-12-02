@@ -283,6 +283,7 @@ export function defineWebRenderer(
         // eye adaptation, say the world is ready; a bake step, an overlay, a declined draw or a failed one adds to
         // neither. A shadow draw count is not the same answer.
         startup: {
+          failure: undefined as string | undefined,
           worldSubmissions: 0,
           shadowInputsReady: false,
           // web_host.cpp field 86: the first world frame drawn after the hold came off has finished on the GPU. True
@@ -1008,7 +1009,11 @@ export function defineWebRenderer(
      * page error per frame. A refusal that leaves the host running (a render target's) still throws each time.
      */
     #drawStatus(status: number): void {
-      if (status !== 0) this.#noticeLost();
+      if (status !== 0 && !this.#noticeLost()) {
+        const startup = this.info.engine.startup;
+        if (this.#presentationHeld || !startup.worldPresented)
+          startup.failure ??= module.UTF8ToString(module._tnw_web_error());
+      }
       check(status);
     }
 
@@ -1021,6 +1026,7 @@ export function defineWebRenderer(
       if (this.#lost || module._tnw_web_poll() !== FAILED) return this.#lost;
       this.#lost = true;
       const message = module.UTF8ToString(module._tnw_web_error());
+      this.info.engine.startup.failure ??= message;
       console.error(
         `TN_WASM_RENDERER_LOST: this renderer draws nothing after this call. ${message}`,
       );

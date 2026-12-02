@@ -52,7 +52,7 @@ import {
   resolveRendererScaleSetting,
 } from "./renderer-config.js";
 import { rendererFacts } from "./renderer-facts.js";
-import { createRenderer } from "./renderer.js";
+import { createRenderer, rendererStartupFailure } from "./renderer.js";
 import type { ICtx, IStartupStatus, IStartupTimeline } from "./scene.js";
 import { Scheduler } from "./schedule.js";
 import {
@@ -542,9 +542,36 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       readyMs: timeline.readyMs ?? null,
     },
   });
+  const reportSettlementFailure = (kind: "start-failed" | "stalled", message: string): void => {
+    stopStallWatch();
+    reportLaunchFailure({ kind, message });
+    console.info(
+      `TN_STARTUP_SETTLEMENT:${JSON.stringify({ ...settlementDetail(), failedAtMs: now() })}`,
+    );
+  };
+  let startupFailed = false;
+  const failStartup = (error: Error): void => {
+    if (game.aborted || startupFailed) return;
+    startupFailed = true;
+    progress.stateHandOffFrames = 0;
+    progress.projectionSettled = true;
+    for (const node of startupShadows) node.startupCovered = false;
+    startupShadows.clear();
+    renderer.setPresentationHeld?.(false);
+    startupReadiness.fail(error);
+    rejectProjection(error);
+    reportSettlementFailure("start-failed", error.message);
+  };
+  const checkStartupFailure = (): boolean => {
+    if (!startupFailed && (!progress.projectionSettled || progress.stateHandOffFrames > 0)) {
+      const failure = rendererStartupFailure(renderer.raw);
+      if (failure !== undefined) failStartup(new Error(failure));
+    }
+    return startupFailed;
+  };
   void startupReadiness.whenReady().then(
     () => {
-      if (game.aborted) return;
+      if (game.aborted || checkStartupFailure()) return;
       stopStallWatch();
       // A bounded wait ran out and the world was revealed anyway; say what was still pending.
       if (startupReadiness.timedOut !== undefined)
@@ -558,7 +585,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       timeline.readyMs ??= now();
       progress.projectionSettled = true;
       // The first world frame the player sees is the next one this renderer draws, so the hold comes off
-      // here and only here: every exit before it (abort, dispose, a failed launch) leaves the cover up.
+      // at readiness. A failed launch releases it through failStartup or teardown.
       renderer.setPresentationHeld?.(false);
       game.frameBudget?.markRevealed();
       for (const node of startupShadows) node.startupCovered = false;
@@ -602,13 +629,9 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
         console.warn(`${formatUnlitFoliageWarning(unlit)} ${UNLIT_FOLIAGE_FIX}`);
     },
     (error: unknown) => {
-      if (game.aborted) return;
-      stopStallWatch();
+      if (game.aborted || startupFailed) return;
       rejectProjection(error);
-      reportLaunchFailure({ kind: "stalled", message: String(error) });
-      console.info(
-        `TN_STARTUP_SETTLEMENT:${JSON.stringify({ ...settlementDetail(), failedAtMs: now() })}`,
-      );
+      reportSettlementFailure("stalled", String(error));
     },
   );
   const warmUp = async (marker: string, budgetMs: number, stamp: boolean): Promise<void> => {
@@ -874,6 +897,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     autoBatch,
     camera,
     canvasLayer,
+    checkStartupFailure,
     ctx,
     debug,
     game: loopPhase,

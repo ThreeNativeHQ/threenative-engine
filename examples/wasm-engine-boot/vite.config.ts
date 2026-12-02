@@ -6,6 +6,12 @@ import { defineConfig } from "vite";
 export default defineConfig({
   // As every template lists it: the brand plugin follows the config's engine, `pnpm dev` included.
   plugins: [createWebBrandPlugin()],
+  server: {
+    headers: {
+      "Cross-Origin-Embedder-Policy": "require-corp",
+      "Cross-Origin-Opener-Policy": "same-origin",
+    },
+  },
   // Unminified so an engine refusal names the call site that reached it.
   // WASM_BOOT_PAGES=renderer builds the three-only page alone, while core cannot bundle on the
   // engine yet (PRD-540 phase 2 box 2).
@@ -26,6 +32,7 @@ export default defineConfig({
             ]
           : [
               "index.html",
+              "runtime-stability.html",
               "renderer.html",
               "post.html",
               "ssgi.html",

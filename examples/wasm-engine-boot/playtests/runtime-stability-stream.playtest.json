@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-runtime-stability-stream",
+  "target": "web",
+  "subject": "stability",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 1,
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "observe",
+      "waitTicks": 120
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Every sampled frame must remain free of this failure."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "done",
+        "equals": true
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "upgradedMeshes",
+        "equals": 2
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "coarseDraw",
+        "gte": 1,
+        "allowTrivial": "The coarse model must draw before releasing the full download."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "upgradedDraw",
+        "gte": 65
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "streamFailures",
+        "equals": 0,
+        "allowTrivial": "Every sampled frame must remain free of this failure."
+      }
+    ]
+  },
+  "artifacts": {
+    "screenshots": "before-after"
+  }
+}
