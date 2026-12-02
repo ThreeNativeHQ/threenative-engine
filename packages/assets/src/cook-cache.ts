@@ -55,7 +55,9 @@ async function parseModelCook(
     !isRecord(metadata.files)
   )
     return undefined;
-  const entry = metadata.entry as unknown as IAssetManifestEntry;
+  // `isRecord` proves only that it is an object; every field read below is checked before use, and
+  // `metadata.pipelineVersion` above pins the manifest shape this parser was written for.
+  const entry = metadata.entry as unknown as IAssetManifestEntry; // quality-allow: shape is field-checked immediately below, and the manifest version is pinned above
   if (
     entry.kind !== "model" ||
     entry.output !== outputNameFor(cache.logical, digest, ".glb") ||
