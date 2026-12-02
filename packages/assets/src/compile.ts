@@ -61,6 +61,13 @@ import type {
 } from "./compile-types.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
 import { formatModelDedupe, groupModelSources } from "./content/model-dedupe.js";
+import {
+  modelCookCache,
+  readModelCook,
+  remoteModelCook,
+  restoreModelCook,
+  writeModelCook,
+} from "./cook-cache.js";
 import type { IAssetHealthInput } from "./health.js";
 import { formatHealthReport, runHealthReport } from "./health.js";
 import { readTextureQuality } from "./image-quality.js";
@@ -599,41 +606,71 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
       ? createPassPool(concurrency, activePassSpecs, layout.outputRoot)
       : undefined;
 
+  const cookCacheRoot = process.env.THREENATIVE_COOK_CACHE_DIR;
+  const remoteCook = remoteModelCook(
+    process.env.THREENATIVE_COOK_CACHE_URL,
+    process.env.THREENATIVE_COOK_CACHE_TOKEN,
+  );
+
   /** Publish authored data with the target's vertex layout. */
   const cookOne = async (logical: string): Promise<ICookedModel> => {
     const input = await readSource(logical);
     const terrainWorld = cookedWorlds.has(logical);
+    const configuration = terrainWorld
+      ? terrainConfiguration
+      : passConfigurations[classify(logical)];
     const digest = createHash("sha256")
       .update(input)
-      .update(terrainWorld ? terrainConfiguration : passConfigurations[classify(logical)], "utf8")
-      .digest("hex");
-    // The output name carries the digest of the input bytes and the whole pass configuration,
-    // so a previous entry under that exact name, with every file it declares still on disk, is
-    // this build's answer already: the passes are not run again. A build once applied every
-    // pass to every input and only then compared — minutes of texture encoding per `pnpm dev`
-    // for bytes that already existed.
+      .update(configuration, "utf8")
+      .digest("hex")
+      .slice(0, 8);
+    const names = terrainWorld ? terrainPassNames : passNames;
+    const cache =
+      (cookCacheRoot || remoteCook) &&
+      layout.builtinRegistry &&
+      path.extname(logical).toLowerCase() === ".glb"
+        ? modelCookCache(
+            cookCacheRoot,
+            logical,
+            input,
+            JSON.stringify({
+              configuration,
+              decoders: layout.runtimeDecoderCapabilities,
+              names,
+              platform: options.platform ?? "web",
+              runtime: options.runtimeIdentity ?? null,
+            }),
+          )
+        : undefined;
+    // Prefer the game's existing output and only restore from the shared directory on a miss.
     const previousEntry = previous.entries[logical];
-    const reusable =
+    let reusable =
       previousEntry === undefined
         ? undefined
-        : await reusableEntry(layout.outputRoot, logical, digest.slice(0, 8), previousEntry);
-    if (previousEntry !== undefined && reusable !== undefined) {
-      const reused = withFreshLodRuntime(previousEntry, logical, layout.lod, layout.lodLegacy);
+        : await reusableEntry(layout.outputRoot, logical, digest, previousEntry);
+    let reusedEntry = previousEntry;
+    if (reusable === undefined && cache !== undefined) {
+      const local = await readModelCook(cache, digest);
+      const cached = local ?? (await remoteCook?.read(cache, digest));
+      if (local === undefined && cached !== undefined)
+        await writeModelCook(cache, cached.entry, cached.outputs);
+      if (cached !== undefined) {
+        await recordPendingOutputs(cached.outputs.map((output) => output.path));
+        await restoreModelCook(layout.outputRoot, cached.outputs);
+        reusedEntry = cached.entry;
+        reusable = cached.auxiliary;
+      }
+    }
+    if (reusedEntry !== undefined && reusable !== undefined) {
+      const reused = withFreshLodRuntime(reusedEntry, logical, layout.lod, layout.lodLegacy);
       entries[logical] = reused;
-      // A cache hit never ran the converter, so the GLB the report must measure is the one already
-      // on disk under this entry's output name.
       const measured = needsBlenderImport(logical)
-        ? await readFile(path.join(layout.outputRoot, previousEntry.output))
+        ? await readFile(path.join(layout.outputRoot, reusedEntry.output))
         : input;
       bookkeep(logical, measured, reused, reusable, undefined);
-      recordCachedInputs(costInputs, terrainWorld ? terrainPassNames : passNames);
+      recordCachedInputs(costInputs, names);
       skipped += 1;
-      return {
-        auxiliary: reusable,
-        entry: reused,
-        lightmap: undefined,
-        measured,
-      };
+      return { auxiliary: reusable, entry: reused, lightmap: undefined, measured };
     }
     const applied = terrainWorld
       ? await applyPasses(terrainPasses, input, logical)
@@ -649,7 +686,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
     const created: IAssetManifestEntry = {
       bytes: applied.buffer.length,
       kind: classify(logical),
-      output: outputNameFor(logical, digest.slice(0, 8), applied.extension),
+      output: outputNameFor(logical, digest, applied.extension),
       passes: [...(terrainWorld ? terrainPassNames : passNames)],
       ...auxiliaryFields,
       ...(extensions === undefined ? {} : { extensions }),
@@ -748,6 +785,14 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
       } finally {
         await rm(temporary, { force: true }).catch(() => undefined);
       }
+    }
+    if (cache !== undefined) {
+      const outputs = [
+        { buffer: applied.buffer, path: entry.output },
+        ...auxiliaryOutputs.map((output) => ({ buffer: output.buffer, path: output.output })),
+      ];
+      await writeModelCook(cache, entry, outputs);
+      await remoteCook?.write(cache, entry, outputs);
     }
     written += 1;
     return { auxiliary, entry, lightmap, measured };
