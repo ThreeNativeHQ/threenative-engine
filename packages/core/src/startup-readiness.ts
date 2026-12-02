@@ -213,12 +213,21 @@ export class StartupReadiness {
     this.#cancelled = true;
     if (this.#compileTimer !== undefined) clearTimeout(this.#compileTimer);
     if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+    if (this.#imageTimer !== undefined) clearTimeout(this.#imageTimer);
     this.#compileTimer = undefined;
     this.#windowTimer = undefined;
+    this.#imageTimer = undefined;
     for (const hold of this.#holds.values()) {
       if (hold.timer !== undefined) clearTimeout(hold.timer);
       hold.timer = undefined;
     }
+  }
+
+  fail(error: Error): void {
+    if (this.#cancelled || this.#failed || this.#ready) return;
+    this.#failed = true;
+    this.cancel();
+    this.#rejectReady(error);
   }
 
   whenReady(): Promise<void> {
@@ -592,9 +601,7 @@ export class StartupReadiness {
         if (this.#afterHoldsDone) return;
         if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
         this.#windowTimer = undefined;
-        if (this.#cancelled || this.#failed || this.#ready) return;
-        this.#failed = true;
-        this.#rejectReady(error instanceof Error ? error : new Error(String(error)));
+        this.fail(error instanceof Error ? error : new Error(String(error)));
       },
     );
   }

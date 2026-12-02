@@ -627,7 +627,8 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
     release();
     await loader.model("ship.glb", { whole: true });
     expect(warn.mock.calls.filter(([line]) => String(line).includes("STREAM_FAILED"))).toEqual([]);
-    scene.add(value.scene);
+    const lateClone = firstInstancedMesh(value.scene.clone());
+    scene.add(value.scene, lateClone);
     camera.updateMatrixWorld(true);
     updateModelLods(scene, camera, 1080);
     // The near placement draws the full model, the far one its coarser chain level.
@@ -637,6 +638,8 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
     expect(activeClone.children.length).toBeGreaterThan(0);
     expect(rungsByZ(activeClone).get(NEAR_Z)?.index?.count).toBe(LOD0_TRIANGLES * 3);
     expect(rungsByZ(activeClone).get(FAR_Z)?.index?.count).toBe(COARSE_TRIANGLES * 3);
+    expect(rungsByZ(lateClone).get(NEAR_Z)?.index?.count).toBe(LOD0_TRIANGLES * 3);
+    expect(rungsByZ(lateClone).get(FAR_Z)?.index?.count).toBe(COARSE_TRIANGLES * 3);
     loader.clear();
   }, 120_000);
 

@@ -4,7 +4,7 @@ import {
   type Bone,
   BufferAttribute,
   type BufferGeometry,
-  InstancedMesh,
+  type InstancedMesh,
   Mesh,
   NoColorSpace,
   Object3D,
@@ -1762,18 +1762,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
                     );
                   const attach = (mesh: InstancedMesh): void =>
                     attachInstancedLod(mesh, { autoLod: policy });
-                  coarseMeshes.forEach((mesh, index) => {
-                    const geometry = coarseGeometries[index] as BufferGeometry;
+                  // Keep cached templates cloneable until a scene first draws them.
+                  coarseGeometries.forEach((geometry, index) => {
                     const base = baseGeometryOf(fullMeshes[index] as Mesh);
-                    const chain = lodChainOf(base);
-                    for (const level of chain?.levels ?? []) retained.add(level);
+                    for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
                     upgradeStreamedGeometry(geometry, base, attach);
-                    if (
-                      chain !== undefined &&
-                      mesh instanceof InstancedMesh &&
-                      mesh.geometry === geometry
-                    )
-                      attach(mesh);
                   });
                   const swapped = upgradeTextures(
                     fullMeshes,

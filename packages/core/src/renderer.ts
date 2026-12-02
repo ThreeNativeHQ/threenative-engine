@@ -1706,6 +1706,13 @@ export function rendererStartupExposureReady(raw: unknown): boolean {
   return typeof probe !== "function" ? true : (probe as () => boolean)() === true;
 }
 
+/** The owned renderer's original failure while startup was trying to present. */
+export function rendererStartupFailure(raw: unknown): string | undefined {
+  const failure = (raw as { info?: { engine?: { startup?: { failure?: unknown } } } } | null)?.info
+    ?.engine?.startup?.failure;
+  return typeof failure === "string" ? failure : undefined;
+}
+
 /**
  * The Wasm engine's startup frame report (`tnw_web_frame` fields 71 and 72): the ordinary world
  * submissions that encoded since the page started drawing, and whether the shadow inputs such a
