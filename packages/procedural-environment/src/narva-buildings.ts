@@ -46,6 +46,95 @@ function window(
   kit.box("concrete", [width + 0.2, 0.068, 0.21], [x, y - height / 2 - 0.03, z + side * 0.052]);
 }
 
+function panelWeathering(
+  kit: NarvaMesh,
+  slot: NarvaSlot,
+  width: number,
+  height: number,
+  depth: number,
+  center: [number, number, number],
+  lowerPanel = false,
+) {
+  const [x, y] = center;
+  const stainX = (kit.next() - 0.5) * width * 0.54;
+  const strength = 0.12 + kit.next() * 0.26;
+  const tint = 0.79 + kit.next() * 0.21;
+  const mesh = new BoxGeometry(
+    width,
+    height,
+    depth,
+    Math.ceil(width * 2.6),
+    Math.ceil(height * 2.1),
+    1,
+  );
+  kit.add(slot, mesh.translate(...center), 2.7, (px, py) => {
+    const top = Math.max(0, Math.min(1, (py - y + height * 0.5) / height));
+    const run = Math.exp(-(((px - x - stainX) / 0.235) ** 2));
+    const streak = Math.exp(-(((px - x - stainX + width * 0.19) / 0.17) ** 2));
+    const tide = lowerPanel ? top ** 2 : (1 - top) ** 2;
+    const edge = Math.abs(px - x) > width * 0.42 ? 0.06 : 0;
+    return (
+      tint - strength * (run + streak * 0.26) * tide - edge - 0.06 * Math.sin(px * 1.22 + py * 2.3)
+    );
+  });
+}
+
+function apartmentWindow(
+  kit: NarvaMesh,
+  x: number,
+  y: number,
+  z: number,
+  width: number,
+  height: number,
+  side: number,
+  wear: number,
+) {
+  kit.box("void", [width + 0.015, height + 0.015, 0.048], [x, y, z - side * 0.115]);
+  const split = width * (0.42 + kit.next() * 0.17);
+  const profile = 0.045;
+  const glassY = height - 2 * profile;
+  for (const [offset, span] of [
+    [-width / 2 + split / 2, split],
+    [split / 2, width - split],
+  ] as const) {
+    const roll = kit.next();
+    const slot: NarvaSlot =
+      roll > 0.75 ? "steel" : roll > 0.49 ? "glass" : roll > wear * 0.65 ? "glass" : "void";
+    kit.box(
+      slot,
+      [span - 0.04, glassY, 0.023],
+      [x + offset, y, z - side * 0.087],
+      0,
+      0.4 + kit.next() * 0.6,
+    );
+    if (roll > 0.76) {
+      for (let ash = 0; ash < 6; ash++) {
+        kit.box(
+          "frame",
+          [span - 0.052, 0.013, 0.008],
+          [x + offset, y + (ash - 1) * height * 0.085, z - side * 0.069],
+          0,
+          0.45 + roll * 0.35,
+        );
+      }
+    }
+  }
+  for (const offset of [-width / 2 + profile / 2, split - width / 2, width / 2 - profile / 2]) {
+    kit.box("frame", [profile, height, 0.043], [x + offset, y, z - side * 0.05]);
+    kit.box("steel", [0.01, height, 0.007], [x + offset - profile * 0.35, y, z - side * 0.024]);
+  }
+  for (const offset of [-height / 2 + profile / 2, height / 2 - profile / 2]) {
+    kit.box("frame", [width, profile, 0.048], [x, y + offset, z - side * 0.05]);
+  }
+  kit.box(
+    "aggregate",
+    [width + 0.135, 0.069, 0.244],
+    [x, y - height / 2 - 0.03, z + side * 0.015],
+    0,
+    0.8,
+  );
+}
+
 function facade(
   kit: NarvaMesh,
   x: number,
@@ -72,21 +161,38 @@ function facade(
     kit.box(
       "plaster",
       [width - 0.068, 0.24, 0.026],
-      [x, y + sill * 0.31, z + side * 0.096],
+      [x, y + sill * 0.31, z + side * 0.133],
       0,
       0.83 + kit.next() * 0.15,
     );
   }
-  kit.box(frame, [width - 0.02, sill - 0.014, 0.19], [x, y + sill / 2, z]);
-  kit.box(frame, [width - 0.02, header - 0.014, 0.19], [x, y + sill + h + header / 2, z]);
+  panelWeathering(kit, frame, width - 0.02, sill - 0.014, 0.27, [x, y + sill / 2, z], true);
+  panelWeathering(kit, frame, width - 0.02, header - 0.014, 0.27, [
+    x,
+    y + sill + h + header / 2,
+    z,
+  ]);
   const pier = (width - w) / 2;
   for (const sign of [-1, 1]) {
-    kit.box(frame, [pier - 0.012, h, 0.19], [x + (sign * (w + pier)) / 2, y + sill + h / 2, z]);
+    panelWeathering(kit, frame, pier - 0.012, h, 0.27, [
+      x + (sign * (w + pier)) / 2,
+      y + sill + h / 2,
+      z,
+    ]);
   }
   if (mode === "panel-paired") {
     for (const sign of [-1, 1])
-      window(kit, x + (sign * w) / 4, y + sill + h / 2, z + side * 0.074, w / 2 - 0.07, h, side);
-  } else if (w) window(kit, x, y + sill + h / 2, z + side * 0.074, w, h, side);
+      apartmentWindow(
+        kit,
+        x + (sign * w) / 4,
+        y + sill + h / 2,
+        z + side * 0.134,
+        w / 2 - 0.07,
+        h,
+        side,
+        0.24,
+      );
+  } else if (w) apartmentWindow(kit, x, y + sill + h / 2, z + side * 0.134, w, h, side, 0.22);
   if (mode === "balcony" && floor > 0) {
     const width = w + 0.46;
     const slab = z + side * 0.62;
@@ -116,7 +222,9 @@ export function apartment(
     const edge = damageSide > 0 ? count - i - 1 : i;
     const style = local ? mode : i % 5 === 2 ? "stairwell" : i % 3 === 0 ? "balcony" : "panel";
     const surviving =
-      state === "ruined" ? Math.max(1, floors - Math.ceil(floors * (0.78 - 0.065 * edge))) : floors;
+      state === "ruined"
+        ? Math.max(1, floors - Math.ceil(floors * (0.78 - 0.065 * edge)))
+        : floors - (state === "damaged" && edge === 0 ? 1 : 0);
     for (let floor = 0; floor < surviving; floor++) {
       const base = floor * pitch;
       const exposed =
@@ -124,9 +232,9 @@ export function apartment(
         (state === "damaged" &&
           edge <= 1 &&
           floor >= Math.max(1, floors - 2 - (edge === 0 ? 1 : 0)));
-      const z = depth / 2 - 0.11;
+      const z = depth / 2 - 0.135;
       if (exposed) fracturedSlab(kit, x, base, bay, depth, damageSide);
-      else kit.box("aggregate", [bay, 0.21, depth], [x, base + 0.105, -0.05]);
+      else kit.box("aggregate", [bay - 0.035, 0.21, depth - 0.03], [x, base + 0.105, -0.05]);
       if (exposed) {
         const margin = x + (damageSide > 0 ? -bay * 0.4 : bay * 0.4);
         profile(
@@ -200,7 +308,7 @@ export function apartment(
     }
     const top = surviving * pitch;
     if (state === "intact" || (state === "damaged" && edge > 1)) {
-      kit.box("roof", [bay, 0.19, depth], [x, top - 0.095, 0]);
+      kit.box("roof", [bay, 0.19, depth - 0.1], [x, top - 0.095, 0]);
       for (const z of [-depth / 2 + 0.12, depth / 2 - 0.12]) {
         kit.box("concrete", [bay, 0.24, 0.23], [x, top + 0.12, z]);
         kit.box("steel", [bay, 0.037, 0.29], [x, top + 0.254, z]);
@@ -218,11 +326,20 @@ export function apartment(
     }
   }
   if (!local) {
-    kit.box(
-      "concrete",
-      [0.22, floors * pitch * (state === "ruined" ? 0.23 : 1), depth],
-      [width / 2 - 0.11, floors * pitch * (state === "ruined" ? 0.115 : 0.5), 0],
-    );
+    const endFloors =
+      state === "ruined" ? 1 : floors - (state === "damaged" && damageSide > 0 ? 1 : 0);
+    for (let floor = 0; floor < endFloors; floor++) {
+      const y = (floor + 0.5) * pitch;
+      for (let panel = 0; panel < 3; panel++) {
+        const z = ((panel - 1) * depth) / 3;
+        const geometry = new BoxGeometry(0.21, pitch - 0.018, depth / 3 - 0.014, 1, 6, 11);
+        kit.add("concrete", geometry.translate(width / 2 - 0.105, y, z), 2.7, (_x, py, pz) => {
+          const age = 0.89 + 0.08 * Math.sin((panel + floor * 0.21) * 5.2);
+          const stain = Math.exp(-(((pz - z + depth * 0.05) * 8) ** 2));
+          return age - 0.28 * stain * (0.5 + (py - y) / pitch);
+        });
+      }
+    }
     if (state === "intact")
       for (const x of [-width / 2, width / 2]) {
         for (let floor = 1; floor < floors; floor++) {
@@ -243,7 +360,7 @@ function fracturedSlab(
   depth: number,
   side: number,
 ) {
-  const w = bay * 0.5;
+  const w = bay * 0.5 - 0.018;
   const rear = -depth * 0.5;
   const front = depth * 0.5;
   const outline: XY[] = [
@@ -367,7 +484,19 @@ function roof(
       [-upper, eave + rise, 0],
       [upper, eave + rise, 0],
     ];
-    kit.add("tile", faces(points.flat()), 3.4);
+    const geometry = faces(points.flat());
+    const uv = geometry.getAttribute("uv");
+    const metres = 3.4;
+    // U follows each eave and V measures distance along its slope.
+    const longSlope = Math.hypot(d, rise);
+    const hipSlope = Math.hypot(w - upper, rise);
+    for (const [i, point] of points.entries()) {
+      const [x = 0, y = 0, z = 0] = point;
+      const u = i < 3 ? z : i < 9 ? x : i < 12 ? -z : -x;
+      const slope = i < 3 || (i >= 9 && i < 12) ? hipSlope : longSlope;
+      uv.setXY(i, u / metres, ((y - eave) * slope) / (rise * metres));
+    }
+    kit.add("tile", geometry, metres, 1, true);
     return;
   }
   profile(
@@ -396,6 +525,109 @@ export function faces(points: number[], reverse = false): BufferGeometry {
   return g;
 }
 
+function towerFace(
+  kit: NarvaMesh,
+  width: number,
+  halfDepth: number,
+  foot: number,
+  crest: number,
+  turn: number,
+) {
+  const skin = Math.min(0.46, width * 0.14);
+  const face = halfDepth - 0.155;
+  const body = crest - foot;
+  const levels = 4;
+  const bay = body / levels;
+  const span = width - 0.31;
+  const slit = Math.min(0.94, span * 0.104);
+  const box = (
+    slot: NarvaSlot,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    tone = 1,
+  ) => {
+    const weatheredWall = slot === "stone" && w > 1.5 && h > 0.7 && d === skin;
+    const geometry = new BoxGeometry(
+      w,
+      h,
+      d,
+      weatheredWall ? Math.ceil(w * 2) : 1,
+      weatheredWall ? Math.ceil(h * 2) : 1,
+    )
+      .translate(x, y, z)
+      .rotateY(turn);
+    kit.add(
+      slot,
+      geometry,
+      2.7,
+      weatheredWall
+        ? (px, py, pz) => {
+            const across = px * Math.cos(turn) - pz * Math.sin(turn);
+            const damp = Math.max(0, 1 - (py - foot) / (body * 0.36));
+            const variation = 0.5 + 0.5 * Math.sin(across * 1.4 + 0.8 * Math.sin(py * 0.6 + turn));
+            const runoff = Math.max(0, Math.sin(across * 2.7 - turn) - 0.6);
+            return tone - damp * (0.1 + 0.32 * variation) - 0.21 * runoff;
+          }
+        : tone,
+    );
+  };
+  for (let level = 0; level < levels; level++) {
+    const floor = foot + level * bay;
+    const opening = Math.min(bay * 0.39, 1.55);
+    const center = floor + bay * 0.52;
+    const lower = center - opening / 2;
+    const higher = center + opening / 2;
+    box(
+      "stone",
+      span,
+      lower - floor,
+      skin,
+      0,
+      (floor + lower) / 2,
+      face - skin / 2,
+      0.94 + 0.06 * kit.next(),
+    );
+    box("stone", span, floor + bay - higher, skin, 0, (floor + bay + higher) / 2, face - skin / 2);
+    const separation = span * 0.21;
+    box("stone", separation * 2 - slit, opening, skin, 0, center, face - skin / 2);
+    const pier = span / 2 - separation - slit / 2;
+    for (const side of [-1, 1]) {
+      const x = side * separation;
+      box("stone", pier, opening, skin, x + (side * (slit + pier)) / 2, center, face - skin / 2);
+      box("void", slit, opening, 0.03, x, center, face - skin * 0.91);
+      box("aggregate", slit + 0.16, 0.09, skin + 0.19, x, lower, face - skin / 2 + 0.05);
+      box("stone", slit + 0.22, 0.18, 0.14, x, higher + 0.01, face + 0.035, 0.87);
+      for (const jamb of [-1, 1]) {
+        for (let joint = 0; joint < 3; joint++) {
+          const edge = opening / 3;
+          box(
+            "stone",
+            0.1 + (joint % 2) * 0.08,
+            edge - 0.008,
+            0.12,
+            x + jamb * (slit / 2 + 0.032),
+            lower + (joint + 0.5) * edge,
+            face + 0.028,
+            0.86 + 0.13 * kit.next(),
+          );
+        }
+      }
+    }
+  }
+  const cornice = crest - 0.64;
+  box("stone", width + 0.08, 0.21, 0.29, 0, cornice + 0.19, face + 0.03);
+  box("aggregate", width + 0.33, 0.11, 0.34, 0, cornice + 0.35, face + 0.055);
+  const corbels = Math.max(4, Math.floor(width / 1.14));
+  for (let i = 0; i < corbels; i++) {
+    const x = width * ((i + 0.5) / corbels - 0.5);
+    box("stone", 0.27, 0.54, 0.41, x, cornice - 0.09, face + 0.04, 0.84 + kit.next() * 0.16);
+    box("aggregate", 0.34, 0.13, 0.45, x, cornice + 0.18, face + 0.078);
+  }
+}
 export function landmark(
   kit: NarvaMesh,
   { width, height, depth }: INarvaDimensions,
@@ -427,28 +659,22 @@ export function landmark(
           );
         }
     }
-    kit.box("stone", [width - 0.36, crest - foot, depth - 0.36], [0, (crest + foot) / 2, 0]);
-    for (const side of [-1, 1]) {
-      for (let level = 0; level < 4; level++) {
-        const y = foot + ((level + 0.6) * (crest - foot)) / 4.6;
-        for (const x of [-width * 0.21, width * 0.21]) {
-          kit.box(
-            "void",
-            [width * 0.075, Math.min(1.1, crest * 0.11), 0.07],
-            [x, y, side * (depth / 2 - 0.16)],
-          );
-          kit.box(
-            "aggregate",
-            [width * 0.1, 0.095, 0.18],
-            [x, y - Math.min(0.58, crest * 0.057), side * (depth / 2 - 0.13)],
-          );
-        }
-      }
-    }
-    kit.box("stone", [width - 0.03, 0.34, depth - 0.02], [0, crest - 0.26, 0]);
+    for (const angle of [0, Math.PI]) towerFace(kit, width, depth / 2, foot, crest, angle);
+    for (const angle of [Math.PI / 2, -Math.PI / 2])
+      towerFace(kit, depth, width / 2, foot, crest, angle);
+    kit.box("stone", [width - 0.1, 0.26, depth - 0.1], [0, crest - 0.13, 0]);
     if (state !== "intact") rubble(kit, 0, depth * 0.58, width, depth * 0.65, 50);
     if (state !== "ruined") {
-      roof(kit, width + 0.17, depth + 0.18, eave - 0.02, height - eave, true);
+      roof(kit, width + 0.87, depth + 0.87, eave - 0.02, height - eave, true);
+      for (const side of [-1, 1]) {
+        kit.box("wood", [width + 0.87, 0.085, 0.16], [0, eave - 0.067, side * (depth / 2 + 0.366)]);
+        kit.box("wood", [0.16, 0.085, depth + 0.76], [side * (width / 2 + 0.366), eave - 0.067, 0]);
+        const span = depth * 0.075;
+        const y = eave + (height - eave) * 0.23;
+        kit.box("wood", [0.88, 1.22, span], [0, y, side * depth * 0.376]);
+        kit.box("void", [0.38, 0.74, 0.055], [0, y, side * (depth * 0.376 + span / 2 + 0.018)]);
+        kit.box("tile", [1.02, 0.095, span * 1.2], [0, y + 0.61, side * depth * 0.376]);
+      }
       kit.beam("steel", [-width * 0.09, height, 0], [width * 0.09, height, 0], 0.083);
       for (const x of [-width * 0.1, width * 0.1])
         kit.cylinder("steel", 0.052, height * 0.028, [x, height * 1.003, 0], 8, 0.012);

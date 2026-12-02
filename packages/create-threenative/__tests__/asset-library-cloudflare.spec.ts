@@ -10,6 +10,7 @@ const WEB_ENGINE_ID = "\0stand-in-web-engine";
 const OAK_UUID = "11111111-1111-4111-8111-111111111111";
 const COURTYARD_UUID = "22222222-2222-4222-8222-222222222222";
 const CARGO_UUID = "33333333-3333-4333-8333-333333333333";
+const NARVA_UUID = "55555555-5555-4555-8555-555555555555";
 const KAWAII_UUID = "44444444-4444-4444-8444-444444444444";
 const OAK_BYTES = Buffer.from("glTF-fake-oak-glb");
 const COURTYARD_BYTES = Buffer.from("glTF-fake-courtyard-glb");
@@ -82,6 +83,18 @@ async function startMockCloudflare(): Promise<IMockCf> {
               origin: "procedural",
               license: "MIT",
               author: "threenative",
+              byteSize: 1024,
+            },
+            {
+              id: NARVA_UUID,
+              slug: "narva-keep",
+              prompt:
+                "Limestone keep and hipped roof (Narva City Kit; Fortress; realistic, medieval, modern)",
+              tags: "narva city modular realistic medieval modern",
+              type: "model",
+              origin: "procedural",
+              license: "MIT",
+              author: "ThreeNative",
               byteSize: 1024,
             },
             {
@@ -239,6 +252,27 @@ describe("asset library cloudflare source", () => {
     expect(catalog.collections["cargo-ship"]).toBe("Cargo Ship Kit");
     expect(catalog.kinds["cloud-cargo-ship"]?.lazy).toBe(true);
     expect(catalog.collections["desert-courtyard"]).toBe("Desert Courtyard");
+    const keep = catalog.elements.find((e) => e.id === "narva-keep");
+    expect(keep).toMatchObject({
+      kind: "cloud-narva",
+      collection: "narva",
+      category: "Fortress",
+      name: "Limestone keep and hipped roof",
+      styleTags: ["realistic"],
+      settingTags: ["medieval", "modern"],
+    });
+    expect(keep?.bake).toContain('bakeNarva({ module: "narva-keep"');
+    expect(catalog.collections.narva).toBe("Narva City Kit");
+    expect(catalog.kinds["cloud-narva"]?.lazy).toBe(true);
+    const keepBake = await fetch(
+      `${base}/__assets/api/cloudflare/bake?kind=cloud-narva&id=narva-keep`,
+    );
+    expect(await keepBake.json()).toMatchObject({
+      call: expect.stringContaining(
+        'await bakeNarva({ module: "narva-keep", out: "assets/narva" });',
+      ),
+      url: `/__assets/api/cloudflare/file/${NARVA_UUID}.glb`,
+    });
     const duck = catalog.elements.find((e) => e.id === "kawaii-kawaii-duckling-l1-6005");
     expect(duck).toMatchObject({
       name: "Kawaii Duckling",

@@ -25,6 +25,12 @@ const CARGO_LABEL = "Cargo Ship Kit";
 const CARGO_META =
   /\s*\((Scenes|Hull and deck|Ship systems|Access|Interiors|Cargo); cargo-ship; [^)]*\)$/iu;
 const isCargoShip = (item: IPublicCatalogItem) => item.slug.startsWith(`${CARGO_COLLECTION}-`);
+const NARVA_COLLECTION = "narva";
+const NARVA_KIND = "cloud-narva";
+const NARVA_LABEL = "Narva City Kit";
+const NARVA_META = /\s*\((?:Narva City Kit; ([^;)]+)|([^;)]+); narva); ([^)]*)\)$/iu;
+const isNarva = (item: IPublicCatalogItem) =>
+  item.origin === "procedural" && item.slug.startsWith(`${NARVA_COLLECTION}-`);
 const SHARED_ASSETS = "shared-assets";
 
 /** PRD-950: `Label. Description (food-drink; fable-kawaii; 0.35m; market,town; urban)`, as
@@ -177,6 +183,20 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
       settingTags: ["industrial", "modern"],
     };
   }
+  if (isNarva(item)) {
+    const meta = NARVA_META.exec(item.prompt);
+    return {
+      bake: `bakeNarva({ module: "${item.slug}", out: "assets/narva" })`,
+      category: meta?.[1] ?? meta?.[2] ?? "Models",
+      collection: NARVA_COLLECTION,
+      id: item.slug,
+      kind: NARVA_KIND,
+      name: item.prompt.replace(NARVA_META, ""),
+      source: "cloudflare",
+      styleTags: ["realistic"],
+      settingTags: meta?.[3]?.split(/,\s*/u).filter((tag) => tag !== "realistic") ?? ["modern"],
+    };
+  }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
     category: categoryForSlug(item.slug),
@@ -193,11 +213,16 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
 function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
   const courtyard = items.some(isCourtyard);
   const cargoShip = items.some(isCargoShip);
+  const narva = items.some(isNarva);
+  const city = cargoShip || narva;
+  const medieval = courtyard || narva;
+  const realistic = courtyard || city;
   const elements = items.map(toAssetElement);
   const kawaii = elements.filter((element) => element.kind === KAWAII_KIND);
   const settings: Record<string, string> = {
-    ...(courtyard ? { desert: "Desert", medieval: "Medieval" } : {}),
-    ...(cargoShip ? { industrial: "Industrial", modern: "Modern" } : {}),
+    ...(courtyard ? { desert: "Desert" } : {}),
+    ...(city ? { industrial: "Industrial", modern: "Modern" } : {}),
+    ...(medieval ? { medieval: "Medieval" } : {}),
   };
   for (const tag of kawaii.flatMap((element) => element.settingTags ?? []))
     settings[tag] = titleCase(tag, " ");
@@ -206,6 +231,7 @@ function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
     collections: {
       ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
       ...(cargoShip ? { [CARGO_COLLECTION]: CARGO_LABEL } : {}),
+      ...(narva ? { [NARVA_COLLECTION]: NARVA_LABEL } : {}),
       ...(kawaii.length ? { [KAWAII_COLLECTION]: KAWAII_LABEL } : {}),
       [SHARED_ASSETS]: "Shared Assets",
     },
@@ -224,6 +250,9 @@ function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
       ...(cargoShip
         ? { [CARGO_KIND]: { lazy: true, lod: false, name: CARGO_LABEL, seed: false } }
         : {}),
+      ...(narva
+        ? { [NARVA_KIND]: { lazy: true, lod: false, name: NARVA_LABEL, seed: false } }
+        : {}),
       ...(kawaii.length
         ? { [KAWAII_KIND]: { lazy: true, lod: false, name: KAWAII_LABEL, seed: false } }
         : {}),
@@ -235,7 +264,7 @@ function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
       },
     },
     styles: {
-      ...(courtyard || cargoShip ? { realistic: "Realistic" } : {}),
+      ...(realistic ? { realistic: "Realistic" } : {}),
       ...(kawaii.length ? { stylized: "Stylized", kawaii: "Kawaii" } : {}),
     },
   };
@@ -319,7 +348,7 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
     return sendJson(res, 200, {
       bounds: { max: [1, 2, 1], min: [-1, 0, -1] },
       call:
-        isCourtyard(item) || isCargoShip(item)
+        isCourtyard(item) || isCargoShip(item) || isNarva(item)
           ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${isCourtyard(item) ? courtyardBake(item.slug) : `await ${toAssetElement(item).bake};`}`
           : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
       ms: 0,

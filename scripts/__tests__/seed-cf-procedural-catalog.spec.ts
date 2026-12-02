@@ -51,7 +51,7 @@ function terraceCornerFaces(document: Document) {
 }
 
 /** PRD-120 (Studio) AC-4 & Asset Library extension. Bakes the wolf, keeps the floor props, validates
- * every Asset Library descriptor (242 bakeable + 208 runtime kits), and proves representative GLBs
+ * every Asset Library descriptor, and proves representative GLBs
  * export self-contained under 25 MB. */
 describe("seed-cf-procedural-catalog", () => {
   it("bakes the wolf into a skinned GLB with one joint per bone", async () => {
@@ -114,7 +114,8 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(500);
+    expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(500);
 
     const combined = [
       ...core.map((s) => ({

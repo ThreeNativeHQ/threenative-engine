@@ -39,6 +39,7 @@ const finish = {
   rust: ["#756053", 0.76, "rusty_painted_metal"],
   plaster: ["#c9c4b6", 0.9, "white_rough_plaster"],
   paint: ["#a78370", 0.76, "rusty_painted_metal"],
+  frame: ["#a7aaa2", 0.78],
   glass: ["#38464e", 0.21],
   void: ["#242322", 0.96],
   wood: ["#91816b", 0.88, "rough_wood"],
@@ -152,7 +153,13 @@ export class NarvaMesh {
     return this.random / 0x100000000;
   }
 
-  add(slot: NarvaSlot, geometry: BufferGeometry, uvMetres = 2.7, shade = 1, preserveUv = false) {
+  add(
+    slot: NarvaSlot,
+    geometry: BufferGeometry,
+    uvMetres = 2.7,
+    shade: number | ((x: number, y: number, z: number) => number) = 1,
+    preserveUv = false,
+  ) {
     const position = geometry.getAttribute("position");
     const normal = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
@@ -170,7 +177,8 @@ export class NarvaMesh {
       if (!preserveUv) uv.setXY(i, u / uvMetres + phase, v / uvMetres - phase * 0.7);
       const tone = Math.min(
         1,
-        shade * (0.94 + 0.035 * Math.sin(x * 1.4 + z * 0.56 + y * 0.2 + phase)),
+        (typeof shade === "number" ? shade : shade(x, y, z)) *
+          (0.94 + 0.035 * Math.sin(x * 1.4 + z * 0.56 + y * 0.2 + phase)),
       );
       tint.set([tone, tone, tone], i * 3);
     }

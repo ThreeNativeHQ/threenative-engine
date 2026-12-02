@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
 import { bakeNarva, environmentElements } from "../src/index.js";
+import { landmark } from "../src/narva-buildings.js";
+import { NarvaMesh } from "../src/narva-kit.js";
 
 interface IGlb {
   nodes: {
@@ -131,6 +133,33 @@ describe("Narva City Kit", () => {
     expect(a.images?.length).toBeGreaterThan(0);
     expect(a.images?.every((image) => image.mimeType === "image/webp" && !image.uri)).toBe(true);
     expect(c.images ?? []).toHaveLength(0);
+  });
+
+  it("uses equal texture density on every slope of a rectangular tower roof", () => {
+    const mesh = new NarvaMesh(1, "summer");
+    const add = vi.spyOn(mesh, "add");
+    landmark(mesh, { width: 14, depth: 10, height: 26, floors: 1 }, "keep", "intact");
+    const roof = add.mock.calls.find(([slot]) => slot === "tile");
+    if (!roof) throw new Error("Missing tower roof");
+    const [, geometry, metres = 1] = roof;
+    const vertices = geometry.getAttribute("position");
+    const uv = geometry.getAttribute("uv");
+    expect(vertices.count).toBe(18);
+    for (let i = 0; i < vertices.count; i += 3) {
+      for (const [from, to] of [
+        [i, i + 1],
+        [i + 1, i + 2],
+        [i + 2, i],
+      ] as const) {
+        const length = Math.hypot(
+          vertices.getX(to) - vertices.getX(from),
+          vertices.getY(to) - vertices.getY(from),
+          vertices.getZ(to) - vertices.getZ(from),
+        );
+        const uvLength = Math.hypot(uv.getX(to) - uv.getX(from), uv.getY(to) - uv.getY(from));
+        expect(uvLength * metres).toBeCloseTo(length, 4);
+      }
+    }
   });
 
   it("rejects controls that cannot affect the model and invalid values", async () => {

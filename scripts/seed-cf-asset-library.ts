@@ -1,6 +1,6 @@
 /**
  * PRD-120 extension: bakes and exports every asset in `@threenative/procedural-environment`'s
- * Asset Library (all 14 bakeable kits + all 4 runtime kits: `stylized`, `dungeon`, `village`,
+ * Asset Library (bakeable kits and four runtime kits: `stylized`, `dungeon`, `village`,
  * `toybox`) into self-contained GLB bytes ready for `POST /ops/asset-cache/public`.
  */
 import { mkdtemp, readFile, rm } from "node:fs/promises";

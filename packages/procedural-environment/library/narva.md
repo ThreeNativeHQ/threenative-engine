@@ -2,7 +2,7 @@
 
 Build a city with editable Baltic riverside modules. The references set the architecture, materials and seasonal treatments. The riverside district uses a fictional layout.
 
-Open the Asset Library and search **Narva**. The **Narva City Kit** section shows recipe controls and the exact TypeScript call in **Docs**. The **Cloudflare** catalog provides downloadable GLBs.
+Open the Asset Library and search **Narva**. The **Narva City Kit** section shows recipe controls and the exact TypeScript call in **Docs**. The Cloudflare catalog provides downloadable GLBs under **Shared Assets**. The Narva collection groups the same modules by category.
 
 ## Snap a city together
 
@@ -36,6 +36,6 @@ await bakeNarva({
 | Customs, rail and shops | Customs canopy, office and booth, customs plaza, warehouse, single and double railway, box and tank wagons, tanks, chimney, gantry, supermarket, fuel canopy, pylon and parking |
 | Roads and dressing | Straight, bend, T-junction, crossroad, crossing and winter tiles, fence, signal, crossing sign, manhole, storm grate, guardrail, streetlight, culvert, barriers, sandbags, rubble rim, drums, crates, pallet, container and derelict vehicle shells |
 
-The summer, autumn, winter and thaw courtyard bakes pair with the road and river seasonal controls. For planted streets and hill slopes, reuse **Silver birch**, **Scots pine**, and the existing shrub and grass recipes in the Asset Library. For animated fire or smoke, use the engine's `createFire` or `createAshPlume` with a world-space emitter. The static GLBs carry the scenery and its mounting nodes.
+The summer, autumn, winter and thaw courtyard bakes pair with the road and river seasonal controls. For planted streets and hill slopes, use the kit’s **Bare silver birch** or reuse **Silver birch**, **Scots pine**, and the existing shrub and grass recipes in the Asset Library. For animated fire or smoke, use the engine's `createFire` or `createAshPlume` with a world-space emitter. The static GLBs carry the scenery and its mounting nodes.
 
 Surface scans are attributed in [credits.json](../scans/credits.json).
