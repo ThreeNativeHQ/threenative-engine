@@ -1156,6 +1156,58 @@ describe("createRenderer", () => {
     }
   });
 
+  it("uses a fresh canvas for WebGL2 after a WebGPU attempt bound its context", async () => {
+    const canvas = testCanvas();
+    const fresh = Object.assign(testCanvas(), { getContext: vi.fn(() => ({})) });
+    let bound = false;
+    Object.assign(canvas, {
+      cloneNode: () => fresh,
+      getContext: (type: string) => {
+        if (type === "webgpu") bound = true;
+        return type === "webgl2" && bound ? null : {};
+      },
+    });
+    vi.stubGlobal("navigator", { gpu: {} });
+    try {
+      const renderer = await createRenderer({
+        canvas,
+        webgpuFactory: (surface) => ({
+          init: async () => {
+            surface.getContext("webgpu");
+            throw new Error("WebGPU init failed");
+          },
+        }),
+        webgl2Factory: (surface) => {
+          if (!surface.getContext("webgl2")) throw new Error("canvas already bound");
+          return { domElement: surface, render: () => undefined, setSize: () => undefined };
+        },
+      });
+      expect(renderer.domElement).toBe(fresh);
+      renderer.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refuses a missing WebGL2 context before init and preserves the web-engine reason", async () => {
+    const canvas = Object.assign(testCanvas(), { getContext: vi.fn(() => null) });
+    const webgpuFactory = vi.fn(() => {
+      throw new TypeError("Cannot read properties of null (reading 'getExtension')");
+    });
+    vi.stubGlobal("__tnWebEngineFallback", "WebGPU adapter refused on this browser");
+    try {
+      await expect(createRenderer({ canvas, webgpuFactory })).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringMatching(
+          /^TN_NO_RENDERER: .* WebGPU failed: WebGPU adapter refused on this browser/u,
+        ),
+      });
+      expect(webgpuFactory).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("forces WebGPURenderer's WebGL2 backend and reports TN_RENDERER_FALLBACK when web-engine fallback ran", async () => {
     const canvas = testCanvas();
     const lines: string[] = [];

@@ -2100,7 +2100,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   if (!Number.isFinite(resolutionScale) || resolutionScale <= 0)
     throw new Error("renderer.resolutionScale must be finite and positive.");
   const applied = { height: 1, width: 1 };
-  const canvas = options.canvas ?? source?.createCanvas() ?? newPageCanvas();
+  let canvas = options.canvas ?? source?.createCanvas() ?? newPageCanvas();
   // An intrinsic canvas follows its width/height attributes. Scaling that buffer then changes
   // clientWidth, so ResizeObserver scales it again until it is one pixel. Own the layout only
   // for the browser canvas we created; supplied canvases and platform surfaces own theirs.
@@ -2128,15 +2128,15 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   let renderer: IRendererLike | undefined;
   // Why WebGPU did not start, when it was tried: the boot failure must name it, or a fault in the
   // WebGPU path (PRD-752: a DOM-only canvas call in a worker) reads as a device without WebGPU.
-  let webgpuFailure: string | undefined;
+  const webEngineFallback = (globalThis as { __tnWebEngineFallback?: unknown })
+    .__tnWebEngineFallback;
+  let webgpuFailure = typeof webEngineFallback === "string" ? webEngineFallback : undefined;
   // The instance the WebGPU attempt built, held outside the try: a start that failed in `init()`
   // keeps it, and a facade that failed still holds the page's one renderer slot until it is released.
   let opening: RendererInstance | undefined;
 
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
-  const webEngineFallback = (globalThis as { __tnWebEngineFallback?: unknown })
-    .__tnWebEngineFallback;
   const hasWebGpuApi = source?.hasWebGPU() ?? "gpu" in (globalThis.navigator ?? {});
   const forceWebGL =
     typeof webEngineFallback === "string" ||
@@ -2145,6 +2145,27 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       options.webgpuFactory === undefined &&
       options.webgl2Factory === undefined);
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
+  const webglContext = (): WebGL2RenderingContext | null | undefined =>
+    canvas.getContext?.("webgl2", { alpha: true, antialias: rendererParameters.antialias });
+  let replacedCanvas: HTMLCanvasElement | undefined;
+  const prepareWebglContext = (): WebGL2RenderingContext | undefined => {
+    const context = webglContext();
+    if (context !== null) return context;
+    if (replacedCanvas === undefined) {
+      const previous = canvas;
+      const replacement =
+        typeof previous.cloneNode === "function"
+          ? (previous.cloneNode(false) as HTMLCanvasElement)
+          : (source?.createCanvas() ?? newPageCanvas());
+      if (replacement !== previous) {
+        canvas = replacement;
+        replacedCanvas = previous;
+        const freshContext = webglContext();
+        if (freshContext != null) return freshContext;
+      }
+    }
+    throw new Error("WebGL2 context unavailable.");
+  };
   const webgpuParameters = forceWebGL
     ? { ...rendererParameters, forceWebGL: true }
     : rendererParameters;
@@ -2157,16 +2178,29 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
     }
     opening = undefined;
     try {
+      const context = forceWebGL ? prepareWebglContext() : undefined;
       const raw = options.webgpuFactory
         ? await options.webgpuFactory(canvas, webgpuParameters)
         : await import("three/webgpu").then(async (webgpu) => {
             // Two Sided Foliage lets the sun through on three's lit node materials too (PRD-643).
             (await import("./render/two-sided-foliage.js")).installFoliageTransmission(webgpu);
-            return new webgpu.WebGPURenderer({
+            const instance = new webgpu.WebGPURenderer({
               canvas,
+              context,
               ...webgpuParameters,
               ...(forceWebGL ? {} : await adapterTextureLimits()),
             });
+            // Three's implicit fallback uses the same canvas even after WebGPU acquired it.
+            const backend = instance as typeof instance & {
+              _getFallback?: (cause: unknown) => unknown;
+            };
+            const fallback = backend._getFallback;
+            if (typeof fallback === "function")
+              backend._getFallback = (cause) => {
+                if (webglContext() === null) throw cause;
+                return fallback.call(instance, cause);
+              };
+            return instance;
           });
       const instance = raw as RendererInstance;
       opening = instance;
@@ -2222,7 +2256,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       const outOfMemory = GPU_MEMORY_EXHAUSTED.test(message);
       if (/^TN_(?:WASM|NATIVE|ABI)_/u.test(message) && !deviceFault.test(message) && !outOfMemory)
         throw error;
-      webgpuFailure = message;
+      if (typeof webEngineFallback !== "string") webgpuFailure = message;
       renderer = undefined;
       if (!outOfMemory) break;
     }
@@ -2231,10 +2265,11 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   if (renderer === undefined) {
     let raw: RendererInstance;
     try {
+      const context = prepareWebglContext();
       raw = (
         options.webgl2Factory
           ? options.webgl2Factory(canvas, rendererParameters)
-          : new (await import("three")).WebGLRenderer({ canvas, ...rendererParameters })
+          : new (await import("three")).WebGLRenderer({ canvas, context, ...rendererParameters })
       ) as RendererInstance;
     } catch (error) {
       // The Wasm facade refuses WebGLRenderer even when the browser supports WebGL2.
@@ -2253,9 +2288,12 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
         : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
-      throw new Error(
-        `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
-        { cause: error },
+      throw Object.assign(
+        new Error(
+          `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
+          { cause: error },
+        ),
+        { code: "TN_NO_RENDERER" as const },
       );
     }
     const alphaAntialiasing = arm(raw);
@@ -2276,6 +2314,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       report(`TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${webgpuFailure}`);
   }
 
+  replacedCanvas?.replaceWith?.(renderer.domElement);
   const resizing = addResizeHandling(renderer, source, state, pixelRatio);
   reapply.resize = resizing.resize;
   const stopResize = resizing.stop;
