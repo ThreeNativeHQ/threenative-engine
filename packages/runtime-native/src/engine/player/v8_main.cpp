@@ -77,7 +77,10 @@
 
 namespace mystral::js { std::unique_ptr<Engine> createV8Engine(); }
 #if !defined(TN_PS4)
-namespace mystral::platform { void postDesktopTelemetry(std::string body); }
+namespace mystral::platform {
+bool readDesktopTelemetryEnvironment(const char*& telemetry, const char*& doNotTrack);
+void postDesktopTelemetry(std::string body);
+}
 #endif
 #if TN_PLAYER_CANVAS2D
 #include "mystral/canvas/canvas2d.h"
@@ -1578,19 +1581,19 @@ bool V8Game::start(const std::string& path, std::string& error) {
     mystral::platform::installCrashHandlers();
 
     constexpr std::string_view productionMarker = "globalThis.__TN_BUILD_ID__ = \"desktop\";";
-    const char* devMode = std::getenv("DEV_MODE");
-    const bool dev = !bundleSource.starts_with(productionMarker) && devMode && devMode[0] &&
-        std::strcmp(devMode, "0") != 0 && std::strcmp(devMode, "false") != 0;
-    if (dev) {
+    const char* telemetry = nullptr;
+    const char* doNotTrack = nullptr;
+    if (!bundleSource.starts_with(productionMarker) &&
+        mystral::platform::readDesktopTelemetryEnvironment(telemetry, doNotTrack)) {
         const auto global = ctx->Global();
         if (!previousCrash.empty())
             global->Set(ctx, v8str(isolate_, "__tnPreviousCrash"), v8str(isolate_, previousCrash)).Check();
         const auto env = v8::Object::New(isolate_);
         env->Set(ctx, v8str(isolate_, "DEV_MODE"), v8str(isolate_, "true")).Check();
-        for (const char* flag : {"TN_TELEMETRY", "DO_NOT_TRACK"}) {
-            if (const char* value = std::getenv(flag); value && value[0])
-                env->Set(ctx, v8str(isolate_, flag), v8str(isolate_, value)).Check();
-        }
+        if (telemetry && telemetry[0])
+            env->Set(ctx, v8str(isolate_, "TN_TELEMETRY"), v8str(isolate_, telemetry)).Check();
+        if (doNotTrack && doNotTrack[0])
+            env->Set(ctx, v8str(isolate_, "DO_NOT_TRACK"), v8str(isolate_, doNotTrack)).Check();
         const auto process = global->Get(ctx, v8str(isolate_, "process")).ToLocalChecked().As<v8::Object>();
         process->Set(ctx, v8str(isolate_, "env"), env).Check();
         global->Set(ctx, v8str(isolate_, "__tnPostTelemetry"), v8::Function::New(ctx,

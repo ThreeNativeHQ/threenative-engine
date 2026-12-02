@@ -416,25 +416,28 @@ interface IFogExposureControl {
   state: Record<string, unknown>;
 }
 
+/** One arm of the joint control: a complete capture, and exposure installed exactly when asked. */
+function assertFogExposureControl(name: string, arm: IFogExposureControl | undefined): void {
+  if (arm === undefined || arm.pixels.length === 0 || arm.pixels.length % 4 !== 0)
+    throw new Error(`Missing complete joint control: ${name}`);
+  const enabled = ["exposure", "both", "repeat"].includes(name);
+  if (arm.state.exposureEnabled !== enabled || arm.state.exposureApplied !== enabled)
+    throw new Error(`Exposure installation control mismatch: ${name}`);
+  if (
+    enabled &&
+    (arm.state.exposureMeasured !== true ||
+      arm.state.exposureSettled !== true ||
+      !Number.isFinite(arm.state.exposureLuminance) ||
+      Number(arm.state.exposureLuminance) <= 0 ||
+      !Number.isFinite(arm.state.exposureStops))
+  )
+    throw new Error(`Missing finite settled GPU exposure: ${name}`);
+}
+
 /** Joint effects must exceed their own repeated-capture noise, not a tuned visual floor. */
 export function qualifyFogExposureControls(controls: Record<string, IFogExposureControl>) {
-  for (const name of ["off", "fog", "exposure", "both", "repeat"]) {
-    const arm = controls[name];
-    if (arm === undefined || arm.pixels.length === 0 || arm.pixels.length % 4 !== 0)
-      throw new Error(`Missing complete joint control: ${name}`);
-    const enabled = ["exposure", "both", "repeat"].includes(name);
-    if (arm.state.exposureEnabled !== enabled || arm.state.exposureApplied !== enabled)
-      throw new Error(`Exposure installation control mismatch: ${name}`);
-    if (
-      enabled &&
-      (arm.state.exposureMeasured !== true ||
-        arm.state.exposureSettled !== true ||
-        !Number.isFinite(arm.state.exposureLuminance) ||
-        Number(arm.state.exposureLuminance) <= 0 ||
-        !Number.isFinite(arm.state.exposureStops))
-    )
-      throw new Error(`Missing finite settled GPU exposure: ${name}`);
-  }
+  for (const name of ["off", "fog", "exposure", "both", "repeat"])
+    assertFogExposureControl(name, controls[name]);
   const both = controls.both?.pixels;
   if (both === undefined) throw new Error("Both-enabled control missing.");
   const difference = (name: string) => {
