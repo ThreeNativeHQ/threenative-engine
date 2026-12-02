@@ -8,26 +8,26 @@ targets could not be built and are named below.
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
 | `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1467 | 1300 | 88.62% |
+| `src/audio/` | 1467 | 1295 | 88.28% |
 | `src/canvas/` | 1335 | 1113 | 83.37% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
 | `src/engine/` | 50752 | 42715 | 84.16% |
 | `src/fs/` | 235 | 189 | 80.43% |
 | `src/http/` | 410 | 377 | 91.95% |
 | `src/js/` | 2838 | 2230 | 78.58% |
-| `src/platform/` | 1541 | 1069 | 69.37% |
+| `src/platform/` | 1617 | 1094 | 67.66% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2441 | 1870 | 76.61% |
+| `src/runtime.cpp` | 2449 | 1877 | 76.64% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 254 | 210 | 82.68% |
-| `src/webgpu/` | 10055 | 7736 | 76.94% |
-| `src/webtransport/` | 1391 | 1078 | 77.50% |
+| `src/webgpu/` | 10055 | 7724 | 76.82% |
+| `src/webtransport/` | 1391 | 1069 | 76.85% |
 | `src/workers/` | 615 | 524 | 85.20% |
-| **TOTAL** | **76138** | **62610** | **82.23%** |
+| **TOTAL** | **76222** | **62616** | **82.15%** |
 
-Source digest: `sha256:6568595418ea73b734f84c14c12ec5d392472c4f0eee90649d632e27f5584fea`
+Source digest: `sha256:b0c7ae3687a5faebf6ceaf26ff2606f5e9a4aa2489e46f3a74332839f8dbf3ea`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -70,6 +70,7 @@ change requires this opt-in command to refresh the record.
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`
 - `src/platform/android_main.cpp`
+- `src/platform/desktop_telemetry.cpp`
 - `src/platform/ps4_main.cpp`
 - `src/platform/surface_android.cpp`
 - `src/platform/surface_metal.mm`

@@ -443,4 +443,14 @@ describe("telemetry", () => {
     );
     expect(sent().map((event) => event.message)).toEqual([fault]);
   });
+
+  it("deduplicates startup wrappers that clip the same long cause at different offsets", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    const reason = "missing mesh in long dependency chain ".repeat(20);
+    console.error(`TN_SCENE_LOAD_FAILED: Scene 'forest' failed to load: ${reason}`);
+    console.error(`TN_STARTUP_FAILED: ${reason}`);
+    console.error(`TN_START_FAILED: The game failed to start: ${reason}`);
+    expect(sent().map((event) => event.code)).toEqual(["TN_SCENE_LOAD_FAILED"]);
+  });
 });

@@ -305,14 +305,14 @@ function rendererCause(text: string): string {
     : reason;
 }
 
-/** Match the actual scene error across the startup wrappers, even when a rejection repeats it. */
+/** Match a common prefix of the cause because each startup wrapper consumes a different scan length. */
 function repeatsStartupFault(state: ISession, code: string, text: string): boolean {
   if (code !== "TN_SCENE_LOAD_FAILED" && code !== "TN_STARTUP_FAILED" && code !== "TN_START_FAILED")
     return false;
   const reason =
-    /\bTN_(SCENE_LOAD_FAILED|STARTUP_FAILED|START_FAILED): (?:Scene '[^\n]*?' failed to load: |The game failed to start: )?(.+)/su.exec(
-      text,
-    )?.[2];
+    /\bTN_(SCENE_LOAD_FAILED|STARTUP_FAILED|START_FAILED): (?:Scene '[^\n]*?' failed to load: |The game failed to start: )?(.+)/su
+      .exec(text)?.[2]
+      ?.slice(0, MAX_MESSAGE);
   if (reason === undefined) return false;
   if (code !== "TN_SCENE_LOAD_FAILED" && state.startupFaults.has(reason)) return true;
   state.startupFaults.add(reason);
