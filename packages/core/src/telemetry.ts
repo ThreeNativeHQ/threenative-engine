@@ -18,10 +18,12 @@
  */
 import { type ILaunchFlagSpec, readLaunchFlag } from "./debug.js";
 import { isDevLaunch } from "./game-dev-tools.js";
+import { CONSOLE_MARKER } from "./generated/console-markers.js";
 import { getPlatform } from "./platform.js";
 import { CORE_VERSION } from "./version.js";
 
 const ENDPOINT = "https://threenative.com/api/telemetry";
+const ENDPOINT_ORIGIN = new URL(ENDPOINT).origin;
 /** The engine's marker vocabulary: `TN_SCENE_WARNING`, `TN_ASSET_FAILED`, … */
 const MARKER = /\bTN_[A-Z0-9_]+/u;
 const SESSION_START = "TN_SESSION_START";
@@ -29,13 +31,15 @@ const PREVIOUS_CRASH = "TN_NATIVE_CRASH_PREVIOUS";
 const BREADCRUMB =
   /^signal=[1-9]\d{0,2} version=(\d{1,6}\.\d{1,6}\.\d{1,6}) platform=(linux|macos|windows) utc=[1-9]\d{0,11}$/u;
 // Dev diagnostics the engine prints on purpose: they carry a `TN_` marker without being a fault,
-// so reporting them spent a session's budget on noise (PRD-951).
+// so reporting them spent a session's budget on noise (PRD-951). The two the perf tooling parses come
+// from the generated table: a hand-typed copy of a parsed marker drifts, and console-markers.spec.ts
+// fails on it.
 const NON_FAULT_MARKERS = new Set([
   "TN_STARTUP_OFFSCREEN_BYTES",
   "TN_ASSET_UNUSED",
-  "TN_BRIDGE_CENSUS",
+  CONSOLE_MARKER.bridgeCensus,
   "TN_PROGRAM_LATE",
-  "TN_FRAME_BUDGET",
+  CONSOLE_MARKER.frameBudget,
 ]);
 const MAX_EVENTS = 50;
 const MAX_MESSAGE = 200;
@@ -151,6 +155,20 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     typeof globalValue("__httpRequestAsync") !== "function"
   ) {
     console.info("TN_TELEMETRY off (no network)");
+    return;
+  }
+  // A cross-origin-isolated page only accepts a cross-origin response that carries
+  // `Cross-Origin-Resource-Policy`, and the endpoint does not send one. The blocked beacon is not
+  // silent: the browser logs `net::ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep`
+  // as a console error, which fails every `noConsoleErrors` playtest lane and any page that reports
+  // its own console (tests/browser/hot-reload.spec.ts, 2026-12-02). A page the platform cannot
+  // deliver from says so once instead of spending its session on beacons that never arrive.
+  const page = globalThis as {
+    readonly crossOriginIsolated?: boolean;
+    readonly location?: { readonly origin?: string };
+  };
+  if (page.crossOriginIsolated === true && page.location?.origin !== ENDPOINT_ORIGIN) {
+    console.info("TN_TELEMETRY off (cross-origin isolation)");
     return;
   }
   const firstInstall = session === undefined;
