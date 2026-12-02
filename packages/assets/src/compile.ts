@@ -61,7 +61,13 @@ import type {
 } from "./compile-types.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
 import { formatModelDedupe, groupModelSources } from "./content/model-dedupe.js";
-import { modelCookCache, readModelCook, restoreModelCook, writeModelCook } from "./cook-cache.js";
+import {
+  modelCookCache,
+  readModelCook,
+  remoteModelCook,
+  restoreModelCook,
+  writeModelCook,
+} from "./cook-cache.js";
 import type { IAssetHealthInput } from "./health.js";
 import { formatHealthReport, runHealthReport } from "./health.js";
 import { readTextureQuality } from "./image-quality.js";
@@ -601,6 +607,10 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
       : undefined;
 
   const cookCacheRoot = process.env.THREENATIVE_COOK_CACHE_DIR;
+  const remoteCook = remoteModelCook(
+    process.env.THREENATIVE_COOK_CACHE_URL,
+    process.env.THREENATIVE_COOK_CACHE_TOKEN,
+  );
 
   /** Publish authored data with the target's vertex layout. */
   const cookOne = async (logical: string): Promise<ICookedModel> => {
@@ -616,7 +626,9 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
       .slice(0, 8);
     const names = terrainWorld ? terrainPassNames : passNames;
     const cache =
-      cookCacheRoot && layout.builtinRegistry && path.extname(logical).toLowerCase() === ".glb"
+      (cookCacheRoot || remoteCook) &&
+      layout.builtinRegistry &&
+      path.extname(logical).toLowerCase() === ".glb"
         ? modelCookCache(
             cookCacheRoot,
             logical,
@@ -638,7 +650,10 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
         : await reusableEntry(layout.outputRoot, logical, digest, previousEntry);
     let reusedEntry = previousEntry;
     if (reusable === undefined && cache !== undefined) {
-      const cached = await readModelCook(cache, digest);
+      const local = await readModelCook(cache, digest);
+      const cached = local ?? (await remoteCook?.read(cache, digest));
+      if (local === undefined && cached !== undefined)
+        await writeModelCook(cache, cached.entry, cached.outputs);
       if (cached !== undefined) {
         await recordPendingOutputs(cached.outputs.map((output) => output.path));
         await restoreModelCook(layout.outputRoot, cached.outputs);
@@ -771,11 +786,14 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
         await rm(temporary, { force: true }).catch(() => undefined);
       }
     }
-    if (cache !== undefined)
-      await writeModelCook(cache, entry, [
+    if (cache !== undefined) {
+      const outputs = [
         { buffer: applied.buffer, path: entry.output },
         ...auxiliaryOutputs.map((output) => ({ buffer: output.buffer, path: output.output })),
-      ]);
+      ];
+      await writeModelCook(cache, entry, outputs);
+      await remoteCook?.write(cache, entry, outputs);
+    }
     written += 1;
     return { auxiliary, entry, lightmap, measured };
   };
