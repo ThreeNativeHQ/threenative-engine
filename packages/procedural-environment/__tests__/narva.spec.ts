@@ -135,6 +135,20 @@ describe("Narva City Kit", () => {
     expect(c.images ?? []).toHaveLength(0);
   });
 
+  it("assembles customs and commercial lots beside connected district roads", async () => {
+    const out = await makeTempDir("tn-narva-assembly");
+    const [district] = await bakeNarva({
+      module: "narva-riverside-district",
+      finish: "solid",
+      out,
+    });
+    if (!district) throw new Error("Missing district assembly");
+    const model = await glb(district.path);
+    expect(position(model, "narva-customs-plaza")).toEqual([-91, 5, -30]);
+    expect(position(model, "narva-fuel-canopy")).toEqual([104, 5, -13]);
+    expect(socket(model, "narva-riverside-district")?.extras?.tileMetres).toBe(40);
+  });
+
   it("uses equal texture density on every slope of a rectangular tower roof", () => {
     const mesh = new NarvaMesh(1, "summer");
     const add = vi.spyOn(mesh, "add");

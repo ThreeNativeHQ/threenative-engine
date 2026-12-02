@@ -1,6 +1,7 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  DodecahedronGeometry,
   ExtrudeGeometry,
   Float32BufferAttribute,
   Shape,
@@ -628,6 +629,84 @@ function towerFace(
     box("aggregate", 0.34, 0.13, 0.45, x, cornice + 0.18, face + 0.078);
   }
 }
+function towerDormers(kit: NarvaMesh, width: number, depth: number, eave: number, rise: number) {
+  const half = Math.min(1.24, width * 0.15);
+  const spring = half * 1.47;
+  const peak = spring + half * 0.87;
+  const projection = depth * 0.24;
+  const face = depth * 0.43;
+  const sill = eave + rise * (1 - face / (depth / 2 + 0.435)) - spring * 0.12;
+  for (const sign of [-1, 1]) {
+    profile(
+      kit,
+      "wood",
+      [
+        [-half, 0],
+        [half, 0],
+        [half, spring],
+        [0, peak],
+        [-half, spring],
+      ],
+      projection,
+      sill,
+      sign * (face - projection / 2),
+    );
+    const front = sign * face;
+    kit.box("frame", [half * 1.08, spring * 0.92, 0.16], [0, sill + spring * 0.52, front]);
+    kit.box(
+      "void",
+      [half * 0.81, spring * 0.69, 0.08],
+      [0, sill + spring * 0.53, front + sign * 0.072],
+    );
+    kit.box(
+      "wood",
+      [half * 0.12, spring * 0.7, 0.12],
+      [0, sill + spring * 0.54, front + sign * 0.093],
+    );
+    kit.box(
+      "aggregate",
+      [half * 1.23, 0.075, 0.23],
+      [0, sill + spring * 0.13, front + sign * 0.076],
+    );
+    const run = half + 0.13;
+    const riseAbove = peak - spring;
+    const length = Math.hypot(run, riseAbove);
+    for (const side of [-1, 1]) {
+      const slope = new BoxGeometry(length + 0.06, 0.105, projection + 0.42)
+        .rotateZ(-side * Math.atan2(riseAbove, run))
+        .translate(
+          (side * run) / 2,
+          sill + (peak + spring) / 2 + 0.08,
+          sign * (face - projection / 2),
+        );
+      kit.add("tile", slope, 2.1);
+    }
+  }
+}
+
+function towerPlinth(kit: NarvaMesh, width: number, depth: number, height: number) {
+  for (const turn of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const side = Math.cos(turn) ** 2 > 0.5;
+    const span = side ? width : depth;
+    const face = (side ? depth : width) / 2;
+    const count = Math.ceil(span / 0.78);
+    for (let course = 0; course < 3; course++) {
+      const pitch = span / count;
+      for (let i = 0; i < count; i++) {
+        const x = ((i + 0.5) / count - 0.5) * span + (kit.next() - 0.5) * pitch * 0.24;
+        const y = height * (0.16 + 0.29 * course + kit.next() * 0.15);
+        const z = face - 0.15 - course * 0.055;
+        const block = new DodecahedronGeometry(1, 0)
+          .rotateY(kit.next() * 0.7)
+          .scale(pitch * (0.49 + kit.next() * 0.13), height * 0.24, 0.32)
+          .translate(x, y, z)
+          .rotateY(turn);
+        kit.add("stone", block, 2.7, 0.38 + kit.next() * 0.34);
+      }
+    }
+  }
+}
+
 export function landmark(
   kit: NarvaMesh,
   { width, height, depth }: INarvaDimensions,
@@ -638,6 +717,7 @@ export function landmark(
   const foot = Math.min(0.42, height * 0.08);
   kit.box("stone", [width, foot, depth], [0, foot / 2, 0]);
   if (tower) {
+    towerPlinth(kit, width, depth, Math.min(1.35, height * 0.068));
     const eave = height * 0.74;
     const crest = state === "ruined" ? eave * 0.64 : eave;
     const quoins = Math.ceil(crest / 0.63);
@@ -669,12 +749,8 @@ export function landmark(
       for (const side of [-1, 1]) {
         kit.box("wood", [width + 0.87, 0.085, 0.16], [0, eave - 0.067, side * (depth / 2 + 0.366)]);
         kit.box("wood", [0.16, 0.085, depth + 0.76], [side * (width / 2 + 0.366), eave - 0.067, 0]);
-        const span = depth * 0.075;
-        const y = eave + (height - eave) * 0.23;
-        kit.box("wood", [0.88, 1.22, span], [0, y, side * depth * 0.376]);
-        kit.box("void", [0.38, 0.74, 0.055], [0, y, side * (depth * 0.376 + span / 2 + 0.018)]);
-        kit.box("tile", [1.02, 0.095, span * 1.2], [0, y + 0.61, side * depth * 0.376]);
       }
+      towerDormers(kit, width, depth, eave, height - eave);
       kit.beam("steel", [-width * 0.09, height, 0], [width * 0.09, height, 0], 0.083);
       for (const x of [-width * 0.1, width * 0.1])
         kit.cylinder("steel", 0.052, height * 0.028, [x, height * 1.003, 0], 8, 0.012);

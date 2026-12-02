@@ -351,6 +351,7 @@ interface IResolvedNarva {
 }
 
 export function narvaDefaultSeason(id: string) {
+  if (id === "riverside-district") return "thaw";
   return narvaSeasons.find((season) => id.endsWith(`-${season}`)) ?? "summer";
 }
 
@@ -474,13 +475,15 @@ const customs: Placement[] = [
 ];
 const district: Placement[] = [
   ...[-40, 0, 40].flatMap((z): Placement[] => [
-    ["ground-tile", -52, 4.86, z],
-    ["ground-tile", 52, 4.86, z],
-    ["ground-tile", 92, 4.86, z],
-    ["ground-tile", 132, 4.86, z],
+    ["ground-tile", -52, 4.994, z],
+    ["ground-tile", 52, 4.994, z],
+    ["ground-tile", 92, 4.994, z],
+    ["ground-tile", 132, 4.994, z],
   ]),
-  ["ground-tile", 92, 4.86, 80],
-  ["ground-tile", 132, 4.86, 80],
+  ["ground-tile", -92, 4.994, -40],
+  ["ground-tile", -92, 4.994, 0],
+  ["ground-tile", 92, 4.994, 80],
+  ["ground-tile", 132, 4.994, 80],
   ["river", 0, 0, -40],
   ["river", 0, 0, 0],
   ["river", 0, 0, 40],
@@ -492,16 +495,21 @@ const district: Placement[] = [
   ["river-bank", 26, 0, 40, Math.PI],
   ["bridge-pier", 0, 0, 0, Math.PI / 2],
   ["road-straight", -40, 5, 0, Math.PI / 2],
+  ["road-cross", -80, 5, 0],
+  ["customs-plaza", -91, 5, -30],
+  ["crossing-sign", -87, 5, -9],
+  ["streetlight", -73.5, 5, -10],
+  ["streetlight", -86.7, 5, 6],
   ["road-cross", 40, 5, 0],
   ["road-straight", 80, 5, 0, Math.PI / 2],
   ["road-straight", 40, 5, 40],
   ["road-crossing", 40, 5, -40],
-  ["courtyard", 66, 4.97, 26],
-  ["courtyard-damaged", 66, 4.97, -26],
-  ["parking", 106, 4.99, 26],
-  ["parking", 106, 4.99, -26],
-  ["courtyard", -52, 4.97, -26],
-  ["courtyard", -52, 4.97, 26],
+  ["courtyard", 66, 5.006, 26],
+  ["courtyard-damaged", 66, 5.006, -26],
+  ["parking", 106, 5.003, 26],
+  ["parking", 106, 5.003, -26],
+  ["courtyard", -52, 5.006, -26],
+  ["courtyard", -52, 5.006, 26],
   ["keep", -49, 5, 33],
   ["turret", -36, 5, 13],
   ["gatehouse", -44.5, 5, 13],
