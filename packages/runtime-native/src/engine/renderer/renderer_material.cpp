@@ -318,6 +318,21 @@ Renderer::MaterialTexture::Key Renderer::materialTextureKey(const Texture& textu
 }
 
 WGPUTexture Renderer::createMaterialTexture(const MaterialTexture::Key& key) {
+    const auto& limits = deviceLimits();
+    const uint32_t limit = key.volume ? limits.maxTextureDimension3D : limits.maxTextureDimension2D;
+    const uint32_t layerLimit = key.volume ? limit : limits.maxTextureArrayLayers;
+    if (key.width == 0 || key.height == 0 || key.depth == 0 || key.width > limit ||
+        key.height > limit || key.depth > layerLimit)
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: texture dimensions exceed device limits or are zero");
+    if (key.levels == 0 || key.levels > mipLevelCount(key.width, std::max(key.height, key.volume ? key.depth : 1u)))
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: mip level count exceeds texture dimensions or is zero");
+    if (key.cube && (key.depth != 6 || key.width != key.height))
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: a cube texture needs six square layers");
+    if ((key.usage & WGPUTextureUsage_RenderAttachment) != 0 &&
+        key.format != WGPUTextureFormat_RGBA8Unorm && key.format != WGPUTextureFormat_RGBA8UnormSrgb &&
+        key.format != WGPUTextureFormat_RGBA16Float && key.format != WGPUTextureFormat_RGBA32Float &&
+        key.format != WGPUTextureFormat_Depth32Float)
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: format does not support render attachments");
     WGPUTextureDescriptor desc = {};
     desc.dimension = key.volume ? WGPUTextureDimension_3D : WGPUTextureDimension_2D;
     desc.size = {key.width, key.height, key.depth};
@@ -326,6 +341,7 @@ WGPUTexture Renderer::createMaterialTexture(const MaterialTexture::Key& key) {
     desc.mipLevelCount = key.levels;
     desc.sampleCount = 1;
     const WGPUTexture texture = wgpuDeviceCreateTexture(device_, &desc);
+    if (!texture) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: texture allocation returned no handle");
     // GpuResources::createTexture counts the handles it owns; a material map never passes through it, so
     // `?tnDebug=1` would report every one of these as zero bytes allocated and zero uploaded.
     waste::debugAdd(waste::counters().textureCreatedBytes, key.bytes());
@@ -494,6 +510,29 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     MaterialTexture& record = textures_->records[texture.ident.value()];
     if (record.view != nullptr && record.version == texture.version()) return &record;
     const MaterialTexture::Key key = materialTextureKey(texture);
+    if (texture.imageSource->mipmapFormat != 0) {
+        const uint32_t resident = texture.residentLevel();
+        const auto& mips = texture.mipmaps;
+        if (std::any_of(mips.begin(), mips.begin() + resident, [](const auto& mip) { return !mip.data.empty(); }))
+            throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: compressed levels must be resident from the coarsest level");
+        if (texture.compressed()) {
+            if (key.levels > mipLevelCount(key.width, key.height) || key.width % 4 != 0 || key.height % 4 != 0 ||
+                key.array || key.volume || key.cube)
+                throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: invalid compressed 2D texture dimensions or level count");
+            const bool bc7 = texture.imageSource->mipmapFormat == kTextureBC7Format;
+            if (!wgpuDeviceHasFeature(device_, bc7 ? WGPUFeatureName_TextureCompressionBC : WGPUFeatureName_TextureCompressionETC2))
+                throw std::runtime_error(std::string("TN_NATIVE_TEXTURE_UNSUPPORTED: ") + (bc7 ? "BC7" : "ETC2") +
+                                         " needs the device feature " + (bc7 ? "texture-compression-bc" : "texture-compression-etc2"));
+            for (uint32_t i = resident; i < key.levels; ++i) {
+                const auto& mip = mips[i];
+                const uint32_t width = std::max(1u, key.width >> i), height = std::max(1u, key.height >> i);
+                const uint64_t bytes = ((uint64_t(width) + 3) / 4) * ((uint64_t(height) + 3) / 4) * 16;
+                if (mip.width != width || mip.height != height || mip.data.size() != bytes)
+                    throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: invalid compressed payload at level " +
+                                             std::to_string(i));
+            }
+        }
+    }
     // three's `needsUpdate` on the same extent writes into the texture that is already here: its view, its
     // sampler, every bind group that bound them and every recorded bundle stay valid. Releasing the record
     // instead builds a new texture whose view can reuse the old one's address, so every group and bundle made
@@ -504,12 +543,15 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                         : key.cube ? WGPUTextureViewDimension_Cube
                         : key.array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         // A compressed texture samples from its finest resident level: streaming writes the finer ones later.
-        record.viewBase = texture.compressed() ? texture.residentLevel() : 0;
-        view.baseMipLevel = record.viewBase;
-        view.mipLevelCount = key.levels - record.viewBase;
-        view.arrayLayerCount = key.array ? key.depth : 1;
+        view.baseMipLevel = texture.compressed() ? texture.residentLevel() : 0;
+        view.mipLevelCount = key.levels - view.baseMipLevel;
+        view.arrayLayerCount = key.array || key.cube ? key.depth : 1;
         view.format = key.format;
-        record.view = wgpuTextureCreateView(record.texture, &view);
+        const auto next = wgpuTextureCreateView(record.texture, &view);
+        if (!next) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: texture view allocation returned no handle");
+        if (record.view) wgpuTextureViewRelease(record.view);
+        record.view = next;
+        record.viewBase = view.baseMipLevel;
     };
     if (record.view != nullptr && record.key == key && key.updatesInPlace()) {
         if (texture.compressed()) {
@@ -520,7 +562,6 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             if (texture.residentLevel() != record.viewBase) {
                 // A finer level is resident: same texture, a view that reaches it. Groups holding the old view drop.
                 texturesChanged();
-                wgpuTextureViewRelease(record.view);
                 createView();
             }
         } else {
@@ -533,9 +574,14 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     record.release();
     if (key.kind != MaterialTexture::kNone) {
         record.texture = createMaterialTexture(key);
-        if (key.kind != MaterialTexture::kStorage) uploadMaterialTexture(record.texture, texture, key);
-        record.uploadedLevels = texture.imageSource->writtenLevels;
-        createView();
+        try {
+            if (key.kind != MaterialTexture::kStorage) uploadMaterialTexture(record.texture, texture, key);
+            record.uploadedLevels = texture.imageSource->writtenLevels;
+            createView();
+        } catch (...) {
+            record.release();
+            throw;
+        }
     }
     record.key = key;
     WGPUSamplerDescriptor sampler = {};
