@@ -1,3 +1,5 @@
+import { hostDocument } from "./platform.js";
+
 export type StartupCompile = () => Promise<void> | void;
 
 /**
@@ -437,9 +439,15 @@ export class StartupReadiness {
 
   /** Bound the renderer's wait after the game holds settle and while the page is visible. */
   #armImageDeadline(): void {
-    if (this.#imageDocument === undefined && typeof document !== "undefined") {
-      this.#imageDocument = document;
-      document.addEventListener("visibilitychange", this.#onImageVisibilityChange);
+    if (this.#imageDocument === undefined) {
+      const page = hostDocument();
+      if (
+        typeof page?.addEventListener === "function" &&
+        typeof page.removeEventListener === "function"
+      ) {
+        this.#imageDocument = page;
+        page.addEventListener("visibilitychange", this.#onImageVisibilityChange);
+      }
     }
     if (this.#imageTimer !== undefined || this.#imageDocument?.hidden === true) return;
     const waitedFrom = Date.now();

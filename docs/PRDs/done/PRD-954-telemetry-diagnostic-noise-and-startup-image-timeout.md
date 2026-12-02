@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-954 — Stop non-fault diagnostic noise and premature `TN_STARTUP_IMAGE_TIMEOUT` telemetry
 
-**Status:** PARTIAL
+**Status:** DONE
 **Priority:** P1 — resolves AC-1 through AC-4: eliminates ~1,515 non-fault diagnostic & premature startup-timeout telemetry events (`TN_PROGRAM_LATE` 506, `TN_BRIDGE_CENSUS` 489, `TN_STARTUP_IMAGE_TIMEOUT` 294, `TN_STARTUP_OFFSCREEN_BYTES` 226)
 **Complexity:** 5 (MEDIUM) — 4 implementation files (1), startup-readiness visibility/hold state machine (+2), C++/Wasm rebuild & telemetry exclusion boundary (+2); risk override: none
 **Owner:** João
@@ -42,8 +42,8 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [x] AC-1 [local]: `createBridgeMeter` in `packages/three-native/src/browser-backend.ts:305` reports `TN_BRIDGE_CENSUS` via `console.log` with zero `console.warn` calls, while playtest `engineCostWindows` parsing continues to pass — proof: `pnpm exec vitest run packages/three-native/__tests__/debug-telemetry.spec.ts packages/three-native/__tests__/bridge-reads.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` — Evidence: All 36 bridge/debug/playtest tests passed. Census arrives through log, warning output is empty for the census marker, and census windows still parse.
-- [ ] AC-2 [local]: `TN_PROGRAM_LATE` in `packages/runtime-native/src/engine/renderer/renderer_program.cpp:576` writes to `stdout` rather than `stderr` while preserving `renderer.lateProgramBuilds()` counts — proof: `pnpm --filter @threenative/runtime-native native:build && pnpm --filter @threenative/runtime-native wasm:build && pnpm --filter @threenative/runtime-native native:test:cpp` — Evidence: pending.
+- [x] AC-1 [local]: `createBridgeMeter` in `packages/three-native/src/browser-backend.ts:305` reports `TN_BRIDGE_CENSUS` via `console.log` with zero `console.warn` calls, while playtest `engineCostWindows` parsing continues to pass — proof: `pnpm exec vitest run packages/three-native/__tests__/debug-telemetry.spec.ts packages/three-native/__tests__/bridge-reads.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` — Evidence: All 38 bridge/debug/playtest tests passed. Census arrives through log, warning output is empty for the census marker, and census windows still parse.
+- [x] AC-2 [local]: `TN_PROGRAM_LATE` in `packages/runtime-native/src/engine/renderer/renderer_program.cpp:576` writes to `stdout` rather than `stderr` while preserving `renderer.lateProgramBuilds()` counts — proof: `pnpm --filter @threenative/runtime-native native:build && pnpm --filter @threenative/runtime-native wasm:build && pnpm --filter @threenative/runtime-native native:test:cpp` — Evidence: The focused C++ regression passed both stream checks and the 0-to-1 count. Desktop and both Wasm variants built. All 60 enabled native C++ suite tests passed.
 - [x] AC-3 [local]: `StartupReadiness` arms `STARTUP_IMAGE_TIMEOUT_MS` only after all `startup.hold()`s settle, pauses/defers the deadline while `document.hidden === true` until `visibilitychange` restores visibility, and clears image timers/listeners on `cancel()` — proof: `pnpm exec vitest run packages/core/__tests__/startup-readiness.spec.ts` — Evidence: All 40 tests passed, including a hold longer than 3 s, both hidden-tab transitions and cleanup after cancellation, reveal or failure.
 - [x] AC-4 [local]: `packages/core/src/telemetry.ts` drops non-fault local authoring/profiling markers (`TN_STARTUP_OFFSCREEN_BYTES`, `TN_ASSET_UNUSED`, `TN_BRIDGE_CENSUS`, `TN_PROGRAM_LATE`, `TN_FRAME_BUDGET`) with zero POST requests while preserving local console output and continuing to report real fault markers — proof: `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts packages/core/__tests__/startup-offscreen-bytes.spec.ts` — Evidence: All 39 telemetry/offscreen-byte tests passed. All five markers printed with zero uploads and all 50 fault quota slots stayed available.
 
@@ -59,10 +59,10 @@ flowchart LR
 ## Execution Phases
 
 #### Phase 1: Route `TN_BRIDGE_CENSUS` and `TN_PROGRAM_LATE` out of warning/error streams
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/three-native/src/browser-backend.ts`, `packages/three-native/__tests__/debug-telemetry.spec.ts`, `packages/runtime-native/src/engine/renderer/renderer_program.cpp`, `packages/runtime-native/tests/native-engine/render_database_test.cpp`
 **Implementation:** Red-green test `browser-backend.ts:305` using `console.log` for `TN_BRIDGE_CENSUS`, and switch `renderer_program.cpp:576` from `stderr` to `stdout` while asserting `stdout` vs `stderr` and `lateProgramBuilds()` in C++ tests and rebuilding native + Wasm + native coverage.
-- [ ] Write red-green unit & C++ tests and switch `TN_BRIDGE_CENSUS` (`browser-backend.ts:305`) to `console.log` and `TN_PROGRAM_LATE` (`renderer_program.cpp:576`) to `stdout`; rebuild native/Wasm and refresh `docs/verification/native-coverage-2026-08-28.md` — proof: `pnpm exec vitest run packages/three-native/__tests__/debug-telemetry.spec.ts packages/three-native/__tests__/bridge-reads.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` and `pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm --filter @threenative/runtime-native wasm:build` and `pnpm --filter @threenative/runtime-native native:coverage` — covers AC-1, AC-2.
+- [x] Write red-green unit & C++ tests and switch `TN_BRIDGE_CENSUS` (`browser-backend.ts:305`) to `console.log` and `TN_PROGRAM_LATE` (`renderer_program.cpp:576`) to `stdout`; rebuild native/Wasm and refresh `docs/verification/native-coverage-2026-08-28.md` — proof: `pnpm exec vitest run packages/three-native/__tests__/debug-telemetry.spec.ts packages/three-native/__tests__/bridge-reads.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` and `pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm --filter @threenative/runtime-native wasm:build` and `pnpm --filter @threenative/runtime-native native:coverage` — covers AC-1, AC-2. Result: Browser census tests, focused native regression, both builds and the C++ suite passed. The coverage report was regenerated from 53 native contract targets and the engine cases.
 
 #### Phase 2: Defer `STARTUP_IMAGE_TIMEOUT_MS` behind active holds and hidden tabs
 **Status:** DONE
@@ -71,7 +71,7 @@ flowchart LR
 - [x] Write red-green `startup-readiness` specs for >3 s holds, backgrounded `document.hidden === true` tabs, and `cancel()` cleanup, then implement hold-after and visibility-aware image deadline handling — proof: `pnpm exec vitest run packages/core/__tests__/startup-readiness.spec.ts` — covers AC-3. Result: 40 tests passed.
 
 #### Phase 3: Exclude non-fault local diagnostic markers from Cloudflare telemetry
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/core/src/telemetry.ts`, `packages/core/__tests__/telemetry.spec.ts`
 **Implementation:** Add a `NON_FAULT_MARKERS` filter in `telemetry.ts` after extracting `code` so `TN_STARTUP_OFFSCREEN_BYTES`, `TN_ASSET_UNUSED`, `TN_BRIDGE_CENSUS`, `TN_PROGRAM_LATE`, and `TN_FRAME_BUDGET` still log locally via `original.apply(...)` without sending Cloudflare events or consuming session quota.
-- [ ] Write red-green telemetry specs proving `TN_STARTUP_OFFSCREEN_BYTES` and local profiling markers do not upload while keeping local `console.warn` output and real fault uploads (`TN_SCENE_LOAD_FAILED`, `TN_START_FAILED`), and pass all repo guard/budget checks — proof: `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts packages/core/__tests__/startup-offscreen-bytes.spec.ts` plus `pnpm budgets && pnpm typecheck && pnpm lint && pnpm check:docs` — covers AC-4.
+- [x] Write red-green telemetry specs proving `TN_STARTUP_OFFSCREEN_BYTES` and local profiling markers do not upload while keeping local `console.warn` output and real fault uploads (`TN_SCENE_LOAD_FAILED`, `TN_START_FAILED`), and pass all repo guard/budget checks — proof: `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts packages/core/__tests__/startup-offscreen-bytes.spec.ts` plus `pnpm budgets && pnpm typecheck && pnpm lint && pnpm check:docs` — covers AC-4. Result: All 39 telemetry/offscreen-byte tests and all 162 guard tests passed. Typecheck, lint, budgets and docs each exited 0.
