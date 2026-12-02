@@ -841,6 +841,121 @@ describe("StartupReadiness image holds", () => {
     }
   });
 
+  it("gives the renderer a fresh image deadline after a long game hold", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const readiness = new StartupReadiness({ imageReady: () => false, stableWindowMs: 100 });
+    try {
+      let release = (): void => undefined;
+      readiness.hold(
+        "streamed tier",
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+        60_000,
+      );
+      readiness.start();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(readiness.frameworkReady).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+      release();
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(readiness.ready).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(readiness.ready).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("TN_STARTUP_IMAGE_TIMEOUT"));
+    } finally {
+      readiness.cancel();
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])(
+    "suspends the image deadline in a hidden tab (initially hidden=%s)",
+    async (hidden) => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const page = Object.assign(new EventTarget(), { hidden });
+      const removeListener = vi.spyOn(page, "removeEventListener");
+      vi.stubGlobal("document", page);
+      const readiness = new StartupReadiness({ imageReady: () => false, stableWindowMs: 100 });
+      try {
+        readiness.start();
+        await vi.advanceTimersByTimeAsync(1_000);
+        page.hidden = true;
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(warn).not.toHaveBeenCalled();
+        expect(readiness.ready).toBe(false);
+        page.hidden = false;
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(readiness.ready).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(readiness.ready).toBe(true);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(removeListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+      } finally {
+        readiness.cancel();
+        vi.unstubAllGlobals();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["cancel", "reveal", "failure"])(
+    "cleans up image observation after %s",
+    async (outcome) => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const page = Object.assign(new EventTarget(), { hidden: false });
+      const addListener = vi.spyOn(page, "addEventListener");
+      const removeListener = vi.spyOn(page, "removeEventListener");
+      vi.stubGlobal("document", page);
+      let warm = false;
+      const readiness = new StartupReadiness({
+        afterHolds: () => {
+          if (outcome === "failure") throw new Error("warm-up failed");
+        },
+        imageReady: () => warm,
+        stableWindowMs: 100,
+      });
+      try {
+        const failed =
+          outcome === "failure"
+            ? expect(readiness.whenReady()).rejects.toThrow("warm-up failed")
+            : undefined;
+        readiness.hold("warm-up input", Promise.resolve());
+        readiness.start();
+        await vi.advanceTimersByTimeAsync(100);
+        if (outcome === "cancel") {
+          readiness.cancel();
+        } else {
+          warm = true;
+          readiness.observe(10);
+          await failed;
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        expect(addListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+        expect(removeListener).toHaveBeenCalledWith(
+          "visibilitychange",
+          addListener.mock.calls[0]?.[1],
+        );
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        readiness.cancel();
+        vi.unstubAllGlobals();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("bounds a picture that goes cold while a game hold is still pending", async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
