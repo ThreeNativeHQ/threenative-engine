@@ -1,3 +1,4 @@
+import { BoxGeometry } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { building } from "../src/narva-buildings.js";
 import { NarvaMesh } from "../src/narva-kit.js";
@@ -23,4 +24,27 @@ describe("Narva building surface wear", () => {
       values.reduce((sum, value) => sum + value, 0) / values.length;
     expect(mean(colors[0])).toBeLessThan(mean(colors[1]) - 0.15);
   });
+  it.each(["plaster", "concrete"] as const)(
+    "keeps %s texture and tone continuous across joined pieces and corners",
+    (slot) => {
+      const mesh = new NarvaMesh(1, "summer");
+      const samples = new Map<string, number[]>();
+      for (const center of [0, 1]) {
+        const geometry = new BoxGeometry(1, 2, 1).translate(center, 1, 0);
+        mesh.add(slot, geometry);
+        const p = geometry.getAttribute("position");
+        const n = geometry.getAttribute("normal");
+        const uv = geometry.getAttribute("uv");
+        const c = geometry.getAttribute("color");
+        for (let i = 0; i < p.count; i++) {
+          if (Math.abs(n.getY(i)) > 0.1) continue;
+          const key = [p.getX(i), p.getY(i), p.getZ(i)].join(",");
+          const value = [uv.getX(i), uv.getY(i), c.getX(i)];
+          const prior = samples.get(key);
+          if (prior) value.forEach((v, index) => expect(v).toBeCloseTo(prior[index] ?? 0, 6));
+          samples.set(key, value);
+        }
+      }
+    },
+  );
 });

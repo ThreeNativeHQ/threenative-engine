@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createCanvas } from "@napi-rs/canvas";
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -40,7 +41,7 @@ const finish = {
   plaster: ["#c9c4b6", 0.9, "white_plaster_02"],
   paint: ["#d5d8cb", 1, "green_metal_rust"],
   frame: ["#a7aaa2", 0.78],
-  glass: ["#38464e", 0.21],
+  glass: ["#141d20", 0.09],
   void: ["#242322", 0.96],
   wood: ["#91816b", 0.88, "rough_wood"],
   ground: ["#d8d3c8", 0.94, "brown_mud_leaves_01"],
@@ -50,7 +51,12 @@ const finish = {
   water: ["#394c55", 0.34],
   foam: ["#b9c1c0", 0.71],
   snow: ["#d9dedc", 0.84, "snow_03"],
-  ice: ["#8aa9b1", 0.26, "snow_03"],
+  ice: ["#d0e1e2", 0.38, "Ice003"],
+  "ice-edge": ["#577d88", 0.17],
+  "sign-blue": ["#1e4a83", 0.57],
+  "signal-red": ["#9c221a", 0.3],
+  "signal-amber": ["#9f6019", 0.3],
+  "signal-green": ["#1b6144", 0.3],
 } as const;
 
 export type NarvaSlot = keyof typeof finish;
@@ -107,6 +113,27 @@ export interface INarvaAnchor {
 }
 
 const mapFiles = new Map<string, Promise<Texture>>();
+let glazingRoughness: Promise<Texture> | undefined;
+
+function glassRoughness() {
+  if (glazingRoughness) return glazingRoughness;
+  const canvas = createCanvas(128, 128);
+  const context = canvas.getContext("2d");
+  const pixels = context.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 128; x++) {
+      const edge = Math.min(x, y, 127 - x, 127 - y) / 128;
+      const dirt = Math.exp(-edge * 52);
+      const drip = Math.max(0, Math.sin(x * 0.19 + 0.7) - 0.82) * Math.exp(-y / 34);
+      const roughness = 0.075 + dirt * 0.4 + drip * 0.32;
+      const index = (y * 128 + x) * 4;
+      pixels.data.set([255, Math.round(roughness * 255), 255, 255], index);
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  glazingRoughness = staticKitTexture(canvas.toBuffer("image/png"), false, "glazing-edge-dirt");
+  return glazingRoughness;
+}
 const modernMaps = new Set([
   "white_plaster_02",
   "plastered_wall_04",
@@ -120,6 +147,7 @@ const modernMaps = new Set([
   "rustic_stone_wall_02",
   "brown_mud_leaves_01",
   "snow_03",
+  "Ice003",
 ]);
 const oldMaps = new Set([
   "bark_brown_01",
@@ -173,7 +201,9 @@ export class NarvaMesh {
     const normal = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
     const tint = new Float32Array(position.count * 3);
-    const phase = this.next() * Math.PI * 2;
+    const randomPhase = this.next() * Math.PI * 2;
+    const continuousWall = slot === "plaster" || slot === "concrete";
+    const phase = continuousWall ? 0 : randomPhase;
     for (let i = 0; i < position.count; i++) {
       const x = position.getX(i);
       const y = position.getY(i);
@@ -181,13 +211,13 @@ export class NarvaMesh {
       const nx = Math.abs(normal.getX(i));
       const ny = Math.abs(normal.getY(i));
       const nz = Math.abs(normal.getZ(i));
-      const u = nx > ny && nx > nz ? z : x;
+      const u = continuousWall && ny < Math.max(nx, nz) ? x + z : nx > ny && nx > nz ? z : x;
       const v = ny >= nx && ny >= nz ? z : y;
       if (!preserveUv) uv.setXY(i, u / metres + phase, v / metres - phase * 0.7);
       const tone = Math.min(
         1,
         (typeof shade === "number" ? shade : shade(x, y, z)) *
-          (0.94 + 0.035 * Math.sin(x * 1.4 + z * 0.56 + y * 0.2 + phase)),
+          (continuousWall ? 1 : 0.94 + 0.035 * Math.sin(x * 1.4 + z * 0.56 + y * 0.2 + phase)),
       );
       tint.set([tone, tone, tone], i * 3);
     }
@@ -233,18 +263,13 @@ export class NarvaMesh {
           color,
           roughness,
           vertexColors: true,
-          metalness:
-            slot === "glass"
-              ? 0.36
-              : slot === "water"
-                ? 0.22
-                : slot === "steel"
-                  ? 0.4
-                  : slot === "rust"
-                    ? 1
-                    : 0,
+          metalness: slot === "water" ? 0.22 : slot === "steel" ? 0.4 : slot === "rust" ? 1 : 0,
         });
         material.color.multiply(new Color(tint));
+        if (slot === "glass" && scanned) {
+          material.roughness = 1;
+          material.roughnessMap = await glassRoughness();
+        }
         if (scan && scanned) {
           [material.map, material.normalMap] = await Promise.all([
             texture(scan, "color"),
@@ -252,7 +277,9 @@ export class NarvaMesh {
           ]);
           if (modernMaps.has(scan)) material.roughnessMap = await texture(scan, "rough");
           if (scan === "rusty_metal_04") material.metalnessMap = await texture(scan, "metal");
-          material.normalScale.setScalar(slot === "paint" || slot === "rust" ? 0.3 : 0.62);
+          material.normalScale.setScalar(
+            slot === "ice" ? 0.17 : slot === "paint" || slot === "rust" ? 0.3 : 0.62,
+          );
         }
         return [slot, material] as const;
       }),

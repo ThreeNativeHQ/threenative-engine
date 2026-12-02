@@ -5,7 +5,6 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CatmullRomCurve3,
   Color,
   CylinderGeometry,
   DodecahedronGeometry,
@@ -16,12 +15,9 @@ import {
   Shape,
   SphereGeometry,
   TorusGeometry,
-  TubeGeometry,
   Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
-import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import Arbor from "../vendor/arbor.js";
 import { faces, rubble } from "./narva-buildings.js";
 import { type INarvaDimensions, type NarvaMesh, type NarvaSlot, narvaGrid } from "./narva-kit.js";
@@ -109,6 +105,162 @@ function wheel(
   );
 }
 
+function railBogie(kit: NarvaMesh, center: number) {
+  for (const offset of [-0.78, 0.78]) {
+    const z = center + offset;
+    kit.add(
+      "steel",
+      new CylinderGeometry(0.065, 0.065, 1.92, 12).rotateZ(Math.PI / 2).translate(0, 0.38, z),
+    );
+    for (const side of [-1, 1]) {
+      wheel(kit, side * 0.765, 0.38, z, 0.38, 0.12, "steel");
+      kit.add(
+        "rust",
+        new CylinderGeometry(0.407, 0.407, 0.035, 24)
+          .rotateZ(Math.PI / 2)
+          .translate(side * 0.69, 0.38, z),
+      );
+      kit.box("steel", [0.22, 0.27, 0.24], [side * 0.96, 0.47, z]);
+    }
+  }
+  kit.box("steel", [1.92, 0.2, 0.34], [0, 0.71, center]);
+  for (const side of [-1, 1]) {
+    kit.box("steel", [0.16, 0.19, 2.05], [side * 0.98, 0.66, center]);
+    kit.box("rust", [0.17, 0.09, 1.5], [side * 0.98, 0.32, center]);
+    for (const offset of [-0.3, 0.3]) {
+      for (let ring = 0; ring < 4; ring++) {
+        kit.add(
+          "rust",
+          new TorusGeometry(0.095, 0.021, 5, 12)
+            .rotateX(Math.PI / 2)
+            .translate(side * 0.98, 0.39 + ring * 0.055, center + offset),
+        );
+      }
+    }
+  }
+}
+
+function gantryPipes(kit: NarvaMesh, width: number, height: number, depth: number) {
+  // Reference panel G is a pipe rack, not a lifting crane.
+  for (const [index, z] of [-depth * 0.24, 0, depth * 0.24].entries()) {
+    const radius = 0.14 + index * 0.07;
+    const y = height - 0.42;
+    kit.box("steel", [width, 0.15, 0.26], [0, height - 0.78, z]);
+    kit.add(
+      "steel",
+      new CylinderGeometry(radius, radius, width, 24, 1, true)
+        .rotateZ(Math.PI / 2)
+        .translate(0, y, z),
+    );
+    for (const x of [-width / 2, -width * 0.18, width * 0.18, width / 2]) {
+      kit.add(
+        "rust",
+        new TorusGeometry(radius + 0.03, 0.045, 8, 24).rotateY(Math.PI / 2).translate(x, y, z),
+      );
+      for (let bolt = 0; bolt < 8; bolt++) {
+        const angle = (bolt / 8) * Math.PI * 2;
+        kit.add(
+          "steel",
+          new CylinderGeometry(0.024, 0.024, 0.13, 6)
+            .rotateZ(Math.PI / 2)
+            .translate(
+              x,
+              y + Math.cos(angle) * (radius + 0.04),
+              z + Math.sin(angle) * (radius + 0.04),
+            ),
+        );
+      }
+    }
+    for (const x of [-width * 0.32, width * 0.32])
+      kit.box("rust", [0.22, 0.34 - radius, 0.35], [x, y - radius - (0.34 - radius) / 2, z]);
+    kit.cylinder("steel", radius * 0.56, 0.28, [width * 0.07, y + radius + 0.07, z], 16);
+    kit.add(
+      "rust",
+      new TorusGeometry(0.18, 0.022, 8, 20)
+        .rotateX(Math.PI / 2)
+        .translate(width * 0.07, height - 0.09, z),
+    );
+    kit.box("steel", [0.32, 0.022, 0.025], [width * 0.07, height - 0.09, z]);
+  }
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      kit.beam(
+        "rust",
+        [side * (width / 2 - 0.16), height - 1.75, end * (depth / 2 - 0.16)],
+        [side * (width / 2 - 1.3), height - 0.08, end * (depth / 2 - 0.16)],
+        0.12,
+      );
+    }
+  }
+}
+
+function boxcarShell(kit: NarvaMesh, width: number, height: number, depth: number) {
+  const roof = new Shape();
+  roof.moveTo(-width / 2 - 0.03, height - 0.28);
+  roof.quadraticCurveTo(0, height + 0.28, width / 2 + 0.03, height - 0.28);
+  roof.lineTo(width / 2 + 0.03, height - 0.325);
+  roof.quadraticCurveTo(0, height + 0.235, -width / 2 - 0.03, height - 0.325);
+  roof.closePath();
+  kit.add(
+    "roof",
+    new ExtrudeGeometry(roof, {
+      depth: depth - 0.51,
+      bevelEnabled: false,
+      curveSegments: 16,
+    }).translate(0, 0, -(depth - 0.51) / 2),
+  );
+  for (let rib = -5; rib <= 5; rib++)
+    kit.add(
+      "steel",
+      new ExtrudeGeometry(roof, { depth: 0.045, bevelEnabled: false, curveSegments: 16 }).translate(
+        0,
+        0.012,
+        (rib * (depth - 0.7)) / 10,
+      ),
+    );
+  const end = new Shape();
+  end.moveTo(-width / 2, 1.04);
+  end.lineTo(width / 2, 1.04);
+  end.lineTo(width / 2, height - 0.28);
+  end.quadraticCurveTo(0, height + 0.28, -width / 2, height - 0.28);
+  end.closePath();
+  for (const side of [-1, 1]) {
+    const z = side * (depth / 2 - 0.3);
+    kit.add(
+      "paint",
+      new ExtrudeGeometry(end, { depth: 0.065, bevelEnabled: false, curveSegments: 16 }).translate(
+        0,
+        0,
+        z - 0.0325,
+      ),
+    );
+    for (let rib = 0; rib < 6; rib++)
+      kit.box(
+        "rust",
+        [width - 0.22, 0.065, 0.065],
+        [0, 1.3 + (rib * (height - 1.8)) / 6, z + side * 0.06],
+      );
+    kit.box("steel", [0.075, height - 1.42, 0.085], [0, (height + 1.04) / 2, z + side * 0.09]);
+    kit.box("steel", [0.075, 0.09, depth - 0.54], [side * (width / 2 + 0.02), height - 0.29, 0]);
+  }
+}
+
+function tankSaddle(kit: NarvaMesh, radius: number, bodyY: number, z: number) {
+  const plate = new Shape();
+  plate.moveTo(-radius * 0.82, 1.04);
+  for (let i = 0; i <= 20; i++) {
+    const x = radius * (-0.82 + (i * 1.64) / 20);
+    plate.lineTo(x, bodyY - Math.sqrt(radius ** 2 - x ** 2) + 0.012);
+  }
+  plate.lineTo(radius * 0.82, 1.04);
+  plate.closePath();
+  kit.add(
+    "rust",
+    new ExtrudeGeometry(plate, { depth: 0.44, bevelEnabled: false }).translate(0, 0, z - 0.22),
+  );
+  kit.box("steel", [radius * 1.85, 0.09, 0.68], [0, 1.055, z]);
+}
+
 export function industrial(
   kit: NarvaMesh,
   { width, height, depth }: INarvaDimensions,
@@ -159,22 +311,25 @@ export function industrial(
       }
     }
     for (const z of [-depth / 2, depth / 2]) kit.box("steel", [width, 0.21, 0.22], [0, height, z]);
+    gantryPipes(kit, width, height, depth);
     kit.anchor("beam-top", [0, height + 0.105, 0]);
     return;
   }
   const tanker = mode === "tank-car";
-  kit.box("steel", [width * 0.86, 0.36, depth], [0, 0.86, 0]);
-  for (const x of [-0.765, 0.765]) {
-    for (const z of [-0.35, -0.22, 0.22, 0.35])
-      wheel(kit, x, 0.38, depth * z, 0.38, 0.107, "steel");
+  kit.box("steel", [tanker ? 0.42 : width * 0.86, 0.36, depth], [0, 0.86, 0]);
+  for (const side of [-1, 1]) {
+    railBogie(kit, side * depth * 0.29);
+    kit.box("rust", [0.18, 0.26, depth * 0.92], [side * width * 0.37, 0.71, 0]);
+    kit.box("steel", [0.21, 0.18, 0.53], [0, 0.82, side * (depth / 2 - 0.17)]);
+    kit.box("rust", [0.38, 0.25, 0.22], [0, 0.82, side * (depth / 2 - 0.015)]);
+    kit.box("void", [0.12, 0.12, 0.23], [0.095, 0.82, side * (depth / 2 - 0.015)]);
   }
-  for (const z of [-depth / 2, depth / 2]) kit.box("steel", [0.34, 0.22, 0.37], [0, 0.82, z]);
   if (tanker) {
     const radius = width * 0.43;
     const bodyY = 1.19 + radius;
     kit.add(
-      "concrete",
-      new CylinderGeometry(radius, radius, depth - 1.25, 32)
+      "steel",
+      new CylinderGeometry(radius, radius, depth - 1.5, 32, 1, true)
         .rotateX(Math.PI / 2)
         .translate(0, bodyY, 0),
       2.25,
@@ -182,8 +337,11 @@ export function industrial(
     for (const side of [-1, 1]) {
       const z = side * (depth / 2 - 0.75);
       kit.add(
-        "concrete",
-        new SphereGeometry(radius, 24, 14).scale(1, 1, 0.32).translate(0, bodyY, z),
+        "steel",
+        new SphereGeometry(radius, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2)
+          .rotateX((side * Math.PI) / 2)
+          .scale(1, 1, 0.45)
+          .translate(0, bodyY, z),
         2.25,
       );
       kit.add(
@@ -192,26 +350,70 @@ export function industrial(
           .rotateX(Math.PI / 2)
           .translate(0, bodyY, depth * side * 0.27),
       );
+      tankSaddle(kit, radius, bodyY, depth * side * 0.27);
+      kit.add("steel", new TorusGeometry(radius + 0.004, 0.018, 6, 32).translate(0, bodyY, z));
+      kit.box("steel", [width * 0.82, 0.07, 0.85], [0, 1.02, side * (depth / 2 - 0.45)]);
     }
     kit.cylinder("steel", 0.36, 0.19, [0, bodyY + radius, -depth * 0.09], 20);
+    kit.cylinder("rust", 0.39, 0.055, [0, bodyY + radius + 0.12, -depth * 0.09], 20);
+    kit.box("steel", [0.28, 0.055, 0.045], [0, bodyY + radius + 0.17, -depth * 0.09]);
+    kit.box("steel", [0.72, 0.045, depth * 0.21], [0, bodyY + radius + 0.025, 0]);
+    for (const side of [-1, 1]) {
+      kit.beam(
+        "steel",
+        [radius + 0.12, 1.21, side * 0.24],
+        [radius + 0.12, bodyY + radius - 0.06, side * 0.24],
+        0.045,
+      );
+      kit.beam(
+        "steel",
+        [radius + 0.12, bodyY + radius - 0.06, side * 0.24],
+        [0.34, bodyY + radius + 0.03, side * 0.24],
+        0.045,
+      );
+    }
     for (let y = 1.21; y < bodyY + radius; y += 0.25)
       kit.box("steel", [0.039, 0.04, 0.42], [radius + 0.088, y, 0]);
   } else {
-    const carHeight = height - 1.04;
+    const carHeight = height - 1.32;
     kit.box("paint", [width, carHeight, depth - 0.61], [0, 1.04 + carHeight / 2, 0]);
-    kit.box("roof", [width + 0.06, 0.18, depth - 0.51], [0, height - 0.06, 0]);
+    boxcarShell(kit, width, height, depth);
     for (const side of [-1, 1]) {
-      for (let i = -5; i <= 5; i++)
+      for (let i = -5; i <= 5; i++) {
+        if (Math.abs(i) < 2) continue;
         kit.box(
           "rust",
           [0.076, carHeight, 0.091],
           [(side * width) / 2, 1.04 + carHeight / 2, (i * (depth - 0.95)) / 11],
         );
+      }
       kit.box(
-        "rust",
-        [0.058, carHeight - 0.26, depth * 0.23],
+        "void",
+        [0.058, carHeight - 0.22, depth * 0.24],
         [side * (width / 2 + 0.04), 1.04 + carHeight / 2, 0],
       );
+      kit.box(
+        "paint",
+        [0.075, carHeight - 0.32, depth * 0.23],
+        [side * (width / 2 + 0.085), 1.04 + carHeight / 2, 0],
+      );
+      for (const y of [1.16, height - 0.36])
+        kit.box("steel", [0.1, 0.075, depth * 0.49], [side * (width / 2 + 0.1), y, depth * 0.08]);
+      for (let rib = -2; rib <= 2; rib++)
+        kit.box(
+          "rust",
+          [0.035, carHeight - 0.34, 0.035],
+          [side * (width / 2 + 0.132), 1.04 + carHeight / 2, rib * depth * 0.044],
+        );
+      kit.box("steel", [0.035, 0.38, 0.045], [side * (width / 2 + 0.19), 1.95, depth * 0.085]);
+      for (const y of [1.76, 2.14])
+        kit.box("steel", [0.12, 0.045, 0.045], [side * (width / 2 + 0.15), y, depth * 0.085]);
+      for (const end of [-1, 1])
+        kit.box(
+          "steel",
+          [0.11, carHeight, 0.12],
+          [side * (width / 2 - 0.01), 1.04 + carHeight / 2, end * (depth / 2 - 0.35)],
+        );
     }
   }
   kit.anchor("coupler-north", [0, 0.82, depth / 2]);
@@ -222,16 +424,16 @@ let sackDonor: BufferGeometry | undefined;
 
 function sackGeometry() {
   if (!sackDonor) {
-    // Poly Haven cement_bag CC0 geometry, with all donor materials and branding removed.
+    // Poly Haven compost_bags standing scan, CC0; authored folds retained, print removed.
     const bytes = readFileSync(new URL("../scans/narva-sack.bin", import.meta.url));
-    if (bytes.byteLength !== 22280) throw new Error("Invalid Narva sack geometry");
+    if (bytes.byteLength !== 120568) throw new Error("Invalid Narva sack geometry");
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     sackDonor = new BufferGeometry()
-      .setAttribute("position", new BufferAttribute(new Float32Array(buffer, 0, 1614), 3))
-      .setAttribute("normal", new BufferAttribute(new Float32Array(buffer, 6456, 1614), 3))
-      .setAttribute("uv", new BufferAttribute(new Float32Array(buffer, 12912, 1076), 2))
-      .setIndex(new BufferAttribute(new Uint16Array(buffer, 17216, 2532), 1))
-      .rotateY(Math.PI / 2);
+      .setAttribute("position", new BufferAttribute(new Float32Array(buffer, 0, 8556), 3))
+      .setAttribute("normal", new BufferAttribute(new Float32Array(buffer, 34224, 8556), 3))
+      .setAttribute("uv", new BufferAttribute(new Float32Array(buffer, 68448, 5704), 2))
+      .setIndex(new BufferAttribute(new Uint16Array(buffer, 91264, 14652), 1))
+      .rotateZ(-Math.PI / 2);
     sackDonor.computeBoundingBox();
     const bounds = sackDonor.boundingBox;
     if (!bounds) throw new Error("Missing Narva sack bounds");
@@ -251,84 +453,66 @@ function sandbag(
   depth: number,
   center: [number, number, number],
   turn: number,
+  load: number,
 ) {
-  const donor = sackGeometry().scale(length, height, depth);
-  const body = new TessellateModifier(0.075, 4).modify(donor);
-  donor.dispose();
-  const phase = kit.next() * Math.PI * 2;
-  const tint = 0.72 + kit.next() * 0.25;
-  const add = (mesh: BufferGeometry, tone = tint) => {
-    kit.add("canvas", mesh.rotateY(turn).translate(...center), 0.269, (x, y, z) => {
-      const damp = Math.max(0, 1 - (y - center[1]) / (height * 0.46));
-      const stain = 0.5 + 0.5 * Math.sin(x * 10 + z * 8 + phase);
-      return tone - 0.19 * damp - 0.12 * stain;
-    });
-  };
-  const shape = (x: number, y: number, z: number) => {
-    const across = x / (length * 0.5);
-    const around = z / (depth * 0.5);
-    const vertical = y / height - 0.46;
-    const closure = Math.max(0, (across - 0.47) / 0.53);
-    const closedEnd = Math.max(0, (-across - 0.7) / 0.3);
-    const pinch = 1 - 0.83 * closure ** 1.8 - 0.19 * closedEnd;
-    const shoulder = 1 - 0.2 * Math.abs(across) ** 2;
-    const belly = 1 - 0.24 * Math.abs(around) ** 2;
-    const wrinkle = Math.sin(around * 15 + closure * 4 + phase) * closure * 0.055;
-    const settling = 0.025 * Math.sin(across * 4 + around * 2 + phase);
-    return new Vector3(
-      x + length * 0.012 * Math.sin(around * 5 + phase) * (1 - across ** 2),
-      Math.max(0, height * (0.46 + vertical * shoulder * belly * pinch + wrinkle + settling)),
-      z * shoulder * pinch * (1 + 0.05 * Math.sin(across * 5 + phase)) + depth * closure * 0.035,
-    );
-  };
+  const body = sackGeometry().scale(length, height, depth);
   const positions = body.getAttribute("position");
+  const phase = kit.next() * Math.PI * 2;
+  const tint = 0.82 + kit.next() * 0.16;
   for (let i = 0; i < positions.count; i++) {
-    const point = shape(positions.getX(i), positions.getY(i), positions.getZ(i));
-    positions.setXYZ(i, point.x, point.y, point.z);
+    const x = positions.getX(i);
+    const y = positions.getY(i) / height;
+    const z = positions.getZ(i);
+    // The scan's empty upper third becomes a compact folded closure; the filled belly
+    // occupies most of the length, while its local crease topology remains intact.
+    const along = x / length + 0.5;
+    const lip = Math.max(0, (along - 0.65) / 0.35);
+    const folded = lip * lip * (3 - 2 * lip);
+    const filledX = (along <= 0.65 ? (along / 0.65) * 0.88 : 0.88 + lip * 0.12) - 0.5;
+    const filledY = 0.5 + (y - 0.5) * (1 - folded * 0.65);
+    const lower = 0.21;
+    const upper = load > 0 ? 0.79 : 0.94;
+    const settled = Math.min(1, Math.max(0, (filledY - lower) / (upper - lower)));
+    positions.setXYZ(
+      i,
+      filledX * length,
+      settled * height * (load > 0 ? 0.86 : 1),
+      z * (1 - folded * 0.65) * (1 + load * 0.07 * Math.sin(y * Math.PI)),
+    );
   }
-  body.computeBoundingBox();
-  const floor = body.boundingBox?.min.y ?? 0;
-  body.translate(0, -floor, 0);
-  body.deleteAttribute("normal");
-  body.deleteAttribute("uv");
-  const smooth = mergeVertices(body, 0.00001);
+  body.computeVertexNormals();
+  const surface = body.toNonIndexed();
   body.dispose();
-  smooth.computeVertexNormals();
-  smooth.setAttribute(
-    "uv",
-    new BufferAttribute(new Float32Array(smooth.getAttribute("position").count * 2), 2),
-  );
-  add(smooth);
-  for (const side of [-1, 1]) {
-    const points = [-0.48, -0.35, -0.2, 0, 0.2, 0.35, 0.48].map((fraction) => {
-      const point = shape(fraction * length, height * 0.38, side * depth * 0.46);
-      point.y -= floor;
-      return point;
-    });
-    add(new TubeGeometry(new CatmullRomCurve3(points), 28, 0.0032, 4, false), tint * 0.87);
+  const p = surface.getAttribute("position");
+  const uv = surface.getAttribute("uv");
+  const origin = new Vector3();
+  const ab = new Vector3();
+  const ac = new Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    origin.fromBufferAttribute(p, i);
+    ab.fromBufferAttribute(p, i + 1).sub(origin);
+    ac.fromBufferAttribute(p, i + 2).sub(origin);
+    const face = ab.cross(ac);
+    const nx = Math.abs(face.x);
+    const ny = Math.abs(face.y);
+    const nz = Math.abs(face.z);
+    // One projection per triangle prevents interpolating incompatible vertex UV axes.
+    for (let j = i; j < i + 3; j++) {
+      const u = nx > ny && nx > nz ? p.getZ(j) : p.getX(j);
+      const v = ny >= nx && ny >= nz ? p.getZ(j) : p.getY(j);
+      uv.setXY(j, u / 0.269, v / 0.269);
+    }
   }
-  const mouth = shape(length * 0.5, height * 0.46, 0);
-  mouth.y -= floor;
-  const neck = new CylinderGeometry(depth * 0.065, depth * 0.024, length * 0.065, 12, 4, true)
-    .rotateZ(-Math.PI / 2)
-    .translate(mouth.x + length * 0.021, mouth.y, mouth.z);
-  const neckPositions = neck.getAttribute("position");
-  for (let i = 0; i < neckPositions.count; i++) {
-    neckPositions.setY(i, neckPositions.getY(i) + Math.sin(i * 2.37) * height * 0.025);
-  }
-  neck.computeVertexNormals();
-  add(neck, tint * 0.88);
-  const tie = new CatmullRomCurve3(
-    Array.from({ length: 13 }, (_, i) => {
-      const angle = (i / 12) * Math.PI * 2;
-      return new Vector3(
-        mouth.x + length * 0.005,
-        mouth.y + Math.cos(angle) * depth * 0.028,
-        mouth.z + Math.sin(angle) * depth * 0.032,
-      );
-    }),
+  kit.add(
+    "canvas",
+    surface.rotateY(turn).translate(...center),
+    0.269,
+    (x, y, z) => {
+      const damp = Math.max(0, 1 - (y - center[1]) / (height * 0.35));
+      return tint - 0.12 * damp - 0.05 * (0.5 + 0.5 * Math.sin(x * 10 + z * 8 + phase));
+    },
+    true,
   );
-  add(new TubeGeometry(tie, 24, 0.0025, 4, false), tint * 0.62);
 }
 
 export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions, mode: string) {
@@ -372,7 +556,7 @@ export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions,
         const span = width / count;
         for (let i = 0; i < count; i++) {
           const x = ((i + 0.5) / count - 0.5) * width;
-          const angle = (kit.next() - 0.5) * 0.28;
+          const angle = (kit.next() - 0.5) * 0.16 + ((i + row) % 2) * Math.PI;
           const bagDepth = depth * (0.83 + kit.next() * 0.12);
           sandbag(
             kit,
@@ -381,6 +565,7 @@ export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions,
             bagDepth,
             [x, row * lift, (kit.next() - 0.5) * depth * 0.11],
             angle,
+            (rows - row - 1) / Math.max(1, rows - 1),
           );
         }
       }
@@ -552,8 +737,39 @@ export function streetscape(
       kit.box("concrete", [0.23, 0.092, 0.26], [x, 0.046, 0]);
     }
     if (guard) {
-      for (const y of [height * 0.76, height * 0.9])
-        kit.box("steel", [width, height * 0.12, 0.087], [0, y, depth / 2]);
+      const profile = new Shape();
+      const ridge = [
+        [0.03, -0.155],
+        [0.07, -0.115],
+        [0.015, -0.06],
+        [0.06, 0],
+        [0.015, 0.06],
+        [0.07, 0.115],
+        [0.03, 0.155],
+      ] as const;
+      for (const [index, [z, y]] of ridge.entries()) {
+        if (index === 0) profile.moveTo(-z, y);
+        else profile.lineTo(-z, y);
+      }
+      for (const [z, y] of [...ridge].reverse()) profile.lineTo(-z + 0.008, y);
+      profile.closePath();
+      kit.add(
+        "steel",
+        new ExtrudeGeometry(profile, { depth: width, bevelEnabled: false, steps: 1 })
+          .rotateY(Math.PI / 2)
+          .translate(-width / 2, height * 0.75, depth / 2),
+      );
+      for (let i = 0; i <= posts; i++) {
+        const x = (i / posts - 0.5) * width;
+        kit.box("steel", [0.09, 0.23, depth / 2], [x, height * 0.75, depth / 4]);
+        for (const offset of [-0.065, 0.065])
+          kit.add(
+            "frame",
+            new CylinderGeometry(0.014, 0.014, 0.012, 6)
+              .rotateX(Math.PI / 2)
+              .translate(x, height * 0.75 + offset, depth / 2 + 0.026),
+          );
+      }
     } else {
       for (const y of [height * 0.14, height * 0.9])
         kit.box("steel", [width, 0.042, 0.051], [0, y, 0]);
@@ -596,23 +812,100 @@ export function streetscape(
   const fuel = mode === "fuel-sign";
   kit.cylinder("steel", fuel ? 0.12 : 0.049, height, [0, height / 2, 0], 12);
   kit.box("concrete", [0.23, 0.09, 0.22], [0, 0.045, 0]);
+  for (const y of [height - 0.18, height - 0.63]) {
+    kit.box("steel", [width * 0.62, 0.035, 0.12], [0, y, 0.025]);
+    for (const side of [-1, 1])
+      kit.add(
+        "frame",
+        new CylinderGeometry(0.011, 0.011, 0.012, 6)
+          .rotateX(Math.PI / 2)
+          .translate(side * width * 0.23, y, -0.04),
+      );
+  }
   if (signal) {
     kit.box("steel", [width, 0.77, 0.22], [0, height - 0.37, 0.14]);
-    for (let i = 0; i < 3; i++) {
+    const lenses = ["signal-red", "signal-amber", "signal-green"] as const;
+    for (const [i, lens] of lenses.entries()) {
       const y = height - 0.16 - i * 0.224;
+      kit.add("void", new TorusGeometry(0.078, 0.009, 8, 32).translate(0, y, 0.266));
+      kit.add(lens, new SphereGeometry(0.069, 24, 12).scale(1, 1, 0.23).translate(0, y, 0.264));
+      // Open lower half keeps the lens visible below its formed sheet-metal visor.
       kit.add(
-        i === 0 ? "paint" : "glass",
-        new CylinderGeometry(0.071, 0.071, 0.045, 16).rotateX(Math.PI / 2).translate(0, y, 0.266),
+        "steel",
+        new CylinderGeometry(0.083, 0.083, 0.14, 24, 1, true, Math.PI / 2, Math.PI)
+          .rotateX(Math.PI / 2)
+          .translate(0, y, 0.32),
       );
     }
   } else {
-    kit.box("paint", [width, fuel ? 1.45 : width, 0.082], [0, height - 0.31, 0.06]);
-    kit.box(
-      "marking",
-      [width * 0.84, fuel ? 1.17 : width * 0.84, 0.023],
-      [0, height - 0.31, 0.111],
-    );
-    kit.box("void", [width * 0.65, fuel ? 0.42 : width * 0.45, 0.007], [0, height - 0.37, 0.126]);
+    const center = height - 0.31;
+    kit.box("steel", [width, fuel ? 1.45 : width, 0.045], [0, center, 0.06]);
+    kit.box("sign-blue", [width * 0.95, fuel ? 1.39 : width * 0.95, 0.012], [0, center, 0.09]);
+    if (fuel) {
+      kit.box("marking", [width * 0.78, 0.5, 0.008], [0, center + 0.28, 0.102]);
+      kit.box("void", [width * 0.25, 0.29, 0.009], [-width * 0.09, center + 0.26, 0.112]);
+      kit.box("marking", [width * 0.16, 0.085, 0.008], [-width * 0.09, center + 0.32, 0.123]);
+      kit.box("void", [width * 0.35, 0.035, 0.01], [-width * 0.09, center + 0.105, 0.12]);
+      kit.beam(
+        "void",
+        [width * 0.05, center + 0.32, 0.12],
+        [width * 0.22, center + 0.24, 0.12],
+        0.025,
+      );
+      kit.beam(
+        "void",
+        [width * 0.22, center + 0.24, 0.12],
+        [width * 0.22, center + 0.12, 0.12],
+        0.025,
+      );
+      for (const y of [-0.16, -0.3, -0.44]) {
+        kit.box("void", [width * 0.78, 0.1, 0.008], [0, center + y, 0.103]);
+        for (const x of [-0.23, 0, 0.23]) {
+          kit.box("marking", [width * 0.105, 0.008, 0.007], [width * x, center + y - 0.025, 0.112]);
+          kit.box("marking", [width * 0.105, 0.008, 0.007], [width * x, center + y + 0.025, 0.112]);
+        }
+      }
+    } else {
+      const face = new Shape()
+        .moveTo(-width * 0.39, -width * 0.34)
+        .lineTo(width * 0.39, -width * 0.34)
+        .lineTo(0, width * 0.37)
+        .closePath();
+      kit.add(
+        "marking",
+        new ExtrudeGeometry(face, { depth: 0.003, bevelEnabled: false }).translate(
+          0,
+          center,
+          0.104,
+        ),
+      );
+      const z = 0.138;
+      kit.add(
+        "void",
+        new SphereGeometry(width * 0.047, 12, 8)
+          .scale(1, 1, 0.12)
+          .translate(0, center + width * 0.16, z),
+      );
+      const limb = (from: [number, number], to: [number, number]) =>
+        kit.beam(
+          "void",
+          [from[0] * width, center + from[1] * width, z],
+          [to[0] * width, center + to[1] * width, z],
+          width * 0.038,
+          0.004,
+        );
+      limb([0, 0.1], [-0.035, -0.07]);
+      limb([-0.015, 0.06], [-0.16, -0.025]);
+      limb([-0.015, 0.06], [0.12, -0.015]);
+      limb([-0.035, -0.07], [-0.16, -0.22]);
+      limb([-0.035, -0.07], [0.115, -0.21]);
+      for (const x of [-0.24, -0.12, 0, 0.12, 0.24])
+        kit.box(
+          "void",
+          [width * 0.075, width * 0.025, 0.004],
+          [width * x, center - width * 0.28, z],
+        );
+    }
   }
 }
 
@@ -717,11 +1010,56 @@ function vehicleProfile(
 function trackedWreck(kit: NarvaMesh, { width: w, height: h, depth: d }: INarvaDimensions) {
   const r = h * 0.198;
   const end = d * 0.35;
+  const annulus = (outer: number, inner: number, depth: number) => {
+    const shape = new Shape();
+    shape.absarc(0, 0, outer, 0, Math.PI * 2, false);
+    const hole = new Shape();
+    hole.absarc(0, 0, inner, 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+    return new ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 1, curveSegments: 16 });
+  };
   for (const side of [-1, 1]) {
     const x = side * w * 0.41;
     for (let i = 0; i < 7; i++) {
       const z = -end + (2 * end * i) / 6;
-      wheel(kit, x, r, z, r * 0.88, w * 0.105, "rubber");
+      const sprocket = i === 0 || i === 6;
+      wheel(kit, x, r, z, r * (sprocket ? 0.74 : 0.88), w * 0.105, sprocket ? "rust" : "rubber");
+      const face = x + side * w * 0.055;
+      kit.add(
+        "paint",
+        annulus(r * 0.7, r * 0.39, w * 0.012)
+          .rotateY((side * Math.PI) / 2)
+          .translate(face, r, z),
+      );
+      kit.add(
+        "steel",
+        new CylinderGeometry(r * 0.24, r * 0.3, w * 0.04, 16)
+          .rotateZ(Math.PI / 2)
+          .translate(face, r, z),
+      );
+      for (let bolt = 0; bolt < 8; bolt++) {
+        const angle = (bolt * Math.PI) / 4;
+        kit.add(
+          "steel",
+          new CylinderGeometry(r * 0.045, r * 0.045, w * 0.018, 6)
+            .rotateZ(Math.PI / 2)
+            .translate(
+              face + side * w * 0.016,
+              r + Math.sin(angle) * r * 0.52,
+              z + Math.cos(angle) * r * 0.52,
+            ),
+        );
+      }
+      if (sprocket)
+        for (let tooth = 0; tooth < 14; tooth++) {
+          const angle = (tooth * Math.PI) / 7;
+          kit.add(
+            "steel",
+            new BoxGeometry(w * 0.1, r * 0.17, r * 0.16)
+              .rotateX(angle)
+              .translate(x, r + Math.cos(angle) * r * 0.79, z + Math.sin(angle) * r * 0.79),
+          );
+        }
       kit.beam("steel", [x * 0.75, r * 1.6, z - r * 0.35], [x, r, z], r * 0.14);
     }
     // Closed capsule path: upper/lower runs and circular wrap on both sprockets.
@@ -743,8 +1081,19 @@ function trackedWreck(kit: NarvaMesh, { width: w, height: h, depth: d }: INarvaD
           2,
         );
       }
-    kit.box("steel", [w * 0.19, 0.045, d * 0.56], [x, r * 2.12, -d * 0.1], side * 0.025);
+    for (let panel = 0; panel < 4; panel++) {
+      const z = -d * 0.31 + panel * d * 0.14;
+      kit.box(
+        "paint",
+        [w * 0.19, 0.045, d * 0.135],
+        [x, r * 2.12, z],
+        side * (panel === 3 ? 0.11 : 0.025),
+      );
+      kit.beam("steel", [side * w * 0.33, h * 0.44, z], [side * w * 0.49, r * 2.1, z], 0.035);
+    }
   }
+  // Exposed deck seam and turret bearing separate the upper assembly from the hull.
+  kit.cylinder("steel", w * 0.27, h * 0.045, [0, h * 0.649, -d * 0.025]);
   vehicleProfile(
     kit,
     "paint",
@@ -768,15 +1117,46 @@ function trackedWreck(kit: NarvaMesh, { width: w, height: h, depth: d }: INarvaD
     ],
     w * 0.56,
   );
-  // Open hatch ring and displaced lid reveal a dark interior, not a solid turret cap.
+  for (const side of [-1, 1]) {
+    kit.beam(
+      "rust",
+      [side * w * 0.347, h * 0.63, -d * 0.35],
+      [side * w * 0.347, h * 0.63, d * 0.23],
+      0.025,
+    );
+    for (let panel = 0; panel < 3; panel++) {
+      kit.box(
+        "paint",
+        [0.035, h * 0.16, d * 0.16],
+        [side * w * 0.35, h * 0.51, -d * 0.23 + panel * d * 0.18],
+      );
+    }
+    kit.add(
+      "steel",
+      new BoxGeometry(w * 0.14, 0.065, d * 0.1)
+        .rotateX(0.39)
+        .translate(side * w * 0.19, h * 0.56, d * 0.3),
+    );
+    kit.add(
+      "paint",
+      new BoxGeometry(w * 0.13, 0.045, d * 0.09)
+        .rotateX(0.39)
+        .translate(side * w * 0.19, h * 0.578, d * 0.3),
+    );
+    kit.box("steel", [w * 0.085, 0.055, 0.08], [side * w * 0.19, h * 0.62, d * 0.26]);
+    kit.box("void", [w * 0.06, 0.028, 0.012], [side * w * 0.19, h * 0.625, d * 0.268]);
+  }
+  kit.box("paint", [w * 0.25, h * 0.13, d * 0.08], [0, h * 0.73, d * 0.16]);
+  // A thick coaming and a hinged lid replace the rounded decorative hatch ring.
   kit.add(
     "steel",
-    new TorusGeometry(w * 0.12, w * 0.022, 6, 24)
+    annulus(w * 0.135, w * 0.108, h * 0.035)
       .rotateX(Math.PI / 2)
-      .translate(-w * 0.08, h * 0.87, -d * 0.06),
+      .translate(-w * 0.08, h * 0.9, -d * 0.06),
     0.7,
   );
   kit.cylinder("void", w * 0.1, 0.018, [-w * 0.08, h * 0.855, -d * 0.06]);
+  kit.box("steel", [w * 0.18, 0.06, 0.08], [-w * 0.08, h * 0.88, -d * 0.135]);
   kit.add(
     "paint",
     new CylinderGeometry(w * 0.13, w * 0.13, 0.04, 20)
@@ -784,18 +1164,12 @@ function trackedWreck(kit: NarvaMesh, { width: w, height: h, depth: d }: INarvaD
       .translate(-w * 0.08, h * 0.95, -d * 0.17),
     1,
   );
-  kit.add(
-    "steel",
-    new CylinderGeometry(w * 0.045, w * 0.06, d * 0.25, 12)
-      .rotateX(Math.PI / 2)
-      .translate(0, h * 0.73, d * 0.27),
-    0.7,
-  );
+  kit.add("steel", annulus(w * 0.045, w * 0.034, d * 0.25).translate(0, h * 0.73, d * 0.145), 0.7);
   kit.add(
     "void",
     new CylinderGeometry(w * 0.035, w * 0.035, 0.012, 12)
       .rotateX(Math.PI / 2)
-      .translate(0, h * 0.73, d * 0.396),
+      .translate(0, h * 0.73, d * 0.33),
     0.7,
   );
   for (let i = 0; i < 9; i++)

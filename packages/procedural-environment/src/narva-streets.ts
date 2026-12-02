@@ -59,9 +59,12 @@ function surfacePatch(
   relief: number,
   tone = 1,
 ) {
-  const segments = 32;
+  const granular = slot === "snow" || slot === "water";
+  const segments = granular ? 96 : 32;
   const phase = kit.next() * Math.PI * 2;
-  const rings = [0.35, 0.68, 0.86, 1];
+  const rings = granular
+    ? Array.from({ length: 12 }, (_, i) => (i + 1) / 12)
+    : [0.35, 0.68, 0.86, 1];
   const positions = [x, y + relief, z];
   const indices: number[] = [];
   for (const [r, ring] of rings.entries()) {
@@ -70,14 +73,22 @@ function surfacePatch(
       const edge = 0.77 + 0.13 * Math.sin(angle * 3 + phase) + 0.08 * Math.cos(angle * 7 - phase);
       positions.push(
         x + Math.cos(angle) * radiusX * ring * edge,
-        y + relief * (1 - ring) ** 1.6,
+        y +
+          relief * (1 - ring) ** 1.6 -
+          (granular ? ring ** 4 * (slot === "snow" ? 0.018 : 0.004) : 0) +
+          (slot === "snow" ? Math.sin(i * 3.71 + r * 6.27 + phase) * 0.006 * (1 - ring) : 0),
         z + Math.sin(angle) * radiusZ * ring * edge,
       );
       const first = r * segments + i + 1;
       const next = r * segments + ((i + 1) % segments) + 1;
       if (r === 0) indices.push(0, next, first);
-      else if (slot !== "snow" || r < 3 || Math.sin(i * 5.7 + phase) > -0.4) {
-        indices.push(first - segments, next - segments, next, first - segments, next, first);
+      else {
+        // Fine grains become sparse through the melt margin instead of cutting a solid outer silhouette.
+        const density = granular ? Math.min(1, Math.max(0, (1 - ring) / 0.43)) : 1;
+        const noise = (offset: number) =>
+          (Math.sin(i * 127.1 + r * 311.7 + phase + offset) * 43758.5453) % 1;
+        if (Math.abs(noise(0)) < density) indices.push(first - segments, next - segments, next);
+        if (Math.abs(noise(19.3)) < density) indices.push(first - segments, next, first);
       }
     }
   }
@@ -95,6 +106,14 @@ function surfacePatch(
     const edge = Math.min(1, Math.hypot((px - x) / radiusX, (pz - z) / radiusZ));
     return tone * (0.73 + 0.27 * (1 - edge ** 3));
   });
+  if (slot === "water") {
+    const color = geometry.getAttribute("color");
+    for (let i = 0; i < color.count; i++) {
+      const value = color.getX(i);
+      color.setXYZ(i, value * 0.35, value * 0.17, value * 0.08);
+    }
+    return;
+  }
   if (slot !== "snow") return;
   // Thinning snow carries wet soil into its edge, with missing outer wedges exposing the base.
   const color = geometry.getAttribute("color");
@@ -112,78 +131,89 @@ function surfacePatch(
   }
 }
 
-function iceFragment(kit: NarvaMesh, left: number, right: number, near: number, far: number) {
-  const gap = kit.next() < 0.72 ? 0.025 + kit.next() * 0.06 : 0.16 + kit.next() * 0.18;
-  const width = right - left;
-  const depth = far - near;
-  const inset = Math.min(gap, width * 0.12, depth * 0.12);
-  const x = (left + right) / 2;
-  const z = (near + far) / 2;
-  const y = 0.09 + kit.next() * 0.085;
-  const cut = 0.12 + kit.next() * 0.36;
-  // Shared fracture bounds hold adjoining plates; unequal corner cuts open wedge-shaped water gaps.
-  const corners: XYZ[] = [
-    [left + inset + width * cut, y, near + inset],
-    [right - inset, y + 0.013, near + inset + depth * kit.next() * 0.28],
-    [right - inset - width * kit.next() * 0.16, y - 0.011, far - inset - depth * cut],
-    [right - inset - width * cut, y - 0.008, far - inset],
-    [left + inset, y + 0.006, far - inset - depth * kit.next() * 0.34],
-    [left + inset + width * kit.next() * 0.1, y, near + inset + depth * cut],
-  ];
-  const points: number[] = [];
-  for (const [i, a] of corners.entries()) {
-    const b = corners[(i + 1) % corners.length];
-    if (!b) throw new Error("Missing shoreline ice corner");
-    points.push(x, y, z, ...b, ...a);
-    points.push(...a, ...b, b[0], 0.058, b[2], ...a, b[0], 0.058, b[2], a[0], 0.058, a[2]);
+type IcePoint = readonly [number, number];
+
+function iceCell(polygon: IcePoint[], site: IcePoint, other: IcePoint): IcePoint[] {
+  const nx = other[0] - site[0];
+  const nz = other[1] - site[1];
+  const limit = (other[0] ** 2 + other[1] ** 2 - site[0] ** 2 - site[1] ** 2) / 2;
+  const clipped: IcePoint[] = [];
+  for (const [i, a] of polygon.entries()) {
+    const b = polygon[(i + 1) % polygon.length];
+    if (!b) throw new Error("Missing ice fracture vertex");
+    const da = a[0] * nx + a[1] * nz - limit;
+    const db = b[0] * nx + b[1] * nz - limit;
+    if (da <= 0) clipped.push(a);
+    if (da <= 0 !== db <= 0) {
+      const t = da / (da - db);
+      clipped.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
   }
-  kit.add("ice", faces(points), 2, 0.62 + kit.next() * 0.3);
+  return clipped;
 }
 
-function fractureSheet(
-  kit: NarvaMesh,
-  left: number,
-  right: number,
-  near: number,
-  far: number,
-  cuts: number,
-) {
-  if (cuts === 0) {
-    iceFragment(kit, left, right, near, far);
-    return;
+function iceFragment(kit: NarvaMesh, polygon: IcePoint[], side: number, shore: number) {
+  const cx = polygon.reduce((sum, p) => sum + p[0], 0) / polygon.length;
+  const cz = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
+  const shrink = kit.next() < 0.8 ? 0.975 : 0.78 + kit.next() * 0.14;
+  const x = side * (shore - cx);
+  const y = 0.042 + kit.next() * 0.006;
+  const rim: XYZ[] = [];
+  for (const [i, a] of polygon.entries()) {
+    const b = polygon[(i + 1) % polygon.length];
+    if (!b) throw new Error("Missing ice fracture rim");
+    for (const t of [0, 0.37, 0.69]) {
+      const bite = t === 0 ? shrink : shrink - kit.next() * 0.07;
+      const px = cx + (a[0] + (b[0] - a[0]) * t - cx) * bite;
+      const pz = cz + (a[1] + (b[1] - a[1]) * t - cz) * bite;
+      rim.push([side * (shore - px), 0.027 + kit.next() * 0.009, pz]);
+    }
   }
-  const ratio = 0.18 + kit.next() * 0.64;
-  if ((right - left) * (0.7 + kit.next()) > far - near) {
-    const split = left + (right - left) * ratio;
-    fractureSheet(kit, left, split, near, far, cuts - 1);
-    fractureSheet(kit, split, right, near, far, cuts - 1);
-  } else {
-    const split = near + (far - near) * ratio;
-    fractureSheet(kit, left, right, near, split, cuts - 1);
-    fractureSheet(kit, left, right, split, far, cuts - 1);
+  if (side > 0) rim.reverse();
+  const top = [x, y, cz, ...rim.flat()];
+  const indices: number[] = [];
+  const edge: number[] = [];
+  for (const [i, a] of rim.entries()) {
+    const b = rim[(i + 1) % rim.length];
+    if (!b) throw new Error("Missing ice fracture edge");
+    indices.push(0, ((i + 1) % rim.length) + 1, i + 1);
+    const bottom = -0.025 - kit.next() * 0.04;
+    edge.push(...a, ...b, b[0], bottom, b[2], ...a, b[0], bottom, b[2], a[0], bottom, a[2]);
   }
+  const surface = new BufferGeometry();
+  surface.setAttribute("position", new Float32BufferAttribute(top, 3));
+  const uv: number[] = [];
+  for (let i = 0; i < top.length; i += 3) uv.push((top[i] ?? 0) / 3.7, (top[i + 2] ?? 0) / 3.7);
+  surface.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  surface.setIndex(indices);
+  surface.computeVertexNormals();
+  // One continuous top projection and shared normals keep the fan triangulation invisible.
+  kit.add("ice", surface, 3.7, 0.87 + kit.next() * 0.12, true);
+  kit.add("ice-edge", faces(edge), 1, 0.28);
 }
 
 function shoreIce(kit: NarvaMesh, width: number, length: number) {
   if (kit.season !== "winter" && kit.season !== "thaw") return;
   const band = Math.min(width * 0.18, 6.2);
   for (const side of [-1, 1]) {
-    let near = -length / 2 + 0.02;
-    while (near < length / 2 - 0.4) {
-      const far = Math.min(length / 2 - 0.02, near + 2.1 + kit.next() * 6.7);
-      const reach = band * (0.34 + kit.next() * 0.66) * (kit.season === "thaw" ? 0.65 : 1);
-      const shore = width / 2 - 0.02;
-      const outer = shore - kit.next() * 0.23;
-      const inner = shore - reach;
-      fractureSheet(
-        kit,
-        side < 0 ? -outer : inner,
-        side < 0 ? -inner : outer,
-        near,
-        far,
-        2 + (kit.next() < 0.3 ? 1 : 0),
-      );
-      near = far + 0.025 + kit.next() ** 4 * 0.85;
+    const sites: IcePoint[] = Array.from({ length: 48 }, () => [
+      kit.next() * band,
+      (kit.next() - 0.5) * length,
+    ]);
+    for (const site of sites) {
+      const reach =
+        band * (0.62 + Math.sin(site[1] * 0.31 + side) * 0.19 + Math.sin(site[1] * 0.83) * 0.12);
+      if (site[0] > reach * (kit.season === "thaw" ? 0.64 : 1) || kit.next() < 0.06) continue;
+      let polygon: IcePoint[] = [
+        [0, -length / 2 + 0.02],
+        [band, -length / 2 + 0.02],
+        [band, length / 2 - 0.02],
+        [0, length / 2 - 0.02],
+      ];
+      for (const other of sites) {
+        if (site !== other) polygon = iceCell(polygon, site, other);
+      }
+      if (polygon.length >= 3) iceFragment(kit, polygon, side, width / 2 - 0.02);
     }
   }
 }
@@ -244,8 +274,8 @@ function accumulation(
           px - side * radius * 0.7,
           pz + run * 0.32,
           y + 0.001,
-          radius * 0.8,
-          run * 0.64,
+          radius * 0.58,
+          run * 0.46,
           0,
           0.67,
         );

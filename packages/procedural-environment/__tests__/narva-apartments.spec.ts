@@ -29,4 +29,38 @@ describe("Narva apartment construction", () => {
       }),
     ).toBe(true);
   });
+  it("fractures the long transverse walls through their thickness", () => {
+    const mesh = new NarvaMesh(1, "summer");
+    const add = vi.spyOn(mesh, "add");
+    apartment(mesh, dimensions, "ruined", "apartment");
+    expect(
+      add.mock.calls.some(([slot, geometry]) => {
+        if (slot !== "concrete" || geometry.type !== "ExtrudeGeometry") return false;
+        geometry.computeBoundingBox();
+        const bounds = geometry.boundingBox;
+        return (
+          bounds &&
+          bounds.max.x - bounds.min.x < 0.3 &&
+          bounds.max.z - bounds.min.z > 5 &&
+          bounds.max.y - bounds.min.y > 1
+        );
+      }),
+    ).toBe(true);
+  });
+  it("concentrates collapsed rubble beneath the failed end rather than every bay equally", () => {
+    const mesh = new NarvaMesh(1, "summer");
+    const add = vi.spyOn(mesh, "add");
+    apartment(mesh, dimensions, "ruined", "apartment");
+    let failedEnd = 0;
+    let survivingEnd = 0;
+    for (const [, geometry] of add.mock.calls) {
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (!bounds || bounds.max.y > 2 || bounds.max.z < 5.5) continue;
+      const x = (bounds.min.x + bounds.max.x) / 2;
+      if (x < -6) failedEnd++;
+      if (x > 6) survivingEnd++;
+    }
+    expect(failedEnd).toBeGreaterThan(survivingEnd * 2);
+  });
 });

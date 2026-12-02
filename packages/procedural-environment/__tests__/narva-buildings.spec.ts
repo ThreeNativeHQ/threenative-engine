@@ -1,3 +1,4 @@
+import { Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { building } from "../src/narva-buildings.js";
 import { NarvaMesh } from "../src/narva-kit.js";
@@ -30,18 +31,29 @@ describe("Narva small building architecture", () => {
   it.each(["house", "market", "civic"])("recesses %s glazing behind the outer masonry", (mode) => {
     const mesh = new NarvaMesh(1, "summer");
     const box = vi.spyOn(mesh, "box");
+    const add = vi.spyOn(mesh, "add");
     building(mesh, { width: 9, height: 6, depth: 8, floors: 1 }, mode, "intact");
-    const glass = box.mock.calls.filter(([slot]) => slot === "glass");
+    const glass = add.mock.calls
+      .filter(([slot]) => slot === "glass")
+      .map(([, geometry]) => {
+        geometry.computeBoundingBox();
+        return geometry.boundingBox?.getCenter(new Vector3());
+      });
     expect(glass.length).toBeGreaterThan(0);
-    for (const [, , position] of glass) expect(position[2]).toBeLessThan(3.88);
+    for (const position of glass) expect(position?.z).toBeLessThan(3.88);
     expect(box.mock.calls.some(([slot]) => slot === "wood")).toBe(true);
   });
   it("sets civic glazing behind a walkable colonnade", () => {
     const mesh = new NarvaMesh(1, "summer");
     const box = vi.spyOn(mesh, "box");
+    const add = vi.spyOn(mesh, "add");
     building(mesh, { width: 21, height: 6.1, depth: 11, floors: 1 }, "civic", "intact");
-    const panes = box.mock.calls.filter(([slot]) => slot === "glass");
-    expect(Math.max(...panes.map(([, , center]) => center[2]))).toBeLessThan(4.3);
+    const panes = add.mock.calls.filter(([slot]) => slot === "glass");
+    expect(panes.length).toBeGreaterThan(0);
+    for (const [, geometry] of panes) {
+      geometry.computeBoundingBox();
+      expect(geometry.boundingBox?.max.z).toBeLessThan(4.3);
+    }
     expect(
       box.mock.calls.some(
         ([slot, size]) => slot === "concrete" && size[0] < 1 && size[2] > 0.4 && size[1] > 3,
@@ -50,11 +62,14 @@ describe("Narva small building architecture", () => {
   });
   it("gives house openings masonry reveals at least 35 cm deep", () => {
     const mesh = new NarvaMesh(1, "summer");
-    const box = vi.spyOn(mesh, "box");
     const add = vi.spyOn(mesh, "add");
     building(mesh, { width: 9, height: 6, depth: 8, floors: 1 }, "house", "intact");
-    const glazing = box.mock.calls.filter(([slot]) => slot === "glass");
-    expect(Math.max(...glazing.map(([, , center]) => center[2]))).toBeLessThan(3.65);
+    const glazing = add.mock.calls.filter(([slot]) => slot === "glass");
+    expect(glazing.length).toBeGreaterThan(0);
+    for (const [, geometry] of glazing) {
+      geometry.computeBoundingBox();
+      expect(geometry.boundingBox?.max.z).toBeLessThan(3.65);
+    }
     expect(
       add.mock.calls.filter(([slot, geometry]) => {
         geometry.computeBoundingBox();
@@ -71,11 +86,17 @@ describe("Narva small building architecture", () => {
     (mode) => {
       const mesh = new NarvaMesh(1, "summer");
       const box = vi.spyOn(mesh, "box");
+      const add = vi.spyOn(mesh, "add");
       building(mesh, { width: 9, height: 6, depth: 8, floors: 1 }, mode, "intact");
-      const glass = box.mock.calls.filter(([slot]) => slot === "glass");
+      const glass = add.mock.calls
+        .filter(([slot]) => slot === "glass")
+        .map(([, geometry]) => {
+          geometry.computeBoundingBox();
+          return geometry.boundingBox?.getCenter(new Vector3());
+        });
       for (const side of [-1, 1])
-        expect(glass.some(([, , position]) => side * position[0] > 4)).toBe(true);
-      expect(glass.some(([, , position]) => position[2] < -3.5)).toBe(true);
+        expect(glass.some((position) => position && side * position.x > 4)).toBe(true);
+      expect(glass.some((position) => position && position.z < -3.5)).toBe(true);
       if (mode === "house") {
         expect(
           box.mock.calls.filter(

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import sharp from "sharp";
 import {
   Box3,
   DoubleSide,
@@ -17,6 +18,29 @@ import { buildNarva, resolveNarva } from "../src/narva.js";
 import { staticKitMaterials } from "../src/static-kit-mesh.js";
 
 describe("Narva vehicle construction", () => {
+  it("leaves the tracked wreck muzzle recessed behind an open rim", () => {
+    const kit = new NarvaMesh(1, "summer");
+    const add = vi.spyOn(kit, "add");
+    wreck(kit, { width: 3.1, height: 2.17, depth: 5.8, floors: 1 }, "tracked-wreck");
+    const material = new MeshBasicMaterial({ side: DoubleSide });
+    const meshes = add.mock.calls.map(([, geometry]) => new Mesh(geometry, material));
+    const ray = new Raycaster(new Vector3(0, 2.17 * 0.73, 2.5), new Vector3(0, 0, -1));
+    expect(ray.intersectObjects(meshes)[0]?.distance).toBeGreaterThan(0.4);
+    ray.ray.origin.x = 3.1 * 0.042;
+    expect(ray.intersectObjects(meshes)[0]?.distance).toBeLessThan(0.25);
+  });
+  it("keeps the car donor's source atlas at 2048 pixels", async () => {
+    const bytes = await readFile(new URL("../scans/narva-car-wreck.glb", import.meta.url));
+    const jsonLength = bytes.readUInt32LE(12);
+    const gltf = JSON.parse(bytes.toString("utf8", 20, 20 + jsonLength));
+    const view = gltf.bufferViews[gltf.images[0].bufferView];
+    const start = 28 + jsonLength + view.byteOffset;
+    expect(await sharp(bytes.subarray(start, start + view.byteLength)).metadata()).toMatchObject({
+      format: "webp",
+      width: 2048,
+      height: 2048,
+    });
+  });
   it("wraps track shoes around the end wheels", () => {
     const kit = new NarvaMesh(1, "summer");
     const add = vi.spyOn(kit, "add");

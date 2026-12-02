@@ -58,3 +58,19 @@ The user requested an AAA Gauntlet revamp on 2026-12-02 and identified the sandb
 
 - Wave 7 exhaustive offloaded export verification finished: 76/76 models, zero GLB errors; exact stock/solid geometry and anchor agreement. Five warning classes retained (tangent generation, unused object, empty node, NPOT images, degenerate triangles). This snapshot precedes the later industrial and sandbag geometry revisions. Combined integration suite: 47 tests passed; image budget and package contents passed.
 - Fresh vehicle round 3 verdict: utility van PASS, car FAIL (surface definition), tracked vehicle FAIL (mechanical construction). Full-kit AAA acceptance stays open.
+
+### Latest source candidates, visual acceptance open
+
+- Sandbag round 3 FAIL: repeated large closures and poor loaded contact. Round 4: nine focused tests and typecheck passed; capture pending.
+- Small buildings round 5: continuous wall UVs and localized damp/runoff, 22 related tests and typecheck passed; fresh review running.
+- Ground round 5: irregular fractured ice with CC0 Ice003 maps and separate ice-edge material; ten tests and typecheck passed; fresh review running.
+- Apartment round 2: fractured partitions and localized collapse; 24 related tests and typecheck passed. Fortress candidate: 17 related tests and typecheck passed. Visual acceptance pending.
+- Industrial round 2: 11 related tests passed; final support adjustment rechecked with five tests and typecheck. Image 2 region G is a pipe gantry; supported pipes/flanges/valves replace the invented hoist, without claiming a hoist PASS.
+- Tracked wreck round 4: eight vehicle tests and typecheck passed, including red-green recessed open muzzle; visual acceptance pending.
+- Wave 9 full-catalog visual capture stopped at frame 30 of 304 with Failed to fetch; integration diagnosis running. No full capture or visual pass claimed.
+
+- Fresh architecture round5 FAIL: continuous walls improve all three buildings, glazing remains flat. Fresh ground round5 FAIL: ice seams and sharp snow/puddle edges. Fresh car round4 FAIL: atlas definition remains soft. New focused revisions continue.
+- Street furniture candidate: readable crossing/fuel symbols, individual signal lenses/visors and folded guardrail profile. Two red-green tests, 24 related tests in five files and typecheck passed; visual acceptance pending.
+
+- Owner steering: prioritize map-visible apartment massing, fortress silhouette, bridge, road network and riverbanks before further small-prop detail. All76assets remain in scope; acceptance criteria are unchanged.
+- Ground round6 fixes shared ice normals/UV continuity and snow/wet-soil contact; six focused checks and six related checks passed. Glazing candidate has pane-local dirt/roughness and opaque dielectric response. Integration revealed six old box-call spy tests incompatible with pane-local geometry; assertions now inspect actual pane bounds, including nonempty checks, and all nine building tests pass. Across the two focused groups,51tests in11files now pass; fresh visuals remain open.

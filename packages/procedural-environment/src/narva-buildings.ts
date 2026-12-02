@@ -192,6 +192,7 @@ export function apartment(
   const bay = width / count;
   const damageSide = kit.next() > 0.5 ? 1 : -1;
   const local = mode !== "apartment";
+  const bayFloors: number[] = [];
   for (let i = 0; i < count; i++) {
     const x = (i + 0.5) * bay - width / 2;
     const edge = damageSide > 0 ? count - i - 1 : i;
@@ -200,6 +201,7 @@ export function apartment(
       state === "ruined"
         ? Math.max(1, floors - Math.ceil(floors * (0.75 - 0.085 * edge) + kit.next() * 0.65))
         : floors - (state === "damaged" && edge === 0 ? 1 : 0);
+    bayFloors.push(surviving);
     for (let floor = 0; floor < surviving; floor++) {
       const base = floor * pitch;
       const exposed =
@@ -235,13 +237,15 @@ export function apartment(
       facade(kit, x, floor, -z, bay, pitch, -1, exposed && edge === 0 ? "end" : "panel");
       const wallX = x - bay / 2 + 0.11;
       if (!local || mode === "end" || mode === "corner") {
-        kit.box(
-          "concrete",
-          [0.21, pitch - 0.23, depth - 0.42],
-          [wallX, base + pitch / 2 + 0.1, 0],
-          0,
-          exposed ? 0.75 : 0.98,
-        );
+        if (exposed) fracturedPartition(kit, wallX, base, pitch, depth, damageSide);
+        else
+          kit.box(
+            "concrete",
+            [0.21, pitch - 0.23, depth - 0.42],
+            [wallX, base + pitch / 2 + 0.1, 0],
+            0,
+            0.98,
+          );
       }
       if (exposed) {
         const partition = -depth * 0.17;
@@ -294,15 +298,27 @@ export function apartment(
         kit.box("steel", [0.78, 0.092, 0.7], [x, top + 0.51, -depth * 0.21]);
       }
     }
-    if (state !== "intact" && edge < (state === "ruined" ? count : 2)) {
-      collapseFan(kit, x, depth, bay, state === "ruined" ? 0.7 : 1);
+    if (state !== "intact" && edge < (state === "ruined" ? count * 0.85 : 2)) {
+      collapseFan(
+        kit,
+        x,
+        depth,
+        bay,
+        state === "ruined" ? 0.1 + 1.25 * (1 - edge / count) ** 2 : 1 - edge * 0.45,
+      );
     }
   }
   if (!local) {
-    const endFloors =
-      state === "ruined" ? 1 : floors - (state === "damaged" && damageSide > 0 ? 1 : 0);
+    const endFloors = bayFloors[count - 1] ?? floors;
     for (let floor = 0; floor < endFloors; floor++) {
       const y = (floor + 0.5) * pitch;
+      if (
+        (state === "ruined" && (damageSide > 0 || floor === endFloors - 1)) ||
+        (state === "damaged" && damageSide > 0 && floor >= Math.max(1, floors - 3))
+      ) {
+        fracturedPartition(kit, width / 2 - 0.105, floor * pitch, pitch, depth, -1);
+        continue;
+      }
       for (let panel = 0; panel < 3; panel++) {
         const z = ((panel - 1) * depth) / 3;
         const geometry = new BoxGeometry(0.21, pitch - 0.018, depth / 3 - 0.014, 1, 6, 11);
@@ -323,6 +339,49 @@ export function apartment(
   kit.anchor("wall-left", [-width / 2, 0, 0], -Math.PI / 2);
   kit.anchor("wall-right", [width / 2, 0, 0], Math.PI / 2);
   kit.anchor("front", [0, 0, depth / 2]);
+}
+
+function fracturedPartition(
+  kit: NarvaMesh,
+  x: number,
+  base: number,
+  height: number,
+  depth: number,
+  side: number,
+) {
+  const rear = -depth / 2 + 0.21;
+  const reach = depth * (side > 0 ? 0.28 : 0.06) + kit.next() * depth * 0.05;
+  const shoulder = rear + depth * (0.28 + kit.next() * 0.17);
+  const outline: XY[] = [
+    [-rear, 0.23],
+    [-reach, 0.23],
+    [-reach + 0.13, height * (0.16 + kit.next() * 0.18)],
+    [-reach + depth * 0.12, height * 0.32],
+    [-reach + depth * 0.16, height * 0.26],
+    [-shoulder - 0.25, height * 0.61],
+    [-shoulder + 0.07, height * 0.58],
+    [-shoulder + 0.21, height * 0.85],
+    [-rear - depth * 0.14, height - 0.02],
+    [-rear, height - 0.02],
+  ];
+  const shape = new Shape(outline.map(([u, v]) => new Vector2(u, v)));
+  kit.add(
+    "concrete",
+    new ExtrudeGeometry(shape, { depth: 0.21, bevelEnabled: false })
+      .translate(0, 0, -0.105)
+      .rotateY(Math.PI / 2)
+      .translate(x, base, 0),
+    3.2,
+    0.82,
+  );
+  for (const [u, v] of outline.slice(3, 8)) {
+    kit.beam(
+      "rust",
+      [x, base + v - 0.12, -u - 0.1],
+      [x + 0.055, base + v + 0.13, -u + 0.19],
+      0.016,
+    );
+  }
 }
 
 function fracturedSlab(
@@ -379,11 +438,11 @@ function fracturedSlab(
 }
 
 function collapseFan(kit: NarvaMesh, x: number, depth: number, bay: number, mass: number) {
-  for (let n = 0; n < 21; n++) {
+  for (let n = 0; n < Math.ceil(21 * mass); n++) {
     const fall = kit.next();
     const span = (0.28 + kit.next() ** 2 * 1.52) * mass;
-    const z = depth * 0.42 + fall ** 1.75 * 5.7;
-    const spread = (kit.next() - 0.5) * bay * (0.87 + 0.5 * fall);
+    const z = depth * 0.43 + fall ** 1.75 * (2 + mass * 2.7);
+    const spread = (kit.next() - 0.5) * bay * (0.52 + 0.5 * fall);
     const lift = (1 - fall) ** 2 * (0.19 + kit.next() * 1.06) * mass;
     const outline: XY[] = [
       [-span * 0.63, 0],
@@ -398,9 +457,12 @@ function collapseFan(kit: NarvaMesh, x: number, depth: number, bay: number, mass
       .rotateY(kit.next() * Math.PI)
       .rotateZ((kit.next() - 0.5) * 1.15)
       .translate(x + spread, Math.max(span * 0.27, lift), z);
+    fragment.computeBoundingBox();
+    if (fragment.boundingBox && fragment.boundingBox.min.y < 0)
+      fragment.translate(0, -fragment.boundingBox.min.y, 0);
     kit.add(n % 7 === 0 ? "brick" : "aggregate", fragment, 0.98, 0.8 + kit.next() * 0.19);
   }
-  rubble(kit, x, depth * 0.65, bay * 1.23, 5.8, 85);
+  rubble(kit, x, depth * 0.54 + mass * 0.3, bay * 0.85, 2.1 + mass * 1.8, Math.ceil(85 * mass));
 }
 
 export function rubble(
@@ -738,8 +800,9 @@ export function landmark(
     return;
   }
   const gate = mode === "gatehouse";
-  const crest = height * (state === "ruined" ? 0.49 : 0.84);
-  const hole = gate ? Math.min(width * 0.23, crest * 0.7) : 0;
+  const breached = !gate && state === "ruined";
+  const crest = height * 0.84;
+  const hole = gate ? Math.min(width * 0.36, crest * 0.88) : 0;
   if (gate) {
     const spring = Math.min(crest * 0.48, crest - hole / 2 - 0.25);
     const radius = hole / 2;
@@ -763,38 +826,111 @@ export function landmark(
       depth,
     );
     for (const sign of [-1, 1]) {
-      for (let j = 0; j < 13; j++) {
-        const phi = ((j + 0.5) * Math.PI) / 13;
-        const point: XY = [
-          Math.cos(phi) * (radius + 0.14),
-          spring + Math.sin(phi) * (radius + 0.14),
-        ];
-        kit.beam(
-          "aggregate",
-          [point[0], point[1], (sign * depth) / 2],
+      for (let j = 0; j < 17; j++) {
+        const a = (j * Math.PI) / 17 + 0.008;
+        const b = ((j + 1) * Math.PI) / 17 - 0.008;
+        const outer = radius + Math.min(0.38, radius * 0.25);
+        profile(
+          kit,
+          "stone",
           [
-            point[0] + Math.cos(phi) * 0.21,
-            point[1] + Math.sin(phi) * 0.21,
-            (sign * depth) / 2 + sign * 0.025,
+            [Math.cos(a) * radius, spring + Math.sin(a) * radius],
+            [Math.cos(a) * outer, spring + Math.sin(a) * outer],
+            [Math.cos(b) * outer, spring + Math.sin(b) * outer],
+            [Math.cos(b) * radius, spring + Math.sin(b) * radius],
           ],
-          0.15,
+          0.26,
+          0,
+          (sign * depth) / 2,
         );
       }
+      const courses = Math.ceil((spring - foot) / 0.43);
+      for (const side of [-1, 1])
+        for (let row = 0; row < courses; row++) {
+          const lift = (spring - foot) / courses;
+          const bond = row % 2 === 0 ? 0.42 : 0.29;
+          kit.box(
+            "stone",
+            [bond, lift - 0.018, 0.3],
+            [side * (radius + bond / 2), foot + (row + 0.5) * lift, (sign * depth) / 2],
+            0,
+            0.78 + kit.next() * 0.18,
+          );
+        }
     }
     kit.anchor("passage-front", [0, foot, depth / 2]);
     kit.anchor("passage-rear", [0, foot, -depth / 2], Math.PI);
+  } else if (breached) {
+    const edge: XY[] = Array.from({ length: 27 }, (_, i) => {
+      const x = width * (i / 26 - 0.5);
+      const shoulder = Math.min(1, Math.max(0, (Math.abs(x / width - 0.045) - 0.09) / 0.3));
+      const y =
+        i === 0 || i === 26
+          ? crest
+          : foot + 0.38 + shoulder * (crest - foot - 0.38) + (kit.next() - 0.5) * height * 0.11;
+      return [x, Math.min(crest, Math.max(foot + 0.25, y))];
+    });
+    profile(
+      kit,
+      "stone",
+      [[-width / 2, foot], [width / 2, foot], ...edge.slice().reverse()],
+      depth - 0.1,
+    );
+    // Broken facing exposes the coarse rubble core across the full wall thickness.
+    for (const [x, y] of edge.slice(1, -1)) {
+      for (let layer = 0; layer < 4; layer++) {
+        const chunk = new DodecahedronGeometry(1, 0)
+          .rotateY(kit.next() * Math.PI)
+          .scale(width / 52, 0.15 + kit.next() * 0.22, depth / 7)
+          .translate(x, y - 0.05, depth * ((layer + 0.5) / 4 - 0.5));
+        kit.add("stone", chunk, 2.7, 0.63 + kit.next() * 0.27);
+      }
+    }
+    for (let i = 0; i < 65; i++) {
+      const x = (kit.next() - 0.5) * width * 0.64;
+      const z = (kit.next() - 0.5) * depth * 2.4;
+      const size = 0.17 + kit.next() * 0.38;
+      const pile =
+        Math.max(0, 1 - Math.abs(x) / (width * 0.32)) * Math.max(0, 1 - Math.abs(z) / depth);
+      const block = new DodecahedronGeometry(1, 0)
+        .rotateY(kit.next() * Math.PI)
+        .scale(size * 1.4, size * 0.65, size)
+        .translate(x, size * 0.65 + pile * 0.48, z);
+      kit.add("stone", block, 2.7, 0.64 + kit.next() * 0.3);
+    }
   } else {
-    kit.box("stone", [width, crest - foot, depth - 0.1], [0, (crest + foot) / 2, 0]);
+    const wall = new BoxGeometry(
+      width,
+      crest - foot,
+      depth - 0.1,
+      Math.ceil(width * 2),
+      Math.ceil(height * 2),
+    ).translate(0, (crest + foot) / 2, 0);
+    kit.add(
+      "stone",
+      wall,
+      2.7,
+      (x, y) =>
+        0.96 - Math.max(0, 1 - y / (height * 0.35)) * (0.16 + 0.12 * Math.sin(x * 0.8) ** 2),
+    );
   }
-  kit.box("aggregate", [width, 0.24, depth], [0, crest - 0.12, 0]);
   const count = Math.max(4, Math.round(width / 1.35));
   for (let i = 0; i < count; i++) {
-    if (state !== "intact" && kit.next() < (state === "ruined" ? 0.7 : 0.24)) continue;
     const x = width * ((i + 0.5) / count - 0.5);
-    const h = state === "ruined" ? height * (0.06 + kit.next() * 0.23) : height - crest;
+    if (breached && Math.abs(x) < width * 0.4) continue;
+    kit.box(
+      "stone",
+      [width / count - 0.018, 0.2, depth - 0.08],
+      [x, crest - 0.1, 0],
+      0,
+      0.78 + kit.next() * 0.13,
+    );
+    if (state !== "intact" && kit.next() < 0.24) continue;
+    const h = state === "ruined" ? height * (0.06 + kit.next() * 0.1) : height - crest;
     for (const z of [-depth / 2 + 0.22, depth / 2 - 0.22]) {
+      kit.box("stone", [width / count - 0.016, h * 0.27, 0.41], [x, crest + h * 0.135, z]);
       kit.box("stone", [(width / count) * 0.55, h, 0.41], [x, crest + h / 2, z]);
-      kit.box("aggregate", [(width / count) * 0.59, 0.08, 0.45], [x, crest + h - 0.04, z]);
+      kit.box("stone", [(width / count) * 0.59, 0.1, 0.48], [x, crest + h - 0.04, z], 0, 0.78);
     }
   }
   if (state !== "intact") rubble(kit, 0, depth * 0.61, width, depth, 42);
@@ -809,8 +945,15 @@ function buildingBox(
   center: [number, number, number],
   turn: number,
   shade = 1,
+  sills: readonly XY[] = [],
 ) {
   const [x, y, z] = center;
+  if (slot === "glass") {
+    // Pane-local UVs keep deposited dirt at the frame on every elevation.
+    const geometry = new BoxGeometry(...size).translate(x, y, z).rotateY(turn);
+    kit.add(slot, geometry, 1, 0.9 + shade * 0.1, true);
+    return;
+  }
   if ((slot === "plaster" || slot === "concrete") && size[2] === 0.5) {
     const [width, height, depth] = size;
     const geometry = new BoxGeometry(
@@ -823,17 +966,19 @@ function buildingBox(
     )
       .translate(x, y, z)
       .rotateY(turn);
-    const lower = y + height / 2 < 3;
     kit.add(slot, geometry, 2.7, (px, py, pz) => {
-      const across = px * Math.cos(turn) - pz * Math.sin(turn) - x;
-      const base = Math.exp(-py / 0.48) * (0.33 + 0.12 * Math.sin(across * 4 + 0.8) ** 2);
-      const joint = Math.exp(-(((Math.abs(across) - width / 2) / 0.085) ** 2)) * 0.08;
-      const drip = lower
-        ? Math.exp(-(((Math.abs(across) - width * 0.28) / 0.105) ** 2)) *
-          Math.exp(-(y + height / 2 - py) / 0.64) *
-          0.24
-        : 0;
-      return shade * (0.96 - base - joint - drip);
+      const across = px * Math.cos(turn) - pz * Math.sin(turn);
+      const base = Math.exp(-Math.max(0, py - 0.18) / 0.32) * 0.42;
+      let runoff = 0;
+      for (const [edge, sill] of sills) {
+        if (py > sill) continue;
+        const distance = (across - edge) / 0.12;
+        runoff = Math.max(
+          runoff,
+          Math.exp(-distance * distance) * Math.exp(-(sill - py) / 0.65) * 0.32,
+        );
+      }
+      return shade * (1 - base - runoff);
     });
     return;
   }
@@ -896,18 +1041,25 @@ function secondaryElevation(
   const slot: NarvaSlot = house ? "plaster" : mode === "warehouse" ? "brick" : "concrete";
   const count = Math.max(2, Math.round(span / (house ? 3.7 : 4.6)));
   const pitch = span / count;
+  let sills: XY[] = [];
   const box = (
     material: NarvaSlot,
     size: [number, number, number],
     center: [number, number, number],
     shade = 1,
-  ) => buildingBox(kit, material, size, center, turn, shade);
+  ) => buildingBox(kit, material, size, center, turn, shade, sills);
   for (let bay = 0; bay < count; bay++) {
     const x = (bay + 0.5) * pitch - span / 2;
     const service = !house && rear && bay === Math.floor(count / 2);
     const sill = service ? 0.18 : house ? 0.88 : height * 0.51;
     const top = service ? Math.min(2.6, height * 0.75) : house ? height * 0.75 : height * 0.79;
     const opening = Math.min(pitch * 0.56, service ? 1.65 : house ? 1.55 : 2.15);
+    sills = service
+      ? []
+      : [
+          [x - opening / 2, sill],
+          [x + opening / 2, sill],
+        ];
     if (sill > 0.18) box(slot, [pitch, sill - 0.18, 0.5], [x, (sill + 0.18) / 2, face - 0.25]);
     box(slot, [pitch, height - top, 0.5], [x, (height + top) / 2, face - 0.25]);
     for (const sign of [-1, 1])
@@ -950,13 +1102,14 @@ export function building(
   mode: string,
   state: NarvaState,
 ) {
+  let sills: XY[] = [];
   const box = (
     slot: NarvaSlot,
     size: [number, number, number],
     center: [number, number, number],
     turn = 0,
     shade = 1,
-  ) => buildingBox(kit, slot, size, center, turn, shade);
+  ) => buildingBox(kit, slot, size, center, turn, shade, sills);
   const house = mode === "house" || mode === "shed";
   const warehouse = mode === "warehouse";
   const facadeHeight = house ? height * 0.66 : height - 0.33;
@@ -993,6 +1146,12 @@ export function building(
     const sill = door ? 0.24 : house ? 0.88 : 0.39;
     const w = pitch * (warehouse ? 0.72 : mode === "market" ? 0.82 : 0.59);
     const slot = warehouse ? "brick" : house ? "plaster" : "concrete";
+    sills = door
+      ? []
+      : [
+          [x - w / 2, sill],
+          [x + w / 2, sill],
+        ];
     box(
       slot,
       [pitch - 0.012, facadeHeight - jamb, 0.5],

@@ -43,20 +43,17 @@
     },
     "sandbags": {
       "geometry": {
-        "asset": "cement_bag",
-        "url": "https://polyhaven.com/a/cement_bag",
-        "author": "PierreB3D",
+        "asset": "compost_bags",
+        "url": "https://polyhaven.com/a/compost_bags",
+        "author": "James Ray Cock",
         "license": "CC0",
-        "sha256": "6f5bb09b0a706d330b208c5a820b23b03d1ddf535fea8c459de398b55bb9e3b0",
-        "preprocessing": "Official glTF binary geometry retained. Original paper materials and branding omitted. Normalized filled sack reshaped and retextured at bake time."
+        "sha256": "ac3d9fe6e141d0e0a35e7b20129c2ae6d8a2cda4e3f014e9b7a34494e27bb0a7",
+        "preprocessing": "Standing scan isolated from official MCP-acquired glTF: 2,852 vertices, 4,884 triangles. Position, normal, UV and index buffers retained; branding removed. Rotated horizontal, mildly flattened at contacts, retextured with physical hessian weave. Scanned crease topology retained without subdivision or surface smoothing."
       },
       "fabric": {
         "asset": "hessian_230",
         "url": "https://polyhaven.com/a/hessian_230",
-        "authors": [
-          "colormass",
-          "Rico Cilliers"
-        ],
+        "authors": ["colormass", "Rico Cilliers"],
         "license": "CC0",
         "repeatMetres": 0.269,
         "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs fetched through ThreeNative Asset MCP, resized to 768 px and encoded WebP quality 84."
@@ -135,9 +132,9 @@
       "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
       "sourceUrl": "https://www.fab.com/listings/ed740921-9f30-4444-8c8e-c55db80c7304",
       "acquisition": "Owned Fab listing, imported by ThreeNative Asset MCP; authenticated entitlement returned allowed CC-BY.",
-      "modifications": "Selected static car SM_asset_03 and utility van SM_asset_04 only; no foliage. Embedded authored color maps compressed to WebP; mesh centered, grounded and independently dimensioned. Original normal/roughness maps were not recovered; scalar roughness 0.8 is retained.",
+      "modifications": "Selected static car SM_asset_03 and utility van SM_asset_04 only; no foliage. Embedded authored color maps compressed to WebP; mesh centered, grounded and independently dimensioned. Original normal/roughness maps were not recovered; scalar roughness 0.8 is retained. Car base color replaced with the matching source T_007 2048px atlas (WebP quality90), replacing the importer graph-baked 1024px image; geometry, UVs and material settings unchanged.",
       "files": {
-        "narva-car-wreck.glb": "4430a6a74c26f0cb9746a07ea398175cb07d1a55e275b4117027ff8aacd21c02",
+        "narva-car-wreck.glb": "701d04d1fd6915ff89c498d192ecf61370817c138cdfb118ccabee8428aa4f70",
         "narva-van-wreck.glb": "9e6d70014ef41719f1235134e43c5e76e901f8d80e005d40ccf729f84c44e02d"
       }
     },
@@ -168,6 +165,15 @@
           "rough": "76587f1a3cf6bc009caaf3d1d7651ee52359e43ce91bf52e8a3ed07cff9db623"
         }
       }
+    },
+    "ice": {
+      "asset": "Ice003",
+      "url": "https://ambientcg.com/a/Ice003",
+      "provider": "ambientCG",
+      "license": "CC0 1.0",
+      "source": "ThreeNative Asset MCP asset_get and asset_download",
+      "archiveSha256": "df5279cdfd8b2f9adac595086bc5a17a96492647eabd9459d2ccb77358f86325",
+      "preprocessing": "Official Ice003 1K JPG archive. Color, OpenGL normal and roughness maps resized to 768px WebP quality 90. Original colors retained. Mapped ice top and separate unmapped blue cut-edge material."
     }
   },
   "marine": {

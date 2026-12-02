@@ -38,7 +38,7 @@ await bakeNarva({
 
 The summer, autumn, winter and thaw courtyard bakes pair with the road and river seasonal controls. For planted streets and hill slopes, use the kit’s **Bare silver birch** or reuse **Silver birch**, **Scots pine**, and the existing shrub and grass recipes in the Asset Library. For animated fire or smoke, use the engine's `createFire` or `createAshPlume` with a world-space emitter. The static GLBs carry the scenery and its mounting nodes.
 
-The seasonal surface slots are `ground`, `snow`, `ice` and `water`. Snow uses a granular Poly Haven scan; ice remains a separate, smoother material so a finish override can change frozen surfaces without changing their geometry. Sandbag fabric uses the `canvas` slot.
+The seasonal surface slots are `ground`, `snow`, `ice`, `ice-edge` and `water`. Snow uses a granular Poly Haven scan; ice remains a separate, smoother material so a finish override can change frozen surfaces without changing their geometry. Sandbag fabric uses the `canvas` slot. Crossing and fuel signs expose `sign-blue`; traffic lenses expose `signal-red`, `signal-amber` and `signal-green`. These slots accept the same finish overrides without altering geometry.
 
 The car and utility van (`narva-car-wreck`, `narva-truck-wreck`) use donor meshes with their original UV color atlases and one `paint` material slot. Their independent width, height and depth controls preserve the grounded origin. Scanned, solid and custom paint finishes preserve geometry. These replace the draft procedural vehicles and their former `rust`, `rubber`, `steel`, `glass`, `void` and truck `wood` slots; unsupported slots are rejected. The import retains scalar roughness but contains no donor normal or roughness maps.
 
