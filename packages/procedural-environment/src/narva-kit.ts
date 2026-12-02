@@ -1,0 +1,252 @@
+import { readFile } from "node:fs/promises";
+import {
+  BoxGeometry,
+  type BufferGeometry,
+  Color,
+  CylinderGeometry,
+  Float32BufferAttribute,
+  type Group,
+  Mesh,
+  MeshStandardMaterial,
+  type Texture,
+  Vector3,
+} from "three";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { referenceAnchor } from "./desert-reference-materials.js";
+import {
+  type IStaticKitMaterialOptions,
+  readKitScan,
+  staticKitTexture,
+} from "./static-kit-materials.js";
+import { StaticKitMesh, type XYZ } from "./static-kit-mesh.js";
+
+export const narvaKind = "narva";
+export const narvaSeasons = ["summer", "autumn", "winter", "thaw"] as const;
+export const narvaStates = ["intact", "damaged", "ruined"] as const;
+export const narvaFinishes = ["scanned", "solid"] as const;
+export const narvaTint = "#ffffff";
+
+const finish = {
+  concrete: ["#c5c0b6", 0.9, "concrete_layers_02"],
+  aggregate: ["#9b9180", 0.94, "concrete_layers_02"],
+  brick: ["#a69d94", 0.94, "brick_wall_001"],
+  stone: ["#d0cebd", 0.94, "rustic_stone_wall_02"],
+  roof: ["#5b5d5a", 0.86, "asphalt_02"],
+  tile: ["#918984", 0.87, "clay_roof_tiles_02"],
+  asphalt: ["#828182", 0.88, "asphalt_02"],
+  marking: ["#c6c5b9", 0.92, "white_rough_plaster"],
+  steel: ["#666e6f", 0.59, "metal_plate_02"],
+  rust: ["#756053", 0.76, "rusty_painted_metal"],
+  plaster: ["#c9c4b6", 0.9, "white_rough_plaster"],
+  paint: ["#a78370", 0.76, "rusty_painted_metal"],
+  glass: ["#38464e", 0.21],
+  void: ["#242322", 0.96],
+  wood: ["#91816b", 0.88, "rough_wood"],
+  ground: ["#575e47", 0.98, "sandy_gravel"],
+  birch: ["#aaa79a", 0.96, "bark_brown_01"],
+  canvas: ["#aca18a", 0.97, "hessian_380"],
+  rubber: ["#3b3937", 0.95, "rubber_tiles"],
+  water: ["#394c55", 0.34],
+  foam: ["#b9c1c0", 0.71],
+  snow: ["#e1e5e6", 0.84],
+} as const;
+
+export type NarvaSlot = keyof typeof finish;
+export type NarvaState = (typeof narvaStates)[number];
+export type NarvaSeason = (typeof narvaSeasons)[number];
+
+export interface IBakeNarvaOptions extends IStaticKitMaterialOptions<NarvaSlot> {
+  readonly module: string;
+  readonly out: string;
+  readonly seed?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly depth?: number;
+  readonly floors?: number;
+  readonly state?: NarvaState;
+  readonly season?: NarvaSeason;
+  readonly finish?: (typeof narvaFinishes)[number];
+  readonly tint?: string;
+}
+
+export const narvaGrid = 40;
+export type NarvaDimension = "width" | "height" | "depth" | "floors";
+export interface INarvaRange {
+  readonly min: number;
+  readonly max: number;
+  readonly default: number;
+  readonly step: number;
+}
+export const range = (min: number, value: number, max: number, step = 0.25): INarvaRange => ({
+  min,
+  max,
+  default: value,
+  step,
+});
+export interface INarvaModule {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly dimensions?: Partial<Record<NarvaDimension, INarvaRange>>;
+  readonly state?: NarvaState;
+  readonly seasonal?: boolean;
+  readonly settings?: readonly ("modern" | "industrial" | "medieval")[];
+}
+export interface INarvaDimensions {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  readonly floors: number;
+}
+export interface INarvaAnchor {
+  readonly name: string;
+  readonly position: XYZ;
+  readonly yaw: number;
+}
+
+const mapFiles = new Map<string, Promise<Texture>>();
+const modernMaps = new Set([
+  "asphalt_02",
+  "concrete_layers_02",
+  "brick_wall_001",
+  "clay_roof_tiles_02",
+  "rustic_stone_wall_02",
+]);
+const oldMaps = new Set([
+  "bark_brown_01",
+  "metal_plate_02",
+  "rough_wood",
+  "rusty_painted_metal",
+  "rubber_tiles",
+]);
+
+function texture(name: string, role: "color" | "normal" | "rough") {
+  const suffix = oldMaps.has(name)
+    ? role
+    : { color: "diff", normal: "nor_gl", rough: "rough" }[role];
+  const file = `${name}-${suffix}`;
+  let pending = mapFiles.get(file);
+  if (!pending) {
+    pending = readFile(new URL(`../scans/${file}.webp`, import.meta.url))
+      .catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        return readKitScan(`${file}.webp`);
+      })
+      .then((bytes) => staticKitTexture(bytes, role === "color", file));
+    mapFiles.set(file, pending);
+  }
+  return pending;
+}
+
+export class NarvaMesh {
+  private readonly mesh = new StaticKitMesh<NarvaSlot>();
+  private readonly anchors: INarvaAnchor[] = [];
+  private readonly slots = new Set<NarvaSlot>();
+  constructor(
+    private random: number,
+    readonly season: NarvaSeason,
+  ) {}
+
+  next() {
+    this.random = (Math.imul(this.random, 1664525) + 1013904223) >>> 0;
+    return this.random / 0x100000000;
+  }
+
+  add(slot: NarvaSlot, geometry: BufferGeometry, uvMetres = 2.7, shade = 1, preserveUv = false) {
+    const position = geometry.getAttribute("position");
+    const normal = geometry.getAttribute("normal");
+    const uv = geometry.getAttribute("uv");
+    const tint = new Float32Array(position.count * 3);
+    const phase = this.next() * Math.PI * 2;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      const y = position.getY(i);
+      const z = position.getZ(i);
+      const nx = Math.abs(normal.getX(i));
+      const ny = Math.abs(normal.getY(i));
+      const nz = Math.abs(normal.getZ(i));
+      const u = nx > ny && nx > nz ? z : x;
+      const v = ny >= nx && ny >= nz ? z : y;
+      if (!preserveUv) uv.setXY(i, u / uvMetres + phase, v / uvMetres - phase * 0.7);
+      const tone = Math.min(
+        1,
+        shade * (0.94 + 0.035 * Math.sin(x * 1.4 + z * 0.56 + y * 0.2 + phase)),
+      );
+      tint.set([tone, tone, tone], i * 3);
+    }
+    geometry.setAttribute("color", new Float32BufferAttribute(tint, 3));
+    this.slots.add(slot);
+    this.mesh.add(slot, geometry);
+  }
+
+  box(slot: NarvaSlot, size: XYZ, center: XYZ, turn = 0, shade = 1) {
+    this.add(slot, new BoxGeometry(...size).rotateY(turn).translate(...center), 2.7, shade);
+  }
+
+  cylinder(
+    slot: NarvaSlot,
+    radius: number,
+    height: number,
+    center: XYZ,
+    segments = 24,
+    top = radius,
+  ) {
+    this.add(slot, new CylinderGeometry(top, radius, height, segments).translate(...center));
+  }
+
+  beam(slot: NarvaSlot, from: XYZ, to: XYZ, width: number, depth = width) {
+    const axis = new Vector3(...to).sub(new Vector3(...from));
+    const midpoint = new Vector3(...from).addScaledVector(axis, 0.5);
+    const geometry = new BoxGeometry(width, depth, axis.length());
+    geometry.lookAt(axis.normalize());
+    geometry.translate(...midpoint.toArray());
+    this.add(slot, geometry);
+  }
+
+  anchor(name: string, position: XYZ, yaw = 0) {
+    this.anchors.push({ name, position, yaw });
+  }
+
+  async finish(id: string, scanned: boolean, tint: string): Promise<Group> {
+    const materials = await Promise.all(
+      [...this.slots].map(async (slot) => {
+        const [color, roughness, scan] = finish[slot] as readonly [string, number, string?];
+        const material = new MeshStandardMaterial({
+          name: slot,
+          color,
+          roughness,
+          vertexColors: true,
+          metalness: slot === "glass" ? 0.36 : slot === "water" ? 0.22 : slot === "steel" ? 0.4 : 0,
+        });
+        material.color.multiply(new Color(tint));
+        if (scan && scanned) {
+          [material.map, material.normalMap] = await Promise.all([
+            texture(scan, "color"),
+            texture(scan, "normal"),
+          ]);
+          if (modernMaps.has(scan)) material.roughnessMap = await texture(scan, "rough");
+          material.normalScale.setScalar(0.62);
+        }
+        return [slot, material] as const;
+      }),
+    );
+    const group = this.mesh.finish(
+      id,
+      Object.fromEntries(materials) as Record<NarvaSlot, MeshStandardMaterial>,
+    );
+    for (const child of group.children) {
+      if (!(child instanceof Mesh)) continue;
+      const raw = child.geometry;
+      child.geometry = mergeVertices(raw);
+      raw.dispose();
+    }
+    for (const { name, position, yaw } of this.anchors) referenceAnchor(group, name, position, yaw);
+    group.userData = {
+      units: "m",
+      up: "+Y",
+      front: "+Z",
+      anchors: this.anchors,
+    };
+    return group;
+  }
+}

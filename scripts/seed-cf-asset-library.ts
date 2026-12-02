@@ -21,6 +21,7 @@ import {
   bakeFrontier,
   bakeLogistics,
   bakeMechanism,
+  bakeNarva,
   bakePickup,
   bakeRail,
   bakeRock,
@@ -423,6 +424,8 @@ async function runBakeDescriptor(
       return item.id === desertCourtyardScene.id
         ? [await bakeDesertCourtyardScene(out)]
         : await bakeDesertCourtyard({ module: item.id, out });
+    case "narva":
+      return await bakeNarva({ module: item.id, out });
     case "tavern":
       return await bakeTavern({ module: item.id, out, seed: 1 });
     default:

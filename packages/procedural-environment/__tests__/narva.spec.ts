@@ -1,0 +1,148 @@
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { proceduralEnvironmentSource } from "../src/asset-library.js";
+import { bakeNarva, environmentElements } from "../src/index.js";
+
+interface IGlb {
+  nodes: {
+    name?: string;
+    translation?: number[];
+    matrix?: number[];
+    extras?: Record<string, unknown>;
+  }[];
+  accessors: unknown[];
+  images?: { mimeType: string; uri?: string }[];
+  materials: { name?: string; pbrMetallicRoughness?: { baseColorFactor?: number[] } }[];
+}
+
+async function glb(path: string): Promise<IGlb> {
+  const bytes = await readFile(path);
+  expect(bytes.toString("utf8", 0, 4)).toBe("glTF");
+  return JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12))) as IGlb;
+}
+
+const socket = (model: IGlb, name: string) => model.nodes.find((entry) => entry.name === name);
+const position = (model: IGlb, name: string) => {
+  const node = socket(model, name);
+  return node?.translation ?? node?.matrix?.slice(12, 15);
+};
+
+describe("Narva City Kit", () => {
+  it("indexes each recipe with its category, controls, and search terms", async () => {
+    const rows = environmentElements({ kind: "narva" });
+    expect(rows.length).toBeGreaterThanOrEqual(70);
+    expect(new Set(rows.map(({ id }) => id)).size).toBe(rows.length);
+    for (const id of [
+      "apartment",
+      "gatehouse",
+      "track-double",
+      "road-ramp",
+      "customs-plaza",
+      "riverside-district",
+    ]) {
+      expect(rows.find((row) => row.id === `narva-${id}`)?.bake).toContain("bakeNarva");
+    }
+    const source = proceduralEnvironmentSource({
+      root: process.cwd(),
+      load: () => import("../src/index.js"),
+    });
+    expect(await source.catalog()).toMatchObject({
+      elements: expect.arrayContaining([
+        expect.objectContaining({
+          id: "narva-keep",
+          styleTags: ["realistic"],
+          settingTags: ["medieval", "modern"],
+          category: "Fortress",
+        }),
+      ]),
+      controls: {
+        narva: expect.arrayContaining([
+          expect.objectContaining({
+            key: "state",
+            default: "damaged",
+            only: ["narva-apartment-damaged"],
+          }),
+          expect.objectContaining({ key: "finish", group: "Materials" }),
+        ]),
+      },
+    });
+  });
+
+  it("matches 40 m ramp, bridge, and road sockets after overrides", async () => {
+    const out = await makeTempDir("tn-narva-seams");
+    const [ramp] = await bakeNarva({
+      module: "narva-road-ramp",
+      width: 8.6,
+      height: 6,
+      finish: "solid",
+      out,
+    });
+    const [bridge] = await bakeNarva({
+      module: "narva-bridge-pier",
+      width: 8.6,
+      height: 6,
+      finish: "solid",
+      out,
+    });
+    const [street] = await bakeNarva({
+      module: "narva-road-straight",
+      width: 8.6,
+      finish: "solid",
+      out,
+    });
+    if (!ramp || !bridge || !street) throw new Error("Missing transport piece");
+    const [rampGlb, bridgeGlb, streetGlb] = await Promise.all([
+      glb(ramp.path),
+      glb(bridge.path),
+      glb(street.path),
+    ]);
+    expect(position(rampGlb, "road-north")).toEqual([0, 6, 20]);
+    expect(position(rampGlb, "road-south")).toEqual([0, 0, -20]);
+    expect(position(bridgeGlb, "road-south")).toEqual([0, 6, -20]);
+    expect(position(bridgeGlb, "road-north")).toEqual([0, 6, 20]);
+    expect(position(streetGlb, "road-south")).toEqual([0, 0, -20]);
+    expect(socket(bridgeGlb, "narva-bridge-pier")?.extras?.dimensions).toEqual({
+      width: 8.6,
+      height: 6,
+    });
+  });
+
+  it("keeps slots, anchors and geometry stable across a finish override", async () => {
+    const out = await makeTempDir("tn-narva-finishes");
+    const options = { module: "narva-balcony", width: 4, out } as const;
+    const [stock] = await bakeNarva(options);
+    const [retinted] = await bakeNarva({
+      ...options,
+      materials: { paint: { color: "#617b78", roughness: 0.59 } },
+    });
+    const [solid] = await bakeNarva({ ...options, finish: "solid" });
+    if (!stock || !retinted || !solid) throw new Error("Missing material bake");
+    expect(new Set([stock.path, retinted.path, solid.path]).size).toBe(3);
+    expect(retinted.bounds).toEqual(stock.bounds);
+    expect(retinted.materialSlots).toEqual(stock.materialSlots);
+    const [a, b, c] = await Promise.all([glb(stock.path), glb(retinted.path), glb(solid.path)]);
+    expect(position(a, "wall-right")).toEqual([2, 0, 0]);
+    expect(b.nodes).toEqual(a.nodes);
+    expect(b.accessors).toEqual(a.accessors);
+    expect(b.materials.find(({ name }) => name === "paint")).not.toEqual(
+      a.materials.find(({ name }) => name === "paint"),
+    );
+    expect(a.images?.length).toBeGreaterThan(0);
+    expect(a.images?.every((image) => image.mimeType === "image/webp" && !image.uri)).toBe(true);
+    expect(c.images ?? []).toHaveLength(0);
+  });
+
+  it("rejects controls that cannot affect the model and invalid values", async () => {
+    const out = await makeTempDir("tn-narva-validation");
+    await expect(bakeNarva({ module: "narva-apartment", floors: 5.5, out })).rejects.toThrow(
+      "floors",
+    );
+    await expect(bakeNarva({ module: "narva-river", floors: 5, out })).rejects.toThrow(
+      "does not apply",
+    );
+    await expect(bakeNarva({ module: "narva-river", state: "ruined", out })).rejects.toThrow(
+      "state",
+    );
+  });
+});
