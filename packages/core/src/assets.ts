@@ -4,6 +4,7 @@ import {
   type Bone,
   BufferAttribute,
   type BufferGeometry,
+  InstancedMesh,
   Mesh,
   NoColorSpace,
   Object3D,
@@ -28,6 +29,7 @@ import {
   DiscreteLodPlugin,
   type IModelLodPolicy,
   TN_DISCRETE_LOD,
+  baseGeometryOf,
   lodChainOf,
   markStreamedGeometry,
   upgradeStreamedGeometry,
@@ -1552,6 +1554,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             expected: number,
             at: AssetPriority,
             resident?: IResidentImages,
+            streamedUpgrade = false,
           ): Promise<T> => {
             // Fetched here rather than through the loader so the declared extensions decide which
             // decoders load: a game never pays for a codec its assets do not use, and no WASM is
@@ -1682,7 +1685,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             // Built here, after both widenings, so the derived levels share the widened base
             // attributes instead of pinning the quantized ones.
             if (root !== undefined && discreteLod !== undefined)
-              discreteLod.attach(root, await discretePolicy(path), attachInstancedLod);
+              discreteLod.attach(
+                root,
+                await discretePolicy(path),
+                streamedUpgrade ? () => undefined : attachInstancedLod,
+              );
             // Before the game ever sees it: clips z-mirrored against their own bind pose play every
             // animal backwards, silently. See `reconcileMirroredClips`.
             const clips = modelClips(value);
@@ -1738,27 +1745,47 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
                       bytes,
                       "soon",
                       residentState && { keptOnly: true, used: false, whole: residentState.whole },
+                      true,
                     ),
               )
-              .then((full) => {
+              .then(async (full) => {
                 residentState?.whole.clear();
                 if (full === undefined) return;
-                if (gone()) {
-                  disposeModel(full, disposed);
-                  return;
-                }
-                const fullMeshes = meshesOf(full);
-                if (fullMeshes.length !== coarseMeshes.length)
-                  throw new Error(
-                    `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+                const retained = new WeakSet<object>();
+                try {
+                  const policy = await discretePolicy(path);
+                  if (gone()) return;
+                  const fullMeshes = meshesOf(full);
+                  if (fullMeshes.length !== coarseMeshes.length)
+                    throw new Error(
+                      `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+                    );
+                  const attach = (mesh: InstancedMesh): void =>
+                    attachInstancedLod(mesh, { autoLod: policy });
+                  coarseMeshes.forEach((mesh, index) => {
+                    const geometry = coarseGeometries[index] as BufferGeometry;
+                    const base = baseGeometryOf(fullMeshes[index] as Mesh);
+                    const chain = lodChainOf(base);
+                    for (const level of chain?.levels ?? []) retained.add(level);
+                    upgradeStreamedGeometry(geometry, base, attach);
+                    if (
+                      chain !== undefined &&
+                      mesh instanceof InstancedMesh &&
+                      mesh.geometry === geometry
+                    )
+                      attach(mesh);
+                  });
+                  const swapped = upgradeTextures(
+                    fullMeshes,
+                    residentState?.used === true,
+                    retained,
                   );
-                coarseGeometries.forEach((geometry, index) =>
-                  upgradeStreamedGeometry(geometry, (fullMeshes[index] as Mesh).geometry),
-                );
-                const swapped = upgradeTextures(fullMeshes, residentState?.used === true);
-                if (residentState?.used === true) {
-                  pool.upgraded += swapped;
-                  reportPool();
+                  if (residentState?.used === true) {
+                    pool.upgraded += swapped;
+                    reportPool();
+                  }
+                } finally {
+                  disposeModel(full, disposed, retained);
                 }
               })
               .catch((error: unknown) =>
@@ -1841,17 +1868,22 @@ function disposeEntry(entry: IAssetEntry, disposed: IResourceDisposalSets): void
   else if (entry.kind === "texture") disposeTexture(entry.value, disposed);
 }
 
-function disposeModel(value: unknown, disposed: IResourceDisposalSets): void {
+function disposeModel(
+  value: unknown,
+  disposed: IResourceDisposalSets,
+  retained?: WeakSet<object>,
+): void {
   for (const root of modelRoots(value)) {
     root.traverse((object) => {
       const renderable = object as Object3D & { geometry?: unknown; [key: string]: unknown };
-      disposeResource(renderable.geometry, disposed.geometries);
+      if (!isDisposable(renderable.geometry) || !retained?.has(renderable.geometry))
+        disposeResource(renderable.geometry, disposed.geometries);
       const skeleton = renderable.skeleton as { boneTexture?: unknown } | undefined;
       // A SkinnedMesh's skeleton owns a bone texture allocated on renderer paths that lack
       // float textures (the WebGL2 fallback). Dispose it with the model, and share ownership
       // with every other material/texture reference through the same set.
       disposeTexture(skeleton?.boneTexture, disposed);
-      disposeSurface(renderable["ma" + "terial"], disposed);
+      disposeSurface(renderable["ma" + "terial"], disposed, retained);
     });
   }
 }
@@ -1949,14 +1981,18 @@ function applyProjectedAtlasAnisotropy(logicalPath: string, value: unknown): voi
   );
 }
 
-function disposeSurface(value: unknown, disposed: IResourceDisposalSets): void {
+function disposeSurface(
+  value: unknown,
+  disposed: IResourceDisposalSets,
+  retained?: WeakSet<object>,
+): void {
   if (Array.isArray(value)) {
-    for (const surface of value) disposeSurface(surface, disposed);
+    for (const surface of value) disposeSurface(surface, disposed, retained);
     return;
   }
   if (!isRecord(value)) return;
   if (disposed.surfaces.has(value)) return;
-  disposeSurfaceTextures(value, disposed, new WeakSet<object>());
+  disposeSurfaceTextures(value, disposed, new WeakSet<object>(), retained);
   disposeResource(value, disposed.surfaces);
 }
 
@@ -1964,18 +2000,20 @@ function disposeSurfaceTextures(
   value: unknown,
   disposed: IResourceDisposalSets,
   visited: WeakSet<object>,
+  retained?: WeakSet<object>,
 ): void {
   if (isTexture(value)) {
-    disposeTexture(value, disposed);
+    if (!retained?.has(value)) disposeTexture(value, disposed);
     return;
   }
   if (typeof value !== "object" || value === null || visited.has(value)) return;
   visited.add(value);
   if (Array.isArray(value)) {
-    for (const item of value) disposeSurfaceTextures(item, disposed, visited);
+    for (const item of value) disposeSurfaceTextures(item, disposed, visited, retained);
     return;
   }
-  for (const item of Object.values(value)) disposeSurfaceTextures(item, disposed, visited);
+  for (const item of Object.values(value))
+    disposeSurfaceTextures(item, disposed, visited, retained);
 }
 
 function disposeTexture(value: unknown, disposed: IResourceDisposalSets): void {

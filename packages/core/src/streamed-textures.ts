@@ -66,11 +66,11 @@ const materialsOf = (mesh: Mesh | undefined): SlottedMaterial[] =>
  */
 export function streamedTextureUpgrade(
   coarse: readonly Mesh[],
-): (full: readonly Mesh[], swap: boolean) => number {
+): (full: readonly Mesh[], swap: boolean, processed?: WeakSet<object>) => number {
   const loaded = coarse.map((mesh) =>
     materialsOf(mesh).map((material) => TEXTURE_SLOTS.map((name) => material[name])),
   );
-  return (full, swap) => {
+  return (full, swap, processed) => {
     const whole = new Map<Releasable, Releasable>();
     const unused = new Set<Releasable>();
     full.forEach((mesh, index) =>
@@ -106,7 +106,10 @@ export function streamedTextureUpgrade(
       }
     for (const next of whole.values()) unused.add(next);
     for (const texture of replaced) texture.dispose?.();
-    for (const texture of unused) if (!taken.has(texture)) texture.dispose?.();
+    for (const texture of unused) {
+      processed?.add(texture);
+      if (!taken.has(texture)) texture.dispose?.();
+    }
     return swapped;
   };
 }
