@@ -19,7 +19,30 @@ const COURTYARD_KIND = "cloud-desert-courtyard";
 const COURTYARD_LABEL = "Desert Courtyard";
 const COURTYARD_META =
   /\s*\((Scenes|Wall bays|Roof pieces|Ground pieces|Props); desert-courtyard; [^)]*\)$/iu;
+const CARGO_COLLECTION = "cargo-ship";
+const CARGO_KIND = "cloud-cargo-ship";
+const CARGO_LABEL = "Cargo Ship Kit";
+const CARGO_META =
+  /\s*\((Scenes|Hull and deck|Ship systems|Access|Interiors|Cargo); cargo-ship; [^)]*\)$/iu;
+const isCargoShip = (item: IPublicCatalogItem) => item.slug.startsWith(`${CARGO_COLLECTION}-`);
 const SHARED_ASSETS = "shared-assets";
+
+/** PRD-950: `Label. Description (food-drink; fable-kawaii; 0.35m; market,town; urban)`, as
+ * scripts/fable-kawaii/seed-cf.mjs writes it. Groups: label, description, category, height, settings, biomes. */
+const KAWAII_COLLECTION = "fable-kawaii";
+const KAWAII_KIND = "cloud-fable-kawaii";
+const KAWAII_LABEL = "Kawaii Dioramas";
+const KAWAII_META =
+  /^(.+?)\. (.*) \(([a-z-]+); fable-kawaii; ([\d.]+)m; ([a-z,-]*); ([a-z,-]*)\)$/su;
+const kawaiiMeta = (item: IPublicCatalogItem) =>
+  item.slug.startsWith("kawaii-") ? KAWAII_META.exec(item.prompt) : null;
+const titleCase = (id: string, join: string) =>
+  id
+    .split("-")
+    .filter((part) => part.length > 0)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(join);
+const csv = (text: string | undefined) => (text ? text.split(",").filter((t) => t.length > 0) : []);
 const isCourtyard = (item: IPublicCatalogItem) => item.slug.startsWith(`${COURTYARD_COLLECTION}-`);
 
 const CATEGORY_PREFIXES: readonly (readonly [string, string])[] = [
@@ -104,6 +127,27 @@ function courtyardBake(slug: string): string {
 }
 
 function toAssetElement(item: IPublicCatalogItem): IAssetElement {
+  const kawaii = kawaiiMeta(item);
+  if (kawaii) {
+    const [, label = item.slug, description = "", category = "", height = "", settings, biomes] =
+      kawaii;
+    return {
+      bake: [
+        `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
+        `// ${description}`,
+        `// height: ${height} m · ${item.license}, ${item.author}`,
+      ].join("\n"),
+      biomes: csv(biomes),
+      category: titleCase(category, " & "),
+      collection: KAWAII_COLLECTION,
+      id: item.slug,
+      kind: KAWAII_KIND,
+      name: label,
+      settingTags: csv(settings),
+      source: "cloudflare",
+      styleTags: ["stylized", "kawaii"],
+    };
+  }
   if (isCourtyard(item)) {
     return {
       bake: courtyardBake(item.slug),
@@ -119,6 +163,20 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
       biomes: ["desert"],
     };
   }
+  if (isCargoShip(item)) {
+    return {
+      backdrop: item.slug === "cargo-ship-scene",
+      bake: `bakeCargoShip({ module: "${item.slug}", out: "assets/cargo-ship" })`,
+      category: CARGO_META.exec(item.prompt)?.[1] ?? "Models",
+      collection: CARGO_COLLECTION,
+      id: item.slug,
+      kind: CARGO_KIND,
+      name: item.prompt.replace(CARGO_META, ""),
+      source: "cloudflare",
+      styleTags: ["realistic"],
+      settingTags: ["industrial", "modern"],
+    };
+  }
   return {
     bake: `asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
     category: categoryForSlug(item.slug),
@@ -128,6 +186,58 @@ function toAssetElement(item: IPublicCatalogItem): IAssetElement {
     name: displayNameFor(item),
     source: "cloudflare",
     styleTags: [],
+  };
+}
+
+/** Elements plus the collection, kind, setting and style labels the rows in the catalog use. */
+function catalogOf(items: readonly IPublicCatalogItem[]): IAssetCatalog {
+  const courtyard = items.some(isCourtyard);
+  const cargoShip = items.some(isCargoShip);
+  const elements = items.map(toAssetElement);
+  const kawaii = elements.filter((element) => element.kind === KAWAII_KIND);
+  const settings: Record<string, string> = {
+    ...(courtyard ? { desert: "Desert", medieval: "Medieval" } : {}),
+    ...(cargoShip ? { industrial: "Industrial", modern: "Modern" } : {}),
+  };
+  for (const tag of kawaii.flatMap((element) => element.settingTags ?? []))
+    settings[tag] = titleCase(tag, " ");
+  return {
+    elements,
+    collections: {
+      ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
+      ...(cargoShip ? { [CARGO_COLLECTION]: CARGO_LABEL } : {}),
+      ...(kawaii.length ? { [KAWAII_COLLECTION]: KAWAII_LABEL } : {}),
+      [SHARED_ASSETS]: "Shared Assets",
+    },
+    settings,
+    kinds: {
+      ...(courtyard
+        ? {
+            [COURTYARD_KIND]: {
+              lazy: true,
+              lod: false,
+              name: COURTYARD_LABEL,
+              seed: false,
+            },
+          }
+        : {}),
+      ...(cargoShip
+        ? { [CARGO_KIND]: { lazy: true, lod: false, name: CARGO_LABEL, seed: false } }
+        : {}),
+      ...(kawaii.length
+        ? { [KAWAII_KIND]: { lazy: true, lod: false, name: KAWAII_LABEL, seed: false } }
+        : {}),
+      cloud: {
+        lazy: true,
+        lod: false,
+        name: "Shared Assets",
+        seed: false,
+      },
+    },
+    styles: {
+      ...(courtyard || cargoShip ? { realistic: "Realistic" } : {}),
+      ...(kawaii.length ? { stylized: "Stylized", kawaii: "Kawaii" } : {}),
+    },
   };
 }
 
@@ -208,9 +318,10 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
       : undefined;
     return sendJson(res, 200, {
       bounds: { max: [1, 2, 1], min: [-1, 0, -1] },
-      call: isCourtyard(item)
-        ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${courtyardBake(item.slug)}`
-        : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
+      call:
+        isCourtyard(item) || isCargoShip(item)
+          ? `// Shared GLB: ${new URL(`/api/assets/public/${item.id}`, origin)}\n${isCourtyard(item) ? courtyardBake(item.slug) : `await ${toAssetElement(item).bake};`}`
+          : `// Download via threenative-assets MCP:\n// asset_download({ provider: "threenative", id: "${item.id}", slug: "${item.slug}" })`,
       ms: 0,
       path: `cloudflare/${item.slug}.glb`,
       ...(saveUrl ? { save: saveUrl } : {}),
@@ -237,34 +348,7 @@ export function cloudflareCatalogSource(options: ICloudflareSourceOptions): IAss
     async catalog(): Promise<IAssetCatalog> {
       const items = await loadItems();
       if (items.length === 0) return emptyCatalog();
-      const courtyard = items.some(isCourtyard);
-      return {
-        elements: items.map(toAssetElement),
-        collections: {
-          ...(courtyard ? { [COURTYARD_COLLECTION]: COURTYARD_LABEL } : {}),
-          [SHARED_ASSETS]: "Shared Assets",
-        },
-        settings: courtyard ? { desert: "Desert", medieval: "Medieval" } : {},
-        kinds: {
-          ...(courtyard
-            ? {
-                [COURTYARD_KIND]: {
-                  lazy: true,
-                  lod: false,
-                  name: COURTYARD_LABEL,
-                  seed: false,
-                },
-              }
-            : {}),
-          cloud: {
-            lazy: true,
-            lod: false,
-            name: "Shared Assets",
-            seed: false,
-          },
-        },
-        styles: courtyard ? { realistic: "Realistic" } : {},
-      };
+      return catalogOf(items);
     },
     async handle(
       route: string,

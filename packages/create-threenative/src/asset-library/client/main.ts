@@ -818,6 +818,14 @@ async function single(mine: number, element: IAssetElement): Promise<boolean | u
 
 async function show(): Promise<void> {
   const mine = ++token;
+  const preview = $("asset-preview") as HTMLAnchorElement;
+  const selected = route.id ? routeElement() : undefined;
+  const href = selected?.previewHref;
+  preview.hidden = !(href?.startsWith("/") && !href.startsWith("//"));
+  if (!preview.hidden && href) {
+    preview.href = href;
+    preview.textContent = selected?.previewLabel ?? "Open preview";
+  } else preview.removeAttribute("href");
   clear();
   fixedView = undefined;
   viewerHost.leave();
@@ -1610,7 +1618,8 @@ function resize(): void {
     camera.updateProjectionMatrix();
   }
 }
-function renderNow(dt = 0): void {
+function renderNow(dt = 0, refreshShadows = true): void {
+  renderer.shadowMap.autoUpdate = refreshShadows;
   const client = clientOf(routeElement());
   if (viewerHost.render()) return;
   if (!client.render?.(dt, view)) renderer.render(scene, camera);
@@ -1631,15 +1640,16 @@ renderer.setAnimationLoop(() => {
   const playing = viewerHost.playing();
   if (playing) viewerHost.tick(dt);
   if (!(moved || dirty || animate || playing)) return;
+  const refreshShadows = dirty || animate || playing;
   dirty = false;
-  renderNow(dt);
+  renderNow(dt, refreshShadows);
 });
 for (const type of ["click", "change", "input"]) document.addEventListener(type, invalidate);
 document.addEventListener("visibilitychange", invalidate);
 const pointer = new three.Raycaster();
 canvas.addEventListener("pointermove", (event) => {
   const client = clientOf(routeElement());
-  if (!client.pointer) return;
+  if (!client.pointer || (client.pointerKinds && !client.pointerKinds.includes(route.kind))) return;
   const rect = canvas.getBoundingClientRect();
   pointer.setFromCamera(
     new three.Vector2(

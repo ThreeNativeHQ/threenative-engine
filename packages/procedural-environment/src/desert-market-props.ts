@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import {
   Color,
   CylinderGeometry,
@@ -12,7 +11,7 @@ import {
   TorusGeometry,
   Vector2,
 } from "three";
-import { resolveWoodFinish, staticKitTexture } from "./static-kit-materials.js";
+import { readKitScan, resolveWoodFinish, staticKitTexture } from "./static-kit-materials.js";
 import { StaticKitMesh, type XYZ } from "./static-kit-mesh.js";
 
 export const marketPropIds = [
@@ -427,11 +426,11 @@ async function marketMaterials(module: MarketProp, solid: boolean, accent?: stri
   const hasCanopy = module === "stall" || module === "awning";
   const fabric = hasCanopy || module === "sack" || module === "basket";
   const textile = (role: "diff" | "nor_gl") =>
-    readFile(new URL(`../scans/hessian_380-${role}.webp`, import.meta.url)).then((bytes) =>
+    readKitScan(`hessian_380-${role}.webp`).then((bytes) =>
       staticKitTexture(bytes, role === "diff", `hessian_380 ${role}`),
     );
   const masonry = (role: "diff" | "nor_gl") =>
-    readFile(new URL(`../scans/sandstone_blocks_05-${role}.webp`, import.meta.url)).then((bytes) =>
+    readKitScan(`sandstone_blocks_05-${role}.webp`).then((bytes) =>
       staticKitTexture(bytes, role === "diff", `sandstone_blocks_05 ${role}`),
     );
   const [map, normal, wood, clay, stoneMap, stoneNormal] = await Promise.all([
@@ -441,8 +440,8 @@ async function marketMaterials(module: MarketProp, solid: boolean, accent?: stri
       ? resolveWoodFinish(solid ? "solid" : "rough-wood")
       : undefined,
     module === "amphora" && !solid
-      ? readFile(new URL("../scans/white_rough_plaster-nor_gl.webp", import.meta.url)).then(
-          (bytes) => staticKitTexture(bytes, false, "white_rough_plaster nor_gl"),
+      ? readKitScan("white_rough_plaster-nor_gl.webp").then((bytes) =>
+          staticKitTexture(bytes, false, "white_rough_plaster nor_gl"),
         )
       : null,
     module === "well" && !solid ? masonry("diff") : null,

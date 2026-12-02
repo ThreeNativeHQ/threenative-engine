@@ -50,6 +50,14 @@ const allowedProductionCreators = new Map<string, string>([
     "packages/assets/src/watch.ts",
     "The dev watcher stages each changed input through a scratch project removed in finally.",
   ],
+  [
+    "packages/runtime-native/tests/native-engine/player-attribute-source.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-surface-size.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
   ["packages/playtest/src/runner/android.ts", "Android mailbox staging is removed in finally."],
   [
     "packages/engine-mcp/src/references.ts",

@@ -3,8 +3,9 @@
 // the GPU ran out of memory (VK_ERROR_OUT_OF_DEVICE_MEMORY). The kit's asset watch now drops every
 // `public/` update and reloads the page once per settled cook. This runs the generated plugin in a real
 // Vite dev server.
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Plugin, type ViteDevServer, createServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -89,3 +90,29 @@ describe("the kit's asset watch under a cook", () => {
     expect(reloads).toEqual([{ type: "full-reload" }]);
   }, 20_000);
 });
+
+it("serves a cold-cooked WorldProbe chunk before any Vite watch events", async () => {
+  const root = await makeTempDir("world-capture-public-");
+  const logical = "world/chunks/yard_1_1.glb";
+  const example = new URL("../../../examples/abyss-framework/", import.meta.url);
+  await mkdir(path.join(root, "assets/world/chunks"), { recursive: true });
+  await mkdir(path.join(root, "public"));
+  await copyFile(new URL(`assets/${logical}`, example), path.join(root, "assets", logical));
+  await writeFile(path.join(root, "index.html"), "<!doctype html><title>WorldProbe</title>");
+  server = await createServer({
+    root,
+    configFile: fileURLToPath(new URL("vite.config.ts", example)),
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, watch: null },
+  });
+  await server.listen();
+  const manifest = JSON.parse(
+    await readFile(path.join(root, "public/assets.manifest.json"), "utf8"),
+  );
+  const { bytes, output } = manifest.entries[logical];
+  const response = await fetch(new URL(output, server.resolvedUrls?.local[0]));
+  expect(response.status).toBe(200);
+  const body = Buffer.from(await response.arrayBuffer());
+  expect(body.toString("ascii", 0, 4)).toBe("glTF");
+  expect(body.byteLength).toBe(bytes);
+}, 20_000);

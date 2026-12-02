@@ -9,12 +9,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeIO } from "@gltf-transform/core";
-import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { dedup, meshopt, quantize } from "@gltf-transform/functions";
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
+import { dedup, meshopt, quantize, reorder } from "@gltf-transform/functions";
 import { MeshoptEncoder } from "meshoptimizer";
 import { proceduralEnvironmentSource } from "../packages/procedural-environment/dist/asset-library.js";
 import {
   type IEnvironmentBake,
+  bakeCargoShip,
   bakeCity,
   bakeDesertCourtyard,
   bakeFrontier,
@@ -35,6 +36,7 @@ import { bakeDesertCourtyardScene, desertCourtyardScene } from "./desert-courtya
 export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const ASSET_LIBRARY_LICENSE = "MIT";
+export const CARGO_SCENE_SLUG = "cargo-ship-scene";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
@@ -57,6 +59,8 @@ export interface ISeedEntry {
   readonly tags: string;
   readonly bytes: Uint8Array;
   readonly license?: string;
+  readonly preview?: Uint8Array;
+  readonly guide?: string;
 }
 
 interface IRawCatalogElement {
@@ -268,6 +272,16 @@ async function compressGlb(bytes: Uint8Array): Promise<Uint8Array> {
   return await io.writeBinary(doc);
 }
 
+async function compressCargoModule(bytes: Uint8Array): Promise<Uint8Array> {
+  const io = await getCompressorIo();
+  const doc = await io.readBinary(bytes);
+  // Preserve the scan bytes, float attributes and component transforms.
+  await doc.transform(dedup(), reorder({ encoder: MeshoptEncoder, target: "size" }));
+  doc.createExtension(EXTMeshoptCompression).setRequired(true);
+  const compressed = await io.writeBinary(doc);
+  return compressed.byteLength < bytes.byteLength ? compressed : bytes;
+}
+
 const RUNTIME_KINDS = new Set(["stylized", "dungeon", "village", "toybox"]);
 
 type UniformColorMap = Record<
@@ -399,6 +413,8 @@ async function runBakeDescriptor(
       return await bakeRail({ module: item.id, out, seed: 1 });
     case "sports":
       return await bakeSports({ module: item.id, out, seed: 1 });
+    case "cargo-ship":
+      return await bakeCargoShip({ module: item.id, out });
     case "logistics":
       return await bakeLogistics({ module: item.id, out, seed: 1 });
     case "workshop":
@@ -433,7 +449,9 @@ export async function bakeDescriptorBytes(
       const baked = new Uint8Array(await readFile(first.path));
       const compress =
         item.id === desertCourtyardScene.id || baked.byteLength > COMPRESS_THRESHOLD_BYTES;
-      bytes = compress ? await compressGlb(baked) : baked;
+      if (compress) bytes = await compressGlb(baked);
+      else if (item.kind === "cargo-ship") bytes = await compressCargoModule(baked);
+      else bytes = baked;
     } finally {
       if (ownDir !== undefined) await rm(ownDir, { force: true, recursive: true });
     }

@@ -482,8 +482,30 @@ const CAPABILITY_PROGRAM_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022,
 };
 
-function capabilityProgram(sources: readonly string[]): ts.Program {
-  return ts.createProgram({ options: CAPABILITY_PROGRAM_OPTIONS, rootNames: [...sources] });
+/**
+ * Every workspace import resolves to its source, not its `dist` typings, so a member list is the
+ * same whether or not the packages were built first. `pnpm build` writes the manifest before it
+ * builds any package, and a release from a fresh checkout otherwise collapsed `ctx` to one line.
+ */
+function workspaceSourcePaths(root: string): ts.MapLike<string[]> {
+  const paths: Record<string, string[]> = {};
+  for (const { directory } of publicWorkspacePackagesWithExports(root, { requireVersion: false })) {
+    const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"))) as {
+      exports?: unknown;
+    };
+    for (const [subpath, target] of exportMapEntries(manifest.exports)) {
+      const source = sourceCandidates(directory, target).find((file) => existsSync(file));
+      if (source !== undefined) paths[importPath(packageName(directory), subpath)] = [source];
+    }
+  }
+  return paths;
+}
+
+function capabilityProgram(sources: readonly string[], root: string): ts.Program {
+  return ts.createProgram({
+    options: { ...CAPABILITY_PROGRAM_OPTIONS, paths: workspaceSourcePaths(root) },
+    rootNames: [...sources],
+  });
 }
 
 function oneLine(text: string): string {
@@ -790,7 +812,7 @@ function callableExportNames(
 function packageExportCandidates(root: string): ICapabilityCandidate[] {
   const entries = capabilityPackageDirectories(root).flatMap(packageEntrySources);
   const sources = entries.map(({ source }) => source);
-  const program = capabilityProgram(sources);
+  const program = capabilityProgram(sources, root);
   const checker = program.getTypeChecker();
   const callable = callableExportNames(program, sources);
   return entries.flatMap(({ packageName: name, source, subpath }) =>
@@ -836,7 +858,7 @@ function upstreamMembers(
       ts.sys,
     ).resolvedModule?.resolvedFileName;
     if (resolved === undefined) continue;
-    const program = capabilityProgram([resolved]);
+    const program = capabilityProgram([resolved], root);
     const members = capabilityMembers(program, {
       packageName: entry.package,
       source: resolved,

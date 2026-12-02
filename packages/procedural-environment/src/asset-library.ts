@@ -2,11 +2,19 @@
 // source of the shared Asset Library (`createAssetLibraryPlugin` in create-threenative). The page
 // asks it for the catalog and for bakes; it calls the package's own bake functions, so the library
 // shows exactly what a game gets. `save` copies a bake into the game's `assets/`.
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Outcrop from "../vendor/outcrop.js";
+import {
+  cargoShipAccent,
+  cargoShipCraneAngle,
+  cargoShipHatchAngle,
+  cargoShipHatchModules,
+  cargoShipKind,
+  cargoShipLengths,
+} from "./cargo-ship.js";
 import { cityModules, cityRoadDefaults, cityRoadEdgeModules } from "./city.js";
 import {
   type CourtyardFinish,
@@ -331,6 +339,102 @@ function controls(biomes: string[]): Record<string, IControl[]> {
         type: "toggle",
         default: false,
         only: workshopLitModules.map((id) => `workshop-${id}`),
+      },
+    ],
+    [cargoShipKind]: [
+      {
+        key: "accent",
+        label: "Safety or container paint",
+        type: "color",
+        group: "Materials",
+        default: cargoShipAccent,
+        only: [
+          "scene",
+          "hull",
+          "foredeck",
+          "deck-bay",
+          "bridge",
+          "bridge-service",
+          "bridge-operations",
+          "bridge-crew",
+          "bridge-pilothouse",
+          "crane",
+          "catwalk",
+          "stairs",
+          "hold",
+          "corridor",
+          "container",
+        ].map((id) => `cargo-ship-${id}`),
+      },
+      {
+        key: "wet",
+        label: "Wet steel",
+        type: "toggle",
+        group: "Materials",
+        default: false,
+        only: [
+          ...cargoShipHatchModules,
+          "hull",
+          "deck-bay",
+          "hold",
+          "corridor",
+          "container",
+          "stairs",
+        ].map((id) => `cargo-ship-${id}`),
+      },
+      ...Object.entries(cargoShipLengths).map(
+        ([id, range]): IControl => ({
+          key: "length",
+          label: "Length (m)",
+          type: "range",
+          group: "Dimensions",
+          ...range,
+          step: 0.25,
+          only: [`cargo-ship-${id}`],
+        }),
+      ),
+      {
+        key: "boomAngle",
+        label: "Boom elevation (°)",
+        type: "range",
+        group: "Pose",
+        ...cargoShipCraneAngle,
+        step: 1,
+        only: ["cargo-ship-crane"],
+      },
+      {
+        key: "hatchAngle",
+        label: "Hatch opening (°)",
+        type: "range",
+        group: "Pose",
+        ...cargoShipHatchAngle,
+        step: 1,
+        only: cargoShipHatchModules.map((id) => `cargo-ship-${id}`),
+      },
+      {
+        key: "open",
+        label: "Open doors",
+        type: "toggle",
+        group: "Pose",
+        default: true,
+        only: ["cargo-ship-hold"],
+      },
+      {
+        key: "open",
+        label: "Open doors",
+        type: "toggle",
+        group: "Pose",
+        default: false,
+        only: ["cargo-ship-container"],
+      },
+      {
+        key: "mark",
+        label: "Deck letter",
+        type: "select",
+        group: "Paint",
+        default: "A",
+        options: ["A", "B"],
+        only: ["cargo-ship-deck-mark"],
       },
     ],
     logistics: [
@@ -664,6 +768,20 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("lit", toggle(q, "lit")),
         ...furnitureFinish(q),
       });
+    case cargoShipKind:
+      return pkg.bakeCargoShip({
+        module: q.get("id") ?? "",
+        seed,
+        out,
+        ...opt("accent", q.get("accent") ?? undefined),
+        ...opt("scale", num(q, "scale")),
+        ...opt("wet", toggle(q, "wet")),
+        ...opt("length", num(q, "length")),
+        ...opt("boomAngle", num(q, "boomAngle")),
+        ...opt("hatchAngle", num(q, "hatchAngle")),
+        ...opt("open", toggle(q, "open")),
+        ...opt("mark", (q.get("mark") as "A" | "B" | null) ?? undefined),
+      });
     case "logistics":
       return pkg.bakeLogistics({
         module: q.get("id") ?? "",
@@ -743,6 +861,7 @@ const KINDS = {
   tavern: { name: "Tavern Kit" },
   workshop: { name: "Workshop Kit" },
   logistics: { name: "Logistics Kit" },
+  [cargoShipKind]: { name: "Cargo Ship Kit" },
   sports: { name: "Sports Kit" },
   rail: { name: "Rail Kit" },
   mechanism: { name: "Mechanism Kit" },
@@ -786,6 +905,7 @@ const CATALOG_TAGS: Record<
   rail: { style: "stylized", settings: ["industrial"] },
   sports: { style: "stylized", settings: ["modern"] },
   logistics: { style: "stylized", settings: ["industrial", "modern"] },
+  [cargoShipKind]: { style: "realistic", settings: ["industrial", "modern"] },
   workshop: { style: "stylized", settings: ["modern"] },
   stylized: { style: "stylized", settings: ["natural"] },
   dungeon: { style: "stylized", settings: ["medieval", "fantasy"] },
@@ -812,6 +932,8 @@ export interface IProceduralEnvironmentSourceOptions {
   readonly load?: () => Promise<Package>;
   /** The browser client module; default this package's prebuilt `asset-library-client.js`. */
   readonly client?: string;
+  /** Optional path to the host’s live cargo ship preview. */
+  readonly cargoShipPreview?: string;
 }
 
 /** The shape `createAssetLibraryPlugin({ sources })` takes; structural, so no create-threenative import. */
@@ -841,8 +963,7 @@ export function proceduralEnvironmentSource(
   const load = options.load ?? (() => import("./index.js"));
   let version = Date.now();
   const baked = new Map<string, Promise<unknown>>();
-  const fileUrl = (base: string, file = "") =>
-    `${base}file/${path.relative(cache, file).split(path.sep).join("/")}?v=${version}`;
+  let draining = Promise.resolve();
 
   /** One bake per distinct query, shared by every request that asks for it while it runs. */
   function bakeOnce(q: URLSearchParams, base: string): Promise<unknown> {
@@ -850,6 +971,9 @@ export function proceduralEnvironmentSource(
     const known = baked.get(key);
     if (known) return known;
     const started = performance.now();
+    const generation = version;
+    const fileUrl = (file = "") =>
+      `${base}file/${path.relative(cache, file).split(path.sep).join("/")}?v=${generation}`;
     let call = "";
     // The exact call the bake made, for the docs panel: the flat controls are nested here.
     const record = (pkg: Package): Package =>
@@ -863,18 +987,19 @@ export function proceduralEnvironmentSource(
           };
         },
       });
-    const job = load()
+    const job = draining
+      .then(load)
       .then((pkg) => bake(record(pkg), q, cache))
       .then(([entry]) => ({
         ...entry,
         call,
         ms: Math.round(performance.now() - started),
-        url: fileUrl(base, entry?.path),
+        url: fileUrl(entry?.path),
         ...(entry?.rock
           ? {
               rockMaps: {
-                detail: fileUrl(base, entry.rock.detail),
-                normal: fileUrl(base, entry.rock.normal),
+                detail: fileUrl(entry.rock.detail),
+                normal: fileUrl(entry.rock.normal),
               },
             }
           : {}),
@@ -885,7 +1010,9 @@ export function proceduralEnvironmentSource(
           : {}),
       }));
     baked.set(key, job);
-    job.catch(() => baked.delete(key));
+    job.catch(() => {
+      if (baked.get(key) === job) baked.delete(key);
+    });
     return job;
   }
 
@@ -909,6 +1036,13 @@ export function proceduralEnvironmentSource(
           return {
             ...entry,
             category: entry.category ?? tags.category,
+            ...(entry.id === "cargo-ship-scene"
+              ? {
+                  backdrop: true,
+                  previewHref: options.cargoShipPreview,
+                  previewLabel: "Walk on deck",
+                }
+              : {}),
             styleTags: [tags.style],
             settingTags: SETTING_OVERRIDES[entry.id] ?? tags.settings,
           };
@@ -949,8 +1083,10 @@ export function proceduralEnvironmentSource(
     },
     async reset() {
       version++;
+      // Finish older writes before replacing the same output. Their URLs can still be in flight.
+      draining = Promise.allSettled([draining, ...baked.values()]).then(() => {});
       baked.clear();
-      await rm(cache, { force: true, recursive: true });
+      await draining;
     },
   };
 }
