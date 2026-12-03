@@ -32,7 +32,7 @@ None.
 ### Phase 3 — Reference-quality revamp
 
 - [ ] Replace the smooth oval sandbags with visibly weighted cloth sacks, seams and MCP-sourced PBR fabric. proof: matched close-up exported captures and fresh Gauntlet critic against the supplied reference and user screenshot.
-- [ ] Improve every remaining weak asset family against all three references. proof: per-family close-up and assembled views judged by fresh critics under .gauntlet/charter.md.
+- [ ] Improve every remaining weak asset family against all three references. proof: per-family close-up and assembled views judged by fresh critics against all three references.
 - [ ] Integrate the improved kit and republish verified models and thumbnails. proof: whole-artifact PASS, focused tests, validated GLBs, live catalog and downloaded hash agreement.
 
 ## Reopened scope
