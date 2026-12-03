@@ -42,6 +42,8 @@ export function setupLighting(
   // Rounded geometry self-shadows at grazing angles without this, and the bias alone would have
   // to grow big enough to detach the contact shadow under every crate.
   key.shadow.normalBias = 0.035;
+  // PCFShadowMap filters softly only with a radius; the soft PCF type this file used ignored it.
+  key.shadow.radius = 2;
   scene.add(key);
 
   // The rim: cold, low and shadowless, from the far corner the lanterns never reach. A crate's
