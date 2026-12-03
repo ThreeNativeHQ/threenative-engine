@@ -1416,7 +1416,8 @@ describe("compileAssets", () => {
       expect(entry.output).toMatch(/^character\.[0-9a-f]{8}\.glb$/u);
       expect(entry.kind).toBe("model");
       expect(entry.passes).toEqual(["audio", "ktx2", "model"]);
-      expect(entry.extensions).toEqual(["EXT_meshopt_compression", "KHR_mesh_quantization"]);
+      // The fixture contains only a skinned mesh, so its attributes keep their source precision.
+      expect(entry.extensions).toEqual(["EXT_meshopt_compression"]);
       expect(entry.triangles).toBe(20);
       expect(entry.vertices).toBe(18);
       expect(entry.bytesBefore).toBe(source.length);

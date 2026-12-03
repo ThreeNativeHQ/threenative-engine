@@ -69,8 +69,15 @@ describe("modelPass", () => {
     expect(result.entry?.triangles).toBe(20);
     expect(result.entry?.vertices).toBe(18);
     const extensions = (result.entry?.extensions as readonly string[] | undefined) ?? [];
-    // The tiny fixture maps cost fewer bytes as PNG, so the default keeps them lossless.
-    expect([...extensions]).toEqual(["EXT_meshopt_compression", "KHR_mesh_quantization"]);
+    // Cloth and head share the only mesh, and the hips node binds that mesh to a skin.
+    // Meshopt can encode its authored data without quantizing the held attributes.
+    expect([...extensions]).toEqual(["EXT_meshopt_compression"]);
+    const [character] = output.listMeshes();
+    expect(
+      character
+        ?.listPrimitives()
+        .map((primitive) => primitive.getAttribute("POSITION")?.getComponentSize()),
+    ).toEqual([4, 4]);
   });
 
   it("should keep the bounding box within tolerance at default precision", async () => {

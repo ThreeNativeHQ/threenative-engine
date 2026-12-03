@@ -588,9 +588,9 @@ GpuStatus Renderer::readMrtPixels(std::string_view slot, uint32_t x, uint32_t y,
     const WGPUTexture texture = found->second;
     const uint32_t full = wgpuTextureGetWidth(texture);
     return readRgba16(texture,
-        [full, x, y, width, height, done = std::move(done)](GpuStatus status, std::vector<uint8_t> rows) {
+        [full, x, y, width, height, done = std::move(done)](GpuReadStatus status, std::vector<uint8_t> rows) {
             if (status != GpuStatus::Ok) {
-                done(status, {});
+                done(std::move(status), {});
                 return;
             }
             auto region = cropRgba16Rows(rows, full, x, y, width, height);
@@ -624,9 +624,14 @@ GpuStatus Renderer::readRgba16(WGPUTexture texture, ReadbackCallback done, uint3
     submit(wgpuCommandEncoderFinish(encoder, &command));
     wgpuCommandEncoderRelease(encoder);
     const auto result = gpu_.readBuffer(staging, 0, uint64_t(pitch) * height,
-        [width, height, row, pitch, done = std::move(done)](GpuStatus status, std::vector<uint8_t> bytes) {
-            if (status != GpuStatus::Ok || bytes.size() != uint64_t(pitch) * height) {
-                done(status == GpuStatus::Ok ? GpuStatus::OutOfRange : status, {}); return;
+        [height, row, pitch, done = std::move(done)](GpuReadStatus status, std::vector<uint8_t> bytes) {
+            if (status != GpuStatus::Ok) {
+                done(std::move(status), {});
+                return;
+            }
+            if (bytes.size() != uint64_t(pitch) * height) {
+                done(GpuStatus::OutOfRange, {});
+                return;
             }
             std::vector<uint8_t> packed(uint64_t(row) * height);
             for (uint32_t y = 0; y < height; ++y)

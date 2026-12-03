@@ -1451,6 +1451,51 @@ describe("the Wasm engine's environment preparation deadline", () => {
   });
 });
 
+describe("Wasm render target read failures", () => {
+  it.each([
+    [-1, false, "Error", "TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Error"],
+    [
+      -2,
+      false,
+      "AbortError",
+      "TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Aborted",
+    ],
+    [-2, true, "Error", "TN_WASM_DEVICE_LOST: device lost during read"],
+    [0, true, "Error", "TN_WASM_DEVICE_LOST: device lost before mapping finished"],
+  ])(
+    "keeps the read diagnostic and error type for status %s, device lost %s",
+    async (status, lost, name, message) => {
+      let state = 1;
+      const { Renderer, canvas, classes, module } = host(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => state,
+      );
+      const target = new (classes.RenderTarget as new () => object)();
+      Object.defineProperty(target, "texture", { value: { type: 1015 } });
+      const renderer = new Renderer({ canvas }) as {
+        init(): Promise<unknown>;
+        readRenderTargetPixelsAsync(...args: unknown[]): Promise<unknown>;
+      };
+      Object.assign(module, {
+        _tnw_web_read_target: () => 7,
+        _tnw_web_read_target_take: () => status,
+        UTF8ToString: () => message,
+      });
+      await renderer.init();
+      if (lost) state = 2;
+      await expect(renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1)).rejects.toMatchObject({
+        name,
+        message: expect.stringContaining(message),
+      });
+    },
+  );
+});
+
 describe("the Wasm engine's WebGPURenderer across a hot update", () => {
   it("lets a renderer replace a disposed one on the engine's own canvas, and refuses a second live one", async () => {
     const { Renderer, canvas, scene, camera, state } = host();

@@ -180,7 +180,60 @@ try {
       const preparedMixedError = text(module._tnw_web_error());
       const renderedMixed = module._tnw_web_render(mixedScene.out, camera.out, 0, 0, 0, 1, 0, 3);
       const renderedMixedError = text(module._tnw_web_error());
+      const target = construct("RenderTarget");
+      const targetCleared = module._tnw_web_clear_target(target.out, 0.25, 0.5, 0.75, 1, 3);
+      const startTargetRead = () => module._tnw_web_read_target(target.out, 0, 0, 1, 1);
+      const pixels = module._malloc(8);
+      const takeTargetRead = async (id) => {
+        for (let attempt = 0; attempt < 600; attempt++) {
+          module._tnw_web_poll();
+          const status = module._tnw_web_read_target_take(id, pixels, 8);
+          if (status !== 0) return { status, error: text(module._tnw_web_error()) };
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("The render target read never settled");
+      };
+
+      // Inject distinct WebGPU failures only for our two 256-byte render-target staging maps.
+      // Start both before taking either, so a shared diagnostic would report the wrong failure.
+      const map = GPUBuffer.prototype.mapAsync;
+      const faults = [new DOMException("injected read failure", "OperationError"), new DOMException("injected read abort", "AbortError")];
+      const failedReadIds = [];
+      GPUBuffer.prototype.mapAsync = function (mode, offset, size) {
+        return this.size === 256 && this.usage === (GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) && faults.length
+          ? Promise.reject(faults.shift())
+          : map.call(this, mode, offset, size);
+      };
+      try {
+        failedReadIds.push(startTargetRead(), startTargetRead());
+      } finally {
+        GPUBuffer.prototype.mapAsync = map;
+      }
+      const abortedTargetRead = await takeTargetRead(failedReadIds[1]);
+      const failedTargetRead = await takeTargetRead(failedReadIds[0]);
+      const recoveryReadId = startTargetRead();
+      // The old target can be disposed while its copy is still pending.
+      const disposedTarget = withString("dispose", (name) =>
+        module._tn_invoke(target.out, name, 0, 0, module._malloc(56), diagnostic),
+      );
+      const recoveredTargetRead = await takeTargetRead(recoveryReadId);
+      const readPixels = Array.from(new Uint16Array(module.HEAPU8.buffer, pixels, 4));
+      const disposedReadId = startTargetRead();
+      const disposedReadError = text(module._tnw_web_error());
+      const stateAfterTargetReads = module._tnw_web_poll();
+
       return {
+        targetBuilt: target.status,
+        targetCleared,
+        failedReadIds,
+        failedTargetRead,
+        abortedTargetRead,
+        recoveredTargetRead,
+        disposedTarget,
+        disposedReadId,
+        disposedReadError,
+        readPixels,
+        stateAfterTargetReads,
         mixedBuilt,
         preparedMixed,
         preparedMixedError,

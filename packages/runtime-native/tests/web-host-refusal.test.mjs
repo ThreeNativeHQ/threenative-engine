@@ -91,4 +91,22 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   assert.match(host.preparedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the bake named only the first refusal');
   assert.equal(host.renderedMixed, 0, `a frame that skipped two refused meshes still draws: ${host.renderedMixedError}`);
   assert.match(host.renderedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the frame named only the first refusal');
+  assert.equal(host.targetBuilt, 0);
+  assert.equal(host.targetCleared, 0);
+  assert.equal(host.failedReadIds.length, 2);
+  assert.ok(host.failedReadIds.every((id) => id > 0));
+  assert.deepEqual(host.failedTargetRead, {
+    status: -1,
+    error: 'TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Error: injected read failure',
+  });
+  assert.deepEqual(host.abortedTargetRead, {
+    status: -2,
+    error: 'TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Aborted: injected read abort',
+  });
+  assert.equal(host.disposedTarget, 0);
+  assert.equal(host.recoveredTargetRead.status, 1, 'disposing a target must leave its pending copy readable');
+  assert.deepEqual(host.readPixels, [0x3400, 0x3800, 0x3a00, 0x3c00]);
+  assert.equal(host.disposedReadId, 0, 'a new read from the disposed target fails immediately');
+  assert.equal(host.disposedReadError, 'TN_WASM_READ_TARGET: GpuStatus::InvalidHandle');
+  assert.equal(host.stateAfterTargetReads, ready);
 });
