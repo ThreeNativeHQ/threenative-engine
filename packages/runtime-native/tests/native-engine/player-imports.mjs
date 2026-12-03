@@ -26,7 +26,7 @@ const constants = ["ACESFilmicToneMapping", "AgXToneMapping", "NeutralToneMappin
   "LessEqualCompare", "GreaterEqualCompare", "CustomToneMapping", "AlwaysDepth", "VSMShadowMap"];
 const names = ["PerspectiveCamera", "Camera", "Object3D", "Mesh", "PlaneGeometry", "MeshStandardMaterial",
   "SkinnedMesh", "CylinderGeometry", "BufferGeometry", "Float32BufferAttribute", "BufferAttribute",
-  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "Vector2", "CatmullRomCurve3", "TubeGeometry", "AnimationClip",
+  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "InstancedMesh", "Matrix4", "Vector2", "CatmullRomCurve3", "QuadraticBezierCurve3", "TubeGeometry", "AnimationClip",
   "QuaternionKeyframeTrack", "VectorKeyframeTrack", "NumberKeyframeTrack", "AudioListener", "PositionalAudio", "Audio", "Shape", "Path", "ShapeGeometry",
   "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineBasicMaterial", ...constants];
 const panel = (T) => {
@@ -74,6 +74,21 @@ const lathe = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(
 check(lathe instanceof THREE.BufferGeometry && JSON.stringify(Array.from(lathe.getAttribute("position").array)) ===
   ${JSON.stringify(JSON.stringify(Array.from(new three.LatheGeometry([[0.055, 0], [0.098, 0], [0.103, 0.025], [0.091, 0.18]].map(([x, y]) => new three.Vector2(x, y)), 6).attributes.position.array)))}, "lathe geometry");
 const grip = [[0, -0.11, 1.21], [0.02, -0.24, 1.26], [0.06, -0.35, 1.32], [0.085, -0.42, 1.37]];
+const control = new THREE.Vector3(1, 4, 2);
+const quadratic = new THREE.QuadraticBezierCurve3(new THREE.Vector3(), control, new THREE.Vector3(4, 0, 2));
+const quadraticTarget = new THREE.Vector3();
+check(quadratic.isQuadraticBezierCurve3 && quadratic.v1.y === control.y &&
+  quadratic.getPoint(0.5, quadraticTarget) === quadraticTarget &&
+  quadraticTarget.x === 1.5 && quadraticTarget.y === 2 && quadraticTarget.z === 1.5, "quadratic curve points and target");
+quadratic.v1.y = 6;
+check(quadratic.getPoint(0.5).y === 3, "quadratic curve reads edits to its control point");
+quadratic.v1 = new THREE.Vector3(0, 2, 1);
+check(quadratic.getPoint(0.5).y === 1, "quadratic curve accepts a replacement control point");
+check(JSON.stringify(Array.from(new THREE.TubeGeometry(quadratic, 8, 0.2, 4).attributes.position.array)) ===
+  ${JSON.stringify(JSON.stringify(Array.from(new three.TubeGeometry(new three.QuadraticBezierCurve3(new three.Vector3(),
+    new three.Vector3(0, 2, 1), new three.Vector3(4, 0, 2)), 8, 0.2, 4).attributes.position.array)))}, "quadratic tube equals three");
+check(JSON.stringify(Array.from(new THREE.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)) ===
+  ${JSON.stringify(JSON.stringify(Array.from(new three.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)))}, "default tube equals three");
 const gripPoints = grip.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 const curve = new THREE.CatmullRomCurve3(gripPoints, false, "centripetal");
 // With JS math the caller's Vector3s are three's own and the native curve copies them (the value, not the
@@ -167,6 +182,35 @@ check(twinWorld instanceof THREE.Scene && twinWorld !== world && twinWorld.child
   twinWorld.children[0] !== part && twinWorld.children[0].position.y === 2 &&
   twinWorld.children[0].children[0].geometry === plane && twinWorld.children[0].children[0].material === painted, "Object3D clone");
 check(part.clone(false).children.length === 0 && part.clone().children.length === 1, "clone recursion");
+const sourceInstances = new THREE.InstancedMesh(plane, painted, 3);
+sourceInstances.count = 2;
+sourceInstances.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 2, 3));
+sourceInstances.setColorAt(0, new THREE.Color(1, 0, 0));
+sourceInstances.computeBoundingBox();
+sourceInstances.computeBoundingSphere();
+part.add(sourceInstances);
+const clonedInstances = world.clone(true).children[0].children[1];
+check(clonedInstances instanceof THREE.InstancedMesh && clonedInstances.count === 2 &&
+  clonedInstances.geometry === plane && clonedInstances.material === painted &&
+  clonedInstances.instanceMatrix.count === 3 && clonedInstances.instanceMatrix !== sourceInstances.instanceMatrix &&
+  clonedInstances.instanceColor !== sourceInstances.instanceColor, "recursive instanced mesh clone");
+check(clonedInstances.boundingBox !== sourceInstances.boundingBox &&
+  clonedInstances.boundingSphere !== sourceInstances.boundingSphere &&
+  clonedInstances.boundingBox.max.x === sourceInstances.boundingBox.max.x &&
+  clonedInstances.boundingSphere.radius === sourceInstances.boundingSphere.radius, "independent instance bounds");
+const instanceTransform = new THREE.Matrix4();
+const instanceTint = new THREE.Color();
+clonedInstances.getMatrixAt(0, instanceTransform);
+clonedInstances.getColorAt(0, instanceTint);
+check(instanceTransform.elements[12] === 1 && instanceTint.r === 1 && instanceTint.g === 0, "instance values copied");
+clonedInstances.setMatrixAt(0, new THREE.Matrix4());
+clonedInstances.setColorAt(0, new THREE.Color(0, 1, 0));
+sourceInstances.getMatrixAt(0, instanceTransform);
+sourceInstances.getColorAt(0, instanceTint);
+check(instanceTransform.elements[12] === 1 && instanceTint.r === 1 && instanceTint.g === 0, "instance arrays are independent");
+const uncoloredClone = new THREE.InstancedMesh(plane, painted, 1).clone();
+check(uncoloredClone.instanceColor === null && uncoloredClone.boundingBox === null &&
+  uncoloredClone.boundingSphere === null, "clone preserves absent instance color and bounds");
 twin.roughness = 0.95;
 check(painted.roughness !== 0.95, "a clone is independent");
 const sprite = new THREE.SpriteMaterial({ transparent: false });

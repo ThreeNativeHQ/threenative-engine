@@ -919,6 +919,55 @@ std::string curveTypeArg(const Value& v) {
     return v.text;
 }
 
+template <typename CurveType>
+void registerCurve3(ClassBinding& b) {
+    b.getters["type"] = [](void* self) { return string(as<CurveType>(self)->type); };
+    b.getters["arcLengthDivisions"] = [](void* self) { return Value::of(as<CurveType>(self)->arcLengthDivisions); };
+    b.setters["arcLengthDivisions"] = [](void* self, const Value& v) {
+        as<CurveType>(self)->arcLengthDivisions = number(v);
+    };
+    b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
+        return vectorAnswer(as<CurveType>(self)->getPoint(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getPointAt"] = [](void* self, const Args& a, Store& store) {
+        return vectorAnswer(as<CurveType>(self)->getPointAt(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getTangent"] = [](void* self, const Args& a, Store& store) {
+        return vectorAnswer(as<CurveType>(self)->getTangent(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getTangentAt"] = [](void* self, const Args& a, Store& store) {
+        return vectorAnswer(as<CurveType>(self)->getTangentAt(number(a.at(0))), a, 1, store);
+    };
+    // three's Curve.computeFrenetFrames(segments, closed): {tangents, normals, binormals}.
+    b.methods["computeFrenetFrames"] = [](void* self, const Args& a, Store& store) {
+        const FrenetFrames frames = computeFrenetFrames(*as<CurveType>(self), number(a.at(0)), boolean(a, 1, false));
+        return Value::record({{"tangents", vectorList(frames.tangents, store)},
+                              {"normals", vectorList(frames.normals, store)},
+                              {"binormals", vectorList(frames.binormals, store)}});
+    };
+    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
+        return vectorList(as<CurveType>(self)->getPoints(optional(a, 0, 5)), store);
+    };
+    b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
+        return vectorList(as<CurveType>(self)->getSpacedPoints(optional(a, 0, 5)), store);
+    };
+    b.methods["getLength"] = [](void* self, const Args&, Store&) {
+        return Value::of(as<CurveType>(self)->getLength());
+    };
+    b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
+        const auto* curve = as<CurveType>(self);
+        return numbers(curve->getLengths(optional(a, 0, curve->arcLengthDivisions)));
+    };
+    b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
+        as<CurveType>(self)->updateArcLengths();
+        return Value{};
+    };
+    b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
+        const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
+        return Value::of(as<CurveType>(self)->getUtoTmapping(number(a.at(0)), distance));
+    };
+}
+
 // three's CatmullRomCurve3(points, closed, curveType, tension) and the Curve methods it inherits.
 // Fewer than two points read past the array in three, so they are refused.
 void registerCatmullRomCurve3(ClassBinding& b) {
@@ -933,62 +982,41 @@ void registerCatmullRomCurve3(ClassBinding& b) {
         return std::static_pointer_cast<void>(
             std::make_shared<CatmullRomCurve3>(std::move(points), closed, curveType, optional(a, 3, 0.5)));
     };
-    b.getters["type"] = [](void* self) { return string(as<CatmullRomCurve3>(self)->type); };
+    registerCurve3<CatmullRomCurve3>(b);
     b.getters["closed"] = [](void* self) { return Value::of(as<CatmullRomCurve3>(self)->closed); };
     b.setters["closed"] = [](void* self, const Value& v) { as<CatmullRomCurve3>(self)->closed = flag(v); };
     b.getters["curveType"] = [](void* self) { return string(as<CatmullRomCurve3>(self)->curveType); };
     b.setters["curveType"] = [](void* self, const Value& v) { as<CatmullRomCurve3>(self)->curveType = curveTypeArg(v); };
     b.getters["tension"] = [](void* self) { return Value::of(as<CatmullRomCurve3>(self)->tension); };
     b.setters["tension"] = [](void* self, const Value& v) { as<CatmullRomCurve3>(self)->tension = number(v); };
-    b.getters["arcLengthDivisions"] = [](void* self) { return Value::of(as<CatmullRomCurve3>(self)->arcLengthDivisions); };
-    b.setters["arcLengthDivisions"] = [](void* self, const Value& v) {
-        as<CatmullRomCurve3>(self)->arcLengthDivisions = number(v);
-    };
     b.members["points"] = [](void* self, const Args&, Store& store) {
         std::vector<Value> points;
         for (const auto& point : as<CatmullRomCurve3>(self)->points) points.push_back(store.share("Vector3", point));
         return Value::array(std::move(points));
     };
-    b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
-        return vectorAnswer(as<CatmullRomCurve3>(self)->getPoint(number(a.at(0))), a, 1, store);
+}
+
+void registerQuadraticBezierCurve3(ClassBinding& b) {
+    registerCurve3<QuadraticBezierCurve3>(b);
+    b.getters["isQuadraticBezierCurve3"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        const auto point = [&](size_t index) {
+            return index < a.size() && a.at(index).kind != Value::Kind::Undefined
+                ? store.shared<Vector3>(a.at(index), "Vector3") : std::make_shared<Vector3>();
+        };
+        return std::static_pointer_cast<void>(std::make_shared<QuadraticBezierCurve3>(point(0), point(1), point(2)));
     };
-    b.methods["getPointAt"] = [](void* self, const Args& a, Store& store) {
-        return vectorAnswer(as<CatmullRomCurve3>(self)->getPointAt(number(a.at(0))), a, 1, store);
+    const auto bindPoint = [&](const char* name, std::shared_ptr<Vector3> QuadraticBezierCurve3::*point) {
+        b.members[name] = [point](void* self, const Args&, Store& store) {
+            return store.share("Vector3", as<QuadraticBezierCurve3>(self)->*point);
+        };
+        b.setters[name] = [point](void* self, const Value& value, Store& store) {
+            as<QuadraticBezierCurve3>(self)->*point = store.shared<Vector3>(value, "Vector3");
+        };
     };
-    b.methods["getTangent"] = [](void* self, const Args& a, Store& store) {
-        return vectorAnswer(as<CatmullRomCurve3>(self)->getTangent(number(a.at(0))), a, 1, store);
-    };
-    b.methods["getTangentAt"] = [](void* self, const Args& a, Store& store) {
-        return vectorAnswer(as<CatmullRomCurve3>(self)->getTangentAt(number(a.at(0))), a, 1, store);
-    };
-    // three's Curve.computeFrenetFrames(segments, closed): {tangents, normals, binormals}.
-    b.methods["computeFrenetFrames"] = [](void* self, const Args& a, Store& store) {
-        const FrenetFrames frames = computeFrenetFrames(*as<CatmullRomCurve3>(self), number(a.at(0)), boolean(a, 1, false));
-        return Value::record({{"tangents", vectorList(frames.tangents, store)},
-                              {"normals", vectorList(frames.normals, store)},
-                              {"binormals", vectorList(frames.binormals, store)}});
-    };
-    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
-        return vectorList(as<CatmullRomCurve3>(self)->getPoints(optional(a, 0, 5)), store);
-    };
-    b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
-        return vectorList(as<CatmullRomCurve3>(self)->getSpacedPoints(optional(a, 0, 5)), store);
-    };
-    b.methods["getLength"] = [](void* self, const Args&, Store&) {
-        return Value::of(as<CatmullRomCurve3>(self)->getLength());
-    };
-    b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
-        const auto* curve = as<CatmullRomCurve3>(self);
-        return numbers(curve->getLengths(optional(a, 0, curve->arcLengthDivisions)));
-    };
-    b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
-        as<CatmullRomCurve3>(self)->updateArcLengths();
-        return Value{};
-    };
-    b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
-        const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
-        return Value::of(as<CatmullRomCurve3>(self)->getUtoTmapping(number(a.at(0)), distance));
-    };
+    bindPoint("v0", &QuadraticBezierCurve3::v0);
+    bindPoint("v1", &QuadraticBezierCurve3::v1);
+    bindPoint("v2", &QuadraticBezierCurve3::v2);
 }
 
 // ------------------------------------------------------------------------------ Path, Shape
@@ -1214,6 +1242,7 @@ void registerGeometryBindings(Registry& classes) {
     };
     registerGeometryGenerators(classes);
     registerCatmullRomCurve3(classes["CatmullRomCurve3"]);
+    registerQuadraticBezierCurve3(classes["QuadraticBezierCurve3"]);
     registerPath<Path>(classes["Path"]);
     registerShape(classes["Shape"]);
     ClassBinding& shapeGeometry = classes["ShapeGeometry"];
@@ -1230,16 +1259,22 @@ void registerGeometryBindings(Registry& classes) {
         const auto shapes = shapesArg(a, store, asArray, {{0.5, 0.5}, {-0.5, 0.5}, {-0.5, -0.5}, {0.5, -0.5}});
         return std::static_pointer_cast<void>(makeExtrudeGeometry(shapes, extrudeOptions(a.size() > 1 ? a.at(1) : Value::undefined())));
     };
-    // three's TubeGeometry(path, tubularSegments, radius, radialSegments, closed). Its default path is
-    // a QuadraticBezierCurve3, which is not bound, so a missing path is refused.
     ClassBinding& tube = classes["TubeGeometry"];
     registerBufferGeometry(tube);
     tube.ctor = [](const Args& a, Store& store) {
+        const auto makeTube = [&](const Curve& path) {
+            return std::static_pointer_cast<void>(makeTubeGeometry(path, optional(a, 1, 64), optional(a, 2, 1),
+                                                                   optional(a, 3, 8), boolean(a, 4, false)));
+        };
         if (a.empty() || a.at(0).kind == Value::Kind::Undefined)
-            throw Unsupported{"TubeGeometry needs a path; its default QuadraticBezierCurve3 is unbound"};
-        const auto& path = store.ref<CatmullRomCurve3>(a.at(0), "CatmullRomCurve3");
-        return std::static_pointer_cast<void>(makeTubeGeometry(path, optional(a, 1, 64), optional(a, 2, 1),
-                                                               optional(a, 3, 8), boolean(a, 4, false)));
+            return makeTube(QuadraticBezierCurve3(std::make_shared<Vector3>(-1, -1, 0),
+                                                  std::make_shared<Vector3>(-1, 1, 0),
+                                                  std::make_shared<Vector3>(1, 1, 0)));
+        const auto& arg = a.at(0);
+        const auto* object = store.find(arg);
+        if (object && object->cls == "QuadraticBezierCurve3")
+            return makeTube(store.ref<QuadraticBezierCurve3>(arg, "QuadraticBezierCurve3"));
+        return makeTube(store.ref<CatmullRomCurve3>(arg, "CatmullRomCurve3"));
     };
 }
 

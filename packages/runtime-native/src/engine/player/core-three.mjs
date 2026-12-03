@@ -106,6 +106,7 @@ export const {
   PCFSoftShadowMap,
   Path,
   PerspectiveCamera,
+  QuadraticBezierCurve3,
   Plane,
   PlaneGeometry,
   PointLight,

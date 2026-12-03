@@ -64,6 +64,18 @@ public:
     double tension = 0.5;
 };
 
+class QuadraticBezierCurve3 final : public Curve {
+public:
+    QuadraticBezierCurve3(std::shared_ptr<Vector3> start, std::shared_ptr<Vector3> control,
+                          std::shared_ptr<Vector3> end)
+        : v0(std::move(start)), v1(std::move(control)), v2(std::move(end)) {
+        type = "QuadraticBezierCurve3";
+    }
+    [[nodiscard]] Vector3 getPoint(double t) const override;
+
+    std::shared_ptr<Vector3> v0, v1, v2;
+};
+
 // ------------------------------------------------------------------------------- 2D segments
 
 class LineCurve final : public Curve2 {

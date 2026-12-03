@@ -275,6 +275,12 @@ Vector2 LineCurve::getTangent(double) const {
     return tangent;
 }
 
+Vector3 QuadraticBezierCurve3::getPoint(double t) const {
+    return {quadraticBezier(t, v0->x, v1->x, v2->x),
+            quadraticBezier(t, v0->y, v1->y, v2->y),
+            quadraticBezier(t, v0->z, v1->z, v2->z)};
+}
+
 Vector2 QuadraticBezierCurve::getPoint(double t) const {
     return {quadraticBezier(t, v0.x, v1.x, v2.x), quadraticBezier(t, v0.y, v1.y, v2.y)};
 }
