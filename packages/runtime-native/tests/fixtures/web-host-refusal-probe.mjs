@@ -161,6 +161,9 @@ try {
       const preparedGlass = module._tnw_web_prepare_environment(glassScene.out, camera.out);
       const preparedGlassError = text(module._tnw_web_error());
       const stateAfterGlass = module._tnw_web_poll();
+      // The start's warm-up compiles the same scene: a glass model must not cancel it.
+      const compiledGlass = module._tnw_web_compile_async(glassScene.out, camera.out, 0);
+      const compiledGlassError = text(module._tnw_web_error());
       // Two refused meshes in one scene: each is named, not only the first (tnw_web_error keeps the last).
       const mixedScene = construct("Scene");
       const mixedSheen = construct("Mesh");
@@ -184,6 +187,8 @@ try {
         renderedMixed,
         renderedMixedError,
         glassBuilt,
+        compiledGlass,
+        compiledGlassError,
         preparedGlass,
         preparedGlassError,
         stateAfterGlass,

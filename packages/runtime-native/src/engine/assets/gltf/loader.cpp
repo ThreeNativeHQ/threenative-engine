@@ -919,7 +919,7 @@ class Builder {
                 }
             }
             // The extensions below set Material fields the standard program does not draw yet, so the renderer
-            // refuses the mesh by name (TN_NATIVE_MATERIAL_UNSUPPORTED). Parameters with no Material field
+            // draws the plain PBR surface under them and names each layer (TN_NATIVE_MATERIAL_APPROXIMATED). Parameters with no Material field
             // (sheenColor, sheenRoughness, iridescenceIOR and thickness range, volume
             // thickness and attenuation) are not stored. KHR_materials_volume only shapes transmission, so
             // it adds nothing here: a volume without transmission draws as plain PBR, as in three.

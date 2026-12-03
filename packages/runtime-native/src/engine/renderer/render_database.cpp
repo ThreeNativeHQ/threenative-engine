@@ -295,6 +295,12 @@ void resolveMrt(shader::MaterialNodes& nodes, const std::string& name, bool prim
                                                             shader::graph::float_(0.0), shader::graph::float_(0.0)});
 }
 
+// The maps of a physical layer the standard program does not draw (glTF sheen, transmission, iridescence).
+bool isApproximatedLayerMap(const std::string& slot) {
+    return slot == "sheenColorMap" || slot == "sheenRoughnessMap" || slot == "transmissionMap" ||
+           slot == "iridescenceMap" || slot == "iridescenceThicknessMap";
+}
+
 shader::StandardMaterial paramsOf(const Material& m) {
     shader::StandardMaterial p;
     p.color = {float(m.color.r), float(m.color.g), float(m.color.b)};
@@ -544,17 +550,21 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.materialVersion = materialVersion;
         if (!mesh.geometry || !material)
             return r;
-        if (const auto unsupported = shader::unsupportedFeatures(paramsOf(*material)); !unsupported.empty()) {
-            for (const std::string& u : unsupported)
-                diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) + ": " +
-                                       u);
-            return r;
-        }
+        // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
+        // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
+        // asset-library models, and a game whose subject was one showed only its background (2026-12-02).
+        // ponytail: glass draws opaque; port transmission (a refraction pass) if games need see-through glass.
+        const auto approximated = shader::unsupportedFeatures(paramsOf(*material));
+        for (const std::string& u : approximated)
+            diagnostics_.push_back("TN_NATIVE_MATERIAL_APPROXIMATED " + std::string(material->typeName()) + ": " + u +
+                                   ", drawn as plain PBR");
         // A decoded map the standard program does not read is refused by name, never drawn without it.
         // (A placeholder with no image was already refused where models load.)
         for (const auto& [slot, texture] : material->maps) {
-            // envMap is read through the PMREM path below (a sphere reflection capture sets it).
-            if (!texture || !texture->sampleable() || slot == "map" || slot == "normalMap" || slot == "envMap")
+            // envMap is read through the PMREM path below (a sphere reflection capture sets it). The maps of an
+            // approximated layer go with it.
+            if (!texture || !texture->sampleable() || slot == "map" || slot == "normalMap" || slot == "envMap" ||
+                (!approximated.empty() && isApproximatedLayerMap(slot)))
                 continue;
             const auto pbr = std::find(std::begin(shader::kPbrMapNames), std::end(shader::kPbrMapNames), slot);
             if (pbr - std::begin(shader::kPbrMapNames) < pbrMapsRead(*material)) continue;
@@ -2584,7 +2594,8 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     try { prepare(root, camera, lights, targetScene, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = compiling_ = false; throw; }
     gpuPreparing_ = compiling_ = false;
     const auto& items = items_;
-    if (!diagnostics_.empty()) throw std::runtime_error(diagnostics_.front());
+    // A diagnostic (an approximated material, a refused mesh) stays for the caller to name, as a frame's does: throwing
+    // on the first one cancelled the warm-up of every pipeline in the scene.
     CameraState state;
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
