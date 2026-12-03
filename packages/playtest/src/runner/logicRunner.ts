@@ -12,7 +12,7 @@ import { missingPlaytestCapabilities } from "../capabilities.js";
 import { requiredPlaytestCapabilities } from "../assertion-schema.js";
 import { evaluateRichPlaytestAssertions } from "../assertion-evaluators.js";
 import { resolveDiagnosticsPolicy } from "../assertion-report.js";
-import type { ILogicHost } from "../logic.js";
+import type { ILogicHost, LogicHostFactory, LogicHostFactoryFunction } from "../logic.js";
 import type { IPlaytestObservationSnapshot } from "../protocol.js";
 import type { IPlaytestScenario } from "../scenario.js";
 import {
@@ -59,27 +59,44 @@ async function loadLogicHost(
 ): Promise<ILogicHost> {
   const absolute = resolve(projectPath, entry);
   const loaded = await loadModule(projectPath, absolute);
-  const named = typeof loaded === "object" && loaded !== null
-    ? (loaded as { createLogicHost?: unknown }).createLogicHost
-    : undefined;
-  const factory =
-    typeof loaded === "function"
-      ? loaded
-      : typeof named === "function"
-        ? named.bind(loaded)
-        : undefined;
+  const factory = logicFactory(loaded);
   if (factory === undefined) {
     throw new Error(
-      `TN_PLAYTEST_LOGIC_MODULE: '${entry}' must export createLogicHost(options) (or default it); it exported ${describeExports(loaded)}.`,
+      `TN_PLAYTEST_LOGIC_MODULE: '${entry}' must export createLogicHost(options) or default-export that factory; it exported ${describeExports(loaded)}.`,
     );
   }
-  const host = (await factory({ projectPath, scenarioPath })) as ILogicHost | undefined;
-  if (host === undefined || typeof host.advance !== "function" || typeof host.observe !== "function") {
+  const host = (await factory({ projectPath, scenarioPath })) as ILogicHost | null | undefined;
+  if (host == null || typeof host.advance !== "function" || typeof host.observe !== "function") {
     throw new Error(
       `TN_PLAYTEST_LOGIC_MODULE: createLogicHost() in '${entry}' must return { capabilities, advance(ticks), observe() }.`,
     );
   }
+  // The preflight reads this list as the host's whole claim about what it observes, and a list
+  // that is absent or not strings would answer every capability question with "no" instead of
+  // naming the module's contract: a host with no `capabilities` is malformed, not blind.
+  if (!Array.isArray(host.capabilities) || !host.capabilities.every((name) => typeof name === "string")) {
+    throw new Error(
+      `TN_PLAYTEST_LOGIC_MODULE: createLogicHost() in '${entry}' must declare capabilities as an array of strings ('runtime.fixedStep', 'entity.observe', …).`,
+    );
+  }
   return host;
+}
+
+/**
+ * The factory a loaded module carries: the named `createLogicHost` first, then the module's
+ * `default`.
+ *
+ * An ESM namespace is an object, so `export default function createLogicHost() {}` arrives as
+ * `{ default }` and is never the namespace itself: reading only the named export rejected a
+ * default-exported host with "it exported default". The named export wins when a module has both,
+ * because that is the spelling the docs lead with.
+ */
+function logicFactory(loaded: unknown): LogicHostFactoryFunction | undefined {
+  if (typeof loaded !== "object" || loaded === null) return undefined;
+  const module = loaded as LogicHostFactory;
+  if (typeof module.createLogicHost === "function") return module.createLogicHost;
+  if (typeof module.default === "function") return module.default;
+  return undefined;
 }
 
 function describeExports(loaded: unknown): string {
@@ -96,7 +113,11 @@ async function loadModule(projectPath: string, absolute: string): Promise<unknow
       configFile: false,
       logLevel: "error",
       root: projectPath,
-      server: { middlewareMode: true },
+      // `middlewareMode` so no dev server listens: this is a module loader, not a server. No HMR
+      // either — this process loads the module once and exits, so an HMR update loop and the
+      // WebSocket it listens on (Vite 8 binds :24678 even with `hmr: false`; `server.ws` is the
+      // switch that closes it) would be a port this run opens and never needs.
+      server: { hmr: false, middlewareMode: true, ws: false },
     });
     try {
       return await server.ssrLoadModule(absolute);
@@ -195,10 +216,16 @@ function preflight(
   scenario: IPlaytestScenario,
   host: ILogicHost,
 ): IPlaytestProtocolDiagnostic | undefined {
-  const missing = missingPlaytestCapabilities(
-    requiredPlaytestCapabilities(scenario, "logic"),
-    host.capabilities,
-  );
+  const required = requiredPlaytestCapabilities(scenario, "logic");
+  if (required.includes("browser.input") && typeof host.input !== "function") {
+    return playtestDiagnostic(
+      "TN_PLAYTEST_CAPABILITY_MISSING",
+      "The logic scenario sends keys, and the host has no input() method.",
+      "Implement input() on the logic host to handle keyboard presses and releases.",
+      { capability: "browser.input" },
+    );
+  }
+  const missing = missingPlaytestCapabilities(required, host.capabilities);
   if (missing.length > 0) {
     return playtestDiagnostic(
       "TN_PLAYTEST_CAPABILITY_MISSING",
@@ -226,9 +253,20 @@ function driveSteps(host: ILogicHost, scenario: IPlaytestScenario, entity: strin
   let previousPosition = sampleOf(before, entity)?.position;
   let advanced = 0;
   let pathLength = 0;
+  const held = new Set<string>();
   for (const step of scenario.steps) {
-    const held = step.kind === "wait" ? [] : pressValues(step.press);
-    for (const value of held) host.input?.({ type: "press", value });
+    const keys = pressValues(step.press);
+    if (Array.isArray(step.press)) {
+      for (const value of held) {
+        if (keys.includes(value)) continue;
+        host.input?.({ type: "release", value });
+        held.delete(value);
+      }
+    }
+    for (const value of keys) {
+      if (typeof step.press === "string" || !held.has(value)) host.input?.({ type: "press", value });
+      held.add(value);
+    }
     const batch = tickBudget(step);
     const ran = host.advance(batch);
     // A host that ran fewer ticks than the scenario counted has not measured the step, and the
@@ -239,7 +277,12 @@ function driveSteps(host: ILogicHost, scenario: IPlaytestScenario, entity: strin
       );
     }
     advanced += ran;
-    if (step.release) for (const value of held) host.input?.({ type: "release", value });
+    if (step.release) {
+      for (const value of keys) {
+        host.input?.({ type: "release", value });
+        held.delete(value);
+      }
+    }
     const position = sampleOf(host.observe(), entity)?.position;
     if (position !== undefined && previousPosition !== undefined) {
       pathLength += Math.hypot(
@@ -279,9 +322,11 @@ function reportOf(
     frames: outcome.advanced,
     input: "",
     ...(beforeSample === undefined ? {} : { before: { frame: 0, ...beforeSample } }),
-    ...(afterSample === undefined ? {} : { after: { frame: scenario.steps.length, ...afterSample } }),
+    ...(afterSample === undefined ? {} : { after: { frame: outcome.advanced, ...afterSample } }),
     ...(delta === undefined ? {} : { movementDelta: delta }),
-    movementThreshold: 0,
+    // What the scenario asked to move, not a zero: a reader comparing the distance against this
+    // bound must see the bound the run was held to.
+    movementThreshold: scenario.assert?.movement?.minDistance ?? 0,
     observations: buildObservations({
       // An empty channel, not a hidden one: the capability preflight refuses any scenario that
       // still checks the console, so only a policy that opted out with a reason ever reads this.
@@ -352,7 +397,7 @@ export async function runLogicPlaytests(
 
 /** Ticks a step costs, without running it — the report's honest budget before anything advances. */
 function tickBudget(step: IPlaytestScenario["steps"][number]): number {
-  return step.kind === "wait" ? playtestStepWaitTicks(step) : playtestStepHoldTicks(step);
+  return playtestStepHoldTicks(step) + playtestStepWaitTicks(step);
 }
 
 function pressValues(press: string | readonly string[] | undefined): readonly string[] {

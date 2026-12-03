@@ -57,7 +57,12 @@ export interface ILogicHostOptions {
   readonly scenarioPath: string;
 }
 
-/** What a project's `--logic` module exports, as a named function or as its default. */
+/** A project's logic host factory. */
+export type LogicHostFactoryFunction = (
+  options: ILogicHostOptions,
+) => ILogicHost | Promise<ILogicHost>;
+
+/** What a project's `--logic` module exports. The named factory takes precedence. */
 export type LogicHostFactory =
-  | ((options: ILogicHostOptions) => ILogicHost | Promise<ILogicHost>)
-  | { readonly createLogicHost: (options: ILogicHostOptions) => ILogicHost | Promise<ILogicHost> };
+  | { readonly createLogicHost: LogicHostFactoryFunction; readonly default?: LogicHostFactoryFunction }
+  | { readonly default: LogicHostFactoryFunction; readonly createLogicHost?: LogicHostFactoryFunction };

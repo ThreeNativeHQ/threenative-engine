@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
@@ -88,9 +88,21 @@ function logicScenario(name: string, steps: readonly unknown[]): ILogicScenarioF
   };
 }
 
-async function project(scenarios: Readonly<Record<string, ILogicScenarioFile>>): Promise<string> {
+/** A scenario that proves movement, so neither its assertion nor the run is vacuously green. */
+function movingScenario(name: string): ILogicScenarioFile {
+  const base = logicScenario(name, [{ holdTicks: 4, kind: "input", press: "KeyW", release: true }]);
+  return {
+    ...base,
+    assert: { diagnostics: base.assert.diagnostics, movement: { entity: "player", minDistance: 1 } },
+  };
+}
+
+async function project(
+  scenarios: Readonly<Record<string, ILogicScenarioFile>>,
+  host: string = HOST,
+): Promise<string> {
   const directory = await makeTempDir("tn-logic-run-");
-  await writeFile(join(directory, "logic-host.mjs"), HOST);
+  await writeFile(join(directory, "logic-host.mjs"), host);
   await mkdir(join(directory, "playtests"), { recursive: true });
   for (const [file, scenario] of Object.entries(scenarios)) {
     await writeFile(join(directory, "playtests", file), `${JSON.stringify(scenario, null, 2)}\n`);
@@ -136,8 +148,38 @@ test("a three-lap scenario runs its fixed steps in this process, well under ten 
   expect(report.logic?.ticks).toBe(600);
   expect(report.logic?.entry).toBe("logic-host.mjs");
   expect(report.frames).toBe(600);
+  // The report names the movement bound the scenario asked for, and the tick count it actually
+  // advanced: a reader comparing `after.frame` with `before.frame` must not be told the scenario
+  // had one step and the world moved a metre in it.
+  expect(report.movementThreshold).toBe(200);
+  expect(report.before?.frame).toBe(0);
+  expect(report.after?.frame).toBe(600);
   expect(wallMs).toBeLessThan(10_000);
   expect(report.logic?.elapsedMs).toBeLessThan(10_000);
+});
+
+test("counts hold plus wait ticks and replaces held keys with an input array", async () => {
+  const directory = await project({
+    "keys.playtest.json": logicScenario("keys", [
+      { holdTicks: 2, kind: "input", press: "KeyW", waitTicks: 2 },
+      { holdTicks: 2, kind: "input", press: ["KeyA"], release: true },
+      { kind: "wait", waitTicks: 2 },
+    ]),
+  });
+  const report = await runLogicPlaytest(config(directory, "playtests/keys.playtest.json"));
+  expect(report.logic?.ticks).toBe(8);
+  expect(report.movementDelta).toEqual([2, 0, 0]);
+});
+
+test("refuses keyboard steps if the host has no input method", async () => {
+  const withoutInput = HOST.replace("export function createLogicHost", "function createLogicHost");
+  const directory = await project(
+    { "keys.playtest.json": movingScenario("keys") },
+    `${withoutInput}\nexport default () => ({ ...createLogicHost(), input: undefined });\n`,
+  );
+  const report = await runLogicPlaytest(config(directory, "playtests/keys.playtest.json"));
+  expect(report.diagnostics.map(({ code }) => code)).toContain("TN_PLAYTEST_CAPABILITY_MISSING");
+  expect(report.logic?.ticks).toBe(0);
 });
 
 test("loads TypeScript logic without starting the game's Vite preview plugins", async () => {
@@ -159,6 +201,79 @@ test("loads TypeScript logic without starting the game's Vite preview plugins", 
   });
   expect(report.logic?.ticks).toBe(1);
   expect(report.capture).toBeUndefined();
+});
+
+test("a module that defaults its factory on the namespace still loads", async () => {
+  const directory = await project(
+    { "default.playtest.json": movingScenario("default") },
+    HOST.replace("export function createLogicHost()", "export default function createLogicHost()"),
+  );
+  const report = await runLogicPlaytest(config(directory, "playtests/default.playtest.json"));
+  expect(report.pass, JSON.stringify(report.assertionResults)).toBe(true);
+  expect(report.logic?.ticks).toBe(4);
+});
+
+test("a named createLogicHost wins over the module default", async () => {
+  const directory = await project(
+    { "named.playtest.json": movingScenario("named") },
+    `${HOST}\nexport default () => {\n  throw new Error("the default factory ran beside a named export");\n};\n`,
+  );
+  const report = await runLogicPlaytest(config(directory, "playtests/named.playtest.json"));
+  expect(report.pass, JSON.stringify(report.assertionResults)).toBe(true);
+  expect(report.logic?.ticks).toBe(4);
+});
+
+test("a host that does not declare a capabilities string array is a module-contract error", async () => {
+  const scenario = { "caps.playtest.json": logicScenario("caps", [{ kind: "wait", waitTicks: 1 }]) };
+  const missing = await project(
+    scenario,
+    HOST.replace('    capabilities: ["runtime.fixedStep", "entity.observe", "runtime.components", "browser.input"],\n', ""),
+  );
+  await expect(runLogicPlaytest(config(missing, "playtests/caps.playtest.json")))
+    .rejects.toThrow(/TN_PLAYTEST_LOGIC_MODULE.*array of strings/u);
+  const notStrings = await project(
+    scenario,
+    HOST.replace(
+      '"runtime.fixedStep", "entity.observe", "runtime.components", "browser.input"',
+      '"runtime.fixedStep", 42',
+    ),
+  );
+  await expect(runLogicPlaytest(config(notStrings, "playtests/caps.playtest.json")))
+    .rejects.toThrow(/TN_PLAYTEST_LOGIC_MODULE.*array of strings/u);
+});
+
+test("the logic module loader declares no HMR websocket", async () => {
+  const directory = await project({
+    "serve.playtest.json": logicScenario("serve", [{ kind: "wait", waitTicks: 1 }]),
+  });
+  await mkdir(join(directory, "node_modules", "vite"), { recursive: true });
+  await writeFile(
+    join(directory, "node_modules", "vite", "package.json"),
+    JSON.stringify({ exports: "./index.js", name: "vite", type: "module", version: "0.0.0" }),
+  );
+  // A recorder, not a bundler: this pins the options the loader hands Vite. Vite's own
+  // `server.hmr: false` leaves the WebSocket server bound (measured: :24678 still open on
+  // 8.2.0), and `server.ws: false` is what closes it, so both must be declared.
+  const recorded = join(directory, "node_modules", "vite", "recorded-options.json");
+  await writeFile(
+    join(directory, "node_modules", "vite", "index.js"),
+    [
+      'import { writeFileSync } from "node:fs";',
+      'import { pathToFileURL } from "node:url";',
+      "export async function createServer(options) {",
+      `  writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(options));`,
+      "  return {",
+      "    close: async () => {},",
+      "    ssrLoadModule: (url) => import(pathToFileURL(url).href),",
+      "  };",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const report = await runLogicPlaytest(config(directory, "playtests/serve.playtest.json"));
+  expect(report.logic?.ticks).toBe(1);
+  const options = JSON.parse(await readFile(recorded, "utf8")) as { server?: Record<string, unknown> };
+  expect(options.server).toMatchObject({ hmr: false, middlewareMode: true, ws: false });
 });
 
 test("restart resets the state the laps were counted on", async () => {
@@ -244,6 +359,12 @@ test("--mode logic needs a module, and --logic needs the mode", () => {
     .toThrow(/--logic needs --mode logic/u);
   expect(() => parseStandalonePlaytestArgs([...base, "--mode", "browserless"], "/project"))
     .toThrow(/Unknown mode 'browserless'/u);
+  // `--mode scenario` is the advertised name of the default lane, not an unknown mode.
+  const scenarioMode = parseStandalonePlaytestArgs([...base, "--mode", "scenario"], "/project");
+  expect(scenarioMode.mode).toBeUndefined();
+  expect(scenarioMode.logicPath).toBeUndefined();
+  expect(() => parseStandalonePlaytestArgs([...base, "--mode", "scenario", "--logic", "src/logic.ts"], "/project"))
+    .toThrow(/--logic needs --mode logic/u);
   expect(() => parseStandalonePlaytestArgs([...base, "--target", "desktop", "--mode", "logic", "--logic", "src/logic.ts"], "/project"))
     .toThrow(/cannot follow --target desktop/u);
 });

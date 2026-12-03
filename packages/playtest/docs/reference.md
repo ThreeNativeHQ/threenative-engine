@@ -26,9 +26,7 @@ under this recipe still sees `navigator.gpu`, but `requestAdapter()` answers "No
 adapters." — a WebGPU-first engine falls back to WebGL and keeps playing, which is exactly the
 failure the WebGPU recipe cannot survive. It needs no GPU, so it runs headless. It is a **logic and layout** lane, never render evidence: the report carries
 `rendererKind: "webgl"` and the adapter name, and a scenario asserting a frame still captures one.
-`TN_PLAYTEST_DEFAULT_RECIPE=webgl-software` supplies that recipe when `--browser-recipe` is
-omitted, so a hosted lane exports one variable instead of editing every call site; an explicit
-flag wins, and the variable is ignored by device targets, which run the device's own browser. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
+`TN_PLAYTEST_DEFAULT_RECIPE=webgl-software` supplies that recipe when no browser flags are given. Explicit `--browser-recipe` or `--browser-arg` flags take precedence. Device and logic runs ignore this variable. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
 private Xvfb for every pixel-producing run, whether or not a display exists** (stripping Wayland env
 itself), so a scenario never opens windows over whatever the operator is doing — a sweep that
 borrows `:0` makes the machine unusable for as long as it runs. Set `TN_PLAYTEST_HOST_DISPLAY=1` to
@@ -55,8 +53,9 @@ output: those rules are the framework's guardrails, and a game that breaks them 
 ## Logic mode: fixed steps in this process, no Chromium
 
 `--mode logic --logic <module>` drives a game's own logic host instead of a page. The module
-exports `createLogicHost(options)` returning an `ILogicHost` (`@threenative/playtest`'s `ILogicHost`
-type): `capabilities`, `advance(ticks)`, `observe()`, and optionally `input()`. The module is loaded
+exports `createLogicHost(options)` by name or as its default. The factory returns an
+`ILogicHost` with a `capabilities` array of strings, `advance(ticks)`, `observe()`, and
+`input()` when the scenario sends keys. The module is loaded
 through the project's own Vite, so `src/logic.ts` with `.js` specifiers works as the game already
 writes it; a project with no Vite needs a built ESM entry.
 
@@ -77,7 +76,8 @@ a browser — `click`, `pointers`, `gamepad`, `media`, `wheel`, `lifecycle`, a f
 fewer ticks than the scenario counted is `TN_PLAYTEST_LOGIC_ADVANCE_SHORT`, because a short batch
 means the assertions that follow read a world the scenario never asked for.
 
-`--logic` without `--mode logic` is a usage error, and the project's `typecheck`/`lint` do not run
+Use `--mode scenario` to select the default browser mode explicitly. Use `--logic` only with
+`--mode logic`. The project's `typecheck` and `lint` commands do not run
 on this lane: it boots no page and no dev server, and its whole reason to exist is being fast. Run
 the browser lane for the guards; the logic report's `logic.elapsedMs` measures only the run.
 

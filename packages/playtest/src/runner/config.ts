@@ -296,16 +296,19 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     throw new PlaytestCliUsageError("No scenario files matched the requested patterns.");
   }
   const rawMode = flags.get("--mode")?.[0];
-  if (rawMode !== undefined && rawMode !== "logic") {
-    throw new PlaytestCliUsageError(`Unknown mode '${rawMode}'. A run without --mode plays the scenario in a browser; --mode logic drives the project's own logic host instead.`);
+  if (rawMode !== undefined && rawMode !== "scenario" && rawMode !== "logic") {
+    throw new PlaytestCliUsageError(`Unknown mode '${rawMode}'. --mode scenario plays the steps in a browser; --mode logic drives the project's own logic host instead.`);
   }
+  // `--mode scenario` is the advertised name of the default lane, so it selects nothing: a config
+  // that carried `mode: "scenario"` would name a lane the runner never dispatches on.
+  const logicMode = rawMode === "logic";
   const logicPath = flags.get("--logic")?.[0];
-  if (logicPath !== undefined && rawMode !== "logic") {
+  if (logicPath !== undefined && !logicMode) {
     throw new PlaytestCliUsageError("--logic needs --mode logic: the module is that lane's game entry, and a browser run would silently ignore it.");
   }
   // Logic mode is its own lane, not a way to drive a device: it runs no host, so a target would
   // be a claim this run cannot keep.
-  if (rawMode === "logic" && target !== "browser") {
+  if (logicMode && target !== "browser") {
     throw new PlaytestCliUsageError(`--mode logic runs in this process and cannot follow --target ${target}; drop the target or run the scenario on its own lane.`);
   }
   const appPath = flags.get("--app")?.[0];
@@ -318,11 +321,25 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     throw new PlaytestCliUsageError(`Unknown iOS transport '${iosTransport}'. Expected 'simulator' or 'device'.`);
   }
   const explicitBrowserArgs = flags.get("--browser-arg") ?? [];
+  const hasExplicitBrowserArgs = explicitBrowserArgs.length > 0;
+  const explicitRecipe = flags.get("--browser-recipe")?.[0];
   const device = flags.get("--device")?.[0];
-  const browserRecipe = resolveBrowserRecipe(flags.get("--browser-recipe")?.[0], target, device);
-  if (browserRecipe !== undefined && explicitBrowserArgs.length > 0) {
+  // A logic run launches no browser, so an explicitly typed browser flag names something that
+  // cannot happen: refusing it is the same rule as `--logic` without `--mode logic`. The
+  // container-wide default is not typed by this call site and is ignored instead (see below).
+  if (logicMode && explicitRecipe !== undefined) {
+    throw new PlaytestCliUsageError("--mode logic launches no browser and cannot honor --browser-recipe; remove it.");
+  }
+  if (logicMode && explicitBrowserArgs.length > 0) {
+    throw new PlaytestCliUsageError("--mode logic launches no browser and cannot honor --browser-arg; remove it.");
+  }
+  // Only the two flags conflict: the exported default yields to an explicit `--browser-arg` below.
+  if (explicitRecipe !== undefined && hasExplicitBrowserArgs) {
     throw new PlaytestCliUsageError("Choose --browser-recipe or --browser-arg, not both.");
   }
+  const browserRecipe = hasExplicitBrowserArgs
+    ? undefined
+    : resolveBrowserRecipe(explicitRecipe, target, device, logicMode);
   const cpuProfilePath = flags.get("--cpu-prof")?.[0];
   const judgeMarkerUrl = flags.get("--judge-marker-url")?.[0];
   if (judgeMarkerUrl !== undefined) {
@@ -384,7 +401,7 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     );
   }
   const browserArgs =
-    explicitBrowserArgs.length > 0
+    hasExplicitBrowserArgs
       ? explicitBrowserArgs
       : browserRecipe === undefined
         ? []
@@ -412,7 +429,7 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     ...(outFlag === undefined ? {} : { outPath: resolve(projectPath, outFlag) }),
     ...(argv.includes("--summary") ? { summary: true } : {}),
     ...(browserArgs.length === 0 ? {} : { browserArgs }),
-    ...(browserRecipe === undefined ? {} : { browserRecipe }),
+    ...(browserRecipe === undefined ? {} : { browserRecipe: browserRecipe }),
     ...(buildReport === undefined ? {} : { buildReportPath: resolve(projectPath, buildReport) }),
     ...(cpuProfilePath === undefined ? {} : { cpuProfilePath: resolve(projectPath, cpuProfilePath) }),
     ...(device === undefined ? {} : { device }),
@@ -438,7 +455,7 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     ...(liveClock ? { liveClock: true } : {}),
     ...(flags.get("--mailbox-root")?.[0] === undefined ? {} : { mailboxRoot: flags.get("--mailbox-root")![0] }),
     ...(logicPath === undefined ? {} : { logicPath }),
-    ...(rawMode === undefined ? {} : { mode: rawMode }),
+    ...(logicMode ? { mode: "logic" as const } : {}),
     ...(serverCommand === undefined
       ? effectivePort === undefined ? {} : { port: effectivePort }
       : { port: effectivePort ?? 0 }),
@@ -467,15 +484,18 @@ const SCENARIO_GLOB = /[*?[{]/u;
  * exported it believes it is measuring something and would otherwise get the bare browser.
  * {@link DEFAULT_RECIPE_ENV} deliberately does not reach a device run: those run the device's own
  * browser and already refuse `--browser-recipe`, so a container-wide default must not fail a lane
- * that never reads it.
+ * that never reads it. It does not reach a logic run either, for the same reason: that lane launches
+ * no browser, so the recipe's Chromium arguments and its headed-launch rule answer a question it
+ * never asked.
  */
 function resolveBrowserRecipe(
   flag: string | undefined,
   target: string,
   device: string | undefined,
+  logicMode: boolean,
 ): BrowserRecipe | undefined {
   if (flag !== undefined) return requireRecipe(flag, "--browser-recipe");
-  if (target !== "browser" || device !== undefined) return undefined;
+  if (logicMode || target !== "browser" || device !== undefined) return undefined;
   const exported = process.env[DEFAULT_RECIPE_ENV];
   if (exported === undefined || exported === "") return undefined;
   return requireRecipe(exported, DEFAULT_RECIPE_ENV);

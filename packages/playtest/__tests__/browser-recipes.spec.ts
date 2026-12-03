@@ -56,6 +56,33 @@ test("an explicit recipe wins over the exported default", () => {
   expect(config.browserArgs).toEqual([...WEBGPU_BROWSER_ARGS]);
 });
 
+test.each(["webgl-software", "invalid-default"])("an explicit browser argument overrides %s", (recipe) => {
+  // A container exports the recipe for every lane it hosts; a call site that names its own
+  // Chromium argument is more specific than that default and must keep its argument, not fail.
+  vi.stubEnv(DEFAULT_RECIPE_ENV, recipe);
+  const config = parse([...ARGS, "--browser-arg", "--use-gl=swiftshader"]);
+  expect(config.browserRecipe).toBeUndefined();
+  expect(config.browserArgs).toEqual(["--use-gl=swiftshader"]);
+});
+
+test("the exported default is ignored by a logic run, which launches no browser", () => {
+  vi.stubEnv(DEFAULT_RECIPE_ENV, "webgl-software");
+  const config = parse([...ARGS, "--mode", "logic", "--logic", "src/logic.ts"]);
+  expect(config.mode).toBe("logic");
+  expect(config.browserRecipe).toBeUndefined();
+  expect(config.browserArgs).toBeUndefined();
+  // No browser to launch, so the recipe's headless decision cannot make the lane headed either.
+  expect(config.headless).toBe(true);
+});
+
+test("an explicit browser flag conflicts with a logic run", () => {
+  const logic = [...ARGS, "--mode", "logic", "--logic", "src/logic.ts"];
+  expect(() => parse([...logic, "--browser-recipe", "webgl-software"]))
+    .toThrow(/--mode logic.*--browser-recipe/u);
+  expect(() => parse([...logic, "--browser-arg", "--use-gl=swiftshader"]))
+    .toThrow(/--mode logic.*--browser-arg/u);
+});
+
 test("an unknown recipe is refused naming its source, never defaulted", () => {
   vi.stubEnv(DEFAULT_RECIPE_ENV, "swiftshader-please");
   expect(() => parse()).toThrow(/Unknown browser recipe 'swiftshader-please' from TN_PLAYTEST_DEFAULT_RECIPE/u);

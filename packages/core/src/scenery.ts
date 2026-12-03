@@ -55,6 +55,9 @@ export type ISceneryFootprint =
       readonly radius: number;
     };
 
+/** The footprints whose gap is measured between outlines: everything but a circle. */
+type IRectangularFootprint = Exclude<ISceneryFootprint, { radius: number }>;
+
 export interface ICorridorClearance {
   /** True when nothing of the footprint is inside the corridor plus its margin. */
   readonly clear: boolean;
@@ -82,16 +85,8 @@ export interface ICorridorClearance {
 const EPSILON = 1e-9;
 
 /** A rectangle's four corners, world XZ, in winding order. */
-function footprintCorners(footprint: ISceneryFootprint): ICorridorPoint[] {
+function footprintCorners(footprint: IRectangularFootprint): ICorridorPoint[] {
   const { x, z } = footprint.center;
-  if ("radius" in footprint) {
-    return [
-      { x: x - footprint.radius, z },
-      { x, z: z - footprint.radius },
-      { x: x + footprint.radius, z },
-      { x, z: z + footprint.radius },
-    ];
-  }
   const yaw = footprint.rotationY ?? 0;
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
@@ -110,7 +105,13 @@ function footprintCorners(footprint: ISceneryFootprint): ICorridorPoint[] {
   return corners;
 }
 
-/** Segment-to-segment distance in 2D, exact, for the four edge pairs. */
+/**
+ * Segment-to-segment distance in 2D, exact, for the four edge pairs.
+ *
+ * `from` is always the footprint's point and `to` the corridor's, so `from - to` points out of the
+ * corridor whichever of the four pairs is nearest. Measuring a corridor endpoint against a
+ * footprint edge reverses that pair, and the push then points into the road.
+ */
 function segmentDistance(
   a0: ICorridorPoint,
   a1: ICorridorPoint,
@@ -122,17 +123,20 @@ function segmentDistance(
     return { distance: 0, from: a0, to: a0 };
   }
   const candidates: Array<{ distance: number; from: ICorridorPoint; to: ICorridorPoint }> = [];
-  for (const [point, from, to] of [
-    [a0, b0, b1],
-    [a1, b0, b1],
-    [b0, a0, a1],
-    [b1, a0, a1],
-  ] as const) {
-    const nearest = closestOnSegment(point, from, to);
+  for (const point of [a0, a1]) {
+    const nearest = closestOnSegment(point, b0, b1);
     candidates.push({
       distance: Math.hypot(point.x - nearest.x, point.z - nearest.z),
       from: point,
       to: nearest,
+    });
+  }
+  for (const point of [b0, b1]) {
+    const nearest = closestOnSegment(point, a0, a1);
+    candidates.push({
+      distance: Math.hypot(nearest.x - point.x, nearest.z - point.z),
+      from: nearest,
+      to: point,
     });
   }
   return candidates.reduce((best, candidate) =>
@@ -204,7 +208,7 @@ function corridorSegments(
  *
  * @situation reject or offset a roadside prop whose footprint reaches the track
  * @constraint the footprint's outline is measured, not its centre: a long building rotated across a corner is the case this exists for
- * @example const { clear, clearance } = clearOfCorridor({ center: { x, z }, halfExtents: { x: 6, z: 4 }, rotationY: yaw }, { halfWidth: 11, margin: 2 });
+ * @example const { clear, clearance } = clearOfCorridor({ center: { x, z }, halfExtents: { x: 6, z: 4 }, rotationY: yaw }, circuitPoints, { halfWidth: 11, margin: 2 });
  */
 export function clearOfCorridor(
   footprint: ISceneryFootprint,
@@ -218,14 +222,13 @@ export function clearOfCorridor(
     );
   }
   const segments = corridorSegments(corridor, options.closed !== false);
-  const corners = footprintCorners(footprint);
-  const center = { x: footprint.center.x, z: footprint.center.z };
-
+  const corners = "radius" in footprint ? undefined : footprintCorners(footprint);
+  const center = footprint.center;
   let gap = Number.POSITIVE_INFINITY;
-  let gapFrom = center;
-  let gapTo = center;
+  let gapFrom: ICorridorPoint = center;
+  let gapTo: ICorridorPoint = center;
   let centerDistance = Number.POSITIVE_INFINITY;
-  let nearestOnLine = center;
+  let nearestOnLine: ICorridorPoint = center;
   for (const [start, end] of segments) {
     const projected = closestOnSegment(center, start, end);
     const distance = Math.hypot(projected.x - center.x, projected.z - center.z);
@@ -233,6 +236,7 @@ export function clearOfCorridor(
       centerDistance = distance;
       nearestOnLine = projected;
     }
+    if (corners === undefined) continue;
     const edge = edgeGap(corners, start, end);
     if (edge.distance < gap) {
       gap = edge.distance;
@@ -240,14 +244,17 @@ export function clearOfCorridor(
       gapTo = edge.to;
     }
   }
+  if ("radius" in footprint) {
+    gap = Math.max(0, centerDistance - footprint.radius);
+    gapTo = nearestOnLine;
+  }
   const clearance = gap - options.halfWidth - margin;
-  const segment = segmentAt(segments, nearestOnLine);
   return {
     centerDistance,
     clear: clearance >= 0,
     clearance,
     gap,
-    push: pushDirection(gapFrom, gapTo, center, segment, nearestOnLine),
+    push: pushDirection(gapFrom, gapTo, center, segmentAt(segments, nearestOnLine), nearestOnLine),
   };
 }
 
@@ -367,7 +374,7 @@ export class SceneryPlacer {
     return clearOfCorridor(footprint, this.corridor, this.settings);
   }
 
-  /** True when the footprint clears where it stands — the reject half of a scatter. */
+  /** True when the footprint does not clear where it stands — the reject half of a scatter. */
   rejects(footprint: ISceneryFootprint): boolean {
     return !this.clearance(footprint).clear;
   }
@@ -397,6 +404,8 @@ export class SceneryPlacer {
       center = { x: center.x + clearance.push.x * step, z: center.z + clearance.push.z * step };
       moved += step;
     }
+    const clearance = this.clearance(this.withCenter(footprint, center));
+    if (clearance.clear) return { clearance, offset: moved, position: center };
     throw new Error(
       `TN_SCENERY_PLACEMENT_FAILED: a footprint at (${String(footprint.center.x)}, ${String(footprint.center.z)}) did not clear the corridor in ${String(maxAttempts)} move(s); check that the corridor is a road and not the layout's own loop.`,
     );
