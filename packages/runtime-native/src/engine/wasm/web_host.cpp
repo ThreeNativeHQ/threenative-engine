@@ -630,6 +630,7 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
         compiling.shadowMapEnabled = shadowMap;
         compiling.shadowMapType = shadowMapType;
         compilations[nextCompilation] = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        for (const std::string& diagnostic : compiling.diagnostics()) refuse(diagnostic);
     } catch (const std::exception& error) {
         refuse(std::string("TN_WASM_COMPILE: ") + error.what());
         return 0;

@@ -1252,6 +1252,8 @@ void V8Game::prepareEnvironment(const v8::FunctionCallbackInfo<v8::Value>& info)
         database.shadowMapType = game.shadowMapType_;
         info.GetReturnValue().Set(database.prepareEnvironments(*game.renderer_, *static_cast<Object3D*>(scene->ptr.get()),
             *static_cast<Camera*>(camera->ptr.get())));
+        // The bake skips or approximates what it cannot draw: named, never dropped.
+        for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
     } catch (const std::exception& error) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
     }
@@ -1301,6 +1303,7 @@ void V8Game::pollCompilations() {
                 database.shadowMapType = it->shadowType;
                 it->pipelines = database.compileAsync(*renderer_, *static_cast<Object3D*>(it->root.get()),
                     *static_cast<Camera*>(it->camera.get()), static_cast<Object3D*>(it->scene.get()));
+                for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
             }
             bool pending = false;
             for (const auto& pipeline : *it->pipelines) {

@@ -69,7 +69,7 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   // PRD-895: the frame drew everything but the refused mesh, so it counts. Answering 1 made the page throw
   // from every frame the mesh stayed in, and a warm-up waiting on the bake waited out its timeout.
   assert.deepEqual(host.refusedMesh, [0, 0], 'a frame that skipped a refused mesh must still answer drawn');
-  assert.match(host.refusedMeshError, /TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED sheen/u);
+  assert.match(host.refusedMeshError, /TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED sheen, drawn as plain PBR/u);
   assert.equal(host.stateAfterRefusedMesh, ready, 'a refused mesh must not fail the host');
   // The startup environment bake skips the refused mesh too. It answered -1 for every call, so the bake never
   // finished and the game failed to start with an empty frame (a transmissive asset-library model, 2026-12-02).
@@ -81,8 +81,9 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   assert.deepEqual(host.glassBuilt, [0, 0, 0, 0], 'the probe could not build the transmissive mesh');
   assert.equal(host.preparedGlass, 1, `a transmissive mesh must not refuse the bake: ${host.preparedGlassError}`);
   // Skipped, never silently: the bake names the refusal once, as a frame does.
-  assert.match(host.preparedGlassError, /TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission/u);
+  assert.match(host.preparedGlassError, /TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission, drawn as plain PBR/u);
   assert.equal(host.stateAfterGlass, ready, 'a transmissive mesh must not fail the host');
+  assert.ok(host.compiledGlass > 0, `a transmissive mesh must not cancel the warm-up compile: ${host.compiledGlassError}`);
   // Every refusal is named, never only the first: a later one (a failed onBeforeRender, a second refused
   // material) stayed silent behind the first. tnw_web_error keeps the last one named.
   assert.deepEqual(host.mixedBuilt, [0, 0, 0, 0, 0, 0], 'the probe could not build the two refused meshes');
