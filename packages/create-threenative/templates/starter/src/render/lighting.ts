@@ -4,14 +4,7 @@
 // One sun. The sky in `sky.ts` is the fill light — its environment reaches every face the sun
 // misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
 import { useRoughDiffuse } from "@threenative/core";
-import {
-  Color,
-  DirectionalLight,
-  type Object3D,
-  PCFSoftShadowMap,
-  type Scene,
-  Vector3,
-} from "three";
+import { Color, DirectionalLight, type Object3D, PCFShadowMap, type Scene, Vector3 } from "three";
 import type { Node } from "three/webgpu";
 import { ARENA, GROUND_Y } from "./arena.js";
 import {
@@ -51,7 +44,7 @@ export function setupLighting<T extends Node = never>(
   VirtualShadowNode?: VirtualShadowClass<T>,
 ): { key: DirectionalLight; shadows?: T; dispose: () => void } {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // The photo sky keeps the warm white matched by eye to its photographed midday sun.
   const key = SKY_OPTIONS.sky === "photo" ? new DirectionalLight(0xfff1e0, 4.5) : atmosphereSun();

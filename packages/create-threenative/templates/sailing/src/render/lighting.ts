@@ -1,5 +1,5 @@
 // Generated for you. This is ordinary Three.js; tune the key for your sea.
-import { Color, DirectionalLight, PCFSoftShadowMap, type Scene, Vector3 } from "three";
+import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";
 
@@ -10,7 +10,7 @@ const SUN_DISTANCE = 30;
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer): DirectionalLight {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // One sun, and no ambient light stacked on top of it. The photograph is the fill: it is the
   // scene's `environment`, so every face the sun misses is filled by the sky it is standing under.
