@@ -906,11 +906,7 @@ void setColor(Color& c, const Args& a, Store& d) {
         c.setRGB(number(a.at(0)), number(a.at(1)), number(a.at(2)), space(a, 3, ColorSpace::LinearSRGB));
         return;
     }
-    const Value& value = a.at(0);
-    if (value.kind == Value::Kind::Ref) c.copy(d.ref<Color>(value, "Color"));
-    else if (value.kind == Value::Kind::Number) c.setHex(value.number);
-    else if (value.kind == Value::Kind::String) c.setStyle(value.text.c_str());
-    else throw Unsupported{"Color.set needs a Color, a hex number, a CSS style or three numbers"};
+    setColorRepresentation(c, a.at(0), d);
 }
 
 void registerColor(ClassBinding& b) {
@@ -1392,6 +1388,13 @@ void registerFrustum(ClassBinding& b) {
 }
 
 }  // namespace
+
+void setColorRepresentation(Color& color, const Value& value, Store& store) {
+    if (value.kind == Value::Kind::Ref) color.copy(store.ref<Color>(value, "Color"));
+    else if (value.kind == Value::Kind::Number) color.setHex(value.number);
+    else if (value.kind == Value::Kind::String) color.setStyle(value.text.c_str());
+    else throw Unsupported{"color needs a Color, a hex number or a CSS style"};
+}
 
 /** Every engine class the differential fixtures can reach; each work package adds its own. */
 void registerMathBindings(Registry& classes) {

@@ -1947,6 +1947,7 @@ private:
     WGPUPipelineLayout envPipelineLayout_ = nullptr;
     WGPUPipelineLayout envCubePipelineLayout_ = nullptr;
     WGPURenderPipeline envEquirectPipeline_ = nullptr;
+    WGPURenderPipeline envCubeUvPipeline_ = nullptr;
     WGPURenderPipeline envMipPipeline_ = nullptr;
     WGPURenderPipeline envGgxPipeline_ = nullptr;
     WGPURenderPipeline envIntegrationPipeline_ = nullptr;

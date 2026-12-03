@@ -2013,10 +2013,8 @@ void registerScene(ClassBinding& b) {
 void registerFog(ClassBinding& b, bool exp2) {
     b.ctor = [exp2](const Args& a, Store& store) -> std::shared_ptr<void> {
         Color color;
-        if (!a.empty()) {
-            if (a.at(0).kind == Value::Kind::Number) color.setHex(static_cast<uint32_t>(number(a.at(0))));
-            else { Object* c = store.find(a.at(0)); if (!c || c->cls != "Color") throw Unsupported{"fog color needs Color or hex"}; color = *as<Color>(c->ptr.get()); }
-        }
+        if (!a.empty() && a.at(0).kind != Value::Kind::Undefined && a.at(0).kind != Value::Kind::Null)
+            setColorRepresentation(color, a.at(0), store);
         if (exp2) return std::make_shared<FogExp2>(color, optional(a, 1, 0.00025));
         return std::make_shared<Fog>(color, optional(a, 1, 1), optional(a, 2, 1000));
     };

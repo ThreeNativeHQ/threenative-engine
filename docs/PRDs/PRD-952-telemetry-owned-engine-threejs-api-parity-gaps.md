@@ -41,9 +41,9 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: `new Fog("#1a2b3c")`, `new FogExp2("skyblue")`, light constructors with CSS strings, and material/light `.color` assignments with `Color`, hex numbers, or CSS strings match Three.js linear RGB output on Wasm and native desktop — proof: `pnpm native:build && pnpm parity` (color-parity conformance case) — Evidence: pending.
+- [x] AC-1 [local]: `new Fog("#1a2b3c")`, `new FogExp2("skyblue")`, light constructors with CSS strings, and material/light `.color` assignments with `Color`, hex numbers, or CSS strings match Three.js linear RGB output on Wasm and native desktop — proof: `pnpm native:build && pnpm parity` (color-parity conformance case) — Evidence: exact owned Wasm and desktop RGB against stock Three.js r187 in `color-parity`. [PRD-956 phase 2](https://github.com/ThreeNativeHQ/threenative-engine/pull/860)
 - [x] AC-2 [local]: `instancedMesh.clone()` and `Object3D.clone(true)` copy instanced meshes with their draw count and independent matrix and optional color buffers. Writes to a clone leave the source intact. Proof: `ctest --test-dir packages/runtime-native/build/wasm -R '^native_engine_abi_instanced_mesh_clone$'`. Both clone calls reproduced `TN_NATIVE_CLONE_UNSUPPORTED: InstancedMesh` before the fix (0/1, exit 8). After the fix, the regression and three related ABI cases passed (4/4, exit 0).
-- [ ] AC-3 [local]: `scene.environment` accepts `EquirectangularReflectionMapping`, `EquirectangularRefractionMapping`, 2D `UVMapping` sky textures, and `CubeUVReflectionMapping` textures cleanly without throwing `TN_NATIVE_ENVIRONMENT_UNSUPPORTED` — proof: `pnpm parity` (`scene-environment-mapping` conformance case) — Evidence: pending.
+- [x] AC-3 [local]: `scene.environment` accepts `EquirectangularReflectionMapping`, `EquirectangularRefractionMapping`, 2D `UVMapping` sky textures, and `CubeUVReflectionMapping` textures cleanly without throwing `TN_NATIVE_ENVIRONMENT_UNSUPPORTED` — proof: `pnpm parity` (`scene-environment-mapping` conformance case) — Evidence: all four mappings passed independent pixel checks on owned Wasm and desktop, including authored CubeUV levels. [PRD-956 phase 2](https://github.com/ThreeNativeHQ/threenative-engine/pull/860)
 - [ ] AC-4 [local]: `MeshPhysicalMaterial` with `transmission > 0` (including GLB `KHR_materials_transmission` glass) compiles and renders cleanly without `TN_MATERIAL_UNSUPPORTED transmission` on Wasm and native desktop — proof: `pnpm native:build && pnpm parity && pnpm native:verify:desktop` plus browser playtest on `--browser-recipe webgpu` — Evidence: pending.
 - [ ] AC-5 [local]: An unsupported material on one mesh emits at most one `TN_RENDERER` error per feature signature across render/compile/prepare and never aborts `tnw_web_prepare_environment` — proof: Wasm/native unit test exercising `tnw_web_prepare_environment` alongside an unsupported mesh material — Evidence: pending.
 
@@ -59,18 +59,18 @@ flowchart LR
 ## Execution Phases
 
 #### Phase 1: ColorRepresentation parity across Fog, FogExp2, lights, and material color setters
-**Status:** NOT STARTED
+**Status:** COMPLETE
 **Files:** `packages/runtime-native/src/engine/abi/bindings_math.cpp`, `packages/runtime-native/src/engine/abi/bindings_scene.cpp`, `packages/runtime-native/src/engine/abi/bindings_material.cpp`, `packages/runtime-native/conformance/`
 **Implementation:** Extract a shared C++ `ColorRepresentation` assignment/conversion helper reusing `Color::setStyle`, hex number decoding, and `Color` ref copy from `bindings_math.cpp:900-914`, then wire it into `Fog`/`FogExp2` and light/material color helpers.
-- [ ] Share `Color::setStyle` / hex / `Color` ref parsing from `bindings_math.cpp:900-914` across `Fog`/`FogExp2` (`bindings_scene.cpp:2013-2022`) and light/material `colorArg`/`colorSetter` (`bindings_material.cpp:47-55`, `:84-90`) matching stock Three.js on Wasm and desktop — proof: `pnpm native:build && pnpm parity` — covers AC-1.
+- [x] Share `Color::setStyle` / hex / `Color` ref parsing from `bindings_math.cpp:900-914` across `Fog`/`FogExp2` (`bindings_scene.cpp:2013-2022`) and light/material `colorArg`/`colorSetter` (`bindings_material.cpp:47-55`, `:84-90`) matching stock Three.js on Wasm and desktop — proof: `pnpm native:build && pnpm parity` — covers AC-1. Passed on owned Wasm and desktop. [PRD-956 phase 2](https://github.com/ThreeNativeHQ/threenative-engine/pull/860)
 
 #### Phase 2: Support InstancedMesh.clone() and broader scene.environment texture mappings
-**Status:** PARTIAL
+**Status:** COMPLETE
 **Files:** `packages/runtime-native/src/engine/animation/skinning/skeleton.cpp`, `packages/runtime-native/src/engine/renderer/renderer_material.cpp`, `packages/runtime-native/conformance/`
 **Implementation:** Add `InstancedMesh` cloning with independent instance buffers in `skeleton.cpp`, and extend `Renderer::beginEnvironment` to handle `UVMapping` / `EquirectangularRefractionMapping` / `CubeUVReflectionMapping` environments cleanly alongside `EquirectangularReflectionMapping`.
 - [x] Implement `InstancedMesh` cloning in `skeleton.cpp` with independent instance buffers and bounds, and shared geometry and material. Proof: `pnpm wasm:build` built both variants (exit 0). The AC-2 Wasm ABI regression passed after the fix, including the uncolored child and draw count below buffer capacity.
   Browser proof: `pnpm parity --target web --engine threenative --only-tests 27-instanced-mesh` reproduced `TN_ABI_6` on the unfixed module (exit 1). After the fix, the selected row passed against the upstream Three.js capture supplied with `--reference`, with zero pixel mismatch, zero perceptual ΔE and no GPU validation errors. The bounded run exited 2 for 161 unselected rows.
-- [ ] Extend `Renderer::beginEnvironment` (`renderer_material.cpp:865-867`) to accept `UVMapping` (300), `EquirectangularRefractionMapping` (304), and `CubeUVReflectionMapping` (306) alongside 303 — proof: `pnpm parity` (`scene-environment-mapping` conformance case) — covers AC-3.
+- [x] Extend `Renderer::beginEnvironment` (`renderer_material.cpp:865-867`) to accept `UVMapping` (300), `EquirectangularRefractionMapping` (304), and `CubeUVReflectionMapping` (306) alongside 303 — proof: `pnpm parity` (`scene-environment-mapping` conformance case) — covers AC-3. Passed on owned Wasm and desktop. [PRD-956 phase 2](https://github.com/ThreeNativeHQ/threenative-engine/pull/860)
 
 #### Phase 3: Support MeshPhysicalMaterial transmission and isolate/deduplicate TN_RENDERER errors
 **Status:** NOT STARTED

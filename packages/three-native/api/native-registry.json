@@ -10733,6 +10733,7 @@
     "DstColorFactor",
     "DynamicDrawUsage",
     "EquirectangularReflectionMapping",
+    "EquirectangularRefractionMapping",
     "FloatType",
     "FrontSide",
     "HalfFloatType",
@@ -10770,6 +10771,7 @@
     "StaticDrawUsage",
     "SubtractEquation",
     "SubtractiveBlending",
+    "UVMapping",
     "UnsignedByteType",
     "ZeroFactor"
   ]
