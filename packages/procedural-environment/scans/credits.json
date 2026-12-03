@@ -53,10 +53,7 @@
       "fabric": {
         "asset": "hessian_230",
         "url": "https://polyhaven.com/a/hessian_230",
-        "authors": [
-          "colormass",
-          "Rico Cilliers"
-        ],
+        "authors": ["colormass", "Rico Cilliers"],
         "license": "CC0",
         "repeatMetres": 0.269,
         "preprocessing": "Official 1K diffuse, OpenGL normal and roughness JPEGs fetched through ThreeNative Asset MCP, resized to 768 px and encoded WebP quality 84."

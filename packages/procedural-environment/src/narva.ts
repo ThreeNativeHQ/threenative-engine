@@ -173,7 +173,9 @@ export const narvaModules: readonly INarvaModule[] = [
     ] as const
   ).map(([id, name, category, w, h, d]) => ({
     ...sizeVariant(id, name, category, w, h, d),
-    ...(id === "house" ? { dimensions: { ...dims(w, h, d), depth: range(4.875, d, 45, 0.05) } } : {}),
+    ...(id === "house"
+      ? { dimensions: { ...dims(w, h, d), depth: range(4.875, d, 45, 0.05) } }
+      : {}),
     state: "intact" as const,
     ...(id === "warehouse" ? { settings: industry } : {}),
   })),
