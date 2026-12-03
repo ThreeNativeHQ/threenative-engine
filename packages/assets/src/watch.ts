@@ -180,7 +180,20 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
     });
   };
 
-  const startWatching = (): void => {
+  const vanishedStaging = (error: NodeJS.ErrnoException & { filename?: string }): boolean => {
+    if (error.code !== "ENOENT") return false;
+    const filename = error.path ?? error.filename;
+    if (typeof filename !== "string") return false;
+    const relative = path.relative(sourceRoot, path.resolve(sourceRoot, filename));
+    const segments = relative.split(path.sep);
+    return (
+      !path.isAbsolute(relative) &&
+      segments[0] !== ".." &&
+      segments.some((segment) => segment.startsWith(".stage-"))
+    );
+  };
+
+  const startWatching = (retry = true): void => {
     try {
       watcher = watch(sourceRoot, { recursive: true }, (_eventType, filename) => {
         if (closed) return;
@@ -190,12 +203,16 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
         }
         queueEvent(filename);
       });
-    } catch {
+    } catch (error) {
+      if (retry && vanishedStaging(error as NodeJS.ErrnoException)) {
+        startWatching(false);
+        armDebounce();
+      }
       // No assets/ directory yet is the documented pre-pipeline state: stay inert until restart.
       return;
     }
-    watcher.on("error", (error) => {
-      logFailure(messageOf(error));
+    watcher.on("error", (error: NodeJS.ErrnoException) => {
+      if (!vanishedStaging(error)) logFailure(messageOf(error));
       armDebounce();
     });
   };

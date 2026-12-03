@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-956 — Fix trace-surfaced asset cook, watcher, API parity, and live readback gaps
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — resolves AC-1 through AC-6: unaddressed engine failures from Dec 1–2 hosted Studio, local loop, and Cloudflare `tn_engine_events` traces (`TN_ASSETS_MODEL_HELD_RENUMBERED` breaking real GLB cooks, concurrent watcher/cook `ENOENT` races, remaining `PRD-952` color/`scene.environment` parity gaps, live-device `TN_WASM_READ_TARGET` / `TN_AUTO_EXPOSURE` errors on `0.3.30+`, plus `PCFSoftShadowMap` template warnings and KTX2 fallback guards)
 **Complexity:** 6 (MEDIUM) — ~10 implementation files (2), async watcher/GPU readback concurrency (+2), TS/C++ native & Wasm build boundary (+2); risk override: none
 **Owner:** João
@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 - **Phase 1 (Asset cook & watcher resilience):**
-  - In `packages/assets/src/passes/quantize-static.ts` and its caller in `packages/assets/src/passes/model.ts:1060-1069`, prevent `quantize()` from visiting held deforming/clustered primitives at all (detach held primitives from their `Mesh` before running `quantize({ ..., cleanup: false })`, re-attach them in `finally`, then run `prune`/`dedup` after release so no held accessor/material is pruned and `compactPrimitive()` never runs on held geometry).
+  - In `packages/assets/src/passes/quantize-static.ts` and its caller in `packages/assets/src/passes/model.ts:1060-1069`, prevent `quantize()` from visiting held deforming/clustered primitives at all (exclude held meshes from the root enumeration during `quantize({ ..., cleanup: false })`, restore the enumeration in `finally`, then run `prune` and `dedup` with all meshes visible so no held accessor/material is pruned and `compactPrimitive()` never runs on held geometry).
   - In `packages/assets/src/watch.ts`, `packages/assets/src/compile-layout.ts`, and `packages/assets/src/compile-receipt.ts` / `packages/assets/src/compile.ts`, ignore transient `ENOENT` watcher errors on dot-prefixed staging directories (still scheduling a debounced reconcile), tolerate vanishing subdirectories in `scanDirectory` / `walkSources`, and retry/reconcile once in `watchAssets` when a source file vanishes mid-burst (`ENOENT`) instead of failing the burst permanently.
 - **Phase 2 (Remaining `PRD-952` owned-engine parity — AC-1 & AC-3):**
   - Share `Color` ref, hex number, and `Color::setStyle()` parsing from `packages/runtime-native/src/engine/abi/bindings_math.cpp:900-914` across `Fog`/`FogExp2` (`bindings_scene.cpp:2013-2022`) and light/material `colorArg`/`colorSetter` (`bindings_material.cpp:47-55`, `:84-90`).
@@ -49,8 +49,8 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: `compileAssets` model pass cooks a skinned/deforming GLB whose primitives share a vertex buffer (`render < upload / 2`) without throwing `TN_ASSETS_MODEL_HELD_RENUMBERED`, keeping held vertex positions and indices exact while still quantizing static meshes — proof: `pnpm --filter @threenative/assets test -- quantize` — Evidence: pending.
-- [ ] AC-2 [local]: `watchAssets` and `compileAssets` tolerate transient `.stage-*` directory creation/deletion and mid-scan vanishing files without emitting `TN_ASSETS_WATCH_FAILED` or aborting the cook of surviving assets — proof: `pnpm --filter @threenative/assets test -- watch` — Evidence: pending.
+- [x] AC-1 [local]: `compileAssets` model pass cooks a skinned/deforming GLB whose primitives share a vertex buffer (`render < upload / 2`) without throwing `TN_ASSETS_MODEL_HELD_RENUMBERED`, keeping held vertex positions and indices exact while still quantizing static meshes — proof: `pnpm --filter @threenative/assets test -- quantize` — Evidence: the compiler fixture reproduced `TN_ASSETS_MODEL_HELD_RENUMBERED` before the fix. The fixed cook preserves held positions and indices and quantizes the static mesh, including at requested sub-8-bit depth.
+- [x] AC-2 [local]: `watchAssets` and `compileAssets` tolerate transient `.stage-*` directory creation/deletion and mid-scan vanishing files without emitting `TN_ASSETS_WATCH_FAILED` or aborting the cook of surviving assets — proof: `pnpm --filter @threenative/assets test -- watch` — Evidence: watcher and cook regressions cover startup and live staging ENOENT, vanished files, and nested directory scans with surviving siblings.
 - [ ] AC-3 [local]: `new Fog("#1a2b3c")`, `new FogExp2("skyblue")`, light constructors with CSS strings, and material/light `.color` assignments with `Color`, hex numbers, or CSS strings match stock Three.js linear RGB output on Wasm and native desktop — proof: `pnpm native:build && pnpm parity` (`color-parity` conformance case) — Evidence: pending.
 - [ ] AC-4 [local]: `scene.environment` accepts `EquirectangularReflectionMapping` (303), `EquirectangularRefractionMapping` (304), 2D `UVMapping` (300) sky textures, and `CubeUVReflectionMapping` (306) textures without throwing `TN_NATIVE_ENVIRONMENT_UNSUPPORTED` — proof: `pnpm parity` (`scene-environment-mapping` conformance case) — Evidence: pending.
 - [ ] AC-5 [local]: `tnw_web_read_target` / `browser-renderer.ts` reports the specific `GpuStatus`/map reason when a live-device readback fails, and `WorldEnvironment` auto-exposure on `starter` produces zero `TN_AUTO_EXPOSURE` `TN_WASM_READ_TARGET` errors across normal startup and canvas resizes — proof: `pnpm --filter @threenative/three-native test && pnpm --filter @threenative/core test -- exposure` plus `node packages/runtime-native/tests/web-host-refusal.test.mjs` — Evidence: pending.
@@ -60,7 +60,7 @@ flowchart LR
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
-| Held-mesh quantization isolation | `packages/assets/src/passes/model.ts:1060-1069` → `quantizeStaticGeometry` (`quantize-static.ts:82-160`) | Detaches held primitives across `quantize()` instead of letting `compactPrimitive()` rewrite their indices | AC-1 |
+| Held-mesh quantization isolation | `packages/assets/src/passes/model.ts:1060-1069` → `quantizeStaticGeometry` (`quantize-static.ts:82-160`) | Keeps held meshes out of `quantize()` root enumeration so `compactPrimitive()` cannot rewrite their indices | AC-1 |
 | Concurrent staging `ENOENT` resilience | `watchAssets` (`watch.ts:207-220`) → `compileAssetsInternal` (`compile-layout.ts:293-341`, `compile-receipt.ts:330-338`) | Reconciles vanished staging dirs/files instead of aborting the burst | AC-2 |
 | `ColorRepresentation` ABI helper | `Fog`/`FogExp2` (`bindings_scene.cpp:2013-2022`), lights/materials (`bindings_material.cpp:47-55, 84-90`) | Shares `setColor` (`bindings_math.cpp:900-914`) instead of rejecting strings/hex | AC-3 |
 | `scene.environment` mapping support | `Renderer::beginEnvironment` (`renderer_material.cpp:911-913`) | Accepts mappings 300/303/304/306 instead of hard-failing on `!= 303` | AC-4 |
@@ -70,19 +70,19 @@ flowchart LR
 ## Execution Phases
 
 #### Phase 1: Asset compiler & watcher resilience (`quantize-static` and `ENOENT` staging races)
-**Status:** NOT STARTED
+**Status:** COMPLETE
 **Files:** `packages/assets/src/passes/quantize-static.ts`, `packages/assets/src/passes/model.ts`, `packages/assets/src/watch.ts`, `packages/assets/src/compile-layout.ts`, `packages/assets/src/compile-receipt.ts`, `packages/assets/src/compile.ts`, `packages/assets/__tests__/`
-**Implementation:** Detach held primitives from deforming/clustered meshes across `quantize({ ..., cleanup: false })` and run post-release `prune`/`dedup` so `compactPrimitive()` never renumbers held geometry. Ignore transient `.stage-*` `ENOENT` watcher errors, make `scanDirectory`/`walkSources` tolerate vanished directories, and reconcile `ENOENT` source reads during watch bursts without dropping unaffected assets.
-- [ ] Skinned multi-primitive GLB cooks without `TN_ASSETS_MODEL_HELD_RENUMBERED` and concurrent `.stage-*` deletions do not abort watch/cook bursts — proof: `pnpm --filter @threenative/assets test` — covers AC-1, AC-2.
+**Implementation:** Filter held meshes out of root enumeration across `quantize({ ..., cleanup: false })`. Upstream quantize rejects meshes with no primitives. Restore enumeration before `prune` and `dedup`, and isolate writable index accessors shared with static meshes. Ignore transient `.stage-*` `ENOENT` watcher errors, make `scanDirectory`/`walkSources` tolerate vanished directories, and reconcile `ENOENT` source reads during watch bursts without dropping unaffected assets.
+- [x] Skinned multi-primitive GLB cooks without `TN_ASSETS_MODEL_HELD_RENUMBERED` and concurrent `.stage-*` deletions do not abort watch/cook bursts — proof: `pnpm --filter @threenative/assets test` — package build and strict publint passed. Vitest passed all 8 focused regressions in `compile.spec.ts`, `watch.spec.ts` and `model-pass.spec.ts`. Asset typecheck passed. Covers AC-1 and AC-2.
 
 #### Phase 2: Remaining `PRD-952` owned-engine Three.js API parity (AC-1 ColorRepresentation & AC-3 `scene.environment`)
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/abi/bindings_math.cpp`, `packages/runtime-native/src/engine/abi/bindings_scene.cpp`, `packages/runtime-native/src/engine/abi/bindings_material.cpp`, `packages/runtime-native/src/engine/renderer/renderer_material.cpp`, `packages/runtime-native/conformance/`
 **Implementation:** Extract and reuse `Color`/`hex`/`Color::setStyle()` parsing across `Fog`/`FogExp2` and light/material `colorArg`/`colorSetter`. Broaden `Renderer::beginEnvironment` to support `UVMapping` (300), `EquirectangularRefractionMapping` (304), and `CubeUVReflectionMapping` (306) alongside `EquirectangularReflectionMapping` (303). Update `PRD-952` AC-1/AC-3 references when landing.
 - [ ] ColorRepresentation parity (`Fog`/`FogExp2`, light/material colors) and `scene.environment` mappings (300/303/304/306) pass conformance on Wasm and native desktop — proof: `pnpm native:build && pnpm parity` — covers AC-3, AC-4.
 
 #### Phase 3: Live-device `TN_WASM_READ_TARGET` / `TN_AUTO_EXPOSURE` diagnostics and template/KTX2 cleanup
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/gpu_resources.cpp`, `packages/runtime-native/src/engine/wasm/web_host.cpp`, `packages/three-native/src/browser-renderer.ts`, `packages/core/src/look/exposure-readback.ts`, `packages/core/src/assets.ts`, `packages/create-threenative/templates/*/src/render/lighting.ts`, `packages/create-threenative/__tests__/looks.spec.ts`
 **Implementation:** Carry failure reason from `gpu_resources.cpp` through `web_host.cpp` (`TargetRead`) to `browser-renderer.ts` and handle benign resize/invalidation readback cancellations in `exposure-readback.ts` cleanly. Replace `PCFSoftShadowMap` with `PCFShadowMap` across starter templates and guard KTX2-textured coarse GLB loads when `shared === undefined`.
 - [ ] Live-device readback diagnostics, clean `starter` auto-exposure, `PCFShadowMap` templates, and KTX2 fallback guard all pass — proof: `pnpm --filter @threenative/three-native test && pnpm --filter @threenative/core test && pnpm --filter create-threenative test -- looks && node packages/runtime-native/tests/web-host-refusal.test.mjs` — covers AC-5, AC-6.

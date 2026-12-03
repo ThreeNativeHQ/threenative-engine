@@ -4,7 +4,6 @@ import {
   Accessor,
   type Document,
   type GLTF,
-  type Mesh as GltfMesh,
   type Node as GltfNode,
   type Primitive as GltfPrimitive,
   NodeIO,
@@ -37,7 +36,6 @@ import {
 } from "../image-quality.js";
 import { KTX2_ENCODER_VERSION } from "../ktx2-encoder.js";
 import { coarseDocument } from "../lod/coarse.js";
-import { deformingMesh, skinnedMeshes } from "../lod/eligibility.js";
 import { TNDiscreteLod } from "../lod/extension.js";
 import {
   type IModelLodOptions,
@@ -269,10 +267,10 @@ const MODEL_REORDER_VERSION = 1;
 /**
  * Bumped when `quantize-static.ts` changes what it emits: every model cooked before this fix had its
  * deforming positions snapped onto a quantization grid, and a warm cache entry keyed on the pass
- * switches alone would keep serving those files. 1 = deforming POSITION and morph-target deltas
- * stay float32 in the source metre space.
+ * switches alone would keep serving those files. 2 = skip held meshes entirely, preserving
+ * their vertex order and accessors even when static geometry shares them.
  */
-const MODEL_QUANTIZE_VERSION = 1;
+const MODEL_QUANTIZE_VERSION = 2;
 /**
  * Bumped when which authored containers the texture cook may keep changes. 1 = a WebP is kept on a
  * target whose runtimes all decode it, unless a KTX2 undercuts it (PRD-867).
@@ -774,10 +772,9 @@ export function assertSimplifiedWithinBounds(
  * quantization stage skips them: a grid that coarse moves vertices a sidecar already
  * addresses, and holding them is the rule rather than the bit depth.
  */
-function snapPositions(root: RootOf, bits: number, skinned: ReadonlySet<GltfMesh>): void {
+function snapPositions(root: RootOf, bits: number): void {
   const levels = 2 ** bits - 1;
   for (const mesh of root.listMeshes()) {
-    if (deformingMesh(mesh, skinned)) continue;
     for (const primitive of mesh.listPrimitives()) {
       const position = primitive.getAttribute("POSITION");
       if (position === null || position.getNormalized()) continue;
@@ -796,7 +793,7 @@ function snapPositions(root: RootOf, bits: number, skinned: ReadonlySet<GltfMesh
           output[index * stride + axis] = low + (Math.round(fraction * levels) / levels) * span;
         }
       }
-      position.setArray(output);
+      primitive.setAttribute("POSITION", position.clone().setArray(output));
     }
   }
 }
@@ -1024,12 +1021,11 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         })(document);
       }
       if (enabled.reorder || enabled.meshopt) await MeshoptEncoder.ready;
-      // The last stage that moves a vertex, and the only one that does so selectively: deforming
-      // geometry keeps its authored vertex order because a vertex index into it is an address
-      // something outside this file may already hold. `reorder-static.ts`.
+      // Deforming geometry keeps its authored vertex order because a vertex index into it is
+      // an address something outside this file may already hold. See `reorder-static.ts`.
       if (enabled.reorder) reorderStaticPrimitives(document, MeshoptEncoder);
-      // After `reorder`, which is the last stage that moves a vertex, and before `quantize`, which
-      // changes what a position is but never which vertex it is.
+      // Bake against the reordered vertex streams. Quantization keeps those clustered streams
+      // intact so their indices and bounds still match the bake.
       const virtual =
         virtualOptions === undefined
           ? undefined
@@ -1050,23 +1046,23 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         // Depths below the library's 8-bit floor are honoured by pre-rounding the floats
         // onto the coarser grid first; the self-verify then fails the build on the drift.
         const requestedBits = options.quantize?.positionBits ?? DEFAULT_POSITION_BITS;
-        if (requestedBits < 8)
-          snapPositions(document.getRoot(), requestedBits, skinnedMeshes(document));
         // Joint indices and weights are excluded outright: quantizing them below the
         // exporter's declaration is where skinned meshes visibly break, and the library's
         // own default narrows weights to 8 bits unless told otherwise.
         // Deforming geometry keeps float32 POSITION in the source metre space on top of
         // that, so nothing a sidecar addresses moves: `quantize-static.ts`.
-        await quantizeStaticGeometry(document, () =>
-          quantize({
+        await quantizeStaticGeometry(document, async () => {
+          if (requestedBits < 8) snapPositions(document.getRoot(), requestedBits);
+          await quantize({
+            cleanup: false,
             quantizeColor: 8,
             quantizeNormal: options.quantize?.normalBits ?? DEFAULT_NORMAL_BITS,
             quantizePosition: Math.max(requestedBits, 8),
             quantizeTexcoord: options.quantize?.uvBits ?? DEFAULT_UV_BITS,
             pattern: /^(?!JOINTS|WEIGHTS)/u,
             normalizeWeights: false,
-          })(document),
-        );
+          })(document);
+        });
       }
       // Taken after every geometry stage and before compression, so what it proves is that
       // *this* stage plus the writer preserved each binding — prune's documented drops of

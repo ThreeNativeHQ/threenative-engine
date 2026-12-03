@@ -409,13 +409,15 @@ describe("modelPass", () => {
     expect(cookedDeltas?.getComponentType()).toBe(5126);
     expect([...(cookedDeltas?.getArray() ?? [])]).toEqual([...deltas]);
     // Nothing moved to compensate: the bind poses the deformation is measured against are the
-    // authored ones, and the normals that do not address a vertex still quantized.
+    // authored ones, and normals are held alongside the positions.
     const cookedBinds = [...(output.listSkins()[0]?.getInverseBindMatrices()?.getArray() ?? [])];
     expect(cookedBinds.length).toBe(binds.length);
     for (const [index, value] of cookedBinds.entries())
       expect(Math.abs((value as number) - (binds[index] as number))).toBeLessThan(1e-6);
     expect(cookedCloth?.getAttribute("POSITION")?.getComponentType()).toBe(5126);
-    expect(cookedCloth?.getAttribute("NORMAL")?.getComponentSize()).toBeLessThan(4);
+    expect(cookedCloth?.getAttribute("NORMAL")?.getArray()).toEqual(
+      cloth.getAttribute("NORMAL")?.getArray(),
+    );
     // And the static half of the rule, unchanged: quantized, normalized, KHR_mesh_quantization on.
     expect(cookedProp?.getAttribute("POSITION")?.getComponentSize()).toBe(2);
     expect(cookedProp?.getAttribute("POSITION")?.getNormalized()).toBe(true);
@@ -479,11 +481,14 @@ describe("modelPass", () => {
       "@gltf-transform/functions",
     );
     const input = Buffer.from(await buildFixtureGlb());
-    // Simulate a future change that turns weight quantization on (the library's own
-    // default): the floor must hold.
+    // Simulate a regression that feeds held meshes back through weight quantization
+    // during the post-quantize cleanup. The verifier must still enforce the floor.
     vi.doMock("@gltf-transform/functions", () => ({
       ...actual,
-      quantize: () => actual.quantize({ quantizeWeight: 8 }),
+      dedup: (options?: Parameters<typeof actual.dedup>[0]) =>
+        options?.propertyTypes === undefined
+          ? actual.dedup(options)
+          : actual.quantize({ pattern: /^WEIGHTS/u, quantizeWeight: 8 }),
     }));
     try {
       vi.resetModules();

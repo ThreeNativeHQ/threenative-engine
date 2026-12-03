@@ -662,6 +662,64 @@ describe("compileAssets", () => {
     });
   });
 
+  it("quantizes static geometry without compacting skinned primitives sharing vertices", async () => {
+    const root = await makeTempDir("threenative-compile-quantize-held-");
+    await mkdir(path.join(root, "assets"));
+    const document = buildFixtureDocument({ gridDepth: 11, textured: false });
+    const [character] = document.getRoot().listMeshes();
+    const [cloth, head] = character?.listPrimitives() ?? [];
+    const positions = cloth?.getAttribute("POSITION");
+    const staticPositions = head?.getAttribute("POSITION");
+    const indices = head?.getIndices();
+    const scene = document.getRoot().listScenes()[0];
+    if (!cloth || !head || !positions || !staticPositions || !indices || !scene) {
+      throw new Error("Fixture lost its skinned geometry.");
+    }
+    for (const semantic of cloth.listSemantics()) {
+      head.setAttribute(semantic, cloth.getAttribute(semantic));
+    }
+    indices.setArray(Uint32Array.from([5, 0, 1]));
+    expect(indices.getCount()).toBeLessThan(positions.getCount() / 2);
+    // Sharing with a static primitive must keep the held Uint32 indices intact, even though
+    // the static primitive has few enough vertices to be narrowed to Uint16.
+    const prop = document
+      .createPrimitive()
+      .setAttribute("POSITION", staticPositions)
+      .setIndices(indices);
+    scene.addChild(document.createNode().setMesh(document.createMesh("prop").addPrimitive(prop)));
+    const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+    const input = await io.writeBinary(document);
+    await writeFile(path.join(root, "assets", "character.glb"), input);
+
+    await compileAssets({
+      config: {
+        models: { compact: false, passes: { meshopt: false }, textures: "none", virtual: "none" },
+        textures: "none",
+      },
+      cwd: root,
+    });
+
+    const manifest = JSON.parse(
+      await readFile(path.join(root, "public/assets.manifest.json"), "utf8"),
+    ) as { entries: Record<string, { output: string }> };
+    const entry = manifest.entries["character.glb"];
+    if (!entry) throw new Error("Compile manifest lost character.glb.");
+    const output = await io.readBinary(await readFile(path.join(root, "public", entry.output)));
+    const cooked = output.getRoot().listMeshes();
+    const cookedHeld = cooked.find((mesh) => mesh.getName() === "character")?.listPrimitives();
+    const cookedStatic = cooked.find((mesh) => mesh.getName() === "prop")?.listPrimitives()[0];
+    expect(cookedHeld?.map((primitive) => primitive.getAttribute("POSITION")?.getArray())).toEqual([
+      positions.getArray(),
+      positions.getArray(),
+    ]);
+    expect(cookedHeld?.map((primitive) => primitive.getIndices()?.getArray())).toEqual([
+      cloth.getIndices()?.getArray(),
+      indices.getArray(),
+    ]);
+    expect(cookedStatic?.getAttribute("POSITION")?.getComponentSize()).toBe(2);
+    expect(cookedStatic?.getIndices()?.getArray()).toEqual(Uint16Array.from([5, 0, 1]));
+  });
+
   it("should write separate model attribute buffers for desktop native output", async () => {
     const root = await makeTempDir("threenative-compile-desktop-layout-");
     await mkdir(path.join(root, "assets"));
