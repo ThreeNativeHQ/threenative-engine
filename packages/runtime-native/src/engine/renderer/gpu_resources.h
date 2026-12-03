@@ -8,7 +8,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <webgpu/webgpu.h>
@@ -79,7 +81,18 @@ enum class GpuStatus : uint8_t {
     Pending,  // the work cannot start yet (an environment still baking); retry on a later frame
 };
 
-using ReadbackCallback = std::function<void(GpuStatus, std::vector<uint8_t>)>;
+struct GpuReadStatus {
+    GpuStatus status;
+    WGPUMapAsyncStatus map = WGPUMapAsyncStatus_Success;
+    std::string message;
+
+    // Most GPU readers only need the coarse status. Target readback also forwards the map failure.
+    GpuReadStatus(GpuStatus status, WGPUMapAsyncStatus map = WGPUMapAsyncStatus_Success, std::string message = {})
+        : status(status), map(map), message(std::move(message)) {}
+    operator GpuStatus() const { return status; }
+};
+
+using ReadbackCallback = std::function<void(GpuReadStatus, std::vector<uint8_t>)>;
 
 /**
  * Native-owned GPU buffers and textures keyed by generational handles (PRD-509). The handle's

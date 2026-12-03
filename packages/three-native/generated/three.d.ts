@@ -787,7 +787,7 @@ export declare const EqualStencilFunc: 514;
 /** Catalog supported: three/EquirectangularReflectionMapping. */
 export declare const EquirectangularReflectionMapping: 303;
 
-/** Catalog partial (native-not-implemented): three/EquirectangularRefractionMapping. */
+/** Catalog supported: three/EquirectangularRefractionMapping. */
 export declare const EquirectangularRefractionMapping: 304;
 
 /** Catalog supported: three/Euler. */
@@ -3018,7 +3018,7 @@ constructor();
 /** Catalog partial (native-not-implemented): three/TypedArray. */
 export type TypedArray = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;
 
-/** Catalog partial (native-not-implemented): three/UVMapping. */
+/** Catalog supported: three/UVMapping. */
 export declare const UVMapping: 300;
 
 /** Catalog supported: three/UnsignedByteType. */

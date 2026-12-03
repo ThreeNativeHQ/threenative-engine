@@ -6,14 +6,7 @@
 // bright because a named source is pointing at it, so the temptation to raise the fill until the
 // crates are comfortably visible has to be resisted: the moment the floor stops being near-black
 // the picture stops being a vault.
-import {
-  Color,
-  DirectionalLight,
-  HemisphereLight,
-  PCFSoftShadowMap,
-  type Scene,
-  Vector3,
-} from "three";
+import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 
@@ -24,7 +17,7 @@ export function setupLighting(
   mobile = false,
 ): DirectionalLight {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // Sky above, floor bounce below, both cold and both very quiet.
   scene.add(new HemisphereLight(0x5a7cc0, 0x26324a, 1.1));

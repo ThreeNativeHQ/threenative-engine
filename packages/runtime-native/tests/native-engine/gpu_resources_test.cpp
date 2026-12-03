@@ -8,6 +8,7 @@
 #include <thread>
 
 using tn::engine::EventQueue;
+using tn::engine::GpuReadStatus;
 using tn::engine::GpuResources;
 using tn::engine::GpuStatus;
 using tn::engine::Handle;
@@ -38,7 +39,9 @@ extern "C" WGPUFuture __wrap_wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode m
                                                 WGPUBufferMapCallbackInfo info) {
     if (failNextMap) {
         failNextMap = false;
-        if (info.callback) info.callback(WGPUMapAsyncStatus_Error, WGPUStringView{}, info.userdata1, info.userdata2);
+        char message[] = "mock map failed";
+        if (info.callback) info.callback(WGPUMapAsyncStatus_Error, {message, sizeof(message) - 1},
+                                         info.userdata1, info.userdata2);
         return WGPUFuture{0};
     }
     return __real_wgpuBufferMapAsync(buffer, mode, offset, size, info);
@@ -444,16 +447,18 @@ void readbackReusesStaging() {
     // A failed map releases its lease instead of pooling it: the next same-size read allocates again.
     const int beforeFailure = stagingAllocations;
     failNextMap = true;
-    GpuStatus failedStatus = GpuStatus::Ok;
+    GpuReadStatus failedStatus = GpuStatus::Ok;
     std::vector<uint8_t> failedBytes(1, 0xaa);
     bool failed = false;
-    CHECK(gpu.readBuffer(source, 0, 32, [&](GpuStatus s, std::vector<uint8_t> out) {
-        failedStatus = s;
+    CHECK(gpu.readBuffer(source, 0, 32, [&](GpuReadStatus s, std::vector<uint8_t> out) {
+        failedStatus = std::move(s);
         failedBytes = std::move(out);
         failed = true;
     }) == GpuStatus::Ok);
     CHECK(pump(gpu, device.events, [&] { return failed; }));
     CHECK(failedStatus == GpuStatus::DeviceError);
+    CHECK(failedStatus.map == WGPUMapAsyncStatus_Error);
+    CHECK(failedStatus.message == "mock map failed");
     CHECK(failedBytes.empty());
     CHECK(stagingAllocations == beforeFailure + 1);
 

@@ -715,32 +715,75 @@ extern "C" int tnw_web_clear_target(const tn_handle_t* targetHandle, double r, d
 }
 
 namespace {
-/** readRenderTargetPixelsAsync's pending reads by id: RGBA16Float rows once delivered. */
-struct TargetRead {
-    int status = 0;  // 0 pending, 1 delivered, -1 failed
+struct PendingRead {
+    int status = 0;  // 0 pending, 1 delivered, -1 failed, -2 map aborted (targets only)
     std::vector<uint8_t> bytes;
+};
+
+/** readRenderTargetPixelsAsync's pending reads by id: RGBA16Float rows once delivered. */
+struct TargetRead : PendingRead {
+    std::string error;
+    std::shared_ptr<void> gpu;
 };
 std::map<uint32_t, TargetRead> targetReads;
 uint32_t nextTargetRead = 0;
+
+const char* gpuStatusName(GpuStatus status) {
+    switch (status) {
+        case GpuStatus::Ok: return "Ok";
+        case GpuStatus::InvalidHandle: return "InvalidHandle";
+        case GpuStatus::StaleGeneration: return "StaleGeneration";
+        case GpuStatus::WrongType: return "WrongType";
+        case GpuStatus::OutOfRange: return "OutOfRange";
+        case GpuStatus::DeviceError: return "DeviceError";
+        case GpuStatus::Pending: return "Pending";
+    }
+    return "Unknown";
+}
+
+std::string targetReadError(GpuReadStatus status) {
+    std::string reason = std::string("TN_WASM_READ_TARGET: GpuStatus::") + gpuStatusName(status);
+    switch (status.map) {
+        case WGPUMapAsyncStatus_Success: break;
+        case WGPUMapAsyncStatus_CallbackCancelled: reason += ": WGPUMapAsyncStatus_CallbackCancelled"; break;
+        case WGPUMapAsyncStatus_Error: reason += ": WGPUMapAsyncStatus_Error"; break;
+        case WGPUMapAsyncStatus_Aborted: reason += ": WGPUMapAsyncStatus_Aborted"; break;
+        default: reason += ": WGPUMapAsyncStatus(" + std::to_string(status.map) + ")"; break;
+    }
+    if (!status.message.empty()) reason += ": " + status.message;
+    return reason;
+}
+
+void finishTargetRead(uint32_t id, GpuReadStatus status, std::vector<uint8_t> bytes) {
+    auto found = targetReads.find(id);
+    if (found == targetReads.end()) return;
+    auto& read = found->second;
+    if (status == GpuStatus::Ok) {
+        read.status = 1;
+        read.bytes = std::move(bytes);
+    } else {
+        read.status = status.map == WGPUMapAsyncStatus_Aborted ? -2 : -1;
+        read.error = targetReadError(std::move(status));
+    }
+}
 }  // namespace
 
 /** Starts reading [x, y, w, h] of the target's last render; returns its id, or 0 (tnw_web_error says why). */
 extern "C" uint32_t tnw_web_read_target(const tn_handle_t* targetHandle, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (state != Ready || !renderer) return refuse("TN_WASM_READ_TARGET: device not ready"), 0;
     auto* target = objectAs<RenderTarget>(targetHandle, "RenderTarget");
-    if (target == nullptr) return fail("TN_WASM_READ_TARGET: not a RenderTarget"), 0;
+    if (target == nullptr) return refuse("TN_WASM_READ_TARGET: not a RenderTarget"), 0;
     flushCompute();
     const uint32_t id = ++nextTargetRead;
-    targetReads[id] = {};
-    const GpuStatus started = readRenderTarget(*target, x, y, w, h, [id](GpuStatus status, std::vector<uint8_t> bytes) {
-        auto found = targetReads.find(id);
-        if (found == targetReads.end()) return;
-        found->second.status = status == GpuStatus::Ok ? 1 : -1;
-        found->second.bytes = std::move(bytes);
-    });
+    // Keep the target's GPU table alive while this read is pending, even when disposal replaces it.
+    targetReads[id].gpu = target->gpu;
+    const GpuStatus started = readRenderTarget(*target, x, y, w, h,
+        [id](GpuReadStatus status, std::vector<uint8_t> bytes) {
+            finishTargetRead(id, std::move(status), std::move(bytes));
+        });
     if (started != GpuStatus::Ok) {
         targetReads.erase(id);
-        return fail(started == GpuStatus::InvalidHandle ? "TN_WASM_READ_TARGET: the target never rendered"
-                                                        : "TN_WASM_READ_TARGET: region outside the target"), 0;
+        return refuse(targetReadError(started)), 0;
     }
     return id;
 }
@@ -813,11 +856,8 @@ extern "C" uint32_t tnw_web_read_mrt(const char* name, uint32_t x, uint32_t y, u
     const uint32_t id = ++nextTargetRead;
     targetReads[id] = {};
     const GpuStatus started = renderer->readMrtPixels(name ? name : "", x, y, w, h,
-        [id](GpuStatus status, std::vector<uint8_t> bytes) {
-            auto found = targetReads.find(id);
-            if (found == targetReads.end()) return;
-            found->second.status = status == GpuStatus::Ok ? 1 : -1;
-            found->second.bytes = std::move(bytes);
+        [id](GpuReadStatus status, std::vector<uint8_t> bytes) {
+            finishTargetRead(id, std::move(status), std::move(bytes));
         });
     if (started != GpuStatus::Ok) {
         targetReads.erase(id);
@@ -887,14 +927,30 @@ extern "C" int32_t tnw_web_capture_face(const tn_handle_t* rootHandle, double x,
     }
 }
 
-/** The read's state (0 pending, 1 delivered, -1 failed); delivered bytes are copied to `out` and the read ends. */
+/** Read state (0 pending, 1 delivered, -1 failed, -2 map aborted); tnw_web_error names the failed read. */
 extern "C" int tnw_web_read_target_take(uint32_t id, uint8_t* out, uint32_t capacity) {
     auto found = targetReads.find(id);
-    if (found == targetReads.end()) return -1;
-    const int status = found->second.status;
-    if (status == 1 && (out == nullptr || capacity < found->second.bytes.size())) return -1;
-    if (status == 1) std::memcpy(out, found->second.bytes.data(), found->second.bytes.size());
-    if (status != 0) targetReads.erase(found);
+    if (found == targetReads.end()) {
+        if (state != Failed) failure = "TN_WASM_READ_TARGET: unknown read id";
+        return -1;
+    }
+    auto& read = found->second;
+    if (read.status == 0) {
+        if (state != Failed) return 0;
+        targetReads.erase(found);
+        return -1;
+    }
+    const int status = read.status;
+    if (status == 1 && (out == nullptr || capacity < read.bytes.size())) {
+        if (state != Failed) failure = "TN_WASM_READ_TARGET: output buffer is too small";
+        return -1;
+    }
+    if (status == 1) std::memcpy(out, read.bytes.data(), read.bytes.size());
+    if (status < 0 && state != Failed) {
+        // Publish the reason at take, so an intervening frame or another read cannot replace it.
+        failure = read.error.empty() ? "TN_WASM_READ_TARGET: the read failed" : std::move(read.error);
+    }
+    targetReads.erase(found);
     return status;
 }
 
@@ -922,7 +978,7 @@ extern "C" void tnw_web_compute_flush() {
 
 namespace {
 /** getArrayBufferAsync's pending reads by id: the storage buffer's bytes once delivered. */
-std::map<uint32_t, TargetRead> storageReads;
+std::map<uint32_t, PendingRead> storageReads;
 uint32_t nextStorageRead = 0;
 
 std::shared_ptr<BufferAttribute> attributeOf(const tn_handle_t* handle) {

@@ -180,10 +180,10 @@ GpuStatus readRenderTarget(RenderTarget& target, uint32_t x, uint32_t y, uint32_
     const bool stored32 = floatType && !target.halfPrecision;  // what the GPU texture holds
     const uint32_t channels = target.texture->format == kTextureRGFormat ? 2 : 4;
     ReadbackCallback crop =
-        [x, y, width, height, full, floatType, stored32, channels, done = std::move(done)](GpuStatus status,
-                                                                                std::vector<uint8_t> bytes) {
+        [x, y, width, height, full, floatType, stored32, channels, done = std::move(done)](
+            GpuReadStatus status, std::vector<uint8_t> bytes) {
             if (status != GpuStatus::Ok) {
-                done(status, {});
+                done(std::move(status), {});
                 return;
             }
             // A FloatType read is always float32 rows.

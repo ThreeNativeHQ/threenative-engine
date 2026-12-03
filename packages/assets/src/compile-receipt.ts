@@ -327,13 +327,29 @@ export async function outputExists(outputAbsolute: string): Promise<boolean> {
   return info.isFile();
 }
 
+/** A scanned source disappeared before the cook could read or measure it. */
+export class AssetSourceVanishedError extends Error {}
+
 export async function readInput(sourceRoot: string, logical: string): Promise<Buffer> {
   try {
     return await readFile(path.join(sourceRoot, logical));
   } catch (error) {
-    throw new Error(
-      `TN_ASSETS_INPUT_UNREADABLE: could not read '${logical}' under '${sourceRoot}': ${messageOf(error)}`,
-    );
+    const message = `TN_ASSETS_INPUT_UNREADABLE: could not read '${logical}' under '${sourceRoot}': ${messageOf(error)}`;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new AssetSourceVanishedError(message, { cause: error });
+    }
+    throw new Error(message, { cause: error });
+  }
+}
+
+export async function sourceFileSize(sourceRoot: string, logical: string): Promise<number> {
+  try {
+    return (await stat(path.join(sourceRoot, logical))).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new AssetSourceVanishedError(messageOf(error), { cause: error });
+    }
+    throw error;
   }
 }
 
