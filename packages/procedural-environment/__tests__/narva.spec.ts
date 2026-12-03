@@ -33,9 +33,9 @@ const position = (model: IGlb, name: string) => {
 
 describe("Narva City Kit", () => {
   it("supports long gabled wards without changing the detached house default", () => {
-    expect(resolveNarva({ module: "narva-house", depth: 40 }).dimensions.depth).toBe(40);
-    expect(resolveNarva({ module: "narva-house" }).dimensions.depth).toBe(7.5);
-    expect(() => resolveNarva({ module: "narva-house", depth: 46 })).toThrow("depth");
+    expect(resolveNarva({ module: "narva-house", out: "", depth: 40 }).dimensions.depth).toBe(40);
+    expect(resolveNarva({ module: "narva-house", out: "" }).dimensions.depth).toBe(7.5);
+    expect(() => resolveNarva({ module: "narva-house", out: "", depth: 46 })).toThrow("depth");
   });
   it("indexes each recipe with its category, controls, and search terms", async () => {
     const rows = environmentElements({ kind: "narva" });
