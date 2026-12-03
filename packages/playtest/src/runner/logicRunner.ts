@@ -161,7 +161,7 @@ function unsupportedStep(scenario: IPlaytestScenario, index: number): string | u
   if (step.kind !== undefined && step.kind !== "wait" && step.kind !== "input") {
     return `step ${index} ('${label}') is a '${step.kind}' step, and logic mode drives ticks and keys only`;
   }
-  const pixelOrPointer = [
+  const browserFields = [
     "at",
     "gamepad",
     "lifecycle",
@@ -174,7 +174,8 @@ function unsupportedStep(scenario: IPlaytestScenario, index: number): string | u
     "waitForResource",
     "wheel",
     "window",
-  ].find((key) => (step as unknown as Record<string, unknown>)[key] !== undefined);
+  ] as const;
+  const pixelOrPointer = browserFields.find((key) => step[key] !== undefined);
   if (pixelOrPointer !== undefined) {
     return `step ${index} ('${label}') uses '${pixelOrPointer}', which needs a browser or a device`;
   }
