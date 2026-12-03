@@ -3911,3 +3911,36 @@ wrapR: Wrapping;
 export declare class CompressedTexture extends Texture {
 constructor();
 }
+
+/** Catalog supported: three/QuadraticBezierCurve3. */
+export declare class QuadraticBezierCurve3 {
+constructor(v0?: Vector3, v1?: Vector3, v2?: Vector3);
+arcLengthDivisions: number;
+readonly isQuadraticBezierCurve3: true;
+readonly type: string | "Curve";
+v0: Vector3;
+v1: Vector3;
+v2: Vector3;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector3): Vector3;
+
+  getPointAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getPoints(divisions?: number): Vector3[];
+
+  getSpacedPoints(divisions?: number): Vector3[];
+
+  getTangent(t: number, optionalTarget?: Vector3): Vector3;
+
+  getTangentAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+
+  computeFrenetFrames(segments: number, closed?: boolean): object;
+}

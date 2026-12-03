@@ -126,6 +126,15 @@ describe("createEngineCatalogPlugin", () => {
     expect(names).toContain("WebGLRenderer");
   });
 
+  it("accepts a quadratic Bézier tube in the preview transform", async () => {
+    const root = await game();
+    const code =
+      'import { QuadraticBezierCurve3, TubeGeometry } from "three";\n' +
+      "export const tube = new TubeGeometry(new QuadraticBezierCurve3());";
+    expect(refusals.has("QuadraticBezierCurve3")).toBe(false);
+    expect(await transform(root, "src/tube.ts", code)).toEqual({});
+  });
+
   it("refuses an uncatalogued import at its line with the runtime's code", async () => {
     const root = await game();
     const { error } = await transform(
