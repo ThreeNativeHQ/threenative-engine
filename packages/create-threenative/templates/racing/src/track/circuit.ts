@@ -95,6 +95,19 @@ export const BARRIER_OFFSET = RUNOFF + 1.2;
  */
 export const ROAD_LIFT = 0.12;
 
+/**
+ * The banked tarmac plane at one centreline point.
+ *
+ * The centreline is laid `ROAD_LIFT` above the ground it is draped on, so the **drawn** road is that
+ * point less the lift, tilted by the banking: `lift: 0` is the asphalt itself and a positive lift is
+ * a marking drawn on it. The drivable collider is the same plane, which is why a wheel stands on the
+ * surface the tarmac is drawn at rather than a fixed distance above (or below) it — an 11.6 cm gap
+ * there is tires floating over every corner, and it is invisible until it is measured.
+ */
+export function tarmacPlaneHeight(pointY: number, bank: number, offset: number, lift = 0): number {
+  return pointY - ROAD_LIFT + lift - offset * bank;
+}
+
 /** How far from the centreline the terrain is the road's own banked plane, and where it is the
  * open ground again. Between the two the ground is cut and filled to meet the banking. */
 const CORRIDOR = HALF + RUNOFF;

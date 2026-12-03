@@ -302,6 +302,15 @@ priority trim that matches the material's distance thinning, blade LOD by draw r
 pushers; the blade geometry, the TSL material and every colour come from the game's
 `src/render/grass.ts`).
 
+**`SceneryPlacer` / `clearOfCorridor` and `mountVehicleBody` are mechanism** (PRD-173). The first
+measures a scenery footprint's oriented outline against a road corridor's polyline and reports the
+gap, or slides the footprint out; the corridor points, the half width, the margin and every
+footprint come from the game. The second measures a sculpted body's named wheel nodes into
+suspension descriptions, hides the placeholder shells the game names, lowers the chassis by the
+strut's settled sag and copies the solved spin and steer back onto those nodes; the sculpt, the
+wheel names, the suspension constants, the placeholders and the yaw all come from the game, and
+nothing in it selects geometry, a material or a colour.
+
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,
 bounded queues, framing and delivery semantics. It carries application bytes only; gameplay

@@ -1245,6 +1245,8 @@ describe("createRenderer", () => {
 
   it("reports TN_RENDERER_FALLBACK when WebGPURenderer initializes with WebGLBackend internally", async () => {
     const canvas = testCanvas();
+    const setAttribute = vi.fn();
+    Object.assign(canvas, { setAttribute });
     const lines: string[] = [];
     vi.stubGlobal("navigator", { gpu: {} });
     try {
@@ -1260,6 +1262,7 @@ describe("createRenderer", () => {
         }),
       });
       expect(renderer.kind).toBe("webgpu");
+      expect(setAttribute).toHaveBeenCalledWith("data-engine", "three.js webgl2");
       expect(lines).toContain(
         "TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: WebGPU not available; using WebGPURenderer WebGL2 backend",
       );

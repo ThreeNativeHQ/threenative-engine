@@ -136,6 +136,7 @@ nor changes relative step counts. Absent `startTick` leaves existing behavior un
 | Concern | File |
 | --- | --- |
 | `perf` markers → fps, p95, host-gap segments | `runner/perf.ts` |
+| `--mode logic` host loading, ticks, input and assertion plumbing | `runner/logicRunner.ts` |
 | audio verdicts, parsing, analysis | `runner/audio.ts` (`runner/audioRun.ts` only drives ffmpeg) |
 | device thermal and power parsers | `runner/deviceMetrics.ts` |
 | the shared device flow and its lane refusals | `runner/deviceRunner.ts` (reads `supportedOn` from the registry) |

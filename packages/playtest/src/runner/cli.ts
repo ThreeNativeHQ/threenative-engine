@@ -26,6 +26,7 @@ import { runDesktopPlaytest } from "./desktopRunner.js";
 import { runIosPlaytest } from "./iosRunner.js";
 import { recordToScenario } from "./recording.js";
 import { runStandalonePlaytest, runStandalonePlaytests, type IStandalonePlaytestReport } from "./runner.js";
+import { runLogicPlaytests } from "./logicRunner.js";
 import { audioCommand } from "./audioRun.js";
 import { assertCpuProfileTargetSupported } from "./cpuProfile.js";
 import { traceCommand } from "./traceRun.js";
@@ -125,6 +126,14 @@ export function classifyRunnerError(
       "TN_PLAYTEST_BUILD_REPORT_INVALID",
       message,
       "Regenerate the report with `threenative build`; a hand-edited or foreign report cannot be adopted.",
+    );
+  }
+  if (message.startsWith("TN_PLAYTEST_LOGIC_")) {
+    const code = message.slice(0, message.indexOf(":")).trim();
+    return diagnostic(
+      code,
+      message,
+      "Check --logic: the module must export createLogicHost(options) returning { capabilities, advance(ticks), observe() }, and it must advance every tick the scenario counts.",
     );
   }
   if (message.startsWith("TN_PLAYTEST_DEVICE_FAILED")) {
@@ -317,6 +326,16 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     // bytes that are no longer on disk has not measured this run, so it is exit 2 and not a verdict.
     config = await resolveBuildReport(parseStandalonePlaytestArgs(argv));
     assertCpuProfileTargetSupported(config.target ?? "browser", config.cpuProfilePath);
+    // A logic run boots no page and no dev server, so the project's build guards would be the
+    // slowest part of a lane whose whole reason to exist is being fast. Skipping them is reported,
+    // never silent — and the report's `logic.elapsedMs` still measures only the run itself.
+    if (config.mode === "logic") {
+      process.stderr.write(`${JSON.stringify({ diagnostics: [{ code: "TN_PLAYTEST_CHECK_SKIPPED", message: "--mode logic: the project's typecheck and lint did not run, because this lane boots no page and no build; the report's logic.elapsedMs measures only the run.", severity: "warning" }] })}\n`);
+      const reports = await runLogicPlaytests(config);
+      // Awaited, not returned: a rejected write must reach this function's own catch, or the
+      // callsite that failed is lost to the caller as an unhandled rejection.
+      return await finishReports(config, reports);
+    }
     // The project's typecheck and lint are its guardrails; a run of a game that fails them is a defect.
     if (argv.includes("--skip-check")) {
       process.stderr.write(`${JSON.stringify({ diagnostics: [{ code: "TN_PLAYTEST_CHECK_SKIPPED", message: "--skip-check: the project's typecheck and lint did not run before these scenarios.", severity: "warning" }] })}\n`);
@@ -334,26 +353,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         ? await runStandalonePlaytests(config)
         : await runAndroidBrowserPlaytests(config)
       : await runDevicePlaytests(config, scenarioPaths);
-    const trimmed = config.omitObservations === true
-      ? reports.map(({ observations: _dropped, ...rest }) => rest)
-      : reports;
-    const output = trimmed.length === 1
-      ? trimmed[0]
-      : { pass: trimmed.every(({ pass }) => pass), reports: trimmed };
-    if (config.outPath !== undefined) {
-      await mkdir(dirname(config.outPath), { recursive: true });
-      await writeFile(config.outPath, `${JSON.stringify(output, null, 2)}\n`);
-    }
-    const printed = config.summary === true
-      ? formatCompactSummary(reports, config.outPath)
-      : output;
-    process.stdout.write(`${JSON.stringify(printed, null, config.summary === true ? 0 : 2)}\n`);
-    const exitCode = reports.reduce<0 | 1 | 2>((worst, report) => {
-      const code = exitCodeForReport(report);
-      return code > worst ? code : worst;
-    }, 0);
-    process.exitCode = exitCode;
-    return exitCode;
+    return await finishReports(config, reports);
   } catch (error) {
     // A capture-lock timeout is the queue saying "wait", not the game saying "broken" — it
     // must never be classified as a runner failure or an assertion failure.
@@ -370,6 +370,32 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     process.exitCode = 2;
     return 2;
   }
+}
+
+async function finishReports(
+  config: IStandalonePlaytestConfig,
+  reports: readonly IStandalonePlaytestReport[],
+): Promise<number> {
+  const trimmed = config.omitObservations === true
+    ? reports.map(({ observations: _dropped, ...rest }) => rest)
+    : reports;
+  const output = trimmed.length === 1
+    ? trimmed[0]
+    : { pass: trimmed.every(({ pass }) => pass), reports: trimmed };
+  if (config.outPath !== undefined) {
+    await mkdir(dirname(config.outPath), { recursive: true });
+    await writeFile(config.outPath, `${JSON.stringify(output, null, 2)}\n`);
+  }
+  const printed = config.summary === true
+    ? formatCompactSummary(reports, config.outPath)
+    : output;
+  process.stdout.write(`${JSON.stringify(printed, null, config.summary === true ? 0 : 2)}\n`);
+  const exitCode = reports.reduce<0 | 1 | 2>((worst, report) => {
+    const code = exitCodeForReport(report);
+    return code > worst ? code : worst;
+  }, 0);
+  process.exitCode = exitCode;
+  return exitCode;
 }
 
 async function runDevicePlaytests(

@@ -6,6 +6,8 @@ interface ICaptureFixtureState {
   target: string;
   blank: boolean;
   software: boolean;
+  /** What the fixture page reports as its canvas renderer; the recipe under test reads it. */
+  rendererKind: "webgl" | "webgpu";
   contextHangs: boolean;
   startupConsoleError: boolean;
   consoleListener?: (entry: { type(): string; text(): string }) => void;
@@ -16,7 +18,7 @@ interface ICaptureFixtureState {
 }
 
 export const state: ICaptureFixtureState = {
-  target: "web", events: [], capabilities: ["runtime.startup"], blank: false, software: false, contextHangs: false, startupConsoleError: false,
+  target: "web", events: [], capabilities: ["runtime.startup"], blank: false, software: false, rendererKind: "webgpu", contextHangs: false, startupConsoleError: false,
 };
 export function resetCaptureFixture(): void {
   state.events.length = 0;
@@ -24,6 +26,7 @@ export function resetCaptureFixture(): void {
   state.capabilities = ["runtime.startup"];
   state.blank = false;
   state.software = false;
+  state.rendererKind = "webgpu";
   state.contextHangs = false;
   state.startupConsoleError = false;
   delete state.consoleListener;
@@ -104,6 +107,6 @@ export async function waitFrames(): Promise<void> { state.events.push("warmup");
 export async function readCaptureProvenance() {
   state.events.push("provenance");
   return { adapter: { description: state.software ? "SwiftShader" : "hardware fixture" },
-    rendererKind: "webgpu", browserArgs: WEBGPU_BROWSER_ARGS, captureMethod: "page.screenshot",
+    rendererKind: state.rendererKind, browserArgs: WEBGPU_BROWSER_ARGS, captureMethod: "page.screenshot",
     target: "web", viewport: { width: 640, height: 480 } };
 }
