@@ -2601,7 +2601,9 @@ bool RenderDatabase::prepareEnvironments(Renderer& renderer, Object3D& scene, Ca
     compiling_ = true;
     try { prepare(scene, camera, lights, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = compiling_ = false; throw; }
     gpuPreparing_ = compiling_ = false;
-    if (!diagnostics_.empty()) throw std::runtime_error(diagnostics_.front());
+    // A mesh refused by name (TN_NATIVE_MATERIAL_UNSUPPORTED) is skipped here as a frame skips it (PRD-895): the
+    // diagnostics stay for the caller to name. Throwing on them failed every bake of a scene holding one transmissive
+    // model, so a game that loads it never started and showed only its page background.
     return renderer.prepareEnvironments(items_);
 }
 

@@ -581,6 +581,8 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
         // A batched target draw would leave the bake's submission waiting: its work-done never arrives and no later
         // step can observe the packet completing.
         GpuResources::flushSubmits();
+        // The bake skipped a mesh it refuses by name: named once, as a frame names it, and the bake goes on.
+        if (!environmentDatabase.diagnostics().empty()) refuse(environmentDatabase.diagnostics().front());
         return ready ? 1 : 0;
     } catch (const std::exception& error) {
         // A content refusal (a background this engine cannot draw, a material it refuses) fails this call and keeps

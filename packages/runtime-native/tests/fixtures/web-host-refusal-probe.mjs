@@ -145,7 +145,29 @@ try {
       ];
       const refusedMeshError = text(module._tnw_web_error());
       const stateAfterRefusedMesh = module._tnw_web_poll();
+      // The startup environment bake walks the same scene: it skips the refused mesh as the frame does.
+      const preparedWithRefusedMesh = module._tnw_web_prepare_environment(scene.out, camera.out);
+      const preparedWithRefusedMeshError = text(module._tnw_web_error());
+      // The asset-library case: a scene whose only mesh is transmissive (KHR_materials_transmission).
+      const glassScene = construct("Scene");
+      const glass = construct("MeshPhysicalMaterial");
+      const glassMesh = construct("Mesh");
+      const glassBuilt = [
+        set(glass.out, "transmission", numberValue(1)),
+        set(glassMesh.out, "geometry", handleValue(box.out)),
+        set(glassMesh.out, "material", handleValue(glass.out)),
+        withString("add", (name) => module._tn_invoke(glassScene.out, name, handleValue(glassMesh.out), 1, module._malloc(56), diagnostic)),
+      ];
+      const preparedGlass = module._tnw_web_prepare_environment(glassScene.out, camera.out);
+      const preparedGlassError = text(module._tnw_web_error());
+      const stateAfterGlass = module._tnw_web_poll();
       return {
+        glassBuilt,
+        preparedGlass,
+        preparedGlassError,
+        stateAfterGlass,
+        preparedWithRefusedMesh,
+        preparedWithRefusedMeshError,
         meshBuilt,
         refusedMesh,
         refusedMeshError,
