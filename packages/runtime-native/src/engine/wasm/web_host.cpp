@@ -550,7 +550,8 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     // the refusal once, as refuse() does, and answers 0, so the page counts the frame and its bake check runs. Answering
     // 1 threw from every frame the mesh stayed in, and a warm-up waiting on the bake waited out its timeout (PRD-895).
     const RenderDatabase& drawn = overlay ? overlayDatabase : database;
-    if (!drawn.diagnostics().empty()) refuse(drawn.diagnostics().front());
+    // Every one is named: a later refusal (a failed onBeforeRender behind a refused mesh) stayed silent behind the first.
+    for (const std::string& diagnostic : drawn.diagnostics()) refuse(diagnostic);
     return 0;
 }
 
@@ -581,8 +582,8 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
         // A batched target draw would leave the bake's submission waiting: its work-done never arrives and no later
         // step can observe the packet completing.
         GpuResources::flushSubmits();
-        // The bake skipped a mesh it refuses by name: named once, as a frame names it, and the bake goes on.
-        if (!environmentDatabase.diagnostics().empty()) refuse(environmentDatabase.diagnostics().front());
+        // The bake skipped what it refuses by name: each named once, as a frame names it, and the bake goes on.
+        for (const std::string& diagnostic : environmentDatabase.diagnostics()) refuse(diagnostic);
         return ready ? 1 : 0;
     } catch (const std::exception& error) {
         // A content refusal (a background this engine cannot draw, a material it refuses) fails this call and keeps

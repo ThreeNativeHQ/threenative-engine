@@ -276,6 +276,21 @@ const RELAYED_CONSOLE_ERRORS = 50;
  * a launch failure after the start, or a mesh the renderer refuses, printed only in the worker, and every tool
  * that reads the page's console (a preview host, a playtest) heard nothing while the page showed its background.
  */
+/** One console argument as text: an Error by its message (or name), an object as JSON when it has one. */
+function consoleText(value: unknown): string {
+  if (value instanceof Error) return value.message || value.name;
+  if (typeof value !== "object" || value === null) return String(value);
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value); // a cyclic object: its tag still says what was logged
+  }
+}
+
+/** A launch failure (`launch-diagnostics`) is why the game stopped: the cap never holds it back. */
+const LAUNCH_FAILURE_LINE =
+  /^TN_(?:START_FAILED|STARTUP_FAILED|SCENE_LOAD_FAILED|DEVICE_LOST|STARTUP_STALLED): /u;
+
 function relayConsoleErrors(target: unknown, send: (line: string) => void): void {
   const host = target as { error?: (...args: unknown[]) => void } | undefined;
   if (typeof host?.error !== "function") return;
@@ -284,10 +299,9 @@ function relayConsoleErrors(target: unknown, send: (line: string) => void): void
   let held = false;
   host.error = (...args: unknown[]) => {
     error(...args);
-    const first = args[0];
-    const line = first instanceof Error ? first.message : String(first);
+    const line = args.map(consoleText).join(" ");
     if (sent.has(line)) return;
-    if (sent.size < RELAYED_CONSOLE_ERRORS) {
+    if (sent.size < RELAYED_CONSOLE_ERRORS || LAUNCH_FAILURE_LINE.test(line)) {
       sent.add(line);
       send(line);
     } else if (!held) {

@@ -138,13 +138,17 @@ describe("worker game host (PRD-752)", () => {
     log.error(failed);
     log.error(failed);
     log.error(new Error(refused));
+    // Every argument, as the console prints them: a message split across arguments kept only its first word.
+    log.error("TN_GAME:", "lap", 3, { missing: "hud" });
     // The worker's own console still prints every call.
-    expect(workerError).toHaveBeenCalledTimes(3);
+    expect(workerError).toHaveBeenCalledTimes(4);
+    const joined = 'TN_GAME: lap 3 {"missing":"hud"}';
     const relayed = () =>
-      error.mock.calls.filter(([line]) => /^TN_(START_FAILED|RENDERER):/u.test(String(line)));
-    await vi.waitFor(() => expect(relayed()).toEqual([[failed], [refused]]), { timeout: 2_000 });
+      error.mock.calls.filter(([line]) => /^TN_(START_FAILED|RENDERER|GAME):/u.test(String(line)));
+    const expected = [[failed], [refused], [joined]];
+    await vi.waitFor(() => expect(relayed()).toEqual(expected), { timeout: 2_000 });
     await tick(50);
-    expect(relayed()).toEqual([[failed], [refused]]);
+    expect(relayed()).toEqual(expected);
     handle.stop();
     error.mockRestore();
   });
@@ -168,6 +172,13 @@ describe("worker game host (PRD-752)", () => {
         .filter((line) => /^TN_(RENDERER|WORKER_CONSOLE_HELD):/u.test(line));
     await vi.waitFor(() => expect(relayed()).toHaveLength(51), { timeout: 2_000 });
     expect(relayed().at(-1)).toMatch(/^TN_WORKER_CONSOLE_HELD: more than 50/u);
+    // A launch failure late in a noisy start still reaches the page: the cap holds back noise, not the reason
+    // the game stopped.
+    const late = "TN_START_FAILED: The game failed to start: late";
+    log.error(late);
+    await vi.waitFor(() => expect(error.mock.calls.map(([line]) => String(line))).toContain(late), {
+      timeout: 2_000,
+    });
     handle.stop();
     error.mockRestore();
   });
