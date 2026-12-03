@@ -161,7 +161,28 @@ try {
       const preparedGlass = module._tnw_web_prepare_environment(glassScene.out, camera.out);
       const preparedGlassError = text(module._tnw_web_error());
       const stateAfterGlass = module._tnw_web_poll();
+      // Two refused meshes in one scene: each is named, not only the first (tnw_web_error keeps the last).
+      const mixedScene = construct("Scene");
+      const mixedSheen = construct("Mesh");
+      const mixedGlass = construct("Mesh");
+      const mixedBuilt = [
+        set(mixedSheen.out, "geometry", handleValue(box.out)),
+        set(mixedSheen.out, "material", handleValue(sheen.out)),
+        set(mixedGlass.out, "geometry", handleValue(box.out)),
+        set(mixedGlass.out, "material", handleValue(glass.out)),
+        withString("add", (name) => module._tn_invoke(mixedScene.out, name, handleValue(mixedSheen.out), 1, module._malloc(56), diagnostic)),
+        withString("add", (name) => module._tn_invoke(mixedScene.out, name, handleValue(mixedGlass.out), 1, module._malloc(56), diagnostic)),
+      ];
+      const preparedMixed = module._tnw_web_prepare_environment(mixedScene.out, camera.out);
+      const preparedMixedError = text(module._tnw_web_error());
+      const renderedMixed = module._tnw_web_render(mixedScene.out, camera.out, 0, 0, 0, 1, 0, 3);
+      const renderedMixedError = text(module._tnw_web_error());
       return {
+        mixedBuilt,
+        preparedMixed,
+        preparedMixedError,
+        renderedMixed,
+        renderedMixedError,
         glassBuilt,
         preparedGlass,
         preparedGlassError,

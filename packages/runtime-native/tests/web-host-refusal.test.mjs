@@ -83,4 +83,11 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   // Skipped, never silently: the bake names the refusal once, as a frame does.
   assert.match(host.preparedGlassError, /TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission/u);
   assert.equal(host.stateAfterGlass, ready, 'a transmissive mesh must not fail the host');
+  // Every refusal is named, never only the first: a later one (a failed onBeforeRender, a second refused
+  // material) stayed silent behind the first. tnw_web_error keeps the last one named.
+  assert.deepEqual(host.mixedBuilt, [0, 0, 0, 0, 0, 0], 'the probe could not build the two refused meshes');
+  assert.equal(host.preparedMixed, 1, `two refused meshes must not refuse the bake: ${host.preparedMixedError}`);
+  assert.match(host.preparedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the bake named only the first refusal');
+  assert.equal(host.renderedMixed, 0, `a frame that skipped two refused meshes still draws: ${host.renderedMixedError}`);
+  assert.match(host.renderedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the frame named only the first refusal');
 });
