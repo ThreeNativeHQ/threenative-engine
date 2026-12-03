@@ -30,6 +30,8 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): ISnowLigh
   sun.shadow.camera.far = 100;
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.028;
+  // PCFShadowMap filters softly only with a radius; the soft PCF type this file used ignored it.
+  sun.shadow.radius = 2;
   scene.add(sun, sun.target);
 
   // A cool fill from the camera side keeps the shadowed faces of the forest from going black.

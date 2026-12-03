@@ -35,6 +35,8 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): Direction
   // Small: a large normal bias is what lifts a shadow off the deck it falls across.
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
+  // PCFShadowMap filters softly only with a radius; the soft PCF type this file used ignored it.
+  key.shadow.radius = 2;
   scene.add(key);
   // The target is added too — a directional light aims at `target`, and a target that is not in
   // the scene keeps its own transform but is never updated from the one that is.

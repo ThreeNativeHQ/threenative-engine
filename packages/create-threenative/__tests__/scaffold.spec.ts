@@ -214,7 +214,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   puzzle: {
     shared: "3a34507776786bb6b37eac843c8f4fcba9de301738c8ce2d1cd2c7f6a95411e1",
-    kit: "40f90eedad3dcc06e0eebcf8788b9569a42f7b7aa154cc786ff9c1e822323e7e",
+    kit: "2e07c625a01ddb4aa910ea990f059e0908d007d25c4e54625b0e6aa163636f37",
   },
   racing: {
     shared: "a31dc4533ab7cefa45bacaf1a6875658c7ef16bbed2ed2b50d1796662288a280",
@@ -250,7 +250,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   sailing: {
     shared: "d83b9ab51b2f5a34ff944e32a3c8d22b64a0fa5ccd0cdf60672b7bbd196d66d7",
-    kit: "12fd4de8f9f06f5101789e1ff043d8974f58ac2b583b936bd0c45f6b3ae5e696",
+    kit: "80a514587f860c9f9bf464fb9b090278e18b932e8e6c973fc882f5a02c39e225",
   },
   shooter: {
     shared: "277e2dedd9b1e0f9a27e1eeddcdd7ea261fd96056b1631069ac111b078226353",
@@ -258,7 +258,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   snow: {
     shared: "b98d2f8d46b5f1074fd08877b2868b8266036aa1d40f63ed4d723cdb930c9edd",
-    kit: "d6c325b49aebb003fd55fa8911e3cbc6ee77506e39ffe18a75a3dc9337fc9370",
+    kit: "2b179ce66817d30c21ff0c9f6f3e68086d79eebc4dba6bf6797512c2d20ec4a6",
   },
   "squad-commander": {
     shared: "0a5d1faef4d8bd2d399e5f006ff2d008de88db1c5ff8a039f583d8b0e99ccd26",
