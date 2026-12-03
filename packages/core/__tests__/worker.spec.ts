@@ -117,6 +117,72 @@ describe("worker game host (PRD-752)", () => {
     routeGpuMemoryReload(undefined);
   });
 
+  it("prints each worker console error once on the page's console, where the page's tools read it", async () => {
+    // A worker's console.error never reaches the page's: a game whose start failed after the worker announced
+    // it, with a refused mesh, showed only the page background and the page said nothing (2026-12-02).
+    const { scope, worker } = link();
+    const { container } = page();
+    const workerError = vi.fn();
+    scope.console = { error: workerError };
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serveWorkerGame({ start: async () => undefined }, scope);
+    const handle = startWorkerGame(
+      worker as unknown as Worker,
+      container as unknown as HTMLElement,
+    );
+    void handle.ready.catch(() => undefined);
+    const failed = "TN_START_FAILED: The game failed to start: TN_WASM_PREPARE";
+    const refused =
+      "TN_RENDERER: TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission";
+    const log = scope.console as { error: (...args: unknown[]) => void };
+    log.error(failed);
+    log.error(failed);
+    log.error(new Error(refused));
+    // Every argument, as the console prints them: a message split across arguments kept only its first word.
+    log.error("TN_GAME:", "lap", 3, { missing: "hud" });
+    // The worker's own console still prints every call.
+    expect(workerError).toHaveBeenCalledTimes(4);
+    const joined = 'TN_GAME: lap 3 {"missing":"hud"}';
+    const relayed = () =>
+      error.mock.calls.filter(([line]) => /^TN_(START_FAILED|RENDERER|GAME):/u.test(String(line)));
+    const expected = [[failed], [refused], [joined]];
+    await vi.waitFor(() => expect(relayed()).toEqual(expected), { timeout: 2_000 });
+    await tick(50);
+    expect(relayed()).toEqual(expected);
+    handle.stop();
+    error.mockRestore();
+  });
+
+  it("says when it holds back worker console errors past its cap, never silently", async () => {
+    const { scope, worker } = link();
+    const { container } = page();
+    scope.console = { error: vi.fn() };
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serveWorkerGame({ start: async () => undefined }, scope);
+    const handle = startWorkerGame(
+      worker as unknown as Worker,
+      container as unknown as HTMLElement,
+    );
+    void handle.ready.catch(() => undefined);
+    const log = scope.console as { error: (...args: unknown[]) => void };
+    for (let n = 0; n < 60; n += 1) log.error(`TN_RENDERER: refusal ${n}`);
+    const relayed = () =>
+      error.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => /^TN_(RENDERER|WORKER_CONSOLE_HELD):/u.test(line));
+    await vi.waitFor(() => expect(relayed()).toHaveLength(51), { timeout: 2_000 });
+    expect(relayed().at(-1)).toMatch(/^TN_WORKER_CONSOLE_HELD: more than 50/u);
+    // A launch failure late in a noisy start still reaches the page: the cap holds back noise, not the reason
+    // the game stopped.
+    const late = "TN_START_FAILED: The game failed to start: late";
+    log.error(late);
+    await vi.waitFor(() => expect(error.mock.calls.map(([line]) => String(line))).toContain(late), {
+      timeout: 2_000,
+    });
+    handle.stop();
+    error.mockRestore();
+  });
+
   it("reloads the page once when the worker's GPU ran out of memory: the page holds the guard", async () => {
     const { scope, worker } = link();
     const { container } = page();

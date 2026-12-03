@@ -5999,8 +5999,7 @@
       "kind": "constant",
       "source": "three",
       "status": {
-        "kind": "partial",
-        "gaps": ["native-not-implemented"]
+        "kind": "supported"
       },
       "type": "number",
       "value": "304"
@@ -23708,8 +23707,7 @@
       "kind": "constant",
       "source": "three",
       "status": {
-        "kind": "partial",
-        "gaps": ["native-not-implemented"]
+        "kind": "supported"
       },
       "type": "number",
       "value": "300"
@@ -31751,6 +31749,317 @@
       "constructor": [],
       "fields": [],
       "methods": []
+    },
+    {
+      "name": "QuadraticBezierCurve3",
+      "kind": "class",
+      "source": "three",
+      "status": {
+        "kind": "supported"
+      },
+      "extends": null,
+      "constructor": [
+        {
+          "name": "v0",
+          "type": "Vector3",
+          "optional": true
+        },
+        {
+          "name": "v1",
+          "type": "Vector3",
+          "optional": true
+        },
+        {
+          "name": "v2",
+          "type": "Vector3",
+          "optional": true
+        }
+      ],
+      "fields": [
+        {
+          "name": "arcLengthDivisions",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "isQuadraticBezierCurve3",
+          "type": "true",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "type",
+          "type": "string | \"Curve\"",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "v0",
+          "type": "Vector3",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "v1",
+          "type": "Vector3",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "v2",
+          "type": "Vector3",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
+      "methods": [
+        {
+          "name": "getLength",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "number"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getLengths",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "divisions",
+                  "type": "number",
+                  "optional": true
+                }
+              ],
+              "returns": "number[]"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getPoint",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "t",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "optionalTarget",
+                  "type": "Vector3",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getPointAt",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "u",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "optionalTarget",
+                  "type": "Vector3",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getPoints",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "divisions",
+                  "type": "number",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3[]"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getSpacedPoints",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "divisions",
+                  "type": "number",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3[]"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getTangent",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "t",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "optionalTarget",
+                  "type": "Vector3",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getTangentAt",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "u",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "optionalTarget",
+                  "type": "Vector3",
+                  "optional": true
+                }
+              ],
+              "returns": "Vector3"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getUtoTmapping",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "u",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "distance",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "number"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "updateArcLengths",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "computeFrenetFrames",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "segments",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "closed",
+                  "type": "boolean",
+                  "optional": true
+                }
+              ],
+              "returns": "object"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     }
   ]
 }

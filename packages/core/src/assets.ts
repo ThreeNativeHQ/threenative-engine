@@ -556,7 +556,10 @@ const DRACO_EXTENSION = "KHR_draco_mesh_compression";
  * parsing. Malformed input yields an empty set here; GLTFLoader itself fails on it with its
  * own error moments later.
  */
-function declaredExtensions(data: ArrayBuffer): ReadonlySet<string> {
+function declaredExtensions(data: ArrayBuffer): {
+  used: ReadonlySet<string>;
+  required: ReadonlySet<string>;
+} {
   try {
     const bytes = new Uint8Array(data);
     const magic = String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0);
@@ -568,16 +571,14 @@ function declaredExtensions(data: ArrayBuffer): ReadonlySet<string> {
             ),
           )
         : JSON.parse(new TextDecoder().decode(bytes));
-    return new Set([
-      ...(typeof json.extensionsUsed === "object" && Array.isArray(json.extensionsUsed)
-        ? (json.extensionsUsed as string[])
-        : []),
-      ...(typeof json.extensionsRequired === "object" && Array.isArray(json.extensionsRequired)
-        ? (json.extensionsRequired as string[])
-        : []),
-    ]);
+    const required = new Set<string>(
+      Array.isArray(json.extensionsRequired) ? json.extensionsRequired : [],
+    );
+    const used = new Set<string>(Array.isArray(json.extensionsUsed) ? json.extensionsUsed : []);
+    for (const extension of required) used.add(extension);
+    return { used, required };
   } catch {
-    return new Set();
+    return { used: new Set(), required: new Set() };
   }
 }
 
@@ -1566,7 +1567,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
               expected > 0 ? expected : undefined,
               at,
             );
-            const extensions = declaredExtensions(data);
+            const { used: extensions, required } = declaredExtensions(data);
             const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
             const loader = new GLTFLoader();
             if (resident !== undefined && "imageSource" in loader)
@@ -1575,8 +1576,9 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             const astcExtension = "EXT_texture_astc";
             // The owned engine's loader (`failClosed`) transcodes KHR_texture_basisu itself, to BC7,
             // ETC2 or RGBA8, so three's KTX2Loader and its format check do not gate it (PRD-867).
+            const basisExtension = "KHR_texture_basisu";
             const hasBasis =
-              extensions.has("KHR_texture_basisu") &&
+              extensions.has(basisExtension) &&
               (loader as { failClosed?: boolean }).failClosed !== true;
             const hasAstc = extensions.has(astcExtension);
             let shared: IKTX2LoaderLike | undefined;
@@ -1598,6 +1600,15 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
                   shared as unknown as Parameters<typeof loader.setKTX2Loader>[0],
                 );
               }
+            }
+            if (hasBasis && shared === undefined && required.has(basisExtension)) {
+              const reason =
+                compressedTextures === undefined
+                  ? "TN_ASSETS_KTX2_NO_RENDERER"
+                  : "TN_ASSETS_KTX2_UNPROBED";
+              throw new Error(
+                `${reason}: '${fileUrl}' requires KTX2 textures and no decoder is available.`,
+              );
             }
             if (hasAstc) {
               const astcLoader = shared;

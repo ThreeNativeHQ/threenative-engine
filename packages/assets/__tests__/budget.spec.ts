@@ -295,7 +295,7 @@ describe("asset byte budgets", () => {
       // Both counters, on the row for this file: the Basis runtime `public/` also carries is
       // compiler machinery and only ever lands in the build-wide total.
       expect(lines).toContain(
-        `  budget decal.png: uncooked ${bytes.length} bytes, total ${bytes.length} bytes`,
+        `  budget decal.png: ${bytes.length} bytes, ${bytes.length} bytes not compressed`,
       );
     } finally {
       vi.restoreAllMocks();

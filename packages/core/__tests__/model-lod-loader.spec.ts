@@ -285,6 +285,7 @@ async function selectInstanced(manifest?: unknown): Promise<{
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -499,7 +500,7 @@ describe("createAssetLoader with a cooked TN_discrete_lod model", () => {
 });
 
 /** The cooked fixture as its coarse companion: the chain's coarsest indices, no chain. */
-function coarseGlb(options: Parameters<typeof cookedGlb>[0] = {}): Buffer {
+function coarseGlb(options: Parameters<typeof cookedGlb>[0] & { basis?: boolean } = {}): Buffer {
   const full = cookedGlb(options);
   const jsonLength = full.readUInt32LE(12);
   const json = JSON.parse(full.subarray(20, 20 + jsonLength).toString("utf8")) as {
@@ -516,6 +517,18 @@ function coarseGlb(options: Parameters<typeof cookedGlb>[0] = {}): Buffer {
       delete primitive.extensions?.[TN_DISCRETE_LOD];
     }
   json.extensionsUsed = json.extensionsUsed?.filter((name) => name !== TN_DISCRETE_LOD);
+  if (options.basis) {
+    const basis = "KHR_texture_basisu";
+    Object.assign(json, {
+      extensionsUsed: [...(json.extensionsUsed ?? []), basis],
+      extensionsRequired: [basis],
+      images: [{ uri: "hull.ktx2" }],
+      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+      textures: [{ extensions: { [basis]: { source: 0 } } }],
+    });
+    for (const mesh of json.meshes)
+      for (const primitive of mesh.primitives) Object.assign(primitive, { material: 0 });
+  }
   const jsonPadded = padTo4(Buffer.from(JSON.stringify(json)), 0x20);
   const bin = full.subarray(20 + jsonLength);
   const header = Buffer.alloc(20);
@@ -579,6 +592,21 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
     });
     return { fetched, release: () => release() };
   }
+
+  it("falls back to the whole model when required coarse KTX2 cannot be decoded", async () => {
+    const { fetched, release } = stubStreamed({}, { coarse: coarseGlb({ basis: true }), full });
+    release();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const loader = createAssetLoader({ basePath: "", renderer: {} });
+    expect(await loader.compressedTextures?.loader).toBeUndefined();
+    const value = await loader.model<{ scene: Object3D }>("ship.glb");
+    expect(firstMesh(value.scene).geometry.index?.count).toBe(LOD0_TRIANGLES * 3);
+    expect(fetched).toEqual(expect.arrayContaining(["ship.coarse.glb", "ship.full.glb"]));
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.flat().join("\n")).toContain("TN_ASSETS_KTX2_UNPROBED");
+    loader.dispose();
+  });
 
   it("draws the coarse companion first, then the full model and its chain on the game's clone too", async () => {
     const { fetched, release } = stubStreamed();

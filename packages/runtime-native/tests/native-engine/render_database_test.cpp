@@ -2448,8 +2448,10 @@ void morphTargetsPackOncePerTargetWrite() {
     CHECK(geometry->morphPacked_[0] == 1.0f && geometry->morphPacked_[4] == 0.25f);  // the write reached the pack
 }
 
-// An unported material property is refused by name and its mesh is not drawn, never silently drawn
-// with a simpler shader (PRD-514 decision 4); a supported material in the same scene still draws.
+// An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface under
+// it and named once per layer (TN_NATIVE_MATERIAL_APPROXIMATED), never hidden. Skipping the mesh (PRD-514 decision 4)
+// left a game with only its page background: about 1 in 10 asset-library models carries one of these layers, and a
+// glass crystal was the whole scene's subject (owner, 2026-12-02: "should fix this").
 void materialUnsupported() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -2457,20 +2459,46 @@ void materialUnsupported() {
     Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
     renderer.setSize(64, 48);
     LitScene s;
-    auto sheened = std::make_shared<Material>(MaterialType::Physical);
-    sheened->sheen = 0.5;
-    Mesh refused{s.geometry, sheened};
-    refused.position.x = 1;
-    s.scene.add(refused);
+    auto glass = std::make_shared<Material>(MaterialType::Physical);
+    glass->color.setRGB(0.8, 0.35, 0.2);
+    glass->transmission = 1;
+    glass->sheen = 0.5;
+    s.mesh.material = glass;
     RenderDatabase database;
     database.render(renderer, s.scene, s.camera);
-    bool named = false;
+    int named = 0;
     for (const std::string& d : database.diagnostics()) {
         std::fprintf(stderr, "%s\n", d.c_str());
-        named = named || (d.rfind("TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial", 0) == 0 && d.find("sheen") != std::string::npos);
+        named += d.rfind("TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED ", 0) == 0 &&
+                 (d.find("sheen") != std::string::npos || d.find("transmission") != std::string::npos);
     }
-    CHECK(named);
-    CHECK(database.diagnostics().size() == 1);  // the standard mesh beside it is not refused
+    CHECK(named == 2);
+    CHECK(database.diagnostics().size() == 2);
+    std::vector<uint8_t> pixels;
+    bool read = false;
+    renderer.readPixels([&](GpuStatus status, std::vector<uint8_t> px) {
+        if (status == GpuStatus::Ok) pixels = std::move(px);
+        read = true;
+    });
+    for (int i = 0; i < 5000 && !read; ++i) {
+        renderer.poll();
+        events.drain();
+        if (!read) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // The glass sphere at the centre draws: its pixel is not the clear colour.
+    const size_t centre = (size_t{24} * 64 + 32) * 4;
+    CHECK(pixels.size() == size_t{64} * 48 * 4 && (pixels[centre] | pixels[centre + 1] | pixels[centre + 2]) != 0);
+    // The start's warm-up compiles the same scene: it threw on the first diagnostic, so one glass model cancelled
+    // the warm-up of every pipeline. It compiles them and keeps the note for the caller to name.
+    RenderDatabase compiling;
+    bool compiled = false;
+    try {
+        compiled = !compiling.compileAsync(renderer, s.scene, s.camera).empty();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "compileAsync threw: %s\n", error.what());
+    }
+    CHECK(compiled);
+    CHECK(compiling.diagnostics().size() == 2);
 }
 
 // A material whose program cannot be built is refused by name and skipped, every frame it is drawn,

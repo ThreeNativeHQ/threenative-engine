@@ -1,12 +1,5 @@
 // Generated for you. This is ordinary Three.js; tune the sun and fill for your snow.
-import {
-  Color,
-  DirectionalLight,
-  HemisphereLight,
-  PCFSoftShadowMap,
-  type Scene,
-  Vector3,
-} from "three";
+import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
@@ -19,7 +12,7 @@ export interface ISnowLights {
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer): ISnowLights {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
   // Bright sky above, a cool grey bounce from the snow below.
   const sky = new HemisphereLight(0xdbeeff, 0x7d8e9c, 2.2);
   scene.add(sky);
@@ -37,6 +30,8 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): ISnowLigh
   sun.shadow.camera.far = 100;
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.028;
+  // PCFShadowMap filters softly only with a radius; the soft PCF type this file used ignored it.
+  sun.shadow.radius = 2;
   scene.add(sun, sun.target);
 
   // A cool fill from the camera side keeps the shadowed faces of the forest from going black.

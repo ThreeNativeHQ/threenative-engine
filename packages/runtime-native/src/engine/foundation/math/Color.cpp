@@ -163,6 +163,7 @@ bool skipAlpha(const char*& cursor) {
  * colour at all and the reference leaves the colour untouched.
  */
 double scanUnsigned(const char*& cursor) {
+    while (*cursor == ' ' || *cursor == '\t') ++cursor;
     const char* start = cursor;
     while (*cursor >= '0' && *cursor <= '9') ++cursor;
     return start == cursor ? QUIET_NAN : std::strtod(start, nullptr);

@@ -145,7 +145,108 @@ try {
       ];
       const refusedMeshError = text(module._tnw_web_error());
       const stateAfterRefusedMesh = module._tnw_web_poll();
+      // The startup environment bake walks the same scene: it skips the refused mesh as the frame does.
+      const preparedWithRefusedMesh = module._tnw_web_prepare_environment(scene.out, camera.out);
+      const preparedWithRefusedMeshError = text(module._tnw_web_error());
+      // The asset-library case: a scene whose only mesh is transmissive (KHR_materials_transmission).
+      const glassScene = construct("Scene");
+      const glass = construct("MeshPhysicalMaterial");
+      const glassMesh = construct("Mesh");
+      const glassBuilt = [
+        set(glass.out, "transmission", numberValue(1)),
+        set(glassMesh.out, "geometry", handleValue(box.out)),
+        set(glassMesh.out, "material", handleValue(glass.out)),
+        withString("add", (name) => module._tn_invoke(glassScene.out, name, handleValue(glassMesh.out), 1, module._malloc(56), diagnostic)),
+      ];
+      const preparedGlass = module._tnw_web_prepare_environment(glassScene.out, camera.out);
+      const preparedGlassError = text(module._tnw_web_error());
+      const stateAfterGlass = module._tnw_web_poll();
+      // The start's warm-up compiles the same scene: a glass model must not cancel it.
+      const compiledGlass = module._tnw_web_compile_async(glassScene.out, camera.out, 0);
+      const compiledGlassError = text(module._tnw_web_error());
+      // Two refused meshes in one scene: each is named, not only the first (tnw_web_error keeps the last).
+      const mixedScene = construct("Scene");
+      const mixedSheen = construct("Mesh");
+      const mixedGlass = construct("Mesh");
+      const mixedBuilt = [
+        set(mixedSheen.out, "geometry", handleValue(box.out)),
+        set(mixedSheen.out, "material", handleValue(sheen.out)),
+        set(mixedGlass.out, "geometry", handleValue(box.out)),
+        set(mixedGlass.out, "material", handleValue(glass.out)),
+        withString("add", (name) => module._tn_invoke(mixedScene.out, name, handleValue(mixedSheen.out), 1, module._malloc(56), diagnostic)),
+        withString("add", (name) => module._tn_invoke(mixedScene.out, name, handleValue(mixedGlass.out), 1, module._malloc(56), diagnostic)),
+      ];
+      const preparedMixed = module._tnw_web_prepare_environment(mixedScene.out, camera.out);
+      const preparedMixedError = text(module._tnw_web_error());
+      const renderedMixed = module._tnw_web_render(mixedScene.out, camera.out, 0, 0, 0, 1, 0, 3);
+      const renderedMixedError = text(module._tnw_web_error());
+      const target = construct("RenderTarget");
+      const targetCleared = module._tnw_web_clear_target(target.out, 0.25, 0.5, 0.75, 1, 3);
+      const startTargetRead = () => module._tnw_web_read_target(target.out, 0, 0, 1, 1);
+      const pixels = module._malloc(8);
+      const takeTargetRead = async (id) => {
+        for (let attempt = 0; attempt < 600; attempt++) {
+          module._tnw_web_poll();
+          const status = module._tnw_web_read_target_take(id, pixels, 8);
+          if (status !== 0) return { status, error: text(module._tnw_web_error()) };
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("The render target read never settled");
+      };
+
+      // Inject distinct WebGPU failures only for our two 256-byte render-target staging maps.
+      // Start both before taking either, so a shared diagnostic would report the wrong failure.
+      const map = GPUBuffer.prototype.mapAsync;
+      const faults = [new DOMException("injected read failure", "OperationError"), new DOMException("injected read abort", "AbortError")];
+      const failedReadIds = [];
+      GPUBuffer.prototype.mapAsync = function (mode, offset, size) {
+        return this.size === 256 && this.usage === (GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) && faults.length
+          ? Promise.reject(faults.shift())
+          : map.call(this, mode, offset, size);
+      };
+      try {
+        failedReadIds.push(startTargetRead(), startTargetRead());
+      } finally {
+        GPUBuffer.prototype.mapAsync = map;
+      }
+      const abortedTargetRead = await takeTargetRead(failedReadIds[1]);
+      const failedTargetRead = await takeTargetRead(failedReadIds[0]);
+      const recoveryReadId = startTargetRead();
+      // The old target can be disposed while its copy is still pending.
+      const disposedTarget = withString("dispose", (name) =>
+        module._tn_invoke(target.out, name, 0, 0, module._malloc(56), diagnostic),
+      );
+      const recoveredTargetRead = await takeTargetRead(recoveryReadId);
+      const readPixels = Array.from(new Uint16Array(module.HEAPU8.buffer, pixels, 4));
+      const disposedReadId = startTargetRead();
+      const disposedReadError = text(module._tnw_web_error());
+      const stateAfterTargetReads = module._tnw_web_poll();
+
       return {
+        targetBuilt: target.status,
+        targetCleared,
+        failedReadIds,
+        failedTargetRead,
+        abortedTargetRead,
+        recoveredTargetRead,
+        disposedTarget,
+        disposedReadId,
+        disposedReadError,
+        readPixels,
+        stateAfterTargetReads,
+        mixedBuilt,
+        preparedMixed,
+        preparedMixedError,
+        renderedMixed,
+        renderedMixedError,
+        glassBuilt,
+        compiledGlass,
+        compiledGlassError,
+        preparedGlass,
+        preparedGlassError,
+        stateAfterGlass,
+        preparedWithRefusedMesh,
+        preparedWithRefusedMeshError,
         meshBuilt,
         refusedMesh,
         refusedMeshError,

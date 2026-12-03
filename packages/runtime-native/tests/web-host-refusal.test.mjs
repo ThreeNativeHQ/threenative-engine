@@ -69,6 +69,44 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   // PRD-895: the frame drew everything but the refused mesh, so it counts. Answering 1 made the page throw
   // from every frame the mesh stayed in, and a warm-up waiting on the bake waited out its timeout.
   assert.deepEqual(host.refusedMesh, [0, 0], 'a frame that skipped a refused mesh must still answer drawn');
-  assert.match(host.refusedMeshError, /TN_NATIVE_MATERIAL_UNSUPPORTED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED sheen/u);
+  assert.match(host.refusedMeshError, /TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED sheen, drawn as plain PBR/u);
   assert.equal(host.stateAfterRefusedMesh, ready, 'a refused mesh must not fail the host');
+  // The startup environment bake skips the refused mesh too. It answered -1 for every call, so the bake never
+  // finished and the game failed to start with an empty frame (a transmissive asset-library model, 2026-12-02).
+  assert.equal(
+    host.preparedWithRefusedMesh,
+    1,
+    `a refused mesh must not refuse the environment bake: ${host.preparedWithRefusedMeshError}`,
+  );
+  assert.deepEqual(host.glassBuilt, [0, 0, 0, 0], 'the probe could not build the transmissive mesh');
+  assert.equal(host.preparedGlass, 1, `a transmissive mesh must not refuse the bake: ${host.preparedGlassError}`);
+  // Skipped, never silently: the bake names the refusal once, as a frame does.
+  assert.match(host.preparedGlassError, /TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission, drawn as plain PBR/u);
+  assert.equal(host.stateAfterGlass, ready, 'a transmissive mesh must not fail the host');
+  assert.ok(host.compiledGlass > 0, `a transmissive mesh must not cancel the warm-up compile: ${host.compiledGlassError}`);
+  // Every refusal is named, never only the first: a later one (a failed onBeforeRender, a second refused
+  // material) stayed silent behind the first. tnw_web_error keeps the last one named.
+  assert.deepEqual(host.mixedBuilt, [0, 0, 0, 0, 0, 0], 'the probe could not build the two refused meshes');
+  assert.equal(host.preparedMixed, 1, `two refused meshes must not refuse the bake: ${host.preparedMixedError}`);
+  assert.match(host.preparedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the bake named only the first refusal');
+  assert.equal(host.renderedMixed, 0, `a frame that skipped two refused meshes still draws: ${host.renderedMixedError}`);
+  assert.match(host.renderedMixedError, /TN_MATERIAL_UNSUPPORTED transmission/u, 'the frame named only the first refusal');
+  assert.equal(host.targetBuilt, 0);
+  assert.equal(host.targetCleared, 0);
+  assert.equal(host.failedReadIds.length, 2);
+  assert.ok(host.failedReadIds.every((id) => id > 0));
+  assert.deepEqual(host.failedTargetRead, {
+    status: -1,
+    error: 'TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Error: injected read failure',
+  });
+  assert.deepEqual(host.abortedTargetRead, {
+    status: -2,
+    error: 'TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Aborted: injected read abort',
+  });
+  assert.equal(host.disposedTarget, 0);
+  assert.equal(host.recoveredTargetRead.status, 1, 'disposing a target must leave its pending copy readable');
+  assert.deepEqual(host.readPixels, [0x3400, 0x3800, 0x3a00, 0x3c00]);
+  assert.equal(host.disposedReadId, 0, 'a new read from the disposed target fails immediately');
+  assert.equal(host.disposedReadError, 'TN_WASM_READ_TARGET: GpuStatus::InvalidHandle');
+  assert.equal(host.stateAfterTargetReads, ready);
 });

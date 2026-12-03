@@ -43,15 +43,12 @@ T* as(void* self) {
 
 Value string(std::string text) { return Value{Value::Kind::String, 0, std::move(text)}; }
 
-/** A light constructor colour: a NUMBER is a hex, exactly as `new Color(hex)` reads it. */
+/** A light constructor colour, defaulting to white like `new Color()`. */
 Color colorArg(const Value& v, Store& store) {
-    if (v.kind == Value::Kind::Number) {
-        Color color;
-        color.setHex(v.number);
-        return color;
-    }
-    if (v.kind == Value::Kind::Ref) return store.ref<Color>(v, "Color");
-    throw Unsupported{"a light colour must be a number (hex) or a Color"};
+    Color color;
+    if (v.kind != Value::Kind::Undefined && v.kind != Value::Kind::Null)
+        setColorRepresentation(color, v, store);
+    return color;
 }
 
 /** Registers `<prefix>.x`/`y`/`z` for a Color field, read and written; `update` bumps a material. */
@@ -80,11 +77,11 @@ Method memberAliasMethod(M Owner::*field, const char* cls) {
     };
 }
 
-/** A whole Color member write (`material.color = ref`) that copies the referenced Color. */
+/** A whole Color member write that preserves the member's identity. */
 template <typename Owner>
 Setter colorSetter(Color Owner::*field, bool update) {
     return [field, update](void* self, const Value& v, Store& store) {
-        as<Owner>(self)->*field = store.ref<Color>(v, "Color");
+        setColorRepresentation(as<Owner>(self)->*field, v, store);
         if (update) as<Material>(self)->needsUpdate();
     };
 }

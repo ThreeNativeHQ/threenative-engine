@@ -1285,19 +1285,19 @@ export function defineWebRenderer(
   const take = async (id: number, size: number) => {
     const out = module._malloc(size) >>> 0;
     try {
+      let state: number;
+      let status: number;
       for (;;) {
-        module._tnw_web_poll();
-        const status = module._tnw_web_read_target_take(id, out, size);
-        if (status === 1) return heapFor(module, out + size).slice(out, out + size);
-        // A read the lost device dropped says so, so the caller's report is read as that one loss.
-        if (status < 0)
-          throw new Error(
-            module._tnw_web_poll() === FAILED
-              ? `TN_WASM_READ_TARGET: the read failed: ${module.UTF8ToString(module._tnw_web_error())}`
-              : "TN_WASM_READ_TARGET: the read failed",
-          );
+        state = module._tnw_web_poll();
+        status = module._tnw_web_read_target_take(id, out, size);
+        if (status !== 0 || state === FAILED) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
+      if (status === 1) return heapFor(module, out + size).slice(out, out + size);
+      const reason = module.UTF8ToString(module._tnw_web_error());
+      if (state === FAILED) throw new Error(`TN_WASM_READ_TARGET: ${reason}`);
+      if (status === -2) throw new DOMException(reason, "AbortError");
+      throw new Error(reason);
     } finally {
       module._free(out);
     }

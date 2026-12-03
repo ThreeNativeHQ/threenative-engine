@@ -17,7 +17,7 @@ export function formatBudget(report: IBudgetReport): readonly string[] {
       .slice(0, 5)
       .map(
         (row) =>
-          `  budget ${row.logicalPath}: uncooked ${row.uncooked} bytes, total ${row.total} bytes`,
+          `  budget ${row.logicalPath}: ${row.total} bytes, ${row.uncooked === 0 ? "all compressed" : `${row.uncooked} bytes not compressed`}`,
       ),
   ];
 }

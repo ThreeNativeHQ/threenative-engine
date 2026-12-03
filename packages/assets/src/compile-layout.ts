@@ -1,4 +1,4 @@
-import { readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IAssetRuntimeDecoderCapabilities } from "./budget.js";
 import { parseBudget } from "./budget.js";
@@ -290,11 +290,30 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
   };
 }
 
+function skipMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT") throw error;
+  return undefined;
+}
+
 export async function scanDirectory(
   sourceRoot: string,
   directory: string,
 ): Promise<IDirectoryScan> {
-  const entries = await readdir(path.join(sourceRoot, directory), { withFileTypes: true });
+  const absolute = path.join(sourceRoot, directory);
+  const entries = await readdir(absolute, { withFileTypes: true }).catch(
+    async (error: NodeJS.ErrnoException) => {
+      skipMissing(error);
+      if (error.path === absolute) return [];
+      // On filesystems without entry types, readdir stats each entry internally and may
+      // fail for one vanished child. Recover the surviving siblings by checking each name.
+      const entries = [];
+      for (const name of (await readdir(absolute).catch(skipMissing)) ?? []) {
+        const info = await lstat(path.join(absolute, name)).catch(skipMissing);
+        if (info !== undefined) entries.push(Object.assign(info, { name }));
+      }
+      return entries;
+    },
+  );
   entries.sort((left, right) => (left.name < right.name ? -1 : 1));
   const files: string[] = [];
   const subdirectories: string[] = [];
@@ -323,7 +342,8 @@ export async function walkSources(sourceRoot: string): Promise<string[]> {
   while (queue.length > 0) {
     const directory = queue.shift();
     if (directory === undefined) break;
-    const canonical = await realpath(path.join(sourceRoot, directory));
+    const canonical = await realpath(path.join(sourceRoot, directory)).catch(skipMissing);
+    if (canonical === undefined) continue;
     if (visitedDirectories.has(canonical)) {
       throw new Error(
         `TN_ASSETS_DUPLICATE_LOGICAL_PATH: '${directory}' resolves to an already-visited directory; duplicate logical path under '${sourceRoot}'.`,

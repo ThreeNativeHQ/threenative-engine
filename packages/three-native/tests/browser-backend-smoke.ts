@@ -563,6 +563,30 @@ engine.collect();
     "InstancedMesh and BatchedMesh have dispose",
   );
 }
+{
+  const web = (await bindWebEngine(createTnAbi, [
+    "QuadraticBezierCurve3",
+    "TubeGeometry",
+    "Vector3",
+  ])) as unknown as Pick<typeof THREE, "QuadraticBezierCurve3" | "Vector3"> & {
+    TubeGeometry: new (
+      path: THREE.QuadraticBezierCurve3,
+      segments: number,
+      radius: number,
+      radialSegments: number,
+    ) => THREE.TubeGeometry;
+  };
+  const curve = new web.QuadraticBezierCurve3(
+    new web.Vector3(),
+    new web.Vector3(1, 4, 0),
+    new web.Vector3(4, 0, 0),
+  );
+  const tube = new web.TubeGeometry(curve, 8, 0.2, 4);
+  check(
+    curve.getPoint(0.5).y === 2 && tube.getAttribute("position")?.count === 45,
+    "quadratic tube on Wasm",
+  );
+}
 // three's CanvasTexture is the engine's own class (PRD-546): three's Texture defaults (flipped, linear,
 // mipmapped) on the canvas's pixels, and a needsUpdate re-reads the canvas.
 {
@@ -2036,6 +2060,18 @@ if (runtime.tsl !== undefined) {
     material: unknown,
     count: number,
   ) => THREE.InstancedMesh;
+  const source = new Instanced(geometry, material, 2);
+  source.setMatrixAt(0, new Matrix4().makeTranslation(1, 2, 3));
+  const group = new Group().add(source);
+  const clone = group.clone().children[0] as THREE.InstancedMesh;
+  clone.setMatrixAt(0, new Matrix4());
+  const matrix = new Matrix4();
+  source.getMatrixAt(0, matrix);
+  check(
+    clone.count === 2 && matrix.elements[12] === 1,
+    "recursive instanced clone owns its Wasm matrix buffer",
+  );
+
   const mesh = new Instanced(geometry, material, 2);
   mesh.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, -5));
   mesh.setMatrixAt(1, new Matrix4().makeTranslation(0, 0, -100));

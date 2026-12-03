@@ -8,6 +8,7 @@
 
 namespace tn::engine {
 class BufferAttribute;
+class Color;
 class EventDispatcher;
 }
 
@@ -15,6 +16,8 @@ namespace tn::binding {
 
 /** The math classes (PRD-501): Vector2/3/4, Matrix3/4, Quaternion, Euler, Color and primitives. */
 void registerMathBindings(Registry& classes);
+/** A Color ref, numeric hex or CSS style with Three.js working-space conversion. */
+void setColorRepresentation(engine::Color& color, const Value& value, Store& store);
 
 /** three's stateless `MathUtils` namespace (PRD-531): the functions the minimal template reaches. */
 void registerMathUtilsBindings(Registry& classes);
