@@ -8067,6 +8067,29 @@
       "fixedMembers": [],
       "fields": {}
     },
+    "QuadraticBezierCurve3": {
+      "constructor": true,
+      "methods": [
+        "computeFrenetFrames",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": ["arcLengthDivisions", "isQuadraticBezierCurve3", "type"],
+      "setters": ["arcLengthDivisions", "v0", "v1", "v2"],
+      "members": ["v0", "v1", "v2"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
+      "fields": {}
+    },
     "Quaternion": {
       "constructor": true,
       "methods": [

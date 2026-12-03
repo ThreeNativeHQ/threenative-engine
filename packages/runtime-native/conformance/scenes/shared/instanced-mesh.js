@@ -15,7 +15,10 @@ export function startScene(canvas, dimensions) {
       mesh.setMatrixAt(index, transform.matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    scene.add(mesh);
-    return mesh;
+    const model = new THREE.Object3D();
+    model.add(mesh);
+    const clone = model.clone(true);
+    scene.add(clone);
+    return clone.children[0];
   });
 }

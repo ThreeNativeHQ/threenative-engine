@@ -546,6 +546,17 @@ std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, st
                 next->morphTargetInfluences = mesh.morphTargetInfluences;
                 next->materials = mesh.materials;
                 to = std::move(next);
+            } else if (kind == "InstancedMesh") {
+                const auto& mesh = static_cast<const InstancedMesh&>(from);
+                auto next = std::make_shared<InstancedMesh>(mesh.geometry, mesh.material, 0);
+                next->materials = mesh.materials;
+                next->morphTargetInfluences = mesh.morphTargetInfluences;
+                next->count = mesh.count;
+                next->instanceMatrix = mesh.instanceMatrix->clone();
+                if (mesh.instanceColor) next->instanceColor = mesh.instanceColor->clone();
+                if (mesh.boundingBox) next->boundingBox = std::make_shared<Box3>(*mesh.boundingBox);
+                if (mesh.boundingSphere) next->boundingSphere = std::make_shared<Sphere>(*mesh.boundingSphere);
+                to = std::move(next);
             } else if (kind == "Line" || kind == "LineSegments") {
                 // three's Line.copy: the same geometry and material.
                 const auto& line = static_cast<const Line&>(from);

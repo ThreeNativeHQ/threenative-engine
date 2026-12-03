@@ -455,8 +455,8 @@ bool toBinding(tn_context* context, const tn_value_t* in, uint32_t count, tn::bi
     for (uint32_t i = 0; i < count; ++i) {
         const tn_value_t& v = in[i];
         switch (v.kind) {
-            case TN_VALUE_NULL:
-            case TN_VALUE_UNDEFINED: out.push_back({}); break;
+            case TN_VALUE_NULL: out.push_back({}); break;
+            case TN_VALUE_UNDEFINED: out.push_back(tn::binding::Value::undefined()); break;
             case TN_VALUE_NUMBER: out.push_back(tn::binding::Value::of(v.number)); break;
             case TN_VALUE_BOOL: out.push_back(tn::binding::Value::of(v.boolean != 0)); break;
             case TN_VALUE_STRING:
