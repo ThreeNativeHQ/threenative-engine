@@ -37,6 +37,8 @@ interface IParameter {
   readonly name: string;
   readonly type: string;
   readonly optional: boolean;
+  /** `...objects: Object3D[]`: each argument is one element, so the shapes are the element type's. */
+  readonly rest?: boolean;
 }
 interface ICatalogClass {
   readonly name: string;
@@ -113,6 +115,23 @@ const RECIPES: Record<string, (ns: Ns) => Obj> = {
   Float32BufferAttribute: (ns) => neu(ns, "Float32BufferAttribute", new Float32Array(12), 3),
   InstancedBufferAttribute: (ns) => neu(ns, "InstancedBufferAttribute", new Float32Array(16), 4),
   DataTexture: (ns) => neu(ns, "DataTexture", new Uint8Array(16), 2, 2),
+  // A game always hands these their subject: a mixer its root, a spline its points.
+  AnimationMixer: (ns) => neu(ns, "AnimationMixer", neu(ns, "Object3D")),
+  CatmullRomCurve3: (ns) =>
+    neu(ns, "CatmullRomCurve3", [
+      neu(ns, "Vector3", 0, 0, 0),
+      neu(ns, "Vector3", 1, 2, 3),
+      neu(ns, "Vector3", 4, 0, 1),
+    ]),
+  Int8BufferAttribute: (ns) => neu(ns, "Int8BufferAttribute", new Int8Array(12), 3),
+  Int16BufferAttribute: (ns) => neu(ns, "Int16BufferAttribute", new Int16Array(12), 3),
+  Int32BufferAttribute: (ns) => neu(ns, "Int32BufferAttribute", new Int32Array(12), 3),
+  Uint8BufferAttribute: (ns) => neu(ns, "Uint8BufferAttribute", new Uint8Array(12), 3),
+  Uint8ClampedBufferAttribute: (ns) =>
+    neu(ns, "Uint8ClampedBufferAttribute", new Uint8ClampedArray(12), 3),
+  Uint16BufferAttribute: (ns) => neu(ns, "Uint16BufferAttribute", new Uint16Array(12), 3),
+  Uint32BufferAttribute: (ns) => neu(ns, "Uint32BufferAttribute", new Uint32Array(12), 3),
+  Float16BufferAttribute: (ns) => neu(ns, "Float16BufferAttribute", new Uint16Array(12), 3),
 };
 
 const SHAPES: Record<string, readonly IVariant[]> = {
@@ -179,7 +198,9 @@ const SHAPES: Record<string, readonly IVariant[]> = {
     variant("Float32Array", () => new Float32Array(16)),
   ],
 };
-SHAPES["Object3D[]"] = SHAPES.Object3D ?? [];
+SHAPES["Object3D[]"] = (SHAPES.Object3D ?? []).map((one) =>
+  variant(`[${one.label}]`, (ns) => [one.make(ns)]),
+);
 
 /** The shapes one catalog type text admits; a union is the union of its members' shapes. */
 const INTEGER_NAME =
@@ -221,9 +242,8 @@ export function argumentLists(
 ): { label: string; make: (ns: Ns) => unknown[] }[] | null {
   const per: (readonly IVariant[])[] = [];
   for (const parameter of parameters) {
-    const found = shapes(
-      parameter.type === "number" && INTEGER_NAME.test(parameter.name) ? "integer" : parameter.type,
-    );
+    const type = parameter.rest === true ? parameter.type.replace(/\[\]$/u, "") : parameter.type;
+    const found = shapes(type === "number" && INTEGER_NAME.test(parameter.name) ? "integer" : type);
     if (found === null) {
       if (parameter.optional) break; // stop at the first optional parameter we cannot build
       return null;
@@ -265,7 +285,7 @@ function prototypeMethods(instance: object): string[] {
 const SKIP_METHOD =
   /^(load|loadAsync|parse|parseAsync|compileAsync|renderAsync|init|setPath|setResourcePath|setCrossOrigin|setRequestHeader|setWithCredentials|toJSON|fromJSON|customProgramCacheKey|dispatchEvent|onBeforeRender|onAfterRender|onBeforeShadow|onAfterShadow|raycast|updateMorphTargets)$/u;
 const SKIP_CLASS =
-  /(Loader|Renderer|Backend|Node|Pass|Helper|Controls|Audio|Exporter|Generator|Manager|Pipeline|Shader|Storage|Info|Bindings|Library|Utils)$|^(Clock|Timer|Cache|Source|Uniform|ImageBitmapLoader|PropertyBinding|Interpolant|WebGLRenderTarget|RenderTarget|CubeTexture|CubeCamera|VideoTexture|CanvasTexture|CompressedTexture|ArrayCamera|StereoCamera)$/u;
+  /(Loader|Renderer|Backend|Node|Pass|Helper|Controls|Audio|Exporter|Generator|Manager|Pipeline|Shader|Storage|Info|Bindings|Library|Utils)$|^(Material|Light|Curve|Clock|Timer|Cache|Source|Uniform|ImageBitmapLoader|PropertyBinding|Interpolant|WebGLRenderTarget|RenderTarget|CubeTexture|CubeCamera|VideoTexture|CanvasTexture|CompressedTexture|ArrayCamera|StereoCamera)$/u;
 
 function catalogClasses(): Map<string, ICatalogClass> {
   const catalog = JSON.parse(
