@@ -140,9 +140,9 @@ describe("createEngineCatalogPlugin", () => {
     const { error } = await transform(
       root,
       "src/shapes.ts",
-      'import { Mesh } from "three";\nimport {\n  BoxGeometry,\n  TetrahedronGeometry,\n} from "three";\n',
+      'import { Mesh } from "three";\nimport {\n  BoxGeometry,\n  BufferGeometryLoader,\n} from "three";\n',
     );
-    expect(error?.message).toContain("TN_NATIVE_UNCATALOGUED_TETRAHEDRONGEOMETRY");
+    expect(error?.message).toContain("TN_NATIVE_UNCATALOGUED_BUFFERGEOMETRYLOADER");
     expect(error?.message).toContain("src/shapes.ts:4:3");
     expect(error?.loc).toEqual({ file: path.join(root, "src/shapes.ts"), line: 4, column: 2 });
   });
@@ -164,9 +164,9 @@ describe("createEngineCatalogPlugin", () => {
       "src/b.ts",
       [
         `import { ${partial?.name} as Thing, Mesh } from "three";`,
-        'import type { TetrahedronGeometry } from "three";',
+        'import type { BufferGeometryLoader } from "three";',
         'import { type AONode, Vector3 } from "three/webgpu";',
-        '// import { TetrahedronGeometry } from "three";',
+        '// import { BufferGeometryLoader } from "three";',
         "",
       ].join("\n"),
     );
@@ -175,7 +175,7 @@ describe("createEngineCatalogPlugin", () => {
 
   it("checks only the game's own files, not a linked engine package outside its root", async () => {
     const root = await game();
-    const source = 'import { TetrahedronGeometry } from "three";\n';
+    const source = 'import { BufferGeometryLoader } from "three";\n';
     const linked = await transform(root, "../engine/packages/core/dist/index.js", source);
     const installed = await transform(root, "node_modules/@threenative/core/dist/index.js", source);
     expect({ linked, installed }).toEqual({ linked: {}, installed: {} });
@@ -202,7 +202,7 @@ describe("createEngineCatalogPlugin", () => {
       const { error } = await transform(
         root,
         "src/c.ts",
-        'import { TetrahedronGeometry } from "three";\n',
+        'import { BufferGeometryLoader } from "three";\n',
       );
       expect(error).toBeUndefined();
       expect(info.mock.calls.map((call) => String(call[0]))).toEqual([
@@ -220,11 +220,11 @@ describe("createEngineCatalogPlugin", () => {
       const { error, warning } = await transform(
         root,
         "src/d.ts",
-        'import { TetrahedronGeometry } from "three";\n',
+        'import { BufferGeometryLoader } from "three";\n',
         "warn",
       );
       expect(error).toBeUndefined();
-      expect(warning).toContain("TN_NATIVE_UNCATALOGUED_TETRAHEDRONGEOMETRY");
+      expect(warning).toContain("TN_NATIVE_UNCATALOGUED_BUFFERGEOMETRYLOADER");
       expect(String(info.mock.calls[0]?.[0])).toMatch(/^TN_ENGINE_CATALOG: warn/u);
     } finally {
       info.mockRestore();
@@ -261,7 +261,7 @@ describe("createEngineCatalogPlugin", () => {
       expect((await fetch(url)).status).toBe(200);
       await writeFile(
         main,
-        'export const ready = true;\nimport { TetrahedronGeometry } from "three";\nexport const t = TetrahedronGeometry;\n',
+        'export const ready = true;\nimport { BufferGeometryLoader } from "three";\nexport const t = BufferGeometryLoader;\n',
       );
       // The save is the trigger, not the moment Vite is done. Its own watcher handling — drop the
       // cached transform, re-read the file, send the overlay — runs on its own schedule, so a
@@ -276,7 +276,7 @@ describe("createEngineCatalogPlugin", () => {
         { timeout: 20_000 },
       );
       expect(overlay[0]?.message).toContain(
-        'TN_NATIVE_UNCATALOGUED_TETRAHEDRONGEOMETRY: TetrahedronGeometry from "three" is not available on the Wasm engine (src/main.ts:2:10)',
+        'TN_NATIVE_UNCATALOGUED_BUFFERGEOMETRYLOADER: BufferGeometryLoader from "three" is not available on the Wasm engine (src/main.ts:2:10)',
       );
       expect(overlay[0]?.loc).toMatchObject({ line: 2, column: 9 });
     } finally {
@@ -299,11 +299,11 @@ describe("createEngineCatalogPlugin", () => {
         },
       });
     const source =
-      'import { TetrahedronGeometry } from "three";\nexport const t = TetrahedronGeometry;\n';
+      'import { BufferGeometryLoader } from "three";\nexport const t = BufferGeometryLoader;\n';
     const refused = await game();
     await writeFile(path.join(refused, "src/main.ts"), source);
     await expect(run(refused)).rejects.toThrow(
-      /TN_NATIVE_UNCATALOGUED_TETRAHEDRONGEOMETRY: TetrahedronGeometry from "three" .*src\/main\.ts:1:10/u,
+      /TN_NATIVE_UNCATALOGUED_BUFFERGEOMETRYLOADER: BufferGeometryLoader from "three" .*src\/main\.ts:1:10/u,
     );
     const upstream = await game("threejs");
     await writeFile(path.join(upstream, "src/main.ts"), source);
@@ -319,7 +319,7 @@ describe("createEngineCatalogPlugin", () => {
 describe("the Asset Library story frame (PRD-915)", () => {
   it("imports no three name the engine refuses: a code story runs on the game's engine", async () => {
     // `Spherical` blanked every story in a kit (TN_NATIVE_UNBOUND_SPHERICAL) until the engine bound it;
-    // `TetrahedronGeometry` is a name the engine still refuses, so it holds the lock.
+    // `BufferGeometryLoader` is a name the engine still refuses, so it holds the lock (TetrahedronGeometry was one until PRD-960 bound it).
     const source = await readFile(
       path.join(REPO, "packages/create-threenative/src/asset-library/story-frame.ts"),
       "utf8",
@@ -334,9 +334,9 @@ describe("the Asset Library story frame (PRD-915)", () => {
     );
     // The offline list above also refuses names the runtime binds in JS (GridHelper, WebGPURenderer);
     // the real boot (`upstreamRefusals` on a kit) refused only one name then, and this one is the lock now.
-    expect(refusals.has("TetrahedronGeometry")).toBe(true);
+    expect(refusals.has("BufferGeometryLoader")).toBe(true);
     expect(imported.length).toBeGreaterThan(5);
-    expect(imported).not.toContain("TetrahedronGeometry");
+    expect(imported).not.toContain("BufferGeometryLoader");
     // Nor a renderer member the engine refuses: `setAnimationLoop` throws on the Wasm renderer.
     expect(source).not.toContain("setAnimationLoop(");
     // And it resets `info` per frame: the engine's draw count adds up until reset (7 became 3022).

@@ -29,7 +29,7 @@ const names = ["PerspectiveCamera", "Camera", "Object3D", "Mesh", "PlaneGeometry
   "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "InstancedMesh", "Matrix4", "Vector2", "CatmullRomCurve3", "QuadraticBezierCurve3", "TubeGeometry", "Box3", "Plane", "Line3", "Triangle", "Spherical", "Cylindrical",
   "LineCurve", "LineCurve3", "QuadraticBezierCurve", "CubicBezierCurve", "CubicBezierCurve3", "EllipseCurve", "ArcCurve", "SplineCurve", "CurvePath", "AnimationClip",
   "QuaternionKeyframeTrack", "VectorKeyframeTrack", "NumberKeyframeTrack", "AudioListener", "PositionalAudio", "Audio", "Shape", "Path", "ShapeGeometry",
-  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineBasicMaterial", ...constants];
+  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineLoop", "LineBasicMaterial", "Int8BufferAttribute", "Uint8ClampedBufferAttribute", "Int16BufferAttribute", "Uint16BufferAttribute", "Int32BufferAttribute", "Float16BufferAttribute", "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry", ...constants];
 // The value classes and curves the engine binds beside Ray and Plane, answered as plain arrays.
 const probe = (T) => {
   const v3 = (x, y, z) => new T.Vector3(x, y, z);
@@ -96,6 +96,23 @@ check(mesh instanceof THREE.Object3D && mesh.isMesh && mesh.isObject3D, "mesh id
 const segments = new THREE.LineSegments();
 check(segments instanceof THREE.Line && segments instanceof THREE.Object3D && segments.isLineSegments && segments.isLine, "line inheritance");
 check(new THREE.SkinnedMesh() instanceof THREE.Mesh, "skinned inheritance");
+const loop = new THREE.LineLoop();
+check(loop instanceof THREE.Line && loop.isLine && loop.isLineLoop && !loop.isLineSegments && loop.type === "LineLoop", "line loop");
+const fields = new THREE.BufferAttribute(new Float32Array(12), 3);
+fields.version = 5;
+fields.needsUpdate = true;
+fields.normalized = true;
+fields.itemSize = 2;
+check(fields.version === 6 && fields.normalized === true && fields.itemSize === 2 && fields.count === 6, "attribute fields take writes");
+const copiedAttribute = new THREE.BufferAttribute(new Float32Array(3), 1).copy(new THREE.Uint16BufferAttribute([1, 2, 3, 4], 2, true));
+check(JSON.stringify(Array.from(copiedAttribute.array)) === "[1,2,3,4]" && copiedAttribute.itemSize === 2 && copiedAttribute.normalized === true && copiedAttribute.count === 2, "attribute copy");
+check(JSON.stringify(Array.from(new THREE.Int8BufferAttribute([-1, 300], 1).array)) === "[-1,44]" &&
+  JSON.stringify(Array.from(new THREE.Uint8ClampedBufferAttribute([300, -5], 1).array)) === "[255,0]" &&
+  new THREE.Int16BufferAttribute([-32768], 1, true).getX(0) === -1 && new THREE.Int32BufferAttribute([-5], 1).getX(0) === -5 &&
+  new THREE.Float16BufferAttribute([15872, 17024], 1).getX(1) === 3.25, "typed attributes");
+check(new THREE.TetrahedronGeometry(1, 0).getAttribute("position").count === 12 &&
+  new THREE.PolyhedronGeometry([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 2, 3, 1, 2, 3]).getAttribute("position").count === 6 &&
+  new THREE.WireframeGeometry(new THREE.TetrahedronGeometry(1, 0)).getAttribute("position").count === 12, "polyhedra and wireframe");
 check(new THREE.CylinderGeometry() instanceof THREE.BufferGeometry, "geometry inheritance");
 const profile = [[0.055, 0], [0.098, 0], [0.103, 0.025], [0.091, 0.18]];
 const lathe = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 6);

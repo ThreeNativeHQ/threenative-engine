@@ -252,6 +252,7 @@ const FLAGGED_CLASSES = [
   "Sprite",
   "Line",
   "LineSegments",
+  "LineLoop",
   "Points",
   "Camera",
   "PerspectiveCamera",

@@ -74,6 +74,39 @@ export interface IRenderTargetEngine {
   ): Promise<Uint8Array>;
 }
 
+type Listener = (event: { type: string; target?: unknown }) => void;
+const listeners = new WeakMap<object, Map<string, Listener[]>>();
+
+/** three's EventDispatcher (core/EventDispatcher.js, r187): the base the JS-defined layered targets share, as RenderTarget has it. */
+class Dispatcher {
+  addEventListener(type: string, listener: Listener): void {
+    const map = listeners.get(this) ?? new Map<string, Listener[]>();
+    listeners.set(this, map);
+    const list = map.get(type) ?? [];
+    map.set(type, list);
+    if (!list.includes(listener)) list.push(listener);
+  }
+
+  hasEventListener(type: string, listener: Listener): boolean {
+    return listeners.get(this)?.get(type)?.includes(listener) ?? false;
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    const list = listeners.get(this)?.get(type);
+    const at = list?.indexOf(listener) ?? -1;
+    if (at !== -1) list?.splice(at, 1);
+  }
+
+  dispatchEvent(event: { type: string; target?: unknown }): void {
+    const list = listeners.get(this)?.get(event.type);
+    if (list === undefined) return;
+    event.target = this;
+    // A copy, so a listener that removes itself does not skip the next one.
+    for (const listener of list.slice()) listener.call(this, event);
+    event.target = null;
+  }
+}
+
 /** A cube or 3D target's 2D layer target and its layer count (see defineLayeredTargets). */
 const layered = new WeakMap<object, { readonly layer: object; readonly layers: number }>();
 
@@ -412,7 +445,7 @@ export function defineLayeredTargets(
   ) => ICubeFaceCamera;
 
   /** three's CubeRenderTarget(size, options): six square faces, each drawn with `setRenderTarget(target, face)`. */
-  class CubeRenderTarget {
+  class CubeRenderTarget extends Dispatcher {
     readonly isRenderTarget = true;
     readonly isWebGLCubeRenderTarget = true;
     readonly isCubeRenderTarget = true;
@@ -426,6 +459,7 @@ export function defineLayeredTargets(
     readonly #layer: ReturnType<typeof layerTarget>;
 
     constructor(size = 1, options: ITargetOptions = {}) {
+      super();
       this.width = this.height = size;
       this.viewport = new Vector4(0, 0, size, size);
       this.scissor = new Vector4(0, 0, size, size);
@@ -451,11 +485,12 @@ export function defineLayeredTargets(
     dispose(): void {
       this.#layer.dispose();
       this.texture.dispose();
+      this.dispatchEvent({ type: "dispose" });
     }
   }
 
   /** three's RenderTarget3D(width, height, depth, options): `depth` slices, each drawn with `setRenderTarget(target, slice)`. */
-  class RenderTarget3D {
+  class RenderTarget3D extends Dispatcher {
     readonly isRenderTarget = true;
     readonly isRenderTarget3D = true;
     width: number;
@@ -468,6 +503,7 @@ export function defineLayeredTargets(
     readonly #layer: ReturnType<typeof layerTarget>;
 
     constructor(width = 1, height = 1, depth = 1, options: ITargetOptions = {}) {
+      super();
       this.width = width;
       this.height = height;
       this.viewport = new Vector4(0, 0, width, height);
@@ -488,6 +524,7 @@ export function defineLayeredTargets(
     dispose(): void {
       this.#layer.dispose();
       this.texture.dispose();
+      this.dispatchEvent({ type: "dispose" });
     }
   }
 

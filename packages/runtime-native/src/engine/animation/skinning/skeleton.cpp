@@ -560,10 +560,11 @@ std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, st
                 if (mesh.boundingBox) next->boundingBox = std::make_shared<Box3>(*mesh.boundingBox);
                 if (mesh.boundingSphere) next->boundingSphere = std::make_shared<Sphere>(*mesh.boundingSphere);
                 to = std::move(next);
-            } else if (kind == "Line" || kind == "LineSegments") {
+            } else if (kind == "Line" || kind == "LineSegments" || kind == "LineLoop") {
                 // three's Line.copy: the same geometry and material.
                 const auto& line = static_cast<const Line&>(from);
                 if (kind == "Line") to = std::make_shared<Line>(line.geometry, line.material);
+                else if (kind == "LineLoop") to = std::make_shared<LineLoop>(line.geometry, line.material);
                 else to = std::make_shared<LineSegments>(line.geometry, line.material);
             } else if (kind == "SkinnedMesh") {
                 // three's SkinnedMesh.copy: bindMode, both bind matrices and the same skeleton.

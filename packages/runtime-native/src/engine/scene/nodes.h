@@ -143,6 +143,16 @@ public:
 };
 
 /**
+ * three's LineLoop: a Line that closes back to its first vertex. three's WebGPU backend draws it as the same
+ * open line strip a Line is (WebGPUUtils.getPrimitiveTopology has no loop case), so the engine does too.
+ */
+class LineLoop final : public Line {
+public:
+    using Line::Line;
+    [[nodiscard]] std::string_view type() const override { return "LineLoop"; }
+};
+
+/**
  * three's Points: its geometry's `position` vertices drawn as one-pixel points (point-list)
  * through the unlit basic program (PRD-871). WebGPU rasterizes a point primitive at 1 px, so
  * `PointsMaterial.size` and `sizeAttenuation` move no pixel here, exactly as upstream's WebGPU

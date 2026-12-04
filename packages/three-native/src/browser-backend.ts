@@ -1128,6 +1128,12 @@ export function defineBrowserClasses(
           if (method === "copy") {
             shapes.delete(this);
             itemSizes.delete(this);
+            // An attribute copy replaces the engine's array: the game's shadow of the old one is stale.
+            if (attributeClass) {
+              arrays.delete(this);
+              pending.delete(this);
+              dirty.delete(this);
+            }
           } else if (instanceWrite !== undefined) {
             const known = shapes.get(this);
             // The engine creates `instanceColor` on the first setColorAt: a cached null is stale.
@@ -1580,6 +1586,11 @@ export function defineBrowserClasses(
                       shapes.set(this, known);
                     }
                     known.set(property, value);
+                    // The engine reads the same elements in the new grouping: `count` follows them.
+                    if (property === "itemSize") {
+                      itemSizes.set(this, Number(value));
+                      known.delete("count");
+                    }
                   }
                 },
               }

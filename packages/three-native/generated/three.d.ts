@@ -313,7 +313,7 @@ gpuType: AttributeGPUType;
 updateRanges: string;
 version: number;
 normalized: boolean;
-readonly count: number;
+count: number;
 readonly isBufferAttribute: true;
 onUploadCallback: () => void;
   /** callback callback: () => void */
@@ -3972,7 +3972,7 @@ needsUpdate: boolean;
 }
 
 /** Catalog supported: three/ArcCurve. */
-export declare class ArcCurve {
+export declare class ArcCurve extends EllipseCurve {
 constructor();
 aClockwise: boolean;
 aEndAngle: number;
@@ -4302,4 +4302,24 @@ points: Vector2[];
   getUtoTmapping(u: number, distance: number): number;
 
   updateArcLengths(): void;
+}
+
+/** Catalog supported: three/LineLoop. */
+export declare class LineLoop extends Line {
+constructor();
+}
+
+/** Catalog supported: three/PolyhedronGeometry. */
+export declare class PolyhedronGeometry extends BufferGeometry {
+constructor();
+}
+
+/** Catalog supported: three/TetrahedronGeometry. */
+export declare class TetrahedronGeometry extends PolyhedronGeometry {
+constructor();
+}
+
+/** Catalog supported: three/WireframeGeometry. */
+export declare class WireframeGeometry extends BufferGeometry {
+constructor();
 }

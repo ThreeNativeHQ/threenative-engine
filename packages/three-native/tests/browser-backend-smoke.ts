@@ -704,6 +704,151 @@ engine.collect();
     "CurvePath on Wasm",
   );
 }
+// PRD-960 lane D: BufferAttribute's plain fields take writes, copy() replaces the array, the typed and
+// half-float attributes keep three's storage, and LineLoop, the polyhedra, WireframeGeometry and the layered
+// targets' listeners exist. The same calls run on pinned three and on the engine; every answer must be equal.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  type Ctor = new (...args: unknown[]) => Dyn;
+  const names = [
+    "BufferAttribute",
+    "Float32BufferAttribute",
+    "Int8BufferAttribute",
+    "Int16BufferAttribute",
+    "Int32BufferAttribute",
+    "Uint8ClampedBufferAttribute",
+    "Uint16BufferAttribute",
+    "Float16BufferAttribute",
+    "LineLoop",
+    "Line",
+    "TetrahedronGeometry",
+    "PolyhedronGeometry",
+    "WireframeGeometry",
+    "BoxGeometry",
+    "CubeRenderTarget",
+    "RenderTarget3D",
+  ];
+  const web = (await bindWebEngine(createTnAbi, names)) as Record<string, Ctor>;
+  const upstream = (await import(
+    pathToFileURL(
+      createRequire(path.join(import.meta.dirname, "../../core/package.json")).resolve(
+        "three/webgpu",
+      ),
+    ).href
+  )) as Record<string, Ctor>;
+  const probe = (K: Record<string, Ctor>): string => {
+    const out: unknown[] = [];
+    const A = K.BufferAttribute as Ctor;
+    const T = (name: string) => K[name] as Ctor;
+    // Item 2: the fields three leaves writable. `version` is what needsUpdate bumps.
+    const fields = new A(new Float32Array(12), 3);
+    fields.version = 5;
+    out.push(fields.version);
+    fields.needsUpdate = true;
+    out.push(fields.version);
+    fields.normalized = true;
+    out.push(fields.normalized);
+    fields.itemSize = 2;
+    out.push(fields.itemSize);
+    const counted = new A(new Float32Array(12), 3);
+    counted.count = 2;
+    out.push(counted.count);
+    // copy(): the source's array type, items and settings; the copy owns its array.
+    const source = new (T("Uint16BufferAttribute"))([1, 2, 3, 4, 5, 6], 2, true);
+    const copied = new A(new Float32Array(3), 1);
+    out.push(copied.copy(source) === copied);
+    copied.array[0] = 9;
+    out.push([
+      copied.array.constructor.name,
+      Array.from(copied.array),
+      copied.itemSize,
+      copied.normalized,
+      copied.count,
+      Array.from(source.array),
+    ]);
+    // The typed attributes keep the array's own type, and a normalized lane reads back through it.
+    out.push(
+      [
+        new (T("Int8BufferAttribute"))([-1, 300, 5], 1),
+        new (T("Int16BufferAttribute"))([-32768, 16384], 1, true),
+        new (T("Int32BufferAttribute"))([-5, 2 ** 31], 1),
+        new (T("Uint8ClampedBufferAttribute"))([300, -5, 7.5], 1, true),
+      ].map((a) => [a.array.constructor.name, Array.from(a.array), a.getX(0), a.getX(1)]),
+    );
+    const half = new (T("Float16BufferAttribute"))([15872, 49152, 11878], 1);
+    half.setX(1, 3.25);
+    out.push([half.getX(0), half.getX(1), half.getX(2), Array.from(half.array)]);
+    // Item 3 and 4: LineLoop, the polyhedra and the wireframe.
+    const loop = new (T("LineLoop"))();
+    out.push([
+      loop.type,
+      loop.isLine,
+      loop.isLineLoop,
+      loop.isLineSegments === true,
+      loop instanceof (T("Line") as Ctor),
+    ]);
+    const geometry = (g: Dyn) => [
+      g.type,
+      JSON.stringify(Object.entries(g.parameters).sort()), // the engine writes its parameters sorted
+      g.getAttribute("position").count,
+      Array.from(g.getAttribute("position").array),
+      Array.from(g.getAttribute("normal")?.array ?? []),
+    ];
+    out.push(geometry(new (T("TetrahedronGeometry"))(2, 1)));
+    out.push(
+      geometry(
+        new (T("PolyhedronGeometry"))(
+          [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1],
+          [0, 2, 3, 1, 2, 3],
+          1,
+          0,
+        ),
+      ),
+    );
+    const wire = (source: Dyn) => {
+      const g = new (T("WireframeGeometry"))(source);
+      return [
+        g.type,
+        g.getAttribute("position").count,
+        Array.from(g.getAttribute("position").array),
+      ];
+    };
+    out.push(wire(new (T("BoxGeometry"))(1, 1, 1, 1, 1, 1)));
+    out.push(wire(new (T("TetrahedronGeometry"))(1, 0)));
+    // Item 5: a layered target is an event target.
+    for (const make of [
+      () => new (T("CubeRenderTarget"))(4),
+      () => new (T("RenderTarget3D"))(2, 2, 2),
+    ]) {
+      const target = make();
+      const listener = () => {};
+      let fired = 0;
+      target.addEventListener("dispose", listener);
+      target.addEventListener("dispose", () => {
+        fired += 1;
+      });
+      const had = target.hasEventListener("dispose", listener);
+      target.dispose();
+      target.removeEventListener("dispose", listener);
+      out.push([had, fired, target.hasEventListener("dispose", listener)]);
+    }
+    return JSON.stringify(out);
+  };
+  const [got, want] = [probe(web), probe(upstream)];
+  check(
+    got === want,
+    `typed attributes, field writes, copy, LineLoop and polyhedra equal three's:\nweb   ${got}\nthree ${want}`,
+  );
+  // The engine's count is the array's: a count past the end is refused, not stored (three stores any number).
+  const short = new (web.BufferAttribute as Ctor)(new Float32Array(6), 3);
+  let refused = false;
+  try {
+    short.count = 3;
+  } catch {
+    refused = true;
+  }
+  check(refused && short.count === 2, "count past the array's end is refused and the count stays");
+}
 // three's CanvasTexture is the engine's own class (PRD-546): three's Texture defaults (flipped, linear,
 // mipmapped) on the canvas's pixels, and a needsUpdate re-reads the canvas.
 {

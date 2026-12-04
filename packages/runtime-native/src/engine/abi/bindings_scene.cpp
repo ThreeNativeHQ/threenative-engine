@@ -2051,7 +2051,8 @@ std::shared_ptr<BufferGeometry> geometryArg(Store& store, const Value& arg) {
         "BufferGeometry", "PlaneGeometry",  "BoxGeometry",   "SphereGeometry", "CylinderGeometry",
         "ConeGeometry",   "CircleGeometry", "TorusGeometry", "RingGeometry", "RoundedBoxGeometry", "LatheGeometry",
         "TubeGeometry", "ShapeGeometry", "ExtrudeGeometry", "IcosahedronGeometry", "CapsuleGeometry",
-        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry"};
+        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry",
+        "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry"};
     Object* found = store.find(arg);
     if (found == nullptr) throw Unsupported{"argument is not a BufferGeometry"};
     for (const char* cls : kClasses) {
@@ -3157,12 +3158,13 @@ void registerSceneBindings(Registry& classes) {
     registerMesh(classes["Mesh"]);
     registerInstancedMesh(classes["InstancedMesh"]);
     registerBatchedMesh(classes["BatchedMesh"]);
-    for (const char* name : {"Line", "LineSegments"}) {
+    for (const char* name : {"Line", "LineSegments", "LineLoop"}) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
         const bool segments = std::string_view(name) == "LineSegments";
-        line.ctor = [segments](const Args& a, Store& store) {
+        const bool loop = std::string_view(name) == "LineLoop";
+        line.ctor = [segments, loop](const Args& a, Store& store) {
             auto geometry = !a.empty() && a.at(0).kind == Value::Kind::Ref ? geometryArg(store, a.at(0))
                                                                            : std::make_shared<BufferGeometry>();
             auto material = a.size() >= 2 && a.at(1).kind == Value::Kind::Ref ? materialArg(store, a.at(1)) : nullptr;
@@ -3171,6 +3173,7 @@ void registerSceneBindings(Registry& classes) {
                 material->lineMaterial = true;
             }
             if (segments) return std::static_pointer_cast<void>(std::make_shared<LineSegments>(geometry, material));
+            if (loop) return std::static_pointer_cast<void>(std::make_shared<LineLoop>(geometry, material));
             return std::static_pointer_cast<void>(std::make_shared<Line>(geometry, material));
         };
     }

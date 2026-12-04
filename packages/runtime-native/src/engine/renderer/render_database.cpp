@@ -1126,7 +1126,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         if (!lightsOnly && type == "Mesh" && !static_cast<const Mesh&>(object).materials.empty()) {
             projectGroups(static_cast<const Mesh&>(object), camera, items, lights, excluded);
         } else if (!lightsOnly && (type == "Mesh" || type == "InstancedMesh" || type == "SkinnedMesh" || type == "Sprite" || type == "Line" ||
-            type == "LineSegments" || type == "Points")) {
+            type == "LineSegments" || type == "LineLoop" || type == "Points")) {
             const auto& mesh = static_cast<const Mesh&>(object);
             bool reflectorSkip = false;
             if (reflecting_ && activeReflector_) {
@@ -1340,9 +1340,9 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             d.instanceCount = static_cast<uint32_t>(
                                 std::min<uint64_t>(instanced.count, instanced.instanceMatrix->count()));
                         }
-                        if (type == "Line" || type == "LineSegments") {
+                        if (type == "Line" || type == "LineSegments" || type == "LineLoop") {
                             DrawItem& d = items.back();
-                            d.topology = type == "Line" ? WGPUPrimitiveTopology_LineStrip : WGPUPrimitiveTopology_LineList;
+                            d.topology = type == "LineSegments" ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_LineStrip;
                             d.castShadow = false;  // ponytail: three's shadow pass draws lines; no corpus line casts one
                             if (!mainPass) items.pop_back();
                         }

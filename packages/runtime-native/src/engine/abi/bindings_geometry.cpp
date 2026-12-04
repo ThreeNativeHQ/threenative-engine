@@ -51,7 +51,8 @@ BufferGeometry& geometryArg(Store& store, const Value& arg) {
         "BufferGeometry", "PlaneGeometry",  "BoxGeometry",   "SphereGeometry", "CylinderGeometry",
         "ConeGeometry",   "CircleGeometry", "TorusGeometry", "RingGeometry", "RoundedBoxGeometry", "LatheGeometry",
         "TubeGeometry", "ShapeGeometry", "ExtrudeGeometry", "IcosahedronGeometry", "CapsuleGeometry",
-        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry"};
+        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry",
+        "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry"};
     Object* found = store.find(arg);
     if (found == nullptr) throw Unsupported{"argument is not a BufferGeometry"};
     for (const char* cls : kClasses) {
@@ -365,15 +366,16 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         const bool normalized = a.size() > 2 && flag(a.at(2));
         // The typed array it was given decides the storage, as three keeps the array it is handed.
         const std::string& array = a.empty() ? std::string() : a.at(0).text;
-        const Scalar scalar = array == "Uint8Array"    ? Scalar::U8
+        // Uint8ClampedArray stores as U8: its clamping is a write-time rule, and the values it holds are bytes.
+        const Scalar scalar = array == "Int8Array"      ? Scalar::I8
+                              : array == "Uint8Array" || array == "Uint8ClampedArray" ? Scalar::U8
+                              : array == "Int16Array"  ? Scalar::I16
                               : array == "Uint16Array" ? Scalar::U16
+                              : array == "Int32Array"  ? Scalar::I32
                               : array == "Uint32Array" ? Scalar::U32
                                                        : Scalar::F32;
         // A typed array whose storage is its own type is copied as it is; any other is read as numbers.
-        const bool same = array == (scalar == Scalar::U8    ? "Uint8Array"
-                                    : scalar == Scalar::U16 ? "Uint16Array"
-                                    : scalar == Scalar::U32 ? "Uint32Array"
-                                                            : "Float32Array");
+        const bool same = scalar != Scalar::F32 || array == "Float32Array";
         // A count with no bytes or numbers: the caller writes the contents later (tnw_attribute_defer).
         const double deferred = list && bytes.empty() && a.at(0).numbers.empty() ? a.at(0).number : 0;
         if (deferred > 0 && !same) throw Unsupported{"deferred contents need storage of the array's own type"};
@@ -399,6 +401,25 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
     b.getters["count"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->count())); };
     b.getters["itemSize"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->itemSize)); };
     b.getters["normalized"] = [](void* self) { return Value::of(as<BufferAttribute>(self)->normalized); };
+    // Plain fields in three. The array is the engine's, so `count` can only shrink what is drawn, and
+    // `itemSize` regroups the elements (and resets `count`, which follows the array).
+    b.setters["count"] = [](void* self, const Value& v) {
+        auto& attribute = *as<BufferAttribute>(self);
+        const double items = number(v);
+        if (!(items >= 0) || items != std::floor(items) ||
+            items > static_cast<double>(attribute.store->count() / static_cast<uint64_t>(attribute.itemSize)))
+            throw Unsupported{"count must be an integer from 0 to the items the array holds"};
+        attribute.setCount(static_cast<uint64_t>(items));
+    };
+    b.setters["itemSize"] = [](void* self, const Value& v) {
+        const double size = number(v);
+        if (!(size >= 1 && size <= 65536) || size != std::floor(size)) throw Unsupported{"itemSize must be a positive integer"};
+        as<BufferAttribute>(self)->setItemSize(static_cast<int>(size));
+    };
+    b.setters["normalized"] = [](void* self, const Value& v) {
+        if (v.kind != Value::Kind::Bool) throw Unsupported{"normalized must be a boolean"};
+        as<BufferAttribute>(self)->normalized = v.flag;
+    };
     b.getters["__shape"] = [](void* self) { return shapeOf(*as<BufferAttribute>(self)); };
     b.getters["usage"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->usage)); };
     // three's usage is a hint the WebGPU backend keeps and the engine uploads on needsUpdate either
@@ -416,6 +437,13 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
     };
     b.getters["gpuType"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->gpuType)); };
     b.getters["version"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->version())); };
+    // three's version is a plain counter that needsUpdate bumps; the engine's is an unsigned 32-bit one.
+    b.setters["version"] = [](void* self, const Value& v) {
+        const double version = number(v);
+        if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
+            throw Unsupported{"version must be an integer from 0 to 4294967295"};
+        as<BufferAttribute>(self)->store->setVersion(static_cast<uint32_t>(version));
+    };
     b.getters["updateRanges"] = [](void* self) { return updateRangesJson(*as<BufferAttribute>(self)); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<BufferAttribute>(self)->id)); };
     b.getters["name"] = [](void* self) { return string(as<BufferAttribute>(self)->name); };
@@ -425,6 +453,12 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
     };
     b.setters["needsUpdate"] = [](void* self, const Value& v) {
         if (flag(v)) as<BufferAttribute>(self)->setNeedsUpdate();
+    };
+
+    // three's copy(source): this attribute takes a copy of the source's array and settings.
+    b.methods["copy"] = [](void* self, const Args& a, Store& store) {
+        as<BufferAttribute>(self)->copy(attributeArg(store, a.at(0)));
+        return chain();
     };
 
     // three's clone(): an attribute of the same class holding a copy of the array.
@@ -933,6 +967,45 @@ void registerGeometryGenerators(Registry& classes) {
     registerGenerator(classes, "OctahedronGeometry", [](const Args& a) {
         return makeOctahedronGeometry(optional(a, 0, 1), optional(a, 1, 0));
     });
+    registerGenerator(classes, "TetrahedronGeometry", [](const Args& a) {
+        return makeTetrahedronGeometry(optional(a, 0, 1), optional(a, 1, 0));
+    });
+    // three's PolyhedronGeometry(vertices, indices, radius, detail): flat arrays, three numbers a vertex and
+    // three indices a face. three reads NaN for a short array or an index past the vertices; the engine refuses it.
+    registerGenerator(classes, "PolyhedronGeometry", [](const Args& a) {
+        const auto listOf = [&a](size_t at) {
+            static const std::vector<double> none;
+            return a.size() > at && a.at(at).kind == Value::Kind::Numbers ? a.at(at).numbers : none;
+        };
+        const std::vector<double> vertices = listOf(0), faces = listOf(1);
+        if (vertices.size() % 3 != 0 || faces.size() % 3 != 0)
+            throw Unsupported{"PolyhedronGeometry needs vertices and indices in groups of three"};
+        std::vector<uint32_t> indices;
+        for (const double index : faces) {
+            if (!(index >= 0 && index < static_cast<double>(vertices.size() / 3)) || index != std::floor(index))
+                throw Unsupported{"PolyhedronGeometry has an index that names no vertex"};
+            indices.push_back(static_cast<uint32_t>(index));
+        }
+        auto geometry = makePolyhedronGeometry(vertices, indices, optional(a, 2, 1), optional(a, 3, 0));
+        const auto json = [](const std::vector<double>& values) {
+            std::string out = "[";
+            for (size_t i = 0; i < values.size(); ++i) out += (i ? "," : "") + jsNumber(values[i]);
+            return out + "]";
+        };
+        geometry->parameters["vertices"] = json(vertices);
+        geometry->parameters["indices"] = json(faces);
+        return geometry;
+    });
+    // three's WireframeGeometry(geometry): the edges of the geometry's triangles, each once, drawn as lines.
+    ClassBinding& wireframe = classes["WireframeGeometry"];
+    registerBufferGeometry(wireframe);
+    wireframe.ctor = [](const Args& a, Store& store) {
+        if (a.empty() || a.at(0).kind == Value::Kind::Undefined || a.at(0).kind == Value::Kind::Null)
+            return std::static_pointer_cast<void>(makeWireframeGeometry(nullptr));
+        const BufferGeometry& source = geometryArg(store, a.at(0));
+        if (!source.getAttribute("position")) throw Unsupported{"WireframeGeometry needs a geometry with a position attribute"};
+        return std::static_pointer_cast<void>(makeWireframeGeometry(&source));
+    };
     registerGenerator(classes, "TorusGeometry", [](const Args& a) {
         return makeTorusGeometry(optional(a, 0, 1), optional(a, 1, 0.4), optional(a, 2, 12),
                                  optional(a, 3, 48), optional(a, 4, 6.283185307179586),
