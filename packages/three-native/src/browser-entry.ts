@@ -45,6 +45,7 @@ import { defineGridHelper } from "./grid-helper.js";
 import { withMathUtilsExtras } from "./math-utils.js";
 import {
   Material,
+  defineClassStatics,
   defineObjectSurface,
   defineReleaseNoops,
   defineTypeFlags,
@@ -217,6 +218,7 @@ export async function bindWebEngine(
     ...withTextureSources(classes, runtime),
     ...tsl?.exports,
   };
+  defineClassStatics(bound);
   bound.RendererUtils = defineRendererUtils(classes.Color as never);
   bound.Material = Material;
   bound.ShadowBaseNode = ShadowBaseNode;

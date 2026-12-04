@@ -7,6 +7,27 @@
 let seed = 1234567;
 const lerp = (x: number, y: number, t: number): number => (1 - t) * x + t * y;
 const euclideanModulo = (n: number, m: number): number => ((n % m) + m) % m;
+const lut = Array.from({ length: 256 }, (_, i) => (i < 16 ? "0" : "") + i.toString(16));
+
+function normalizationScale(array: { constructor: unknown }): number | undefined {
+  switch (array.constructor) {
+    case Uint32Array:
+      return 4294967295.0;
+    case Uint16Array:
+      return 65535.0;
+    case Uint8Array:
+    case Uint8ClampedArray:
+      return 255.0;
+    case Int32Array:
+      return 2147483647.0;
+    case Int16Array:
+      return 32767.0;
+    case Int8Array:
+      return 127.0;
+    default:
+      return undefined;
+  }
+}
 
 export const mathUtilsExtras = {
   // quality-allow: three's MathUtils constant names.
@@ -15,6 +36,20 @@ export const mathUtilsExtras = {
   // quality-allow: three's MathUtils constant names.
   // biome-ignore lint/style/useNamingConvention: three's constant names.
   RAD2DEG: 180 / Math.PI,
+  generateUUID(): string {
+    const d0 = (Math.random() * 0xffffffff) | 0;
+    const d1 = (Math.random() * 0xffffffff) | 0;
+    const d2 = (Math.random() * 0xffffffff) | 0;
+    const d3 = (Math.random() * 0xffffffff) | 0;
+    return (
+      `${lut[d0 & 0xff]}${lut[(d0 >> 8) & 0xff]}${lut[(d0 >> 16) & 0xff]}${lut[(d0 >> 24) & 0xff]}-` +
+      `${lut[d1 & 0xff]}${lut[(d1 >> 8) & 0xff]}-` +
+      `${lut[((d1 >> 16) & 0x0f) | 0x40]}${lut[(d1 >> 24) & 0xff]}-` +
+      `${lut[(d2 & 0x3f) | 0x80]}${lut[(d2 >> 8) & 0xff]}-` +
+      `${lut[(d2 >> 16) & 0xff]}${lut[(d2 >> 24) & 0xff]}` +
+      `${lut[d3 & 0xff]}${lut[(d3 >> 8) & 0xff]}${lut[(d3 >> 16) & 0xff]}${lut[(d3 >> 24) & 0xff]}`
+    ).toLowerCase();
+  },
   mapLinear: (x: number, a1: number, a2: number, b1: number, b2: number): number =>
     b1 + ((x - a1) * (b2 - b1)) / (a2 - a1),
   inverseLerp: (x: number, y: number, value: number): number =>
@@ -52,6 +87,58 @@ export const mathUtilsExtras = {
   isPowerOfTwo: (value: number): boolean => (value & (value - 1)) === 0 && value !== 0,
   ceilPowerOfTwo: (value: number): number => 2 ** Math.ceil(Math.log(value) / Math.LN2),
   floorPowerOfTwo: (value: number): number => 2 ** Math.floor(Math.log(value) / Math.LN2),
+  setQuaternionFromProperEuler(
+    q: { set(x: number, y: number, z: number, w: number): unknown },
+    a: number,
+    b: number,
+    c: number,
+    order: string,
+  ): void {
+    const c2 = Math.cos(b / 2);
+    const s2 = Math.sin(b / 2);
+    const c13 = Math.cos((a + c) / 2);
+    const s13 = Math.sin((a + c) / 2);
+    const c1Minus3 = Math.cos((a - c) / 2);
+    const s1Minus3 = Math.sin((a - c) / 2);
+    const c31 = Math.cos((c - a) / 2);
+    const s31 = Math.sin((c - a) / 2);
+    switch (order) {
+      case "XYX":
+        q.set(c2 * s13, s2 * c1Minus3, s2 * s1Minus3, c2 * c13);
+        break;
+      case "YZY":
+        q.set(s2 * s1Minus3, c2 * s13, s2 * c1Minus3, c2 * c13);
+        break;
+      case "ZXZ":
+        q.set(s2 * c1Minus3, s2 * s1Minus3, c2 * s13, c2 * c13);
+        break;
+      case "XZX":
+        q.set(c2 * s13, s2 * s31, s2 * c31, c2 * c13);
+        break;
+      case "YXY":
+        q.set(s2 * c31, c2 * s13, s2 * s31, c2 * c13);
+        break;
+      case "ZYZ":
+        q.set(s2 * s31, s2 * c31, c2 * s13, c2 * c13);
+        break;
+      default:
+        console.warn(
+          `MathUtils: .setQuaternionFromProperEuler() encountered an unknown order: ${order}`,
+        );
+    }
+  },
+  denormalize(value: number, array: { constructor: unknown }): number {
+    if (array.constructor === Float32Array) return value;
+    const scale = normalizationScale(array);
+    if (scale === undefined) throw new Error("THREE.MathUtils: Invalid component type.");
+    return Math.max(value / scale, -1.0);
+  },
+  normalize(value: number, array: { constructor: unknown }): number {
+    if (array.constructor === Float32Array) return value;
+    const scale = normalizationScale(array);
+    if (scale === undefined) throw new Error("THREE.MathUtils: Invalid component type.");
+    return Math.round(value * scale);
+  },
 };
 
 /** The engine's MathUtils class with the extras on each instance, which is how three's namespace binds. */

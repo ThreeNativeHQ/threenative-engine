@@ -309,3 +309,188 @@ export function defineTypeFlags(classes: Readonly<Record<string, unknown>>): voi
       });
   }
 }
+
+interface IVec3Like {
+  x: number;
+  y: number;
+  z: number;
+  set(x: number, y: number, z: number): unknown;
+  subVectors(a: IVec3Like, b: IVec3Like): IVec3Like;
+  cross(v: IVec3Like): IVec3Like;
+  dot(v: IVec3Like): number;
+  lengthSq(): number;
+  multiplyScalar(s: number): IVec3Like;
+}
+interface IInterpTarget {
+  x: number;
+  y: number;
+  z?: number;
+  w?: number;
+  setScalar(s: number): unknown;
+  addScaledVector(v: unknown, s: number): unknown;
+}
+interface IVec4Scratch {
+  setScalar(s: number): unknown;
+  fromBufferAttribute(attr: unknown, index: number): unknown;
+}
+
+function defineTriangleStatics(
+  triangle: Record<string, unknown>,
+  Vec3: new (x?: number, y?: number, z?: number) => IVec3Like,
+  Vec4?: new () => IVec4Scratch,
+): void {
+  const v0 = new Vec3();
+  const v1 = new Vec3();
+  const v2 = new Vec3();
+  const v3 = new Vec3();
+  const v40 = Vec4 !== undefined ? new Vec4() : undefined;
+  const v41 = Vec4 !== undefined ? new Vec4() : undefined;
+  const v42 = Vec4 !== undefined ? new Vec4() : undefined;
+
+  const getBarycoord = (
+    point: IVec3Like,
+    a: IVec3Like,
+    b: IVec3Like,
+    c: IVec3Like,
+    target: IVec3Like,
+  ): IVec3Like | null => {
+    v0.subVectors(c, a);
+    v1.subVectors(b, a);
+    v2.subVectors(point, a);
+    const dot00 = v0.dot(v0);
+    const dot01 = v0.dot(v1);
+    const dot02 = v0.dot(v2);
+    const dot11 = v1.dot(v1);
+    const dot12 = v1.dot(v2);
+    const denom = dot00 * dot11 - dot01 * dot01;
+    if (denom === 0) {
+      target.set(0, 0, 0);
+      return null;
+    }
+    const invDenom = 1 / denom;
+    const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+    const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+    target.set(1 - u - v, v, u);
+    return target;
+  };
+
+  triangle.getNormal ??= (a: IVec3Like, b: IVec3Like, c: IVec3Like, target: IVec3Like) => {
+    target.subVectors(c, b);
+    v0.subVectors(a, b);
+    target.cross(v0);
+    const lenSq = target.lengthSq();
+    return lenSq > 0 ? target.multiplyScalar(1 / Math.sqrt(lenSq)) : target.set(0, 0, 0);
+  };
+  triangle.getBarycoord ??= getBarycoord;
+  triangle.containsPoint ??= (point: IVec3Like, a: IVec3Like, b: IVec3Like, c: IVec3Like) => {
+    if (getBarycoord(point, a, b, c, v3) === null) return false;
+    return v3.x >= 0 && v3.y >= 0 && v3.x + v3.y <= 1;
+  };
+  triangle.getInterpolation ??= (
+    point: IVec3Like,
+    p1: IVec3Like,
+    p2: IVec3Like,
+    p3: IVec3Like,
+    a1: unknown,
+    a2: unknown,
+    a3: unknown,
+    target: IInterpTarget,
+  ) => {
+    if (getBarycoord(point, p1, p2, p3, v3) === null) {
+      target.x = 0;
+      target.y = 0;
+      if ("z" in target) target.z = 0;
+      if ("w" in target) target.w = 0;
+      return null;
+    }
+    target.setScalar(0);
+    target.addScaledVector(a1, v3.x);
+    target.addScaledVector(a2, v3.y);
+    target.addScaledVector(a3, v3.z);
+    return target;
+  };
+  if (v40 !== undefined && v41 !== undefined && v42 !== undefined) {
+    triangle.getInterpolatedAttribute ??= (
+      attr: unknown,
+      i1: number,
+      i2: number,
+      i3: number,
+      barycoord: IVec3Like,
+      target: IInterpTarget,
+    ) => {
+      v40.setScalar(0);
+      v41.setScalar(0);
+      v42.setScalar(0);
+      v40.fromBufferAttribute(attr, i1);
+      v41.fromBufferAttribute(attr, i2);
+      v42.fromBufferAttribute(attr, i3);
+      target.setScalar(0);
+      target.addScaledVector(v40, barycoord.x);
+      target.addScaledVector(v41, barycoord.y);
+      target.addScaledVector(v42, barycoord.z);
+      return target;
+    };
+  }
+  triangle.isFrontFacing ??= (a: IVec3Like, b: IVec3Like, c: IVec3Like, direction: IVec3Like) => {
+    v0.subVectors(c, b);
+    v1.subVectors(a, b);
+    return v0.cross(v1).dot(direction) < 0;
+  };
+}
+
+/**
+ * Attaches three@0.187 class statics (`Triangle.*`, `Object3D.DEFAULT_*`, `AnimationClip.findByName`,
+ * `Texture.DEFAULT_*`) to bound engine constructors.
+ */
+export function defineClassStatics(classes: Readonly<Record<string, unknown>>): void {
+  const Vec3 = classes.Vector3 as
+    | (new (
+        x?: number,
+        y?: number,
+        z?: number,
+      ) => IVec3Like)
+    | undefined;
+  const Vec4 = classes.Vector4 as (new () => IVec4Scratch) | undefined;
+
+  if (typeof classes.Object3D === "function" && Vec3 !== undefined) {
+    const object3D = classes.Object3D as unknown as Record<string, unknown>;
+    object3D.DEFAULT_UP ??= new Vec3(0, 1, 0);
+    object3D.DEFAULT_MATRIX_AUTO_UPDATE ??= true;
+    object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE ??= true;
+  }
+
+  if (typeof classes.AnimationClip === "function") {
+    const clip = classes.AnimationClip as unknown as Record<string, unknown>;
+    clip.findByName ??= (
+      objectOrClipArray:
+        | readonly { name?: string }[]
+        | {
+            animations?: readonly { name?: string }[];
+            geometry?: { animations?: readonly { name?: string }[] };
+          },
+      name: string,
+    ) => {
+      const list = Array.isArray(objectOrClipArray)
+        ? objectOrClipArray
+        : (() => {
+            const holder = objectOrClipArray as {
+              animations?: readonly { name?: string }[];
+              geometry?: { animations?: readonly { name?: string }[] };
+            };
+            return holder.geometry?.animations ?? holder.animations ?? [];
+          })();
+      for (const item of list) if (item.name === name) return item;
+      return null;
+    };
+  }
+
+  if (typeof classes.Texture === "function") {
+    const texture = classes.Texture as unknown as Record<string, unknown>;
+    if (!("DEFAULT_IMAGE" in texture)) texture.DEFAULT_IMAGE = null;
+    texture.DEFAULT_MAPPING ??= 300; // UVMapping
+    texture.DEFAULT_ANISOTROPY ??= 1;
+  }
+
+  if (typeof classes.Triangle === "function" && Vec3 !== undefined)
+    defineTriangleStatics(classes.Triangle as unknown as Record<string, unknown>, Vec3, Vec4);
+}

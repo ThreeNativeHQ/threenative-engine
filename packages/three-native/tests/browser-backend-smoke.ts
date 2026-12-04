@@ -2744,4 +2744,123 @@ if (runtime.tsl !== undefined) {
     "BufferGeometry clone/copy copies userData reference (three@0.187)",
   );
 }
+// PRD-960 blind-spot fixes: MathUtils extras, Vector3 spherical/cylindrical setters, and class statics.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AnimationClip",
+    "BufferAttribute",
+    "Cylindrical",
+    "Group",
+    "MathUtils",
+    "Object3D",
+    "Quaternion",
+    "Spherical",
+    "Texture",
+    "Triangle",
+    "Vector2",
+    "Vector3",
+    "Vector4",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+  const M = web.MathUtils as Dyn;
+  const uuid1 = M.generateUUID();
+  const uuid2 = M.generateUUID();
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  const properQ = make("Quaternion");
+  M.setQuaternionFromProperEuler(properQ, 0.2, 0.4, 0.6, "ZYZ");
+  check(
+    uuidRe.test(uuid1) &&
+      uuidRe.test(uuid2) &&
+      uuid1 !== uuid2 &&
+      M.denormalize(255, new Uint8Array(1)) === 1 &&
+      M.denormalize(-128, new Int8Array(1)) === -1 &&
+      M.denormalize(0.5, new Float32Array(1)) === 0.5 &&
+      M.normalize(1, new Uint8Array(1)) === 255 &&
+      M.normalize(0.5, new Uint16Array(1)) === 32768 &&
+      M.normalize(0.5, new Float32Array(1)) === 0.5 &&
+      Math.abs(properQ.x - 0.039469502998557456) < 1e-12 &&
+      Math.abs(properQ.y - 0.19470917115432523) < 1e-12 &&
+      Math.abs(properQ.z - 0.3816559020950483) < 1e-12 &&
+      Math.abs(properQ.w - 0.90270109637546) < 1e-12,
+    "MathUtils generateUUID, normalize, denormalize and setQuaternionFromProperEuler match three@0.187",
+  );
+
+  const fromSph = make("Vector3").setFromSpherical(make("Spherical", 5, Math.PI / 3, Math.PI / 4));
+  const fromCyl = make("Vector3").setFromCylindrical(make("Cylindrical", 3, Math.PI / 6, 4));
+  check(
+    Math.abs(fromSph.x - 3.0618621784789726) < 1e-12 &&
+      Math.abs(fromSph.y - 2.5) < 1e-12 &&
+      Math.abs(fromSph.z - 3.0618621784789726) < 1e-12 &&
+      Math.abs(fromCyl.x - 1.5) < 1e-12 &&
+      Math.abs(fromCyl.y - 4) < 1e-12 &&
+      Math.abs(fromCyl.z - 2.598076211353316) < 1e-12,
+    "Vector3.setFromSpherical and setFromCylindrical match three@0.187",
+  );
+
+  const Tri = web.Triangle as Dyn;
+  const ta = make("Vector3", 0, 0, 0);
+  const tb = make("Vector3", 2, 0, 0);
+  const tc = make("Vector3", 0, 2, 0);
+  const normal = make("Vector3");
+  const bary = make("Vector3");
+  const interp = make("Vector2");
+  const attrTarget = make("Vector4");
+  const attr = make("BufferAttribute", new Float32Array([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1]), 4);
+  check(
+    Tri.getNormal(ta, tb, tc, normal) === normal &&
+      normal.x === 0 &&
+      normal.y === 0 &&
+      normal.z === 1 &&
+      Tri.getBarycoord(make("Vector3", 0.5, 0.5, 0), ta, tb, tc, bary) === bary &&
+      bary.x === 0.5 &&
+      bary.y === 0.25 &&
+      bary.z === 0.25 &&
+      Tri.getBarycoord(ta, ta, ta, ta, make("Vector3")) === null &&
+      Tri.containsPoint(make("Vector3", 0.5, 0.5, 0), ta, tb, tc) === true &&
+      Tri.containsPoint(make("Vector3", 3, 3, 0), ta, tb, tc) === false &&
+      Tri.getInterpolation(
+        make("Vector3", 0.5, 0.5, 0),
+        ta,
+        tb,
+        tc,
+        make("Vector2", 1, 0),
+        make("Vector2", 0, 1),
+        make("Vector2", 1, 1),
+        interp,
+      ) === interp &&
+      interp.x === 0.75 &&
+      interp.y === 0.5 &&
+      Tri.getInterpolatedAttribute(attr, 0, 1, 2, bary, attrTarget) === attrTarget &&
+      Math.abs(attrTarget.x - 0.5) < 1e-6 &&
+      Math.abs(attrTarget.y - 0.25) < 1e-6 &&
+      Math.abs(attrTarget.z - 0.25) < 1e-6 &&
+      Tri.isFrontFacing(ta, tb, tc, make("Vector3", 0, 0, -1)) === true &&
+      Tri.isFrontFacing(ta, tb, tc, make("Vector3", 0, 0, 1)) === false,
+    "Triangle static helpers match three@0.187",
+  );
+
+  const O3D = web.Object3D as Dyn;
+  const Clip = web.AnimationClip as Dyn;
+  const Tex = web.Texture as Dyn;
+  const c1 = make("AnimationClip", "walk", 1, []);
+  const c2 = make("AnimationClip", "run", 2, []);
+  const holder = make("Group");
+  holder.animations = [c1, c2];
+  check(
+    O3D.DEFAULT_UP.x === 0 &&
+      O3D.DEFAULT_UP.y === 1 &&
+      O3D.DEFAULT_UP.z === 0 &&
+      O3D.DEFAULT_MATRIX_AUTO_UPDATE === true &&
+      O3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE === true &&
+      Clip.findByName([c1, c2], "run") === c2 &&
+      Clip.findByName(holder, "walk") === c1 &&
+      Clip.findByName([c1], "missing") === null &&
+      Tex.DEFAULT_IMAGE === null &&
+      Tex.DEFAULT_MAPPING === 300 &&
+      Tex.DEFAULT_ANISOTROPY === 1,
+    "Object3D, AnimationClip and Texture class statics match three@0.187",
+  );
+}
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");
