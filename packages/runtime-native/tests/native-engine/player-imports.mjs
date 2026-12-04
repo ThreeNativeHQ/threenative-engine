@@ -26,9 +26,37 @@ const constants = ["ACESFilmicToneMapping", "AgXToneMapping", "NeutralToneMappin
   "LessEqualCompare", "GreaterEqualCompare", "CustomToneMapping", "AlwaysDepth", "VSMShadowMap"];
 const names = ["PerspectiveCamera", "Camera", "Object3D", "Mesh", "PlaneGeometry", "MeshStandardMaterial",
   "SkinnedMesh", "CylinderGeometry", "BufferGeometry", "Float32BufferAttribute", "BufferAttribute",
-  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "InstancedMesh", "Matrix4", "Vector2", "CatmullRomCurve3", "QuadraticBezierCurve3", "TubeGeometry", "AnimationClip",
+  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "InstancedMesh", "Matrix4", "Vector2", "CatmullRomCurve3", "QuadraticBezierCurve3", "TubeGeometry", "Box3", "Plane", "Line3", "Triangle", "Spherical", "Cylindrical",
+  "LineCurve", "LineCurve3", "QuadraticBezierCurve", "CubicBezierCurve", "CubicBezierCurve3", "EllipseCurve", "ArcCurve", "SplineCurve", "CurvePath", "AnimationClip",
   "QuaternionKeyframeTrack", "VectorKeyframeTrack", "NumberKeyframeTrack", "AudioListener", "PositionalAudio", "Audio", "Shape", "Path", "ShapeGeometry",
-  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineBasicMaterial", ...constants];
+  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineLoop", "LineBasicMaterial", "Int8BufferAttribute", "Uint8ClampedBufferAttribute", "Int16BufferAttribute", "Uint16BufferAttribute", "Int32BufferAttribute", "Float16BufferAttribute", "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry", ...constants];
+// The value classes and curves the engine binds beside Ray and Plane, answered as plain arrays.
+const probe = (T) => {
+  const v3 = (x, y, z) => new T.Vector3(x, y, z);
+  const v2 = (x, y) => new T.Vector2(x, y);
+  const at = (p) => (p === null ? null : "z" in p ? [p.x, p.y, p.z] : [p.x, p.y]);
+  const line = new T.Line3(v3(1, 2, 3), v3(4, 6, 3));
+  const plane = new T.Plane(v3(0, 1, 0), -1);
+  const triangle = new T.Triangle(v3(0, 0, 0), v3(2, 0, 0), v3(0, 2, 0));
+  const spherical = new T.Spherical().setFromVector3(v3(1, 2, 3));
+  const cylindrical = new T.Cylindrical().setFromVector3(v3(1, 2, 3));
+  const path = new T.CurvePath();
+  path.add(new T.LineCurve(v2(0, 0), v2(2, 0)));
+  path.add(new T.QuadraticBezierCurve(v2(2, 0), v2(3, 1), v2(2, 2)));
+  const curves = [new T.LineCurve(v2(1, 2), v2(5, -3)), new T.QuadraticBezierCurve(v2(0, 0), v2(1, 3), v2(4, 0)),
+    new T.CubicBezierCurve(v2(0, 0), v2(1, 3), v2(3, 3), v2(4, 0)), new T.EllipseCurve(1, 2, 3, 2, 0.2, 4.1, false, 0.5),
+    new T.ArcCurve(1, 1, 2, 0, Math.PI, false), new T.SplineCurve([v2(0, 0), v2(1, 2), v2(3, 1), v2(4, 4)]),
+    new T.LineCurve3(v3(1, 2, 3), v3(-4, 5, 6)), new T.CubicBezierCurve3(v3(0, 0, 0), v3(1, 3, 1), v3(3, 3, -1), v3(4, 0, 2)), path];
+  return [line.distance(), at(line.at(0.25, v3(0, 0, 0))), line.closestPointToPointParameter(v3(2, 2, 2), true),
+    at(plane.intersectLine(new T.Line3(v3(0, 0, 0), v3(0, 3, 0)), v3(0, 0, 0))), plane.intersectsLine(line),
+    triangle.getArea(), at(triangle.getBarycoord(v3(0.5, 0.5, 0), v3(0, 0, 0))), triangle.containsPoint(v3(3, 3, 0)),
+    at(triangle.getInterpolation(v3(0.5, 0.5, 0), v2(1, 0), v2(0, 1), v2(1, 1), v2(0, 0))),
+    at(triangle.closestPointToPoint(v3(3, -1, 0), v3(0, 0, 0))),
+    triangle.intersectsBox(new T.Box3(v3(0.2, 0.2, -1), v3(0.4, 0.4, 1))), triangle.intersectsBox(new T.Box3(v3(5, 5, 5), v3(6, 6, 6))),
+    spherical.radius, spherical.phi, spherical.theta, cylindrical.radius, cylindrical.theta, cylindrical.y,
+    ...curves.map((curve) => [curve.type, at(curve.getPoint(0.5)), curve.getLength(), at(curve.clone().getPoint(0.25))]),
+    at(path.getPoint(0.3)), path.getCurveLengths(), path.curves.length, new T.CurvePath().getPoint(0.5)];
+};
 const panel = (T) => {
   const shape = new T.Shape();
   shape.moveTo(-0.3, -0.2); shape.lineTo(0.25, -0.2); shape.quadraticCurveTo(0.3, -0.2, 0.3, -0.15);
@@ -68,6 +96,23 @@ check(mesh instanceof THREE.Object3D && mesh.isMesh && mesh.isObject3D, "mesh id
 const segments = new THREE.LineSegments();
 check(segments instanceof THREE.Line && segments instanceof THREE.Object3D && segments.isLineSegments && segments.isLine, "line inheritance");
 check(new THREE.SkinnedMesh() instanceof THREE.Mesh, "skinned inheritance");
+const loop = new THREE.LineLoop();
+check(loop instanceof THREE.Line && loop.isLine && loop.isLineLoop && !loop.isLineSegments && loop.type === "LineLoop", "line loop");
+const fields = new THREE.BufferAttribute(new Float32Array(12), 3);
+fields.version = 5;
+fields.needsUpdate = true;
+fields.normalized = true;
+fields.itemSize = 2;
+check(fields.version === 6 && fields.normalized === true && fields.itemSize === 2 && fields.count === 6, "attribute fields take writes");
+const copiedAttribute = new THREE.BufferAttribute(new Float32Array(3), 1).copy(new THREE.Uint16BufferAttribute([1, 2, 3, 4], 2, true));
+check(JSON.stringify(Array.from(copiedAttribute.array)) === "[1,2,3,4]" && copiedAttribute.itemSize === 2 && copiedAttribute.normalized === true && copiedAttribute.count === 2, "attribute copy");
+check(JSON.stringify(Array.from(new THREE.Int8BufferAttribute([-1, 300], 1).array)) === "[-1,44]" &&
+  JSON.stringify(Array.from(new THREE.Uint8ClampedBufferAttribute([300, -5], 1).array)) === "[255,0]" &&
+  new THREE.Int16BufferAttribute([-32768], 1, true).getX(0) === -1 && new THREE.Int32BufferAttribute([-5], 1).getX(0) === -5 &&
+  new THREE.Float16BufferAttribute([15872, 17024], 1).getX(1) === 3.25, "typed attributes");
+check(new THREE.TetrahedronGeometry(1, 0).getAttribute("position").count === 12 &&
+  new THREE.PolyhedronGeometry([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 2, 3, 1, 2, 3]).getAttribute("position").count === 6 &&
+  new THREE.WireframeGeometry(new THREE.TetrahedronGeometry(1, 0)).getAttribute("position").count === 12, "polyhedra and wireframe");
 check(new THREE.CylinderGeometry() instanceof THREE.BufferGeometry, "geometry inheritance");
 const profile = [[0.055, 0], [0.098, 0], [0.103, 0.025], [0.091, 0.18]];
 const lathe = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 6);
@@ -89,6 +134,13 @@ check(JSON.stringify(Array.from(new THREE.TubeGeometry(quadratic, 8, 0.2, 4).att
     new three.Vector3(0, 2, 1), new three.Vector3(4, 0, 2)), 8, 0.2, 4).attributes.position.array)))}, "quadratic tube equals three");
 check(JSON.stringify(Array.from(new THREE.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)) ===
   ${JSON.stringify(JSON.stringify(Array.from(new three.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)))}, "default tube equals three");
+const probe = ${probe.toString()};
+check(JSON.stringify(probe(THREE)) === ${JSON.stringify(JSON.stringify(probe(three)))}, "Line3, Triangle, Spherical, Cylindrical and curves equal three");
+const edge = new THREE.LineCurve(new THREE.Vector2(0, 0), new THREE.Vector2(2, 0));
+const edited = edge.clone();
+edited.v2.x = 9;
+check(edge.getLength() === 2 && edited.getLength() === 9 && new THREE.ArcCurve().type === "ArcCurve" &&
+  new THREE.EllipseCurve().type === "EllipseCurve", "a cloned curve owns its points");
 const gripPoints = grip.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 const curve = new THREE.CatmullRomCurve3(gripPoints, false, "centripetal");
 // With JS math the caller's Vector3s are three's own and the native curve copies them (the value, not the

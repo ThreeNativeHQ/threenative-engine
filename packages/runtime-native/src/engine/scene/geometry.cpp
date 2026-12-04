@@ -550,6 +550,30 @@ std::shared_ptr<BufferAttribute> BufferAttribute::clone() const {
     return copy;
 }
 
+void BufferAttribute::setCount(uint64_t items) { countLimit = items; }
+
+void BufferAttribute::setItemSize(int size) {
+    itemSize = size;
+    // The array is what the engine holds, so a count written before the regrouping no longer describes it.
+    countLimit = std::numeric_limits<uint64_t>::max();
+}
+
+BufferAttribute& BufferAttribute::copy(const BufferAttribute& source) {
+    if (&source == this) return *this;
+    // A new store, as three's `new source.array.constructor(source.array)`: a GPU copy keyed to the old one is not reused.
+    auto next = std::make_shared<BufferStore>(source.store->scalar(), source.store->count());
+    next->write(0, std::as_const(*source.store).data(), source.store->byteLength());
+    next->setVersion(store->version());
+    store = std::move(next);
+    itemSize = source.itemSize;
+    normalized = source.normalized;
+    usage = source.usage;
+    gpuType = source.gpuType;
+    name = source.name;
+    countLimit = source.countLimit;
+    return *this;
+}
+
 namespace {
 
 std::shared_ptr<BufferAttribute> cloneAttribute(const BufferAttribute& source) { return source.clone(); }

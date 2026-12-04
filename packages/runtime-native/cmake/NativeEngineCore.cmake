@@ -609,6 +609,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_object_addresses=object_addresses
     native_engine_abi_geometry_shapes=geometry_shapes
     native_engine_abi_typed_bytes=typed_bytes
+    native_engine_abi_attribute_fields_copy=attribute_fields_copy
     native_engine_abi_array_offset=array_offset
     native_engine_abi_tsl_matrix_columns=tsl_matrix_columns
     native_engine_abi_data_texture_bytes=data_texture_bytes
@@ -1232,6 +1233,12 @@ if(EMSCRIPTEN)
                 $<TARGET_FILE:tn-native-engine-abi-module>)
         set_tests_properties(native_engine_wasm_browser_backend PROPERTIES LABELS "native-engine"
             PASS_REGULAR_EXPRESSION "TN_BROWSER_BACKEND_OK")
+        # The Three.js API parity sweep (PRD-960): no gap the baseline does not list, none it lists fixed.
+        add_test(NAME native_engine_wasm_api_sweep
+            COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx tests/compatibility/sweep.ts
+                $<TARGET_FILE:tn-native-engine-abi-module> --check tests/compatibility/sweep-baseline.json)
+        set_tests_properties(native_engine_wasm_api_sweep PROPERTIES LABELS "native-engine"
+            PASS_REGULAR_EXPRESSION "TN_SWEEP_OK")
         # Wrappers keep their JS state while the engine references them; a detached subtree goes.
         add_test(NAME native_engine_wasm_browser_gc
             COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx --expose-gc tests/browser-backend-gc.ts

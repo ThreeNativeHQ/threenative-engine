@@ -34,6 +34,8 @@ public:
     std::string type = "Curve";
     double arcLengthDivisions = 200;
     mutable bool needsUpdate = false;
+    /** three's `cacheArcLengths`: empty until the first getLengths (three's null). */
+    [[nodiscard]] const std::vector<double>& cachedArcLengths() const { return cacheArcLengths_; }
 
 private:
     mutable std::vector<double> cacheArcLengths_;
@@ -76,6 +78,31 @@ public:
     std::shared_ptr<Vector3> v0, v1, v2;
 };
 
+class LineCurve3 final : public Curve {
+public:
+    LineCurve3(std::shared_ptr<Vector3> start, std::shared_ptr<Vector3> end) : v1(std::move(start)), v2(std::move(end)) {
+        type = "LineCurve3";
+    }
+    [[nodiscard]] Vector3 getPoint(double t) const override;
+    [[nodiscard]] Vector3 getPointAt(double u) const override { return getPoint(u); }
+    [[nodiscard]] Vector3 getTangent(double t) const override;
+    [[nodiscard]] Vector3 getTangentAt(double u) const override { return getTangent(u); }
+
+    std::shared_ptr<Vector3> v1, v2;
+};
+
+class CubicBezierCurve3 final : public Curve {
+public:
+    CubicBezierCurve3(std::shared_ptr<Vector3> v0, std::shared_ptr<Vector3> v1, std::shared_ptr<Vector3> v2,
+                      std::shared_ptr<Vector3> v3)
+        : v0(std::move(v0)), v1(std::move(v1)), v2(std::move(v2)), v3(std::move(v3)) {
+        type = "CubicBezierCurve3";
+    }
+    [[nodiscard]] Vector3 getPoint(double t) const override;
+
+    std::shared_ptr<Vector3> v0, v1, v2, v3;
+};
+
 // ------------------------------------------------------------------------------- 2D segments
 
 class LineCurve final : public Curve2 {
@@ -104,7 +131,7 @@ public:
     Vector2 v0, v1, v2, v3;
 };
 
-class EllipseCurve final : public Curve2 {
+class EllipseCurve : public Curve2 {
 public:
     EllipseCurve(double aX, double aY, double xRadius, double yRadius, double aStartAngle, double aEndAngle,
                  bool aClockwise, double aRotation)
@@ -136,6 +163,8 @@ public:
     [[nodiscard]] double getLength() const override;
     void updateArcLengths() override;
     [[nodiscard]] const std::vector<double>& getCurveLengths() const;
+    /** three's `cacheLengths`: empty until the first getCurveLengths (three's null). */
+    [[nodiscard]] const std::vector<double>& cachedCurveLengths() const { return cacheLengths_; }
     [[nodiscard]] std::vector<Vector2> getSpacedPoints(double divisions = 40) const override;
     [[nodiscard]] std::vector<Vector2> getPoints(double divisions = 12) const override;
     Path& closePath();

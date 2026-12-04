@@ -126,6 +126,22 @@ export function defineMath() {
       this.z = v.z;
       return this;
     }
+    random(): this {
+      this.x = Math.random();
+      this.y = Math.random();
+      this.z = Math.random();
+      return this;
+    }
+    randomDirection(): this {
+      // https://mathworld.wolfram.com/SpherePointPicking.html
+      const theta = Math.random() * Math.PI * 2;
+      const u = Math.random() * 2 - 1;
+      const c = Math.sqrt(1 - u * u);
+      this.x = c * Math.cos(theta);
+      this.y = u;
+      this.z = c * Math.sin(theta);
+      return this;
+    }
     add(v: IVec3): this {
       this.x += v.x;
       this.y += v.y;
@@ -376,12 +392,18 @@ export function defineMath() {
     manhattanDistanceTo(v: IVec3): number {
       return Math.abs(this.x - v.x) + Math.abs(this.y - v.y) + Math.abs(this.z - v.z);
     }
+    setFromSpherical(s: { radius: number; phi: number; theta: number }): this {
+      return this.setFromSphericalCoords(s.radius, s.phi, s.theta);
+    }
     setFromSphericalCoords(radius: number, phi: number, theta: number): this {
       const sinPhiRadius = Math.sin(phi) * radius;
       this.x = sinPhiRadius * Math.sin(theta);
       this.y = Math.cos(phi) * radius;
       this.z = sinPhiRadius * Math.cos(theta);
       return this;
+    }
+    setFromCylindrical(c: { radius: number; theta: number; y: number }): this {
+      return this.setFromCylindricalCoords(c.radius, c.theta, c.y);
     }
     setFromCylindricalCoords(radius: number, theta: number, y: number): this {
       this.x = radius * Math.sin(theta);

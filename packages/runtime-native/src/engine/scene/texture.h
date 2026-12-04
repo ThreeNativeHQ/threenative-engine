@@ -279,6 +279,8 @@ public:
         dispatchEvent(event);
     }
     [[nodiscard]] uint32_t version() const { return version_; }
+    /** three's `texture.version = n`: a plain counter a game may set; the renderer compares it. */
+    void setVersion(uint32_t version) { version_ = version; }
 
     [[nodiscard]] std::string storageFormat() const {
         if (format == kTextureRGBAFormat) {

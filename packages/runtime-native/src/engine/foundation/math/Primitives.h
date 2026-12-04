@@ -4,10 +4,9 @@
 // The classes take each other by reference and by out-parameter where three takes a target, and the
 // intersections answer three's `null` as a bool: false means three would have returned null.
 //
-// Not ported: Box3's `intersectsTriangle` (a Triangle) and the JSON forms. Object and buffer bounds
-// are implemented in the scene layer.
-// Plane's `intersectLine`/`intersectsLine` (a Line3). Frustum's `intersectsObject`/`intersectsSprite`
-// (an Object3D and a Sprite). Sphere's JSON forms.
+// Not ported: the JSON forms. Object and buffer bounds are implemented in the scene layer.
+// Frustum's `intersectsObject`/`intersectsSprite` (an Object3D and a Sprite). Sphere's JSON forms.
+// Line3, Triangle, Spherical and Cylindrical are the value classes three keeps beside them.
 
 #include "engine/foundation/math/MathUtils.h"
 #include "engine/foundation/math/Vector.h"
@@ -21,6 +20,7 @@ namespace tn::engine {
 class Matrix4;
 class Sphere;
 class Plane;
+class Triangle;
 class Object3D;
 class BufferAttribute;
 
@@ -56,6 +56,7 @@ public:
     [[nodiscard]] bool intersectsBox(const Box3& box) const;
     [[nodiscard]] bool intersectsSphere(const Sphere& sphere) const;
     [[nodiscard]] bool intersectsPlane(const Plane& plane) const;
+    [[nodiscard]] bool intersectsTriangle(const Triangle& triangle) const;
     Vector3& clampPoint(const Vector3& point, Vector3& target) const;
     [[nodiscard]] double distanceToPoint(const Vector3& point) const;
     [[nodiscard]] Sphere getBoundingSphere() const;
@@ -95,6 +96,8 @@ public:
     [[nodiscard]] Sphere clone() const { return *this; }
 };
 
+class Line3;
+
 class Plane {
 public:
     Vector3 normal{1, 0, 0};
@@ -116,6 +119,9 @@ public:
     Vector3& projectPoint(const Vector3& point, Vector3& target) const;
     [[nodiscard]] bool intersectsBox(const Box3& box) const;
     [[nodiscard]] bool intersectsSphere(const Sphere& sphere) const;
+    /** False is three's `null`: a line parallel to the plane, or (with `clampToLine`) one that stops short of it. */
+    bool intersectLine(const Line3& line, Vector3& target, bool clampToLine = true) const;
+    [[nodiscard]] bool intersectsLine(const Line3& line) const;
     Vector3& coplanarPoint(Vector3& target) const;
     Plane& applyMatrix4(const Matrix4& matrix);
     Plane& translate(const Vector3& offset);
@@ -155,6 +161,96 @@ public:
     Ray& applyMatrix4(const Matrix4& matrix4);
     [[nodiscard]] bool equals(const Ray& ray) const;
     [[nodiscard]] Ray clone() const { return *this; }
+};
+
+/** A segment from `start` to `end`. */
+class Line3 {
+public:
+    Vector3 start;
+    Vector3 end;
+
+    Line3() = default;
+    Line3(const Vector3& start, const Vector3& end) : start(start), end(end) {}
+
+    Line3& set(const Vector3& start, const Vector3& end);
+    Line3& copy(const Line3& line);
+    Vector3& getCenter(Vector3& target) const;
+    Vector3& delta(Vector3& target) const;
+    [[nodiscard]] double distanceSq() const;
+    [[nodiscard]] double distance() const;
+    Vector3& at(double t, Vector3& target) const;
+    [[nodiscard]] double closestPointToPointParameter(const Vector3& point, bool clampToLine) const;
+    Vector3& closestPointToPoint(const Vector3& point, bool clampToLine, Vector3& target) const;
+    /** The squared distance between the two segments, with their closest points in `c1` and `c2`. */
+    double distanceSqToLine3(const Line3& line, Vector3& c1, Vector3& c2) const;
+    Line3& applyMatrix4(const Matrix4& matrix);
+    [[nodiscard]] bool equals(const Line3& line) const;
+    [[nodiscard]] Line3 clone() const { return *this; }
+};
+
+class Triangle {
+public:
+    Vector3 a;
+    Vector3 b;
+    Vector3 c;
+
+    Triangle() = default;
+    Triangle(const Vector3& a, const Vector3& b, const Vector3& c) : a(a), b(b), c(c) {}
+
+    static Vector3& getNormal(const Vector3& a, const Vector3& b, const Vector3& c, Vector3& target);
+    /** False is three's `null`: a collinear or singular triangle (the target reads zero). */
+    static bool getBarycoord(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c,
+                             Vector3& target);
+    static bool containsPoint(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c);
+    static bool isFrontFacing(const Vector3& a, const Vector3& b, const Vector3& c, const Vector3& direction);
+
+    Triangle& set(const Vector3& a, const Vector3& b, const Vector3& c);
+    Triangle& copy(const Triangle& triangle);
+    [[nodiscard]] double getArea() const;
+    Vector3& getMidpoint(Vector3& target) const;
+    Vector3& getNormal(Vector3& target) const;
+    Plane& getPlane(Plane& target) const;
+    bool getBarycoord(const Vector3& point, Vector3& target) const;
+    [[nodiscard]] bool containsPoint(const Vector3& point) const;
+    [[nodiscard]] bool isFrontFacing(const Vector3& direction) const;
+    [[nodiscard]] bool intersectsBox(const Box3& box) const;
+    Vector3& closestPointToPoint(const Vector3& p, Vector3& target) const;
+    [[nodiscard]] bool equals(const Triangle& triangle) const;
+    [[nodiscard]] Triangle clone() const { return *this; }
+};
+
+/** three's Spherical: `phi` from the +y pole, `theta` around it. */
+class Spherical {
+public:
+    double radius = 1;
+    double phi = 0;
+    double theta = 0;
+
+    Spherical() = default;
+    Spherical(double radius, double phi, double theta) : radius(radius), phi(phi), theta(theta) {}
+
+    Spherical& set(double radius, double phi, double theta);
+    Spherical& copy(const Spherical& other);
+    Spherical& makeSafe();
+    Spherical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Spherical& setFromCartesianCoords(double x, double y, double z);
+    [[nodiscard]] Spherical clone() const { return *this; }
+};
+
+class Cylindrical {
+public:
+    double radius = 1;
+    double theta = 0;
+    double y = 0;
+
+    Cylindrical() = default;
+    Cylindrical(double radius, double theta, double y) : radius(radius), theta(theta), y(y) {}
+
+    Cylindrical& set(double radius, double theta, double y);
+    Cylindrical& copy(const Cylindrical& other);
+    Cylindrical& setFromVector3(const Vector3& v) { return setFromCartesianCoords(v.x, v.y, v.z); }
+    Cylindrical& setFromCartesianCoords(double x, double y, double z);
+    [[nodiscard]] Cylindrical clone() const { return *this; }
 };
 
 /** Six planes, left, right, bottom, top, near, far, in three's order. */

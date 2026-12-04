@@ -10,6 +10,8 @@ namespace tn::engine {
 class BufferAttribute;
 class Color;
 class EventDispatcher;
+class Frustum;
+class Sprite;
 }
 
 namespace tn::binding {
@@ -18,6 +20,11 @@ namespace tn::binding {
 void registerMathBindings(Registry& classes);
 /** A Color ref, numeric hex or CSS style with Three.js working-space conversion. */
 void setColorRepresentation(engine::Color& color, const Value& value, Store& store);
+
+/** three r185 Frustum.intersectsObject: a mesh's (or instanced mesh's) world bounding sphere against the planes. */
+bool frustumIntersectsObject(const engine::Frustum& frustum, engine::Object3D& object);
+/** three r185 Frustum.intersectsSprite: the sprite's world bounding sphere against the planes. */
+bool frustumIntersectsSprite(const engine::Frustum& frustum, engine::Sprite& sprite);
 
 /** three's stateless `MathUtils` namespace (PRD-531): the functions the minimal template reaches. */
 void registerMathUtilsBindings(Registry& classes);

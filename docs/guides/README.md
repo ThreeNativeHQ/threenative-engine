@@ -7,6 +7,10 @@ so a change here is a change to the published docs.
 
 - [Why ThreeNative?](why-threenative.md)
 - [Get started](getting-started.md)
+- [Claude Code MCP setup](claude-code-mcp.md)
+- [Cursor MCP setup](cursor-mcp.md)
+- [Codex MCP setup](codex-mcp.md)
+- [Gemini CLI MCP setup](gemini-cli-mcp.md)
 - [Architecture](architecture.md)
 - [Compare engines](comparison.md)
 
@@ -20,6 +24,7 @@ so a change here is a change to the published docs.
 - [Physics](physics.md)
 - [Assets](assets.md)
 - [Unreal assets](unreal-assets.md)
+- [Unity assets](unity-assets.md)
 - [Animation](animation.md)
 - [MetaHuman heads](metahuman.md)
 - [UI and state](ui-state.md)
@@ -30,6 +35,7 @@ so a change here is a change to the published docs.
 ## Ship
 
 - [Playtesting](playtesting.md)
+- [Standalone Three.js playtesting](standalone-playtest.md)
 - [Publish a playable link](publish.md)
 - [Native runtime](native-runtime.md)
 - [native-css support](native-css-support.md)
@@ -39,6 +45,7 @@ so a change here is a change to the published docs.
 ## Reference
 
 - [API and packages](api.md)
+- [MCP security](security.md)
 
 ## Writing a guide
 

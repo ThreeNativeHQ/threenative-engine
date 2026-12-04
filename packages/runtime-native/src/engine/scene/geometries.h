@@ -39,6 +39,9 @@ std::shared_ptr<BufferGeometry> makeCircleGeometry(double radius = 1, double seg
 std::shared_ptr<BufferGeometry> makeIcosahedronGeometry(double radius = 1, double detail = 0);
 std::shared_ptr<BufferGeometry> makeOctahedronGeometry(double radius = 1, double detail = 0);
 std::shared_ptr<BufferGeometry> makeDodecahedronGeometry(double radius = 1, double detail = 0);
+std::shared_ptr<BufferGeometry> makeTetrahedronGeometry(double radius = 1, double detail = 0);
+/** three's WireframeGeometry: each edge of `source`'s triangles once, as a line-list `position` (empty for null). */
+std::shared_ptr<BufferGeometry> makeWireframeGeometry(const BufferGeometry* source);
 std::shared_ptr<BufferGeometry> makePolyhedronGeometry(const std::vector<double>& vertices,
                                                        const std::vector<uint32_t>& indices,
                                                        double radius = 1, double detail = 0);
