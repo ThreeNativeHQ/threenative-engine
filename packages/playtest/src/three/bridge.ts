@@ -218,8 +218,6 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
   function sampleStepWitness(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
     syncEntities(registry, options.entities);
     const sightLineSubject = request.sightLine === undefined ? undefined : registry.get(request.sightLine.entity)?.object;
-    if (request.sightLine !== undefined && sightLineSubject === undefined)
-      throw new Error(`Sight-line entity '${request.sightLine.entity}' is not registered.`);
     return sampleThreeStepWitness({
       camera: options.camera,
       clockMode: clockMode(),
@@ -232,11 +230,12 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
   function sampleNow(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
       const resourceOnly = isResourceOnlySample(request);
       if (!resourceOnly) syncEntities(registry, options.entities);
+      // An unregistered subject answers no sightLine, as an unregistered id answers no entity: a kit
+      // whose retry reloads the scene has no subject for a few ticks. A run that never sees it still
+      // fails closed, `TN_PLAYTEST_SIGHT_LINE_UNOBSERVED` at zero samples.
       const sightLineSubject = resourceOnly || request.sightLine === undefined
         ? undefined
         : registry.get(request.sightLine.entity)?.object;
-      if (request.sightLine !== undefined && !resourceOnly && sightLineSubject === undefined)
-        throw new Error(`Sight-line entity '${request.sightLine.entity}' is not registered.`);
       const snapshot = sampleThreeObservations({
         camera: options.camera,
         clockMode: clockMode(),

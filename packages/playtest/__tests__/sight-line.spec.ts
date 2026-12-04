@@ -98,6 +98,22 @@ describe("bridge sample", () => {
     expect(snapshot.sightLine).toMatchObject({ blocked: true, blockers: ["wall"] });
     installation.dispose();
   });
+
+  it("answers no sightLine, like no entity, while the subject is unregistered (a scene reload on retry)", async () => {
+    const { camera, scene, subject } = world(box("wall", [6, 6, 0.5], [0, 2, 2.5]));
+    let entities: { id: string; object: typeof subject }[] = [];
+    let tick = 0;
+    const installation = installThreePlaytestBridge({ camera, entities: () => entities, fixedStep: (ticks: number) => { tick += ticks; }, renderer, scene, tick: () => tick });
+    const direct = await installation.bridge.sample({ include: ["entities"], sightLine: { entity: "player" } });
+    expect(direct.sightLine).toBeUndefined();
+    expect(direct.entities).toEqual([]);
+    const batch = await installation.bridge.advance!(20, { sample: { every: 10, offset: 0, request: { entities: ["player"], sightLine: { entity: "player" } } } });
+    expect(batch.samples?.map(({ sightLine }) => sightLine)).toEqual([undefined, undefined]);
+    entities = [{ id: "player", object: subject }];
+    const back = await installation.bridge.sample({ include: ["entities"], sightLine: { entity: "player" } });
+    expect(back.sightLine).toMatchObject({ blocked: true, blockers: ["wall"] });
+    installation.dispose();
+  });
 });
 
 function evaluate(samples: Array<{ blocked: boolean; blockers: string[]; distance: number }> | undefined, maxBlockedRatio = 0.02) {
