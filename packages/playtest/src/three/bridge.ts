@@ -140,23 +140,22 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
             const { sample, untilResource, ...stepOptions } = advanceOptions ?? {};
             const samples: IPlaytestObservationSnapshot[] = [];
             let reached = false;
-            if (sample === undefined && untilResource === undefined) {
-              await options.fixedStep!(ticks, stepOptions);
-            } else {
-              // One request, many ticks: the batch splits in the page at each sample point, and a
-              // resource wait goes one tick at a time so it stops on the exact tick the predicate holds.
-              if (sample !== undefined && (!Number.isInteger(sample.every) || sample.every <= 0 || !Number.isInteger(sample.offset) || sample.offset < 0))
-                throw new Error("advance sample cadence must be a positive integer with a non-negative offset.");
-              for (let done = 0; done < ticks && !reached; done = options.tick!() - startTick) {
-                const toSample = sample === undefined ? ticks - done : sample.every - ((sample.offset + done) % sample.every);
-                const run = Math.min(ticks - done, untilResource === undefined ? toSample : 1);
-                await options.fixedStep!(run, stepOptions);
-                const ran = options.tick!() - startTick;
-                if (ran <= done) break;
-                if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleStepWitness(sample.request)));
-                if (untilResource !== undefined && options.resources !== undefined)
-                  reached = pathValuePass(untilResource, readPath(options.resources.read()[untilResource.id], untilResource.path));
-              }
+            // One request, many ticks: the batch splits in the page at each sample point, and a
+            // resource wait goes one tick at a time so it stops on the exact tick the predicate holds.
+            if (sample !== undefined && (!Number.isInteger(sample.every) || sample.every <= 0 || !Number.isInteger(sample.offset) || sample.offset < 0))
+              throw new Error("advance sample cadence must be a positive integer with a non-negative offset.");
+            for (let done = 0; done < ticks && !reached; done = options.tick!() - startTick) {
+              // The host's 10-tick requests gave the browser a task boundary, where a due frame draws:
+              // a render-time LOD switch or a restarted scene's first draw lands inside a long wait.
+              if (done > 0) await yieldTask();
+              const toSample = sample === undefined ? ticks - done : sample.every - ((sample.offset + done) % sample.every);
+              const run = Math.min(ticks - done, YIELD_TICKS, untilResource === undefined ? toSample : 1);
+              await options.fixedStep!(run, stepOptions);
+              const ran = options.tick!() - startTick;
+              if (ran <= done) break;
+              if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleStepWitness(sample.request)));
+              if (untilResource !== undefined && options.resources !== undefined)
+                reached = pathValuePass(untilResource, readPath(options.resources.read()[untilResource.id], untilResource.path));
             }
             const tick = options.tick!();
             const advanced = tick - startTick;
@@ -317,6 +316,25 @@ function applySetup(
 }
 
 /** Read by three-native's bridge census, which counts no crossing made while it is above zero. */
+/** Ticks a batch runs between task boundaries: the cadence of the host's old per-request loop. */
+const YIELD_TICKS = 10;
+
+/**
+ * Ends the current task. A message, not a timer: browsers clamp a nested `setTimeout(0)` to 4 ms,
+ * which cost about 4 s on an 11 000-tick step. A host without MessageChannel falls back to a timer.
+ */
+function yieldTask(): Promise<void> {
+  if (typeof MessageChannel !== "function") return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(undefined);
+  });
+}
+
 const OBSERVING_GLOBAL = "__tnPlaytestObserving";
 
 function observing<T>(work: () => T): T {
