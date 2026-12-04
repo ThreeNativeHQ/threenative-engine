@@ -82,6 +82,14 @@ export interface IStandalonePlaytestReport extends IPlaytestReport {
   };
   debugColliders?: boolean;
   input?: string;
+  /**
+   * What `--mode logic` ran, when it ran: the module, the fixed steps it actually advanced and
+   * the wall time the whole scenario took. Absent on every browser/device run.
+   *
+   * Present so the `< 10 s` claim is measured rather than asserted: a lane that proves a tick loop
+   * says how long the loop took, and on what entry.
+   */
+  logic?: { readonly elapsedMs: number; readonly entry: string; readonly ticks: number };
   movementThreshold?: number;
   pass: boolean;
   runtime: "native" | "web";

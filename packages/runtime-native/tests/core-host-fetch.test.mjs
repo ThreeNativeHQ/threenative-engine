@@ -1,9 +1,9 @@
 // PRD-784 sweep: `assets.resolve()` answers `tnpk:<path>` on the V8 engine player, and procedural-animals
 // reads that URL with fetch, which the player did not have. core-host now serves package Buffer entries.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 const endpoint = "https://threenative.com/api/telemetry";
 
@@ -72,16 +72,12 @@ it.each([false, true])("makes no telemetry request in production (has build mark
 
 it("marks the packaged desktop bundle as production before any game module runs", async () => {
   const { packageEngineDesktop } = await import("../scripts/package-engine-desktop.mjs");
-  const root = mkdtempSync(join(tmpdir(), "tn-telemetry-package-"));
-  try {
-    const player = join(root, "player");
-    const entry = join(root, "game.mjs");
-    const output = join(root, "dist");
-    writeFileSync(player, "");
-    writeFileSync(entry, "export default {}");
-    await packageEngineDesktop({ project: root, entry, player, output }, { cook: async () => undefined });
-    expect(readFileSync(join(output, "game.js"), "utf8")).toMatch(/^globalThis\.__TN_BUILD_ID__ = "desktop";\n/u);
-  } finally {
-    rmSync(root, { force: true, recursive: true });
-  }
+  const root = makeTempDirSync("tn-telemetry-package-");
+  const player = join(root, "player");
+  const entry = join(root, "game.mjs");
+  const output = join(root, "dist");
+  writeFileSync(player, "");
+  writeFileSync(entry, "export default {}");
+  await packageEngineDesktop({ project: root, entry, player, output }, { cook: async () => undefined });
+  expect(readFileSync(join(output, "game.js"), "utf8")).toMatch(/^globalThis\.__TN_BUILD_ID__ = "desktop";\n/u);
 });

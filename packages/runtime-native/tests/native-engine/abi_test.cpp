@@ -4447,6 +4447,80 @@ void binding_fn() {
     CHECK(watch.expired() && !copy);
 }
 
+void instanced_mesh_clone() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+
+    auto geometry = makeBoxGeometry();
+    auto material = std::make_shared<Material>(MaterialType::Basic);
+    auto source = std::make_shared<InstancedMesh>(geometry, material, 2);
+    auto root = std::make_shared<Object3D>();
+    auto uncolored = std::make_shared<InstancedMesh>(geometry, material, 0);
+    root->add(*source).add(*uncolored);
+    const Matrix4 first = Matrix4().makeTranslation(1, 2, 3);
+    const Matrix4 second = Matrix4().makeTranslation(4, 5, 6);
+    source->setMatrixAt(0, first).setMatrixAt(1, second);
+    source->setColorAt(0, Color(0.25, 0.5, 0.75)).setColorAt(1, Color(0, 1, 0));
+    source->count = 1;
+    source->computeBoundingBox();
+    source->computeBoundingSphere();
+
+    const auto checkMesh = [&](InstancedMesh& mesh) {
+        Matrix4 matrix;
+        Color color;
+        CHECK(&mesh != source.get());
+        CHECK(mesh.geometry == geometry && mesh.material == material);
+        CHECK(mesh.count == 1 && mesh.instanceMatrix->count() == 2);
+        CHECK(mesh.getMatrixAt(0, matrix).equals(first));
+        CHECK(mesh.getMatrixAt(1, matrix).equals(second));
+        CHECK(mesh.instanceColor && mesh.instanceColor->count() == 2);
+        if (mesh.instanceColor) {
+            CHECK(mesh.getColorAt(0, color).equals(Color(0.25, 0.5, 0.75)));
+            CHECK(mesh.getColorAt(1, color).equals(Color(0, 1, 0)));
+        }
+        CHECK(mesh.boundingBox && mesh.boundingBox != source->boundingBox &&
+              mesh.boundingBox->equals(*source->boundingBox));
+        CHECK(mesh.boundingSphere && mesh.boundingSphere != source->boundingSphere &&
+              mesh.boundingSphere->equals(*source->boundingSphere));
+
+        mesh.count = 2;
+        mesh.setMatrixAt(0, second).setColorAt(0, Color(1, 0, 0));
+        CHECK(source->count == 1);
+        CHECK(source->getMatrixAt(0, matrix).equals(first));
+        CHECK(source->getColorAt(0, color).equals(Color(0.25, 0.5, 0.75)));
+    };
+
+    tn_value_t direct{};
+    const auto directStatus = tn_invoke(tn::abi::shareObject(ctx, "InstancedMesh", source),
+                                        "clone", nullptr, 0, &direct, &d.value);
+    if (directStatus != TN_OK) std::fprintf(stderr, "InstancedMesh.clone(): %s\n", d.message().c_str());
+    CHECK(directStatus == TN_OK && direct.kind == TN_VALUE_HANDLE && direct.handle.type == tn_type_id("InstancedMesh"));
+    if (direct.kind == TN_VALUE_HANDLE && direct.handle.type == tn_type_id("InstancedMesh"))
+        checkMesh(*engineObject<InstancedMesh>(direct.handle));
+
+    tn_value_t tree{};
+    const tn_value_t recursive = boolean(true);
+    const auto treeStatus = tn_invoke(tn::abi::shareObject(ctx, "Object3D", root),
+                                      "clone", &recursive, 1, &tree, &d.value);
+    if (treeStatus != TN_OK) std::fprintf(stderr, "Object3D.clone(true): %s\n", d.message().c_str());
+    CHECK(treeStatus == TN_OK && tree.kind == TN_VALUE_HANDLE && tree.handle.type == tn_type_id("Object3D"));
+    if (tree.kind == TN_VALUE_HANDLE && tree.handle.type == tn_type_id("Object3D")) {
+        const auto& children = engineObject<Object3D>(tree.handle)->children;
+        CHECK(children.size() == 2);
+        if (children.size() == 2) {
+            auto* colored = dynamic_cast<InstancedMesh*>(children[0]);
+            CHECK(colored != nullptr);
+            if (colored) checkMesh(*colored);
+            const auto* empty = dynamic_cast<const InstancedMesh*>(children[1]);
+            CHECK(empty && empty != uncolored.get() && empty->count == 0 && empty->instanceColor == nullptr);
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void instanced_lod_partial_partition() {
     using namespace tn::engine;
     auto lod0 = makeBoxGeometry(); // 12 tris
@@ -5421,6 +5495,6 @@ TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_fiel
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
-             {"instanced_lod_partial_partition", instanced_lod_partial_partition},
+             {"instanced_mesh_clone", instanced_mesh_clone}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})

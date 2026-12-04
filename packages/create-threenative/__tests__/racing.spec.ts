@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { IPhysicsContext } from "@threenative/physics";
-import { PerspectiveCamera, Vector3 } from "three";
+import { Object3D, PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { assertPortableState } from "../../core/src/hot.js";
 import { CAR, FEEL, RIDE, SAG } from "../templates/racing/src/entities/CarBody.js";
@@ -317,14 +317,37 @@ describe("racing route promotion", () => {
     // player who stopped on the road for five seconds was out of the race.
     const stalled = (driving: boolean): boolean => {
       const sector = new TrackSector({ intersectRay: () => ({ distance: 1 }), route: CIRCUIT });
-      const at = new Vector3();
-      const heading = new Vector3(1, 0, 0);
-      sector.update(at, heading, 1 / 60, 10);
-      for (let tick = 0; tick < 120; tick += 1) sector.update(at, heading, 1 / 60, 0, driving);
+      const at = CIRCUIT.at(CIRCUIT.totalLength * 0.3, CIRCUIT.createSample());
+      sector.update(at.point, at.tangent, 1 / 60, 10);
+      for (let tick = 0; tick < 120; tick += 1)
+        sector.update(at.point, at.tangent, 1 / 60, 0, driving);
       return sector.shouldRescue;
     };
     expect(stalled(true)).toBe(true);
     expect(stalled(false)).toBe(false);
+  });
+
+  it.each([
+    { pose: "on the paved run-off", lateral: 8.5, sideways: false },
+    { pose: "facing sideways on the tarmac", lateral: 2, sideways: true },
+  ])("keeps the previous recovery pose while grounded $pose", ({ lateral, sideways }) => {
+    const sector = new TrackSector({ intersectRay: () => ({ distance: 1 }), route: CIRCUIT });
+    const sample = CIRCUIT.at(CIRCUIT.totalLength * 0.3, CIRCUIT.createSample());
+    const safe = sample.point.clone().addScaledVector(sample.right, 3);
+    const stuck = sample.point.clone().addScaledVector(sample.right, lateral);
+    const heading = sideways ? sample.right : sample.tangent;
+    sector.update(safe, sample.tangent, 1 / 60, 10);
+
+    expect(sector.update(stuck, heading, 1 / 60, 0)).toBe(true);
+    for (let tick = 0; tick < 120; tick += 1) sector.update(stuck, heading, 1 / 60, 0);
+    expect(sector.offRoadTime).toBe(0);
+
+    const teleport = vi.fn();
+    expect(sector.rescue({ body: { teleport }, mesh: new Object3D() })).toBe(true);
+    expect(teleport).toHaveBeenCalledExactlyOnceWith(
+      safe,
+      expect.closeTo(Math.atan2(sample.tangent.z, sample.tangent.x), 6),
+    );
   });
 
   it("uses the direct-space ray query and only falls back without that API", () => {

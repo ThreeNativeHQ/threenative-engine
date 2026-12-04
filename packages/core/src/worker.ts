@@ -82,6 +82,7 @@ type WorkerOutbound =
   | { type: "tn-worker-mirror"; name: string; epoch?: number }
   | { type: "tn-worker-started" }
   | { type: "tn-worker-failed"; message: string }
+  | { type: "tn-worker-console-error"; line: string }
   | { type: "tn-worker-gpu-memory-reload"; reason: string }
   | { type: "tn-worker-webgl-fallback-reload"; reason: string }
   | { type: "tn-worker-pointer-lock"; lock: boolean }
@@ -267,6 +268,51 @@ if (hostWindow() === undefined && "WorkerGlobalScope" in globalThis) {
   holdUiBridge(globalThis as unknown as Record<string, unknown>);
 }
 
+/** At most this many distinct worker `console.error` lines reach the page; one more line says the rest were held. */
+const RELAYED_CONSOLE_ERRORS = 50;
+
+/**
+ * Sends each distinct `console.error` line the worker prints to the page. A worker's console is not the page's:
+ * a launch failure after the start, or a mesh the renderer refuses, printed only in the worker, and every tool
+ * that reads the page's console (a preview host, a playtest) heard nothing while the page showed its background.
+ */
+/** One console argument as text: an Error by its message (or name), an object as JSON when it has one. */
+function consoleText(value: unknown): string {
+  if (value instanceof Error) return value.message || value.name;
+  if (typeof value !== "object" || value === null) return String(value);
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value); // a cyclic object: its tag still says what was logged
+  }
+}
+
+/** A launch failure (`launch-diagnostics`) is why the game stopped: the cap never holds it back. */
+const LAUNCH_FAILURE_LINE =
+  /^TN_(?:START_FAILED|STARTUP_FAILED|SCENE_LOAD_FAILED|DEVICE_LOST|STARTUP_STALLED): /u;
+
+function relayConsoleErrors(target: unknown, send: (line: string) => void): void {
+  const host = target as { error?: (...args: unknown[]) => void } | undefined;
+  if (typeof host?.error !== "function") return;
+  const error = host.error.bind(host);
+  const sent = new Set<string>();
+  let held = false;
+  host.error = (...args: unknown[]) => {
+    error(...args);
+    const line = args.map(consoleText).join(" ");
+    if (sent.has(line)) return;
+    if (sent.size < RELAYED_CONSOLE_ERRORS || LAUNCH_FAILURE_LINE.test(line)) {
+      sent.add(line);
+      send(line);
+    } else if (!held) {
+      held = true;
+      send(
+        `TN_WORKER_CONSOLE_HELD: more than ${RELAYED_CONSOLE_ERRORS} distinct worker errors; read the worker's console for the rest`,
+      );
+    }
+  };
+}
+
 /**
  * Runs inside the worker: wire the page's messages to the unchanged portable game.
  *
@@ -298,6 +344,7 @@ export function serveWorkerGame(
   const ui = holdUiBridge(scope);
   // The page owns the reload and its once-per-tab guard; the worker only names why.
   routeGpuMemoryReload((reason) => post({ reason, type: "tn-worker-gpu-memory-reload" }));
+  relayConsoleErrors(scope.console, (line) => post({ line, type: "tn-worker-console-error" }));
   routeWebglFallbackReload((reason) => post({ reason, type: "tn-worker-webgl-fallback-reload" }));
 
   const initialise = async (message: IWorkerInitMessage): Promise<void> => {
@@ -519,6 +566,14 @@ export function startWorkerGame(
   const { port1: uiPort, port2: gamePort } = new MessageChannel();
 
   let stopped = false;
+  /** The worker console lines this page has printed (`tn-worker-console-error`). */
+  const relayedErrors = new Set<string>();
+  /** A worker error on the page's own console, where the page's tools read it, once per line. */
+  const printWorkerError = (line: string): void => {
+    if (relayedErrors.has(line)) return;
+    relayedErrors.add(line);
+    console.error(line);
+  };
   let nextRpcId = 0;
   const pending = new Map<number, IPendingCall>();
   const installed = new Set<string>();
@@ -837,6 +892,9 @@ export function startWorkerGame(
         break;
       case "tn-worker-failed":
         stop(new Error(message.message));
+        break;
+      case "tn-worker-console-error":
+        printWorkerError(message.line);
         break;
       case "tn-worker-gpu-memory-reload":
         reloadPageOnce(message.reason);

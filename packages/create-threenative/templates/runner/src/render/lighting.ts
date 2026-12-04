@@ -9,7 +9,7 @@
 // The sun's shadow box travels with the runner. The track is endless, so a box left at the start
 // line covers the first stretch and nothing after it: past it the runner, the obstacles and the
 // rails cast no shadow at all. `follow` aims the box at the ground the chase camera sees.
-import { Color, DirectionalLight, Matrix4, PCFSoftShadowMap, type Scene, Vector3 } from "three";
+import { Color, DirectionalLight, Matrix4, PCFShadowMap, type Scene, Vector3 } from "three";
 import {
   SUN_ILLUMINANCE,
   SUN_KELVIN,
@@ -55,7 +55,7 @@ export interface ILighting {
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ILighting {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // Warm white, matched by eye to the photographed midday sun against its own sky. Aimed low and
   // down-track so it rakes across the obstacles and throws each one's shadow back toward the

@@ -1,5 +1,5 @@
 // Generated for you. This is ordinary Three.js; tune the key for your sea.
-import { Color, DirectionalLight, PCFSoftShadowMap, type Scene, Vector3 } from "three";
+import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";
 
@@ -10,7 +10,7 @@ const SUN_DISTANCE = 30;
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer): DirectionalLight {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // One sun, and no ambient light stacked on top of it. The photograph is the fill: it is the
   // scene's `environment`, so every face the sun misses is filled by the sky it is standing under.
@@ -35,6 +35,8 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): Direction
   // Small: a large normal bias is what lifts a shadow off the deck it falls across.
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
+  // PCFShadowMap filters softly only with a radius; the soft PCF type this file used ignored it.
+  key.shadow.radius = 2;
   scene.add(key);
   // The target is added too — a directional light aims at `target`, and a target that is not in
   // the scene keeps its own transform but is never updated from the one that is.

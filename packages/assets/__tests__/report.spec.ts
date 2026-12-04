@@ -3,7 +3,12 @@ import { skippedCompressionRows } from "../src/compile-rows.js";
 import type { ICompileLayout } from "../src/compile-types.js";
 import { imageQuality } from "../src/image-quality.js";
 import { formatTextureQualityTotals } from "../src/report.js";
-import { formatModelSizes, formatSkippedCompression, formatTextureSizes } from "../src/report.js";
+import {
+  formatBudget,
+  formatModelSizes,
+  formatSkippedCompression,
+  formatTextureSizes,
+} from "../src/report.js";
 import type { IModelSizeRow, ISkippedCompressionRow, ITextureSizeRow } from "../src/report.js";
 
 describe("formatTextureSizes", () => {
@@ -277,5 +282,23 @@ describe("formatModelSizes compaction reporting", () => {
     expect(line).toContain("instance none (no shared mesh)");
     expect(line).toContain("protected propeller_01 (regex), Head (skin-joint)");
     expect(line).toContain("removed named node(s) Gone");
+  });
+});
+
+describe("formatBudget", () => {
+  it("says a cooked file is compressed instead of printing a bare 'uncooked 0'", () => {
+    const lines = formatBudget({
+      budget: { uncooked: 64_000_000, total: "none" },
+      rows: [
+        { logicalPath: "models/rock.glb", total: 7644, uncooked: 0 },
+        { logicalPath: "decal.png", total: 440, uncooked: 440 },
+      ],
+      total: 8084,
+      uncooked: 440,
+    });
+    expect(lines.slice(1)).toEqual([
+      "  budget decal.png: 440 bytes, 440 bytes not compressed",
+      "  budget models/rock.glb: 7644 bytes, all compressed",
+    ]);
   });
 });

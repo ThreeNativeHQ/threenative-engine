@@ -11,7 +11,7 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AUTO_BATCH_MARKER,
   AutoBatch,
@@ -375,6 +375,31 @@ describe("AutoBatch", () => {
     meshes[1]?.position.setY(4);
     batch.update();
     expect(batch.census.restored).toBe(1);
+  });
+
+  it("restarts the guard after a reset, so the next, smaller scene is not checked past its last source", () => {
+    const scene = new Scene();
+    const group = new Group();
+    scene.add(group);
+    town(20, group);
+    const batch = new AutoBatch(scene, { settleFrames: 3, report: () => undefined });
+    batch.settleNow();
+    expect(batch.census.meshes).toBe(20);
+    // A time-sliced lap: the budget runs out on the 16th source, so the cursor stops past that record.
+    const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(1);
+    batch.update();
+    clock.mockRestore();
+    expect(batch.census.guardStaleFrames).toBe(2);
+    // The game leaves that scene and settles a smaller one: fewer records than the cursor names.
+    batch.reset();
+    scene.remove(group);
+    const smaller = new Group();
+    scene.add(smaller);
+    for (let at = 0; at < 2; at += 1) smaller.add(new Mesh(new BoxGeometry(1, 1, 1), grey));
+    batch.settleNow();
+    expect(batch.census.meshes).toBe(2);
+    expect(() => batch.update()).not.toThrow();
+    expect(draws(scene)).toBe(1);
   });
 
   it("on the native engine has the engine compare its sources, a lap per settle window, and no JS stamp", () => {

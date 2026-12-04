@@ -2234,6 +2234,8 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
         adapter.gpuClass,
       );
       if (webglFallback) {
+        // Three tags the renderer class; capture needs the backend that actually drew the frame.
+        canvas.setAttribute?.("data-engine", "three.js webgl2");
         report(
           `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${typeof webEngineFallback === "string" ? webEngineFallback : "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
         );

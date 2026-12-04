@@ -314,7 +314,9 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
                 pairs.push_back(field);
             }
             v.kind = TN_VALUE_RECORD; v.values = pairs.data(); v.count = pairs.size() / 2;
-        } else if (!arg->IsUndefined() && !arg->IsNull()) {
+        } else if (arg->IsUndefined()) {
+            v.kind = TN_VALUE_UNDEFINED;
+        } else if (!arg->IsNull()) {
             return false;
         }
         out.push_back(v);

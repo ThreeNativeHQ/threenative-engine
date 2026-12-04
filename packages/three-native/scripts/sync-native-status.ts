@@ -230,6 +230,7 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
  * Material defines at runtime but the pinned types omit. Everything else is typed from @types/three.
  */
 const UNDECLARED_FIELDS: Record<string, string> = {
+  "QuadraticBezierCurve3.isQuadraticBezierCurve3": "true",
   revision: "number",
   id: "number",
   // The engine's Two Sided Foliage marker (PRD-651): bound on every lit material class, declared by no three type.

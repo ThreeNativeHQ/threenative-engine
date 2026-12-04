@@ -1,5 +1,7 @@
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -118,6 +120,15 @@ private:
 };
 
 } // namespace
+
+bool readDesktopTelemetryEnvironment(const char*& telemetry, const char*& doNotTrack) {
+    const char* devMode = std::getenv("DEV_MODE");
+    if (!devMode || !devMode[0] || std::strcmp(devMode, "0") == 0 || std::strcmp(devMode, "false") == 0)
+        return false;
+    telemetry = std::getenv("TN_TELEMETRY");
+    doNotTrack = std::getenv("DO_NOT_TRACK");
+    return true;
+}
 
 void postDesktopTelemetry(std::string body) {
     static TelemetrySender sender;

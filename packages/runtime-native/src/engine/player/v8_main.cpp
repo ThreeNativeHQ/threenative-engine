@@ -77,7 +77,10 @@
 
 namespace mystral::js { std::unique_ptr<Engine> createV8Engine(); }
 #if !defined(TN_PS4)
-namespace mystral::platform { void postDesktopTelemetry(std::string body); }
+namespace mystral::platform {
+bool readDesktopTelemetryEnvironment(const char*& telemetry, const char*& doNotTrack);
+void postDesktopTelemetry(std::string body);
+}
 #endif
 #if TN_PLAYER_CANVAS2D
 #include "mystral/canvas/canvas2d.h"
@@ -1249,6 +1252,8 @@ void V8Game::prepareEnvironment(const v8::FunctionCallbackInfo<v8::Value>& info)
         database.shadowMapType = game.shadowMapType_;
         info.GetReturnValue().Set(database.prepareEnvironments(*game.renderer_, *static_cast<Object3D*>(scene->ptr.get()),
             *static_cast<Camera*>(camera->ptr.get())));
+        // The bake skips or approximates what it cannot draw: named, never dropped.
+        for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
     } catch (const std::exception& error) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
     }
@@ -1298,6 +1303,7 @@ void V8Game::pollCompilations() {
                 database.shadowMapType = it->shadowType;
                 it->pipelines = database.compileAsync(*renderer_, *static_cast<Object3D*>(it->root.get()),
                     *static_cast<Camera*>(it->camera.get()), static_cast<Object3D*>(it->scene.get()));
+                for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
             }
             bool pending = false;
             for (const auto& pipeline : *it->pipelines) {
@@ -1578,19 +1584,19 @@ bool V8Game::start(const std::string& path, std::string& error) {
     mystral::platform::installCrashHandlers();
 
     constexpr std::string_view productionMarker = "globalThis.__TN_BUILD_ID__ = \"desktop\";";
-    const char* devMode = std::getenv("DEV_MODE");
-    const bool dev = !bundleSource.starts_with(productionMarker) && devMode && devMode[0] &&
-        std::strcmp(devMode, "0") != 0 && std::strcmp(devMode, "false") != 0;
-    if (dev) {
+    const char* telemetry = nullptr;
+    const char* doNotTrack = nullptr;
+    if (!bundleSource.starts_with(productionMarker) &&
+        mystral::platform::readDesktopTelemetryEnvironment(telemetry, doNotTrack)) {
         const auto global = ctx->Global();
         if (!previousCrash.empty())
             global->Set(ctx, v8str(isolate_, "__tnPreviousCrash"), v8str(isolate_, previousCrash)).Check();
         const auto env = v8::Object::New(isolate_);
         env->Set(ctx, v8str(isolate_, "DEV_MODE"), v8str(isolate_, "true")).Check();
-        for (const char* flag : {"TN_TELEMETRY", "DO_NOT_TRACK"}) {
-            if (const char* value = std::getenv(flag); value && value[0])
-                env->Set(ctx, v8str(isolate_, flag), v8str(isolate_, value)).Check();
-        }
+        if (telemetry && telemetry[0])
+            env->Set(ctx, v8str(isolate_, "TN_TELEMETRY"), v8str(isolate_, telemetry)).Check();
+        if (doNotTrack && doNotTrack[0])
+            env->Set(ctx, v8str(isolate_, "DO_NOT_TRACK"), v8str(isolate_, doNotTrack)).Check();
         const auto process = global->Get(ctx, v8str(isolate_, "process")).ToLocalChecked().As<v8::Object>();
         process->Set(ctx, v8str(isolate_, "env"), env).Check();
         global->Set(ctx, v8str(isolate_, "__tnPostTelemetry"), v8::Function::New(ctx,

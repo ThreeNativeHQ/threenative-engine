@@ -220,6 +220,40 @@ describe("telemetry", () => {
     expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START", "TN_IN_A_PLAYTEST"]);
   });
 
+  it("stays off in a cross-origin-isolated page, where the browser blocks the beacon", async () => {
+    // `sendBeacon` to another origin is what an isolated page cannot deliver: the browser answers
+    // the blocked response with `net::ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep`
+    // as a console error, which fails the browser suite's `errors == []` and every
+    // `noConsoleErrors` lane. Proven in Chromium against a COOP/COEP page, 2026-12-02.
+    vi.resetModules();
+    vi.stubGlobal("crossOriginIsolated", true);
+    const fresh = await import("../src/telemetry.js");
+    try {
+      fresh.installTelemetry(undefined);
+      expect(bootLine()).toBe("TN_TELEMETRY off (cross-origin isolation)");
+      expect(sent()).toEqual([]);
+    } finally {
+      fresh.uninstallTelemetry();
+    }
+  });
+
+  it("still reports from an isolated page the endpoint's own origin serves", async () => {
+    vi.resetModules();
+    vi.stubGlobal("crossOriginIsolated", true);
+    vi.stubGlobal("location", {
+      origin: "https://threenative.com",
+      protocol: "https:",
+      search: "",
+    });
+    const fresh = await import("../src/telemetry.js");
+    try {
+      fresh.installTelemetry(undefined);
+      expect(bootLine()).toBe("TN_TELEMETRY on");
+    } finally {
+      fresh.uninstallTelemetry();
+    }
+  });
+
   it.each<[string, boolean, string]>([
     ["the engine player, which has no network fetch", false, "TN_TELEMETRY off (no network)"],
     ["the legacy host, whose fetch reaches the network", true, "TN_TELEMETRY on"],

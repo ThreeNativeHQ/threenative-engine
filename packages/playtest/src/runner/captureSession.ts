@@ -189,8 +189,15 @@ export async function withBrowserCapture<T>(
     if (startup === undefined) throw new Error("TN_CAPTURE_SESSION_READINESS_REQUIRED: no startup observation was returned");
     const provenance = await stage("adapter provenance", () => readCaptureProvenance(activePage, active, scenario));
     const software = softwareAdapterName(provenance.adapter);
-    if (provenance.rendererKind !== "webgpu" || (software !== undefined && active.allowSoftwareAdapter !== true)) {
-      throw new Error(`TN_CAPTURE_SESSION_ADAPTER_REJECTED: renderer=${provenance.rendererKind}, software=${software ?? "not detected"}`);
+    // The webgl-software recipe asks for SwiftShader's WebGL rasteriser, so the renderer it gets
+    // and the adapter behind it are the request, not a fallback to reject. Every other run is
+    // held to WebGPU on a named adapter.
+    const softwareWebgl = active.browserRecipe === "webgl-software";
+    const accepted = softwareWebgl
+      ? provenance.rendererKind === "webgl"
+      : provenance.rendererKind === "webgpu" && (software === undefined || active.allowSoftwareAdapter === true);
+    if (!accepted) {
+      throw new Error(`TN_CAPTURE_SESSION_ADAPTER_REJECTED: renderer=${provenance.rendererKind}, software=${software ?? "not detected"}${softwareWebgl ? ", recipe=webgl-software expected a WebGL renderer" : ""}`);
     }
     await writeFile(join(active.artifactDirectory, "capture.json"), `${JSON.stringify(provenance, null, 2)}\n`);
     await writeFile(join(active.artifactDirectory, "capture-session.json"), `${JSON.stringify({
@@ -198,6 +205,7 @@ export async function withBrowserCapture<T>(
       startup,
       setup: bridge.setupApplication,
       softwareAllowed: active.allowSoftwareAdapter === true,
+      ...(active.browserRecipe === undefined ? {} : { browserRecipe: active.browserRecipe }),
       timingEvidence: "not-qualified",
     }, null, 2)}\n`);
     const captureSession: IBrowserCaptureSession = {

@@ -1859,6 +1859,34 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "the footprint's oriented outline is measured against the corridor polyline, not its centre against a radius",
+        "the footprint's outline is measured, not its centre: a long building rotated across a corner is the case this exists for"
+      ],
+      "example": "const placer = new SceneryPlacer(circuitPoints, { halfWidth: 11, margin: 2 });\nconst { position } = placer.place({ center, halfExtents: { x: 6, z: 4 }, rotationY: yaw });",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "footprint: ISceneryFootprint",
+        "corridor: readonly ICorridorPoint[]",
+        "options.halfWidth: number",
+        "options.margin?: number",
+        "options.closed?: boolean"
+      ],
+      "signature": "export function clearOfCorridor( footprint: ISceneryFootprint, corridor: readonly ICorridorPoint[], options: ICorridorOptions, ): ICorridorClearance { … }",
+      "situations": [
+        "keep a generated building's footprint off the road",
+        "slide a prop out of the corridor instead of rejecting it",
+        "reject or offset a roadside prop whose footprint reaches the track"
+      ],
+      "summary": "Reject or slide roadside buildings and props clear of a track's spline corridor.",
+      "supersedes": [],
+      "symbol": "clearOfCorridor"
+    },
+    {
+      "aliases": [],
       "constraints": ["a track that binds nothing counts as driving nothing"],
       "example": "import { clipBoneCoverage } from \"@threenative/core\";\nconst coverage = clipBoneCoverage(character, clip);",
       "importPath": "@threenative/core",
@@ -4290,6 +4318,36 @@
     {
       "aliases": [],
       "constraints": [
+        "every wheel, its radius and the suspension come from the game's sculpt and handling",
+        "the wheel names must exist in the sculpt; a missing one fails rather than mounting three wheels"
+      ],
+      "example": "const mount = mountVehicleBody({ visual: car, wheelNames, suspension: { gravity: 24, restLength: 0.24, stiffness: 220 } });\nmount.settle(body);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "options.visual: Object3D",
+        "options.wheelNames: readonly string[]",
+        "options.suspension: IVehicleSuspension",
+        "options.scale?: number",
+        "options.yaw?: number",
+        "options.placeholders?: readonly string[]",
+        "options.rigidBody?: Object3D"
+      ],
+      "signature": "export function mountVehicleBody(options: IVehicleMountOptions): IVehicleMount { … }",
+      "situations": [
+        "replace a kit's placeholder car with a sculpted body and its own wheels",
+        "stop a vehicle body being drawn a strut height above its collider",
+        "replace a kit's placeholder car with a sculpted body and its own wheel nodes"
+      ],
+      "summary": "Mount a sculpted body and its wheel nodes on a ray-cast vehicle, and ground it on the road.",
+      "supersedes": [],
+      "symbol": "mountVehicleBody"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "skinned height uses a crown bone; game-specific asset expectations stay in render code"
       ],
       "example": "normaliseToMetres(character, { metres: 1.8, axis: \"height\" });",
@@ -5319,6 +5377,38 @@
       "summary": "Raycast the game scene using the framework's picker.",
       "supersedes": ["new Raycaster("],
       "symbol": "ScenePicker"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the footprint's oriented outline is measured against the corridor polyline, not its centre against a radius"
+      ],
+      "example": "const placer = new SceneryPlacer(circuitPoints, { halfWidth: 11, margin: 2 });\nconst { position } = placer.place({ center, halfExtents: { x: 6, z: 4 }, rotationY: yaw });",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "corridor: readonly ICorridorPoint[]",
+        "settings.maxAttempts?: number",
+        "settings.halfWidth: number",
+        "settings.margin?: number",
+        "settings.closed?: boolean",
+        "corridor: readonly ICorridorPoint[]",
+        "settings: ISceneryPlacerOptions",
+        "clearance(footprint: ISceneryFootprint): ICorridorClearance",
+        "rejects(footprint: ISceneryFootprint): boolean",
+        "place(footprint: ISceneryFootprint): ISceneryPlacement"
+      ],
+      "signature": "export class SceneryPlacer { … }",
+      "situations": [
+        "keep a generated building's footprint off the road",
+        "slide a prop out of the corridor instead of rejecting it",
+        "reject or slide roadside buildings and props clear of a track spline"
+      ],
+      "summary": "Reject or slide roadside buildings and props clear of a track's spline corridor.",
+      "supersedes": [],
+      "symbol": "SceneryPlacer"
     },
     {
       "aliases": [],
@@ -6544,6 +6634,50 @@
       "summary": "Prove that nothing a cache skipped changed the picture: `TN_RENDERLIST_VALIDATE=1` recomputes every world matrix the long way, every frame, and throws on the first element that disagrees with what the frame is about to draw.",
       "supersedes": [],
       "symbol": "validateWorldMatrices"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every wheel, its radius and the suspension come from the game's sculpt and handling"
+      ],
+      "example": "const mount = mountVehicleBody({ visual: car, wheelNames, suspension: { gravity: 24, restLength: 0.24, stiffness: 220 } });\nmount.settle(body);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["yaw: number"],
+      "signature": "export function vehicleHeadingRotation(yaw: number): number { … }",
+      "situations": [
+        "replace a kit's placeholder car with a sculpted body and its own wheels",
+        "stop a vehicle body being drawn a strut height above its collider"
+      ],
+      "summary": "Mount a sculpted body and its wheel nodes on a ray-cast vehicle, and ground it on the road.",
+      "supersedes": [],
+      "symbol": "vehicleHeadingRotation"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every wheel, its radius and the suspension come from the game's sculpt and handling"
+      ],
+      "example": "const mount = mountVehicleBody({ visual: car, wheelNames, suspension: { gravity: 24, restLength: 0.24, stiffness: 220 } });\nmount.settle(body);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "suspension.restLength: number",
+        "suspension.stiffness: number",
+        "suspension.gravity: number"
+      ],
+      "signature": "export function vehicleRideHeight(suspension: IVehicleSuspension): { … }",
+      "situations": [
+        "replace a kit's placeholder car with a sculpted body and its own wheels",
+        "stop a vehicle body being drawn a strut height above its collider"
+      ],
+      "summary": "Mount a sculpted body and its wheel nodes on a ray-cast vehicle, and ground it on the road.",
+      "supersedes": [],
+      "symbol": "vehicleRideHeight"
     },
     {
       "aliases": [],
@@ -12394,7 +12528,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -12419,10 +12556,7 @@
         "scenario.artifacts?: IPlaytestArtifactRequest",
         "scenario.assert?: IPlaytestScenarioAssertions",
         "scenario.bootFailure?: \"renderer-no-adapter\"",
-        "scenario.awaitStartup?: boolean",
-        "scenario.inputDelivery?: PlaytestInputDelivery",
-        "scenario.name: string",
-        "+36 more in node_modules/@threenative/playtest/dist/runner/runner-support.d.ts"
+        "+39 more in node_modules/@threenative/playtest/dist/runner/runner-support.d.ts"
       ],
       "signature": "export function buildReport( config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, beforeSnapshot: IPlaytestObservationSnapshot | undefined, afterSnapshot: IPlaytestObservationSnapshot | undefined, consoleEntries: IRunnerConsoleEntry[], networkEntries: Array< { … }",
       "situations": [
@@ -12950,7 +13084,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -12974,10 +13111,7 @@
         "scenario.acceptanceId?: string",
         "scenario.artifacts?: IPlaytestArtifactRequest",
         "scenario.assert?: IPlaytestScenarioAssertions",
-        "scenario.bootFailure?: \"renderer-no-adapter\"",
-        "scenario.awaitStartup?: boolean",
-        "scenario.inputDelivery?: PlaytestInputDelivery",
-        "+15 more in node_modules/@threenative/playtest/dist/runner/server.d.ts"
+        "+18 more in node_modules/@threenative/playtest/dist/runner/server.d.ts"
       ],
       "signature": "export async function openPageAndConnectBridge( page: Page, config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
@@ -13389,7 +13523,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13441,7 +13578,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13510,7 +13650,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13564,7 +13707,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13621,7 +13767,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13646,9 +13795,7 @@
         "target.abortSignal?: AbortSignal",
         "target.driver: IDevicePlaytestDriver",
         "target.mailboxPaths: ReturnType<typeof androidMailboxPaths>",
-        "target.name: \"android\" | \"desktop\" | \"ios\"",
-        "target.processName: string",
-        "target.transport?: IDevicePlaytestTransport"
+        "+3 more in node_modules/@threenative/playtest/dist/runner/deviceRunner.d.ts"
       ],
       "signature": "export async function runDevicePlaytest( config: IStandalonePlaytestConfig, target: IDevicePlaytestTarget, ): Promise<IStandalonePlaytestReport> { … }",
       "situations": ["execute a scenario on a device target with a custom driver"],
@@ -13676,7 +13823,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13727,7 +13877,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -13779,7 +13932,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
@@ -14047,7 +14203,10 @@
         "config.omitObservations?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
         "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
         "config.cpuProfilePath?: string",
         "config.device?: string",
         "config.desktop?: { executable: string; hostArgs?: readonly string[] }",

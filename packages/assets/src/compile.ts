@@ -5,6 +5,7 @@ import { assertBudget, measureBudget } from "./budget.js";
 import { BASIS_DIRECTORY, copyBasisTranscoder, resolveBasisTranscoder } from "./compile-basis.js";
 import { resolveLayout, walkSources } from "./compile-layout.js";
 import {
+  AssetSourceVanishedError,
   type IPassCostRecord,
   assertCompletePassCosts,
   assertNoUndeclaredOutputs,
@@ -23,6 +24,7 @@ import {
   resolveStaleReceiptOutputs,
   reusableEntry,
   sameEntry,
+  sourceFileSize,
   sourceModelExtensions,
   walkOutputFiles,
   withFreshLodRuntime,
@@ -86,6 +88,7 @@ import {
   formatModelSizes,
   formatPassCosts,
   formatSkippedCompression,
+  formatTextureBudget,
   formatTextureQualityTotals,
   formatTextureRungs,
   formatTextureSizes,
@@ -203,7 +206,17 @@ export interface IAssetCookOptions extends IAssetCompileOptions {
 export async function compileAssetsInternal(
   options: IAssetCookOptions,
 ): Promise<IAssetCompileResult> {
-  if (options.modelTranscoderBytes !== undefined) return compileOnce(options);
+  // Re-scan once if a collected source disappeared. A fresh scan also elects a new canonical
+  // for any model duplicates and drops any proxy that depended on the vanished file.
+  const cook = async (cookOptions: IAssetCookOptions): Promise<IAssetCompileResult> => {
+    try {
+      return await compileOnce(cookOptions);
+    } catch (error) {
+      if (!(error instanceof AssetSourceVanishedError)) throw error;
+      return compileOnce(cookOptions);
+    }
+  };
+  if (options.modelTranscoderBytes !== undefined) return cook(options);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const manifestPath = path.join(resolveLayout(cwd, options).outputRoot, MANIFEST_NAME);
   const charge = async () =>
@@ -211,12 +224,12 @@ export async function compileAssetsInternal(
   // The last bake's manifest predicts the decision, so a warm build cooks once.
   const predicted = await charge();
   const used = predicted === "either" ? undefined : predicted;
-  const result = await compileOnce({ ...options, modelTranscoderBytes: used });
+  const result = await cook({ ...options, modelTranscoderBytes: used });
   const decided = await charge();
   if (decided === "either" || decided === used) return result;
   // ponytail: a build whose decision flips cooks its models twice, once; the manifest then
   // carries the decision. Decide inside one cook if cold builds of large projects hurt.
-  const second = await compileOnce({ ...options, modelTranscoderBytes: decided });
+  const second = await cook({ ...options, modelTranscoderBytes: decided });
   return { ...second, written: result.written + second.written };
 }
 
@@ -260,8 +273,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
   const excludedSet = new Set(excluded);
   const logicals = sources.filter((logical) => !excludedSet.has(logical));
   let excludedBytes = 0;
-  for (const logical of excluded)
-    excludedBytes += (await stat(path.join(layout.sourceRoot, logical))).size;
+  for (const logical of excluded) excludedBytes += await sourceFileSize(layout.sourceRoot, logical);
   console.log(`TN_ASSETS_EXCLUDED: ${excluded.length} file(s), ${excludedBytes} bytes`);
   // The determinism gate's seam: reversed processing order reverses which input's work completes
   // first, so the gate can prove the emitted bytes do not depend on it.
@@ -832,7 +844,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
     const entry = withFreshLodRuntime(
       {
         ...cooked.entry,
-        bytesBefore: overlaid?.length ?? (await stat(path.join(layout.sourceRoot, logical))).size,
+        bytesBefore: overlaid?.length ?? (await sourceFileSize(layout.sourceRoot, logical)),
       },
       logical,
       layout.lod,
@@ -852,7 +864,8 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
   ];
   const runnerCount = Math.min(pool === undefined ? 1 : concurrency, queue.length);
   try {
-    await Promise.all(
+    // Drain every runner before a retry touches the same pending receipt and output directory.
+    const results = await Promise.allSettled(
       Array.from({ length: runnerCount }, () =>
         (async () => {
           for (;;) {
@@ -863,6 +876,10 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
         })(),
       ),
     );
+    const failures = results.filter((result) => result.status === "rejected");
+    const failure =
+      failures.find(({ reason }) => !(reason instanceof AssetSourceVanishedError)) ?? failures[0];
+    if (failure !== undefined) throw failure.reason;
   } finally {
     await pool?.dispose();
   }
@@ -926,6 +943,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
   for (const line of formatAudioSizes(audioRows)) console.log(line);
   for (const line of formatTextureSizes(textureRows)) console.log(line);
   for (const line of formatModelSizes(modelRows)) console.log(line);
+  for (const line of formatTextureBudget(modelRows)) console.log(line);
   const rungs = [
     ...textureRows.map((row) => row.format ?? "none"),
     ...modelRows.flatMap((row) => Object.values(row.embeddedTextures?.formats ?? {})),

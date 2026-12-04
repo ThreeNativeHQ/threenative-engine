@@ -47,6 +47,34 @@ describe("exposure readback on a cold start", () => {
     expect(readback.get()).toMatchObject({ measured: true, luminance: expect.closeTo(0.26) });
   });
 
+  it("retries a transient GPU read cancellation on the next frame", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { readback, frame, renderer } = harness([]);
+    vi.mocked(renderer.readRenderTargetPixelsAsync).mockRejectedValueOnce(
+      new DOMException("The GPU map was aborted.", "AbortError"),
+    );
+    await frame(1);
+    expect(readback.get()).toEqual({ measured: false, applied: true });
+    await frame(1.01);
+    expect(error).not.toHaveBeenCalled();
+    expect(readback.get()).toMatchObject({ measured: true, luminance: expect.closeTo(0.26) });
+  });
+
+  it("reports an unrelated GPU read failure with its reason", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { readback, frame, renderer } = harness([]);
+    vi.mocked(renderer.readRenderTargetPixelsAsync).mockRejectedValueOnce(
+      new Error("TN_WASM_READ_TARGET: GpuStatus::DeviceError: WGPUMapAsyncStatus_Error"),
+    );
+    await frame(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(readback.get()).toMatchObject({
+      measured: false,
+      reason: expect.stringContaining("WGPUMapAsyncStatus_Error"),
+    });
+  });
+
   it("still fails closed on a drawn but invalid measurement", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { readback, frame } = harness([new Float32Array([0, Number.NaN, 0, 1])]);

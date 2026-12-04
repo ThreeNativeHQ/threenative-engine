@@ -44,6 +44,7 @@ inline constexpr ThreeConstant kThreeConstants[] = {
     {"DstColorFactor", 208.0, nullptr},
     {"DynamicDrawUsage", 35048.0, nullptr},
     {"EquirectangularReflectionMapping", 303.0, nullptr},
+    {"EquirectangularRefractionMapping", 304.0, nullptr},
     {"FloatType", 1015.0, nullptr},
     {"FrontSide", 0.0, nullptr},
     {"HalfFloatType", 1016.0, nullptr},
@@ -81,6 +82,7 @@ inline constexpr ThreeConstant kThreeConstants[] = {
     {"StaticDrawUsage", 35044.0, nullptr},
     {"SubtractEquation", 101.0, nullptr},
     {"SubtractiveBlending", 3.0, nullptr},
+    {"UVMapping", 300.0, nullptr},
     {"UnsignedByteType", 1009.0, nullptr},
     {"ZeroFactor", 200.0, nullptr},
 };

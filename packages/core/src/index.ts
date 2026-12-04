@@ -1830,6 +1830,39 @@ export { PathFollow3D } from "./path-follow.js";
  */
 export { GroundSnap } from "./grounding.js";
 /**
+ * Reject or slide roadside buildings and props clear of a track's spline corridor.
+ * @situation keep a generated building's footprint off the road
+ * @situation slide a prop out of the corridor instead of rejecting it
+ * @constraint the footprint's oriented outline is measured against the corridor polyline, not its centre against a radius
+ * @example const placer = new SceneryPlacer(circuitPoints, { halfWidth: 11, margin: 2 });
+ * const { position } = placer.place({ center, halfExtents: { x: 6, z: 4 }, rotationY: yaw });
+ */
+export { SceneryPlacer, clearOfCorridor } from "./scenery.js";
+export type {
+  ICorridorClearance,
+  ICorridorOptions,
+  ICorridorPoint,
+  ISceneryFootprint,
+  ISceneryPlacement,
+  ISceneryPlacerOptions,
+} from "./scenery.js";
+/**
+ * Mount a sculpted body and its wheel nodes on a ray-cast vehicle, and ground it on the road.
+ * @situation replace a kit's placeholder car with a sculpted body and its own wheels
+ * @situation stop a vehicle body being drawn a strut height above its collider
+ * @constraint every wheel, its radius and the suspension come from the game's sculpt and handling
+ * @example const mount = mountVehicleBody({ visual: car, wheelNames, suspension: { gravity: 24, restLength: 0.24, stiffness: 220 } });
+ * mount.settle(body);
+ */
+export { mountVehicleBody, vehicleHeadingRotation, vehicleRideHeight } from "./vehicle-mount.js";
+export type {
+  IVehicleMount,
+  IVehicleMountOptions,
+  IVehicleSuspension,
+  IVehicleWheelMount,
+  IVehicleWheelState,
+} from "./vehicle-mount.js";
+/**
  * Fly a fixed-wing aircraft with a real force balance instead of a steered velocity.
  * @situation fly an airplane with lift, drag, stall and control authority
  * @situation launch an aircraft off a moving carrier deck

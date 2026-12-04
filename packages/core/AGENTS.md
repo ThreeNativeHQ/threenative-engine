@@ -24,6 +24,14 @@ control moments and the carrier-deck run for a fixed-wing aircraft, and takes ev
 constant, wind value and damage multiplier from the game. It moves the aircraft the game gives it
 and ships no airframe, geometry, material or colour of its own. See `CHARTER.md`'s "Mechanism is
 not appearance".
+Road-corridor clearance (`SceneryPlacer`, `clearOfCorridor`) and vehicle mounting
+(`mountVehicleBody`) are admitted as mechanism by PRD-173: the first measures a footprint's oriented
+outline against a corridor polyline and reports the gap or slides it out; the second measures a
+sculpt's named wheel nodes into suspension descriptions, hides the placeholders the game names,
+grounds the chassis by the strut's settled sag and writes the solved spin and steer back. The
+corridor, footprints, sculpt, wheel names, suspension constants and yaw all come from the game, and
+neither decides a material or a colour. See `CHARTER.md`'s "`SceneryPlacer` / `clearOfCorridor` and
+`mountVehicleBody` are mechanism".
 Automatic static-mesh batching (`AutoBatch`, PRD-748) is admitted as mechanism: once the scene has
 settled it merges static meshes that share a material into one draw, hides their sources instead of
 removing them, and gives a source back the moment the game changes it. It reads materials and

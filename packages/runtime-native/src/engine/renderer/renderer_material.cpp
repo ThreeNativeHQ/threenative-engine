@@ -77,6 +77,55 @@ fn equirectTexel(direction: vec3<f32>) -> vec3<f32> {
 }
 )WGSL";
 
+// Legacy Three.js r180 PMREMGenerator and cube_uv_reflection_fragment: a 3x2 face grid
+// per mip, with six extra 16px grids to the right of the smallest conventional mip.
+// Resample those prefiltered levels onto this renderer's cube mip roughness ramp.
+TN_WGSL_STRIPPED(kPmremCubeUv, R"WGSL(
+@group(0) @binding(1) var t_src: texture_2d<f32>;
+@group(0) @binding(2) var s_src: sampler;
+fn atlasTexel(face: f32, uv: vec2<f32>, mip: f32, dims: vec2<f32>) -> vec3<f32> {
+  let size = exp2(max(mip, 4.0));
+  let filterOffset = max(4.0 - mip, 0.0) * 48.0;
+  let row = floor(face / 3.0);
+  let tile = vec2<f32>((face - 3.0 * row) * size + filterOffset, row * size + dims.y - 4.0 * size);
+  return textureSampleLevel(t_src, s_src, (tile + uv * (size - 2.0) + 1.0) / dims, 0.0).rgb;
+}
+@fragment fn fs(in: VsOut) -> @location(0) vec4<f32> {
+  let d = pmremDirection(in.ndc);
+  let a = abs(d);
+  var face: f32;
+  var uv: vec2<f32>;
+  if (a.x > a.y && a.x > a.z) {
+    face = select(3.0, 0.0, d.x > 0.0);
+    uv = vec2<f32>(select(-d.z, d.z, d.x > 0.0), d.y) / a.x;
+  } else if (a.z > a.y) {
+    face = select(5.0, 2.0, d.z > 0.0);
+    uv = vec2<f32>(select(d.x, -d.x, d.z > 0.0), d.y) / a.z;
+  } else {
+    face = select(4.0, 1.0, d.y > 0.0);
+    uv = vec2<f32>(-d.x, select(d.z, -d.z, d.y > 0.0)) / a.y;
+  }
+  let dims = vec2<f32>(textureDimensions(t_src));
+  let maxMip = log2(dims.y * 0.25);
+  let r = u.roughness;
+  var mip = -2.0 * log2(max(1.16 * r, 0.00000001));
+  if (r >= 0.8) {
+    mip = -2.0 + (1.0 - r) / 0.2;
+  } else if (r >= 0.4) {
+    mip = -1.0 + (0.8 - r) * (3.0 / 0.4);
+  } else if (r >= 0.305) {
+    mip = 2.0 + (0.4 - r) / 0.095;
+  } else if (r >= 0.21) {
+    mip = 3.0 + (0.305 - r) / 0.095;
+  }
+  mip = clamp(mip, -2.0, maxMip);
+  uv = 0.5 * (uv + 1.0);
+  let sharp = atlasTexel(face, uv, floor(mip), dims);
+  let rough = atlasTexel(face, uv, ceil(mip), dims);
+  return vec4<f32>(mix(sharp, rough, fract(mip)), 1.0);
+}
+)WGSL");
+
 // The source cube's mip chain, WebGPUTexturePassUtils.generateMipmaps: each level is the previous
 // one sampled at its own texel centers through a linear filter, a 2x2 box down at the face edges.
 const char* kPmremMip = R"WGSL(
@@ -822,6 +871,7 @@ void Renderer::releaseEnvironments() {
     }
     environments_.clear();
     if (envEquirectPipeline_) wgpuRenderPipelineRelease(envEquirectPipeline_);
+    if (envCubeUvPipeline_) wgpuRenderPipelineRelease(envCubeUvPipeline_);
     if (envMipPipeline_) wgpuRenderPipelineRelease(envMipPipeline_);
     if (envGgxPipeline_) wgpuRenderPipelineRelease(envGgxPipeline_);
     if (envIntegrationPipeline_) wgpuRenderPipelineRelease(envIntegrationPipeline_);
@@ -829,7 +879,7 @@ void Renderer::releaseEnvironments() {
     if (envCubePipelineLayout_) wgpuPipelineLayoutRelease(envCubePipelineLayout_);
     if (envLayout_) wgpuBindGroupLayoutRelease(envLayout_);
     if (envCubeLayout_) wgpuBindGroupLayoutRelease(envCubeLayout_);
-    envEquirectPipeline_ = envMipPipeline_ = envGgxPipeline_ = envIntegrationPipeline_ = nullptr;
+    envEquirectPipeline_ = envCubeUvPipeline_ = envMipPipeline_ = envGgxPipeline_ = envIntegrationPipeline_ = nullptr;
     envPipelineLayout_ = envCubePipelineLayout_ = nullptr;
     envLayout_ = envCubeLayout_ = nullptr;
 }
@@ -897,6 +947,7 @@ void Renderer::buildEnvironmentPipelines() {
     };
     const std::string prelude = kPmremPrelude;
     envEquirectPipeline_ = pipeline(prelude + kPmremEquirect, envPipelineLayout_);
+    envCubeUvPipeline_ = pipeline(prelude + kPmremCubeUv, envPipelineLayout_);
     envMipPipeline_ = pipeline(prelude + kPmremMip, envPipelineLayout_);
     envGgxPipeline_ = pipeline(prelude + kPmremGgx, envCubePipelineLayout_);
     envIntegrationPipeline_ = pipeline(prelude + kPmremIntegration, envCubePipelineLayout_);
@@ -909,8 +960,14 @@ uint64_t Renderer::pmremPacketCost(const PmremPacket& packet) {
 }
 
 void Renderer::beginEnvironment(const Texture& equirect) {
-    if (equirect.mapping != 303)
-        throw std::runtime_error("TN_NATIVE_ENVIRONMENT_UNSUPPORTED: requires EquirectangularReflectionMapping");
+    const bool cubeUv = equirect.mapping == 306;  // legacy CubeUVReflectionMapping
+    if (equirect.volume || equirect.array || equirect.cube || equirect.depthTexture ||
+        (!cubeUv && equirect.mapping != 300 && equirect.mapping != 303 && equirect.mapping != 304))
+        throw std::runtime_error("TN_NATIVE_ENVIRONMENT_UNSUPPORTED: expected a 2D UV, equirectangular or CubeUV texture");
+    const uint32_t atlasFaceSize = equirect.height / 4;
+    if (cubeUv && (atlasFaceSize < 16 || !std::has_single_bit(atlasFaceSize) ||
+                   equirect.height != 4 * atlasFaceSize || equirect.width != 3 * std::max(atlasFaceSize, 112u)))
+        throw std::runtime_error("TN_NATIVE_ENVIRONMENT_UNSUPPORTED: invalid legacy CubeUV atlas dimensions");
     // PMREMGenerator bakes any texture a material can sample (a host image, a compressed or GPU-written one) and
     // floors the cube at kPmremMinSize, so a small sky is upsampled (below). Checking CPU texels and a 64 width
     // refused skies three draws and stopped the whole renderer; materialTexture validates what it uploads.
@@ -934,7 +991,7 @@ void Renderer::beginEnvironment(const Texture& equirect) {
     if (source->view == nullptr) throw std::runtime_error("TN_NATIVE_ENVIRONMENT_UPLOAD_FAILED");
     // PMREMGenerator._setSize (:344): an equirect's cube size is image.width / 4, floored to a power
     // of two and no smaller than MIN_SIZE (:29), so a 64x32 sky is upsampled to a 256 cube.
-    uint32_t cubeSize = std::max(equirect.width / 4, 1u);
+    uint32_t cubeSize = cubeUv ? atlasFaceSize : std::max(equirect.width / 4, 1u);
     uint32_t sizeLog2 = 0;
     while ((2u << sizeLog2) <= cubeSize) ++sizeLog2;
     cubeSize = std::max(1u << sizeLog2, kPmremMinSize);
@@ -942,7 +999,7 @@ void Renderer::beginEnvironment(const Texture& equirect) {
     // _allocateTarget (:371): one mip per roughness step, the roughest LOD_MIN steps down from the
     // face size (256 -> mips 0..5 at 256, 128, 64, 32, 16, 8).
     env.maxLod = std::max(uint32_t(std::bit_width(cubeSize) - 1), kPmremLodMin) - kPmremLodMin;
-    const uint32_t sourceMips = uint32_t(std::bit_width(cubeSize) - 1) + 1;
+    const uint32_t sourceMips = cubeUv ? 0 : uint32_t(std::bit_width(cubeSize));
     const float sourceLod = float(std::bit_width(cubeSize) - 1 - uint32_t(std::bit_width(kPmremIntegrationSize) - 1));
 
     // The cube three renders into and filters from (HalfFloatType, LinearMipmapLinearFilter, a full
@@ -958,7 +1015,6 @@ void Renderer::beginEnvironment(const Texture& equirect) {
         return wgpuDeviceCreateTexture(device_, &desc);
     };
     env.texture = createCube(env.maxLod + 1);
-    env.sourceCube = createCube(sourceMips);
     const auto cubeView = [&](WGPUTexture texture, uint32_t mips) {
         WGPUTextureViewDescriptor desc = {};
         desc.dimension = WGPUTextureViewDimension_Cube;
@@ -967,7 +1023,6 @@ void Renderer::beginEnvironment(const Texture& equirect) {
         return wgpuTextureCreateView(texture, &desc);
     };
     env.view = cubeView(env.texture, env.maxLod + 1);
-    env.sourceView = cubeView(env.sourceCube, sourceMips);
     // One 2D view per face of each mip, the attachment a pass renders into.
     const auto faceViews = [](WGPUTexture texture, uint32_t mips) {
         std::vector<WGPUTextureView> views;
@@ -985,7 +1040,11 @@ void Renderer::beginEnvironment(const Texture& equirect) {
         return views;
     };
     env.targetViews = faceViews(env.texture, env.maxLod + 1);
-    env.sourceViews = faceViews(env.sourceCube, sourceMips);
+    if (!cubeUv) {
+        env.sourceCube = createCube(sourceMips);
+        env.sourceView = cubeView(env.sourceCube, sourceMips);
+        env.sourceViews = faceViews(env.sourceCube, sourceMips);
+    }
 
     // Both cubes are read through a trilinear clamp sampler with the whole chain reachable:
     // CubeRenderTarget's LinearMipmapLinearFilter, and a zeroed C descriptor would clamp lod to 0.
@@ -1015,10 +1074,11 @@ void Renderer::beginEnvironment(const Texture& equirect) {
         uint32_t face;
     };
     std::vector<Pass> passes;
-    passes.reserve(6 + 6 * (size_t(sourceMips) - 1) + 6 * size_t(env.maxLod + 1));
-    for (uint32_t face = 0; face < 6; ++face)
-        passes.push_back({env.sourceViews[face], source->view, source->sampler, envEquirectPipeline_,
-                          cubeSize, 4, 0.0f, 0.0f, 0.0f, face});
+    passes.reserve(6 * (size_t(sourceMips) + size_t(env.maxLod + 1)));
+    if (!cubeUv)
+        for (uint32_t face = 0; face < 6; ++face)
+            passes.push_back({env.sourceViews[face], source->view, source->sampler, envEquirectPipeline_,
+                              cubeSize, 4, 0.0f, 0.0f, 0.0f, face});
     for (uint32_t mip = 1; mip < sourceMips; ++mip) {
         const uint32_t size = cubeSize >> mip;
         for (uint32_t face = 0; face < 6; ++face)
@@ -1030,11 +1090,17 @@ void Renderer::beginEnvironment(const Texture& equirect) {
         // 16px source mip instead of importance sampling. lodBias (:514) matches the source texel
         // solid angle to 1 / (GGX_SAMPLES * pdf), with a half-mip bias against sampling noise.
         const float roughness = float(1.0 - std::sqrt(1.0 - double(lod) / double(env.maxLod)));
+        const uint32_t size = cubeSize >> lod;
+        if (cubeUv) {
+            for (uint32_t face = 0; face < 6; ++face)
+                passes.push_back({env.targetViews[size_t(lod) * 6 + face], source->view, env.blitSampler,
+                                  envCubeUvPipeline_, size, 2, roughness, 0.0f, 0.0f, face});
+            continue;
+        }
         const bool integrate = lod > env.maxLod - kPmremIntegrationLevels;
         const double bias = roughness > 0.0f
             ? std::log2(double(cubeSize)) + 0.5 * std::log2(6.0 / (kPmremGgxSamples * std::pow(double(roughness), 4.0))) + 0.5
             : 0.0;
-        const uint32_t size = cubeSize >> lod;
         for (uint32_t face = 0; face < 6; ++face)
             passes.push_back({env.targetViews[size_t(lod) * 6 + face], env.sourceView, env.sampler,
                               integrate ? envIntegrationPipeline_ : envGgxPipeline_, size,
@@ -1137,8 +1203,8 @@ bool Renderer::pumpEnvironment() {
         entries[2].binding = 2;
         entries[2].sampler = packet.sampler;
         WGPUBindGroupDescriptor groupDesc = {};
-        groupDesc.layout = packet.pipeline == envEquirectPipeline_ || packet.pipeline == envMipPipeline_
-                               ? envLayout_ : envCubeLayout_;
+        const bool cubeSource = packet.pipeline == envGgxPipeline_ || packet.pipeline == envIntegrationPipeline_;
+        groupDesc.layout = cubeSource ? envCubeLayout_ : envLayout_;
         groupDesc.entryCount = 3;
         groupDesc.entries = entries;
         prep.group = createBindGroup(device_, &groupDesc);
