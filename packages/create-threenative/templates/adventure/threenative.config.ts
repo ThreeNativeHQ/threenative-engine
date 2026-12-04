@@ -40,6 +40,10 @@ const config: IThreeNativeConfig = {
     // extra pass; set it false for a deliberately hard-edged look. `TN_ALPHA_ANTIALIASING`
     // reports what it did, and says so when a single-sampled surface leaves it nothing to do.
     alphaAntialiasing: true,
+    // Wren, each creature and each prop are one-of-a-kind (geometry, material) pairs: no creature
+    // has four copies, and the forest floor is already instanced. The batching projection measures
+    // `notWorthwhile` and falls back, so the game states the opt-out instead of paying its scan.
+    projection: false,
   },
   // One UI on every target: src/ui/ renders through the platform's own browser-class renderer,
   // so the same React, Tailwind, CSS and SVG run on web, desktop, Android and iOS alike.
