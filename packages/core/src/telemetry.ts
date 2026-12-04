@@ -20,6 +20,7 @@ import { type ILaunchFlagSpec, readLaunchFlag } from "./debug.js";
 import { isDevLaunch } from "./game-dev-tools.js";
 import { CONSOLE_MARKER } from "./generated/console-markers.js";
 import { getPlatform } from "./platform.js";
+import { SCENE_WARNING_MARKER } from "./profiling/scene-warning.js";
 import { CORE_VERSION } from "./version.js";
 
 const ENDPOINT = "https://threenative.com/api/telemetry";
@@ -39,6 +40,7 @@ const NON_FAULT_MARKERS = new Set([
   "TN_ASSET_UNUSED",
   CONSOLE_MARKER.bridgeCensus,
   "TN_PROGRAM_LATE",
+  "TN_NATIVE_MATERIAL_APPROXIMATED",
   CONSOLE_MARKER.frameBudget,
 ]);
 const MAX_EVENTS = 50;
@@ -80,7 +82,7 @@ const ON_FLAG: ILaunchFlagSpec = {
 
 type ConsoleMethod = (...args: unknown[]) => void;
 type NativeTelemetry = (url: string, method: "POST", body: string) => void;
-type Level = "error" | "warn";
+type Level = "error" | "warn" | "info";
 type Listener = (event: unknown) => void;
 /** `read` runs only when an event can still be sent, so a capped session reads no argument. */
 type Report = (level: Level, read: () => string | undefined) => void;
@@ -157,20 +159,6 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     console.info("TN_TELEMETRY off (no network)");
     return;
   }
-  // A cross-origin-isolated page only accepts a cross-origin response that carries
-  // `Cross-Origin-Resource-Policy`, and the endpoint does not send one. The blocked beacon is not
-  // silent: the browser logs `net::ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep`
-  // as a console error, which fails every `noConsoleErrors` playtest lane and any page that reports
-  // its own console (tests/browser/hot-reload.spec.ts, 2026-12-02). A page the platform cannot
-  // deliver from says so once instead of spending its session on beacons that never arrive.
-  const page = globalThis as {
-    readonly crossOriginIsolated?: boolean;
-    readonly location?: { readonly origin?: string };
-  };
-  if (page.crossOriginIsolated === true && page.location?.origin !== ENDPOINT_ORIGIN) {
-    console.info("TN_TELEMETRY off (cross-origin isolation)");
-    return;
-  }
   const firstInstall = session === undefined;
   session ??= {
     events: 0,
@@ -180,9 +168,17 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     startupFaults: new Set(),
   };
   const state = session;
-  const emit = (level: Level, code: string, message: string, engine = CORE_VERSION) => {
+  const emit = (level: Level, code: string, text: string, engine = CORE_VERSION) => {
     if (state.events >= MAX_EVENTS) return;
-    const key = `${code}\n${message}`;
+    const message = code === PREVIOUS_CRASH ? text : scrub(text);
+    const term =
+      code === SCENE_WARNING_MARKER ? /"dominantTerm"\s*:\s*"([^"]+)"/u.exec(text)?.[1] : undefined;
+    const key =
+      code === SCENE_WARNING_MARKER
+        ? term === undefined
+          ? code
+          : `${code}\n${term}`
+        : `${code}\n${message}`;
     if (state.sent.has(key)) return;
     state.sent.add(key);
     state.events += 1;
@@ -228,7 +224,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
       repeatsStartupFault(state, code, text)
     )
       return;
-    emit(level, code, scrub(text));
+    emit(level, code, text);
   };
   const hooks: IInstalled = {
     console: { error: console.error, warn: console.warn },
@@ -244,7 +240,7 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
   installed = hooks;
   console.info("TN_TELEMETRY on");
   if (firstInstall) {
-    emit("warn", SESSION_START, SESSION_START);
+    emit("info", SESSION_START, SESSION_START);
     const version = previousCrash?.[1];
     if (previousCrash?.[2] === platform && version !== undefined)
       emit("error", PREVIOUS_CRASH, previousCrash[0], version);
@@ -325,9 +321,14 @@ function rendererCause(text: string): string {
   if (!outer || !["TN_RENDERER", "TN_WASM_RENDERER_LOST", "TN_DEVICE_LOST"].includes(outer[0])) {
     return text;
   }
-  const cause = /\bTN_WASM_(?:DEVICE(?:_ERROR|_LOST)?|PREPARE|COMPILE):/u.exec(text);
+  const cause =
+    /\b(?:TN_NATIVE_[A-Z0-9_]+\b|TN_WASM_(?:DEVICE(?:_ERROR|_LOST)?|PREPARE|COMPILE):)/u.exec(text);
   if (cause === null) return text;
-  const reason = text.slice(cause.index);
+  const detail = text.slice(cause.index + cause[0].length).trimStart();
+  const reason =
+    /^TN_WASM_(?:PREPARE|COMPILE):$/u.test(cause[0]) && /^TN_NATIVE_[A-Z0-9_]+\b/u.test(detail)
+      ? detail
+      : text.slice(cause.index);
   return outer[0] === "TN_DEVICE_LOST"
     ? (reason.split("\nNothing can be drawn after this.", 1)[0] ?? reason)
     : reason;
@@ -470,12 +471,16 @@ function send(body: string, nativeSend: NativeTelemetry | undefined): void {
   }
   const scope = (globalThis as { navigator?: { sendBeacon?: unknown } }).navigator;
   const beacon = scope?.sendBeacon;
-  if (typeof beacon === "function") {
+  // COEP require-corp blocks a cross-origin no-CORS beacon. The endpoint allows CORS with no credentials.
+  const needsCors =
+    globalThis.crossOriginIsolated === true && globalThis.location?.origin !== ENDPOINT_ORIGIN;
+  if (!needsCors && typeof beacon === "function") {
     beacon.call(scope, ENDPOINT, body);
     return;
   }
   void fetch(ENDPOINT, {
     body,
+    ...(needsCors ? { credentials: "omit", mode: "cors" } : {}),
     headers: { "Content-Type": "text/plain" },
     keepalive: true,
     method: "POST",

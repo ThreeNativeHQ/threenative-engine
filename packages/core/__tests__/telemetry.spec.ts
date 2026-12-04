@@ -220,21 +220,68 @@ describe("telemetry", () => {
     expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START", "TN_IN_A_PLAYTEST"]);
   });
 
-  it("stays off in a cross-origin-isolated page, where the browser blocks the beacon", async () => {
-    // `sendBeacon` to another origin is what an isolated page cannot deliver: the browser answers
-    // the blocked response with `net::ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep`
-    // as a console error, which fails the browser suite's `errors == []` and every
-    // `noConsoleErrors` lane. Proven in Chromium against a COOP/COEP page, 2026-12-02.
-    vi.resetModules();
+  it("uses a credential-free CORS keepalive for isolated cross-origin telemetry", () => {
     vi.stubGlobal("crossOriginIsolated", true);
-    const fresh = await import("../src/telemetry.js");
-    try {
-      fresh.installTelemetry(undefined);
-      expect(bootLine()).toBe("TN_TELEMETRY off (cross-origin isolation)");
-      expect(sent()).toEqual([]);
-    } finally {
-      fresh.uninstallTelemetry();
-    }
+    vi.stubGlobal("location", { protocol: "https:", origin: "https://game.example", search: "" });
+    const fetchCors = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchCors);
+
+    installTelemetry(undefined);
+
+    expect(bootLine()).toBe("TN_TELEMETRY on");
+    expect(beacon).not.toHaveBeenCalled();
+    expect(fetchCors).toHaveBeenCalledOnce();
+    expect(fetchCors).toHaveBeenCalledWith(ENDPOINT, {
+      body: expect.any(String),
+      credentials: "omit",
+      headers: { "Content-Type": "text/plain" },
+      keepalive: true,
+      method: "POST",
+      mode: "cors",
+    });
+    expect(JSON.parse(String(fetchCors.mock.lastCall?.[1]?.body))).toMatchObject({
+      code: "TN_SESSION_START",
+      level: "info",
+    });
+  });
+
+  it("reports one scene warning per dominant term and prints every warning locally", () => {
+    const warn = console.warn;
+    installTelemetry(undefined);
+    beacon.mockClear();
+    const warnings = [
+      'TN_SCENE_WARNING:{"window":1,"dominantTerm":"drawCalls","renderMs":25}',
+      'TN_SCENE_WARNING:{"window":2,"dominantTerm":"drawCalls","renderMs":28}',
+      'TN_SCENE_WARNING:{"window":3,"dominantTerm":"triangles","renderMs":30}',
+      'TN_SCENE_WARNING:{"window":4}',
+      'TN_SCENE_WARNING:{"window":5}',
+    ];
+    for (const message of warnings) console.warn(message);
+    expect(vi.mocked(warn).mock.calls).toEqual(warnings.map((message) => [message]));
+    expect(sent().map((event) => event.message)).toEqual([warnings[0], warnings[2], warnings[3]]);
+  });
+
+  it("attributes wrapped native faults and ignores material approximation notes", () => {
+    installTelemetry(undefined);
+    beacon.mockClear();
+    console.warn("TN_RENDERER: TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial");
+    console.warn("TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial");
+    console.error("TN_RENDERER: TN_NATIVE_MATERIAL_UNSUPPORTED: invalid material");
+    console.error("TN_NATIVE_MATERIAL_UNSUPPORTED: invalid material");
+    console.error(
+      "TN_RENDERER: TN_WASM_PREPARE: TN_NATIVE_BACKGROUND_UNSUPPORTED: invalid mapping",
+    );
+    console.error(
+      "TN_RENDERER: TN_WASM_DEVICE_ERROR: failed while logging TN_NATIVE_MATERIAL_APPROXIMATED",
+    );
+    expect(sent().map((event) => [event.code, event.message])).toEqual([
+      ["TN_NATIVE_MATERIAL_UNSUPPORTED", "TN_NATIVE_MATERIAL_UNSUPPORTED: invalid material"],
+      ["TN_NATIVE_BACKGROUND_UNSUPPORTED", "TN_NATIVE_BACKGROUND_UNSUPPORTED: invalid mapping"],
+      [
+        "TN_WASM_DEVICE_ERROR",
+        "TN_WASM_DEVICE_ERROR: failed while logging TN_NATIVE_MATERIAL_APPROXIMATED",
+      ],
+    ]);
   });
 
   it("still reports from an isolated page the endpoint's own origin serves", async () => {

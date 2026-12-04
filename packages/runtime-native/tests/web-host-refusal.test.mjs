@@ -82,6 +82,10 @@ hostTest('a frame pass that writes no MRT slot refuses its read and the host kee
   assert.equal(host.preparedGlass, 1, `a transmissive mesh must not refuse the bake: ${host.preparedGlassError}`);
   // Skipped, never silently: the bake names the refusal once, as a frame does.
   assert.match(host.preparedGlassError, /TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission, drawn as plain PBR/u);
+  assert.deepEqual(host.materialDiagnostics, ['sheen', 'transmission'].map((layer) => ({
+    type: 'warning',
+    message: `TN_RENDERER: TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED ${layer}, drawn as plain PBR`,
+  })));
   assert.equal(host.stateAfterGlass, ready, 'a transmissive mesh must not fail the host');
   assert.ok(host.compiledGlass > 0, `a transmissive mesh must not cancel the warm-up compile: ${host.compiledGlassError}`);
   // Every refusal is named, never only the first: a later one (a failed onBeforeRender, a second refused

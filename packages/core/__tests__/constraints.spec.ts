@@ -345,7 +345,9 @@ describe("core constraints", () => {
       )
       .join("\n")
       // "In flight" is a readback queue's depth (`maxInFlight`, `readbackInFlight`), not a light.
-      .replace(/[Ii]n[ -]?[Ff]light/gu, "inQueue");
+      .replace(/[Ii]n[ -]?[Ff]light/gu, "inQueue")
+      // Telemetry filters this diagnostic code without accessing a material.
+      .replaceAll('"TN_NATIVE_MATERIAL_APPROXIMATED"', " ");
 
     expect(source).not.toMatch(/material|light|tonemapping|postprocessing|\.wgsl/iu);
 
