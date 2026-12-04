@@ -4,7 +4,7 @@ import type { IPlaytestToneAssertion } from "./schema-base.js";
 import { ASSERTION_BINDINGS } from "../assertion-bindings.js";
 import { PLAYTEST_ASSERTION_REGISTRY } from "../assertions.js";
 import { invalidScenario, invalidStep, rejectUnknownKeys } from "./errors.js";
-import { isRecord, validateViewport, positiveInteger, hasKey, validateOptionalNumberTuple, validateAssertionKeys, validateDeviceMetricsAssertion, validateParityAssertion, validatePerformanceAssertion, validateFramebufferCoverageAssertion, validateRenderChainAssertion, validateStartupAssertion, validatePipelineCensusAssertion, validateSceneAssertion, validateSceneNodesAssertion, validateFootSlipAssertion, validateSightLineAssertion, validateHudAuditAssertion, validateEngineCostAssertion, validateCausedByAssertion, validateAnimationAssertion, validateContactAssertion, validatePathAssertion, validateNumberTuple, validateResourcePathAssertion, validateSignalAssertion, validateStateAssertion, validateTagCountAssertion, validateVisibilityAssertion, validateVisualAssertion, requireRecord, optionalNumber, requireString, optionalPositiveNumber, present, optionalTrivialityReason, optionalString, optionalPositiveInteger, optionalTargetArray, optionalBoolean, requireArray, describeValue, optionalNonNegativeNumber, optionalNonNegativeInteger } from "./schema-accessors.js";
+import { isRecord, validateViewport, positiveInteger, hasKey, validateOptionalNumberTuple, validateAssertionKeys, validateDeviceMetricsAssertion, validateParityAssertion, validatePerformanceAssertion, validateFramebufferCoverageAssertion, validateRenderChainAssertion, validateStartupAssertion, validatePipelineCensusAssertion, validateSceneAssertion, validateSceneNodesAssertion, validateFootSlipAssertion, validateSightLineAssertion, validateHudAuditAssertion, validateEngineCostAssertion, validateCausedByAssertion, validateAnimationAssertion, validateContactAssertion, validatePathAssertion, validateStepExpectation, validateNumberTuple, validateResourcePathAssertion, validateSignalAssertion, validateStateAssertion, validateTagCountAssertion, validateVisibilityAssertion, validateVisualAssertion, requireRecord, optionalNumber, requireString, optionalPositiveNumber, present, optionalTrivialityReason, optionalString, optionalPositiveInteger, optionalTargetArray, optionalBoolean, requireArray, describeValue, optionalNonNegativeNumber, optionalNonNegativeInteger } from "./schema-accessors.js";
 import { NUMERIC_COMPARISON_KEYS } from "./schema-base.js";
 import type { IPlaytestGeometryCaptureRequest } from "../protocol.js";
 import type { IPlaytestAimRequest, IPlaytestAimTarget, IPlaytestPlaceRequest, IPlaytestSpawnRequest, IPlaytestScenario, IPlaytestArtifactRequest, IPlaytestNetworkProfile, IPlaytestParityConfig, PlaytestTarget, IPlaytestScenarioSetup, IPlaytestSetupResource, IPlaytestSetupEntityTransform, IPlaytestStep, IPlaytestPointer, IPlaytestScenarioAssertions, IPlaytestAudioAssertion, IPlaytestWorldAssertion, IPlaytestSettledAssertion, IPlaytestComponentAssertion, IPlaytestAerodynamicsAssertion, IPlaytestResourceWait } from "./schema-base.js";
@@ -667,8 +667,10 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   const at = validateClickTarget(value.at, scenarioPath, index);
   const target = validateAimTarget(value.target, scenarioPath, index);
   const pitch = typeof value.pitch === "number" && Number.isFinite(value.pitch) ? value.pitch : undefined;
-  const screenshot = typeof value.screenshot === "string" && /^[A-Za-z0-9._-]+$/.test(value.screenshot)
-    ? value.screenshot
+  // `screenshot: true` names the capture after the step's label, which must then be file-safe.
+  const screenshotName = value.screenshot === true ? value.label : value.screenshot;
+  const screenshot = typeof screenshotName === "string" && /^[A-Za-z0-9._-]+$/.test(screenshotName)
+    ? screenshotName
     : undefined;
   const window: IPlaytestStep["window"] = isRecord(value.window)
     && (value.window.operation === "minimize" || value.window.operation === "resize" || value.window.operation === "restore")
@@ -753,8 +755,11 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   if (gamepad !== undefined && kind === "lifecycle") {
     throw invalidStep(scenarioPath, `Scenario step ${index} with kind 'lifecycle' cannot define gamepad; a lifecycle step is one device operation and nothing else.`);
   }
-  if (value.screenshot !== undefined && screenshot === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot must be a stable file-safe name.`);
+  if (value.screenshot === true && screenshot === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot: true takes its name from the step label, so the step needs a file-safe label (letters, digits, '.', '_', '-').`);
+  }
+  if (value.screenshot !== undefined && value.screenshot !== false && screenshot === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot must be a stable file-safe name, or true to use the step label.`);
   }
   if (value.label !== undefined && (typeof value.label !== "string" || value.label.trim() === "")) {
     throw invalidStep(scenarioPath, `Scenario step ${index} label must be a non-empty string.`);
@@ -1378,15 +1383,8 @@ export function validateComponentAssertion(value: unknown, scenarioPath: string,
     ...(record.atSteps === undefined
       ? {}
       : {
-        atSteps: requireArray(record, "atSteps", scenarioPath, objectPath).map((step, index) => {
-          const stepPath = `${objectPath}.atSteps[${index}]`;
-          const stepRecord = requireRecord(step, scenarioPath, stepPath);
-          rejectUnknownKeys(stepRecord, ["equals", "label"], scenarioPath, stepPath);
-          return {
-            ...(hasKey(stepRecord, "equals") ? { equals: stepRecord.equals } : {}),
-            label: requireString(stepRecord, "label", scenarioPath, stepPath),
-          };
-        }),
+        atSteps: requireArray(record, "atSteps", scenarioPath, objectPath)
+          .map((step, index) => validateStepExpectation(step, scenarioPath, `${objectPath}.atSteps[${index}]`)),
       }),
     ...present("changed", optionalBoolean(record, "changed", scenarioPath, objectPath)),
     component: requireString(record, "component", scenarioPath, objectPath),

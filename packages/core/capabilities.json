@@ -13135,6 +13135,27 @@
       "overrides": [],
       "package": "@threenative/playtest",
       "members": [
+        "needsPixels: boolean",
+        "launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser>"
+      ],
+      "signature": "export async function openPlaytestBatchSession( needsPixels: boolean, launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser> = (options) => chromium.launch(options), ): Promise<IPlaytestBatchSession> { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "openPlaytestBatchSession"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": [
         "error: unknown",
         "lifecycle.closed: boolean",
         "lifecycle.crashed: boolean",

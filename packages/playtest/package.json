@@ -54,7 +54,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "threenative-playtest": "./dist/runner/cli.js"
+    "threenative-playtest": "./dist/runner/bin.js"
   },
   "publishConfig": {
     "access": "public"

@@ -193,6 +193,8 @@ export interface IStandalonePlaytestRunOptions {
 }
 
 interface IStandalonePlaytestInternalOptions extends IStandalonePlaytestRunOptions {
+  /** The batch's capture lease, display and browser, shared by every scenario that can use them. */
+  batch?: IPlaytestBatchSession;
   remoteBrowser?: IRemoteBrowserSession;
   /** Set on the relaunch after the page showed a game drawing from a worker (PRD-752). */
   gameThread?: "worker";
@@ -200,6 +202,70 @@ interface IStandalonePlaytestInternalOptions extends IStandalonePlaytestRunOptio
 
 /** The page runs its game in a worker, so the run relaunches with that thread's measurement flags. */
 class WorkerGameRelaunch extends Error {}
+
+/**
+ * One capture lease, one display and one Chromium for a multi-scenario batch. Each scenario still
+ * gets a fresh BrowserContext (its own storage, cookies and page), so only the process and its GPU
+ * shader cache carry over. A scenario whose launch flags differ gets the browser relaunched with
+ * them; one that measures its own process tree (CPU or completion windows) launches its own.
+ */
+export interface IPlaytestBatchSession {
+  browser(args: readonly string[] | undefined, headless: boolean | undefined): Promise<Browser>;
+  close(): Promise<void>;
+  display: IProvidedDisplay | undefined;
+  /** How many Chromium processes the batch launched, for the report and its test. */
+  readonly launches: number;
+}
+
+export async function openPlaytestBatchSession(
+  needsPixels: boolean,
+  launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser> = (options) => chromium.launch(options),
+): Promise<IPlaytestBatchSession> {
+  const lease = needsPixels ? await acquireRunnerCaptureLock() : undefined;
+  let display: IProvidedDisplay | undefined;
+  try {
+    display = needsPixels ? await provideRunDisplay() : undefined;
+  } catch (error) {
+    await lease?.release().catch(() => undefined);
+    throw error;
+  }
+  const profilesBefore = playwrightProfileDirectories();
+  let current: { browser: Browser; key: string } | undefined;
+  let launches = 0;
+  const closeCurrent = async (): Promise<void> => {
+    if (current === undefined) return;
+    const closing = current.browser;
+    current = undefined;
+    await teardownBrowserSession(undefined, undefined, closing, undefined, undefined);
+  };
+  return {
+    browser: async (args, headless) => {
+      const resolved = args === undefined ? undefined : resolveBrowserArguments(args);
+      const key = JSON.stringify([resolved ?? [], headless === true]);
+      if (current?.key === key && current.browser.isConnected()) return current.browser;
+      await closeCurrent();
+      const browser = await launch({
+        ...(resolved === undefined ? {} : { args: resolved }),
+        ...(display === undefined ? {} : { env: display.env }),
+        headless,
+      });
+      launches += 1;
+      current = { browser, key };
+      return browser;
+    },
+    close: async () => {
+      await closeCurrent();
+      const removed = removeStrandedProfiles(profilesBefore);
+      if (removed.length > 0) process.stderr.write(`${JSON.stringify({ reclaimedBrowserProfiles: removed.length })}\n`);
+      await display?.release().catch(() => undefined);
+      await lease?.release().catch(() => undefined);
+    },
+    display,
+    get launches() {
+      return launches;
+    },
+  };
+}
 
 
 export async function runStandalonePlaytest(
@@ -318,7 +384,9 @@ async function runStandalonePlaytestOnce(
       // yet assigned. Closing only the assigned handle would close nothing and exit the process
       // over a live Chromium, stranding it and its profile directory — which is the orphan the
       // suite gate catches. Wait for the launch to settle, then close whatever it produced.
-      await teardownBrowserSession(page, context, browser, browserLaunch, options.remoteBrowser);
+      // A shared batch browser outlives this scenario: close only what the scenario opened.
+      if (sharedBatch !== undefined) await teardownBrowserSession(page, context, undefined, undefined, undefined);
+      else await teardownBrowserSession(page, context, browser, browserLaunch, options.remoteBrowser);
       // Teardown above is deliberately bounded, and the CLI exits as soon as it returns — so
       // Playwright's own removal of the profile directory may never run. Reclaim what this run
       // launched and nothing else; the orphan gate reports whatever is left.
@@ -356,6 +424,11 @@ async function runStandalonePlaytestOnce(
   // whenever Linux offers no usable X display), so the wrapper-only preflight advice is
   // muted exactly where provisioning answers it; every other run keeps it.
   const needsPixels = options.remoteBrowser === undefined && (completionLabel !== undefined || activeConfig.headless !== true || requiresPixels(scenario));
+  // A batch browser is shared unless this run measures its own process tree.
+  const sharedBatch = options.batch !== undefined && options.remoteBrowser === undefined && cpuLabels.length === 0 && completionLabel === undefined
+    && (!needsPixels || options.batch.display !== undefined)
+    ? options.batch
+    : undefined;
   const preflight = needsPixels ? undefined : preflightDisplay(activeConfig, scenario);
   if (preflight !== undefined) {
     process.stderr.write(`${JSON.stringify({ diagnostics: [preflight] })}\n`);
@@ -365,7 +438,10 @@ async function runStandalonePlaytestOnce(
   const consoleEntries: IRunnerConsoleEntry[] = [];
   const networkEntries: Array<{ method: string; url: string }> = [];
   try {
-    if (needsPixels) {
+    if (needsPixels && options.batch?.display !== undefined) {
+      // The batch holds the lease and the display for every scenario in it.
+      providedDisplay = options.batch.display;
+    } else if (needsPixels) {
       leaseAcquisition = acquireRunnerCaptureLock();
       await leaseAcquisition;
       ensureRunning();
@@ -384,8 +460,10 @@ async function runStandalonePlaytestOnce(
     await options.remoteBrowser?.prepare(activeConfig);
     ensureRunning();
     // Snapshot the profiles that already exist, so teardown can tell this run's from a sibling's.
-    profilesBeforeLaunch = playwrightProfileDirectories();
-    browserLaunch = options.remoteBrowser === undefined
+    if (sharedBatch === undefined) profilesBeforeLaunch = playwrightProfileDirectories();
+    browserLaunch = sharedBatch !== undefined
+      ? sharedBatch.browser(browserConfig.browserArgs, activeConfig.headless)
+      : options.remoteBrowser === undefined
       ? chromium.launch({
           ...(browserConfig.browserArgs === undefined ? {} : { args: resolveBrowserArguments(browserConfig.browserArgs) }),
           ...(providedDisplay === undefined ? {} : { env: providedDisplay.env }),
@@ -1015,16 +1093,21 @@ export async function runStandalonePlaytests(
     return [await runStandalonePlaytestInternal({ ...config, scenarioPath: scenarioPaths[0]! })];
   }
   if (config.server === undefined) {
-    const reports: IStandalonePlaytestReport[] = [];
-    for (const [index, scenarioPath] of scenarioPaths.entries()) {
-      reports.push(await runStandalonePlaytestInternal({
-        ...config,
-        artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
-        scenarioPath,
-        scenarioPaths: undefined,
-      }));
+    const batch = await openBatchFor(config, scenarioPaths);
+    try {
+      const reports: IStandalonePlaytestReport[] = [];
+      for (const [index, scenarioPath] of scenarioPaths.entries()) {
+        reports.push(await runStandalonePlaytestInternal({
+          ...config,
+          artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
+          scenarioPath,
+          scenarioPaths: undefined,
+        }, { batch }));
+      }
+      return reports;
+    } finally {
+      await batch.close();
     }
-    return reports;
   }
 
   const usesFreePort = config.port === 0;
@@ -1037,10 +1120,12 @@ export async function runStandalonePlaytests(
     ));
   }
   let server: ChildProcess | undefined;
+  let batch: IPlaytestBatchSession | undefined;
   try {
     if (!usesFreePort) await assertManagedUrlAvailable(activeConfig.url);
     server = startManagedServer(activeConfig, usesFreePort ? activeConfig.port : undefined);
     await waitForUrl(activeConfig.url, activeConfig.server?.timeoutMs ?? activeConfig.timeoutMs, server);
+    batch = await openBatchFor(activeConfig, scenarioPaths, scenarios);
     const reports: IStandalonePlaytestReport[] = [];
     for (const [index, scenarioPath] of scenarioPaths.entries()) {
       const report = await runStandalonePlaytestInternal({
@@ -1048,7 +1133,7 @@ export async function runStandalonePlaytests(
         artifactDirectory: batchArtifactDirectory(activeConfig.artifactDirectory, scenarioPath, index),
         scenarioPath,
         scenarioPaths: undefined,
-      }, { managedServer: server });
+      }, { batch, managedServer: server });
       reports.push(report);
       // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
       // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
@@ -1066,8 +1151,19 @@ export async function runStandalonePlaytests(
       scenarioPaths: undefined,
     }, scenario, error.diagnostic));
   } finally {
+    await batch?.close();
     await stopManagedServer(server);
   }
+}
+
+/** A batch holds a display only when one of its scenarios draws pixels, exactly as a single run would. */
+async function openBatchFor(
+  config: IStandalonePlaytestConfig,
+  scenarioPaths: readonly string[],
+  loaded?: readonly IPlaytestScenario[],
+): Promise<IPlaytestBatchSession> {
+  const scenarios = loaded ?? await Promise.all(scenarioPaths.map((path) => loadPlaytestScenario(config.projectPath, path)));
+  return openPlaytestBatchSession(config.headless !== true || scenarios.some((scenario) => requiresPixels(scenario)));
 }
 
 export function batchArtifactDirectory(base: string, scenarioPath: string, index: number): string {

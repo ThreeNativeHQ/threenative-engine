@@ -2,7 +2,7 @@ import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { Page } from "playwright";
 
 import {
@@ -425,4 +425,34 @@ test("still accepts valid contacts, hud, visual, and aerodynamics assertions unc
     atSteps: [{ equals: "3/3", label: "done" }],
     id: "state",
   }]);
+});
+
+describe("atSteps comparators and screenshot: true (PRD-958)", () => {
+  async function loadScenario(scenario: Record<string, unknown>) {
+    const directory = await makeTempDir("playtest-atsteps-");
+    await writeFile(join(directory, "scenario.json"), JSON.stringify({ name: "atsteps", schemaVersion: 1, subject: "player", ...scenario }));
+    return loadPlaytestScenario(directory, "scenario.json");
+  }
+  const steps = [{ label: "lap1", holdTicks: 4, press: "KeyW", release: true }];
+
+  it("accepts gte, gt, lt, notEquals and changed on resources and components alike", async () => {
+    for (const kind of ["resources", "components"] as const) {
+      const base = kind === "resources" ? { id: "Race", path: "lap", gte: 0 } : { component: "lap", entity: "player", gte: 0 };
+      const scenario = await loadScenario({ assert: { [kind]: [{ ...base, atSteps: [{ label: "lap1", gte: 1, gt: 0, lt: 9, notEquals: 3, changed: true }] }] }, steps });
+      expect((scenario.assert as Record<string, Array<{ atSteps: unknown[] }>>)[kind]![0]!.atSteps).toEqual([{ changed: true, gt: 0, gte: 1, label: "lap1", lt: 9, notEquals: 3 }]);
+    }
+  });
+
+  it("still rejects an unknown atSteps key and an entry with no comparator", async () => {
+    await expect(loadScenario({ assert: { resources: [{ id: "Race", path: "lap", gte: 0, atSteps: [{ label: "lap1", atLeast: 1 }] }] }, steps })).rejects.toThrow("atLeast");
+    await expect(loadScenario({ assert: { components: [{ component: "lap", entity: "player", gte: 0, atSteps: [{ label: "lap1" }] }] }, steps })).rejects.toThrow("no expectation");
+    await expect(loadScenario({ assert: { resources: [{ id: "Race", path: "lap", gte: 0, atSteps: [{ label: "lap1", gte: "1" }] }] }, steps })).rejects.toThrow();
+  });
+
+  it("names screenshot: true after the step label and fails closed without a file-safe label", async () => {
+    const named = await loadScenario({ assert: { diagnostics: { noConsoleErrors: true } }, steps: [{ ...steps[0], screenshot: true }] });
+    expect(named.steps[0]!.screenshot).toBe("lap1");
+    await expect(loadScenario({ assert: { diagnostics: { noConsoleErrors: true } }, steps: [{ holdTicks: 4, press: "KeyW", release: true, screenshot: true }] })).rejects.toThrow("file-safe label");
+    await expect(loadScenario({ assert: { diagnostics: { noConsoleErrors: true } }, steps: [{ ...steps[0], label: "lap one", screenshot: true }] })).rejects.toThrow("file-safe label");
+  });
 });

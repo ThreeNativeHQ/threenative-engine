@@ -175,13 +175,27 @@ export interface IPlaytestCameraAssertion {
   within?: number;
 }
 
+/**
+ * One labeled step's expected value. Every comparator a final assertion takes is accepted here,
+ * and at least one is required. `changed` compares with the sample just before this label.
+ */
+export interface IPlaytestStepExpectation {
+  changed?: boolean;
+  equals?: unknown;
+  gt?: number;
+  gte?: number;
+  label: string;
+  lt?: number;
+  lte?: number;
+  notEquals?: unknown;
+  textIncludes?: string;
+}
+
+/** Keys an `atSteps[]` entry accepts, on resources and components alike. */
+export const PLAYTEST_STEP_EXPECTATION_KEYS = ["changed", "equals", "gt", "gte", "label", "lt", "lte", "notEquals", "textIncludes"] as const;
+
 export interface IPlaytestPathAssertion {
-  atSteps?: Array<{
-    equals?: unknown;
-    label: string;
-    lte?: number;
-    textIncludes?: string;
-  }>;
+  atSteps?: IPlaytestStepExpectation[];
   changed?: boolean;
   equals?: unknown;
   gte?: number;

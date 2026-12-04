@@ -253,3 +253,34 @@ test("without the new flags stdout stays the full report", async () => {
   const { stdout } = await runCapturing(await scenarioArguments());
   expect(JSON.parse(stdout)).toMatchObject({ observations: { blob: "x".repeat(200_000) } });
 });
+
+test("validate parses scenarios without a browser and exits 2 on the first invalid one (PRD-958)", async () => {
+  const directory = await makeTempDir("playtest-validate-");
+  const base = { assert: { diagnostics: { noConsoleErrors: true } }, name: "ok", schemaVersion: 1, steps: [{ holdTicks: 4, press: "KeyW", release: true }] };
+  await writeFile(join(directory, "ok.json"), JSON.stringify(base));
+  await writeFile(join(directory, "bad.json"), JSON.stringify({ ...base, assert: { resources: [{ id: "Race", path: "lap", gte: 0, atSteps: [{ label: "x", atLeast: 1 }] }] } }));
+  const output: string[] = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    output.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    expect(await main(["validate", join(directory, "ok.json")])).toBe(0);
+    expect(await main(["validate", join(directory, "ok.json"), join(directory, "bad.json")])).toBe(2);
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  const last = JSON.parse(output.at(-1)!) as { pass: boolean; scenarios: Array<{ error?: { message: string }; pass: boolean }> };
+  expect(last.pass).toBe(false);
+  expect(last.scenarios.map(({ pass }) => pass)).toEqual([true, false]);
+  expect(last.scenarios[1]!.error!.message).toContain("atLeast");
+  expect(runStandalonePlaytests).not.toHaveBeenCalled();
+});
+
+test("the validate module never reaches Playwright, so the bin answers before it loads (PRD-958)", async () => {
+  const source = await readFile(new URL("../src/runner/validate.ts", import.meta.url), "utf8");
+  expect(source).not.toMatch(/from "(playwright|\.\/runner\.js|\.\/cli\.js)"/u);
+  const bin = await readFile(new URL("../src/runner/bin.ts", import.meta.url), "utf8");
+  expect(bin).toMatch(/argv\[0\] === "validate"/u);
+});

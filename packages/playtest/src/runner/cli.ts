@@ -32,6 +32,7 @@ import { assertCpuProfileTargetSupported } from "./cpuProfile.js";
 import { traceCommand } from "./traceRun.js";
 import { safePart } from "./shared.js";
 import { formatCompactSummary } from "./scenario-summary.js";
+import { validateCommand } from "./validate.js";
 
 export interface IRunnerDiagnostic {
   code: string;
@@ -309,6 +310,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       process.stdout.write(formatUsage());
       return 0;
     }
+    if (argv[0] === "validate") return await validateCommand(argv.slice(1));
     if (argv[0] === "doctor") return await doctorCommand(argv.slice(1));
     if (argv[0] === "perf") return await perfCommand(argv.slice(1));
     if (argv[0] === "trace") return await traceCommand(argv.slice(1));
