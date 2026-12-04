@@ -1,4 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
+import { collapseTelemetryConsole, formatScenarioSummary, REPORT_BYTE_BUDGET, slimReport } from "../src/runner/scenario-summary.js";
+import type { IStandalonePlaytestReport } from "../src/runner/shared.js";
 
 import {
   axisIndex,
@@ -214,5 +216,74 @@ describe("assertion report utilities", () => {
     expect(readVec3(undefined)).toBeUndefined();
     expect(readVec3([1, 2])).toBeUndefined();
     expect(readVec3([1, Number.POSITIVE_INFINITY, 3])).toBeUndefined();
+  });
+});
+
+describe("compact failure diffs and slim reports (PRD-958)", () => {
+  const failing = {
+    artifactDirectory: "/tmp/x",
+    assertionResults: [
+      { details: { after: 0, before: 0, expected: { gte: 3 }, id: "Race", path: "lap" }, id: "resource.Race.lap", pass: false },
+      { details: { samples: [
+        { expected: { label: "start", equals: 0 }, pass: true, value: 0 },
+        { before: 0, expected: { label: "lap1", gte: 1 }, pass: false, value: 0 },
+      ] }, id: "resource.Race.lap.atSteps", pass: false },
+      { details: { expected: 1 }, id: "diagnostics", pass: true },
+    ],
+    diagnostics: [],
+    pass: false,
+    scenario: "race",
+  } as unknown as IStandalonePlaytestReport;
+
+  it("puts expected, before, actual and the failing step on the summary line", () => {
+    const summary = formatScenarioSummary(failing).scenarioSummary;
+    expect(summary.diffs).toEqual([
+      { actual: 0, before: 0, expected: { gte: 3 }, id: "resource.Race.lap" },
+      { actual: 0, atStep: "lap1", before: 0, expected: { gte: 1 }, id: "resource.Race.lap.atSteps" },
+    ]);
+  });
+
+  it("collapses repeated TN_ telemetry lines but keeps every error", () => {
+    const entries = [
+      ...Array.from({ length: 125 }, (_, i) => ({ text: `TN_AUTO_EXPOSURE {"ev":${i}}`, type: "info" })),
+      { text: "TN_FRAME_BUDGET {}", type: "debug" },
+      { text: "TN_FRAME_BUDGET {}", type: "debug" },
+      { text: "TN_PLAYTEST_X boom", type: "error" },
+      { text: "TN_PLAYTEST_X boom", type: "error" },
+      { text: "plain line", type: "log" },
+    ];
+    const collapsed = collapseTelemetryConsole(entries);
+    expect(collapsed).toEqual([
+      { repeat: 125, text: 'TN_AUTO_EXPOSURE {"ev":124}', type: "info" },
+      { repeat: 2, text: "TN_FRAME_BUDGET {}", type: "debug" },
+      { text: "TN_PLAYTEST_X boom", type: "error" },
+      { text: "TN_PLAYTEST_X boom", type: "error" },
+      { text: "plain line", type: "log" },
+    ]);
+  });
+
+  it("slims an oversized report to 64 KB without touching assertions or diagnostics, and keeps the full one", () => {
+    const big = {
+      ...failing,
+      diagnostics: [{ code: "TN_X", message: "kept", severity: "error" }],
+      observations: {
+        console: Array.from({ length: 300 }, (_, i) => ({ text: `TN_AUTO_EXPOSURE ${"x".repeat(500)} ${i}`, type: "info" })),
+        gameplaySeries: Array.from({ length: 400 }, (_, i) => ({ tick: i, blob: "y".repeat(500) })),
+        pipelineCensus: Array.from({ length: 400 }, (_, i) => ({ id: i, blob: "z".repeat(500) })),
+        resources: { Race: { after: { lap: 0 }, before: { lap: 0 } } },
+      },
+    } as unknown as IStandalonePlaytestReport;
+    const { full, report } = slimReport(big);
+    expect(full).toBe(big);
+    expect(Buffer.byteLength(JSON.stringify(report))).toBeLessThanOrEqual(REPORT_BYTE_BUDGET);
+    expect(report.assertionResults).toEqual(big.assertionResults);
+    expect(report.diagnostics).toEqual(big.diagnostics);
+    expect(Object.keys(report.omittedObservations ?? {}).sort()).toEqual(["gameplaySeries", "pipelineCensus"]);
+    expect((report.observations as unknown as Record<string, unknown>).resources).toEqual({ Race: { after: { lap: 0 }, before: { lap: 0 } } });
+    // A scenario that asserts on a series keeps it inline, whatever the size.
+    const perf = { ...big, assertionResults: [...big.assertionResults!, { id: "performance.maxFrameMsP95", pass: true }] } as IStandalonePlaytestReport;
+    expect(slimReport(perf).report.omittedObservations).toBeUndefined();
+    // A small report is returned untouched, with nothing written beside it.
+    expect(slimReport(failing).full).toBeUndefined();
   });
 });

@@ -75,6 +75,8 @@ export interface IStandalonePlaytestReport extends IPlaytestReport {
   fullReport?: string;
   /** Observation series left out of this report for size, with their JSON byte counts. */
   omittedObservations?: Record<string, number>;
+  /** Attached to a crash, blank capture, unobserved channel or no-motion failure (`failureDoctor`). */
+  doctor?: import("./scenario-summary.js").IPlaytestFailureDoctor;
   acquisition?: { requestUrls: readonly string[]; cpuWindows?: readonly ICpuWindow[]; completionWindow?: import("./steps.js").ICompletionWindow };
   /**
    * The clock this run measured on, as the protocol names it: `fixed-step` for the default

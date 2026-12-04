@@ -31,7 +31,7 @@ import { audioCommand } from "./audioRun.js";
 import { assertCpuProfileTargetSupported } from "./cpuProfile.js";
 import { traceCommand } from "./traceRun.js";
 import { safePart } from "./shared.js";
-import { formatCompactSummary, slimReport } from "./scenario-summary.js";
+import { failureDoctor, formatCompactSummary, slimReport } from "./scenario-summary.js";
 import { validateCommand } from "./validate.js";
 
 export interface IRunnerDiagnostic {
@@ -236,6 +236,27 @@ export function parseDoctorArgs(argv: readonly string[]): IDoctorArgs {
 }
 
 /** Extra arguments extend the WebGPU recipe; replacing it would silently reintroduce SwiftShader. */
+/** `probe --url <url> [--browser-arg <arg>]...`: one JSON readout of the running game. */
+export async function probeCommand(argv: readonly string[]): Promise<number> {
+  let url: string | undefined;
+  const browserArgs: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    const value = argv[index + 1];
+    if ((flag === "--url" || flag === "--browser-arg") && value === undefined) {
+      throw new PlaytestCliUsageError(`probe: '${flag}' requires a value. Usage: threenative-playtest probe --url <url>`);
+    }
+    if (flag === "--url") url = value;
+    else if (flag === "--browser-arg") browserArgs.push(value!);
+    else throw new PlaytestCliUsageError(`probe: unknown option '${String(flag)}'. Usage: threenative-playtest probe --url <url> [--browser-arg <arg>]`);
+    index += 1;
+  }
+  if (url === undefined) throw new PlaytestCliUsageError("probe: --url is required. Usage: threenative-playtest probe --url <url>");
+  const { probePage } = await import("./probe.js");
+  process.stdout.write(`${JSON.stringify(await probePage(url, { browserArgs: doctorBrowserArgs(browserArgs) }), null, 2)}\n`);
+  return 0;
+}
+
 export function doctorBrowserArgs(extra: readonly string[]): string[] {
   return [...WEBGPU_BROWSER_ARGS, ...extra];
 }
@@ -311,6 +332,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return 0;
     }
     if (argv[0] === "validate") return await validateCommand(argv.slice(1));
+    if (argv[0] === "probe") return await probeCommand(argv.slice(1));
     if (argv[0] === "doctor") return await doctorCommand(argv.slice(1));
     if (argv[0] === "perf") return await perfCommand(argv.slice(1));
     if (argv[0] === "trace") return await traceCommand(argv.slice(1));
@@ -376,8 +398,18 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 
 async function finishReports(
   config: IStandalonePlaytestConfig,
-  reports: readonly IStandalonePlaytestReport[],
+  completed: readonly IStandalonePlaytestReport[],
 ): Promise<number> {
+  // A crash, blank frame or unobserved channel first asks whether the machine or scene is sound.
+  let machine: ReturnType<typeof diagnoseHarness>["checks"] | undefined;
+  const reports = completed.map((report) => {
+    if (report.pass) return report;
+    machine ??= completed.some((candidate) => failureDoctor(candidate, []) !== undefined)
+      ? diagnoseHarness(readHarnessEnvironment()).checks
+      : [];
+    const doctor = failureDoctor(report, machine);
+    return doctor === undefined ? report : { ...report, doctor };
+  });
   const trimmed = config.omitObservations === true
     ? reports.map(({ observations: _dropped, ...rest }) => rest)
     : config.fullReport === true

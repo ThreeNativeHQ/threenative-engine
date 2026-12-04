@@ -1,4 +1,7 @@
-import { expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
+import { failureDoctor } from "../src/runner/scenario-summary.js";
+import { flattenResources } from "../src/runner/probe.js";
+import type { IStandalonePlaytestReport } from "../src/runner/shared.js";
 
 import { classifyRunnerError, exitCodeForReport } from "../src/runner/cli.js";
 import { PlaytestCliUsageError } from "../src/runner/config.js";
@@ -50,4 +53,33 @@ test.each([
   [{ pass: false }, 2],
 ] as const)("report %o produces exit code %i", (report, exitCode) => {
   expect(exitCodeForReport(report)).toBe(exitCode);
+});
+
+describe("failure doctor and probe readout (PRD-958)", () => {
+  const failing = (code: string) => ({
+    capture: { adapter: { description: "SwiftShader" }, rendererKind: "webgl" },
+    diagnostics: [{ code, message: "m", severity: "error" }],
+    frames: 3,
+    pass: false,
+    startup: { phase: "loading", progress: 0.4, rule: "ready" },
+  }) as unknown as IStandalonePlaytestReport;
+
+  it("attaches a scene and machine readout to crash, blank, unobserved and no-motion failures only", () => {
+    const checks = [{ detail: "no DISPLAY", name: "display", status: "warn" }, { detail: "v22", name: "node", status: "ok" }];
+    for (const code of ["TN_PLAYTEST_PAGE_CRASHED", "TN_CAPTURE_BLANK", "TN_PLAYTEST_SCENE_UNOBSERVED", "TN_PLAYTEST_MOVEMENT_ASSERTION_FAILED"]) {
+      const doctor = failureDoctor(failing(code), checks);
+      expect(doctor?.trigger).toEqual([code]);
+      expect(doctor?.machine.map(({ name }) => name)).toEqual(["display"]);
+      expect(doctor?.scene).toMatchObject({ adapter: { description: "SwiftShader" }, frames: 3, startup: { phase: "loading" } });
+    }
+    expect(failureDoctor(failing("TN_PLAYTEST_RESOURCE_ASSERTION_FAILED"), checks)).toBeUndefined();
+    expect(failureDoctor({ ...failing("TN_CAPTURE_BLANK"), pass: true }, checks)).toBeUndefined();
+  });
+
+  it("flattens resources to dot paths and says when it stopped listing", () => {
+    const { paths, truncated } = flattenResources({ Race: { lap: 1, car: { speed: 3 } }, Hud: { lines: Array.from({ length: 20 }, () => 1) } }, 2);
+    expect(paths).toEqual({ "Race.car.speed": 3, "Race.lap": 1 });
+    expect(truncated).toBe(1);
+    expect(flattenResources({ Hud: { lines: Array.from({ length: 20 }, () => 1) } }).paths).toEqual({ "Hud.lines": { length: 20 } });
+  });
 });

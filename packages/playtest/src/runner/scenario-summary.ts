@@ -126,6 +126,48 @@ export function formatCompactReport(report: IStandalonePlaytestReport): Record<s
 
 export const SUMMARY_BYTE_BUDGET = 4096;
 
+/** Failures whose first question is "is the machine or the scene broken", not "is the game wrong". */
+const DOCTOR_TRIGGER = /^(TN_PLAYTEST_PAGE_CRASHED|TN_CAPTURE_BLANK|TN_PLAYTEST_MOVEMENT_ASSERTION_FAILED|TN_PLAYTEST_OBSERVATION_UNAVAILABLE|TN_PLAYTEST_[A-Z_]*UNOBSERVED)$/u;
+
+export interface IPlaytestFailureDoctor {
+  /** Machine checks that did not pass (`doctor --text` runs them all). */
+  machine: Array<{ detail: string; fix?: string; name: string; status: string }>;
+  scene: {
+    adapter?: Record<string, string>;
+    frames: number;
+    lastTick?: number;
+    movementDelta?: unknown;
+    rendererKind?: string;
+    startup?: unknown;
+  };
+  trigger: string[];
+}
+
+/**
+ * A compact scene-health readout for a crash, blank capture, unobserved channel or a subject that
+ * never moved, built from what the run itself recorded plus the machine checks, so it still answers
+ * when the page is gone. `undefined` for any other failure.
+ */
+export function failureDoctor(
+  report: IStandalonePlaytestReport,
+  machineChecks: readonly { detail: string; fix?: string; name: string; status: string }[],
+): IPlaytestFailureDoctor | undefined {
+  const trigger = [...new Set(report.diagnostics.map(({ code }) => code).filter((code) => DOCTOR_TRIGGER.test(code)))];
+  if (report.pass || trigger.length === 0) return undefined;
+  return {
+    machine: machineChecks.filter(({ status }) => status !== "ok").map(({ detail, fix, name, status }) => ({ detail, ...(fix === undefined ? {} : { fix }), name, status })),
+    scene: {
+      ...(report.capture?.adapter === undefined ? {} : { adapter: report.capture.adapter }),
+      frames: report.frames,
+      ...(report.after?.tick === undefined ? {} : { lastTick: report.after.tick }),
+      ...(report.movementDelta === undefined ? {} : { movementDelta: report.movementDelta }),
+      ...(report.capture?.rendererKind === undefined ? {} : { rendererKind: report.capture.rendererKind }),
+      ...(report.startup === undefined ? {} : { startup: { phase: report.startup.phase, progress: report.startup.progress, rule: report.startup.rule } }),
+    },
+    trigger,
+  };
+}
+
 /** The default report's ceiling; the complete report still goes to `report.full.json`. */
 export const REPORT_BYTE_BUDGET = 64 * 1024;
 const TELEMETRY_MARKER = /^\s*(?:\[[^\]]*\]\s*)?(TN_[A-Z0-9_]+)/u;
