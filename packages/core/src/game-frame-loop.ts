@@ -220,14 +220,16 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
               reportInfo(`${STATIC_TRANSFORM_MARKER}:${JSON.stringify(staticCensus)}`);
             const validation = renderListValidator?.report();
             if (validation !== undefined) reportInfo(formatValidationReport(validation));
-            const warning = devMetricsEnabled
-              ? sceneWarning(
-                  reported,
-                  describeSceneShape(reported, game.cameraCull?.report),
-                  target.targetFps,
-                  renderer.gpuClass?.class,
-                )
-              : undefined;
+            const steadyState = startupReadiness.ready && !compileObserved;
+            const warning =
+              devMetricsEnabled && steadyState
+                ? sceneWarning(
+                    reported,
+                    describeSceneShape(reported, game.cameraCull?.report),
+                    target.targetFps,
+                    renderer.gpuClass?.class,
+                  )
+                : undefined;
             if (warning !== undefined) reportWarning(formatSceneWarning(warning));
             if (scaler === undefined) return;
             // **Not while the world is still arriving.** The scaler judges the game by closed
@@ -245,7 +247,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
             // the framework already defines as "the world is safe to show", it now includes
             // anything the game held startup for, and a host that never reaches it still gets
             // there on the bounded fallbacks inside `StartupReadiness`.
-            if (!startupReadiness.ready || compileObserved) return;
+            if (!steadyState) return;
             const stepped = scaler.observe(reported);
             if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
           },

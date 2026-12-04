@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-957 — Restore COEP web telemetry and fix remaining post-0.3.33 top-code bugs
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Priority:** P1 — resolves AC-1 through AC-4: restores dev telemetry on all cross-origin-isolated (default threaded-Wasm) web pages silenced in `0.3.32`, fixes `TN_SESSION_START` warning severity, stops pre-reveal and per-window `TN_SCENE_WARNING` telemetry spam, and demotes `TN_NATIVE_MATERIAL_APPROXIMATED` out of `stderr`/`TN_RENDERER` errors
 **Complexity:** 5 (MEDIUM) — 4 implementation files (1), COEP CORS telemetry transport & steady-state warning gating (+2), TS/C++ Wasm & V8 diagnostic boundary (+2); risk override: none
 **Owner:** João
@@ -63,7 +63,7 @@ flowchart LR
 ## Acceptance Criteria
 
 - [ ] AC-1 [local]: A cross-origin-isolated (`COOP: same-origin`, `COEP: require-corp`) dev page on a non-`threenative.com` origin enables telemetry (`TN_TELEMETRY on`), sends `TN_SESSION_START` with `level: "info"` via CORS `fetch` (`mode: "cors"`, `credentials: "omit"`, `keepalive: true`), and produces zero COEP console errors in Chromium — proof: `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts` and `sh scripts/xvfb.sh playwright test --config=playwright.config.ts --project=hot-reload` — Evidence: pending.
-- [ ] AC-2 [local]: `TN_SCENE_WARNING` is suppressed while `!startupReadiness.ready || compileObserved`, still fires on steady-state CPU-bound windows, and uploads at most one telemetry event per `dominantTerm` per session while preserving every local console warning — proof: `pnpm exec vitest run packages/core/__tests__/scene-warning.spec.ts packages/core/__tests__/scene-warning-launch.spec.ts packages/core/__tests__/telemetry.spec.ts` — Evidence: pending.
+- [x] AC-2 [local]: `TN_SCENE_WARNING` is suppressed while `!startupReadiness.ready || compileObserved`, still fires on steady-state CPU-bound windows, and uploads at most one telemetry event per `dominantTerm` per session while preserving every local console warning — proof: `pnpm exec vitest run packages/core/__tests__/scene-warning.spec.ts packages/core/__tests__/scene-warning-launch.spec.ts packages/core/__tests__/telemetry.spec.ts` — Evidence: scene-warning, launch, telemetry and auto-scale specs passed (64 tests). The launch regression failed on the old build in both startup and compile windows.
 - [ ] AC-3 [local]: Loading a mesh with an approximated physical layer (`transmission`, `sheen`, `iridescence`, `dispersion`) logs `TN_NATIVE_MATERIAL_APPROXIMATED` as a warning (not `stderr`/`console.error`) on Wasm and `stdout` on V8 desktop while preserving `tnw_web_error()` reporting, and `telemetry.ts` unwraps inner `TN_NATIVE_*` codes while excluding `TN_NATIVE_MATERIAL_APPROXIMATED` from fault uploads — proof: `pnpm --filter @threenative/runtime-native native:test:cpp` and `TN_WEB_HOST_REQUIRE=1 pnpm --dir packages/runtime-native exec vitest run tests/web-host-refusal.test.mjs` and `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts` — Evidence: pending.
 - [ ] AC-4 [local]: Typecheck, lint, budgets, docs, and refreshed native coverage pass cleanly after all changes — proof: `pnpm typecheck && pnpm lint && pnpm budgets && pnpm check:docs` — Evidence: pending.
 
@@ -78,19 +78,19 @@ flowchart LR
 ## Execution Phases
 
 #### Phase 1: Restore COEP web telemetry via CORS fetch and emit `TN_SESSION_START` as `info`
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `packages/core/src/telemetry.ts`, `packages/core/__tests__/telemetry.spec.ts`
 **Implementation:** Remove the cross-origin-isolation disable branch in `installTelemetry()`, route `send()` through `fetch(..., { mode: "cors", credentials: "omit", keepalive: true, headers: { "Content-Type": "text/plain" }, method: "POST", body })` whenever `crossOriginIsolated === true` on a foreign origin (retaining `sendBeacon` elsewhere), widen `Level` to include `"info"`, and emit `TN_SESSION_START` with `level: "info"`. Update `telemetry.spec.ts` and verify in Chromium under COOP/COEP headers that zero console errors occur.
 - [ ] Switch cross-origin-isolated telemetry transport to CORS `fetch` (`credentials: "omit"`, `keepalive: true`) and emit `TN_SESSION_START` at `level: "info"`, verified in unit tests and Chromium COOP/COEP hot-reload spec — proof: `pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts` and `sh scripts/xvfb.sh playwright test --config=playwright.config.ts --project=hot-reload` — covers AC-1.
 
 #### Phase 2: Gate `TN_SCENE_WARNING` on steady-state readiness and deduplicate per-window telemetry
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/core/src/game-frame-loop.ts`, `packages/core/src/telemetry.ts`, `packages/core/__tests__/scene-warning.spec.ts`, `packages/core/__tests__/scene-warning-launch.spec.ts`, `packages/core/__tests__/telemetry.spec.ts`
 **Implementation:** Move `sceneWarning(...)` behind `startupReadiness.ready && !compileObserved` in `game-frame-loop.ts` so startup/compile windows never emit spurious warnings. Add a dedup-key helper in `telemetry.ts` that maps `TN_SCENE_WARNING` payloads to `${code}\n${dominantTerm}` so repeated windows with changing `renderMs`/`gpuShare` values upload at most once per bottleneck class per session while every local warning still prints to `console.warn`.
-- [ ] Gate `sceneWarning` on `startupReadiness.ready && !compileObserved` and deduplicate `TN_SCENE_WARNING` telemetry by `(code, dominantTerm)` with red-green unit coverage — proof: `pnpm exec vitest run packages/core/__tests__/scene-warning.spec.ts packages/core/__tests__/scene-warning-launch.spec.ts packages/core/__tests__/telemetry.spec.ts` — covers AC-2.
+- [x] Gate `sceneWarning` on `startupReadiness.ready && !compileObserved` and deduplicate `TN_SCENE_WARNING` telemetry by `(code, dominantTerm)` with red-green unit coverage — proof: `pnpm exec vitest run packages/core/__tests__/scene-warning.spec.ts packages/core/__tests__/scene-warning-launch.spec.ts packages/core/__tests__/telemetry.spec.ts` — covers AC-2 (64 focused tests passed).
 
 #### Phase 3: Demote `TN_NATIVE_MATERIAL_APPROXIMATED` out of `stderr` and unwrap `TN_NATIVE_*` telemetry codes
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `packages/runtime-native/src/engine/wasm/web_host.cpp`, `packages/runtime-native/src/engine/player/v8_main.cpp`, `packages/runtime-native/tests/web-host-refusal.test.mjs`, `packages/core/src/telemetry.ts`, `packages/core/__tests__/telemetry.spec.ts`, `docs/verification/native-coverage-2026-08-28.md`
 **Implementation:** In `web_host.cpp`, add a diagnostic routing helper (or branch in `refuse()`) that logs `TN_NATIVE_MATERIAL_APPROXIMATED` once via `emscripten_console_warn(("TN_RENDERER: " + message).c_str())` instead of `stderr` while still recording `failure` for `tnw_web_error()`. In `v8_main.cpp`, write `TN_NATIVE_MATERIAL_APPROXIMATED` diagnostics to `stdout` instead of `stderr`. In `telemetry.ts`, unwrap inner `TN_NATIVE_[A-Z0-9_]+` markers inside `rendererCause()` and add `TN_NATIVE_MATERIAL_APPROXIMATED` to `NON_FAULT_MARKERS`. Rebuild native/Wasm, verify `web-host-refusal.test.mjs` asserts warning-not-error output, and refresh `docs/verification/native-coverage-2026-08-28.md`.
 - [ ] Route `TN_NATIVE_MATERIAL_APPROXIMATED` to warning/`stdout` in `web_host.cpp` and `v8_main.cpp`, unwrap `TN_NATIVE_*` and filter `TN_NATIVE_MATERIAL_APPROXIMATED` in `telemetry.ts`, rebuild native/Wasm, refresh native coverage, and pass repo gates — proof: `pnpm --filter @threenative/runtime-native native:test:cpp && pnpm --filter @threenative/runtime-native wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --dir packages/runtime-native exec vitest run tests/web-host-refusal.test.mjs && pnpm --filter @threenative/runtime-native native:coverage && pnpm exec vitest run packages/core/__tests__/telemetry.spec.ts && pnpm typecheck && pnpm lint && pnpm budgets && pnpm check:docs` — covers AC-3, AC-4.
