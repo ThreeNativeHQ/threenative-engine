@@ -1,0 +1,86 @@
+---
+prd_contract: v1
+---
+
+# PRD-960 — Find every owned-engine Three.js API gap with one generated sweep, then close them by root cause
+
+**Status:** PARTIAL
+**Priority:** P1 — a game that calls a valid Three.js API on the default engine still fails at scene load (`TN_NATIVE_CLONE_UNSUPPORTED: PerspectiveCamera` on 2026-12-04); the Phase 2 clone and missing-member groups are open
+**Owner:** João
+**Depends on:** None. Related: `PRD-952` (renderer-side gaps: transmission, environment mapping), `PRD-957` (telemetry blind spot).
+
+## Context
+
+The owned engine is the default for web and desktop. A game reaches it through the Three.js facade in `packages/three-native` over the C ABI. Each parity hole so far was found by a user, then patched alone: `InstancedMesh.clone` (#857), Fog CSS colours (PRD-952), and on 2026-12-04 a prod `race` scene that failed with `TN_ABI_6: clone(): TN_NATIVE_UNSUPPORTED TN_NATIVE_CLONE_UNSUPPORTED: PerspectiveCamera`.
+
+Two causes keep the holes coming:
+
+1. `api/catalog.json` marks a member `supported` when the C++ side binds it, not when it works for every argument shape and receiver class. `Object3D.clone` is bound, so it reads supported, yet `cloneObject` (`packages/runtime-native/src/engine/animation/skinning/skeleton.cpp`) has no branch for cameras, `Points`, `Sprite`, `LOD` or `BatchedMesh`.
+2. The 212 compatibility fixtures are written by hand. They test the shapes someone thought of. Games send every shape `@types/three` allows.
+
+Telemetry (Cloudflare `tn_engine_events`, 30 days to 2026-12-04) ranks the same class of fault: 47 unsupported-API groups, 632 events. It also has a blind spot: no `prod` row after engine `0.3.24` (2026-11-27), and the camera clone above is not recorded. That blind spot belongs to PRD-957, not here.
+
+## Solution
+
+```mermaid
+flowchart LR
+  U["upstream three (pinned)"] --> S["sweep.ts: every class x method x argument shape"]
+  E["bindWebEngine over the Wasm ABI (the game path)"] --> S
+  S --> G["gaps grouped by root cause"]
+  G --> B["sweep-baseline.json ratchet (ctest native_engine_wasm_api_sweep)"]
+  G --> F["fix one shared function per group"]
+  F --> B
+```
+
+- `packages/three-native/tests/compatibility/sweep.ts` lists methods from upstream's prototype chain and argument types from the catalog overloads along each class's `extends` chain. It expands each type into its shapes (`ColorRepresentation` into Color, hex, CSS string, named colour, `rgb()`; `Object3D` into 19 concrete subclasses; `Camera` into both cameras) and varies one parameter at a time. It runs each case on upstream three and on `bindWebEngine` over `tn-native-engine-abi-module`, under node.
+- A gap is a case upstream answers and the engine does not: missing member, throw, or a different scalar answer. A class the engine refuses is one gap. A case upstream throws on is not a gap.
+- `sweep-baseline.json` is a ratchet. `--check` fails on a gap it does not list and on a listed gap that now passes, so each fix deletes its lines.
+- Fixes go into the shared function each group names: one C++ branch fixes every receiver that reaches it.
+
+## Non-Goals
+
+- Pixel parity. Render fixtures and `pnpm parity` keep that job.
+- Renderer features that need shading work (`transmission`, environment mappings): PRD-952.
+- Telemetry collection: PRD-957.
+- Classes the catalog marks `unsupported` with a diagnostic (node materials the engine does not draw): they stay single `class` gaps in the baseline until a PRD ports them.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: the sweep runs on the Wasm ABI module and exits `TN_SWEEP_OK` against the committed baseline — proof: `ctest -R native_engine_wasm_api_sweep` in the `wasm` build.
+- [ ] AC-2 [local]: `group.add(new PerspectiveCamera()); group.clone()` and the same for `OrthographicCamera`, `Points`, `Sprite` and `LOD` succeed on the web engine — proof: the sweep baseline holds none of `*.clone(*)` for those classes, plus a C++ `abi_test` case.
+- [ ] AC-3 [local]: the baseline holds no `missing` gap for `BufferGeometry.copy`, `applyQuaternion`, `lookAt`, `Material.setValues`, `Fog.clone`, `Plane.clone` or `Object3D.animations` — proof: `jq` count on `sweep-baseline.json` is 0 for those ids.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+| --- | --- | --- | --- |
+| API parity sweep + ratchet | `native_engine_wasm_api_sweep` ctest, `tsx tests/compatibility/sweep.ts` | Replaces hand-picked telemetry PRDs as the gap source | AC-1 |
+| `cloneObject` camera/points/sprite/LOD branches | `Object3D.clone` on any subtree | Closes the 2026-12-04 prod `race` scene failure | AC-2 |
+| Missing core members | Geometry, material, fog, plane, Object3D facades | Closes `is not a function` failures | AC-3 |
+
+## Execution Phases
+
+#### Phase 1: The sweep and its ratchet
+**Status:** DONE
+**Files:** `packages/three-native/tests/compatibility/sweep.ts`, `packages/three-native/tests/compatibility/sweep-baseline.json`, `packages/three-native/__tests__/api-sweep.spec.ts`, `packages/runtime-native/cmake/NativeEngineCore.cmake`
+- [x] Sweep runs every upstream class, method and typed argument shape on upstream three and the Wasm web engine — proof: `pnpm --filter @threenative/three-native exec tsx tests/compatibility/sweep.ts ../runtime-native/build/wasm/tn-native-engine-abi-module.js` — 13 327 cases, 9 387 compared, 1 146 gaps in 346 groups, 1 813 untyped methods counted (2026-12-04).
+- [x] Baseline ratchet, registered as ctest `native_engine_wasm_api_sweep` — proof: `sweep.ts <module> --check tests/compatibility/sweep-baseline.json` exit 0, `TN_SWEEP_OK`, on a second run of the same module (deterministic).
+- [x] Generator unit spec — proof: `pnpm exec vitest run packages/three-native/__tests__/api-sweep.spec.ts` 5/5 pass.
+
+#### Phase 2: Close the groups that fail a scene load
+**Status:** NOT STARTED
+**Files:** `packages/runtime-native/src/engine/animation/skinning/skeleton.cpp`, `packages/runtime-native/src/engine/abi/bindings_*.cpp`, `packages/three-native/api/native-registry.json`, `packages/three-native/api/catalog.json`, `packages/three-native/tests/compatibility/sweep-baseline.json`
+- [ ] `cloneObject` clones `PerspectiveCamera`, `OrthographicCamera`, `Points`, `Sprite` and `LOD` (three's `copy` semantics) — proof: red-green `abi_test` case, then the sweep `--check` lists those ids as fixed and the baseline drops them.
+- [ ] Bind the missing core members: `BufferGeometry.copy/applyQuaternion/lookAt`, `Material.setValues`, `Fog.clone`, `FogExp2.clone`, `Plane.clone`, `Vector3.random/randomDirection` — proof: sweep `--check` after the registry regeneration, baseline lines removed.
+- [ ] `Object3D.animations` reads `[]` and `geometry.parameters` reads an object, not a JSON string — proof: sweep `--check`, baseline lines removed.
+- [ ] `Path.getLength()` and `Shape.getLength()` stop reading out of Wasm bounds — proof: sweep `--check`, baseline lines removed.
+
+#### Phase 3: Widen the sweep and close the rest by group
+**Status:** NOT STARTED
+**Files:** `packages/three-native/tests/compatibility/sweep.ts`, `sweep-baseline.json`, the binding files each group names
+- [ ] Type the 1 813 untyped methods (catalog overloads or shapes) so the sweep calls them — proof: sweep summary `untypedMethods` below 300.
+- [ ] Close the remaining `missing` and `throws` groups ranked by count, or record each kept one under Decisions with its reason — proof: sweep `--check`, baseline size per group.
+
+## Decisions
+
+- 2026-12-04 (owner: "1", "also check 2", "maybe paralelize, just sort this out"): use the generated sweep as the gap source and rank fixes by telemetry where it has data.
