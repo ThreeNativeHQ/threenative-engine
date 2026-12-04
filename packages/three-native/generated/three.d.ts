@@ -757,7 +757,7 @@ readonly shadow: DirectionalLightShadow;
 }
 
 /** Catalog supported: three/DodecahedronGeometry. */
-export declare class DodecahedronGeometry extends BufferGeometry {
+export declare class DodecahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 
@@ -956,7 +956,7 @@ groundColor: Color;
 }
 
 /** Catalog supported: three/webgpu/IcosahedronGeometry. */
-export declare class IcosahedronGeometry extends BufferGeometry {
+export declare class IcosahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 
@@ -2086,7 +2086,7 @@ readonly revision: number;
 export declare const ObjectSpaceNormalMap: 1;
 
 /** Catalog supported: three/OctahedronGeometry. */
-export declare class OctahedronGeometry extends BufferGeometry {
+export declare class OctahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 

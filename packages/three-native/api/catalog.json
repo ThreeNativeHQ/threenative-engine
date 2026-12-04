@@ -5920,7 +5920,7 @@
       "status": {
         "kind": "supported"
       },
-      "extends": "BufferGeometry",
+      "extends": "PolyhedronGeometry",
       "constructor": [],
       "fields": [],
       "methods": []
@@ -7217,7 +7217,7 @@
       "status": {
         "kind": "supported"
       },
-      "extends": "BufferGeometry",
+      "extends": "PolyhedronGeometry",
       "constructor": [],
       "fields": [],
       "methods": []
@@ -16753,7 +16753,7 @@
       "status": {
         "kind": "supported"
       },
-      "extends": "BufferGeometry",
+      "extends": "PolyhedronGeometry",
       "constructor": [],
       "fields": [],
       "methods": []
