@@ -1303,7 +1303,11 @@ async function discardScaffold(target: string, existedBefore: boolean): Promise<
 
 /** Every `*.playtest.json` under `playtests/` and `native-playtests/` except the survives proof. */
 async function stripDemoPlaytests(target: string): Promise<void> {
-  const keep = new Set(["survives.playtest.json", "checkpoint-smoke.playtest.json"].map((name) => path.join(target, "playtests", name)));
+  const keep = new Set(
+    ["survives.playtest.json", "checkpoint-smoke.playtest.json"].map((name) =>
+      path.join(target, "playtests", name),
+    ),
+  );
   const strip = async (directory: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
       const full = path.join(directory, entry.name);

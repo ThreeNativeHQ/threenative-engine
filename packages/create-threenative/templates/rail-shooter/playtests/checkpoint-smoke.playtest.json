@@ -104,21 +104,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "KeyW",
-        "KeyA",
-        "KeyS",
-        "KeyD"
-      ],
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "Space",
-        "ShiftLeft",
-        "KeyX",
-        "KeyQ",
-        "KeyE"
-      ]
+      "actions": ["Space", "ShiftLeft", "KeyX", "KeyQ", "KeyE"]
     },
     {
       "holdTicks": 1,

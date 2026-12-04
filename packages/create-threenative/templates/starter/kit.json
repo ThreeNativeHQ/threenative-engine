@@ -3,9 +3,7 @@
   "title": "Starter",
   "blurb": "A polished default project with a React HUD, physics, and a ready-to-edit scene.",
   "genre": "starter",
-  "aliases": [
-    "physics-sandbox"
-  ],
+  "aliases": ["physics-sandbox"],
   "kit": false,
   "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

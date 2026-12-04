@@ -32,22 +32,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "KeyW",
-        "KeyA",
-        "KeyS",
-        "KeyD"
-      ],
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "KeyJ",
-        "Space",
-        "ShiftLeft",
-        "KeyQ",
-        "Tab",
-        "KeyE"
-      ],
+      "actions": ["KeyJ", "Space", "ShiftLeft", "KeyQ", "Tab", "KeyE"],
       "pointer": true
     }
   ],

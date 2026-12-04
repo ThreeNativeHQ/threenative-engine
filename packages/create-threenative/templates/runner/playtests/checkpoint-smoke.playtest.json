@@ -64,15 +64,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "KeyA",
-        "KeyD"
-      ],
+      "move": ["KeyA", "KeyD"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "Space"
-      ]
+      "actions": ["Space"]
     },
     {
       "holdTicks": 1,

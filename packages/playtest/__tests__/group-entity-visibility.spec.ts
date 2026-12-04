@@ -149,8 +149,8 @@ test("the batched step witness reports the full sample's position, and nothing e
   };
   const full = sampleThreeObservations(build(), { entities: ["driver"] });
   const witness = sampleThreeStepWitness(build(), { entities: ["driver"] });
-  expect(witness.entities?.[0]?.transform.position).toEqual(full.entities?.[0]?.transform.position);
-  expect(witness.entities?.[0]?.transform.position).toEqual([4, 1, -3]);
+  expect(witness.entities![0]!.transform!.position).toEqual(full.entities![0]!.transform!.position);
+  expect(witness.entities![0]!.transform!.position).toEqual([4, 1, -3]);
   expect(Object.keys(witness).sort()).toEqual(["clock", "entities"]);
   expect(witness.clock).toEqual({ mode: "fixed-step", tick: 7 });
 });

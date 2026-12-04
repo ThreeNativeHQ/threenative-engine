@@ -67,25 +67,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "KeyW",
-        "KeyA",
-        "KeyS",
-        "KeyD"
-      ],
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "Digit1",
-        "Digit2",
-        "Digit3",
-        "Digit4",
-        "Space",
-        "KeyU",
-        "KeyX",
-        "KeyF",
-        "KeyG"
-      ],
+      "actions": ["Digit1", "Digit2", "Digit3", "Digit4", "Space", "KeyU", "KeyX", "KeyF", "KeyG"],
       "pointer": true
     },
     {

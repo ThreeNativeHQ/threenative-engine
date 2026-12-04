@@ -64,18 +64,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "ArrowLeft",
-        "ArrowRight",
-        "ArrowUp",
-        "ArrowDown"
-      ],
+      "move": ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "KeyZ",
-        "KeyX"
-      ]
+      "actions": ["KeyZ", "KeyX"]
     },
     {
       "holdTicks": 1,

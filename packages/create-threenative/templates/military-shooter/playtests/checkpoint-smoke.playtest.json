@@ -32,24 +32,10 @@
     {
       "kind": "explore",
       "label": "explored",
-      "move": [
-        "ArrowUp",
-        "KeyW",
-        "ArrowDown",
-        "KeyS",
-        "ArrowLeft",
-        "KeyA",
-        "ArrowRight",
-        "KeyD"
-      ],
+      "move": ["ArrowUp", "KeyW", "ArrowDown", "KeyS", "ArrowLeft", "KeyA", "ArrowRight", "KeyD"],
       "ticks": 1800,
       "seed": 1,
-      "actions": [
-        "Space",
-        "KeyF",
-        "KeyR",
-        "KeyG"
-      ]
+      "actions": ["Space", "KeyF", "KeyR", "KeyG"]
     }
   ],
   "subject": "player",

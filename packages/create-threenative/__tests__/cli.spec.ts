@@ -165,7 +165,10 @@ describe("create-threenative --minimal", () => {
       root,
     );
     expect((await readdir(path.join(full.target, "playtests"))).length).toBeGreaterThan(1);
-    expect((await readdir(path.join(lean.target, "playtests"))).sort()).toEqual(["checkpoint-smoke.playtest.json", "survives.playtest.json"]);
+    expect((await readdir(path.join(lean.target, "playtests"))).sort()).toEqual([
+      "checkpoint-smoke.playtest.json",
+      "survives.playtest.json",
+    ]);
     await expect(readdir(path.join(lean.target, "native-playtests"))).rejects.toThrow();
     expect(await readdir(path.join(lean.target, "src"))).toEqual(
       await readdir(path.join(full.target, "src")),
