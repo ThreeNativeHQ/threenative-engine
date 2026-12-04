@@ -55,6 +55,33 @@ function report(pass: boolean, diagnostics: Array<{ code: string; message?: stri
   return { assertionResults: [{ id: "movement", pass }], diagnostics, pass };
 }
 
+test("the project's typecheck and lint run beside the scenarios, and a failing one still fails the run (PRD-958)", async () => {
+  // An installed game's typecheck + lint took 5.9 s on racing before any browser started.
+  const project = await makeTempDir("playtest-cli-check-");
+  await writeFile(join(project, "one.playtest.json"), "{}");
+  await writeFile(join(project, "package.json"), JSON.stringify({
+    name: "checked",
+    private: true,
+    scripts: {
+      lint: "node -e \"setTimeout(() => { console.error('lint: 1 error'); process.exit(1); }, 300)\"",
+      typecheck: "node -e \"setTimeout(() => {}, 1500)\"",
+    },
+  }));
+  const started = Date.now();
+  let scenariosStartedAfterMs = -1;
+  runStandalonePlaytests.mockImplementationOnce(async () => {
+    scenariosStartedAfterMs = Date.now() - started;
+    return [report(true)];
+  });
+
+  const { exitCode, stdout } = await runCapturing(["--project", project, "--scenario", "one.playtest.json"]);
+
+  expect(scenariosStartedAfterMs).toBeGreaterThanOrEqual(0);
+  expect(scenariosStartedAfterMs).toBeLessThan(1000);
+  expect(exitCode).toBe(1);
+  expect(stdout).not.toContain("\"pass\":true");
+});
+
 test("batch CLI verdict preserves the worst assertion exit code", async () => {
   runStandalonePlaytests.mockResolvedValueOnce([report(false), report(true)]);
   process.exitCode = 0;

@@ -297,7 +297,7 @@ async function runStandalonePlaytestOnce(
 ): Promise<IStandalonePlaytestReport> {
   const runStartedAt = globalThis.performance.now();
   // Every phase is present, 0 when the run skipped it, so a reader never guesses at a missing key.
-  const timings: IPlaytestRunTimings = { browserLaunchMs: 0, gotoMs: 0, lockWaitMs: 0, screenshotMs: 0, startupReadyMs: 0, stepsMs: 0, teardownMs: 0, totalMs: 0, warmupMs: 0 };
+  const timings: IPlaytestRunTimings = { browserLaunchMs: 0, gotoMs: 0, lockWaitMs: 0, screenshotMs: 0, simulationMs: 0, startupReadyMs: 0, stepsMs: 0, teardownMs: 0, totalMs: 0, warmupMs: 0 };
   /** Adds the time `work` took to one phase, so a phase that runs twice is summed, not overwritten. */
   const timed = async <T>(phase: keyof IPlaytestRunTimings, work: () => Promise<T>): Promise<T> => {
     const startedAt = globalThis.performance.now();
@@ -992,6 +992,7 @@ async function runStandalonePlaytestOnce(
       }
     }
     timings.stepsMs = Math.round(globalThis.performance.now() - stepsStartedAt);
+    timings.simulationMs = Math.round(bridge?.simulationMs?.() ?? 0);
     const afterSnapshot = await sampleAfterTransition(page, bridge, sampleRequest);
     if (afterSnapshot !== undefined && pathEntity !== undefined) {
       const position = entityPosition(afterSnapshot, pathEntity);

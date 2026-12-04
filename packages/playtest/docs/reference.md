@@ -53,8 +53,8 @@ either way. `sh scripts/xvfb.sh` remains as an optional compatibility wrapper â€
 whose exit status is its own failing cleanup kill rather than the command's.
 
 An installed project (no `pnpm-workspace.yaml` above it) runs its own `typecheck` and `lint`
-scripts before any scenario. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
-output: those rules are the framework's guardrails, and a game that breaks them is not passing.
+scripts beside its scenarios. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
+output, whatever the scenarios reported: those rules are the framework's guardrails, and a game that breaks them is not passing.
 `--skip-check` skips them and prints `TN_PLAYTEST_CHECK_SKIPPED`.
 
 ## Logic mode: fixed steps in this process, no Chromium
@@ -162,7 +162,8 @@ fails). A step with `screenshot: true` saves `<label>.png`; it needs a file-safe
 
 Every report carries `timings` in milliseconds: `lockWaitMs`, `browserLaunchMs`, `gotoMs`,
 `warmupMs`, `startupReadyMs`, `stepsMs`, `screenshotMs`, `teardownMs` and `totalMs`, with `0` for a
-phase the run skipped. The default report stays at or under 64 KB as written: repeated `TN_`
+phase the run skipped. `simulationMs` is the part of `stepsMs` the game's own `fixedStep` took, as
+the bridge measured it: what no runner change can cut. The default report stays at or under 64 KB as written: repeated `TN_`
 telemetry console lines collapse into their last entry with a `repeat` count (errors never
 collapse), and the largest observation series are left out, named with their byte counts in
 `omittedObservations`. The untouched report sits beside the artifacts as `report.full.json`, named

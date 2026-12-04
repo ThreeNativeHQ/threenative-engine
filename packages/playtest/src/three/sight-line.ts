@@ -83,7 +83,8 @@ function standingInTheWay(hits: readonly Intersection<Object3D>[], distance: num
 }
 
 /**
- * Casts one ray from the camera's world position to the subject's world bounds centre and reports
+ * Casts one ray from the camera's world position to the subject's world bounds centre (its world
+ * position when it has no mesh) and reports
  * the solid meshes in the way. The subject's own subtree never blocks its own sight line, and a
  * hidden node, a points cloud, a line, a sprite, a cutout, a sliver (a rope or a rail, thin in two axes, the ray
  * crosses in under 15 cm) or a mostly transparent surface is not a wall.
@@ -97,7 +98,10 @@ export function observeSightLine(
   camera: Camera,
   subject: Object3D,
 ): IPlaytestSightLineObservation {
-  const target = new Box3().setFromObject(subject).getCenter(new Vector3());
+  // A meshless subject (a first-person player is a bare Group) has empty bounds, whose centre three
+  // reports as the world origin: aim at the subject's own position instead.
+  const bounds = new Box3().setFromObject(subject);
+  const target = bounds.isEmpty() ? subject.getWorldPosition(new Vector3()) : bounds.getCenter(new Vector3());
   const origin = camera.getWorldPosition(new Vector3());
   const direction = target.clone().sub(origin);
   const distance = direction.length();

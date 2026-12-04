@@ -28,6 +28,20 @@ function world(...occluders: Mesh[]) {
 }
 
 describe("observeSightLine", () => {
+  it("aims at a meshless subject's own position, not the world origin (PRD-958: first-person player Group)", () => {
+    const scene = new Scene();
+    const subject = new Group();
+    subject.position.set(20, 1, 20);
+    const camera = new PerspectiveCamera();
+    camera.position.set(20, 1.6, 20);
+    // A wall between the subject and the origin: an empty bounds box centres at (0,0,0) and aims through it.
+    scene.add(subject, camera, box("wall", [6, 6, 0.5], [10, 1, 10]));
+    scene.updateMatrixWorld(true);
+    const line = observeSightLine(scene, camera, subject);
+    expect(line).toMatchObject({ blocked: false, blockers: [] });
+    expect(line.distance).toBeCloseTo(0.6, 5);
+  });
+
   it("reports a clear line when only the subject's own body is between the lens and its centre", () => {
     const { camera, scene, subject } = world();
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
