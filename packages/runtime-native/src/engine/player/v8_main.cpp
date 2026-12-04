@@ -94,6 +94,13 @@ using namespace tn::engine;
 
 namespace {
 
+void printDatabaseDiagnostics(const RenderDatabase& database) {
+    for (const std::string& diagnostic : database.diagnostics()) {
+        auto* stream = diagnostic.starts_with("TN_NATIVE_MATERIAL_APPROXIMATED ") ? stdout : stderr;
+        std::fprintf(stream, "%s\n", diagnostic.c_str());
+    }
+}
+
 v8::Local<v8::String> v8str(v8::Isolate* isolate, const std::string& s) {
     return v8::String::NewFromUtf8(isolate, s.c_str(), v8::NewStringType::kNormal, static_cast<int>(s.size()))
         .ToLocalChecked();
@@ -1253,7 +1260,7 @@ void V8Game::prepareEnvironment(const v8::FunctionCallbackInfo<v8::Value>& info)
         info.GetReturnValue().Set(database.prepareEnvironments(*game.renderer_, *static_cast<Object3D*>(scene->ptr.get()),
             *static_cast<Camera*>(camera->ptr.get())));
         // The bake skips or approximates what it cannot draw: named, never dropped.
-        for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
+        printDatabaseDiagnostics(database);
     } catch (const std::exception& error) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
     }
@@ -1303,7 +1310,7 @@ void V8Game::pollCompilations() {
                 database.shadowMapType = it->shadowType;
                 it->pipelines = database.compileAsync(*renderer_, *static_cast<Object3D*>(it->root.get()),
                     *static_cast<Camera*>(it->camera.get()), static_cast<Object3D*>(it->scene.get()));
-                for (const std::string& diagnostic : database.diagnostics()) std::fprintf(stderr, "%s\n", diagnostic.c_str());
+                printDatabaseDiagnostics(database);
             }
             bool pending = false;
             for (const auto& pipeline : *it->pipelines) {

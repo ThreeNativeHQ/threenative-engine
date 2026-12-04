@@ -18,10 +18,11 @@ process.once("exit", () => rmSync(work, { recursive: true, force: true }));
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
-import { Scene, PerspectiveCamera, Mesh, BoxGeometry, MeshStandardMaterial } from "three";
+import { Scene, PerspectiveCamera, Mesh, BoxGeometry, MeshPhysicalMaterial } from "three";
 import { WebGPURenderer } from "three/webgpu";
 const scene = new Scene();
-scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+const material = new MeshPhysicalMaterial({ sheen: 1 });
+scene.add(new Mesh(new BoxGeometry(), material));
 const camera = new PerspectiveCamera();
 camera.position.z = 5;
 const renderer = new WebGPURenderer({ canvas: {} });
@@ -35,6 +36,9 @@ const chain = compile().then(() => Promise.all([compile(), compile(), compile()]
 globalThis.__THREENATIVE_PLAYTEST_BRIDGE__ = {
   describe: async () => {
     await chain;
+    material.sheen = 0;
+    material.transmission = 1;
+    globalThis.tn.prepareEnvironment(scene, camera);
     return { name: "compile-reentry", settled, capabilities: [] };
   },
 };
@@ -46,13 +50,12 @@ const request = resolve(mailbox, "tn-playtest-request.json");
 const response = resolve(mailbox, "tn-playtest-response.json");
 const env = { ...process.env, SDL_VIDEODRIVER: "dummy", SDL_AUDIO_DRIVER: "dummy", TN_PLAYTEST_MAILBOX_ROOT: mailbox };
 const child = spawn(resolve(executable), [outfile], { env });
-let output = "";
-const read = (chunk) => {
-  output += chunk;
-};
-child.stdout.on("data", read);
-child.stderr.on("data", read);
-const exited = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));
+let stdout = "";
+let stderr = "";
+const output = () => stdout + stderr;
+child.stdout.on("data", (chunk) => { stdout += chunk; });
+child.stderr.on("data", (chunk) => { stderr += chunk; });
+const exited = new Promise((done) => child.once("close", (code, signal) => done({ code, signal })));
 
 const answer = async (id, timeoutMs) => {
   const deadline = Date.now() + timeoutMs;
@@ -70,14 +73,17 @@ const answer = async (id, timeoutMs) => {
   return undefined;
 };
 try {
-  assert(await answer("ready", 30_000), `no mailbox handshake:\n${output.slice(-2000)}`);
+  assert(await answer("ready", 30_000), `no mailbox handshake:\n${output().slice(-2000)}`);
   writeFileSync(request, JSON.stringify({ id: "1", method: "describe" }));
   const described = await answer("1", 60_000);
-  assert(described, `describe was never answered (player exit ${child.exitCode} ${child.signalCode}):\n${output.slice(-2000)}`);
+  assert(described, `describe was never answered (player exit ${child.exitCode} ${child.signalCode}):\n${output().slice(-2000)}`);
   assert.equal(described.error, undefined, `describe failed: ${JSON.stringify(described.error)}`);
   assert.equal(described.result?.settled, 4, `every chained compile settles: ${JSON.stringify(described.result)}`);
 } finally {
   child.kill();
   await exited;
 }
+assert.doesNotMatch(stderr, /TN_NATIVE_MATERIAL_APPROXIMATED/u);
+assert.match(stdout, /^TN_NATIVE_MATERIAL_APPROXIMATED .* sheen, drawn as plain PBR$/mu);
+assert.match(stdout, /^TN_NATIVE_MATERIAL_APPROXIMATED .* transmission, drawn as plain PBR$/mu);
 console.log("PASS a compileAsync continuation that compiles again settles every promise");
