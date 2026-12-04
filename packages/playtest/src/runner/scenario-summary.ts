@@ -214,7 +214,8 @@ export function slimReport(report: IStandalonePlaytestReport): { full?: IStandal
   const slimmed: Record<string, unknown> = { ...observations, ...(console === undefined ? {} : { console }) };
   const omitted: Record<string, number> = {};
   const keepSeries = (report.assertionResults ?? []).some(({ id }) => SERIES_ASSERTIONS.test(id));
-  const size = (): number => bytes({ ...report, observations: slimmed });
+  // Measured as the CLI writes it (two-space indent), so the file on disk is what stays in budget.
+  const size = (): number => Buffer.byteLength(JSON.stringify({ ...report, observations: slimmed }, null, 2));
   while (!keepSeries && size() > REPORT_BYTE_BUDGET) {
     const largest = Object.keys(slimmed)
       .filter((key) => !KEPT_OBSERVATIONS.has(key) && omitted[key] === undefined)

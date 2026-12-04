@@ -296,7 +296,8 @@ async function runStandalonePlaytestOnce(
   options: IStandalonePlaytestInternalOptions,
 ): Promise<IStandalonePlaytestReport> {
   const runStartedAt = globalThis.performance.now();
-  const timings: IPlaytestRunTimings = {};
+  // Every phase is present, 0 when the run skipped it, so a reader never guesses at a missing key.
+  const timings: IPlaytestRunTimings = { browserLaunchMs: 0, gotoMs: 0, lockWaitMs: 0, screenshotMs: 0, startupReadyMs: 0, stepsMs: 0, teardownMs: 0, totalMs: 0, warmupMs: 0 };
   /** Adds the time `work` took to one phase, so a phase that runs twice is summed, not overwritten. */
   const timed = async <T>(phase: keyof IPlaytestRunTimings, work: () => Promise<T>): Promise<T> => {
     const startedAt = globalThis.performance.now();

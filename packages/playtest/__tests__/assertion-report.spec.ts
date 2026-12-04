@@ -275,7 +275,7 @@ describe("compact failure diffs and slim reports (PRD-958)", () => {
     } as unknown as IStandalonePlaytestReport;
     const { full, report } = slimReport(big);
     expect(full).toBe(big);
-    expect(Buffer.byteLength(JSON.stringify(report))).toBeLessThanOrEqual(REPORT_BYTE_BUDGET);
+    expect(Buffer.byteLength(JSON.stringify(report, null, 2))).toBeLessThanOrEqual(REPORT_BYTE_BUDGET);
     expect(report.assertionResults).toEqual(big.assertionResults);
     expect(report.diagnostics).toEqual(big.diagnostics);
     expect(Object.keys(report.omittedObservations ?? {}).sort()).toEqual(["gameplaySeries", "pipelineCensus"]);
