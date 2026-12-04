@@ -40,7 +40,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `level/`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-23 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+24 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof, `playtests/checkpoint-smoke.playtest.json` plays, retries and checks the camera.
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-collectathon.md`.
 <!-- /shared -->
 
