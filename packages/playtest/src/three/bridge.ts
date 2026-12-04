@@ -22,7 +22,7 @@ import { readPath } from "../assertion-report.js";
 import { pathValuePass } from "../evaluators/measures.js";
 
 import { ThreePlaytestEntityRegistry, type IThreePlaytestEntity } from "./entities.js";
-import { isResourceOnlySample, sampleThreeObservations, type IThreePlaytestRenderer } from "./observations.js";
+import { isResourceOnlySample, sampleThreeObservations, sampleThreeStepWitness, type IThreePlaytestRenderer } from "./observations.js";
 import { ThreePlaytestPhysicsRecorder, type IThreePlaytestPhysics } from "./physics.js";
 import {
   connectDevicePlaytestBridge,
@@ -153,7 +153,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
                 await options.fixedStep!(run, stepOptions);
                 const ran = options.tick!() - startTick;
                 if (ran <= done) break;
-                if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleNow(sample.request)));
+                if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleStepWitness(sample.request)));
                 if (untilResource !== undefined && options.resources !== undefined)
                   reached = pathValuePass(untilResource, readPath(options.resources.read()[untilResource.id], untilResource.path));
               }
@@ -214,6 +214,21 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
     // (TN_BRIDGE_WARNING) leaves reads made under this mark out.
     sample: (request) => observing(() => sampleNow(request)),
   };
+  /** A batched step's 10-tick witness: positions and the sight line only (`sampleThreeStepWitness`). */
+  function sampleStepWitness(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
+    syncEntities(registry, options.entities);
+    const sightLineSubject = request.sightLine === undefined ? undefined : registry.get(request.sightLine.entity)?.object;
+    if (request.sightLine !== undefined && sightLineSubject === undefined)
+      throw new Error(`Sight-line entity '${request.sightLine.entity}' is not registered.`);
+    return sampleThreeStepWitness({
+      camera: options.camera,
+      clockMode: clockMode(),
+      registry,
+      scene: options.scene,
+      ...(sightLineSubject === undefined ? {} : { sightLineSubject }),
+      tick: options.tick?.(),
+    }, request);
+  }
   function sampleNow(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
       const resourceOnly = isResourceOnlySample(request);
       if (!resourceOnly) syncEntities(registry, options.entities);
