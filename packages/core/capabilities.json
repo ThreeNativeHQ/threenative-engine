@@ -11991,6 +11991,7 @@
         "step.screenshot?: string",
         "step.target?: IPlaytestAimTarget",
         "step.timeoutMs?: number",
+        "step.untilResource?: IPlaytestResourceWait",
         "step.waitFrames?: number",
         "step.waitForResource?: IPlaytestResourceWait",
         "step.waitTicks?: number",
@@ -12030,6 +12031,7 @@
         "step.screenshot?: string",
         "step.target?: IPlaytestAimTarget",
         "step.timeoutMs?: number",
+        "step.untilResource?: IPlaytestResourceWait",
         "step.waitFrames?: number",
         "step.waitForResource?: IPlaytestResourceWait",
         "step.waitTicks?: number",
@@ -12386,10 +12388,12 @@
       "package": "@threenative/playtest",
       "members": [
         "page: Page",
-        "bridge: { advance(ticks: number, options?: { render?: boolean }): Promise<number | undefined | void> }",
+        "bridge: { advance(ticks: number, options?: Parameters<IPlaytestBridgeClient[\"advance\"]>[1]): Promise<number | undefined | void> }",
         "ticks: number",
         "render: boolean",
-        "draw?: IFixedStepDraw"
+        "draw?: IFixedStepDraw",
+        "sample?: IFixedStepSample",
+        "untilResource?: IPlaytestResourceWait"
       ],
       "signature": "export async function advanceFixedStep( page: Page, bridge: { … }",
       "situations": [
@@ -14377,7 +14381,7 @@
       "overrides": [],
       "package": "@threenative/playtest",
       "members": [
-        "bridge.advance?(ticks: number, options?: { render?: boolean }): Promise<IPlaytestAdvanceResult>",
+        "bridge.advance?(ticks: number, options?: IPlaytestAdvanceOptions): Promise<IPlaytestAdvanceResult>",
         "bridge.applySetup?(request: IPlaytestSetupRequest): Promise<IPlaytestSetupConfirmation | void>",
         "bridge.describe(): IPlaytestBridgeDescription | Promise<IPlaytestBridgeDescription>",
         "bridge.drainEvents?(limit?: number): Promise<JsonValue[]>",

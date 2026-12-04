@@ -118,6 +118,21 @@ before, and a drawn frame costs real time, so ask for the sample rate the assert
 no `runtime.fixedStep` fails the handshake, `--live-clock` (or `clock: "wall-clock"`) is
 `TN_PLAYTEST_UNSUPPORTED_ON_TARGET`, and the device and desktop lanes name it unsupported too.
 
+## Batched ticks and an exact-tick stop
+
+A bridge that advertises `runtime.advanceBatch` (the `@threenative/playtest/three` bridge, and so
+every framework game) runs a step's undrawn ticks in one request, up to the next `drawEvery` draw
+and at most 600 ticks, and takes the 10-tick path and sight-line samples inside the page. A bridge
+without it gets one request per 10-tick sample group. Either way the ticks, the inputs and the
+sample cadence are the same; only the round trips change.
+
+`untilResource` (`{ id, path }` plus exactly one of `equals`, `gte`, `lte`) on a `holdTicks` or
+`waitTicks` step ends the step on the first tick the predicate holds, so a step that waits for a
+finish line stops there instead of running its tail. The step's ticks are the budget: a predicate
+that never holds inside them fails `TN_PLAYTEST_UNTIL_UNREACHED` with the last value, and a bridge
+without `runtime.advanceBatch` fails the handshake. `waitForResource` keeps its wall-clock budget for
+changes that do not run on ticks, such as an asset load.
+
 ## Captured tone
 
 `assert.tone[]` bounds `mean`, `p1`, `p50`, `p99` in display luminance bytes and

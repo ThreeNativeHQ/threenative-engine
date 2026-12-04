@@ -96,6 +96,12 @@ export interface IPlaytestStep {
   /** Runner-native aim: yaw/pitch are computed from the sampled subject position. */
   target?: IPlaytestAimTarget;
   timeoutMs?: number;
+  /**
+   * Ends a `holdTicks`/`waitTicks` step on the first tick this resource predicate holds, so a step
+   * waiting for a finish line stops there instead of running its tail. The step's ticks are the
+   * budget: a predicate that never holds inside them fails `TN_PLAYTEST_UNTIL_UNREACHED`.
+   */
+  untilResource?: IPlaytestResourceWait;
   /** @deprecated Use waitTicks. Fixed-step bridges treat this as a tick alias. */
   waitFrames?: number;
   waitForResource?: IPlaytestResourceWait;

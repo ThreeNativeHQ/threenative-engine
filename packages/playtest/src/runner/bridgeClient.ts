@@ -88,7 +88,14 @@ export class PlaytestBridgeError extends Error {
 export interface IPlaytestBridgeClient {
   /** `render: true` draws a world frame per tick; the default advances without drawing. Browser bridges only. */
   /** Resolves with the ticks the game reported running, which a live clock can put above `ticks`. */
-  advance(ticks: number, options?: { render?: boolean }): Promise<number | undefined>;
+  /**
+   * `untilResource` ends the batch on the first tick its predicate holds; the reply says how many ran.
+   * `sample` takes in-page samples during the batch and hands them to `onSamples`.
+   */
+  advance(
+    ticks: number,
+    options?: import("../protocol.js").IPlaytestAdvanceOptions & { onSamples?: (samples: IPlaytestObservationSnapshot[]) => void },
+  ): Promise<number | undefined>;
   applySetup(request: IPlaytestSetupRequest): Promise<void>;
   close(): Promise<void>;
   drainEvents(limit?: number): Promise<import("../protocol.js").JsonValue[]>;
@@ -239,8 +246,16 @@ export async function connectPlaytestBridgeTransport(
   }
   return {
     advance: async (ticks, options) => {
+      const { onSamples, ...wire } = options ?? {};
       // Scaled by the work requested, not fixed. See PLAYTEST_ADVANCE_TICK_BUDGET_MS.
-      const result = await transport.call<{ ticks?: unknown } | undefined>("advance", ticks, advanceTimeoutMs(ticks), options);
+      const result = await transport.call<{ samples?: unknown; ticks?: unknown } | undefined>(
+        "advance", ticks, advanceTimeoutMs(ticks), options === undefined ? undefined : wire,
+      );
+      if (wire.sample !== undefined) {
+        // Asked for samples and got none is a bridge that ignored the request, not an empty path.
+        if (!Array.isArray(result?.samples)) throw new Error("Bridge advance ignored its sample request; it must advertise runtime.advanceBatch only when it samples in the batch.");
+        onSamples?.(result.samples as IPlaytestObservationSnapshot[]);
+      }
       return typeof result?.ticks === "number" ? result.ticks : undefined;
     },
     applySetup: async (request) => {

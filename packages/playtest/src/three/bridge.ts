@@ -7,6 +7,7 @@ import {
   type IPlaytestBridgeHost,
   type IPlaytestBridgeV1,
   type IPlaytestGameplayObservation,
+  type IPlaytestObservationSnapshot,
   type IPlaytestRuntimeDiagnosticsSample,
   type IPlaytestRenderChainObservation,
   type IPlaytestSetupConfirmation,
@@ -17,6 +18,8 @@ import {
   requestedPlaytestClockMode,
 } from "../protocol.js";
 import type { Camera, Scene } from "three";
+import { readPath } from "../assertion-report.js";
+import { pathValuePass } from "../evaluators/measures.js";
 
 import { ThreePlaytestEntityRegistry, type IThreePlaytestEntity } from "./entities.js";
 import { isResourceOnlySample, sampleThreeObservations, type IThreePlaytestRenderer } from "./observations.js";
@@ -111,7 +114,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
     "entity.setup",
     "scene.nodes",
     "scene.observe",
-    ...(options.fixedStep === undefined ? [] : ["runtime.fixedStep"]),
+    ...(options.fixedStep === undefined ? [] : ["runtime.fixedStep", "runtime.advanceBatch"]),
     ...(options.resources === undefined ? [] : ["runtime.resources"]),
     ...(options.diagnostics === undefined ? [] : ["runtime.diagnostics"]),
     ...(Object.keys(options.components?.() ?? {}).length === 0 ? [] : ["runtime.components"]),
@@ -134,9 +137,32 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
           advance: async (ticks, advanceOptions) => {
             if (!Number.isInteger(ticks) || ticks <= 0) throw new Error("advance ticks must be a positive integer.");
             const startTick = options.tick!();
-            await options.fixedStep!(ticks, advanceOptions);
+            const { sample, untilResource, ...stepOptions } = advanceOptions ?? {};
+            const samples: IPlaytestObservationSnapshot[] = [];
+            let reached = false;
+            if (sample === undefined && untilResource === undefined) {
+              await options.fixedStep!(ticks, stepOptions);
+            } else {
+              // One request, many ticks: the batch splits in the page at each sample point, and a
+              // resource wait goes one tick at a time so it stops on the exact tick the predicate holds.
+              if (sample !== undefined && (!Number.isInteger(sample.every) || sample.every <= 0 || !Number.isInteger(sample.offset) || sample.offset < 0))
+                throw new Error("advance sample cadence must be a positive integer with a non-negative offset.");
+              for (let done = 0; done < ticks && !reached; done = options.tick!() - startTick) {
+                const toSample = sample === undefined ? ticks - done : sample.every - ((sample.offset + done) % sample.every);
+                const run = Math.min(ticks - done, untilResource === undefined ? toSample : 1);
+                await options.fixedStep!(run, stepOptions);
+                const ran = options.tick!() - startTick;
+                if (ran <= done) break;
+                if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleNow(sample.request)));
+                if (untilResource !== undefined && options.resources !== undefined)
+                  reached = pathValuePass(untilResource, readPath(options.resources.read()[untilResource.id], untilResource.path));
+              }
+            }
             const tick = options.tick!();
             const advanced = tick - startTick;
+            // An early stop is the predicate's tick, never a short count.
+            if (reached && advanced >= 1)
+              return { clock: { mode: clockMode(), tick }, samples, ticks: advanced };
             // A fixed-step producer is asked for a count and must deliver exactly that count. A
             // wall-clock producer is asked for the span those ticks cover and reports what the
             // host's own frame pump ran in it, so the only count that can fail closed here is none
@@ -145,7 +171,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
               throw new Error(clockMode() === "wall-clock"
                 ? `wall-clock advance moved no tick in ${ticks} step(s) of wall time; the host presented no frame.`
                 : `fixedStep advanced ${advanced} actual ticks; expected ${ticks}.`);
-            return { clock: { mode: clockMode(), tick }, ticks: advanced };
+            return { clock: { mode: clockMode(), tick }, ...(sample === undefined ? {} : { samples }), ticks: advanced };
           },
         }),
     applySetup: async (request) => {

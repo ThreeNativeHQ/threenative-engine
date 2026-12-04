@@ -60,6 +60,10 @@ import { aimAngles, yawPitchToQuaternion } from "../scenario/orientation.js";
 import { MAX_FIXED_STEP_STARTUP_RETRIES, STOPPED_LOOP_ERROR } from "./shared.js";
 import type { IRunStepSamples } from "./shared.js";
 import { waitForResource } from "./wait-for-resource.js";
+import { readPath } from "../assertion-report.js";
+import { pathValuePass } from "../evaluators/measures.js";
+import type { IPlaytestAdvanceUntilResource } from "../protocol.js";
+import type { IPlaytestPathAssertion, IPlaytestResourceWait } from "../scenario.js";
 export function collectTrivialityOptOuts(assertions: readonly IPlaytestAssertionResult[]): IPlaytestTrivialityOptOut[] {
   return assertions.flatMap(({ details, id }) => {
     if (details?.trivialityOptOut !== true) return [];
@@ -342,7 +346,7 @@ export async function runStep(
     }
     const after = await waitForResource({
       advance: !liveClock && bridge.description.capabilities.includes("runtime.fixedStep")
-        ? () => advanceFixedStep(page, bridge, 1, false, draw)
+        ? async () => { await advanceFixedStep(page, bridge, 1, false, draw); }
         : undefined,
       id: wait.id,
       path: wait.path,
@@ -436,21 +440,12 @@ export async function runStep(
     }
     // Input-release ticks precede the WAIT window; its samples and release settling follow it.
     if (ticks > 1000) await advanceFixedStep(page, bridge, ticks - 1000);
-    await cpuWindow(() => advanceFixedStep(page, bridge, 1000, true));
+    await cpuWindow(async () => { await advanceFixedStep(page, bridge, 1000, true); });
     await waitFrames(page, 1);
     await samplePathPosition(bridge, pathEntity, pathPositions);
     await sampleSightLine(bridge, sightLine);
   } else if (ticks > 0 && fixedStep) {
-    // Keep the virtual clock ahead of requestAnimationFrame while preserving a bounded
-    // path sample cadence. advanceFixedStep submits one tick per bridge request: a loaded visual
-    // scene can compile or stream enough work during one tick to exceed the request's bounded budget.
-    const sampleTicks = 10;
-    for (let index = 0; index < ticks; index += sampleTicks) {
-      const batch = Math.min(sampleTicks, ticks - index);
-      await advanceFixedStep(page, bridge, batch, false, draw);
-      await samplePathPosition(bridge, pathEntity, pathPositions);
-      await sampleSightLine(bridge, sightLine);
-    }
+    await advanceStepTicks(page, bridge!, step, ticks, draw, pathEntity, pathPositions, sightLine);
   } else {
     await waitFrames(page, Math.max(frames, ticks, 1));
     await samplePathPosition(bridge, pathEntity, pathPositions);
@@ -666,6 +661,93 @@ export interface IFixedStepDraw {
   ticks: number;
 }
 
+/** Path and sight-line samples land every this many ticks of a step, and after its last tick. */
+export const PATH_SAMPLE_TICKS = 10;
+/** The most ticks one bridge request runs: about ten seconds of a 60 Hz game, well inside its timeout. */
+export const MAX_ADVANCE_BATCH_TICKS = 600;
+
+/** In-page sampling for one `advanceFixedStep`: `offset` is the step's ticks already run. */
+export interface IFixedStepSample {
+  every: number;
+  offset: number;
+  onSamples: (samples: IPlaytestObservationSnapshot[]) => void;
+  request: IPlaytestSampleRequest;
+}
+
+/**
+ * A step's ticks. A bridge advertising `runtime.advanceBatch` runs them in as few requests as the
+ * draw cadence allows and takes path and sight-line samples in the page; one without it keeps the
+ * host-side 10-tick sample loop. `untilResource` ends the step on the tick its predicate holds.
+ */
+async function advanceStepTicks(
+  page: Page,
+  bridge: IPlaytestBridgeClient,
+  step: IPlaytestScenario["steps"][number],
+  ticks: number,
+  draw: IFixedStepDraw | undefined,
+  pathEntity: string | undefined,
+  pathPositions: PlaytestVec3[],
+  sightLine: { entity: string; samples: IPlaytestSightLineObservation[] } | undefined,
+): Promise<void> {
+  const batched = bridge.description.capabilities.includes("runtime.advanceBatch");
+  const until = step.untilResource;
+  if (until !== undefined && !batched) {
+    throw new PlaytestBridgeError(playtestDiagnostic(
+      "TN_PLAYTEST_UNSUPPORTED_ON_TARGET",
+      `Step '${step.label ?? step.kind}' stops on resource '${until.id}.${until.path}', and this bridge does not advertise 'runtime.advanceBatch'.`,
+      "Run the step on a bridge that advances batches (the @threenative/playtest Three.js bridge does), or drop untilResource and count the ticks.",
+    ));
+  }
+  const sampled = pathEntity !== undefined || sightLine !== undefined;
+  if (!batched) {
+    // A loaded visual scene can compile or stream enough work during one tick to exceed a request's
+    // bounded budget, so a bridge that cannot batch keeps a short request per sample point.
+    for (let index = 0; index < ticks; index += PATH_SAMPLE_TICKS) {
+      await advanceFixedStep(page, bridge, Math.min(PATH_SAMPLE_TICKS, ticks - index), false, draw);
+      await samplePathPosition(bridge, pathEntity, pathPositions);
+      await sampleSightLine(bridge, sightLine);
+    }
+    return;
+  }
+  const sample: IFixedStepSample | undefined = !sampled
+    ? undefined
+    : {
+        every: PATH_SAMPLE_TICKS,
+        offset: 0,
+        onSamples: (samples) => {
+          for (const snapshot of samples) {
+            if (pathEntity !== undefined) {
+              const position = entityPosition(snapshot, pathEntity);
+              if (position !== undefined) pathPositions.push(position);
+            }
+            if (sightLine !== undefined && snapshot.sightLine !== undefined) sightLine.samples.push(snapshot.sightLine);
+          }
+        },
+        request: {
+          ...(pathEntity === undefined ? { entities: [] } : { entities: [pathEntity] }),
+          ...(sightLine === undefined ? {} : { sightLine: { entity: sightLine.entity } }),
+        },
+      };
+  const ran = await advanceFixedStep(page, bridge, ticks, false, draw, sample, until);
+  // The host-side loop sampled after its last, partial group too; a multiple of ten was sampled in the page.
+  if (sampled && ran % PATH_SAMPLE_TICKS !== 0) {
+    await samplePathPosition(bridge, pathEntity, pathPositions);
+    await sampleSightLine(bridge, sightLine);
+  }
+  if (until !== undefined && ran >= ticks) {
+    const snapshot = await bridge.sample({ entities: [], include: ["resources"], resources: [until.id] });
+    const value = readPath(snapshot.resources?.[until.id], until.path);
+    if (!pathValuePass(until as IPlaytestPathAssertion, value)) {
+      throw new PlaytestBridgeError(playtestDiagnostic(
+        "TN_PLAYTEST_UNTIL_UNREACHED",
+        `Step '${step.label ?? step.kind}' ran all ${ticks} tick(s) and resource '${until.id}.${until.path}' never met ${JSON.stringify(until)}; last value ${JSON.stringify(value) ?? "undefined"}.`,
+        "Give the step enough ticks for the change, or fix the producer of that resource.",
+        { path: `resources.${until.id}.${until.path}` },
+      ));
+    }
+  }
+}
+
 /**
  * The core bridge is installed before an async scene load completes, so its describe/ready
  * handshake can finish one browser frame before the fixed-step loop starts. Retry only that
@@ -673,30 +755,41 @@ export interface IFixedStepDraw {
  */
 export async function advanceFixedStep(
   page: Page,
-  bridge: { advance(ticks: number, options?: { render?: boolean }): Promise<number | undefined | void> },
+  bridge: { advance(ticks: number, options?: Parameters<IPlaytestBridgeClient["advance"]>[1]): Promise<number | undefined | void> },
   ticks: number,
   render = false,
   draw?: IFixedStepDraw,
-): Promise<void> {
+  sample?: IFixedStepSample,
+  untilResource?: IPlaytestResourceWait,
+): Promise<number> {
   if (!Number.isInteger(ticks) || ticks <= 0)
     throw new Error("advance ticks must be a positive integer.");
-  // Each tick is its own bridge request, because a loaded visual scene can compile or stream enough
-  // work during one tick to exceed a request's bounded budget. A measurement that couples updates
-  // to world draws also asks for a drawn frame per tick and lets the HUD paint between ticks.
-  // Every other step advances without drawing, unless its scenario asked for a cadence: a component
-  // that samples a GPU readback lands one sample per drawn frame, so a step with no draw at all
-  // gets as many samples as the adapter happens to render while its ticks run.
-  // A live clock answers a one-tick request with the ticks its own pump ran: two per frame at
-  // 30 fps on a 60 Hz step. Count those, or a held key stays down for twice its ticks (PRD-752).
-  // A stalled pump reports zero and still counts as one, so the loop always ends.
+  // A measurement that couples updates to world draws asks for a drawn frame per tick and lets the
+  // HUD paint between ticks. Every other run of undrawn ticks goes in one request, up to the next
+  // drawn tick of the scenario's cadence and at most MAX_ADVANCE_BATCH_TICKS (the request's timeout
+  // scales with its ticks): a 12 000-tick step used to cost 12 000 round trips. A component that
+  // samples a GPU readback lands one sample per drawn frame, so a cadence still splits the batch.
+  // A live clock answers a request with the ticks its own pump ran: two per frame at 30 fps on a
+  // 60 Hz step. Count those, or a held key stays down for twice its ticks (PRD-752). A pump that
+  // reports nothing counts as the request, so the loop always ends.
   for (let tick = 0; tick < ticks; ) {
     // `render` is the same mechanism at every tick; a cadence draws the first tick of each group.
     const drawn = render || (draw !== undefined && draw.ticks % draw.every === 0);
-    let ran = 1;
+    const request = drawn
+      ? 1
+      : Math.min(ticks - tick, MAX_ADVANCE_BATCH_TICKS, draw === undefined ? MAX_ADVANCE_BATCH_TICKS : draw.every - (draw.ticks % draw.every));
+    const options = {
+      ...(drawn ? { render: true } : {}),
+      ...(sample === undefined
+        ? {}
+        : { onSamples: sample.onSamples, sample: { every: sample.every, offset: sample.offset + tick, request: sample.request } }),
+      ...(untilResource === undefined ? {} : { untilResource: untilResource as IPlaytestAdvanceUntilResource }),
+    };
+    let ran = request;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const advanced = drawn ? await bridge.advance(1, { render: true }) : await bridge.advance(1);
-        ran = typeof advanced === "number" && advanced > 1 ? advanced : 1;
+        const advanced = Object.keys(options).length === 0 ? await bridge.advance(request) : await bridge.advance(request, options);
+        ran = typeof advanced === "number" && advanced >= 1 ? advanced : request;
         break;
       } catch (error) {
         if (
@@ -710,8 +803,11 @@ export async function advanceFixedStep(
     }
     tick += ran;
     if (draw !== undefined) draw.ticks += ran;
+    // A short count under a resource stop is the predicate's tick: the step ends there.
+    if (untilResource !== undefined && ran < request) return tick;
     if (drawn && tick < ticks) await waitFrames(page, 1);
   }
+  return ticks;
 }
 
 export type StepInputState = {

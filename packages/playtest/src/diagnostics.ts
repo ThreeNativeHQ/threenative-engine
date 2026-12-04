@@ -25,7 +25,8 @@ export type PlaytestDiagnosticCode =
   | "TN_PLAYTEST_STARTUP_ABORTED"
   | "TN_PLAYTEST_STARTUP_HOST_EXITED"
   | "TN_PLAYTEST_STARTUP_NOT_READY"
-  | "TN_PLAYTEST_UNSUPPORTED_ON_TARGET";
+  | "TN_PLAYTEST_UNSUPPORTED_ON_TARGET"
+  | "TN_PLAYTEST_UNTIL_UNREACHED";
 
 export interface IPlaytestProtocolDiagnostic {
   capability?: string;

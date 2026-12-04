@@ -519,6 +519,7 @@ export const PLAYTEST_STEP_KEYS = [
   "screenshot",
   "target",
   "timeoutMs",
+  "untilResource",
   "waitFrames",
   "waitForResource",
   "waitTicks",
@@ -828,6 +829,13 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   ) {
     throw invalidStep(scenarioPath, `Scenario step ${index} must choose frame timing or fixed ticks, not both.`);
   }
+  // An early stop needs a tick budget to stop inside: it bounds the step, it does not replace it.
+  const untilResource = value.untilResource === undefined
+    ? undefined
+    : validateResourceWait(value.untilResource, scenarioPath, index, "untilResource");
+  if (untilResource !== undefined && holdTicks === undefined && waitTicks === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} untilResource needs holdTicks or waitTicks as its tick budget.`);
+  }
   return {
     ...(kind === undefined ? {} : { kind }),
     ...(gamepad === undefined ? {} : { gamepad }),
@@ -846,6 +854,7 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
     ...(target === undefined ? {} : { target }),
     ...(screenshot === undefined ? {} : { screenshot }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(untilResource === undefined ? {} : { untilResource }),
     ...(waitFrames === undefined ? {} : { waitFrames }),
     ...(waitForResource === undefined ? {} : { waitForResource }),
     ...(waitTicks === undefined ? {} : { waitTicks }),
@@ -940,30 +949,30 @@ function validateLifecycleStep(
   return { operation: value.operation };
 }
 
-function validateResourceWait(value: unknown, scenarioPath: string, index: number): IPlaytestResourceWait {
-  const objectPath = `steps[${index}].waitForResource`;
+function validateResourceWait(value: unknown, scenarioPath: string, index: number, key: "untilResource" | "waitForResource" = "waitForResource"): IPlaytestResourceWait {
+  const objectPath = `steps[${index}].${key}`;
   if (!isRecord(value)) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource must be an object.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key} must be an object.`);
   }
   rejectUnknownKeys(value, ["equals", "gte", "id", "lte", "path"], scenarioPath, objectPath);
   const hasEquals = hasKey(value, "equals");
   const hasGte = hasKey(value, "gte");
   const hasLte = hasKey(value, "lte");
   if (Number(hasEquals) + Number(hasGte) + Number(hasLte) !== 1) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource must define exactly one of equals, gte, or lte.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key} must define exactly one of equals, gte, or lte.`);
   }
   const gte = hasGte ? optionalNumber(value, "gte", scenarioPath, objectPath) : undefined;
   const lte = hasLte ? optionalNumber(value, "lte", scenarioPath, objectPath) : undefined;
   if (hasGte && gte === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.gte must be a finite number.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.gte must be a finite number.`);
   }
   if (hasLte && lte === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.lte must be a finite number.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.lte must be a finite number.`);
   }
   const id = requireString(value, "id", scenarioPath, objectPath);
   const path = requireString(value, "path", scenarioPath, objectPath);
   if (path.split(".").some((part) => part.length === 0)) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.path must be a non-empty dot path.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.path must be a non-empty dot path.`);
   }
   return {
     ...(hasEquals ? { equals: value.equals } : {}),

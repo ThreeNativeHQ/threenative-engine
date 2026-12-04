@@ -791,6 +791,11 @@ export function requiredPlaytestCapabilities(
   if (scenario.steps.some((step) => step.waitForResource !== undefined)) {
     required.add("runtime.resources");
   }
+  // An exact-tick early stop is checked in the page between ticks; a bridge that cannot would overshoot.
+  if (scenario.steps.some((step) => step.untilResource !== undefined)) {
+    required.add("runtime.resources");
+    required.add("runtime.advanceBatch");
+  }
   if (scenario.steps.some((step) => step.kind !== "wait" && (step.press !== undefined || step.pointerPosition !== undefined || step.pointers !== undefined))) {
     required.add("browser.input");
   }
