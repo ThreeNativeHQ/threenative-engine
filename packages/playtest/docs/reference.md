@@ -17,7 +17,16 @@ browser and Android, which is the only thing that says which build the run exerc
 project; there is no root `pnpm dev`. `--browser-recipe webgpu` supplies the current Chromium WebGPU
 flags including `--enable-features=Vulkan`, without which Chromium silently serves WebGPU from
 SwiftShader and reports healthy-looking limits from a CPU rasteriser; `--browser-arg` is the escape
-hatch, and a run that does not name its adapter is not evidence. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
+hatch, and a run that does not name its adapter is not evidence. `--browser-recipe webgl-software`
+is the other recipe: ANGLE on SwiftShader with `--enable-unsafe-swiftshader` and
+`--disable-blink-features=WebGPU`, so a container with no GPU has no WebGPU device to lose and the
+game boots and ticks on Chromium's software WebGL rasteriser (`TN_PLAYTEST_PAGE_CRASHED` on the
+WebGPU recipe is a lost SwiftShader device, not a game defect). Measured on Chromium 1255, a page
+under this recipe still sees `navigator.gpu`, but `requestAdapter()` answers "No available
+adapters." — a WebGPU-first engine falls back to WebGL and keeps playing, which is exactly the
+failure the WebGPU recipe cannot survive. It needs no GPU, so it runs headless. It is a **logic and layout** lane, never render evidence: the report carries
+`rendererKind: "webgl"` and the adapter name, and a scenario asserting a frame still captures one.
+`TN_PLAYTEST_DEFAULT_RECIPE=webgl-software` supplies that recipe when no browser flags are given. Explicit `--browser-recipe` or `--browser-arg` flags take precedence. Device and logic runs ignore this variable. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
 private Xvfb for every pixel-producing run, whether or not a display exists** (stripping Wayland env
 itself), so a scenario never opens windows over whatever the operator is doing — a sweep that
 borrows `:0` makes the machine unusable for as long as it runs. Set `TN_PLAYTEST_HOST_DISPLAY=1` to
@@ -40,6 +49,37 @@ An installed project (no `pnpm-workspace.yaml` above it) runs its own `typecheck
 scripts before any scenario. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
 output: those rules are the framework's guardrails, and a game that breaks them is not passing.
 `--skip-check` skips them and prints `TN_PLAYTEST_CHECK_SKIPPED`.
+
+## Logic mode: fixed steps in this process, no Chromium
+
+`--mode logic --logic <module>` drives a game's own logic host instead of a page. The module
+exports `createLogicHost(options)` by name or as its default. The factory returns an
+`ILogicHost` with a `capabilities` array of strings, `advance(ticks)`, `observe()`, and
+`input()` when the scenario sends keys. The module is loaded
+through the project's own Vite, so `src/logic.ts` with `.js` specifiers works as the game already
+writes it; a project with no Vite needs a built ESM entry.
+
+The scenario keeps its meaning: `waitTicks`/`holdTicks` are fixed-step ticks, `press`/`release` are
+inputs, and the assertions are evaluated by the same evaluators a browser run uses against the
+observation the host returns (the bridge's own snapshot shape). The report carries
+`target: "logic"` and `logic: { entry, ticks, elapsedMs }`, and nothing about a page — no capture,
+no startup, no adapter.
+
+What the lane cannot observe it refuses by name, before it runs a tick: the capability preflight
+asks for `requiredPlaytestCapabilities(scenario, "logic")` against the host's advertised list, so a
+scenario asserting a frame (`browser.screenshot`), the console (`browser.console`) or a frame rate
+fails `TN_PLAYTEST_CAPABILITY_MISSING` naming the capability. A logic scenario therefore states its
+opt-outs with reasons (`diagnostics.noConsoleErrors: false` plus its reason, `artifacts.screenshots:
+false`), which is the harness's way of saying "this lane has no console" out loud. A step that needs
+a browser — `click`, `pointers`, `gamepad`, `media`, `wheel`, `lifecycle`, a frame-counted
+`holdFrames` — is `TN_PLAYTEST_UNSUPPORTED_ON_TARGET` naming the step and the field. A host that runs
+fewer ticks than the scenario counted is `TN_PLAYTEST_LOGIC_ADVANCE_SHORT`, because a short batch
+means the assertions that follow read a world the scenario never asked for.
+
+Use `--mode scenario` to select the default browser mode explicitly. Use `--logic` only with
+`--mode logic`. The project's `typecheck` and `lint` commands do not run
+on this lane: it boots no page and no dev server, and its whole reason to exist is being fast. Run
+the browser lane for the guards; the logic report's `logic.elapsedMs` measures only the run.
 
 ## A frame rate from a private Xvfb is wrong, not missing
 

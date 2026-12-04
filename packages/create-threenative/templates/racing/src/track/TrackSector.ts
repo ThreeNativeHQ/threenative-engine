@@ -1,6 +1,9 @@
 import { Vector3 } from "three";
-import { CIRCUIT, type CircuitLine } from "./circuit.js";
+import { CIRCUIT, type CircuitLine, HALF } from "./circuit.js";
 import { type IRescueTarget, rescueToLastValid } from "./rescue.js";
+
+/** How close to along-the-circuit a heading has to be to be a pose worth recovering to: 60°. */
+const RECOVERY_FACING = 0.5;
 
 export interface IRayHit {
   readonly distance: number;
@@ -29,7 +32,8 @@ export interface ITrackSectorOptions {
   readonly fallDepth?: number;
 }
 
-/** Records a grounded transform and returns a racer to it after leaving the road. */
+/** Records the last grounded pose **on the tarmac facing forward** and returns a racer to it after
+ *  leaving the road. */
 export class TrackSector {
   readonly lastOnRoadPosition = new Vector3();
   readonly lastOnRoadHeading = new Vector3(1, 0, 0);
@@ -50,6 +54,7 @@ export class TrackSector {
   readonly #fallDepth: number;
   readonly #origin = new Vector3();
   readonly #direction = new Vector3(0, -1, 0);
+  readonly #flat = new Vector3();
   readonly #projection = {
     curvature: 0,
     distance: 0,
@@ -93,11 +98,19 @@ export class TrackSector {
     const hit = this.#intersectRay(origin, this.#direction, this.#rayHeight + 2);
     const onRoad = hit !== undefined && hit.distance >= 0 && hit.distance <= this.#rayHeight + 2;
     if (onRoad) {
-      this.lastOnRoadPosition.copy(position);
-      this.lastOnRoadHeading.copy(heading).setY(0).normalize();
-      this.currentSector = this.#route.project(position, this.#projection).distance;
-      this.#hasOnRoadSample = true;
+      const projection = this.#route.project(position, this.#projection);
+      this.currentSector = projection.distance;
       this.#offRoadTime = 0;
+      // Grounded and **recoverable** are two different questions. The paved run-off is a collider,
+      // so a car shoved out there is grounded and its ray keeps hitting; stored as a ray-hit pose,
+      // a rescue put it back 11 m off a 9 m road, aimed at the barrier it was pinned against, and
+      // four of those ended the race. Only tarmac facing forward is a pose a car can be put back on.
+      const flat = this.#flat.copy(heading).setY(0).normalize();
+      if (Math.abs(projection.lateral) <= HALF && flat.dot(projection.tangent) >= RECOVERY_FACING) {
+        this.lastOnRoadPosition.copy(position);
+        this.lastOnRoadHeading.copy(flat);
+        this.#hasOnRoadSample = true;
+      }
       return true;
     }
     // Off the surface is a run wide; **below** it is a car with no world under its wheels. The grass

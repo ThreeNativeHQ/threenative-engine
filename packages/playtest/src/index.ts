@@ -213,3 +213,4 @@ export type {
   IPlaytestWheel,
   IPlaytestWorldRuntimeAssertion,
 } from "./scenario.js";
+export type { ILogicHost, ILogicHostInput, ILogicHostOptions, LogicHostFactory } from "./logic.js";
