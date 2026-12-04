@@ -14703,6 +14703,41 @@
     {
       "aliases": [],
       "constraints": [
+        "metres, +Y up, +Z front; 40 metre road, bridge and track pitch with named connectors; translate a bridge by its deck height to meet raised approaches",
+        "use matching carriageway width, elevation and tile alignment on each connected road or bridge piece; material finishes preserve geometry and anchors"
+      ],
+      "example": "await bakeNarva({ module: \"narva-apartment\", floors: 7, state: \"damaged\", out: \"assets/narva\" });",
+      "importPath": "@threenative/procedural-environment",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "members": [
+        "options.module: string",
+        "options.out: string",
+        "options.seed?: number",
+        "options.width?: number",
+        "options.height?: number",
+        "options.depth?: number",
+        "options.floors?: number",
+        "options.state?: NarvaState",
+        "options.season?: NarvaSeason",
+        "options.finish?: (typeof narvaFinishes)[number]",
+        "options.tint?: string",
+        "options.materials?: Readonly<Partial<Record<Slot, IProceduralMaterialOverride>>>"
+      ],
+      "signature": "export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmentBake[]> { … }",
+      "situations": [
+        "build an editable realistic Baltic riverside city with panel apartment bays, streets, a limestone fortress, shops, bridge spans, embankments and rail yard",
+        "bake intact, damaged or collapsed concrete apartment blocks and winter asphalt street tiles"
+      ],
+      "summary": "Bake original Baltic riverside city modules, from panel apartments to bridge, fortress and rail.",
+      "supersedes": [],
+      "symbol": "bakeNarva"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "models ground at y = 0; upright props face +Z and flat props face +Y; scale from 0.5 to 2"
       ],
       "example": "await bakePickup({ module: \"pickup-medkit\", accent: \"#ed5166\", scale: 1.5, out: \"assets/pickups\" });",
