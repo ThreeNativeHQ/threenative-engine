@@ -767,25 +767,32 @@ jobs:
           # `android-emulator-runner` destroys the emulator when `script` returns.
           # A SwiftShader emulator can drop to "offline" right after a long conformance run, after
           # every row passed; `adb reconnect offline` plus a bounded wait-for-device lets the dump
-          # read the buffer it would otherwise lose. A device that stays gone still records
-          # TN_ADB_LOGCAT_FAILED below.
+          # read the buffer it would otherwise lose. It did not on run 47369926857 (offline for
+          # good after 33 minutes, 117 rows passed), so logcat also streams to a host file for the
+          # whole run: when the closing dump fails, that stream is the buffer. Only a device gone
+          # with nothing streamed still records TN_ADB_LOGCAT_FAILED below.
           script: >-
             adb shell getconf PAGE_SIZE > "$RUNNER_TEMP/android-page-size.txt" 2>
             "$RUNNER_TEMP/android-page-size.err" || echo TN_ADB_PAGE_SIZE_FAILED >>
-            "$RUNNER_TEMP/android-page-size.err"; TN_PLAYTEST_ALLOW_SOFTWARE=1 node
+            "$RUNNER_TEMP/android-page-size.err"; adb -s emulator-5554 logcat >
+            "$RUNNER_TEMP/emulator-logcat.stream.txt" 2>/dev/null & logcat_pid=$!;
+            TN_PLAYTEST_ALLOW_SOFTWARE=1 node
             packages/runtime-native/conformance/run-conformance.mjs --target android
             --device emulator-5554 --reference artifacts/conformance/web
             --out artifacts/conformance/android; status=$?; echo "$status" >
             "$RUNNER_TEMP/conformance-status.txt"; adb reconnect offline >/dev/null 2>&1;
-            timeout 60 adb -s emulator-5554 wait-for-device >/dev/null 2>&1; if adb -s
-            emulator-5554 logcat -d >
-            "$RUNNER_TEMP/emulator-logcat.txt" 2> "$RUNNER_TEMP/emulator-logcat.err"; then
-            :; else logcat_status=$?; printf 'TN_ADB_LOGCAT_FAILED exitCode=%s\n'
+            timeout 60 adb -s emulator-5554 wait-for-device >/dev/null 2>&1; adb -s emulator-5554
+            logcat -d > "$RUNNER_TEMP/emulator-logcat.txt" 2> "$RUNNER_TEMP/emulator-logcat.err";
+            logcat_status=$?; if test "$logcat_status" -eq 0; then :; elif test -s
+            "$RUNNER_TEMP/emulator-logcat.stream.txt"; then cp "$RUNNER_TEMP/emulator-logcat.stream.txt"
+            "$RUNNER_TEMP/emulator-logcat.txt"; printf 'closing dump failed (exit %s); the buffer
+            streamed during the run stands in\n' "$logcat_status" > "$RUNNER_TEMP/emulator-logcat.note";
+            : > "$RUNNER_TEMP/emulator-logcat.err"; else printf 'TN_ADB_LOGCAT_FAILED exitCode=%s\n'
             "$logcat_status" >> "$RUNNER_TEMP/emulator-logcat.err";
             { printf 'get-state:\n'; adb -s emulator-5554 get-state 2>&1 | head -c 960;
             printf '\ndevices -l:\n'; adb devices -l 2>&1 | head -c 960; } |
-            head -c 2048 >> "$RUNNER_TEMP/emulator-logcat.err"; fi;
-            test "$status" -eq 0 -o "$status" -eq 2
+            head -c 2048 >> "$RUNNER_TEMP/emulator-logcat.err"; fi; kill "$logcat_pid"
+            2>/dev/null; test "$status" -eq 0 -o "$status" -eq 2
       - name: Verify the observed Android page size
         if: always()
         # Fails closed: a missing observation is a failure, not a skip, so "the emulator lane ran"
