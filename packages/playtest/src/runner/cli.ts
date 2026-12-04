@@ -31,7 +31,7 @@ import { audioCommand } from "./audioRun.js";
 import { assertCpuProfileTargetSupported } from "./cpuProfile.js";
 import { traceCommand } from "./traceRun.js";
 import { safePart } from "./shared.js";
-import { formatCompactSummary } from "./scenario-summary.js";
+import { formatCompactSummary, slimReport } from "./scenario-summary.js";
 import { validateCommand } from "./validate.js";
 
 export interface IRunnerDiagnostic {
@@ -380,7 +380,17 @@ async function finishReports(
 ): Promise<number> {
   const trimmed = config.omitObservations === true
     ? reports.map(({ observations: _dropped, ...rest }) => rest)
-    : reports;
+    : config.fullReport === true
+      ? reports
+      : await Promise.all(reports.map(async (report) => {
+        const { full, report: slim } = slimReport(report);
+        if (full === undefined) return slim;
+        // Nothing is lost: the untouched report sits beside the run's other artifacts.
+        const fullPath = join(report.artifactDirectory, "report.full.json");
+        await mkdir(report.artifactDirectory, { recursive: true });
+        await writeFile(fullPath, `${JSON.stringify(full, null, 2)}\n`);
+        return { ...slim, fullReport: fullPath };
+      }));
   const output = trimmed.length === 1
     ? trimmed[0]
     : { pass: trimmed.every(({ pass }) => pass), reports: trimmed };

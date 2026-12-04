@@ -24,6 +24,7 @@ import {
 import type {
   IRunStepSamples,
   IStandalonePlaytestReport,
+  IPlaytestRunTimings,
   ILabeledPlaytestSample,
   IMovementSampleInterval,
   IRunnerConsoleEntry,
@@ -294,6 +295,17 @@ async function runStandalonePlaytestOnce(
   config: IStandalonePlaytestConfig,
   options: IStandalonePlaytestInternalOptions,
 ): Promise<IStandalonePlaytestReport> {
+  const runStartedAt = globalThis.performance.now();
+  const timings: IPlaytestRunTimings = {};
+  /** Adds the time `work` took to one phase, so a phase that runs twice is summed, not overwritten. */
+  const timed = async <T>(phase: keyof IPlaytestRunTimings, work: () => Promise<T>): Promise<T> => {
+    const startedAt = globalThis.performance.now();
+    try {
+      return await work();
+    } finally {
+      timings[phase] = Math.round((timings[phase] ?? 0) + globalThis.performance.now() - startedAt);
+    }
+  };
   const usesFreePort = config.server !== undefined && config.port === 0;
   const resolvedConfig = usesFreePort ? await resolveManagedServerConfig(config) : config;
   const scenario = withPerformanceBudget(
@@ -443,10 +455,10 @@ async function runStandalonePlaytestOnce(
       providedDisplay = options.batch.display;
     } else if (needsPixels) {
       leaseAcquisition = acquireRunnerCaptureLock();
-      await leaseAcquisition;
+      await timed("lockWaitMs", () => leaseAcquisition!);
       ensureRunning();
       displayAcquisition = provideRunDisplay();
-      providedDisplay = await displayAcquisition;
+      providedDisplay = await timed("lockWaitMs", () => displayAcquisition!);
       ensureRunning();
     }
     if (activeConfig.server !== undefined && server === undefined) {
@@ -470,7 +482,7 @@ async function runStandalonePlaytestOnce(
           headless: activeConfig.headless,
         })
       : options.remoteBrowser.connect(activeConfig);
-    browser = await browserLaunch;
+    browser = await timed("browserLaunchMs", () => browserLaunch!);
     ensureRunning();
     if (options.remoteBrowser === undefined && server !== undefined && options.managedServer === undefined) {
       await waitForUrl(activeConfig.url, activeConfig.server?.timeoutMs ?? activeConfig.timeoutMs, server);
@@ -567,7 +579,7 @@ async function runStandalonePlaytestOnce(
     }
     // Started before navigation: the frames a player sees first are the ones a cover must own.
     const coverRecorder = scenario.assert?.startup?.steadyCover === true ? await recordStartupCover(page) : undefined;
-    const bridge = await openRunnerPage(page, browserConfig, scenario, options.remoteBrowser);
+    const bridge = await timed("gotoMs", () => openRunnerPage(page!, browserConfig, scenario, options.remoteBrowser));
     // Browser flags are per process, so the thread the game draws on can only pick them on a relaunch.
     if (options.gameThread === undefined && measurementArgs.includes("--disable-frame-rate-limit")
       && await runsGameInWorker(page)) {
@@ -597,16 +609,16 @@ async function runStandalonePlaytestOnce(
     // `allowSoftwareAdapter` is the operator saying out loud that this machine has no GPU. The
     // wait still runs to full readiness; the declaration is the only thing that labels the result
     // as the non-smoothness measurement it is. Nothing infers it from a slow run.
-    if (bridge === undefined || scenario.awaitStartup === false) await waitFrames(page, scenario.warmupFrames);
+    if (bridge === undefined || scenario.awaitStartup === false) await timed("warmupMs", () => waitFrames(activePage, scenario.warmupFrames));
     const startupOutcome = bridge === undefined || scenario.awaitStartup === false
       ? undefined
-      : await waitForStartupReady({
+      : await timed("startupReadyMs", () => waitForStartupReady({
           aborted: () => tearingDown,
           bridge,
           declaredSoftware: activeConfig.allowSoftwareAdapter === true,
           warmup: () => waitWarmupFrames(activePage, scenario.warmupFrames),
           pump: (remainingMs?: number) => waitFrames(activePage, 1, remainingMs),
-        });
+        }));
     // No readiness stamp leaves the window unbounded, so the cover goes unobserved and fails.
     const readyMs = startupOutcome?.startup.timeline?.readyMs;
     const startupCover = coverRecorder === undefined || readyMs === undefined ? undefined : await coverRecorder.finish(readyMs);
@@ -713,6 +725,8 @@ async function runStandalonePlaytestOnce(
       // exceeded` after reporting `fonts loaded`, which reads as a broken game rather than a slow
       // one. The scenario's own timeout still bounds the run; this only stops a slow machine from
       // being reported as a failed capture.
+      const screenshotStartedAt = globalThis.performance.now();
+      try {
       const options = { timeout: SCREENSHOT_TIMEOUT_MS, ...requested };
       let elementRegions = captureElementBounds
         ? await sampleVisualElementBounds(activePage, visualAssertions)
@@ -753,6 +767,9 @@ async function runStandalonePlaytestOnce(
         if (!(error instanceof CaptureGuardError)) throw error;
         captureFailure ??= { code: error.code, label: error.label, reason: error.reason };
         return undefined;
+      }
+      } finally {
+        timings.screenshotMs = Math.round((timings.screenshotMs ?? 0) + globalThis.performance.now() - screenshotStartedAt);
       }
     };
     const captureVisualPage = async (
@@ -863,6 +880,7 @@ async function runStandalonePlaytestOnce(
           await samplePathPosition(bridge, pathEntity, pathPositions);
           await sampleSightLine(bridge, sightLine);
         };
+    const stepsStartedAt = globalThis.performance.now();
     for (const [index, step] of scenario.steps.entries()) {
       const framebufferAssertion = scenario.assert?.framebufferCoverage;
       if (framebufferAssertion !== undefined
@@ -972,6 +990,7 @@ async function runStandalonePlaytestOnce(
         await captureVisualPage(`tone-${index}.png`, join(activeConfig.artifactDirectory, `tone-${index}.png`), step.label);
       }
     }
+    timings.stepsMs = Math.round(globalThis.performance.now() - stepsStartedAt);
     const afterSnapshot = await sampleAfterTransition(page, bridge, sampleRequest);
     if (afterSnapshot !== undefined && pathEntity !== undefined) {
       const position = entityPosition(afterSnapshot, pathEntity);
@@ -1051,6 +1070,7 @@ async function runStandalonePlaytestOnce(
     await stopCpuProfile(true);
     if (options.remoteBrowser === undefined) await context.close();
     else await page.close();
+    report.timings = timings;
     return addPreflightDiagnostic(report, preflight);
   } catch (error) {
     if (error instanceof WorkerGameRelaunch) throw error;
@@ -1068,20 +1088,24 @@ async function runStandalonePlaytestOnce(
       } catch { /* Preserve the primary failure if diagnostic logging also fails. */ }
     }
     if (error instanceof PlaytestBridgeError || error instanceof ManagedServerError) {
-      return addPreflightDiagnostic(failureReport(activeConfig, scenario, withPageCause(error.diagnostic, consoleEntries)), preflight);
+      return addPreflightDiagnostic({ ...failureReport(activeConfig, scenario, withPageCause(error.diagnostic, consoleEntries)), timings }, preflight);
     }
     const lifecycleDiagnostic = pageLifecycleDiagnostic(error, pageLifecycle, activeConfig.url);
     if (lifecycleDiagnostic !== undefined) {
-      return addPreflightDiagnostic(failureReport(activeConfig, scenario, lifecycleDiagnostic), preflight);
+      return addPreflightDiagnostic({ ...failureReport(activeConfig, scenario, lifecycleDiagnostic), timings }, preflight);
     }
     throw error;
   } finally {
     process.off("SIGINT", handleSignal);
     process.off("SIGTERM", handleSignal);
     await stopCpuProfile(false);
+    const teardownStartedAt = globalThis.performance.now();
     await teardown();
     // Signal and normal/error teardown share the same idempotent owner-handle release.
     await releaseOwnedResources();
+    // The report object is already built; these two land on it before the caller serializes it.
+    timings.teardownMs = Math.round(globalThis.performance.now() - teardownStartedAt);
+    timings.totalMs = Math.round(globalThis.performance.now() - runStartedAt);
   }
 }
 
