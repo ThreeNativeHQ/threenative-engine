@@ -80,7 +80,8 @@ export async function probePage(
   const errors: string[] = [];
   const browser = await chromium.launch({
     ...(options.browserArgs === undefined ? {} : { args: resolveBrowserArguments(options.browserArgs) }),
-    headless: options.headless ?? process.env.DISPLAY === undefined,
+    // The probe reads the bridge and takes no pixels, so it never needs, or waits on, a display.
+    headless: options.headless ?? true,
   });
   const launchedAt = Date.now();
   try {
