@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -80,9 +81,13 @@ double CurveT<V>::getUtoTmapping(double u, double distance) const {
         }
     }
     const long long i = high;
-    if (arcLengths[i] == targetArcLength) return static_cast<double>(i) / static_cast<double>(il - 1);
-    const double lengthBefore = arcLengths[i];
-    const double lengthAfter = arcLengths[i + 1];
+    // three reads `undefined` outside the array (a zero-length curve, a target past the end), so NaN, not memory.
+    const auto lengthAt = [&](long long index) {
+        return index >= 0 && index < il ? arcLengths[static_cast<size_t>(index)] : std::numeric_limits<double>::quiet_NaN();
+    };
+    if (lengthAt(i) == targetArcLength) return static_cast<double>(i) / static_cast<double>(il - 1);
+    const double lengthBefore = lengthAt(i);
+    const double lengthAfter = lengthAt(i + 1);
     const double segmentFraction = (targetArcLength - lengthBefore) / (lengthAfter - lengthBefore);
     return (static_cast<double>(i) + segmentFraction) / static_cast<double>(il - 1);
 }
@@ -281,6 +286,24 @@ Vector3 QuadraticBezierCurve3::getPoint(double t) const {
             quadraticBezier(t, v0->z, v1->z, v2->z)};
 }
 
+Vector3 LineCurve3::getPoint(double t) const {
+    if (t == 1) return *v2;
+    Vector3 point = *v2;
+    point.sub(*v1).multiplyScalar(t).add(*v1);
+    return point;
+}
+
+Vector3 LineCurve3::getTangent(double) const {
+    Vector3 tangent;
+    tangent.subVectors(*v2, *v1).normalize();
+    return tangent;
+}
+
+Vector3 CubicBezierCurve3::getPoint(double t) const {
+    return {cubicBezier(t, v0->x, v1->x, v2->x, v3->x), cubicBezier(t, v0->y, v1->y, v2->y, v3->y),
+            cubicBezier(t, v0->z, v1->z, v2->z, v3->z)};
+}
+
 Vector2 QuadraticBezierCurve::getPoint(double t) const {
     return {quadraticBezier(t, v0.x, v1.x, v2.x), quadraticBezier(t, v0.y, v1.y, v2.y)};
 }
@@ -316,7 +339,11 @@ Vector2 SplineCurve::getPoint(double t) const {
     const double p = (n - 1) * t;
     const double intPoint = std::floor(p);
     const double weight = p - intPoint;
-    const auto at = [&](double i) -> const Vector2& { return points[static_cast<size_t>(i)]; };
+    // three reads `undefined` past its points (and an empty or NaN t) and then throws on `.x`.
+    const auto at = [&](double i) -> const Vector2& {
+        if (!(i >= 0 && i < n)) throw std::out_of_range("TN_SPLINE_POINT_OUT_OF_RANGE: t is outside the spline's points");
+        return points[static_cast<size_t>(i)];
+    };
     const Vector2& p0 = at(intPoint == 0 ? intPoint : intPoint - 1);
     const Vector2& p1 = at(intPoint);
     const Vector2& p2 = at(intPoint > n - 2 ? n - 1 : intPoint + 1);

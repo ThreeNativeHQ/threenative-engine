@@ -587,6 +587,123 @@ engine.collect();
     "quadratic tube on Wasm",
   );
 }
+// The value classes and curves three keeps beside Ray and Plane. The numbers are what upstream three 0.187
+// answers for the same calls (tests/compatibility/sweep.ts holds the broad comparison).
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "Line3",
+    "Triangle",
+    "Spherical",
+    "Cylindrical",
+    "Vector2",
+    "Vector3",
+    "Box3",
+    "Plane",
+    "LineCurve",
+    "LineCurve3",
+    "QuadraticBezierCurve",
+    "CubicBezierCurve",
+    "CubicBezierCurve3",
+    "EllipseCurve",
+    "ArcCurve",
+    "SplineCurve",
+    "CurvePath",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+  const v3 = (x: number, y: number, z: number) => make("Vector3", x, y, z);
+  const v2 = (x: number, y: number) => make("Vector2", x, y);
+  const at = (point: Dyn, x: number, y: number, z = 0) =>
+    Math.abs(point.x - x) < 1e-9 &&
+    Math.abs(point.y - y) < 1e-9 &&
+    Math.abs((point.z ?? 0) - z) < 1e-9;
+  const line = make("Line3", v3(1, 2, 3), v3(4, 6, 3));
+  check(
+    line.distance() === 5 &&
+      at(line.at(0.25, v3(0, 0, 0)), 1.75, 3, 3) &&
+      Math.abs(line.closestPointToPointParameter(v3(2, 2, 2), true) - 0.12) < 1e-12 &&
+      line.start.x === 1,
+    "Line3 on Wasm",
+  );
+  const plane = make("Plane", v3(0, 1, 0), -1);
+  const wall = make("Line3", v3(0, 0, 0), v3(0, 3, 0));
+  const short = make("Line3", v3(0, 0, 0), v3(0, 0.5, 0));
+  check(
+    plane.intersectLine(wall, v3(0, 0, 0)) !== null &&
+      plane.intersectsLine(wall) &&
+      plane.intersectLine(short, v3(0, 0, 0)) === null &&
+      plane.intersectLine(short, v3(0, 0, 0), false) !== null,
+    "Plane.intersectLine reads a Line3",
+  );
+  const triangle = make("Triangle", v3(0, 0, 0), v3(2, 0, 0), v3(0, 2, 0));
+  const near = make("Box3", v3(0.2, 0.2, -1), v3(0.4, 0.4, 1));
+  const far = make("Box3", v3(5, 5, 5), v3(6, 6, 6));
+  check(
+    triangle.getArea() === 2 &&
+      at(triangle.getBarycoord(v3(0.5, 0.5, 0), v3(0, 0, 0)), 0.5, 0.25, 0.25) &&
+      at(
+        triangle.getInterpolation(v3(0.5, 0.5, 0), v2(1, 0), v2(0, 1), v2(1, 1), v2(0, 0)),
+        0.75,
+        0.5,
+      ) &&
+      at(triangle.closestPointToPoint(v3(3, -1, 0), v3(0, 0, 0)), 2, 0) &&
+      triangle.containsPoint(v3(0.5, 0.5, 0)) &&
+      !triangle.containsPoint(v3(3, 3, 0)) &&
+      triangle.intersectsBox(near) &&
+      !triangle.intersectsBox(far),
+    "Triangle on Wasm",
+  );
+  const spherical = make("Spherical").setFromVector3(v3(1, 2, 3));
+  const cylindrical = make("Cylindrical").setFromVector3(v3(1, 2, 3));
+  check(
+    spherical.radius === 3.7416573867739413 &&
+      spherical.phi === 1.0068536854342678 &&
+      spherical.theta === 0.3217505543966422 &&
+      cylindrical.radius === 3.1622776601683795 &&
+      cylindrical.theta === 0.3217505543966422 &&
+      cylindrical.y === 2,
+    "Spherical and Cylindrical on Wasm",
+  );
+  check(
+    at(make("LineCurve", v2(1, 2), v2(5, -3)).getPoint(0.5), 3, -0.5) &&
+      at(make("QuadraticBezierCurve", v2(0, 0), v2(1, 3), v2(4, 0)).getPoint(0.5), 1.5, 1.5) &&
+      at(make("CubicBezierCurve", v2(0, 0), v2(1, 3), v2(3, 3), v2(4, 0)).getPoint(0.5), 2, 2.25) &&
+      at(
+        make("EllipseCurve", 1, 2, 3, 2, 0.2, 4.1, false, 0.5).getPoint(0.5),
+        -1.2435159340990816,
+        2.681643838997747,
+      ) &&
+      at(make("ArcCurve", 1, 1, 2, 0, Math.PI, false).getPoint(0.5), 1, 3) &&
+      make("ArcCurve").type === "ArcCurve" &&
+      at(make("SplineCurve", [v2(0, 0), v2(1, 2), v2(3, 1), v2(4, 4)]).getPoint(0.5), 2, 1.4375) &&
+      at(make("LineCurve3", v3(1, 2, 3), v3(-4, 5, 6)).getPoint(0.5), -1.5, 3.5, 4.5) &&
+      at(
+        make("CubicBezierCurve3", v3(0, 0, 0), v3(1, 3, 1), v3(3, 3, -1), v3(4, 0, 2)).getPoint(
+          0.5,
+        ),
+        2,
+        2.25,
+        0.25,
+      ),
+    "2D and 3D curves on Wasm",
+  );
+  const edge = make("LineCurve", v2(0, 0), v2(2, 0));
+  const edited = edge.clone();
+  edited.v2.x = 9;
+  check(edge.getLength() === 2 && edited.getLength() === 9, "a cloned curve owns its points");
+  const path = make("CurvePath");
+  path.add(make("LineCurve", v2(0, 0), v2(2, 0)));
+  path.add(make("QuadraticBezierCurve", v2(2, 0), v2(3, 1), v2(2, 2)));
+  check(
+    Math.abs(path.getLength() - 4.2955812568232385) < 1e-9 &&
+      at(path.getPoint(0.3), 1.2886743770469715, 0) &&
+      path.curves.length === 2 &&
+      path.clone().getLength() === path.getLength() &&
+      make("CurvePath").getPoint(0.5) === null,
+    "CurvePath on Wasm",
+  );
+}
 // three's CanvasTexture is the engine's own class (PRD-546): three's Texture defaults (flipped, linear,
 // mipmapped) on the canvas's pixels, and a needsUpdate re-reads the canvas.
 {

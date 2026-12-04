@@ -303,6 +303,55 @@
       "fixedMembers": [],
       "fields": { "time": [0, 1], "timeScale": [8, 1] }
     },
+    "ArcCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "aClockwise",
+        "aEndAngle",
+        "aRotation",
+        "aStartAngle",
+        "aX",
+        "aY",
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isArcCurve",
+        "isEllipseCurve",
+        "needsUpdate",
+        "type",
+        "xRadius",
+        "yRadius"
+      ],
+      "setters": [
+        "aClockwise",
+        "aEndAngle",
+        "aRotation",
+        "aStartAngle",
+        "aX",
+        "aY",
+        "arcLengthDivisions",
+        "needsUpdate",
+        "xRadius",
+        "yRadius"
+      ],
+      "members": [],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
+      "fields": {}
+    },
     "BatchedMesh": {
       "constructor": true,
       "methods": [
@@ -859,6 +908,7 @@
         "intersectsBox",
         "intersectsPlane",
         "intersectsSphere",
+        "intersectsTriangle",
         "isEmpty",
         "makeEmpty",
         "set",
@@ -1482,6 +1532,7 @@
     "CatmullRomCurve3": {
       "constructor": true,
       "methods": [
+        "clone",
         "computeFrenetFrames",
         "getLength",
         "getLengths",
@@ -1494,8 +1545,16 @@
         "getUtoTmapping",
         "updateArcLengths"
       ],
-      "getters": ["arcLengthDivisions", "closed", "curveType", "tension", "type"],
-      "setters": ["arcLengthDivisions", "closed", "curveType", "tension"],
+      "getters": [
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "closed",
+        "curveType",
+        "needsUpdate",
+        "tension",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "closed", "curveType", "needsUpdate", "tension"],
       "members": ["points"],
       "callbacks": [],
       "events": [],
@@ -1874,6 +1933,98 @@
       "fixedMembers": ["center", "offset", "repeat", "source"],
       "fields": {}
     },
+    "CubicBezierCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isCubicBezierCurve",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v0", "v1", "v2", "v3"],
+      "members": ["v0", "v1", "v2", "v3"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["v0", "v1", "v2", "v3"],
+      "fields": {}
+    },
+    "CubicBezierCurve3": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "computeFrenetFrames",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isCubicBezierCurve3",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v0", "v1", "v2", "v3"],
+      "members": ["v0", "v1", "v2", "v3"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
+      "fields": {}
+    },
+    "CurvePath": {
+      "constructor": true,
+      "methods": [
+        "add",
+        "clone",
+        "closePath",
+        "getCurveLengths",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "arcLengthDivisions",
+        "autoClose",
+        "cacheArcLengths",
+        "cacheLengths",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "autoClose", "needsUpdate"],
+      "members": ["curves"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
+      "fields": {}
+    },
     "CylinderGeometry": {
       "constructor": true,
       "methods": [
@@ -1965,6 +2116,17 @@
       ],
       "callbacks": [],
       "events": ["dispose"],
+      "fixedMembers": [],
+      "fields": {}
+    },
+    "Cylindrical": {
+      "constructor": true,
+      "methods": ["clone", "copy", "set", "setFromCartesianCoords", "setFromVector3"],
+      "getters": ["radius", "theta", "y"],
+      "setters": ["radius", "theta", "y"],
+      "members": [],
+      "callbacks": [],
+      "events": [],
       "fixedMembers": [],
       "fields": {}
     },
@@ -2560,6 +2722,54 @@
       ],
       "callbacks": [],
       "events": ["dispose"],
+      "fixedMembers": [],
+      "fields": {}
+    },
+    "EllipseCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "aClockwise",
+        "aEndAngle",
+        "aRotation",
+        "aStartAngle",
+        "aX",
+        "aY",
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isEllipseCurve",
+        "needsUpdate",
+        "type",
+        "xRadius",
+        "yRadius"
+      ],
+      "setters": [
+        "aClockwise",
+        "aEndAngle",
+        "aRotation",
+        "aStartAngle",
+        "aX",
+        "aY",
+        "arcLengthDivisions",
+        "needsUpdate",
+        "xRadius",
+        "yRadius"
+      ],
+      "members": [],
+      "callbacks": [],
+      "events": [],
       "fixedMembers": [],
       "fields": {}
     },
@@ -4440,6 +4650,31 @@
         "visible": [0, 0]
       }
     },
+    "Line3": {
+      "constructor": true,
+      "methods": [
+        "applyMatrix4",
+        "at",
+        "clone",
+        "closestPointToPoint",
+        "closestPointToPointParameter",
+        "copy",
+        "delta",
+        "distance",
+        "distanceSq",
+        "distanceSqToLine3",
+        "equals",
+        "getCenter",
+        "set"
+      ],
+      "getters": ["end.x", "end.y", "end.z", "start.x", "start.y", "start.z"],
+      "setters": ["end.x", "end.y", "end.z", "start.x", "start.y", "start.z"],
+      "members": ["end", "start"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["end", "start"],
+      "fields": {}
+    },
     "LineBasicMaterial": {
       "constructor": true,
       "methods": [
@@ -4528,6 +4763,53 @@
       "callbacks": [],
       "events": ["dispose"],
       "fixedMembers": ["color"],
+      "fields": {}
+    },
+    "LineCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": ["arcLengthDivisions", "cacheArcLengths", "isLineCurve", "needsUpdate", "type"],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v1", "v2"],
+      "members": ["v1", "v2"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["v1", "v2"],
+      "fields": {}
+    },
+    "LineCurve3": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "computeFrenetFrames",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": ["arcLengthDivisions", "cacheArcLengths", "isLineCurve3", "needsUpdate", "type"],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v1", "v2"],
+      "members": ["v1", "v2"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
       "fields": {}
     },
     "LineSegments": {
@@ -7071,21 +7353,39 @@
       "methods": [
         "absarc",
         "absellipse",
+        "add",
         "arc",
         "bezierCurveTo",
+        "clone",
         "closePath",
         "ellipse",
+        "getCurveLengths",
         "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
         "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
         "lineTo",
         "moveTo",
         "quadraticCurveTo",
         "setFromPoints",
-        "splineThru"
+        "splineThru",
+        "updateArcLengths"
       ],
-      "getters": ["autoClose", "type"],
-      "setters": ["autoClose"],
-      "members": ["currentPoint"],
+      "getters": [
+        "arcLengthDivisions",
+        "autoClose",
+        "cacheArcLengths",
+        "cacheLengths",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "autoClose", "needsUpdate"],
+      "members": ["currentPoint", "curves"],
       "callbacks": [],
       "events": [],
       "fixedMembers": ["currentPoint"],
@@ -7330,7 +7630,9 @@
         "distanceToPoint",
         "distanceToSphere",
         "equals",
+        "intersectLine",
         "intersectsBox",
+        "intersectsLine",
         "intersectsSphere",
         "negate",
         "normalize",
@@ -8118,9 +8420,39 @@
       "fixedMembers": [],
       "fields": {}
     },
+    "QuadraticBezierCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": [
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isQuadraticBezierCurve",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v0", "v1", "v2"],
+      "members": ["v0", "v1", "v2"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["v0", "v1", "v2"],
+      "fields": {}
+    },
     "QuadraticBezierCurve3": {
       "constructor": true,
       "methods": [
+        "clone",
         "computeFrenetFrames",
         "getLength",
         "getLengths",
@@ -8133,8 +8465,14 @@
         "getUtoTmapping",
         "updateArcLengths"
       ],
-      "getters": ["arcLengthDivisions", "isQuadraticBezierCurve3", "type"],
-      "setters": ["arcLengthDivisions", "v0", "v1", "v2"],
+      "getters": [
+        "arcLengthDivisions",
+        "cacheArcLengths",
+        "isQuadraticBezierCurve3",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "needsUpdate", "v0", "v1", "v2"],
       "members": ["v0", "v1", "v2"],
       "callbacks": [],
       "events": [],
@@ -8673,21 +9011,39 @@
       "methods": [
         "absarc",
         "absellipse",
+        "add",
         "arc",
         "bezierCurveTo",
+        "clone",
         "closePath",
         "ellipse",
+        "getCurveLengths",
         "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
         "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
         "lineTo",
         "moveTo",
         "quadraticCurveTo",
         "setFromPoints",
-        "splineThru"
+        "splineThru",
+        "updateArcLengths"
       ],
-      "getters": ["autoClose", "type"],
-      "setters": ["autoClose", "holes"],
-      "members": ["currentPoint", "holes"],
+      "getters": [
+        "arcLengthDivisions",
+        "autoClose",
+        "cacheArcLengths",
+        "cacheLengths",
+        "needsUpdate",
+        "type"
+      ],
+      "setters": ["arcLengthDivisions", "autoClose", "holes", "needsUpdate"],
+      "members": ["currentPoint", "curves", "holes"],
       "callbacks": [],
       "events": [],
       "fixedMembers": ["currentPoint"],
@@ -9284,6 +9640,40 @@
       ],
       "callbacks": [],
       "events": ["dispose"],
+      "fixedMembers": [],
+      "fields": {}
+    },
+    "Spherical": {
+      "constructor": true,
+      "methods": ["clone", "copy", "makeSafe", "set", "setFromCartesianCoords", "setFromVector3"],
+      "getters": ["phi", "radius", "theta"],
+      "setters": ["phi", "radius", "theta"],
+      "members": [],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": [],
+      "fields": {}
+    },
+    "SplineCurve": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "getLength",
+        "getLengths",
+        "getPoint",
+        "getPointAt",
+        "getPoints",
+        "getSpacedPoints",
+        "getTangent",
+        "getTangentAt",
+        "getUtoTmapping",
+        "updateArcLengths"
+      ],
+      "getters": ["arcLengthDivisions", "cacheArcLengths", "isSplineCurve", "needsUpdate", "type"],
+      "setters": ["arcLengthDivisions", "needsUpdate", "points"],
+      "members": ["points"],
+      "callbacks": [],
+      "events": [],
       "fixedMembers": [],
       "fields": {}
     },
@@ -10482,6 +10872,34 @@
       "callbacks": [],
       "events": ["dispose"],
       "fixedMembers": [],
+      "fields": {}
+    },
+    "Triangle": {
+      "constructor": true,
+      "methods": [
+        "clone",
+        "closestPointToPoint",
+        "containsPoint",
+        "copy",
+        "equals",
+        "getArea",
+        "getBarycoord",
+        "getInterpolation",
+        "getMidpoint",
+        "getNormal",
+        "getPlane",
+        "intersectsBox",
+        "isFrontFacing",
+        "set",
+        "setFromAttributeAndIndices",
+        "setFromPointsAndIndices"
+      ],
+      "getters": ["a.x", "a.y", "a.z", "b.x", "b.y", "b.z", "c.x", "c.y", "c.z"],
+      "setters": ["a.x", "a.y", "a.z", "b.x", "b.y", "b.z", "c.x", "c.y", "c.z"],
+      "members": ["a", "b", "c"],
+      "callbacks": [],
+      "events": [],
+      "fixedMembers": ["a", "b", "c"],
       "fields": {}
     },
     "TubeGeometry": {

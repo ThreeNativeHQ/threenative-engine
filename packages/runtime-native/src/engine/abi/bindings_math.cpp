@@ -1100,6 +1100,9 @@ void registerBox3(ClassBinding& b) {
     b.methods["intersectsPlane"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Box3>(self)->intersectsPlane(d.ref<Plane>(a.at(0), "Plane")));
     };
+    b.methods["intersectsTriangle"] = [](void* self, const Args& a, Store& d) {
+        return Value::of(as<Box3>(self)->intersectsTriangle(d.ref<Triangle>(a.at(0), "Triangle")));
+    };
     b.methods["distanceToPoint"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Box3>(self)->distanceToPoint(d.ref<Vector3>(a.at(0), "Vector3")));
     };
@@ -1228,6 +1231,14 @@ void registerPlane(ClassBinding& b) {
     b.methods["equals"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Plane>(self)->equals(d.ref<Plane>(a.at(0), "Plane")));
     };
+    b.methods["intersectLine"] = [](void* self, const Args& a, Store& d) {
+        const bool hit = as<Plane>(self)->intersectLine(d.ref<Line3>(a.at(0), "Line3"), d.ref<Vector3>(a.at(1), "Vector3"),
+                                                        boolean(a, 2, true));
+        return hit ? a.at(1) : Value{};  // three answers the target, or null
+    };
+    b.methods["intersectsLine"] = [](void* self, const Args& a, Store& d) {
+        return Value::of(as<Plane>(self)->intersectsLine(d.ref<Line3>(a.at(0), "Line3")));
+    };
 }
 
 void registerRay(ClassBinding& b) {
@@ -1322,6 +1333,196 @@ void registerRay(ClassBinding& b) {
     b.methods["equals"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Ray>(self)->equals(d.ref<Ray>(a.at(0), "Ray")));
     };
+}
+
+/** A constructor argument three leaves to its default: absent, undefined or null. */
+bool given(const Args& a, size_t i) {
+    return i < a.size() && a.at(i).kind != Value::Kind::Null && a.at(i).kind != Value::Kind::Undefined;
+}
+
+void registerLine3(ClassBinding& b) {
+    b.ctor = [](const Args& a, Store& d) {
+        auto line = std::make_shared<Line3>();
+        if (given(a, 0)) line->start.copy(d.ref<Vector3>(a.at(0), "Vector3"));
+        if (given(a, 1)) line->end.copy(d.ref<Vector3>(a.at(1), "Vector3"));
+        return std::static_pointer_cast<void>(line);
+    };
+    nestedVector<Line3>(b, "start", &Line3::start);
+    nestedVector<Line3>(b, "end", &Line3::end);
+    chainRef<Line3, Line3>(b, "copy", "Line3", &Line3::copy);
+    chainRef<Line3, Matrix4>(b, "applyMatrix4", "Matrix4", &Line3::applyMatrix4);
+    b.methods["clone"] = cloneAs<Line3>("Line3");
+    b.methods["set"] = [](void* self, const Args& a, Store& d) {
+        as<Line3>(self)->set(d.ref<Vector3>(a.at(0), "Vector3"), d.ref<Vector3>(a.at(1), "Vector3"));
+        return chain();
+    };
+    b.methods["getCenter"] = [](void* self, const Args& a, Store& d) {
+        as<Line3>(self)->getCenter(d.ref<Vector3>(a.at(0), "Vector3"));
+        return a.at(0);  // three answers the target
+    };
+    b.methods["delta"] = [](void* self, const Args& a, Store& d) {
+        as<Line3>(self)->delta(d.ref<Vector3>(a.at(0), "Vector3"));
+        return a.at(0);
+    };
+    readScalar<Line3>(b, "distanceSq", &Line3::distanceSq);
+    readScalar<Line3>(b, "distance", &Line3::distance);
+    b.methods["at"] = [](void* self, const Args& a, Store& d) {
+        as<Line3>(self)->at(number(a.at(0)), d.ref<Vector3>(a.at(1), "Vector3"));
+        return a.at(1);
+    };
+    b.methods["closestPointToPointParameter"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        return Value::of(as<Line3>(self)->closestPointToPointParameter(d.in<Vector3>(a.at(0), "Vector3", scratch),
+                                                                         boolean(a, 1, false)));
+    };
+    b.methods["closestPointToPoint"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        as<Line3>(self)->closestPointToPoint(d.in<Vector3>(a.at(0), "Vector3", scratch), boolean(a, 1, false),
+                                             d.ref<Vector3>(a.at(2), "Vector3"));
+        return a.at(2);
+    };
+    // three's `c1` and `c2` default to module scratch values the caller never sees.
+    b.methods["distanceSqToLine3"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch1, scratch2;
+        Vector3& c1 = given(a, 1) ? d.ref<Vector3>(a.at(1), "Vector3") : scratch1;
+        Vector3& c2 = given(a, 2) ? d.ref<Vector3>(a.at(2), "Vector3") : scratch2;
+        return Value::of(as<Line3>(self)->distanceSqToLine3(d.ref<Line3>(a.at(0), "Line3"), c1, c2));
+    };
+    b.methods["equals"] = [](void* self, const Args& a, Store& d) {
+        return Value::of(as<Line3>(self)->equals(d.ref<Line3>(a.at(0), "Line3")));
+    };
+}
+
+/** three's getInterpolation target: a Vector2, Vector3 or Vector4, blended by the barycentric weights. */
+template <typename V>
+void blendInto(V& target, const Vector3& weights, const Value& v1, const Value& v2, const Value& v3, Store& d,
+               const char* cls) {
+    V s1, s2, s3;
+    target.setScalar(0);
+    target.addScaledVector(d.in<V>(v1, cls, s1), weights.x);
+    target.addScaledVector(d.in<V>(v2, cls, s2), weights.y);
+    target.addScaledVector(d.in<V>(v3, cls, s3), weights.z);
+}
+
+void registerTriangle(ClassBinding& b) {
+    b.ctor = [](const Args& a, Store& d) {
+        auto triangle = std::make_shared<Triangle>();
+        if (given(a, 0)) triangle->a.copy(d.ref<Vector3>(a.at(0), "Vector3"));
+        if (given(a, 1)) triangle->b.copy(d.ref<Vector3>(a.at(1), "Vector3"));
+        if (given(a, 2)) triangle->c.copy(d.ref<Vector3>(a.at(2), "Vector3"));
+        return std::static_pointer_cast<void>(triangle);
+    };
+    nestedVector<Triangle>(b, "a", &Triangle::a);
+    nestedVector<Triangle>(b, "b", &Triangle::b);
+    nestedVector<Triangle>(b, "c", &Triangle::c);
+    chainRef<Triangle, Triangle>(b, "copy", "Triangle", &Triangle::copy);
+    b.methods["clone"] = cloneAs<Triangle>("Triangle");
+    b.methods["set"] = [](void* self, const Args& a, Store& d) {
+        as<Triangle>(self)->set(d.ref<Vector3>(a.at(0), "Vector3"), d.ref<Vector3>(a.at(1), "Vector3"),
+                                d.ref<Vector3>(a.at(2), "Vector3"));
+        return chain();
+    };
+    b.methods["setFromPointsAndIndices"] = [](void* self, const Args& a, Store& d) {
+        const std::vector<Value> points = refsOf(a.at(0));
+        const auto at = [&](size_t arg) -> const Vector3& {
+            const double index = number(a.at(arg));
+            if (!(index >= 0) || index != std::floor(index) || index >= static_cast<double>(points.size()))
+                throw Unsupported{"setFromPointsAndIndices index " + std::to_string(index) + " is outside the points"};
+            return d.ref<Vector3>(points[static_cast<size_t>(index)], "Vector3");
+        };
+        as<Triangle>(self)->set(at(1), at(2), at(3));
+        return chain();
+    };
+    readScalar<Triangle>(b, "getArea", &Triangle::getArea);
+    b.methods["getMidpoint"] = [](void* self, const Args& a, Store& d) {
+        as<Triangle>(self)->getMidpoint(d.ref<Vector3>(a.at(0), "Vector3"));
+        return a.at(0);
+    };
+    b.methods["getNormal"] = [](void* self, const Args& a, Store& d) {
+        as<Triangle>(self)->getNormal(d.ref<Vector3>(a.at(0), "Vector3"));
+        return a.at(0);
+    };
+    b.methods["getPlane"] = [](void* self, const Args& a, Store& d) {
+        as<Triangle>(self)->getPlane(d.ref<Plane>(a.at(0), "Plane"));
+        return a.at(0);
+    };
+    // three answers the target, or null for a collinear triangle (the target then reads zero).
+    b.methods["getBarycoord"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        const bool hit = as<Triangle>(self)->getBarycoord(d.in<Vector3>(a.at(0), "Vector3", scratch),
+                                                          d.ref<Vector3>(a.at(1), "Vector3"));
+        return hit ? a.at(1) : Value{};
+    };
+    b.methods["getInterpolation"] = [](void* self, const Args& a, Store& d) {
+        const auto* triangle = as<Triangle>(self);
+        Vector3 scratch, weights;
+        const Object* target = d.find(a.at(4));
+        if (!target) throw Unsupported{"getInterpolation target is not a Vector2, Vector3 or Vector4"};
+        const bool hit = triangle->getBarycoord(d.in<Vector3>(a.at(0), "Vector3", scratch), weights);
+        if (target->cls == "Vector2") {
+            auto& out = *static_cast<Vector2*>(target->ptr.get());
+            if (!hit) out.set(0, 0);
+            else blendInto<Vector2>(out, weights, a.at(1), a.at(2), a.at(3), d, "Vector2");
+        } else if (target->cls == "Vector3") {
+            auto& out = *static_cast<Vector3*>(target->ptr.get());
+            if (!hit) out.set(0, 0, 0);
+            else blendInto<Vector3>(out, weights, a.at(1), a.at(2), a.at(3), d, "Vector3");
+        } else if (target->cls == "Vector4") {
+            auto& out = *static_cast<Vector4*>(target->ptr.get());
+            if (!hit) out.set(0, 0, 0, 0);
+            else blendInto<Vector4>(out, weights, a.at(1), a.at(2), a.at(3), d, "Vector4");
+        } else {
+            throw Unsupported{"getInterpolation target is not a Vector2, Vector3 or Vector4"};
+        }
+        return hit ? a.at(4) : Value{};
+    };
+    b.methods["containsPoint"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        return Value::of(as<Triangle>(self)->containsPoint(d.in<Vector3>(a.at(0), "Vector3", scratch)));
+    };
+    b.methods["isFrontFacing"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        return Value::of(as<Triangle>(self)->isFrontFacing(d.in<Vector3>(a.at(0), "Vector3", scratch)));
+    };
+    b.methods["intersectsBox"] = [](void* self, const Args& a, Store& d) {
+        return Value::of(as<Triangle>(self)->intersectsBox(d.ref<Box3>(a.at(0), "Box3")));
+    };
+    b.methods["closestPointToPoint"] = [](void* self, const Args& a, Store& d) {
+        Vector3 scratch;
+        as<Triangle>(self)->closestPointToPoint(d.in<Vector3>(a.at(0), "Vector3", scratch),
+                                                d.ref<Vector3>(a.at(1), "Vector3"));
+        return a.at(1);
+    };
+    b.methods["equals"] = [](void* self, const Args& a, Store& d) {
+        return Value::of(as<Triangle>(self)->equals(d.ref<Triangle>(a.at(0), "Triangle")));
+    };
+}
+
+void registerSpherical(ClassBinding& b) {
+    b.ctor = [](const Args& a, Store&) {
+        return std::static_pointer_cast<void>(std::make_shared<Spherical>(
+            given(a, 0) ? number(a.at(0)) : 1, given(a, 1) ? number(a.at(1)) : 0, given(a, 2) ? number(a.at(2)) : 0));
+    };
+    members<Spherical>(b, {"radius", "phi", "theta"}, {&Spherical::radius, &Spherical::phi, &Spherical::theta});
+    chainRef<Spherical, Spherical>(b, "copy", "Spherical", &Spherical::copy);
+    chainVoid<Spherical>(b, "makeSafe", &Spherical::makeSafe);
+    chainThree<Spherical>(b, "set", &Spherical::set);
+    chainThree<Spherical>(b, "setFromCartesianCoords", &Spherical::setFromCartesianCoords);
+    chainRef<Spherical, Vector3>(b, "setFromVector3", "Vector3", &Spherical::setFromVector3);
+    b.methods["clone"] = cloneAs<Spherical>("Spherical");
+}
+
+void registerCylindrical(ClassBinding& b) {
+    b.ctor = [](const Args& a, Store&) {
+        return std::static_pointer_cast<void>(std::make_shared<Cylindrical>(
+            given(a, 0) ? number(a.at(0)) : 1, given(a, 1) ? number(a.at(1)) : 0, given(a, 2) ? number(a.at(2)) : 0));
+    };
+    members<Cylindrical>(b, {"radius", "theta", "y"}, {&Cylindrical::radius, &Cylindrical::theta, &Cylindrical::y});
+    chainRef<Cylindrical, Cylindrical>(b, "copy", "Cylindrical", &Cylindrical::copy);
+    chainThree<Cylindrical>(b, "set", &Cylindrical::set);
+    chainThree<Cylindrical>(b, "setFromCartesianCoords", &Cylindrical::setFromCartesianCoords);
+    chainRef<Cylindrical, Vector3>(b, "setFromVector3", "Vector3", &Cylindrical::setFromVector3);
+    b.methods["clone"] = cloneAs<Cylindrical>("Cylindrical");
 }
 
 void registerFrustum(ClassBinding& b) {
@@ -1425,7 +1626,9 @@ void registerMathBindings(Registry& classes) {
         {"Matrix4", registerMatrix4},   {"Color", registerColor},
         {"Box3", registerBox3},         {"Sphere", registerSphere},
         {"Plane", registerPlane},       {"Ray", registerRay},
-        {"Frustum", registerFrustum},
+        {"Frustum", registerFrustum},   {"Line3", registerLine3},
+        {"Triangle", registerTriangle}, {"Spherical", registerSpherical},
+        {"Cylindrical", registerCylindrical},
     };
     for (const auto& [name, bind] : CLASSES) {
         ClassBinding binding;

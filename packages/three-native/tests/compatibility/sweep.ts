@@ -283,9 +283,9 @@ function prototypeMethods(instance: object): string[] {
 
 /** Methods a sweep must not call: they need a GPU, a network, a DOM or an async settle. */
 const SKIP_METHOD =
-  /^(load|loadAsync|parse|parseAsync|compileAsync|renderAsync|init|setPath|setResourcePath|setCrossOrigin|setRequestHeader|setWithCredentials|toJSON|fromJSON|customProgramCacheKey|dispatchEvent|onBeforeRender|onAfterRender|onBeforeShadow|onAfterShadow|raycast|updateMorphTargets)$/u;
+  /^(load|loadAsync|parse|parseAsync|compileAsync|renderAsync|init|setPath|setResourcePath|setCrossOrigin|setRequestHeader|setWithCredentials|toJSON|fromJSON|customProgramCacheKey|dispatchEvent|onBeforeRender|onAfterRender|onBeforeShadow|onAfterShadow|raycast|updateMorphTargets|build|setup|setup[A-Z]\w*|setDefaultValues)$/u;
 const SKIP_CLASS =
-  /(Loader|Renderer|Backend|Node|Pass|Helper|Controls|Audio|Exporter|Generator|Manager|Pipeline|Shader|Storage|Info|Bindings|Library|Utils)$|^(Material|Light|Curve|Clock|Timer|Cache|Source|Uniform|ImageBitmapLoader|PropertyBinding|Interpolant|WebGLRenderTarget|RenderTarget|CubeTexture|CubeCamera|VideoTexture|CanvasTexture|CompressedTexture|ArrayCamera|StereoCamera)$/u;
+  /(Loader|Renderer|Backend|Node|Pass|Helper|Controls|Audio|Exporter|Generator|Manager|Pipeline|Shader|Storage|Info|Bindings|Library|Utils|Builder)$|^(Material|Light|Curve|Clock|Timer|Cache|Source|Uniform|ImageBitmapLoader|PropertyBinding|Interpolant|WebGLRenderTarget|RenderTarget|CubeTexture|CubeCamera|VideoTexture|CanvasTexture|CompressedTexture|ArrayCamera|StereoCamera)$/u;
 
 function catalogClasses(): Map<string, ICatalogClass> {
   const catalog = JSON.parse(
@@ -312,6 +312,30 @@ function fieldType(
   ) {
     const found = at.fields?.find((f) => f.name === field);
     if (found !== undefined) return found.type;
+  }
+  return null;
+}
+
+/**
+ * Every class on upstream's own prototype chain that the catalog lists, nearest first:
+ * `Uint16BufferAttribute` is listed with no members, and its methods are `BufferAttribute`'s.
+ */
+function catalogAncestors(classes: Map<string, ICatalogClass>, C: Ctor): string[] {
+  const names: string[] = [];
+  for (
+    let at: unknown = C;
+    typeof at === "function" && at.name !== "";
+    at = Object.getPrototypeOf(at)
+  )
+    if (classes.has(at.name)) names.push(at.name);
+  return names;
+}
+
+/** The first non-null answer over `names`, nearest class first. */
+function firstOf<T>(names: readonly string[], read: (name: string) => T | null): T | null {
+  for (const name of names) {
+    const found = read(name);
+    if (found !== null) return found;
   }
   return null;
 }
@@ -360,6 +384,7 @@ function methodCase(className: string, method: string, list: IArgumentList): ICa
 function methodCases(
   classes: Map<string, ICatalogClass>,
   className: string,
+  typedAs: readonly string[],
   sample: Obj,
   untyped: string[],
 ): ICase[] {
@@ -368,7 +393,7 @@ function methodCases(
     if (SKIP_METHOD.test(method)) continue;
     // No typed overload: a method upstream declares with no parameters is still called bare.
     const overloads =
-      overloadsOf(classes, className, method) ??
+      firstOf(typedAs, (name) => overloadsOf(classes, name, method)) ??
       ((sample[method] as Fn).length === 0 ? [[]] : null);
     if (overloads === null) {
       untyped.push(`${className}.${method}`);
@@ -384,7 +409,12 @@ function methodCases(
 }
 
 /** Every own field upstream exposes must read back; one typed plain number or boolean must take a write. */
-function fieldCases(classes: Map<string, ICatalogClass>, className: string, sample: Obj): ICase[] {
+function fieldCases(
+  classes: Map<string, ICatalogClass>,
+  className: string,
+  typedAs: readonly string[],
+  sample: Obj,
+): ICase[] {
   const cases: ICase[] = [];
   for (const [field, value] of Object.entries(sample)) {
     if (field.startsWith("_") || field === "uuid" || field === "id") continue;
@@ -395,7 +425,10 @@ function fieldCases(classes: Map<string, ICatalogClass>, className: string, samp
     });
     // An enum field takes its constants, not any number: only a plain-typed field is written.
     const kind = typeof value;
-    if ((kind !== "number" && kind !== "boolean") || fieldType(classes, className, field) !== kind)
+    if (
+      (kind !== "number" && kind !== "boolean") ||
+      firstOf(typedAs, (name) => fieldType(classes, name, field)) !== kind
+    )
       continue;
     cases.push({
       id: `${className}.${field} = ${kind}`,
@@ -431,10 +464,11 @@ export function buildCases(
   for (const className of Object.keys(upstream).sort()) {
     const sample = upstreamSample(upstream, className);
     if (sample === null) continue;
+    const typedAs = catalogAncestors(classes, upstream[className] as Ctor);
     cases.push(
       ...constructorCases(className, classes.get(className)),
-      ...methodCases(classes, className, sample, untyped),
-      ...fieldCases(classes, className, sample),
+      ...methodCases(classes, className, typedAs, sample, untyped),
+      ...fieldCases(classes, className, typedAs, sample),
     );
   }
   return { cases, untyped };

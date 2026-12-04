@@ -67,6 +67,8 @@ const unknown: string[] = [];
 const FIELD_TYPE_OVERRIDE: Record<string, string> = {
   // @types/three's RenderTarget<TTexture> is generic; the engine's target colour is a Texture.
   "RenderTarget.texture": "Texture",
+  // The 2D curves a CurvePath holds; `Curve` itself is not a catalog class.
+  "CurvePath.curves": "object[]",
   // @types/three names these by union aliases the catalog does not publish; they are three's numbers.
   "Texture.format": "number",
   "Texture.type": "number",
@@ -111,6 +113,37 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
   ...dispatcherMethods("AnimationMixer"),
   ...dispatcherMethods("Object3D"),
   ...dispatcherMethods("BufferAttribute"),
+  // @types/three also names InterleavedBufferAttribute, which the catalog does not publish.
+  "Triangle.setFromAttributeAndIndices": [
+    {
+      parameters: [
+        { name: "attribute", type: "BufferAttribute", optional: false },
+        { name: "i0", type: "number", optional: false },
+        { name: "i1", type: "number", optional: false },
+        { name: "i2", type: "number", optional: false },
+      ],
+      returns: "this",
+    },
+  ],
+  // Curve.computeFrenetFrames answers `{ tangents, normals, binormals }`; the catalog publishes it as an object.
+  ...Object.fromEntries(
+    ["CubicBezierCurve3", "LineCurve3"].map((owner) => [
+      `${owner}.computeFrenetFrames`,
+      [
+        {
+          parameters: [
+            { name: "segments", type: "number", optional: false },
+            { name: "closed", type: "boolean", optional: true },
+          ],
+          returns: "object",
+        },
+      ],
+    ]),
+  ),
+  // CurvePath holds the engine's 2D curves; `Curve` itself is not a catalog class.
+  "CurvePath.add": [
+    { parameters: [{ name: "curve", type: "object", optional: false }], returns: "void" },
+  ],
   // three sets `targetObject` when it binds and @types/three does not declare it; the engine answers
   // it as a call, which the shared facade (src/property-binding.ts) publishes as three's property.
   "PropertyBinding.targetObject": [{ parameters: [], returns: "Object3D | Material | null" }],
@@ -252,6 +285,39 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
  */
 const UNDECLARED_FIELDS: Record<string, string> = {
   "QuadraticBezierCurve3.isQuadraticBezierCurve3": "true",
+  // Curve's own fields, which the pinned types declare on no class: the update flag and the arc-length caches.
+  ...Object.fromEntries(
+    [
+      "ArcCurve",
+      "CatmullRomCurve3",
+      "CubicBezierCurve",
+      "CubicBezierCurve3",
+      "CurvePath",
+      "EllipseCurve",
+      "LineCurve",
+      "LineCurve3",
+      "Path",
+      "QuadraticBezierCurve",
+      "QuadraticBezierCurve3",
+      "Shape",
+      "SplineCurve",
+    ].flatMap((owner) => [
+      [`${owner}.needsUpdate`, "boolean"],
+      [`${owner}.cacheArcLengths`, "number[] | null"],
+      ...(["CurvePath", "Path", "Shape"].includes(owner)
+        ? [[`${owner}.cacheLengths`, "number[] | null"]]
+        : []),
+    ]),
+  ),
+  "ArcCurve.isArcCurve": "true",
+  "ArcCurve.isEllipseCurve": "true",
+  "CubicBezierCurve.isCubicBezierCurve": "true",
+  "CubicBezierCurve3.isCubicBezierCurve3": "true",
+  "EllipseCurve.isEllipseCurve": "true",
+  "LineCurve.isLineCurve": "true",
+  "LineCurve3.isLineCurve3": "true",
+  "QuadraticBezierCurve.isQuadraticBezierCurve": "true",
+  "SplineCurve.isSplineCurve": "true",
   revision: "number",
   id: "number",
   // The engine's Two Sided Foliage marker (PRD-651): bound on every lit material class, declared by no three type.
@@ -463,9 +529,29 @@ function captureMemberType(body: string, member: string): string | null {
   return null;
 }
 
+/** Generic classes the engine binds at one type argument: CurvePath is the 2D one (a Path's segments). */
+const OWN_TYPE_ARGUMENTS: Record<string, Record<string, string>> = {
+  CurvePath: { TVector: "Vector2" },
+};
+
+/** The type arguments `name` gives its parent (`extends Curve<Vector2>`), or null for a class with no parent. */
+function bindParentArguments(
+  name: string,
+  substitute: (type: string) => string,
+): Map<string, string> | null {
+  const parent = classParents.get(name);
+  if (parent === null || parent === undefined) return null;
+  if (!classParents.has(parent)) declarationBody("class", parent);
+  const parameters = classTypeParameters.get(parent) ?? [];
+  const args = (classParentArguments.get(name) ?? []).map(substitute);
+  return new Map(
+    parameters.flatMap((parameter, i) => (args[i] === undefined ? [] : [[parameter, args[i]]])),
+  );
+}
+
 function findFieldType(className: string, member: string): string | null {
   // Type arguments in scope for the class being read: a parent's parameters bound by its child.
-  let bound = new Map<string, string>();
+  let bound = new Map<string, string>(Object.entries(OWN_TYPE_ARGUMENTS[className] ?? {}));
   const substitute = (type: string): string =>
     type.replace(/[A-Za-z_$][\w$]*/gu, (word) => bound.get(word) ?? word);
   for (const name of chain(className)) {
@@ -473,14 +559,9 @@ function findFieldType(className: string, member: string): string | null {
       const type = captureMemberType(body, member);
       if (type !== null) return substitute(type);
     }
-    const parent = classParents.get(name);
-    if (parent === null || parent === undefined) break;
-    if (!classParents.has(parent)) declarationBody("class", parent);
-    const parameters = classTypeParameters.get(parent) ?? [];
-    const args = (classParentArguments.get(name) ?? []).map(substitute);
-    bound = new Map(
-      parameters.flatMap((parameter, i) => (args[i] === undefined ? [] : [[parameter, args[i]]])),
-    );
+    const next = bindParentArguments(name, substitute);
+    if (next === null) break;
+    bound = next;
   }
   return null;
 }
@@ -523,6 +604,10 @@ function findMethod(
   className: string,
   member: string,
 ): { parameters: ICatalogParameter[]; returns: string }[] | null {
+  // As findFieldType: Curve<TVector>'s methods read at the child's type argument (`Curve<Vector2>`).
+  let bound = new Map<string, string>(Object.entries(OWN_TYPE_ARGUMENTS[className] ?? {}));
+  const substitute = (type: string): string =>
+    type.replace(/[A-Za-z_$][\w$]*/gu, (word) => bound.get(word) ?? word);
   for (const name of chain(className)) {
     for (const body of bodiesFor(name)) {
       const match = new RegExp(
@@ -533,8 +618,16 @@ function findMethod(
       const parameters = match[1];
       const returns = match[2];
       if (parameters === undefined || returns === undefined) continue;
-      return [{ parameters: parseParameters(parameters), returns: returns.trim() }];
+      return [
+        {
+          parameters: parseParameters(substitute(parameters)),
+          returns: substitute(returns.trim()),
+        },
+      ];
     }
+    const next = bindParentArguments(name, substitute);
+    if (next === null) break;
+    bound = next;
   }
   return null;
 }

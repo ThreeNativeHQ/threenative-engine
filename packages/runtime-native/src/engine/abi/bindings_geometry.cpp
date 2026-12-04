@@ -6,6 +6,7 @@
 #include "engine/abi/bindings.h"
 
 #include "engine/foundation/math/Matrix.h"
+#include "engine/foundation/math/Primitives.h"
 #include "engine/scene/geometry.h"
 #include "engine/scene/geometries.h"
 
@@ -991,6 +992,13 @@ void registerCurve3(ClassBinding& b) {
     b.setters["arcLengthDivisions"] = [](void* self, const Value& v) {
         as<CurveType>(self)->arcLengthDivisions = number(v);
     };
+    b.getters["needsUpdate"] = [](void* self) { return Value::of(as<CurveType>(self)->needsUpdate); };
+    b.setters["needsUpdate"] = [](void* self, const Value& v) { as<CurveType>(self)->needsUpdate = flag(v); };
+    // three's null until the first arc-length request, then the array it computed.
+    b.getters["cacheArcLengths"] = [](void* self) {
+        const auto& cache = as<CurveType>(self)->cachedArcLengths();
+        return cache.empty() ? Value{} : Value::list(cache);
+    };
     b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
         return vectorAnswer(as<CurveType>(self)->getPoint(number(a.at(0))), a, 1, store);
     };
@@ -1059,29 +1067,86 @@ void registerCatmullRomCurve3(ClassBinding& b) {
         for (const auto& point : as<CatmullRomCurve3>(self)->points) points.push_back(store.share("Vector3", point));
         return Value::array(std::move(points));
     };
+    // three's Curve.clone(): a new curve over copies of the points, not the same Vector3s.
+    b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        const auto* curve = as<CatmullRomCurve3>(self);
+        std::vector<std::shared_ptr<Vector3>> points;
+        for (const auto& point : curve->points) points.push_back(std::make_shared<Vector3>(*point));
+        auto copy = std::make_shared<CatmullRomCurve3>(std::move(points), curve->closed, curve->curveType, curve->tension);
+        copy->arcLengthDivisions = curve->arcLengthDivisions;
+        return store.adopt("CatmullRomCurve3", copy);
+    };
 }
+
+/** A control point a 3D curve keeps as the caller's own Vector3, read and replaced as three's `curve.v0` is. */
+template <typename C>
+void bindPoint3(ClassBinding& b, const char* name, std::shared_ptr<Vector3> C::*point) {
+    b.members[name] = [point](void* self, const Args&, Store& store) { return store.share("Vector3", as<C>(self)->*point); };
+    b.setters[name] = [point](void* self, const Value& value, Store& store) {
+        as<C>(self)->*point = store.shared<Vector3>(value, "Vector3");
+    };
+}
+
+/** The Vector3 argument `index` of a 3D curve's constructor, or the new default three gives it. */
+std::shared_ptr<Vector3> pointArg(const Args& a, size_t index, Store& store) {
+    return index < a.size() && a.at(index).kind != Value::Kind::Undefined ? store.shared<Vector3>(a.at(index), "Vector3")
+                                                                          : std::make_shared<Vector3>();
+}
+
+/** three's Curve.clone() for a curve over Vector3 control points: new curve, copied points. */
+template <typename C, typename Make>
+void cloneCurve3(ClassBinding& b, const char* cls, Make make) {
+    b.methods["clone"] = [cls, make](void* self, const Args&, Store& store) {
+        auto copy = make(*as<C>(self));
+        copy->arcLengthDivisions = as<C>(self)->arcLengthDivisions;
+        return store.adopt(cls, copy);
+    };
+}
+
+std::shared_ptr<Vector3> copyOf(const std::shared_ptr<Vector3>& point) { return std::make_shared<Vector3>(*point); }
 
 void registerQuadraticBezierCurve3(ClassBinding& b) {
     registerCurve3<QuadraticBezierCurve3>(b);
     b.getters["isQuadraticBezierCurve3"] = [](void*) { return Value::of(true); };
     b.ctor = [](const Args& a, Store& store) {
-        const auto point = [&](size_t index) {
-            return index < a.size() && a.at(index).kind != Value::Kind::Undefined
-                ? store.shared<Vector3>(a.at(index), "Vector3") : std::make_shared<Vector3>();
-        };
-        return std::static_pointer_cast<void>(std::make_shared<QuadraticBezierCurve3>(point(0), point(1), point(2)));
+        return std::static_pointer_cast<void>(
+            std::make_shared<QuadraticBezierCurve3>(pointArg(a, 0, store), pointArg(a, 1, store), pointArg(a, 2, store)));
     };
-    const auto bindPoint = [&](const char* name, std::shared_ptr<Vector3> QuadraticBezierCurve3::*point) {
-        b.members[name] = [point](void* self, const Args&, Store& store) {
-            return store.share("Vector3", as<QuadraticBezierCurve3>(self)->*point);
-        };
-        b.setters[name] = [point](void* self, const Value& value, Store& store) {
-            as<QuadraticBezierCurve3>(self)->*point = store.shared<Vector3>(value, "Vector3");
-        };
+    bindPoint3<QuadraticBezierCurve3>(b, "v0", &QuadraticBezierCurve3::v0);
+    bindPoint3<QuadraticBezierCurve3>(b, "v1", &QuadraticBezierCurve3::v1);
+    bindPoint3<QuadraticBezierCurve3>(b, "v2", &QuadraticBezierCurve3::v2);
+    cloneCurve3<QuadraticBezierCurve3>(b, "QuadraticBezierCurve3", [](const QuadraticBezierCurve3& c) {
+        return std::make_shared<QuadraticBezierCurve3>(copyOf(c.v0), copyOf(c.v1), copyOf(c.v2));
+    });
+}
+
+void registerLineCurve3(ClassBinding& b) {
+    registerCurve3<LineCurve3>(b);
+    b.getters["isLineCurve3"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<LineCurve3>(pointArg(a, 0, store), pointArg(a, 1, store)));
     };
-    bindPoint("v0", &QuadraticBezierCurve3::v0);
-    bindPoint("v1", &QuadraticBezierCurve3::v1);
-    bindPoint("v2", &QuadraticBezierCurve3::v2);
+    bindPoint3<LineCurve3>(b, "v1", &LineCurve3::v1);
+    bindPoint3<LineCurve3>(b, "v2", &LineCurve3::v2);
+    cloneCurve3<LineCurve3>(b, "LineCurve3", [](const LineCurve3& c) {
+        return std::make_shared<LineCurve3>(copyOf(c.v1), copyOf(c.v2));
+    });
+}
+
+void registerCubicBezierCurve3(ClassBinding& b) {
+    registerCurve3<CubicBezierCurve3>(b);
+    b.getters["isCubicBezierCurve3"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<CubicBezierCurve3>(
+            pointArg(a, 0, store), pointArg(a, 1, store), pointArg(a, 2, store), pointArg(a, 3, store)));
+    };
+    bindPoint3<CubicBezierCurve3>(b, "v0", &CubicBezierCurve3::v0);
+    bindPoint3<CubicBezierCurve3>(b, "v1", &CubicBezierCurve3::v1);
+    bindPoint3<CubicBezierCurve3>(b, "v2", &CubicBezierCurve3::v2);
+    bindPoint3<CubicBezierCurve3>(b, "v3", &CubicBezierCurve3::v3);
+    cloneCurve3<CubicBezierCurve3>(b, "CubicBezierCurve3", [](const CubicBezierCurve3& c) {
+        return std::make_shared<CubicBezierCurve3>(copyOf(c.v0), copyOf(c.v1), copyOf(c.v2), copyOf(c.v3));
+    });
 }
 
 // ------------------------------------------------------------------------------ Path, Shape
@@ -1104,7 +1169,11 @@ std::shared_ptr<Path> pathArg(Store& store, const Value& v) {
 // caller's own paths. The commands take numbers, as three's do; a profile with no points is refused,
 // as three reads its first point.
 template <class P>
+void bindCurvePath(ClassBinding& b);
+
+template <class P>
 void registerPath(ClassBinding& b) {
+    bindCurvePath<P>(b);
     b.ctor = [](const Args& a, Store& store) {
         if (a.empty() || a.at(0).kind == Value::Kind::Undefined || a.at(0).kind == Value::Kind::Null)
             return std::static_pointer_cast<void>(std::make_shared<P>());
@@ -1195,6 +1264,332 @@ void registerShape(ClassBinding& b) {
     };
 }
 
+// ---------------------------------------------------------------- 2D curves, CurvePath
+
+/** A Vector2 answer: written into the caller's target and returned, as three does, or a new one. */
+Value vector2Answer(const Vector2& value, const Args& a, size_t target, Store& store) {
+    if (target < a.size() && a.at(target).kind != Value::Kind::Undefined && a.at(target).kind != Value::Kind::Null) {
+        store.ref<Vector2>(a.at(target), "Vector2").copy(value);
+        return a.at(target);
+    }
+    return store.adopt("Vector2", std::make_shared<Vector2>(value));
+}
+
+Value vector2List(const std::vector<Vector2>& values, Store& store) {
+    std::vector<Value> out;
+    for (const Vector2& value : values) out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(value)));
+    return Value::array(std::move(out));
+}
+
+// The Curve methods over Vector2: three's Curve is one class over both, so these are registerCurve3's twins.
+template <typename C>
+void registerCurve2(ClassBinding& b) {
+    b.getters["type"] = [](void* self) { return string(as<C>(self)->type); };
+    b.getters["arcLengthDivisions"] = [](void* self) { return Value::of(as<C>(self)->arcLengthDivisions); };
+    b.setters["arcLengthDivisions"] = [](void* self, const Value& v) { as<C>(self)->arcLengthDivisions = number(v); };
+    b.getters["needsUpdate"] = [](void* self) { return Value::of(as<C>(self)->needsUpdate); };
+    b.setters["needsUpdate"] = [](void* self, const Value& v) { as<C>(self)->needsUpdate = flag(v); };
+    // three's null until the first arc-length request, then the array it computed.
+    b.getters["cacheArcLengths"] = [](void* self) {
+        const auto& cache = as<C>(self)->cachedArcLengths();
+        return cache.empty() ? Value{} : Value::list(cache);
+    };
+    b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
+        return vector2Answer(as<C>(self)->getPoint(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getPointAt"] = [](void* self, const Args& a, Store& store) {
+        return vector2Answer(as<C>(self)->getPointAt(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getTangent"] = [](void* self, const Args& a, Store& store) {
+        return vector2Answer(as<C>(self)->getTangent(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getTangentAt"] = [](void* self, const Args& a, Store& store) {
+        return vector2Answer(as<C>(self)->getTangentAt(number(a.at(0))), a, 1, store);
+    };
+    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
+        return vector2List(as<C>(self)->getPoints(optional(a, 0, 5)), store);
+    };
+    b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
+        return vector2List(as<C>(self)->getSpacedPoints(optional(a, 0, 5)), store);
+    };
+    b.methods["getLength"] = [](void* self, const Args&, Store&) { return Value::of(as<C>(self)->getLength()); };
+    b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
+        const auto* curve = as<C>(self);
+        return numbers(curve->getLengths(optional(a, 0, curve->arcLengthDivisions)));
+    };
+    b.methods["updateArcLengths"] = [](void* self, const Args&, Store&) {
+        as<C>(self)->updateArcLengths();
+        return Value{};
+    };
+    b.methods["getUtoTmapping"] = [](void* self, const Args& a, Store&) {
+        const double distance = a.size() > 1 && a.at(1).kind == Value::Kind::Number ? a.at(1).number : 0;
+        return Value::of(as<C>(self)->getUtoTmapping(number(a.at(0)), distance));
+    };
+}
+
+/** A Vector2 control point, which the curve holds by value: `curve.v1.x = 2` writes through, `curve.v1 = p` copies in. */
+template <typename C>
+void bindPoint2(ClassBinding& b, const char* name, Vector2 C::*point) {
+    fixedMember(b, name, [point](void* self, const Args&, Store& store) {
+        return store.adoptAlias("Vector2", &(as<C>(self)->*point), self);
+    });
+    b.setters[name] = [point](void* self, const Value& value, Store& store) {
+        as<C>(self)->*point = store.ref<Vector2>(value, "Vector2");
+    };
+}
+
+template <typename C>
+void bindNumber(ClassBinding& b, const char* name, double C::*field) {
+    b.getters[name] = [field](void* self) { return Value::of(as<C>(self)->*field); };
+    b.setters[name] = [field](void* self, const Value& v) { as<C>(self)->*field = number(v); };
+}
+
+/** The constructor's Vector2 argument `index`, copied in (the curve holds its points by value), or three's default. */
+Vector2 vector2Arg(const Args& a, size_t index, Store& store) {
+    return index < a.size() && a.at(index).kind != Value::Kind::Undefined ? store.ref<Vector2>(a.at(index), "Vector2")
+                                                                          : Vector2();
+}
+
+/** three's Curve.clone() for a curve over Vector2 control points: a new curve with its own copies. */
+template <typename C, typename Make>
+void cloneCurve2(ClassBinding& b, Make make) {
+    b.methods["clone"] = [make](void* self, const Args&, Store& store) {
+        auto copy = make(*as<C>(self));
+        copy->arcLengthDivisions = as<C>(self)->arcLengthDivisions;
+        return store.adopt(copy->type, copy);
+    };
+}
+
+void registerLineCurve(ClassBinding& b) {
+    registerCurve2<LineCurve>(b);
+    b.getters["isLineCurve"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<LineCurve>(vector2Arg(a, 0, store), vector2Arg(a, 1, store)));
+    };
+    bindPoint2<LineCurve>(b, "v1", &LineCurve::v1);
+    bindPoint2<LineCurve>(b, "v2", &LineCurve::v2);
+    cloneCurve2<LineCurve>(b, [](const LineCurve& c) { return std::make_shared<LineCurve>(c.v1, c.v2); });
+}
+
+void registerQuadraticBezierCurve(ClassBinding& b) {
+    registerCurve2<QuadraticBezierCurve>(b);
+    b.getters["isQuadraticBezierCurve"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<QuadraticBezierCurve>(
+            vector2Arg(a, 0, store), vector2Arg(a, 1, store), vector2Arg(a, 2, store)));
+    };
+    bindPoint2<QuadraticBezierCurve>(b, "v0", &QuadraticBezierCurve::v0);
+    bindPoint2<QuadraticBezierCurve>(b, "v1", &QuadraticBezierCurve::v1);
+    bindPoint2<QuadraticBezierCurve>(b, "v2", &QuadraticBezierCurve::v2);
+    cloneCurve2<QuadraticBezierCurve>(b, [](const QuadraticBezierCurve& c) {
+        return std::make_shared<QuadraticBezierCurve>(c.v0, c.v1, c.v2);
+    });
+}
+
+void registerCubicBezierCurve(ClassBinding& b) {
+    registerCurve2<CubicBezierCurve>(b);
+    b.getters["isCubicBezierCurve"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<CubicBezierCurve>(
+            vector2Arg(a, 0, store), vector2Arg(a, 1, store), vector2Arg(a, 2, store), vector2Arg(a, 3, store)));
+    };
+    bindPoint2<CubicBezierCurve>(b, "v0", &CubicBezierCurve::v0);
+    bindPoint2<CubicBezierCurve>(b, "v1", &CubicBezierCurve::v1);
+    bindPoint2<CubicBezierCurve>(b, "v2", &CubicBezierCurve::v2);
+    bindPoint2<CubicBezierCurve>(b, "v3", &CubicBezierCurve::v3);
+    cloneCurve2<CubicBezierCurve>(b, [](const CubicBezierCurve& c) {
+        return std::make_shared<CubicBezierCurve>(c.v0, c.v1, c.v2, c.v3);
+    });
+}
+
+// ArcCurve is an EllipseCurve with one radius: the same object, named ArcCurve (three's `type`).
+void registerEllipseCurve(ClassBinding& b, bool arc) {
+    registerCurve2<EllipseCurve>(b);
+    b.getters["isEllipseCurve"] = [](void*) { return Value::of(true); };
+    if (arc) b.getters["isArcCurve"] = [](void*) { return Value::of(true); };
+    constexpr double twoPi = 6.283185307179586;
+    if (arc) {
+        b.ctor = [](const Args& a, Store&) {
+            const double radius = optional(a, 2, 1);
+            auto curve = std::make_shared<EllipseCurve>(optional(a, 0, 0), optional(a, 1, 0), radius, radius,
+                                                        optional(a, 3, 0), optional(a, 4, twoPi), boolean(a, 5, false), 0);
+            curve->type = "ArcCurve";
+            return std::static_pointer_cast<void>(curve);
+        };
+    } else {
+        b.ctor = [](const Args& a, Store&) {
+            return std::static_pointer_cast<void>(std::make_shared<EllipseCurve>(
+                optional(a, 0, 0), optional(a, 1, 0), optional(a, 2, 1), optional(a, 3, 1), optional(a, 4, 0),
+                optional(a, 5, twoPi), boolean(a, 6, false), optional(a, 7, 0)));
+        };
+    }
+    bindNumber<EllipseCurve>(b, "aX", &EllipseCurve::aX);
+    bindNumber<EllipseCurve>(b, "aY", &EllipseCurve::aY);
+    bindNumber<EllipseCurve>(b, "xRadius", &EllipseCurve::xRadius);
+    bindNumber<EllipseCurve>(b, "yRadius", &EllipseCurve::yRadius);
+    bindNumber<EllipseCurve>(b, "aStartAngle", &EllipseCurve::aStartAngle);
+    bindNumber<EllipseCurve>(b, "aEndAngle", &EllipseCurve::aEndAngle);
+    bindNumber<EllipseCurve>(b, "aRotation", &EllipseCurve::aRotation);
+    b.getters["aClockwise"] = [](void* self) { return Value::of(as<EllipseCurve>(self)->aClockwise); };
+    b.setters["aClockwise"] = [](void* self, const Value& v) { as<EllipseCurve>(self)->aClockwise = flag(v); };
+    cloneCurve2<EllipseCurve>(b, [](const EllipseCurve& c) {
+        auto copy = std::make_shared<EllipseCurve>(c.aX, c.aY, c.xRadius, c.yRadius, c.aStartAngle, c.aEndAngle,
+                                                   c.aClockwise, c.aRotation);
+        copy->type = c.type;
+        return copy;
+    });
+}
+
+void registerSplineCurve(ClassBinding& b) {
+    registerCurve2<SplineCurve>(b);
+    b.getters["isSplineCurve"] = [](void*) { return Value::of(true); };
+    b.ctor = [](const Args& a, Store& store) {
+        return std::static_pointer_cast<void>(std::make_shared<SplineCurve>(
+            a.empty() || a.at(0).kind == Value::Kind::Undefined ? std::vector<Vector2>{} : vector2s(a.at(0), store)));
+    };
+    // ponytail: the spline holds its points by value, so `points` answers aliases that a reassignment of
+    // `points` leaves dangling; hold them as shared Vector2s if a game keeps the old ones.
+    b.members["points"] = [](void* self, const Args&, Store& store) {
+        std::vector<Value> points;
+        for (Vector2& point : as<SplineCurve>(self)->points) points.push_back(store.adoptAlias("Vector2", &point, self));
+        return Value::array(std::move(points));
+    };
+    b.setters["points"] = [](void* self, const Value& v, Store& store) {
+        as<SplineCurve>(self)->points = vector2s(v, store);
+    };
+    cloneCurve2<SplineCurve>(b, [](const SplineCurve& c) { return std::make_shared<SplineCurve>(c.points); });
+}
+
+/** A 2D curve argument, as the Curve2 it is: any 2D curve class, a Path or a Shape. */
+std::shared_ptr<Curve2> curve2Arg(Store& store, const Value& v) {
+    Object* found = store.find(v);
+    if (found == nullptr) throw Unsupported{"argument is not a 2D curve"};
+    const std::string& cls = found->cls;
+    if (cls == "LineCurve") return std::static_pointer_cast<LineCurve>(found->ptr);
+    if (cls == "QuadraticBezierCurve") return std::static_pointer_cast<QuadraticBezierCurve>(found->ptr);
+    if (cls == "CubicBezierCurve") return std::static_pointer_cast<CubicBezierCurve>(found->ptr);
+    if (cls == "EllipseCurve" || cls == "ArcCurve") return std::static_pointer_cast<EllipseCurve>(found->ptr);
+    if (cls == "SplineCurve") return std::static_pointer_cast<SplineCurve>(found->ptr);
+    if (cls == "Path" || cls == "CurvePath") return std::static_pointer_cast<Path>(found->ptr);
+    if (cls == "Shape") return std::static_pointer_cast<Shape>(found->ptr);
+    throw Unsupported{"argument is not a 2D curve (CurvePath holds 2D curves only)"};
+}
+
+/** A copy of a 2D curve with its own points, as three's Curve.clone() makes one. */
+std::shared_ptr<Curve2> cloneCurve2Value(const Curve2& curve);
+
+std::shared_ptr<Path> clonePath(const Path& source) {
+    std::shared_ptr<Path> copy;
+    if (const auto* shape = dynamic_cast<const Shape*>(&source)) {
+        auto shapeCopy = std::make_shared<Shape>();
+        for (const auto& hole : shape->holes) shapeCopy->holes.push_back(clonePath(*hole));
+        copy = shapeCopy;
+    } else {
+        copy = std::make_shared<Path>();
+    }
+    copy->type = source.type;
+    copy->autoClose = source.autoClose;
+    copy->currentPoint = source.currentPoint;
+    copy->arcLengthDivisions = source.arcLengthDivisions;
+    for (const auto& curve : source.curves) copy->curves.push_back(cloneCurve2Value(*curve));
+    return copy;
+}
+
+std::shared_ptr<Curve2> cloneCurve2Value(const Curve2& curve) {
+    std::shared_ptr<Curve2> copy;
+    if (const auto* path = dynamic_cast<const Path*>(&curve)) return clonePath(*path);
+    if (const auto* c = dynamic_cast<const LineCurve*>(&curve)) copy = std::make_shared<LineCurve>(c->v1, c->v2);
+    else if (const auto* c = dynamic_cast<const QuadraticBezierCurve*>(&curve))
+        copy = std::make_shared<QuadraticBezierCurve>(c->v0, c->v1, c->v2);
+    else if (const auto* c = dynamic_cast<const CubicBezierCurve*>(&curve))
+        copy = std::make_shared<CubicBezierCurve>(c->v0, c->v1, c->v2, c->v3);
+    else if (const auto* c = dynamic_cast<const EllipseCurve*>(&curve))
+        copy = std::make_shared<EllipseCurve>(c->aX, c->aY, c->xRadius, c->yRadius, c->aStartAngle, c->aEndAngle,
+                                              c->aClockwise, c->aRotation);
+    else if (const auto* c = dynamic_cast<const SplineCurve*>(&curve)) copy = std::make_shared<SplineCurve>(c->points);
+    else throw Unsupported{"cannot clone a " + curve.type};
+    copy->type = curve.type;
+    copy->arcLengthDivisions = curve.arcLengthDivisions;
+    return copy;
+}
+
+// The CurvePath surface (Curve's methods over Vector2, the curve list, add, the length caches) that Path and
+// Shape inherit in three. Path's drawing commands are registered after it, and answer the same names themselves.
+template <class P>
+void bindCurvePath(ClassBinding& b) {
+    registerCurve2<P>(b);
+    b.getters["autoClose"] = [](void* self) { return Value::of(as<P>(self)->autoClose); };
+    b.setters["autoClose"] = [](void* self, const Value& v) { as<P>(self)->autoClose = flag(v); };
+    b.members["curves"] = [](void* self, const Args&, Store& store) {
+        std::vector<Value> curves;
+        for (const auto& curve : as<P>(self)->curves) curves.push_back(store.share(curve->type, curve));
+        return Value::array(std::move(curves));
+    };
+    b.getters["cacheLengths"] = [](void* self) {
+        const auto& cache = as<P>(self)->cachedCurveLengths();
+        return cache.empty() ? Value{} : Value::list(cache);
+    };
+    b.methods["add"] = [](void* self, const Args& a, Store& store) {
+        as<P>(self)->curves.push_back(curve2Arg(store, a.at(0)));
+        return Value{};
+    };
+    b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        auto copy = clonePath(*as<P>(self));
+        return store.adopt(copy->type, copy);
+    };
+    // three answers null past the end of the path (and for an empty one); Path::getPoint refuses it.
+    b.methods["getPoint"] = [](void* self, const Args& a, Store& store) {
+        try {
+            return vector2Answer(as<P>(self)->getPoint(number(a.at(0))), a, 1, store);
+        } catch (const std::out_of_range&) {
+            return Value{};
+        }
+    };
+    b.methods["getCurveLengths"] = [](void* self, const Args&, Store&) { return numbers(as<P>(self)->getCurveLengths()); };
+    // Curve.getLengths reads getPoint(0) first, which three answers null for an empty path: with no division
+    // to walk it still answers [0]; with one it throws on that null, as the refusal here does.
+    b.methods["getLengths"] = [](void* self, const Args& a, Store&) {
+        const auto* path = as<P>(self);
+        const double divisions = optional(a, 0, path->arcLengthDivisions);
+        if (path->curves.empty() && !(divisions >= 1)) return numbers(std::vector<double>{0});
+        return numbers(path->getLengths(divisions));
+    };
+    b.methods["getPoints"] = [](void* self, const Args& a, Store& store) {
+        return vector2List(as<P>(self)->getPoints(optional(a, 0, 12)), store);
+    };
+    b.methods["getSpacedPoints"] = [](void* self, const Args& a, Store& store) {
+        // three pushes null for a point past the path, so an empty path answers nulls, not a refusal.
+        const auto* path = as<P>(self);
+        const double divisions = optional(a, 0, 40);
+        std::vector<Value> out;
+        for (double i = 0; i <= divisions; i += 1) {
+            try {
+                out.push_back(store.adopt("Vector2", std::make_shared<Vector2>(path->getPoint(i / divisions))));
+            } catch (const std::out_of_range&) {
+                out.push_back(Value{});
+            }
+        }
+        if (path->autoClose && !out.empty()) out.push_back(out.front());
+        return Value::array(std::move(out));
+    };
+}
+
+// three's CurvePath over 2D curves: the engine's Path without the drawing commands. A 3D curve is refused by
+// name; three's own CurvePath accepts both.
+void registerCurvePath(ClassBinding& b) {
+    bindCurvePath<Path>(b);
+    b.ctor = [](const Args&, Store&) {
+        auto path = std::make_shared<Path>();
+        path->type = "CurvePath";
+        return std::static_pointer_cast<void>(path);
+    };
+    b.methods["closePath"] = [](void* self, const Args&, Store&) {
+        if (as<Path>(self)->curves.empty()) throw Unsupported{"closePath on a path with no curves"};
+        as<Path>(self)->closePath();
+        return chain();
+    };
+}
+
 /** One Shape, or an array of them, as ShapeGeometry and ExtrudeGeometry take; none is three's default. */
 std::vector<std::shared_ptr<Shape>> shapesArg(const Args& a, Store& store, bool& asArray, std::vector<Vector2> fallback) {
     asArray = false;
@@ -1248,6 +1643,15 @@ void registerGeometryBindings(Registry& classes) {
     classes["Vector4"].methods["fromBufferAttribute"] = [read](void* self, const Args& a, Store& store) {
         auto& v = *static_cast<Vector4*>(self);
         v.x = read(store, a, 0), v.y = read(store, a, 1), v.z = read(store, a, 2), v.w = read(store, a, 3);
+        return chain();
+    };
+    classes["Triangle"].methods["setFromAttributeAndIndices"] = [read](void* self, const Args& a, Store& store) {
+        auto& triangle = *static_cast<Triangle*>(self);
+        for (int i = 0; i < 3; ++i) {
+            Vector3& corner = i == 0 ? triangle.a : (i == 1 ? triangle.b : triangle.c);
+            const Args item{a.at(0), a.at(1 + i)};
+            corner.x = read(store, item, 0), corner.y = read(store, item, 1), corner.z = read(store, item, 2);
+        }
         return chain();
     };
     classes["Box3"].methods["setFromBufferAttribute"] = [](void* self, const Args& a, Store& store) {
@@ -1308,6 +1712,15 @@ void registerGeometryBindings(Registry& classes) {
     registerGeometryGenerators(classes);
     registerCatmullRomCurve3(classes["CatmullRomCurve3"]);
     registerQuadraticBezierCurve3(classes["QuadraticBezierCurve3"]);
+    registerLineCurve3(classes["LineCurve3"]);
+    registerCubicBezierCurve3(classes["CubicBezierCurve3"]);
+    registerLineCurve(classes["LineCurve"]);
+    registerQuadraticBezierCurve(classes["QuadraticBezierCurve"]);
+    registerCubicBezierCurve(classes["CubicBezierCurve"]);
+    registerEllipseCurve(classes["EllipseCurve"], false);
+    registerEllipseCurve(classes["ArcCurve"], true);
+    registerSplineCurve(classes["SplineCurve"]);
+    registerCurvePath(classes["CurvePath"]);
     registerPath<Path>(classes["Path"]);
     registerShape(classes["Shape"]);
     ClassBinding& shapeGeometry = classes["ShapeGeometry"];
