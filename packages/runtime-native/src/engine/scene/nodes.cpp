@@ -258,6 +258,23 @@ uint32_t BatchedMesh::instanceCount() const {
     return uint32_t(instances_.size() - freeInstances_.size());
 }
 
+void BatchedMesh::copyBatch(const BatchedMesh& source) {
+    if (source.maxInstanceCount != maxInstanceCount || source.maxVertexCount != maxVertexCount ||
+        source.maxIndexCount != maxIndexCount)
+        throw std::runtime_error("THREE.BatchedMesh: copy needs the same maximum instance, vertex and index counts.");
+    geometries_.clear();
+    for (const auto& geometry : source.geometries_) geometries_.push_back(geometry->clone());
+    instances_ = source.instances_;
+    freeInstances_ = source.freeInstances_;
+    nextVertex_ = source.nextVertex_;
+    nextIndex_ = source.nextIndex_;
+    colored_ = source.colored_;
+    perObjectFrustumCulled = source.perObjectFrustumCulled;
+    sortObjects = source.sortObjects;
+    batches_.clear();
+    dirty_ = true;
+}
+
 const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {
     if (dirty_) {
         // One instanced mesh per geometry, sized to its drawn instances; rebuilt only after a change.

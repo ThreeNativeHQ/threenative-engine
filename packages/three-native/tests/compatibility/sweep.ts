@@ -176,6 +176,7 @@ const SHAPES: Record<string, readonly IVariant[]> = {
   ],
   Sphere: [variant("Sphere", (ns) => neu(ns, "Sphere", neu(ns, "Vector3"), 1))],
   Plane: [variant("Plane", (ns) => neu(ns, "Plane", neu(ns, "Vector3", 0, 1, 0), 0))],
+  Frustum: [variant("Frustum", (ns) => neu(ns, "Frustum"))],
   Ray: [variant("Ray", (ns) => neu(ns, "Ray", neu(ns, "Vector3"), neu(ns, "Vector3", 0, 0, -1)))],
   Line3: [of("Line3")],
   Triangle: [of("Triangle")],
@@ -578,6 +579,26 @@ export function runCases(
 
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The ratchet: a gap the baseline does not list is new; a listed gap whose case ran and passed is
+ * fixed. A listed gap whose case no longer runs (a catalog type the generator cannot build) is
+ * neither: it is reported as unrun, so a case that vanished cannot pass as a fix.
+ */
+export function compareBaseline(
+  known: readonly string[],
+  gaps: readonly { id: string; detail: string }[],
+  ran: ReadonlySet<string>,
+): { fresh: { id: string; detail: string }[]; fixed: string[]; unrun: string[] } {
+  const listed = new Set(known);
+  const found = new Set(gaps.map((gap) => gap.id));
+  const cleared = known.filter((id) => !found.has(id));
+  return {
+    fresh: gaps.filter((gap) => !listed.has(gap.id)),
+    fixed: cleared.filter((id) => ran.has(id)),
+    unrun: cleared.filter((id) => !ran.has(id)),
+  };
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const modulePath = argv[0];
   if (modulePath === undefined || modulePath.startsWith("--"))
@@ -651,14 +672,14 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const check = flag("--check");
   if (check !== null) {
-    const known = new Set(JSON.parse(readFileSync(check, "utf8")) as string[]);
-    const found = new Set(gaps.map((gap) => gap.id));
-    const fresh = gaps.filter((gap) => !known.has(gap.id));
-    const fixed = [...known].filter((id) => !found.has(id));
+    const known = JSON.parse(readFileSync(check, "utf8")) as string[];
+    const { fresh, fixed, unrun } = compareBaseline(known, gaps, new Set(cases.map((c) => c.id)));
     for (const gap of fresh) process.stderr.write(`TN_SWEEP_NEW_GAP ${gap.id}: ${gap.detail}\n`);
     for (const id of fixed)
       process.stderr.write(`TN_SWEEP_FIXED ${id}: remove it from the baseline\n`);
-    if (fresh.length > 0 || fixed.length > 0) return 1;
+    for (const id of unrun)
+      process.stderr.write(`TN_SWEEP_UNRUN ${id}: the sweep no longer runs this case\n`);
+    if (fresh.length > 0 || fixed.length > 0 || unrun.length > 0) return 1;
     process.stdout.write("TN_SWEEP_OK\n");
   }
   return 0;

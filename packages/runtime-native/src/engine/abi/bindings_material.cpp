@@ -131,6 +131,13 @@ void registerMaterialBase(ClassBinding& b) {
     b.getters["type"] = [](void* self) { return string(std::string(as<Material>(self)->typeName())); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<Material>(self)->id)); };
     b.getters["uuid"] = [](void* self) { return string(as<Material>(self)->uuid); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->version())); };
+    b.setters["version"] = [](void* self, const Value& v) {
+        const double version = number(v);
+        if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
+            throw Unsupported{"version must be an integer from 0 to 4294967295"};
+        as<Material>(self)->setVersion(static_cast<uint32_t>(version));
+    };
     b.getters["name"] = [](void* self) { return string(as<Material>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};
@@ -806,6 +813,12 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
         as<Texture>(self)->name = v.text;
     };
     b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->version())); };
+    b.setters["version"] = [](void* self, const Value& v) {
+        const double version = number(v);
+        if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
+            throw Unsupported{"version must be an integer from 0 to 4294967295"};
+        as<Texture>(self)->setVersion(static_cast<uint32_t>(version));
+    };
     // three's Texture.dispose(): the renderer frees the GPU copy; the texture stays usable and uploads again.
     b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value{}; };
     // three's Texture extends EventDispatcher and dispatches `dispose`.

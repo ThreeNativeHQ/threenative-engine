@@ -2863,4 +2863,148 @@ if (runtime.tsl !== undefined) {
     "Object3D, AnimationClip and Texture class statics match three@0.187",
   );
 }
+// PRD-960 lane E: Object3D.pivot reads null until set and takes a Vector3, Fog.name, AnimationClip's clone,
+// optimize, trim, validate, resetDuration and writable duration, writable texture and material `version`,
+// Object3D.intersectsFrustum and BatchedMesh.clone. The same calls run on pinned three and on the engine.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  type Ctor = new (...args: unknown[]) => Dyn;
+  const names = [
+    "AnimationClip",
+    "BatchedMesh",
+    "BoxGeometry",
+    "DataTexture",
+    "Fog",
+    "FogExp2",
+    "Frustum",
+    "Group",
+    "Matrix4",
+    "Mesh",
+    "MeshStandardMaterial",
+    "NumberKeyframeTrack",
+    "PerspectiveCamera",
+    "Scene",
+    "Sprite",
+    "SpriteMaterial",
+    "Texture",
+    "Vector3",
+  ];
+  const web = (await bindWebEngine(createTnAbi, names)) as Record<string, Ctor>;
+  const upstream = (await import(
+    pathToFileURL(
+      createRequire(path.join(import.meta.dirname, "../../core/package.json")).resolve(
+        "three/webgpu",
+      ),
+    ).href
+  )) as Record<string, Ctor>;
+  const probe = (K: Record<string, Ctor>): string => {
+    const T = (name: string) => K[name] as Ctor;
+    const out: unknown[] = [];
+    const round = (list: ArrayLike<number>): number[] =>
+      Array.from(list, (n) => Math.round(n * 1e6) / 1e6);
+    // pivot: null until set, then a Vector3 the matrix honours.
+    for (const make of [
+      () => new (T("Group"))(),
+      () => new (T("Mesh"))(new (T("BoxGeometry"))(), new (T("MeshStandardMaterial"))()),
+      () => new (T("Scene"))(),
+    ]) {
+      const node = make();
+      const before = node.pivot;
+      node.rotation.y = 1;
+      node.updateMatrix();
+      const plain = round(node.matrix.elements);
+      node.pivot = new (T("Vector3"))(1, 2, 3);
+      const set = [node.pivot.x, node.pivot.y, node.pivot.z];
+      node.updateMatrix();
+      const pivoted = round(node.matrix.elements);
+      node.pivot.set(4, 5, 6);
+      node.updateMatrix();
+      const moved = [round(node.matrix.elements), node.pivot.x, node.pivot.z];
+      node.pivot = null;
+      node.updateMatrix();
+      out.push([before, plain, set, pivoted, moved, node.pivot, round(node.matrix.elements)]);
+    }
+    // Fog.name.
+    for (const fog of [new (T("Fog"))(0x808080, 1, 100), new (T("FogExp2"))(0x808080, 0.01)]) {
+      const first = fog.name;
+      fog.name = "haze";
+      out.push([first, fog.name, fog.clone().name]);
+    }
+    // AnimationClip.
+    const track = (times: number[], values: number[]) =>
+      new (T("NumberKeyframeTrack"))(".x", times, values);
+    const shape = (clip: Dyn) => [
+      clip.name,
+      clip.duration,
+      clip.blendMode,
+      clip.tracks.map((t: Dyn) => [round(t.times), round(t.values)]),
+    ];
+    const clip = new (T("AnimationClip"))("walk", -1, [
+      track([0, 1, 2, 3, 4], [0, 0, 0, 1, 1]),
+      track([0, 2, 4], [5, 6, 7]),
+    ]);
+    clip.userData = { tag: { deep: 1 } };
+    const copy = clip.clone();
+    clip.userData.tag.deep = 2;
+    out.push([shape(copy), copy.userData, copy.validate()]);
+    out.push([clip.optimize() === clip, shape(clip), clip.validate()]);
+    clip.duration = 1.5;
+    out.push([clip.duration, clip.trim() === clip, shape(clip)]);
+    clip.duration = 99;
+    out.push([clip.resetDuration() === clip, clip.duration]);
+    // Texture, DataTexture and material `version` are plain counters.
+    const data = new (T("DataTexture"))(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    for (const subject of [new (T("Texture"))(), data, new (T("MeshStandardMaterial"))()]) {
+      subject.version = 7;
+      const written = subject.version;
+      subject.needsUpdate = true;
+      out.push([written, subject.version]);
+    }
+    // Object3D.intersectsFrustum.
+    const camera = new (T("PerspectiveCamera"))(60, 1, 0.1, 100);
+    camera.updateMatrixWorld();
+    const frustum = new (T("Frustum"))().setFromProjectionMatrix(
+      new (T("Matrix4"))().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    const sprite = new (T("Sprite"))(new (T("SpriteMaterial"))());
+    sprite.position.set(0, 0, 50);
+    sprite.updateMatrixWorld();
+    const hits: boolean[] = [new (T("Group"))().intersectsFrustum(frustum)];
+    for (const z of [-5, 50, -500]) {
+      const mesh = new (T("Mesh"))(new (T("BoxGeometry"))(), new (T("MeshStandardMaterial"))());
+      mesh.position.set(0, 0, z);
+      mesh.updateMatrixWorld();
+      hits.push(mesh.intersectsFrustum(frustum));
+    }
+    hits.push(sprite.intersectsFrustum(frustum));
+    out.push(hits);
+    // BatchedMesh.clone keeps geometries and instances.
+    const batched = new (T("BatchedMesh"))(4, 64, 128, new (T("MeshStandardMaterial"))());
+    const geometry = batched.addGeometry(new (T("BoxGeometry"))());
+    const first = batched.addInstance(geometry);
+    batched.addInstance(geometry);
+    batched.setMatrixAt(first, new (T("Matrix4"))().makeTranslation(3, 0, 0));
+    batched.setVisibleAt(1, false);
+    batched.position.set(1, 2, 3);
+    for (const cloned of [batched.clone(), batched.clone(false)]) {
+      const matrix = new (T("Matrix4"))();
+      cloned.getMatrixAt(first, matrix);
+      out.push([
+        cloned.maxInstanceCount,
+        cloned.instanceCount,
+        cloned.getVisibleAt(0),
+        cloned.getVisibleAt(1),
+        round(matrix.elements),
+        cloned.position.y,
+        cloned !== batched,
+      ]);
+    }
+    return JSON.stringify(out);
+  };
+  const [got, want] = [probe(web), probe(upstream)];
+  check(
+    got === want,
+    `pivot, Fog.name, AnimationClip, version, intersectsFrustum and BatchedMesh.clone equal three's:\nweb   ${got}\nthree ${want}`,
+  );
+}
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

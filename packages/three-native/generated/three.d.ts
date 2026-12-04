@@ -58,11 +58,21 @@ export type AnimationActionLoopStyles = (typeof AnimationActionLoopStyles)[keyof
 export declare class AnimationClip {
 constructor();
 blendMode: number;
-readonly duration: number;
+duration: number;
 readonly name: string;
 readonly tracks: Array<{ name: string; times: number[]; values: number[]; ValueTypeName: string }>;
 
   toJSON(): { name: string; duration: number; tracks: Array<{ name: string; times: number[]; values: number[]; interpolation?: number; type: string }>; blendMode: number };
+
+  clone(): this;
+
+  optimize(): AnimationClip;
+
+  resetDuration(): AnimationClip;
+
+  trim(): AnimationClip;
+
+  validate(): boolean;
 }
 
 /** Catalog supported: three/AnimationMixer. */
@@ -1154,6 +1164,7 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -1527,6 +1538,7 @@ wireframe: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+version: number;
 
   setValues(values?: MeshBasicMaterialParameters): void;
 
@@ -1593,6 +1605,7 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -1685,6 +1698,7 @@ wireframe: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+version: number;
 
   setValues(values?: MeshStandardMaterialParameters): void;
 
@@ -1770,6 +1784,7 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -1902,6 +1917,7 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -1955,6 +1971,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog supported: three/Object3D. */
@@ -2080,6 +2102,8 @@ readonly revision: number;
   hasEventListener(type: string, listener: EventListener): boolean;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
+
+  intersectsFrustum(frustum: Frustum): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/ObjectSpaceNormalMap. */
@@ -2312,6 +2336,7 @@ visible: boolean;
 color: Color;
 map: Texture | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -2404,6 +2429,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/QuaternionLike. */
@@ -2814,6 +2845,7 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -2941,7 +2973,7 @@ magFilter: MagnificationTextureFilter;
 minFilter: MinificationTextureFilter;
 name: string;
 rotation: number;
-readonly version: number;
+version: number;
 wrapS: Wrapping;
 wrapT: Wrapping;
 readonly offset: Vector2;
@@ -3488,6 +3520,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/WebGLCoordinateSystem. */
@@ -3575,6 +3613,7 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
@@ -3628,6 +3667,7 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 

@@ -235,7 +235,7 @@
         {
           "name": "duration",
           "type": "number",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -268,6 +268,71 @@
             {
               "parameters": [],
               "returns": "{ name: string; duration: number; tracks: Array<{ name: string; times: number[]; values: number[]; interpolation?: number; type: string }>; blendMode: number }"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clone",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "optimize",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "AnimationClip"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "resetDuration",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "AnimationClip"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "trim",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "AnimationClip"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "validate",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "boolean"
             }
           ],
           "status": {
@@ -6618,8 +6683,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -6717,8 +6781,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -8671,6 +8734,15 @@
         {
           "name": "alphaToCoverage",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "version",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -12070,6 +12142,15 @@
             "kind": "partial",
             "gaps": ["native-not-bound"]
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -12603,6 +12684,15 @@
         {
           "name": "alphaToCoverage",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "version",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -13487,6 +13577,15 @@
             "kind": "partial",
             "gaps": ["native-not-bound"]
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -14191,6 +14290,15 @@
         {
           "name": "alphaToCoverage",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "version",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -14960,6 +15068,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -15260,6 +15377,56 @@
                 }
               ],
               "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "optimize",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "trim",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "startTime",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "endTime",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "validate",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "boolean"
             }
           ],
           "status": {
@@ -15587,8 +15754,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -16727,6 +16893,25 @@
                 }
               ],
               "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "intersectsFrustum",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "frustum",
+                  "type": "Frustum",
+                  "optional": false
+                }
+              ],
+              "returns": "boolean"
             }
           ],
           "status": {
@@ -18763,6 +18948,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -19647,6 +19841,56 @@
                 }
               ],
               "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "optimize",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "trim",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "startTime",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "endTime",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "validate",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "boolean"
             }
           ],
           "status": {
@@ -22228,6 +22472,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -22989,7 +23242,7 @@
         {
           "name": "version",
           "type": "number",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -27958,6 +28211,56 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "optimize",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "trim",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "startTime",
+                  "type": "number",
+                  "optional": false
+                },
+                {
+                  "name": "endTime",
+                  "type": "number",
+                  "optional": false
+                }
+              ],
+              "returns": "this"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "validate",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "boolean"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },
@@ -29355,6 +29658,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -29788,6 +30100,15 @@
         {
           "name": "alphaToCoverage",
           "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "version",
+          "type": "number",
           "mutable": true,
           "lifetime": "owned",
           "status": {

@@ -501,6 +501,11 @@ std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& er
     if (kind == "Scene") return std::make_shared<Scene>();
     if (kind == "Mesh") return std::make_shared<Mesh>();
     if (kind == "InstancedMesh") return std::make_shared<InstancedMesh>(nullptr, nullptr, 0);
+    if (kind == "BatchedMesh") {
+        const auto& batched = static_cast<const BatchedMesh&>(source);
+        return std::make_shared<BatchedMesh>(batched.maxInstanceCount, batched.maxVertexCount, batched.maxIndexCount,
+                                             batched.material);
+    }
     if (kind == "Line") return std::make_shared<Line>();
     if (kind == "LineSegments") return std::make_shared<LineSegments>();
     if (kind == "LineLoop") return std::make_shared<LineLoop>();
@@ -558,6 +563,16 @@ bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::s
             dstInst->boundingBox = srcInst->boundingBox ? std::make_shared<Box3>(*srcInst->boundingBox) : nullptr;
             dstInst->boundingSphere =
                 srcInst->boundingSphere ? std::make_shared<Sphere>(*srcInst->boundingSphere) : nullptr;
+        }
+    }
+    if (auto* dstBatched = dynamic_cast<BatchedMesh*>(&target)) {
+        if (const auto* srcBatched = dynamic_cast<const BatchedMesh*>(&source)) {
+            try {
+                dstBatched->copyBatch(*srcBatched);
+            } catch (const std::exception& refusal) {
+                error = refusal.what();
+                return false;
+            }
         }
     }
     if (auto* dstSkinned = dynamic_cast<SkinnedMesh*>(&target)) {

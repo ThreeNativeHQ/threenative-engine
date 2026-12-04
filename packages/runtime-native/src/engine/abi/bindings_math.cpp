@@ -1571,26 +1571,12 @@ void registerFrustum(ClassBinding& b) {
     // against the planes. An InstancedMesh answers for its own instances' sphere, like three's
     // `object.boundingSphere`; any other mesh for its geometry's. Core's world cull calls it (PRD-762).
     b.methods["intersectsObject"] = [](void* self, const Args& a, Store& d) {
-        Object3D& object = objectArg(d, a.at(0));
-        Sphere sphere;
-        if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
-            if (instanced->boundingSphere == nullptr) instanced->computeBoundingSphere();
-            sphere = *instanced->boundingSphere;
-        } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh != nullptr && mesh->geometry != nullptr) {
-            if (mesh->geometry->boundingSphere == nullptr) mesh->geometry->computeBoundingSphere();
-            sphere = *mesh->geometry->boundingSphere;
-        } else {
-            throw Unsupported{"Frustum.intersectsObject: expected a mesh with a geometry"};
-        }
-        sphere.applyMatrix4(object.matrixWorld);
-        return Value::of(as<Frustum>(self)->intersectsSphere(sphere));
+        return Value::of(frustumIntersectsObject(*as<Frustum>(self), objectArg(d, a.at(0))));
     };
     b.methods["intersectsSprite"] = [](void* self, const Args& a, Store& d) {
         auto* sprite = dynamic_cast<Sprite*>(&objectArg(d, a.at(0)));
         if (sprite == nullptr) throw Unsupported{"Frustum.intersectsSprite: expected a Sprite"};
-        Sphere sphere(Vector3(0, 0, 0), 0.7071067811865476 + Vector2(0.5, 0.5).distanceTo(sprite->center));
-        sphere.applyMatrix4(sprite->matrixWorld);
-        return Value::of(as<Frustum>(self)->intersectsSphere(sphere));
+        return Value::of(frustumIntersectsSprite(*as<Frustum>(self), *sprite));
     };
     for (int i = 0; i < 6; ++i) {
         const std::string prefix = "planes." + std::to_string(i) + ".";
@@ -1609,6 +1595,27 @@ void registerFrustum(ClassBinding& b) {
 }
 
 }  // namespace
+
+bool frustumIntersectsObject(const Frustum& frustum, Object3D& object) {
+    Sphere sphere;
+    if (auto* instanced = dynamic_cast<InstancedMesh*>(&object)) {
+        if (instanced->boundingSphere == nullptr) instanced->computeBoundingSphere();
+        sphere = *instanced->boundingSphere;
+    } else if (auto* mesh = dynamic_cast<Mesh*>(&object); mesh != nullptr && mesh->geometry != nullptr) {
+        if (mesh->geometry->boundingSphere == nullptr) mesh->geometry->computeBoundingSphere();
+        sphere = *mesh->geometry->boundingSphere;
+    } else {
+        throw Unsupported{"Frustum.intersectsObject: expected a mesh with a geometry"};
+    }
+    sphere.applyMatrix4(object.matrixWorld);
+    return frustum.intersectsSphere(sphere);
+}
+
+bool frustumIntersectsSprite(const Frustum& frustum, Sprite& sprite) {
+    Sphere sphere(Vector3(0, 0, 0), 0.7071067811865476 + Vector2(0.5, 0.5).distanceTo(sprite.center));
+    sphere.applyMatrix4(sprite.matrixWorld);
+    return frustum.intersectsSphere(sphere);
+}
 
 void setColorRepresentation(Color& color, const Value& value, Store& store) {
     if (value.kind == Value::Kind::Ref) color.copy(store.ref<Color>(value, "Color"));

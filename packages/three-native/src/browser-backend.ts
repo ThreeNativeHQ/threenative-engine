@@ -956,7 +956,8 @@ export function defineBrowserClasses(
     // them on the web too: core's node-twin copy loops and "dispose every texture" rely on that.
     const materialClass = name.endsWith("Material");
     const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
-    const hasUserData = graphNode || binding.methods.includes("dispose");
+    const hasUserData =
+      graphNode || binding.methods.includes("dispose") || name === "AnimationClip";
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
     const engineClass = class {

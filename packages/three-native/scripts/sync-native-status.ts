@@ -277,6 +277,31 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
   "Vector2.toArray": [{ parameters: [], returns: "number[]" }],
   // The native Sprite shares Mesh's morph storage and binding surface.
   "Sprite.updateMorphTargets": [{ parameters: [], returns: "void" }],
+  // @types/three types the frustum as `Frustum | FrustumArray` and the track as `KeyframeTrack`; the catalog
+  // publishes neither FrustumArray nor the KeyframeTrack base, so the binding's own types stand in.
+  "Object3D.intersectsFrustum": [
+    {
+      parameters: [{ name: "frustum", type: "Frustum", optional: false }],
+      returns: "boolean",
+    },
+  ],
+  ...Object.fromEntries(
+    ["NumberKeyframeTrack", "QuaternionKeyframeTrack", "VectorKeyframeTrack"].flatMap((owner) => [
+      [
+        `${owner}.trim`,
+        [
+          {
+            parameters: [
+              { name: "startTime", type: "number", optional: false },
+              { name: "endTime", type: "number", optional: false },
+            ],
+            returns: "this",
+          },
+        ],
+      ],
+      [`${owner}.optimize`, [{ parameters: [], returns: "this" }]],
+    ]),
+  ),
 };
 
 /**

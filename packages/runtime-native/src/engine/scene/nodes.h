@@ -237,6 +237,9 @@ class BatchedMesh : public Mesh {
     /** three's instanceCount: the active instances. */
     [[nodiscard]] uint32_t instanceCount() const;
 
+    /** three's BatchedMesh.copy: geometries, instances and flags of `source`, which must reserve the same buffer sizes. */
+    void copyBatch(const BatchedMesh& source);
+
     /** The per-geometry instanced meshes the renderer draws, rebuilt after an instance changed. */
     const std::vector<std::shared_ptr<InstancedMesh>>& drawBatches();
 
