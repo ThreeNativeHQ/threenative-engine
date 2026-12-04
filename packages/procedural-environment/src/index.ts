@@ -49,6 +49,8 @@ import {
   mechanismAccent,
   mechanismModules,
 } from "./mechanisms.js";
+import type { IBakeNarvaOptions } from "./narva-kit.js";
+import { buildNarva, narvaKind, narvaModules, resolveNarva } from "./narva.js";
 import {
   type IBakePickupOptions,
   buildPickup,
@@ -94,6 +96,7 @@ export type { IBakeCityOptions } from "./city.js";
 export type { IBakeDesertCourtyardOptions, CourtyardFinish } from "./desert-courtyard.js";
 export type { IBakeFrontierOptions } from "./frontier.js";
 export type { IBakeCargoShipOptions } from "./cargo-ship.js";
+export type { IBakeNarvaOptions, NarvaSeason, NarvaSlot, NarvaState } from "./narva-kit.js";
 export type { IBakeLogisticsOptions } from "./logistics.js";
 export type { IBakeMechanismOptions } from "./mechanisms.js";
 export type { IBakePickupOptions } from "./pickups.js";
@@ -691,6 +694,7 @@ export type EnvironmentKind =
   | "logistics"
   | "workshop"
   | "tavern"
+  | typeof narvaKind
   | "desert-courtyard"
   | typeof cargoShipKind;
 
@@ -732,6 +736,7 @@ const KINDS: readonly EnvironmentKind[] = [
   "tavern",
   courtyardId,
   cargoShipKind,
+  narvaKind,
 ];
 
 /**
@@ -904,6 +909,16 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
       bake: `bakeCargoShip({ module: "${cargoShipKind}-${id}", out: "assets/cargo-ship" })`,
     }),
   );
+  const narva = narvaModules.map(
+    ({ id, name, category }): IEnvironmentElement => ({
+      id: `${narvaKind}-${id}`,
+      name,
+      kind: narvaKind,
+      biomes: [],
+      category,
+      bake: `bakeNarva({ module: "${narvaKind}-${id}", out: "assets/narva" })`,
+    }),
+  );
   const elements = [
     ...plants,
     ...rocks,
@@ -919,6 +934,7 @@ export function environmentElements(filter: IEnvironmentFilter = {}): IEnvironme
     ...tavern,
     ...courtyard,
     ...cargoShip,
+    ...narva,
   ];
   return elements.filter((element) => {
     if (biome !== undefined && !element.biomes.includes(biome.id)) return false;
@@ -1706,6 +1722,26 @@ export async function bakeCargoShip(options: IBakeCargoShipOptions): Promise<IEn
     await buildCargoShip(kit.id, { ...options, ...kit }),
     options.out,
     kit.filename.replace(/\.glb$/u, `${variant}.glb`),
+    options.materials,
+    true,
+  );
+}
+
+/**
+ * Bake original Baltic riverside city modules, from panel apartments to bridge, fortress and rail.
+ * @situation build an editable realistic Baltic riverside city with panel apartment bays, streets, a limestone fortress, shops, bridge spans, embankments and rail yard
+ * @situation bake intact, damaged or collapsed concrete apartment blocks and winter asphalt street tiles
+ * @constraint metres, +Y up, +Z front; 40 metre road, bridge and track pitch with named connectors; translate a bridge by its deck height to meet raised approaches
+ * @constraint use matching carriageway width, elevation and tile alignment on each connected road or bridge piece; material finishes preserve geometry and anchors
+ * @requires npm i -D @threenative/procedural-environment
+ * @example await bakeNarva({ module: "narva-apartment", floors: 7, state: "damaged", out: "assets/narva" });
+ */
+export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmentBake[]> {
+  const recipe = resolveNarva(options);
+  return writeStaticKit(
+    await buildNarva(recipe),
+    options.out,
+    recipe.filename,
     options.materials,
     true,
   );

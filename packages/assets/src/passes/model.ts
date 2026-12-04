@@ -912,6 +912,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
               quality: options.textures?.quality ?? null,
             },
     },
+    cacheKey: "embedded-texture-budget-v1",
     name: "model",
     // A mobile compile replaces these two decoder-backed sub-passes in the effective options;
     // geometry rewrites and shared-image emission remain plain glTF and stay enabled there.

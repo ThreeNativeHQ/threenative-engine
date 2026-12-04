@@ -1245,6 +1245,8 @@ describe("createRenderer", () => {
 
   it("reports TN_RENDERER_FALLBACK when WebGPURenderer initializes with WebGLBackend internally", async () => {
     const canvas = testCanvas();
+    const setAttribute = vi.fn();
+    Object.assign(canvas, { setAttribute });
     const lines: string[] = [];
     vi.stubGlobal("navigator", { gpu: {} });
     try {
@@ -1252,7 +1254,13 @@ describe("createRenderer", () => {
         canvas,
         report: (line) => lines.push(line),
         webgpuFactory: () => ({
-          backend: { isWebGLBackend: true },
+          backend: {
+            isWebGLBackend: true,
+            gl: {
+              getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 0x9246 }),
+              getParameter: () => "ANGLE (Google, SwiftShader Device (Subzero))",
+            },
+          },
           domElement: canvas,
           init: async () => undefined,
           render: () => undefined,
@@ -1260,12 +1268,43 @@ describe("createRenderer", () => {
         }),
       });
       expect(renderer.kind).toBe("webgpu");
+      expect(setAttribute).toHaveBeenCalledWith("data-engine", "three.js webgl2");
+      expect(renderer.softwareAdapter).toBe("ANGLE (Google, SwiftShader Device (Subzero))");
+      expect(renderer.gpuClass?.class).toBe("software");
+      expect(lines).toContainEqual(expect.stringMatching(/^TN_GPU_CLASS:/u));
       expect(lines).toContain(
         "TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: WebGPU not available; using WebGPURenderer WebGL2 backend",
       );
       renderer.dispose();
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["llvmpipe (LLVM 15.0.7)", "software"],
+    ["ANGLE (NVIDIA, NVIDIA GeForce RTX 5070)", undefined],
+    [undefined, undefined],
+  ])("keeps software identity when creating a plain WebGL2 renderer: %s", async (name, family) => {
+    const canvas = Object.assign(testCanvas(), {
+      getContext: () => ({
+        RENDERER: 0x1f01,
+        getExtension: () => null,
+        getParameter: () => name,
+      }),
+    });
+    const renderer = await createRenderer({
+      canvas,
+      preferWebGPU: false,
+      report: () => undefined,
+      webgl2Factory: (surface) => ({ domElement: surface, render() {}, setSize() {} }),
+    });
+    try {
+      expect(renderer.kind).toBe("webgl2");
+      expect(renderer.softwareAdapter).toBe(family === "software" ? name : undefined);
+      expect(renderer.gpuClass?.class).toBe(family);
+    } finally {
+      renderer.dispose();
     }
   });
 

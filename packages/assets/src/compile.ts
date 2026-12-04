@@ -88,6 +88,7 @@ import {
   formatModelSizes,
   formatPassCosts,
   formatSkippedCompression,
+  formatTextureBudget,
   formatTextureQualityTotals,
   formatTextureRungs,
   formatTextureSizes,
@@ -942,6 +943,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
   for (const line of formatAudioSizes(audioRows)) console.log(line);
   for (const line of formatTextureSizes(textureRows)) console.log(line);
   for (const line of formatModelSizes(modelRows)) console.log(line);
+  for (const line of formatTextureBudget(modelRows)) console.log(line);
   const rungs = [
     ...textureRows.map((row) => row.format ?? "none"),
     ...modelRows.flatMap((row) => Object.values(row.embeddedTextures?.formats ?? {})),

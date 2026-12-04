@@ -183,7 +183,9 @@ export async function provideDisplay(options: IProvideDisplayOptions = {}): Prom
     throw new Error(
       "No usable X display is available and Xvfb is not installed, so this pixel-producing run "
         + "cannot start (Debian/Ubuntu 'xvfb', Arch 'xorg-server-xvfb', Fedora "
-        + "'xorg-x11-server-Xvfb'). Refusing to render blind.",
+        + "'xorg-x11-server-Xvfb'). Refusing to render blind. A headless browser scenario that reads "
+        + "no pixels needs no display: set \"artifacts\": { \"screenshots\": false } and use no screenshot "
+        + "steps and no visual, tone or framebufferCoverage assertions.",
     );
   }
   const spawnProcess = options.spawnProcess ?? spawn;

@@ -144,7 +144,12 @@ int refuse(const std::string& message) {
     // Once per distinct refusal, on the console as a frame's refused program is: the throw each call raises
     // reaches the page's caller, which may catch it.
     static std::set<std::string> reported;
-    if (reported.insert(message).second) std::fprintf(stderr, "TN_RENDERER: %s\n", message.c_str());
+    if (reported.insert(message).second) {
+        if (message.starts_with("TN_NATIVE_MATERIAL_APPROXIMATED "))
+            emscripten_console_warn(("TN_RENDERER: " + message).c_str());
+        else
+            std::fprintf(stderr, "TN_RENDERER: %s\n", message.c_str());
+    }
     return 1;
 }
 

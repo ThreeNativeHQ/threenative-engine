@@ -313,8 +313,29 @@ test("preserves starter state and stays flat across ten real HMR updates", async
   page.on("pageerror", (error) => {
     if (!isExpectedWebGpuBackendError(error.message)) errors.push(error.message);
   });
+  const telemetryEndpoint = "https://threenative.com/api/telemetry";
+  const heartbeats: unknown[] = [];
+  const telemetryOn: string[] = [];
+  page.on("console", (entry) => {
+    if (entry.text() === "TN_TELEMETRY on") telemetryOn.push(entry.text());
+  });
+  page.on("requestfinished", (request) => {
+    if (
+      request.url() === telemetryEndpoint &&
+      request.method() === "POST" &&
+      request.resourceType() === "fetch"
+    ) {
+      heartbeats.push(request.postDataJSON());
+    }
+  });
+  await page.route(telemetryEndpoint, (route) =>
+    route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "ok" }),
+  );
   // The page-thread entry; the config's baseURL says why.
-  await page.goto("/main.html");
+  const launch = await page.goto("/main.html?tnTelemetry=1");
+  expect(launch?.headers()["cross-origin-opener-policy"]).toBe("same-origin");
+  expect(launch?.headers()["cross-origin-embedder-policy"]).toBe("require-corp");
+  expect(await page.evaluate(() => globalThis.crossOriginIsolated)).toBe(true);
   await page.waitForFunction(() => {
     try {
       const diagnostics = (
@@ -325,6 +346,10 @@ test("preserves starter state and stays flat across ten real HMR updates", async
       return false;
     }
   });
+  await expect.poll(() => telemetryOn).toContain("TN_TELEMETRY on");
+  await expect
+    .poll(() => heartbeats)
+    .toContainEqual(expect.objectContaining({ code: "TN_SESSION_START", level: "info" }));
 
   // The starter boots straight into play (`start: "play"` in game.ts, since 739f2436), so there
   // is no name to type and no `begin` to click — this waited 120 s for a placeholder that the

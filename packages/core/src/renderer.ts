@@ -537,6 +537,7 @@ type RendererInstance = IStorageBufferSource & {
     compute?: { timestamp?: number };
   };
   backend?: {
+    gl?: WebGL2RenderingContext | null;
     trackTimestamp?: boolean;
     timestampQueryPool?: Record<string, ITimestampQueryPool | null>;
     /** The backend's own attribute creation, which a compile does not do. */
@@ -1948,7 +1949,7 @@ function createRendererPipelineCensus(
 async function createWebGpuPipelineCensus(
   raw: RendererInstance,
   options: IRendererOptions,
-  adapter: IWebGpuAdapterFacts,
+  adapter: IRendererAdapterFacts,
 ): Promise<PipelineCensus | undefined> {
   return createRendererPipelineCensus(raw, "webgpu", options, adapter.identity);
 }
@@ -1974,7 +1975,7 @@ export function retainedWebGpuAdapters(): ReadonlySet<unknown> {
   return retainedAdapters;
 }
 
-interface IWebGpuAdapterFacts {
+interface IRendererAdapterFacts {
   /** The URI-encoded identity the pipeline census records; absent when the adapter reported none. */
   readonly identity?: string;
   /** The field value that names a CPU rasteriser; absent when none of them does. */
@@ -1983,7 +1984,7 @@ interface IWebGpuAdapterFacts {
   readonly gpuClass?: IGpuClassification;
 }
 
-async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IWebGpuAdapterFacts> {
+async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IRendererAdapterFacts> {
   const gpu = raw.backend?.gpu;
   if (gpu === undefined || typeof gpu.requestAdapter !== "function") return {};
   try {
@@ -2025,6 +2026,21 @@ async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IWebGpuAda
   } catch {
     return {};
   }
+}
+
+/** Read the context already drawing the game. Browsers can mask the driver name. */
+function readWebGlAdapterFacts(gl?: WebGL2RenderingContext | null): IRendererAdapterFacts {
+  if (gl == null) return {};
+  try {
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    const name: unknown = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+    if (typeof name === "string" && SOFTWARE_ADAPTER.test(name)) {
+      return { software: name, gpuClass: classifyGpu({ description: name }) };
+    }
+  } catch {
+    // Adapter identity is optional on masked or unavailable WebGL contexts.
+  }
+  return {};
 }
 
 /** The per-stage texture limits worth raising past WebGPU's portable defaults (16 each). */
@@ -2217,7 +2233,9 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
-      const adapter = webglFallback ? {} : await readWebGpuAdapterFacts(instance);
+      const adapter = webglFallback
+        ? readWebGlAdapterFacts(instance.backend?.gl ?? context)
+        : await readWebGpuAdapterFacts(instance);
       const pipelineCensus = await createWebGpuPipelineCensus(instance, options, adapter);
       installDrawHook(instance, alphaAntialiasing);
       renderer = wrapRenderer(
@@ -2234,6 +2252,8 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
         adapter.gpuClass,
       );
       if (webglFallback) {
+        // Three tags the renderer class; capture needs the backend that actually drew the frame.
+        canvas.setAttribute?.("data-engine", "three.js webgl2");
         report(
           `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${typeof webEngineFallback === "string" ? webEngineFallback : "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
         );
@@ -2271,8 +2291,9 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
 
   if (renderer === undefined) {
     let raw: RendererInstance;
+    let context: WebGL2RenderingContext | undefined;
     try {
-      const context = prepareWebglContext();
+      context = prepareWebglContext();
       raw = (
         options.webgl2Factory
           ? options.webgl2Factory(canvas, rendererParameters)
@@ -2305,6 +2326,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
     }
     const alphaAntialiasing = arm(raw);
     const pipelineCensus = createRendererPipelineCensus(raw, "webgl2", options);
+    const adapter = readWebGlAdapterFacts(context);
     installDrawHook(raw, alphaAntialiasing);
     renderer = wrapRenderer(
       raw,
@@ -2316,9 +2338,13 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       pipelineCensus,
       false,
       gpuTimestampFrameInterval,
+      adapter.software,
+      adapter.gpuClass,
     );
     if (webgpuFailure !== undefined)
       report(`TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${webgpuFailure}`);
+    if (adapter.gpuClass !== undefined)
+      report(`${GPU_CLASS_MARKER}:${JSON.stringify(adapter.gpuClass)}`);
   }
 
   replacedCanvas?.replaceWith?.(renderer.domElement);

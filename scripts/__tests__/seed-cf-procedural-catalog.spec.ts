@@ -51,9 +51,18 @@ function terraceCornerFaces(document: Document) {
 }
 
 /** PRD-120 (Studio) AC-4 & Asset Library extension. Bakes the wolf, keeps the floor props, validates
- * every Asset Library descriptor (242 bakeable + 208 runtime kits), and proves representative GLBs
+ * every Asset Library descriptor, and proves representative GLBs
  * export self-contained under 25 MB. */
 describe("seed-cf-procedural-catalog", () => {
+  it("retains CC-BY attribution licensing for Narva donors and their district", async () => {
+    const catalog = await assetLibraryCatalog();
+    for (const id of ["narva-car-wreck", "narva-truck-wreck", "narva-riverside-district"]) {
+      expect(catalog.find((item) => item.id === id)?.license).toBe("CC-BY-4.0");
+    }
+    expect(catalog.find((item) => item.id === "narva-tracked-wreck")?.license).toBe("MIT");
+    expect(catalog.find((item) => item.id === "narva-customs-plaza")?.license).toBe("MIT");
+  });
+
   it("bakes the wolf into a skinned GLB with one joint per bone", async () => {
     const data = await bakeWolfData("crowd");
     const bytes = wolfGlb(data);
@@ -114,7 +123,8 @@ describe("seed-cf-procedural-catalog", () => {
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
-    expect(lib.length).toBe(500);
+    expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(500);
 
     const combined = [
       ...core.map((s) => ({
@@ -141,6 +151,23 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
     }
+  });
+
+  it("cooks a Narva module even below the normal compression threshold", async () => {
+    const item = (await assetLibraryCatalog()).find(({ slug }) => slug === "narva-road-bend");
+    if (!item) throw new Error("Narva road bend is missing from the seeder");
+    const bytes = await bakeDescriptorBytes(item);
+    await MeshoptDecoder.ready;
+    const document = await new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
+      .readBinary(bytes);
+    expect(
+      document
+        .getRoot()
+        .listExtensionsUsed()
+        .map(({ extensionName }) => extensionName),
+    ).toContain("EXT_meshopt_compression");
   });
 
   it("ships compressed cargo modules with WebP scans and named anchors", async () => {

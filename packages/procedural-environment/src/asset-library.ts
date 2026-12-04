@@ -29,6 +29,16 @@ import { frontierAccent, frontierModules } from "./frontier.js";
 import type { EnvironmentKind } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
 import { litMechanismModules, mechanismAccent } from "./mechanisms.js";
+import type { NarvaSeason, NarvaState } from "./narva-kit.js";
+import {
+  narvaDefaultSeason,
+  narvaFinishes,
+  narvaKind,
+  narvaModules,
+  narvaSeasons,
+  narvaStates,
+  narvaTint,
+} from "./narva.js";
 import { flatPickupModules, pickupAccent } from "./pickups.js";
 import { railAccent, railModules } from "./rail.js";
 import { sportsDimensions, sportsModules } from "./sports.js";
@@ -142,6 +152,62 @@ function controls(biomes: string[]): Record<string, IControl[]> {
     tree: [TEXTURES],
     cover: [TEXTURES],
     debris: [TEXTURES],
+    [narvaKind]: [
+      ...narvaModules.flatMap(({ id, dimensions }) =>
+        Object.entries(dimensions ?? {}).map(
+          ([key, spec]): IControl => ({
+            key,
+            label:
+              key === "floors"
+                ? "Floors"
+                : key === "height" && /^(apartment|panel|balcony|corner|end|stairwell)/u.test(id)
+                  ? "Floor height (m)"
+                  : `${key[0]?.toUpperCase()}${key.slice(1)} (m)`,
+            group: "Geometry",
+            type: "range",
+            ...spec,
+            only: [`${narvaKind}-${id}`],
+          }),
+        ),
+      ),
+      ...narvaModules.flatMap(({ id, state, seasonal }): IControl[] => [
+        ...(state
+          ? [
+              {
+                key: "state",
+                label: "Building state",
+                group: "Geometry",
+                type: "select" as const,
+                options: [...narvaStates],
+                default: state,
+                only: [`${narvaKind}-${id}`],
+              },
+            ]
+          : []),
+        ...(seasonal
+          ? [
+              {
+                key: "season",
+                label: "Season",
+                group: "Surface",
+                type: "select" as const,
+                options: [...narvaSeasons],
+                default: narvaDefaultSeason(id),
+                only: [`${narvaKind}-${id}`],
+              },
+            ]
+          : []),
+      ]),
+      {
+        key: "finish",
+        label: "Surface finish",
+        group: "Materials",
+        type: "select",
+        options: [...narvaFinishes],
+        default: "scanned",
+      },
+      { key: "tint", label: "Surface tint", group: "Materials", type: "color", default: narvaTint },
+    ],
     [courtyardId]: [
       ...courtyardModules.flatMap(({ id, dimensions }) =>
         Object.entries(dimensions).map(
@@ -715,6 +781,23 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
       return rockBake(pkg, q, { seed, lods, out });
     case "city":
       return cityBake(pkg, q, { seed, out });
+    case narvaKind:
+      return pkg.bakeNarva({
+        module: q.get("id") ?? "",
+        seed,
+        out,
+        ...opt("width", num(q, "width")),
+        ...opt("height", num(q, "height")),
+        ...opt("depth", num(q, "depth")),
+        ...opt("floors", num(q, "floors")),
+        ...opt("state", (q.get("state") ?? undefined) as NarvaState | undefined),
+        ...opt("season", (q.get("season") ?? undefined) as NarvaSeason | undefined),
+        ...opt(
+          "finish",
+          (q.get("finish") ?? undefined) as (typeof narvaFinishes)[number] | undefined,
+        ),
+        ...opt("tint", q.get("tint") ?? undefined),
+      });
     case courtyardId:
       return pkg.bakeDesertCourtyard({
         module: q.get("id") ?? "",
@@ -857,6 +940,7 @@ const KINDS = {
   debris: { lod: true },
   rock: { lod: true },
   city: {},
+  [narvaKind]: { name: "Narva City Kit" },
   [courtyardId]: { name: "Desert Courtyard", pack: "Desert Courtyard Editor" },
   tavern: { name: "Tavern Kit" },
   workshop: { name: "Workshop Kit" },
@@ -896,6 +980,7 @@ const CATALOG_TAGS: Record<
   debris: { style: "realistic", settings: ["natural"], category: "Forest debris" },
   rock: { style: "realistic", settings: ["natural"], category: "Rock formations" },
   city: { style: "realistic", settings: ["modern"] },
+  [narvaKind]: { style: "realistic", settings: ["modern"] },
   [courtyardId]: { style: "realistic", settings: ["desert", "medieval"] },
   tavern: { style: "realistic", settings: ["medieval", "fantasy"] },
   station: { style: "stylized", settings: ["sci-fi"] },
@@ -913,6 +998,11 @@ const CATALOG_TAGS: Record<
   toybox: { style: "hybrid", settings: ["toy"] },
 };
 const SETTING_OVERRIDES: Readonly<Partial<Record<string, readonly SettingTag[]>>> = {
+  ...Object.fromEntries(
+    narvaModules
+      .filter(({ settings }) => settings)
+      .map(({ id, settings }) => [`${narvaKind}-${id}`, settings]),
+  ),
   "pickup-potion": ["medieval", "fantasy"],
   "pickup-keycard": ["modern", "sci-fi"],
   "pickup-shield": ["medieval", "fantasy"],

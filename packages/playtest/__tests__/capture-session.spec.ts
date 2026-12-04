@@ -151,3 +151,27 @@ test("a native scenario cannot be relabelled as browser evidence", async () => {
   await assert.rejects(withBrowserCapture(captureConfig(directory), async () => 1), /TN_CAPTURE_SESSION_TARGET/);
   assert.deepEqual(state.events, []);
 });
+
+test("the webgl-software recipe accepts the WebGL rasteriser it asked for", async () => {
+  state.rendererKind = "webgl";
+  state.software = true;
+  // Without the recipe the same adapter is a fallback nobody requested, and still refused.
+  await assert.rejects(withBrowserCapture(captureConfig(directory), async () => 1), /ADAPTER_REJECTED/);
+  const observed = await withBrowserCapture(
+    { ...captureConfig(directory), browserRecipe: "webgl-software" },
+    async (session) => ({ rendererKind: session.provenance.rendererKind, events: state.events.length }),
+  );
+  assert.equal(observed.rendererKind, "webgl");
+  assert.deepEqual(state.events.slice(-5), cleanup);
+  const envelope = JSON.parse(await readFile(join(directory, "capture-session.json"), "utf8"));
+  assert.equal(envelope.browserRecipe, "webgl-software");
+});
+
+test("the webgl-software recipe still refuses a WebGPU page", async () => {
+  state.rendererKind = "webgpu";
+  await assert.rejects(
+    withBrowserCapture({ ...captureConfig(directory), browserRecipe: "webgl-software" }, async () => 1),
+    /expected a WebGL renderer/u,
+  );
+  assert.deepEqual(state.events.slice(-5), cleanup);
+});

@@ -44,6 +44,12 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
+  const materialDiagnostics = [];
+  page.on("console", (entry) => {
+    if (entry.text().includes("TN_NATIVE_MATERIAL_APPROXIMATED")) {
+      materialDiagnostics.push({ type: entry.type(), message: entry.text() });
+    }
+  });
   await page.goto(`http://127.0.0.1:${port}/`);
   const result = await page.evaluate(
     async ({ origin }) => {
@@ -278,7 +284,7 @@ try {
     },
     { origin: `http://127.0.0.1:${port}` },
   );
-  console.log(`TN_WEB_HOST_PROBE:${JSON.stringify(result)}`);
+  console.log(`TN_WEB_HOST_PROBE:${JSON.stringify({ ...result, materialDiagnostics })}`);
 } finally {
   await browser.close();
   server.close();

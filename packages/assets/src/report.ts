@@ -70,6 +70,12 @@ export interface IEmbeddedTextureRow {
   readonly transcoderSavings?: number;
   /** Some image ships Basis KTX2 whatever the transcoder charge. */
   readonly transcoderRequired?: true;
+  /** The texture budget this model exceeded, and how the cook answered it. */
+  readonly budget?: {
+    readonly cappedSize?: number;
+    readonly maxTextures: number;
+    readonly textures: number;
+  };
 }
 
 /** What the cluster-DAG bake produced for one model. */
@@ -584,6 +590,32 @@ function deltaLabel(before: number, after: number): string {
   // compile step runs by default on every scaffolded project, growth rows are ordinary output.
   const shrinkage = (1 - after / before) * 100;
   return `(${shrinkage < 0 ? "+" : "-"}${Math.abs(shrinkage).toFixed(1)}%)`;
+}
+
+/**
+ * The models that carry more textures than a background prop should, and what the cook did.
+ *
+ * Reported, never fatal: a model past the budget still cooks, it just cooks smaller. The line is
+ * what turns an invisible 55 s software-preview stall — nine city GLBs, 148 textures at 2048 px —
+ * into one named row per prop, with the size its images were cut to.
+ */
+export function formatTextureBudget(
+  rows: readonly {
+    readonly logicalPath: string;
+    readonly embeddedTextures?: IEmbeddedTextureRow;
+  }[],
+): readonly string[] {
+  return rows.flatMap(({ logicalPath, embeddedTextures }) => {
+    const budget = embeddedTextures?.budget;
+    if (budget === undefined) return [];
+    const action =
+      budget.cappedSize === undefined
+        ? "left at the project's own assets.models.textures.maxSize"
+        : `its images capped to ${String(budget.cappedSize)} px`;
+    return [
+      `TN_ASSET_TEXTURE_BUDGET: '${logicalPath}' carries ${String(budget.textures)} embedded texture(s), over the ${String(budget.maxTextures)} a background prop is allowed; ${action}. A hero asset that needs the resolution sets assets.models.textures.maxSize.`,
+    ];
+  });
 }
 
 /** What an uncompressed pass cost this build, per kind, and which decision caused it. */

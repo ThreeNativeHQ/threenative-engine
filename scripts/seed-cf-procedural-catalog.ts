@@ -1,7 +1,7 @@
 /**
  * PRD-120 (Studio). Seeds ThreeNative's public asset catalog on Cloudflare with the engine's procedural
  * assets: the baked Procedural Animals wolf, the adventure kit's forest-floor props, and the full
- * `@threenative/procedural-environment` Asset Library (242 bakeable + 208 runtime kit models).
+ * `@threenative/procedural-environment` Asset Library (bakeable and runtime kit models).
  *
  *   pnpm tsx scripts/seed-cf-procedural-catalog.ts --dry-run          # bake, draw previews, upload nothing
  *   OPS_TOKEN=… pnpm tsx scripts/seed-cf-procedural-catalog.ts        # upsert missing/changed into production
