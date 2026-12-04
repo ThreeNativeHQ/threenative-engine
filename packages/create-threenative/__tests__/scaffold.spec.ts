@@ -150,7 +150,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   adventure: {
     shared: "9ed8da3162d99ae8a88cdff72797a71b7c0ab7e7353a313d24423a83a48a5ff7",
-    kit: "d1d42defc242885179b271a75acfc290dfe4b6d9d17db1c5ce28cc765fbfa363",
+    kit: "1ce2b7c321f0663b073cc8ec8b7098ca30b5aa256cb8072c83fe03432e414806",
   },
   "arena-fighter": {
     shared: "a2f006ada381f761222957c039acd8ee06bd287c8a1a4c18eac2d79e4073e915",
