@@ -415,7 +415,7 @@ export function resolveNarva(options: IBakeNarvaOptions): IResolvedNarva {
   };
 }
 
-function buildPiece(kit: NarvaMesh, d: INarvaDimensions, id: string, state: NarvaState) {
+async function buildPiece(kit: NarvaMesh, d: INarvaDimensions, id: string, state: NarvaState) {
   if (
     /^apartment(?:-|$)/u.test(id) ||
     ["panel", "panel-paired", "stairwell", "corner", "end", "balcony"].includes(id)
@@ -467,7 +467,7 @@ function buildPiece(kit: NarvaMesh, d: INarvaDimensions, id: string, state: Narv
   ) {
     streetscape(kit, d, id);
   } else {
-    prop(kit, d, id);
+    await prop(kit, d, id);
   }
 }
 
@@ -687,7 +687,7 @@ export async function buildNarva(resolved: IResolvedNarva): Promise<Group> {
   }
   const kit = new NarvaMesh(seed, season);
   const isDonor = id === "car-wreck" || id === "truck-wreck";
-  if (!isDonor) buildPiece(kit, dimensions, id, state);
+  if (!isDonor) await buildPiece(kit, dimensions, id, state);
   const group = isDonor
     ? await donorWreck(dimensions, id, finish === "scanned", tint)
     : await kit.finish(`${narvaKind}-${id}`, finish === "scanned", tint);

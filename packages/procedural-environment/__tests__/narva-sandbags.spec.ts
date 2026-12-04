@@ -12,10 +12,10 @@ async function document(file: string) {
 }
 
 describe("Narva sandbag stack", () => {
-  it("keeps fabric texel density bounded across folded triangle faces", () => {
+  it("keeps fabric texel density bounded across folded triangle faces", async () => {
     const kit = new NarvaMesh(19, "summer");
     const add = vi.spyOn(kit, "add");
-    prop(kit, { width: 1.2, height: 0.2, depth: 0.5, floors: 1 }, "sandbags");
+    await prop(kit, { width: 1.2, height: 0.2, depth: 0.5, floors: 1 }, "sandbags");
     const ratios: number[] = [];
     for (const [, geometry] of add.mock.calls) {
       const p = geometry.getAttribute("position");
@@ -41,10 +41,10 @@ describe("Narva sandbag stack", () => {
     expect(Math.min(...ratios)).toBeGreaterThan(0.57);
     expect(Math.max(...ratios)).toBeLessThan(1.01);
   });
-  it("gives loaded bags broad top and bottom contact patches", () => {
+  it("gives loaded bags broad top and bottom contact patches", async () => {
     const kit = new NarvaMesh(19, "summer");
     const add = vi.spyOn(kit, "add");
-    prop(kit, { width: 1.2, height: 0.6, depth: 0.5, floors: 1 }, "sandbags");
+    await prop(kit, { width: 1.2, height: 0.6, depth: 0.5, floors: 1 }, "sandbags");
     const geometry = add.mock.calls[0]?.[1];
     if (!geometry) throw new Error("Missing lower sack");
     geometry.computeBoundingBox();

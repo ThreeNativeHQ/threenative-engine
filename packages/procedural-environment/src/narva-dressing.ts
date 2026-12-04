@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import {
   Box3,
   BoxGeometry,
@@ -20,7 +18,13 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import Arbor from "../vendor/arbor.js";
 import { faces, rubble } from "./narva-buildings.js";
-import { type INarvaDimensions, type NarvaMesh, type NarvaSlot, narvaGrid } from "./narva-kit.js";
+import {
+  type INarvaDimensions,
+  type NarvaMesh,
+  type NarvaSlot,
+  narvaGrid,
+  readNarvaInput,
+} from "./narva-kit.js";
 import { staticKitTexture } from "./static-kit-materials.js";
 import { StaticKitMesh } from "./static-kit-mesh.js";
 
@@ -420,34 +424,32 @@ export function industrial(
   kit.anchor("coupler-south", [0, 0.82, -depth / 2], Math.PI);
 }
 
-let sackDonor: BufferGeometry | undefined;
+let sackDonor: Promise<BufferGeometry> | undefined;
 
-function sackGeometry() {
-  if (!sackDonor) {
-    // Poly Haven compost_bags standing scan, CC0; authored folds retained, print removed.
-    const bytes = readFileSync(new URL("../scans/narva-sack.bin", import.meta.url));
-    if (bytes.byteLength !== 120568) throw new Error("Invalid Narva sack geometry");
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    sackDonor = new BufferGeometry()
-      .setAttribute("position", new BufferAttribute(new Float32Array(buffer, 0, 8556), 3))
-      .setAttribute("normal", new BufferAttribute(new Float32Array(buffer, 34224, 8556), 3))
-      .setAttribute("uv", new BufferAttribute(new Float32Array(buffer, 68448, 5704), 2))
-      .setIndex(new BufferAttribute(new Uint16Array(buffer, 91264, 14652), 1))
-      .rotateZ(-Math.PI / 2);
-    sackDonor.computeBoundingBox();
-    const bounds = sackDonor.boundingBox;
-    if (!bounds) throw new Error("Missing Narva sack bounds");
-    const size = bounds.getSize(new Vector3());
-    const center = bounds.getCenter(new Vector3());
-    sackDonor
-      .translate(-center.x, -bounds.min.y, -center.z)
-      .scale(1 / size.x, 1 / size.y, 1 / size.z);
-  }
-  return sackDonor.clone();
+async function loadSackGeometry() {
+  // Poly Haven compost_bags standing scan, CC0; authored folds retained, print removed.
+  const bytes = await readNarvaInput("narva-sack.bin");
+  if (bytes.byteLength !== 120568) throw new Error("Invalid Narva sack geometry");
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const geometry = new BufferGeometry()
+    .setAttribute("position", new BufferAttribute(new Float32Array(buffer, 0, 8556), 3))
+    .setAttribute("normal", new BufferAttribute(new Float32Array(buffer, 34224, 8556), 3))
+    .setAttribute("uv", new BufferAttribute(new Float32Array(buffer, 68448, 5704), 2))
+    .setIndex(new BufferAttribute(new Uint16Array(buffer, 91264, 14652), 1))
+    .rotateZ(-Math.PI / 2);
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  if (!bounds) throw new Error("Missing Narva sack bounds");
+  const size = bounds.getSize(new Vector3());
+  const center = bounds.getCenter(new Vector3());
+  return geometry
+    .translate(-center.x, -bounds.min.y, -center.z)
+    .scale(1 / size.x, 1 / size.y, 1 / size.z);
 }
 
 function sandbag(
   kit: NarvaMesh,
+  donor: BufferGeometry,
   length: number,
   height: number,
   depth: number,
@@ -455,7 +457,7 @@ function sandbag(
   turn: number,
   load: number,
 ) {
-  const body = sackGeometry().scale(length, height, depth);
+  const body = donor.clone().scale(length, height, depth);
   const positions = body.getAttribute("position");
   const phase = kit.next() * Math.PI * 2;
   const tint = 0.82 + kit.next() * 0.16;
@@ -515,7 +517,11 @@ function sandbag(
   );
 }
 
-export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions, mode: string) {
+export async function prop(
+  kit: NarvaMesh,
+  { width, height, depth }: INarvaDimensions,
+  mode: string,
+) {
   switch (mode) {
     case "barrier": {
       const vertices = [
@@ -548,6 +554,11 @@ export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions,
       break;
     }
     case "sandbags": {
+      sackDonor ??= loadSackGeometry().catch((error: unknown) => {
+        sackDonor = undefined;
+        throw error;
+      });
+      const donor = await sackDonor;
       const rows = Math.max(1, Math.round(height / 0.19));
       const sackHeight = height / (1 + (rows - 1) * 0.86);
       const lift = sackHeight * 0.86;
@@ -560,6 +571,7 @@ export function prop(kit: NarvaMesh, { width, height, depth }: INarvaDimensions,
           const bagDepth = depth * (0.83 + kit.next() * 0.12);
           sandbag(
             kit,
+            donor,
             span * 1.035,
             sackHeight,
             bagDepth,
@@ -917,7 +929,7 @@ export async function donorWreck(
   tint: string,
 ): Promise<Group> {
   const name = id === "car-wreck" ? "car" : "van";
-  const bytes = await readFile(new URL(`../scans/narva-${name}-wreck.glb`, import.meta.url));
+  const bytes = await readNarvaInput(`narva-${name}-wreck.glb`);
   const loader = new GLTFLoader();
   // Replace the browser-only WebP image path with the package's existing Node decoder.
   loader.register((parser) => ({

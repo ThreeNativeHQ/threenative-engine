@@ -11,6 +11,7 @@
       "**/mcp/pose-lab.mjs",
       "**/mcp/client/app.js",
       "packages/metahuman/wasm/**",
+      "packages/core/capabilities.json",
       "artifacts/**",
       "examples/strata-terrain-preview/src/world/*.json",
       "examples/strata-terrain-preview/assets/world/*.json",

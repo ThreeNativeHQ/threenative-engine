@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import { createCanvas } from "@napi-rs/canvas";
 import {
   BoxGeometry,
@@ -158,6 +159,81 @@ const oldMaps = new Set([
   "rubber_tiles",
 ]);
 
+// Source bundles in the Cloudflare shared library. Each texture bundle maps filenames to WebP bytes.
+const narvaTextureBundles = [
+  {
+    id: "068731c8-a5b3-487a-ac89-ca2676517137",
+    materials: ["Ice003", "asphalt_02", "brown_mud_leaves_01", "snow_03"],
+  },
+  {
+    id: "3781dfe9-7da1-478b-99da-4a36ccc4cca6",
+    materials: [
+      "brick_wall_001",
+      "clay_roof_tiles_02",
+      "concrete_layers_02",
+      "plastered_wall_04",
+      "rustic_stone_wall_02",
+    ],
+  },
+  {
+    id: "66073e6e-5db1-4bd5-8bd9-b5b40d5b7764",
+    materials: [
+      "green_metal_rust",
+      "hessian_230",
+      "narva_civic_mural",
+      "rusty_metal_04",
+      "white_plaster_02",
+    ],
+  },
+];
+const narvaDonors = ["narva-car-wreck.glb", "narva-van-wreck.glb", "narva-sack.bin"];
+const narvaTextureSources = new Map<string, Promise<Record<string, string>>>();
+
+async function fetchNarvaMember(id: string, index: number): Promise<Buffer<ArrayBuffer>> {
+  const response = await fetch(
+    `https://gateway.threenative.com/api/assets/public/${id}/members/${index}`,
+    { signal: AbortSignal.timeout(20_000) },
+  );
+  if (!response.ok) throw new Error(`Narva source ${id}/${index}: HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+export async function readNarvaInput(filename: string): Promise<Buffer<ArrayBuffer>> {
+  const index = narvaDonors.indexOf(filename);
+  if (index === -1) throw new Error(`Unknown Narva donor: ${filename}`);
+  const bytes = await fetchNarvaMember("f7c9c2b5-3f48-4c20-9639-d585456a8ff0", index);
+  return filename.endsWith(".glb")
+    ? gunzipSync(bytes, { maxOutputLength: 8 * 1024 * 1024 })
+    : bytes;
+}
+
+async function readNarvaTexture(name: string, filename: string): Promise<Buffer> {
+  const bundle = narvaTextureBundles.find(({ materials }) => materials.includes(name));
+  if (!bundle) {
+    try {
+      return await readFile(new URL(`../scans/${filename}`, import.meta.url));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return readKitScan(filename);
+    }
+  }
+  let pending = narvaTextureSources.get(bundle.id);
+  if (!pending) {
+    pending = fetchNarvaMember(bundle.id, 0)
+      .then((source) =>
+        JSON.parse(gunzipSync(source, { maxOutputLength: 5 * 1024 * 1024 }).toString("utf8")),
+      )
+      .catch((error: unknown) => {
+        narvaTextureSources.delete(bundle.id);
+        throw error;
+      });
+    narvaTextureSources.set(bundle.id, pending);
+  }
+  const encoded = (await pending)[filename];
+  if (typeof encoded !== "string") throw new Error(`Narva source has no texture ${filename}`);
+  return Buffer.from(encoded, "base64");
+}
+
 function texture(name: string, role: "color" | "normal" | "rough" | "metal") {
   const suffix = oldMaps.has(name)
     ? role
@@ -165,12 +241,12 @@ function texture(name: string, role: "color" | "normal" | "rough" | "metal") {
   const file = `${name}-${suffix}`;
   let pending = mapFiles.get(file);
   if (!pending) {
-    pending = readFile(new URL(`../scans/${file}.webp`, import.meta.url))
+    pending = readNarvaTexture(name, `${file}.webp`)
+      .then((bytes) => staticKitTexture(bytes, role === "color", file))
       .catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        return readKitScan(`${file}.webp`);
-      })
-      .then((bytes) => staticKitTexture(bytes, role === "color", file));
+        mapFiles.delete(file);
+        throw error;
+      });
     mapFiles.set(file, pending);
   }
   return pending;

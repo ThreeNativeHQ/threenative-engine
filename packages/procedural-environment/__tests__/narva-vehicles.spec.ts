@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bakeNarva } from "../src/index.js";
 import { wreck } from "../src/narva-dressing.js";
-import { NarvaMesh } from "../src/narva-kit.js";
+import { NarvaMesh, readNarvaInput } from "../src/narva-kit.js";
 import { buildNarva, resolveNarva } from "../src/narva.js";
 import { staticKitMaterials } from "../src/static-kit-mesh.js";
 
@@ -30,7 +30,7 @@ describe("Narva vehicle construction", () => {
     expect(ray.intersectObjects(meshes)[0]?.distance).toBeLessThan(0.25);
   });
   it("keeps the car donor's source atlas at 2048 pixels", async () => {
-    const bytes = await readFile(new URL("../scans/narva-car-wreck.glb", import.meta.url));
+    const bytes = await readNarvaInput("narva-car-wreck.glb");
     const jsonLength = bytes.readUInt32LE(12);
     const gltf = JSON.parse(bytes.toString("utf8", 20, 20 + jsonLength));
     const view = gltf.bufferViews[gltf.images[0].bufferView];
