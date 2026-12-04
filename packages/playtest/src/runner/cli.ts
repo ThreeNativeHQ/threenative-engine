@@ -375,18 +375,21 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       check = runProjectCheck(config.projectPath);
     }
     const scenarioPaths = config.scenarioPaths ?? [config.scenarioPath];
-    const reports = await (config.target === "browser"
+    const scenarios = config.target === "browser"
       ? config.device === undefined
         ? runStandalonePlaytests(config)
         : runAndroidBrowserPlaytests(config)
-      : runDevicePlaytests(config, scenarioPaths)).finally(() => check);
-    const failed = await check;
+      : runDevicePlaytests(config, scenarioPaths);
+    // A failing check decides the run even when the scenarios threw: it is the defect to fix first.
+    const [settled, failed] = await Promise.all([Promise.allSettled([scenarios]), check]);
     if (failed !== undefined) {
       process.stderr.write(`${JSON.stringify({ diagnostics: [failed], pass: false }, null, 2)}\n`);
       process.exitCode = 1;
       return 1;
     }
-    return await finishReports(config, reports);
+    const [outcome] = settled;
+    if (outcome.status === "rejected") throw outcome.reason;
+    return await finishReports(config, outcome.value);
   } catch (error) {
     // A capture-lock timeout is the queue saying "wait", not the game saying "broken" — it
     // must never be classified as a runner failure or an assertion failure.
