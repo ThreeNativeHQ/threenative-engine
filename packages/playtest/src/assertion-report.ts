@@ -357,8 +357,13 @@ export function readPath(value: unknown, path: string | undefined): unknown {
     return value;
   }
   return path.split(".").reduce<unknown>((current, part) => {
-    if (Array.isArray(current) && /^(0|[1-9]\d*)$/u.test(part)) {
-      return current[Number(part)];
+    if (Array.isArray(current)) {
+      if (/^(0|[1-9]\d*)$/u.test(part)) {
+        return current[Number(part)];
+      }
+      // `length` is the one array property a HUD/resource assertion may read; `map`, `toString`
+      // and every other prototype member stay unreachable.
+      return part === "length" ? current.length : undefined;
     }
     if (!isRecord(current)) {
       return undefined;

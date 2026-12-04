@@ -182,6 +182,15 @@ describe("assertion report utilities", () => {
     expect(readPath({ items: 1 }, "items.score")).toBeUndefined();
   });
 
+  test("reads an array's length as a HUD path without exposing array methods", () => {
+    expect(readPath({ minimap: { blips: [] } }, "minimap.blips.length")).toBe(0);
+    expect(readPath({ minimap: { blips: [{ id: 1 }, { id: 2 }] } }, "minimap.blips.length")).toBe(2);
+    // Numeric indices keep working, and array prototype members stay unreachable.
+    expect(readPath({ minimap: { blips: [{ id: 1 }, { id: 2 }] } }, "minimap.blips.1.id")).toBe(2);
+    expect(readPath({ minimap: { blips: [{ id: 1 }, { id: 2 }] } }, "minimap.blips.map")).toBeUndefined();
+    expect(readPath({ minimap: { blips: [{ id: 1 }, { id: 2 }] } }, "minimap.blips.toString")).toBeUndefined();
+  });
+
   test("parses signed movement axes and reads rotations/vectors safely", () => {
     expect(parseMovementAxisExpectation("x")).toEqual({ axis: "x" });
     expect(parseMovementAxisExpectation("y")).toEqual({ axis: "y" });
