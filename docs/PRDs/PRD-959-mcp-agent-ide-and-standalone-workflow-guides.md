@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-959 — Agent IDE MCP Setup Guides, Standalone Workflow Docs, and `/docs/security/`
 
-**Status:** IN PROGRESS
+**Status:** VERIFIED LOCALLY · RELEASE PENDING
 **Priority:** P1 — `threenative-site` automatically renders `docs/guides/*.md` to `/docs/<slug>/` (`guides-plugin.ts`), yet `docs/guides/` currently lacks IDE-specific MCP guides (`Claude Code`, `Cursor`, `Codex`, `Gemini CLI`), Unity `.unitypackage` → GLB docs, standalone `@threenative/playtest` docs for plain Three.js, and `/docs/security/` MCP scope documentation (AC-1 to AC-4).
 **Complexity:** 2 (LOW)
 **Owner:** João
@@ -51,7 +51,7 @@ Complexity: 2 → LOW; risk override: none (6–10 documentation files plus `doc
 
 - [x] AC-1 [local]: All 4 agent IDE setup guides (`claude-code-mcp.md`, `cursor-mcp.md`, `codex-mcp.md`, `gemini-cli-mcp.md`) exist in `docs/guides/`, match `packages/core/mcp/install.mjs` host paths, plus appear in `docs/guides/README.md` — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/check-doc-links.spec.ts scripts/__tests__/guide-drift.spec.ts` — Evidence: verified project host paths against `packages/core/mcp/install.mjs`. Engine doc links and guide drift tests passed on 2026-12-04.
 - [x] AC-2 [local]: `unity-assets.md`, `standalone-playtest.md`, and `security.md` exist in `docs/guides/` with accurate tool/export names, zero unshipped claims, plus clean `docs/guides/README.md` registration — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/guide-imports.spec.ts scripts/__tests__/guide-snippets.spec.ts scripts/__tests__/guide-template-names.spec.ts` — Evidence: `pnpm check:docs` checked 4,272 links. Five guide and docs spec files passed all 25 tests on 2026-12-04. The package license remains subject to PRD-946.
-- [ ] AC-3 [local]: Building `../threenative-site` against this engine checkout prerenders all 7 `/docs/<slug>/` HTML pages, `.md` twins, unique titles/descriptions, plus `llms.txt` entries without orphan warnings — proof: `(cd ../threenative-site && TN_ENGINE_ROOT=../threenative-engine pnpm run build && pnpm exec vitest run __tests__/routes.spec.ts __tests__/seo.spec.ts __tests__/llms.spec.ts)` — Evidence: pending.
+- [x] AC-3 [local]: Building `../threenative-site` against this engine checkout prerenders all 7 `/docs/<slug>/` HTML pages, `.md` twins, unique titles/descriptions, plus `llms.txt` entries without orphan warnings — proof: `(cd ../threenative-site && TN_ENGINE_ROOT=../threenative-engine pnpm run build && pnpm exec vitest run __tests__/routes.spec.ts __tests__/seo.spec.ts __tests__/llms.spec.ts)` — Evidence: the site build using this engine worktree emitted all seven HTML pages, Markdown twins, sitemap entries, and both LLM indexes. All seven titles (34–57 characters) and descriptions (88–150 characters) were unique. The site unit suite passed 264 tests including routes, SEO and LLM coverage. The build emitted no guide-orphan warnings.
 
 ## Blocked on
 
@@ -93,9 +93,9 @@ Complexity: 2 → LOW; risk override: none (6–10 documentation files plus `doc
 
 #### Phase 3: Cross-Repo Site Build, Twin Serving, and Uniqueness Verification
 
-**Status:** NOT STARTED
+**Status:** VERIFIED LOCALLY
 **Files:** `../threenative-site/dist/client/*` (build verification only; zero edits to `threenative-site`)
 **Implementation:**
 1. Build `../threenative-site` against this local `../threenative-engine` checkout (`TN_ENGINE_ROOT=../threenative-engine pnpm run build`), confirming zero `TN_SITE_GUIDE_ORPHAN` console warnings and confirming every new guide produces a unique `<= 60`-char `<title>` (`docsTitle`) and `70–160`-char `<meta description>` (`docsDescription`).
 2. Run `routes.spec.ts`, `seo.spec.ts`, and `llms.spec.ts` in `../threenative-site` to verify HTML prerendering, `.md` twins, sitemap inclusion, and `llms.txt` generation.
-- [ ] `../threenative-site` builds all 7 new `/docs/<slug>/` routes, `.md` twins, plus `llms.txt` entries cleanly — proof: `(cd ../threenative-site && TN_ENGINE_ROOT=../threenative-engine pnpm run build && pnpm exec vitest run __tests__/routes.spec.ts __tests__/seo.spec.ts __tests__/llms.spec.ts)` — covers AC-3.
+- [x] `../threenative-site` builds all 7 new `/docs/<slug>/` routes, `.md` twins, plus `llms.txt` entries cleanly — proof: `(cd ../threenative-site && TN_ENGINE_ROOT=../threenative-engine pnpm run build && pnpm exec vitest run __tests__/routes.spec.ts __tests__/seo.spec.ts __tests__/llms.spec.ts)` — covers AC-3.
