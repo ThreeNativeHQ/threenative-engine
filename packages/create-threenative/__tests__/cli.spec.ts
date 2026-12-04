@@ -157,7 +157,7 @@ describe("create-threenative --minimal", () => {
     expect(cliHelp()).toContain("--minimal");
   });
 
-  it("keeps survives.playtest.json and drops the kit's other demo playtests", async () => {
+  it("keeps survives and checkpoint-smoke and drops the kit's other demo playtests", async () => {
     const root = makeTempDirSync("threenative-scaffold-minimal-");
     const full = await createProject({ install: false, target: "full", template: "starter" }, root);
     const lean = await createProject(
@@ -165,7 +165,10 @@ describe("create-threenative --minimal", () => {
       root,
     );
     expect((await readdir(path.join(full.target, "playtests"))).length).toBeGreaterThan(1);
-    expect(await readdir(path.join(lean.target, "playtests"))).toEqual(["survives.playtest.json"]);
+    expect((await readdir(path.join(lean.target, "playtests"))).sort()).toEqual([
+      "checkpoint-smoke.playtest.json",
+      "survives.playtest.json",
+    ]);
     await expect(readdir(path.join(lean.target, "native-playtests"))).rejects.toThrow();
     expect(await readdir(path.join(lean.target, "src"))).toEqual(
       await readdir(path.join(full.target, "src")),

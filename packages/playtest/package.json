@@ -1,6 +1,6 @@
 {
   "name": "@threenative/playtest",
-  "version": "0.3.33",
+  "version": "0.3.34",
   "license": "MIT",
   "description": "Scenario-driven playtest harness for Three.js games. Runs on plain Three.js with zero ThreeNative dependencies.",
   "keywords": [
@@ -54,7 +54,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "threenative-playtest": "./dist/runner/cli.js"
+    "threenative-playtest": "./dist/runner/bin.js"
   },
   "publishConfig": {
     "access": "public"

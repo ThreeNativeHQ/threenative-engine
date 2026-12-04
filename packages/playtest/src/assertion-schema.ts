@@ -199,7 +199,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Minimum numeric value.", name: "gte", type: "number" },
       { description: "Maximum numeric value.", name: "lte", type: "number" },
       { description: "Require before and after values to differ or remain equal.", name: "changed", type: "boolean" },
-      { description: "Expected values at named scenario-step samples.", name: "atSteps", type: "Array<{ label: string, equals: json }>" },
+      { description: "Expected values at named scenario-step samples; changed compares with the sample before the label.", name: "atSteps", type: "Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
       { description: "Written reason for a held invariant whose initial value intentionally satisfies the assertion.", name: "allowTrivial", type: "triviality reason" },
     ],
     cardinality: "array",
@@ -224,7 +224,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Substring expected in the observed value.", name: "textIncludes", type: "string" },
       { description: "Require before and after values to differ or remain equal.", name: "changed", type: "boolean" },
       { description: "Require the value assertion after every labeled scenario step.", name: "throughoutSteps", type: "boolean" },
-      { description: "Expected values at named scenario-step samples.", name: "atSteps", type: "Array<{ label: string, equals?: json, lte?: number, textIncludes?: string }>" },
+      { description: "Expected values at named scenario-step samples; changed compares with the sample before the label.", name: "atSteps", type: "Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
       { description: "Written reason for a held invariant whose initial value intentionally satisfies the assertion.", name: "allowTrivial", type: "triviality reason" },
       { description: "Require at least one alternative path assertion on this resource id.", name: "anyOf", type: "Array<{ path: string, equals?: json, gte?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
     ],
@@ -790,6 +790,11 @@ export function requiredPlaytestCapabilities(
   if (scenario.drawEvery !== undefined) required.add("runtime.fixedStep");
   if (scenario.steps.some((step) => step.waitForResource !== undefined)) {
     required.add("runtime.resources");
+  }
+  // An exact-tick early stop is checked in the page between ticks; a bridge that cannot would overshoot.
+  if (scenario.steps.some((step) => step.untilResource !== undefined)) {
+    required.add("runtime.resources");
+    required.add("runtime.advanceBatch");
   }
   if (scenario.steps.some((step) => step.kind !== "wait" && (step.press !== undefined || step.pointerPosition !== undefined || step.pointers !== undefined))) {
     required.add("browser.input");

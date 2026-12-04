@@ -75,6 +75,10 @@ const allowedProductionCreators = new Map<string, string>([
     "packages/playtest/src/runner/captureLock.ts",
     "The holder staging directory is removed immediately after the atomic rename.",
   ],
+  [
+    "packages/playtest/src/runner/explore.ts",
+    "The generated explore scenario's directory is removed in finally.",
+  ],
   ["packages/playtest/src/runner/ios.ts", "iOS device staging is removed in finally."],
   [
     "scripts/check-capability-examples.ts",

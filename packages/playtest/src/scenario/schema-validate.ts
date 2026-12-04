@@ -4,7 +4,7 @@ import type { IPlaytestToneAssertion } from "./schema-base.js";
 import { ASSERTION_BINDINGS } from "../assertion-bindings.js";
 import { PLAYTEST_ASSERTION_REGISTRY } from "../assertions.js";
 import { invalidScenario, invalidStep, rejectUnknownKeys } from "./errors.js";
-import { isRecord, validateViewport, positiveInteger, hasKey, validateOptionalNumberTuple, validateAssertionKeys, validateDeviceMetricsAssertion, validateParityAssertion, validatePerformanceAssertion, validateFramebufferCoverageAssertion, validateRenderChainAssertion, validateStartupAssertion, validatePipelineCensusAssertion, validateSceneAssertion, validateSceneNodesAssertion, validateFootSlipAssertion, validateSightLineAssertion, validateHudAuditAssertion, validateEngineCostAssertion, validateCausedByAssertion, validateAnimationAssertion, validateContactAssertion, validatePathAssertion, validateNumberTuple, validateResourcePathAssertion, validateSignalAssertion, validateStateAssertion, validateTagCountAssertion, validateVisibilityAssertion, validateVisualAssertion, requireRecord, optionalNumber, requireString, optionalPositiveNumber, present, optionalTrivialityReason, optionalString, optionalPositiveInteger, optionalTargetArray, optionalBoolean, requireArray, describeValue, optionalNonNegativeNumber, optionalNonNegativeInteger } from "./schema-accessors.js";
+import { isRecord, validateViewport, positiveInteger, hasKey, validateOptionalNumberTuple, validateAssertionKeys, validateDeviceMetricsAssertion, validateParityAssertion, validatePerformanceAssertion, validateFramebufferCoverageAssertion, validateRenderChainAssertion, validateStartupAssertion, validatePipelineCensusAssertion, validateSceneAssertion, validateSceneNodesAssertion, validateFootSlipAssertion, validateSightLineAssertion, validateHudAuditAssertion, validateEngineCostAssertion, validateCausedByAssertion, validateAnimationAssertion, validateContactAssertion, validatePathAssertion, validateStepExpectation, validateNumberTuple, validateResourcePathAssertion, validateSignalAssertion, validateStateAssertion, validateTagCountAssertion, validateVisibilityAssertion, validateVisualAssertion, requireRecord, optionalNumber, requireString, optionalPositiveNumber, present, optionalTrivialityReason, optionalString, optionalPositiveInteger, optionalTargetArray, optionalBoolean, requireArray, describeValue, optionalNonNegativeNumber, optionalNonNegativeInteger } from "./schema-accessors.js";
 import { NUMERIC_COMPARISON_KEYS } from "./schema-base.js";
 import type { IPlaytestGeometryCaptureRequest } from "../protocol.js";
 import type { IPlaytestAimRequest, IPlaytestAimTarget, IPlaytestPlaceRequest, IPlaytestSpawnRequest, IPlaytestScenario, IPlaytestArtifactRequest, IPlaytestNetworkProfile, IPlaytestParityConfig, PlaytestTarget, IPlaytestScenarioSetup, IPlaytestSetupResource, IPlaytestSetupEntityTransform, IPlaytestStep, IPlaytestPointer, IPlaytestScenarioAssertions, IPlaytestAudioAssertion, IPlaytestWorldAssertion, IPlaytestSettledAssertion, IPlaytestComponentAssertion, IPlaytestAerodynamicsAssertion, IPlaytestResourceWait } from "./schema-base.js";
@@ -519,6 +519,7 @@ export const PLAYTEST_STEP_KEYS = [
   "screenshot",
   "target",
   "timeoutMs",
+  "untilResource",
   "waitFrames",
   "waitForResource",
   "waitTicks",
@@ -666,8 +667,10 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   const at = validateClickTarget(value.at, scenarioPath, index);
   const target = validateAimTarget(value.target, scenarioPath, index);
   const pitch = typeof value.pitch === "number" && Number.isFinite(value.pitch) ? value.pitch : undefined;
-  const screenshot = typeof value.screenshot === "string" && /^[A-Za-z0-9._-]+$/.test(value.screenshot)
-    ? value.screenshot
+  // `screenshot: true` names the capture after the step's label, which must then be file-safe.
+  const screenshotName = value.screenshot === true ? value.label : value.screenshot;
+  const screenshot = typeof screenshotName === "string" && /^[A-Za-z0-9._-]+$/.test(screenshotName)
+    ? screenshotName
     : undefined;
   const window: IPlaytestStep["window"] = isRecord(value.window)
     && (value.window.operation === "minimize" || value.window.operation === "resize" || value.window.operation === "restore")
@@ -752,8 +755,11 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   if (gamepad !== undefined && kind === "lifecycle") {
     throw invalidStep(scenarioPath, `Scenario step ${index} with kind 'lifecycle' cannot define gamepad; a lifecycle step is one device operation and nothing else.`);
   }
-  if (value.screenshot !== undefined && screenshot === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot must be a stable file-safe name.`);
+  if (value.screenshot === true && screenshot === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot: true takes its name from the step label, so the step needs a file-safe label (letters, digits, '.', '_', '-').`);
+  }
+  if (value.screenshot !== undefined && value.screenshot !== false && screenshot === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} screenshot must be a stable file-safe name, or true to use the step label.`);
   }
   if (value.label !== undefined && (typeof value.label !== "string" || value.label.trim() === "")) {
     throw invalidStep(scenarioPath, `Scenario step ${index} label must be a non-empty string.`);
@@ -828,6 +834,13 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
   ) {
     throw invalidStep(scenarioPath, `Scenario step ${index} must choose frame timing or fixed ticks, not both.`);
   }
+  // An early stop needs a tick budget to stop inside: it bounds the step, it does not replace it.
+  const untilResource = value.untilResource === undefined
+    ? undefined
+    : validateResourceWait(value.untilResource, scenarioPath, index, "untilResource");
+  if (untilResource !== undefined && holdTicks === undefined && waitTicks === undefined) {
+    throw invalidStep(scenarioPath, `Scenario step ${index} untilResource needs holdTicks or waitTicks as its tick budget.`);
+  }
   return {
     ...(kind === undefined ? {} : { kind }),
     ...(gamepad === undefined ? {} : { gamepad }),
@@ -846,6 +859,7 @@ export function validateStep(value: unknown, scenarioPath: string, index: number
     ...(target === undefined ? {} : { target }),
     ...(screenshot === undefined ? {} : { screenshot }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(untilResource === undefined ? {} : { untilResource }),
     ...(waitFrames === undefined ? {} : { waitFrames }),
     ...(waitForResource === undefined ? {} : { waitForResource }),
     ...(waitTicks === undefined ? {} : { waitTicks }),
@@ -940,30 +954,30 @@ function validateLifecycleStep(
   return { operation: value.operation };
 }
 
-function validateResourceWait(value: unknown, scenarioPath: string, index: number): IPlaytestResourceWait {
-  const objectPath = `steps[${index}].waitForResource`;
+function validateResourceWait(value: unknown, scenarioPath: string, index: number, key: "untilResource" | "waitForResource" = "waitForResource"): IPlaytestResourceWait {
+  const objectPath = `steps[${index}].${key}`;
   if (!isRecord(value)) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource must be an object.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key} must be an object.`);
   }
   rejectUnknownKeys(value, ["equals", "gte", "id", "lte", "path"], scenarioPath, objectPath);
   const hasEquals = hasKey(value, "equals");
   const hasGte = hasKey(value, "gte");
   const hasLte = hasKey(value, "lte");
   if (Number(hasEquals) + Number(hasGte) + Number(hasLte) !== 1) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource must define exactly one of equals, gte, or lte.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key} must define exactly one of equals, gte, or lte.`);
   }
   const gte = hasGte ? optionalNumber(value, "gte", scenarioPath, objectPath) : undefined;
   const lte = hasLte ? optionalNumber(value, "lte", scenarioPath, objectPath) : undefined;
   if (hasGte && gte === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.gte must be a finite number.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.gte must be a finite number.`);
   }
   if (hasLte && lte === undefined) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.lte must be a finite number.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.lte must be a finite number.`);
   }
   const id = requireString(value, "id", scenarioPath, objectPath);
   const path = requireString(value, "path", scenarioPath, objectPath);
   if (path.split(".").some((part) => part.length === 0)) {
-    throw invalidStep(scenarioPath, `Scenario step ${index} waitForResource.path must be a non-empty dot path.`);
+    throw invalidStep(scenarioPath, `Scenario step ${index} ${key}.path must be a non-empty dot path.`);
   }
   return {
     ...(hasEquals ? { equals: value.equals } : {}),
@@ -1369,15 +1383,8 @@ export function validateComponentAssertion(value: unknown, scenarioPath: string,
     ...(record.atSteps === undefined
       ? {}
       : {
-        atSteps: requireArray(record, "atSteps", scenarioPath, objectPath).map((step, index) => {
-          const stepPath = `${objectPath}.atSteps[${index}]`;
-          const stepRecord = requireRecord(step, scenarioPath, stepPath);
-          rejectUnknownKeys(stepRecord, ["equals", "label"], scenarioPath, stepPath);
-          return {
-            ...(hasKey(stepRecord, "equals") ? { equals: stepRecord.equals } : {}),
-            label: requireString(stepRecord, "label", scenarioPath, stepPath),
-          };
-        }),
+        atSteps: requireArray(record, "atSteps", scenarioPath, objectPath)
+          .map((step, index) => validateStepExpectation(step, scenarioPath, `${objectPath}.atSteps[${index}]`)),
       }),
     ...present("changed", optionalBoolean(record, "changed", scenarioPath, objectPath)),
     component: requireString(record, "component", scenarioPath, objectPath),

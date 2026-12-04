@@ -36,7 +36,7 @@ async function run(argv: readonly string[]): Promise<{ code: number; errors: str
   }
 }
 
-test("a failing lint script fails the run before any scenario, naming the error", async () => {
+test("a failing lint script fails the run, naming the error, even when a scenario cannot load", async () => {
   const game = await project({ typecheck: "exit 0", lint: "echo src/a.ts no-restricted-syntax && exit 1" });
   const { code, errors } = await run(["--project", game]);
   expect(code).toBe(1);

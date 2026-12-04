@@ -40,7 +40,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `entities/`, `game.ts`, `interact.ts`, `level/`, `main.ts`, `render/`, `scenes/`, `state.ts`, `ui/`.
-17 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+18 scenarios in `playtests/`; `playtests/survives.playtest.json` and `playtests/checkpoint-smoke.playtest.json` are the smoke proofs.
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-adventure.md`.
 <!-- /shared -->
 

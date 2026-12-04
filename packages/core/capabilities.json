@@ -11991,6 +11991,7 @@
         "step.screenshot?: string",
         "step.target?: IPlaytestAimTarget",
         "step.timeoutMs?: number",
+        "step.untilResource?: IPlaytestResourceWait",
         "step.waitFrames?: number",
         "step.waitForResource?: IPlaytestResourceWait",
         "step.waitTicks?: number",
@@ -12030,6 +12031,7 @@
         "step.screenshot?: string",
         "step.target?: IPlaytestAimTarget",
         "step.timeoutMs?: number",
+        "step.untilResource?: IPlaytestResourceWait",
         "step.waitFrames?: number",
         "step.waitForResource?: IPlaytestResourceWait",
         "step.waitTicks?: number",
@@ -12386,10 +12388,12 @@
       "package": "@threenative/playtest",
       "members": [
         "page: Page",
-        "bridge: { advance(ticks: number, options?: { render?: boolean }): Promise<number | undefined | void> }",
+        "bridge: { advance(ticks: number, options?: Parameters<IPlaytestBridgeClient[\"advance\"]>[1]): Promise<number | undefined | void> }",
         "ticks: number",
         "render: boolean",
-        "draw?: IFixedStepDraw"
+        "draw?: IFixedStepDraw",
+        "sample?: IFixedStepSample",
+        "untilResource?: IPlaytestResourceWait"
       ],
       "signature": "export async function advanceFixedStep( page: Page, bridge: { … }",
       "situations": [
@@ -12526,6 +12530,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -12555,8 +12560,7 @@
         "scenario.acceptanceId?: string",
         "scenario.artifacts?: IPlaytestArtifactRequest",
         "scenario.assert?: IPlaytestScenarioAssertions",
-        "scenario.bootFailure?: \"renderer-no-adapter\"",
-        "+39 more in node_modules/@threenative/playtest/dist/runner/runner-support.d.ts"
+        "+40 more in node_modules/@threenative/playtest/dist/runner/runner-support.d.ts"
       ],
       "signature": "export function buildReport( config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, beforeSnapshot: IPlaytestObservationSnapshot | undefined, afterSnapshot: IPlaytestObservationSnapshot | undefined, consoleEntries: IRunnerConsoleEntry[], networkEntries: Array< { … }",
       "situations": [
@@ -13082,6 +13086,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13110,8 +13115,7 @@
         "config.xcrunPath?: string",
         "scenario.acceptanceId?: string",
         "scenario.artifacts?: IPlaytestArtifactRequest",
-        "scenario.assert?: IPlaytestScenarioAssertions",
-        "+18 more in node_modules/@threenative/playtest/dist/runner/server.d.ts"
+        "+19 more in node_modules/@threenative/playtest/dist/runner/server.d.ts"
       ],
       "signature": "export async function openPageAndConnectBridge( page: Page, config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
@@ -13121,6 +13125,27 @@
       "summary": "Execute scenario steps, assertions, and evidence capture.",
       "supersedes": [],
       "symbol": "openPageAndConnectBridge"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": [
+        "needsPixels: boolean",
+        "launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser>"
+      ],
+      "signature": "export async function openPlaytestBatchSession( needsPixels: boolean, launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser> = (options) => chromium.launch(options), ): Promise<IPlaytestBatchSession> { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "openPlaytestBatchSession"
     },
     {
       "aliases": [],
@@ -13521,6 +13546,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13576,6 +13602,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13648,6 +13675,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13705,6 +13733,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13765,6 +13794,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13794,8 +13824,7 @@
         "target.abortCleanup?: () => Promise<void>",
         "target.abortSignal?: AbortSignal",
         "target.driver: IDevicePlaytestDriver",
-        "target.mailboxPaths: ReturnType<typeof androidMailboxPaths>",
-        "+3 more in node_modules/@threenative/playtest/dist/runner/deviceRunner.d.ts"
+        "+4 more in node_modules/@threenative/playtest/dist/runner/deviceRunner.d.ts"
       ],
       "signature": "export async function runDevicePlaytest( config: IStandalonePlaytestConfig, target: IDevicePlaytestTarget, ): Promise<IStandalonePlaytestReport> { … }",
       "situations": ["execute a scenario on a device target with a custom driver"],
@@ -13821,6 +13850,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13875,6 +13905,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -13930,6 +13961,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -14201,6 +14233,7 @@
         "config.buildReportPath?: string",
         "config.captureArtifactScreenshots?: boolean",
         "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
         "config.outPath?: string",
         "config.summary?: boolean",
         "config.mode?: \"logic\"",
@@ -14377,7 +14410,7 @@
       "overrides": [],
       "package": "@threenative/playtest",
       "members": [
-        "bridge.advance?(ticks: number, options?: { render?: boolean }): Promise<IPlaytestAdvanceResult>",
+        "bridge.advance?(ticks: number, options?: IPlaytestAdvanceOptions): Promise<IPlaytestAdvanceResult>",
         "bridge.applySetup?(request: IPlaytestSetupRequest): Promise<IPlaytestSetupConfirmation | void>",
         "bridge.describe(): IPlaytestBridgeDescription | Promise<IPlaytestBridgeDescription>",
         "bridge.drainEvents?(limit?: number): Promise<JsonValue[]>",

@@ -389,6 +389,26 @@ export function axisIndex(axis: MovementAxis): 0 | 1 | 2 {
   return axis === "x" ? 0 : axis === "y" ? 1 : 2;
 }
 
+/**
+ * Whether one labeled sample meets its `atSteps` expectation. `previous` is the sample just before
+ * it; a `changed` expectation with no earlier sample fails, because nothing was compared.
+ */
+export function stepExpectationPass(
+  expected: import("./scenario.js").IPlaytestStepExpectation,
+  value: unknown,
+  previous: { value: unknown } | undefined,
+): boolean {
+  const number = typeof value === "number" ? value : undefined;
+  return (!Object.hasOwn(expected, "equals") || jsonEqual(value, expected.equals))
+    && (!Object.hasOwn(expected, "notEquals") || !jsonEqual(value, expected.notEquals))
+    && (expected.gte === undefined || (number !== undefined && number >= expected.gte))
+    && (expected.gt === undefined || (number !== undefined && number > expected.gt))
+    && (expected.lte === undefined || (number !== undefined && number <= expected.lte))
+    && (expected.lt === undefined || (number !== undefined && number < expected.lt))
+    && (expected.textIncludes === undefined || String(textValue(value)).includes(expected.textIncludes))
+    && (expected.changed === undefined || (previous !== undefined && jsonEqual(previous.value, value) !== expected.changed));
+}
+
 export function textValue(value: unknown): unknown {
   if (isRecord(value)) {
     return value.text ?? value.label ?? value.valueText ?? value.value;

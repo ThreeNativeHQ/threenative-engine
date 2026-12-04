@@ -7,6 +7,7 @@ import {
   type IPlaytestBridgeHost,
   type IPlaytestBridgeV1,
   type IPlaytestGameplayObservation,
+  type IPlaytestObservationSnapshot,
   type IPlaytestRuntimeDiagnosticsSample,
   type IPlaytestRenderChainObservation,
   type IPlaytestSetupConfirmation,
@@ -17,9 +18,11 @@ import {
   requestedPlaytestClockMode,
 } from "../protocol.js";
 import type { Camera, Scene } from "three";
+import { readPath } from "../assertion-report.js";
+import { pathValuePass } from "../evaluators/measures.js";
 
 import { ThreePlaytestEntityRegistry, type IThreePlaytestEntity } from "./entities.js";
-import { isResourceOnlySample, sampleThreeObservations, type IThreePlaytestRenderer } from "./observations.js";
+import { isResourceOnlySample, sampleThreeObservations, sampleThreeStepWitness, type IThreePlaytestRenderer } from "./observations.js";
 import { ThreePlaytestPhysicsRecorder, type IThreePlaytestPhysics } from "./physics.js";
 import {
   connectDevicePlaytestBridge,
@@ -111,7 +114,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
     "entity.setup",
     "scene.nodes",
     "scene.observe",
-    ...(options.fixedStep === undefined ? [] : ["runtime.fixedStep"]),
+    ...(options.fixedStep === undefined ? [] : ["runtime.fixedStep", "runtime.advanceBatch"]),
     ...(options.resources === undefined ? [] : ["runtime.resources"]),
     ...(options.diagnostics === undefined ? [] : ["runtime.diagnostics"]),
     ...(Object.keys(options.components?.() ?? {}).length === 0 ? [] : ["runtime.components"]),
@@ -134,9 +137,34 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
           advance: async (ticks, advanceOptions) => {
             if (!Number.isInteger(ticks) || ticks <= 0) throw new Error("advance ticks must be a positive integer.");
             const startTick = options.tick!();
-            await options.fixedStep!(ticks, advanceOptions);
+            const { sample, untilResource, ...stepOptions } = advanceOptions ?? {};
+            const samples: IPlaytestObservationSnapshot[] = [];
+            let reached = false;
+            let simulationMs = 0;
+            // One request, many ticks: the batch splits in the page at each sample point, and a
+            // resource wait goes one tick at a time so it stops on the exact tick the predicate holds.
+            if (sample !== undefined && (!Number.isInteger(sample.every) || sample.every <= 0 || !Number.isInteger(sample.offset) || sample.offset < 0))
+              throw new Error("advance sample cadence must be a positive integer with a non-negative offset.");
+            for (let done = 0; done < ticks && !reached; done = options.tick!() - startTick) {
+              // The host's 10-tick requests gave the browser a task boundary, where a due frame draws:
+              // a render-time LOD switch or a restarted scene's first draw lands inside a long wait.
+              if (done > 0) await yieldTask();
+              const toSample = sample === undefined ? ticks - done : sample.every - ((sample.offset + done) % sample.every);
+              const run = Math.min(ticks - done, YIELD_TICKS, untilResource === undefined ? toSample : 1);
+              const stepStarted = performance.now();
+              await options.fixedStep!(run, stepOptions);
+              simulationMs += performance.now() - stepStarted;
+              const ran = options.tick!() - startTick;
+              if (ran <= done) break;
+              if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleStepWitness(sample.request)));
+              if (untilResource !== undefined && options.resources !== undefined)
+                reached = pathValuePass(untilResource, readPath(options.resources.read()[untilResource.id], untilResource.path));
+            }
             const tick = options.tick!();
             const advanced = tick - startTick;
+            // An early stop is the predicate's tick, never a short count.
+            if (reached && advanced >= 1)
+              return { clock: { mode: clockMode(), tick }, samples, simulationMs, ticks: advanced };
             // A fixed-step producer is asked for a count and must deliver exactly that count. A
             // wall-clock producer is asked for the span those ticks cover and reports what the
             // host's own frame pump ran in it, so the only count that can fail closed here is none
@@ -145,7 +173,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
               throw new Error(clockMode() === "wall-clock"
                 ? `wall-clock advance moved no tick in ${ticks} step(s) of wall time; the host presented no frame.`
                 : `fixedStep advanced ${advanced} actual ticks; expected ${ticks}.`);
-            return { clock: { mode: clockMode(), tick }, ticks: advanced };
+            return { clock: { mode: clockMode(), tick }, ...(sample === undefined ? {} : { samples }), simulationMs, ticks: advanced };
           },
         }),
     applySetup: async (request) => {
@@ -188,14 +216,28 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
     // (TN_BRIDGE_WARNING) leaves reads made under this mark out.
     sample: (request) => observing(() => sampleNow(request)),
   };
+  /** A batched step's 10-tick witness: positions and the sight line only (`sampleThreeStepWitness`). */
+  function sampleStepWitness(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
+    syncEntities(registry, options.entities);
+    const sightLineSubject = request.sightLine === undefined ? undefined : registry.get(request.sightLine.entity)?.object;
+    return sampleThreeStepWitness({
+      camera: options.camera,
+      clockMode: clockMode(),
+      registry,
+      scene: options.scene,
+      ...(sightLineSubject === undefined ? {} : { sightLineSubject }),
+      tick: options.tick?.(),
+    }, request);
+  }
   function sampleNow(request: Parameters<IPlaytestBridgeV1["sample"]>[0]) {
       const resourceOnly = isResourceOnlySample(request);
       if (!resourceOnly) syncEntities(registry, options.entities);
+      // An unregistered subject answers no sightLine, as an unregistered id answers no entity: a kit
+      // whose retry reloads the scene has no subject for a few ticks. A run that never sees it still
+      // fails closed, `TN_PLAYTEST_SIGHT_LINE_UNOBSERVED` at zero samples.
       const sightLineSubject = resourceOnly || request.sightLine === undefined
         ? undefined
         : registry.get(request.sightLine.entity)?.object;
-      if (request.sightLine !== undefined && !resourceOnly && sightLineSubject === undefined)
-        throw new Error(`Sight-line entity '${request.sightLine.entity}' is not registered.`);
       const snapshot = sampleThreeObservations({
         camera: options.camera,
         clockMode: clockMode(),
@@ -277,6 +319,25 @@ function applySetup(
 }
 
 /** Read by three-native's bridge census, which counts no crossing made while it is above zero. */
+/** Ticks a batch runs between task boundaries: the cadence of the host's old per-request loop. */
+const YIELD_TICKS = 10;
+
+/**
+ * Ends the current task. A message, not a timer: browsers clamp a nested `setTimeout(0)` to 4 ms,
+ * which cost about 4 s on an 11 000-tick step. A host without MessageChannel falls back to a timer.
+ */
+function yieldTask(): Promise<void> {
+  if (typeof MessageChannel !== "function") return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(undefined);
+  });
+}
+
 const OBSERVING_GLOBAL = "__tnPlaytestObserving";
 
 function observing<T>(work: () => T): T {

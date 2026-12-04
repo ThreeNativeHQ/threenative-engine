@@ -1,3 +1,4 @@
+import type { IPlaytestProtocolDiagnostic } from "../diagnostics.js";
 import { toneCommand } from "./tone.js";
 import { runProjectCheck } from "./projectCheck.js";
 import { existsSync, realpathSync } from "node:fs";
@@ -31,7 +32,8 @@ import { audioCommand } from "./audioRun.js";
 import { assertCpuProfileTargetSupported } from "./cpuProfile.js";
 import { traceCommand } from "./traceRun.js";
 import { safePart } from "./shared.js";
-import { formatCompactSummary } from "./scenario-summary.js";
+import { failureDoctor, formatCompactSummary, slimReport } from "./scenario-summary.js";
+import { validateCommand } from "./validate.js";
 
 export interface IRunnerDiagnostic {
   code: string;
@@ -235,6 +237,27 @@ export function parseDoctorArgs(argv: readonly string[]): IDoctorArgs {
 }
 
 /** Extra arguments extend the WebGPU recipe; replacing it would silently reintroduce SwiftShader. */
+/** `probe --url <url> [--browser-arg <arg>]...`: one JSON readout of the running game. */
+export async function probeCommand(argv: readonly string[]): Promise<number> {
+  let url: string | undefined;
+  const browserArgs: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    const value = argv[index + 1];
+    if ((flag === "--url" || flag === "--browser-arg") && value === undefined) {
+      throw new PlaytestCliUsageError(`probe: '${flag}' requires a value. Usage: threenative-playtest probe --url <url>`);
+    }
+    if (flag === "--url") url = value;
+    else if (flag === "--browser-arg") browserArgs.push(value!);
+    else throw new PlaytestCliUsageError(`probe: unknown option '${String(flag)}'. Usage: threenative-playtest probe --url <url> [--browser-arg <arg>]`);
+    index += 1;
+  }
+  if (url === undefined) throw new PlaytestCliUsageError("probe: --url is required. Usage: threenative-playtest probe --url <url>");
+  const { probePage } = await import("./probe.js");
+  process.stdout.write(`${JSON.stringify(await probePage(url, { browserArgs: doctorBrowserArgs(browserArgs) }), null, 2)}\n`);
+  return 0;
+}
+
 export function doctorBrowserArgs(extra: readonly string[]): string[] {
   return [...WEBGPU_BROWSER_ARGS, ...extra];
 }
@@ -309,6 +332,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       process.stdout.write(formatUsage());
       return 0;
     }
+    if (argv[0] === "validate") return await validateCommand(argv.slice(1));
+    if (argv[0] === "probe") return await probeCommand(argv.slice(1));
+    if (argv[0] === "explore") {
+      const { exploreCommand } = await import("./explore.js");
+      return await exploreCommand(argv.slice(1), main);
+    }
     if (argv[0] === "doctor") return await doctorCommand(argv.slice(1));
     if (argv[0] === "perf") return await perfCommand(argv.slice(1));
     if (argv[0] === "trace") return await traceCommand(argv.slice(1));
@@ -337,23 +366,30 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return await finishReports(config, reports);
     }
     // The project's typecheck and lint are its guardrails; a run of a game that fails them is a defect.
+    // They run beside the scenarios (5.9 s on racing, before any browser started) and their verdict
+    // still decides the run: a failing check fails it whatever the scenarios reported.
+    let check: Promise<IPlaytestProtocolDiagnostic | undefined> = Promise.resolve(undefined);
     if (argv.includes("--skip-check")) {
       process.stderr.write(`${JSON.stringify({ diagnostics: [{ code: "TN_PLAYTEST_CHECK_SKIPPED", message: "--skip-check: the project's typecheck and lint did not run before these scenarios.", severity: "warning" }] })}\n`);
     } else {
-      const failed = runProjectCheck(config.projectPath);
-      if (failed !== undefined) {
-        process.stderr.write(`${JSON.stringify({ diagnostics: [failed], pass: false }, null, 2)}\n`);
-        process.exitCode = 1;
-        return 1;
-      }
+      check = runProjectCheck(config.projectPath);
     }
     const scenarioPaths = config.scenarioPaths ?? [config.scenarioPath];
-    const reports = config.target === "browser"
+    const scenarios = config.target === "browser"
       ? config.device === undefined
-        ? await runStandalonePlaytests(config)
-        : await runAndroidBrowserPlaytests(config)
-      : await runDevicePlaytests(config, scenarioPaths);
-    return await finishReports(config, reports);
+        ? runStandalonePlaytests(config)
+        : runAndroidBrowserPlaytests(config)
+      : runDevicePlaytests(config, scenarioPaths);
+    // A failing check decides the run even when the scenarios threw: it is the defect to fix first.
+    const [settled, failed] = await Promise.all([Promise.allSettled([scenarios]), check]);
+    if (failed !== undefined) {
+      process.stderr.write(`${JSON.stringify({ diagnostics: [failed], pass: false }, null, 2)}\n`);
+      process.exitCode = 1;
+      return 1;
+    }
+    const [outcome] = settled;
+    if (outcome.status === "rejected") throw outcome.reason;
+    return await finishReports(config, outcome.value);
   } catch (error) {
     // A capture-lock timeout is the queue saying "wait", not the game saying "broken" — it
     // must never be classified as a runner failure or an assertion failure.
@@ -374,11 +410,31 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 
 async function finishReports(
   config: IStandalonePlaytestConfig,
-  reports: readonly IStandalonePlaytestReport[],
+  completed: readonly IStandalonePlaytestReport[],
 ): Promise<number> {
+  // A crash, blank frame or unobserved channel first asks whether the machine or scene is sound.
+  let machine: ReturnType<typeof diagnoseHarness>["checks"] | undefined;
+  const reports = completed.map((report) => {
+    if (report.pass) return report;
+    machine ??= completed.some((candidate) => failureDoctor(candidate, []) !== undefined)
+      ? diagnoseHarness(readHarnessEnvironment()).checks
+      : [];
+    const doctor = failureDoctor(report, machine);
+    return doctor === undefined ? report : { ...report, doctor };
+  });
   const trimmed = config.omitObservations === true
     ? reports.map(({ observations: _dropped, ...rest }) => rest)
-    : reports;
+    : config.fullReport === true
+      ? reports
+      : await Promise.all(reports.map(async (report) => {
+        const { full, report: slim } = slimReport(report);
+        if (full === undefined) return slim;
+        // Nothing is lost: the untouched report sits beside the run's other artifacts.
+        const fullPath = join(report.artifactDirectory, "report.full.json");
+        await mkdir(report.artifactDirectory, { recursive: true });
+        await writeFile(fullPath, `${JSON.stringify(full, null, 2)}\n`);
+        return { ...slim, fullReport: fullPath };
+      }));
   const output = trimmed.length === 1
     ? trimmed[0]
     : { pass: trimmed.every(({ pass }) => pass), reports: trimmed };

@@ -13,5 +13,6 @@
     "crash-bandicoot",
     "jump-and-run"
   ],
-  "kit": true
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

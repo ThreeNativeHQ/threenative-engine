@@ -236,6 +236,53 @@ test("fixed-step and resource providers advertise only installed capabilities", 
   installation.dispose();
 });
 
+test("a long advance hands the page back every 10 ticks, so a frame due mid-wait still lands (PRD-958)", async () => {
+  // A render-time LOD switch or a restarted scene's first draw happens at a task boundary. The
+  // host's 10-tick requests used to give the browser one; a 90-tick batch must keep them.
+  let tick = 0;
+  const installation = installThreePlaytestBridge({
+    camera: new PerspectiveCamera(),
+    fixedStep: (ticks) => { tick += ticks; },
+    renderer,
+    scene: new Scene(),
+    tick: () => tick,
+  });
+  // A task queued before the advance, as a due frame is: it must run at the first boundary.
+  let seenAt: number | undefined;
+  const probe = new MessageChannel();
+  probe.port1.onmessage = () => { seenAt = tick; probe.port1.close(); };
+  probe.port2.postMessage(undefined);
+
+  await installation.bridge.advance?.(90);
+
+  expect(tick).toBe(90);
+  expect(seenAt).toBeDefined();
+  expect(seenAt!).toBeLessThanOrEqual(10);
+  installation.dispose();
+});
+
+test("an advance reports the time the game's own fixedStep took, apart from the runner's (PRD-958)", async () => {
+  let tick = 0;
+  const installation = installThreePlaytestBridge({
+    camera: new PerspectiveCamera(),
+    fixedStep: (ticks) => {
+      const until = performance.now() + ticks * 0.2;
+      while (performance.now() < until);
+      tick += ticks;
+    },
+    renderer,
+    scene: new Scene(),
+    tick: () => tick,
+  });
+
+  const result = await installation.bridge.advance?.(50);
+
+  // 50 ticks at 0.2 ms of game work each: the game's time, not the yields between batches.
+  expect(result?.simulationMs).toBeGreaterThanOrEqual(10);
+  expect(result?.simulationMs).toBeLessThan(40);
+  installation.dispose();
+});
+
 test("reports the bounded runtime diagnostics series through the bridge", async () => {
   const installation = installThreePlaytestBridge({
     camera: new PerspectiveCamera(),

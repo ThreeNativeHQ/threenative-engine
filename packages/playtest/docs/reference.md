@@ -53,8 +53,8 @@ either way. `sh scripts/xvfb.sh` remains as an optional compatibility wrapper â€
 whose exit status is its own failing cleanup kill rather than the command's.
 
 An installed project (no `pnpm-workspace.yaml` above it) runs its own `typecheck` and `lint`
-scripts before any scenario. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
-output: those rules are the framework's guardrails, and a game that breaks them is not passing.
+scripts beside its scenarios. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
+output, whatever the scenarios reported: those rules are the framework's guardrails, and a game that breaks them is not passing.
 `--skip-check` skips them and prints `TN_PLAYTEST_CHECK_SKIPPED`.
 
 ## Logic mode: fixed steps in this process, no Chromium
@@ -117,6 +117,63 @@ before, and a drawn frame costs real time, so ask for the sample rate the assert
 1,800-tick hold draws 30 frames. It fails closed rather than being ignored: a bridge that advertises
 no `runtime.fixedStep` fails the handshake, `--live-clock` (or `clock: "wall-clock"`) is
 `TN_PLAYTEST_UNSUPPORTED_ON_TARGET`, and the device and desktop lanes name it unsupported too.
+
+## Batched ticks and an exact-tick stop
+
+A bridge that advertises `runtime.advanceBatch` (the `@threenative/playtest/three` bridge, and so
+every framework game) runs a step's undrawn ticks in one request, up to the next `drawEvery` draw
+and at most 600 ticks, and takes the 10-tick path and sight-line samples inside the page. A bridge
+without it gets one request per 10-tick sample group. Either way the ticks, the inputs and the
+sample cadence are the same; only the round trips change.
+
+`untilResource` (`{ id, path }` plus exactly one of `equals`, `gte`, `lte`) on a `holdTicks` or
+`waitTicks` step ends the step on the first tick the predicate holds, so a step that waits for a
+finish line stops there instead of running its tail. The step's ticks are the budget: a predicate
+that never holds inside them fails `TN_PLAYTEST_UNTIL_UNREACHED` with the last value, and a bridge
+without `runtime.advanceBatch` fails the handshake. `waitForResource` keeps its wall-clock budget for
+changes that do not run on ticks, such as an asset load.
+
+## Writing a scenario fast: `validate`, `probe`, `explore`, `checkpoint-smoke`
+
+- `threenative-playtest validate <scenario...>` parses each scenario, rejects unknown keys and
+  vacuous assertions, and prints the capabilities each one needs, in about 50 ms, with no browser.
+  Exit `0` when every scenario is valid, `2` otherwise.
+- `threenative-playtest probe --url <url>` reads the running game once and prints JSON: entity ids
+  and transforms, resource dot-paths with their values, the `InputMap` bindings, startup readiness
+  and the last errors. `timings.readMs` is the bridge readout; the rest is the browser and the page.
+- `threenative-playtest explore --url <url> [--seed <n>] [--ticks <n>] [--subject <id>]` presses
+  every bound key with the seeded explorer, then pauses, resumes and retries when the game binds
+  those actions. It fails on a console, page, network (a manifest asset that does not load) or
+  runtime error, a soft or blank last frame, and, with a subject (`player` by default when one
+  exists), a subject that never moved or that the camera lost. Other runner flags pass through.
+  The same seed replays the same presses.
+- Every starter kit ships `playtests/checkpoint-smoke.playtest.json`, named by its `kit.json`
+  `checkpointSmoke`. It is the always-on kit contract rows in one run: thirty seconds of the
+  explorer, the camera's sight line, then retry and the state it must reset. `--minimal` keeps it.
+  `pnpm tsx scripts/write-checkpoint-smoke.ts` regenerates it from the kit contract.
+- Every run fails `TN_PLAYTEST_TRANSFORM_NON_FINITE` (`invariants.finiteTransforms`) when an entity
+  its last sample saw holds a NaN or infinite position, rotation or scale.
+
+`atSteps` on `resources` and `components` takes `equals`, `notEquals`, `gt`, `gte`, `lt`, `lte`,
+`textIncludes` and `changed` (differs from the previous sample; the first sample has none, so it
+fails). A step with `screenshot: true` saves `<label>.png`; it needs a file-safe label.
+
+## Report size, timings and failure diffs
+
+Every report carries `timings` in milliseconds: `lockWaitMs`, `browserLaunchMs`, `gotoMs`,
+`warmupMs`, `startupReadyMs`, `stepsMs`, `screenshotMs`, `teardownMs` and `totalMs`, with `0` for a
+phase the run skipped. `simulationMs` is the part of `stepsMs` the game's own `fixedStep` took, as
+the bridge measured it: what no runner change can cut. The default report stays at or under 64 KB as written: repeated `TN_`
+telemetry console lines collapse into their last entry with a `repeat` count (errors never
+collapse), and the largest observation series are left out, named with their byte counts in
+`omittedObservations`. The untouched report sits beside the artifacts as `report.full.json`, named
+by `fullReport`. A scenario with a `performance`, `parity`, `pipelineCensus` or `engineCost`
+assertion keeps its series inline. `--full-report` prints the untouched report. `--summary` lines
+carry `diffs`: `{ id, expected, before, actual, atStep }` for up to five failed assertions.
+
+A crash, blank capture, unobserved channel or subject that never moved also carries `doctor`: the
+adapter, renderer, frames, last tick and startup phase the run recorded, and every machine check
+that `doctor` does not pass.
 
 ## Captured tone
 

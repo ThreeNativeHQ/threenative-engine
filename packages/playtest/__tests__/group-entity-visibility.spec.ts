@@ -2,7 +2,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, 
 import { expect, test } from "vitest";
 
 import { ThreePlaytestEntityRegistry } from "../src/three/entities.js";
-import { sampleThreeObservations } from "../src/three/observations.js";
+import { sampleThreeObservations, sampleThreeStepWitness } from "../src/three/observations.js";
 
 /**
  * Round 9 reported that a registered entity whose object is a `Group` of body parts fails
@@ -129,4 +129,28 @@ test("a box that crosses the near plane is bounded by its visible part, not by c
   expect(bounds?.width).toBeCloseTo(62.5);
   expect(bounds?.y).toBeCloseTo(0);
   expect(bounds?.height).toBeCloseTo(100);
+});
+
+test("the batched step witness reports the full sample's position, and nothing else, for an entity under a moved parent (PRD-958)", () => {
+  const build = () => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 100);
+    camera.position.set(0, 2, 6);
+    const car = new Group();
+    const driver = part(0, 1);
+    car.add(driver);
+    scene.add(car, camera);
+    scene.updateMatrixWorld(true);
+    // Moved after the last matrix update, as a fixed-step tick that drew nothing leaves it.
+    car.position.set(4, 0, -3);
+    const registry = new ThreePlaytestEntityRegistry();
+    registry.register({ id: "driver", object: driver });
+    return { camera, clockMode: "fixed-step" as const, registry, renderer: { getDrawingBufferSize: (target: Vector2) => target.set(1600, 900) }, scene, tick: 7 };
+  };
+  const full = sampleThreeObservations(build(), { entities: ["driver"] });
+  const witness = sampleThreeStepWitness(build(), { entities: ["driver"] });
+  expect(witness.entities![0]!.transform!.position).toEqual(full.entities![0]!.transform!.position);
+  expect(witness.entities![0]!.transform!.position).toEqual([4, 1, -3]);
+  expect(Object.keys(witness).sort()).toEqual(["clock", "entities"]);
+  expect(witness.clock).toEqual({ mode: "fixed-step", tick: 7 });
 });

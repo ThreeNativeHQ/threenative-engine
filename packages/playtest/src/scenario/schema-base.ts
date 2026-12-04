@@ -96,6 +96,12 @@ export interface IPlaytestStep {
   /** Runner-native aim: yaw/pitch are computed from the sampled subject position. */
   target?: IPlaytestAimTarget;
   timeoutMs?: number;
+  /**
+   * Ends a `holdTicks`/`waitTicks` step on the first tick this resource predicate holds, so a step
+   * waiting for a finish line stops there instead of running its tail. The step's ticks are the
+   * budget: a predicate that never holds inside them fails `TN_PLAYTEST_UNTIL_UNREACHED`.
+   */
+  untilResource?: IPlaytestResourceWait;
   /** @deprecated Use waitTicks. Fixed-step bridges treat this as a tick alias. */
   waitFrames?: number;
   waitForResource?: IPlaytestResourceWait;
@@ -169,13 +175,27 @@ export interface IPlaytestCameraAssertion {
   within?: number;
 }
 
+/**
+ * One labeled step's expected value. Every comparator a final assertion takes is accepted here,
+ * and at least one is required. `changed` compares with the sample just before this label.
+ */
+export interface IPlaytestStepExpectation {
+  changed?: boolean;
+  equals?: unknown;
+  gt?: number;
+  gte?: number;
+  label: string;
+  lt?: number;
+  lte?: number;
+  notEquals?: unknown;
+  textIncludes?: string;
+}
+
+/** Keys an `atSteps[]` entry accepts, on resources and components alike. */
+export const PLAYTEST_STEP_EXPECTATION_KEYS = ["changed", "equals", "gt", "gte", "label", "lt", "lte", "notEquals", "textIncludes"] as const;
+
 export interface IPlaytestPathAssertion {
-  atSteps?: Array<{
-    equals?: unknown;
-    label: string;
-    lte?: number;
-    textIncludes?: string;
-  }>;
+  atSteps?: IPlaytestStepExpectation[];
   changed?: boolean;
   equals?: unknown;
   gte?: number;

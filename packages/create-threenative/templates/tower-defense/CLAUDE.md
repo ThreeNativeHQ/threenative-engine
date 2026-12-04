@@ -40,7 +40,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `balance.ts`, `board/`, `camera-rig.ts`, `economy.ts`, `effects/`, `enemies/`, `game.ts`, `intents.ts`, `main.ts`, `physics.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `towers/`, `ui/`, `waves.ts`.
-12 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+13 scenarios in `playtests/`; `playtests/survives.playtest.json` and `playtests/checkpoint-smoke.playtest.json` are the smoke proofs.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-tower-defense.md`.
 <!-- /shared -->
