@@ -5,7 +5,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { defineTypedBufferAttribute } from "../src/buffer-attributes.js";
+import {
+  defineFloat16BufferAttribute,
+  defineTypedBufferAttribute,
+  defineUploadCallbacks,
+} from "../src/buffer-attributes.js";
 
 class StrictAttribute {
   readonly args: unknown[];
@@ -25,5 +29,41 @@ describe("typed BufferAttributes", () => {
       expect([itemSize, normalized]).toEqual([2, false]);
       expect((new Typed([1], 1, true) as StrictAttribute).args[2]).toBe(true);
     }
+  });
+});
+
+describe("Float16BufferAttribute and the upload callback (PRD-960)", () => {
+  class Plain {
+    readonly array: ArrayLike<number>;
+    constructor(
+      array: ArrayLike<number>,
+      readonly itemSize: number,
+      readonly normalized = false,
+    ) {
+      this.array = array;
+    }
+  }
+
+  it("keeps half-float bits and converts on every read and write, as three does", () => {
+    const Half = defineFloat16BufferAttribute(Plain);
+    const half = new Half([0, 0, 0, 0], 2) as InstanceType<typeof Half> & { array: Uint16Array };
+    expect(half.array).toBeInstanceOf(Uint16Array);
+    half.setXY(1, 1.5, -2).setX(0, 3.25);
+    expect(Array.from(half.array)).toEqual([17024, 0, 15872, 49152]);
+    expect([half.getX(0), half.getX(1), half.getY(1)]).toEqual([3.25, 1.5, -2]);
+    expect(half.isFloat16BufferAttribute).toBe(true);
+  });
+
+  it("onUpload keeps the callback and onUploadCallback is a no-op until then", () => {
+    class Target {}
+    defineUploadCallbacks([Target, undefined]);
+    const target = new Target() as {
+      onUploadCallback(): unknown;
+      onUpload(fn: () => void): unknown;
+    };
+    expect(target.onUploadCallback()).toBeUndefined();
+    const callback = () => {};
+    expect(target.onUpload(callback)).toBe(target);
+    expect(target.onUploadCallback).toBe(callback);
   });
 });

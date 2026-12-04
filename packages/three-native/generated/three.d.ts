@@ -58,11 +58,21 @@ export type AnimationActionLoopStyles = (typeof AnimationActionLoopStyles)[keyof
 export declare class AnimationClip {
 constructor();
 blendMode: number;
-readonly duration: number;
+duration: number;
 readonly name: string;
 readonly tracks: Array<{ name: string; times: number[]; values: number[]; ValueTypeName: string }>;
 
   toJSON(): { name: string; duration: number; tracks: Array<{ name: string; times: number[]; values: number[]; interpolation?: number; type: string }>; blendMode: number };
+
+  clone(): this;
+
+  optimize(): AnimationClip;
+
+  resetDuration(): AnimationClip;
+
+  trim(): AnimationClip;
+
+  validate(): boolean;
 }
 
 /** Catalog supported: three/AnimationMixer. */
@@ -313,7 +323,7 @@ gpuType: AttributeGPUType;
 updateRanges: string;
 version: number;
 normalized: boolean;
-readonly count: number;
+count: number;
 readonly isBufferAttribute: true;
 onUploadCallback: () => void;
   /** callback callback: () => void */
@@ -502,6 +512,8 @@ curveType: "centripetal" | "chordal" | "catmullrom";
 tension: number;
 readonly type: string | "Curve";
 readonly points: Vector3[];
+readonly cacheArcLengths: number[] | null;
+needsUpdate: boolean;
 
   getLength(): number;
 
@@ -524,6 +536,8 @@ readonly points: Vector3[];
   updateArcLengths(): void;
 
   computeFrenetFrames(segments: number, closed?: boolean): object;
+
+  clone(): this;
 }
 
 /** Catalog partial (native-not-implemented): three/CineonToneMapping. */
@@ -674,7 +688,7 @@ export declare class CylinderGeometry extends BufferGeometry {
 constructor();
 }
 
-/** Catalog partial (native-not-implemented): three/Cylindrical. */
+/** Catalog supported: three/Cylindrical. */
 export declare class Cylindrical {
 constructor(radius?: number, theta?: number, y?: number);
 radius: number;
@@ -753,7 +767,7 @@ readonly shadow: DirectionalLightShadow;
 }
 
 /** Catalog supported: three/DodecahedronGeometry. */
-export declare class DodecahedronGeometry extends BufferGeometry {
+export declare class DodecahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 
@@ -952,7 +966,7 @@ groundColor: Color;
 }
 
 /** Catalog supported: three/webgpu/IcosahedronGeometry. */
-export declare class IcosahedronGeometry extends BufferGeometry {
+export declare class IcosahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 
@@ -1083,7 +1097,7 @@ material: Material;
   updateMorphTargets(): void;
 }
 
-/** Catalog partial (native-not-implemented): three/Line3. */
+/** Catalog supported: three/Line3. */
 export declare class Line3 {
 constructor(start?: Vector3, end?: Vector3);
 start: Vector3;
@@ -1150,12 +1164,15 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/LineSegments. */
@@ -1521,6 +1538,7 @@ wireframe: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+version: number;
 
   setValues(values?: MeshBasicMaterialParameters): void;
 
@@ -1587,12 +1605,15 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshStandardMaterial. */
@@ -1677,6 +1698,7 @@ wireframe: boolean;
 wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
+version: number;
 
   setValues(values?: MeshStandardMaterialParameters): void;
 
@@ -1762,12 +1784,15 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MinEquation. */
@@ -1892,12 +1917,15 @@ vertexNode: Node | null;
 visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog partial (native-not-implemented): three/NormalAnimationBlendMode. */
@@ -1943,6 +1971,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog supported: three/Object3D. */
@@ -2068,13 +2102,15 @@ readonly revision: number;
   hasEventListener(type: string, listener: EventListener): boolean;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
+
+  intersectsFrustum(frustum: Frustum): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/ObjectSpaceNormalMap. */
 export declare const ObjectSpaceNormalMap: 1;
 
 /** Catalog supported: three/OctahedronGeometry. */
-export declare class OctahedronGeometry extends BufferGeometry {
+export declare class OctahedronGeometry extends PolyhedronGeometry {
 constructor();
 }
 
@@ -2124,7 +2160,7 @@ export declare const PCFShadowMap: 1;
 export declare const PCFSoftShadowMap: 2;
 
 /** Catalog supported: three/Path. */
-export declare class Path {
+export declare class Path extends CurvePath {
 constructor();
 autoClose: boolean;
 readonly type: string | "Curve";
@@ -2300,12 +2336,15 @@ visible: boolean;
 color: Color;
 map: Texture | null;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog partial (members-not-catalogued, media-sources-unbound): three/PositionalAudio. */
@@ -2390,6 +2429,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/QuaternionLike. */
@@ -2732,7 +2777,7 @@ readonly type: string | "SphereGeometry";
 readonly parameters: { readonly radius: number; readonly widthSegments: number; readonly heightSegments: number; readonly phiStart: number; readonly phiLength: number; readonly thetaStart: number; readonly thetaLength: number; };
 }
 
-/** Catalog partial (native-not-implemented): three/Spherical. */
+/** Catalog supported: three/Spherical. */
 export declare class Spherical {
 constructor(radius?: number, phi?: number, theta?: number);
 radius: number;
@@ -2759,6 +2804,7 @@ count: number;
 readonly morphTargetInfluences: number[];
 geometry: BufferGeometry;
 material: SpriteMaterial;
+readonly center: Vector2;
 
   updateMorphTargets(): void;
 }
@@ -2799,12 +2845,15 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/webgpu/SpriteNodeMaterial. */
@@ -2924,7 +2973,7 @@ magFilter: MagnificationTextureFilter;
 minFilter: MinificationTextureFilter;
 name: string;
 rotation: number;
-readonly version: number;
+version: number;
 wrapS: Wrapping;
 wrapT: Wrapping;
 readonly offset: Vector2;
@@ -2961,7 +3010,7 @@ export declare class TorusKnotGeometry extends BufferGeometry {
 constructor();
 }
 
-/** Catalog partial (native-not-implemented): three/Triangle. */
+/** Catalog supported: three/Triangle. */
 export declare class Triangle {
 constructor(a?: Vector3, b?: Vector3, c?: Vector3);
 a: Vector3;
@@ -2971,6 +3020,8 @@ c: Vector3;
   set(a: Vector3, b: Vector3, c: Vector3): Triangle;
 
   setFromPointsAndIndices(points: Vector3[], i0: number, i1: number, i2: number): this;
+
+  setFromAttributeAndIndices(attribute: BufferAttribute, i0: number, i1: number, i2: number): this;
 
   clone(): this;
 
@@ -3469,6 +3520,12 @@ values: Float32Array;
   getValueSize(): number;
 
   setInterpolation(interpolation: number): this;
+
+  optimize(): this;
+
+  trim(startTime: number, endTime: number): this;
+
+  validate(): boolean;
 }
 
 /** Catalog partial (native-not-implemented): three/WebGLCoordinateSystem. */
@@ -3556,12 +3613,15 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshPhongMaterial. */
@@ -3607,12 +3667,15 @@ readonly type: string;
 vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
+version: number;
 
   clone(): this;
 
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshPhysicalMaterial. */
@@ -3921,6 +3984,8 @@ readonly type: string | "Curve";
 v0: Vector3;
 v1: Vector3;
 v2: Vector3;
+readonly cacheArcLengths: number[] | null;
+needsUpdate: boolean;
 
   getLength(): number;
 
@@ -3943,4 +4008,359 @@ v2: Vector3;
   updateArcLengths(): void;
 
   computeFrenetFrames(segments: number, closed?: boolean): object;
+
+  clone(): this;
+}
+
+/** Catalog supported: three/ArcCurve. */
+export declare class ArcCurve extends EllipseCurve {
+constructor();
+aClockwise: boolean;
+aEndAngle: number;
+aRotation: number;
+aStartAngle: number;
+aX: number;
+aY: number;
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isArcCurve: true;
+readonly isEllipseCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+xRadius: number;
+yRadius: number;
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/CubicBezierCurve. */
+export declare class CubicBezierCurve {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isCubicBezierCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+v0: Vector2;
+v1: Vector2;
+v2: Vector2;
+v3: Vector2;
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/CubicBezierCurve3. */
+export declare class CubicBezierCurve3 {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isCubicBezierCurve3: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+v0: Vector3;
+v1: Vector3;
+v2: Vector3;
+v3: Vector3;
+
+  clone(): this;
+
+  computeFrenetFrames(segments: number, closed?: boolean): object;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector3): Vector3;
+
+  getPointAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getPoints(divisions?: number): Vector3[];
+
+  getSpacedPoints(divisions?: number): Vector3[];
+
+  getTangent(t: number, optionalTarget?: Vector3): Vector3;
+
+  getTangentAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/CurvePath. */
+export declare class CurvePath {
+constructor();
+arcLengthDivisions: number;
+autoClose: boolean;
+readonly cacheArcLengths: number[] | null;
+readonly cacheLengths: number[] | null;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+readonly curves: object[];
+
+  add(curve: object): void;
+
+  clone(): this;
+
+  closePath(): this;
+
+  getCurveLengths(): number[];
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/EllipseCurve. */
+export declare class EllipseCurve {
+constructor();
+aClockwise: boolean;
+aEndAngle: number;
+aRotation: number;
+aStartAngle: number;
+aX: number;
+aY: number;
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isEllipseCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+xRadius: number;
+yRadius: number;
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/LineCurve. */
+export declare class LineCurve {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isLineCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+v1: Vector2;
+v2: Vector2;
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/LineCurve3. */
+export declare class LineCurve3 {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isLineCurve3: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+v1: Vector3;
+v2: Vector3;
+
+  clone(): this;
+
+  computeFrenetFrames(segments: number, closed?: boolean): object;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector3): Vector3;
+
+  getPointAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getPoints(divisions?: number): Vector3[];
+
+  getSpacedPoints(divisions?: number): Vector3[];
+
+  getTangent(t: number, optionalTarget?: Vector3): Vector3;
+
+  getTangentAt(u: number, optionalTarget?: Vector3): Vector3;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/QuadraticBezierCurve. */
+export declare class QuadraticBezierCurve {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isQuadraticBezierCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+v0: Vector2;
+v1: Vector2;
+v2: Vector2;
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/SplineCurve. */
+export declare class SplineCurve {
+constructor();
+arcLengthDivisions: number;
+readonly cacheArcLengths: number[] | null;
+readonly isSplineCurve: true;
+needsUpdate: boolean;
+readonly type: string | "Curve";
+points: Vector2[];
+
+  clone(): this;
+
+  getLength(): number;
+
+  getLengths(divisions?: number): number[];
+
+  getPoint(t: number, optionalTarget?: Vector2): Vector2;
+
+  getPointAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getPoints(divisions?: number): Vector2[];
+
+  getSpacedPoints(divisions?: number): Vector2[];
+
+  getTangent(t: number, optionalTarget?: Vector2): Vector2;
+
+  getTangentAt(u: number, optionalTarget?: Vector2): Vector2;
+
+  getUtoTmapping(u: number, distance: number): number;
+
+  updateArcLengths(): void;
+}
+
+/** Catalog supported: three/LineLoop. */
+export declare class LineLoop extends Line {
+constructor();
+}
+
+/** Catalog supported: three/PolyhedronGeometry. */
+export declare class PolyhedronGeometry extends BufferGeometry {
+constructor();
+}
+
+/** Catalog supported: three/TetrahedronGeometry. */
+export declare class TetrahedronGeometry extends PolyhedronGeometry {
+constructor();
+}
+
+/** Catalog supported: three/WireframeGeometry. */
+export declare class WireframeGeometry extends BufferGeometry {
+constructor();
 }

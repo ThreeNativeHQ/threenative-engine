@@ -60,12 +60,23 @@ public:
     uint64_t id = 0;
     /** three's InstancedBufferAttribute: read once per instance (meshPerAttribute 1), not per vertex. */
     bool perInstance = false;
+    uint64_t countLimit = std::numeric_limits<uint64_t>::max();
     /** A live compute queue owns ordered release; other attributes invalidate their store directly. */
     std::weak_ptr<void> gpuReleaseOwner;
     std::function<void()> releaseGpuCopy;
     void dispose();
 
-    [[nodiscard]] uint64_t count() const { return store->count() / static_cast<uint64_t>(itemSize); }
+    /** Items in the array, or fewer when a game wrote `count` (three keeps `count` apart from the array too). */
+    [[nodiscard]] uint64_t count() const {
+        const uint64_t held = store->count() / static_cast<uint64_t>(itemSize);
+        return countLimit < held ? countLimit : held;
+    }
+    /** `attribute.count = n`: draws and reads n items. The caller refuses a count past the array's end. */
+    void setCount(uint64_t items);
+    /** `attribute.itemSize = n`: regroups the same elements (three leaves `count` alone; here it follows the array). */
+    void setItemSize(int size);
+    /** three's copy(source): a new array of the source's type and elements, with its itemSize, normalized, usage, gpuType and name. */
+    BufferAttribute& copy(const BufferAttribute& source);
     [[nodiscard]] uint32_t version() const { return store->version(); }
     void setNeedsUpdate() { store->needsUpdate(); }
     void addUpdateRange(uint64_t start, uint64_t count) { store->addUpdateRange(start, count); }

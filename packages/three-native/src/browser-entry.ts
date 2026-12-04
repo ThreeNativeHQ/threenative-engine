@@ -32,7 +32,11 @@ import {
   isWebHostModule,
 } from "./browser-renderer.js";
 import { type ITslRuntime, defineTsl, isTslNode } from "./browser-tsl.js";
-import { defineTypedBufferAttribute } from "./buffer-attributes.js";
+import {
+  defineFloat16BufferAttribute,
+  defineTypedBufferAttribute,
+  defineUploadCallbacks,
+} from "./buffer-attributes.js";
 import type { CatalogEntry, ICatalog } from "./catalog.js";
 import { defineEdgesGeometry } from "./edges-geometry.js";
 import { WEB_FRAME_FIELD } from "./generated/web-frame-fields.js";
@@ -41,6 +45,7 @@ import { defineGridHelper } from "./grid-helper.js";
 import { withMathUtilsExtras } from "./math-utils.js";
 import {
   Material,
+  defineClassStatics,
   defineObjectSurface,
   defineReleaseNoops,
   defineTypeFlags,
@@ -213,6 +218,7 @@ export async function bindWebEngine(
     ...withTextureSources(classes, runtime),
     ...tsl?.exports,
   };
+  defineClassStatics(bound);
   bound.RendererUtils = defineRendererUtils(classes.Color as never);
   bound.Material = Material;
   bound.ShadowBaseNode = ShadowBaseNode;
@@ -243,9 +249,19 @@ export async function bindWebEngine(
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);
   const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
+  defineUploadCallbacks([
+    classes.BufferAttribute,
+    classes.Float32BufferAttribute,
+    classes.InstancedBufferAttribute,
+  ]);
+  bound.Int8BufferAttribute = defineTypedBufferAttribute(attribute, Int8Array);
   bound.Uint8BufferAttribute = defineTypedBufferAttribute(attribute, Uint8Array);
+  bound.Uint8ClampedBufferAttribute = defineTypedBufferAttribute(attribute, Uint8ClampedArray);
+  bound.Int16BufferAttribute = defineTypedBufferAttribute(attribute, Int16Array);
   bound.Uint16BufferAttribute = defineTypedBufferAttribute(attribute, Uint16Array);
+  bound.Int32BufferAttribute = defineTypedBufferAttribute(attribute, Int32Array);
   bound.Uint32BufferAttribute = defineTypedBufferAttribute(attribute, Uint32Array);
+  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute);
   bound.AnimationUtils = AnimationUtils;
   // three's track.createInterpolant over the engine tracks, shared with V8 (PRD-854).
   defineCreateInterpolant(classes);

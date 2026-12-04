@@ -64,6 +64,8 @@ public:
     // BufferAttribute semantics, as three@0.185.1 records them.
     void needsUpdate() { ++version_; }
     uint32_t version() const { return version_; }
+    /** three's `attribute.version = n`: a plain counter the GPU upload compares, so a game may set it. */
+    void setVersion(uint32_t version) { version_ = version; }
     /** three's `geometry.dispose()`: the GPU copy goes now, and comes back only if the store is drawn again. */
     void releaseGpuCopy() {
         ++gpuReleases_;

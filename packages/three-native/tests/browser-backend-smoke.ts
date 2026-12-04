@@ -587,6 +587,268 @@ engine.collect();
     "quadratic tube on Wasm",
   );
 }
+// The value classes and curves three keeps beside Ray and Plane. The numbers are what upstream three 0.187
+// answers for the same calls (tests/compatibility/sweep.ts holds the broad comparison).
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "Line3",
+    "Triangle",
+    "Spherical",
+    "Cylindrical",
+    "Vector2",
+    "Vector3",
+    "Box3",
+    "Plane",
+    "LineCurve",
+    "LineCurve3",
+    "QuadraticBezierCurve",
+    "CubicBezierCurve",
+    "CubicBezierCurve3",
+    "EllipseCurve",
+    "ArcCurve",
+    "SplineCurve",
+    "CurvePath",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+  const v3 = (x: number, y: number, z: number) => make("Vector3", x, y, z);
+  const v2 = (x: number, y: number) => make("Vector2", x, y);
+  const at = (point: Dyn, x: number, y: number, z = 0) =>
+    Math.abs(point.x - x) < 1e-9 &&
+    Math.abs(point.y - y) < 1e-9 &&
+    Math.abs((point.z ?? 0) - z) < 1e-9;
+  const line = make("Line3", v3(1, 2, 3), v3(4, 6, 3));
+  check(
+    line.distance() === 5 &&
+      at(line.at(0.25, v3(0, 0, 0)), 1.75, 3, 3) &&
+      Math.abs(line.closestPointToPointParameter(v3(2, 2, 2), true) - 0.12) < 1e-12 &&
+      line.start.x === 1,
+    "Line3 on Wasm",
+  );
+  const plane = make("Plane", v3(0, 1, 0), -1);
+  const wall = make("Line3", v3(0, 0, 0), v3(0, 3, 0));
+  const short = make("Line3", v3(0, 0, 0), v3(0, 0.5, 0));
+  check(
+    plane.intersectLine(wall, v3(0, 0, 0)) !== null &&
+      plane.intersectsLine(wall) &&
+      plane.intersectLine(short, v3(0, 0, 0)) === null &&
+      plane.intersectLine(short, v3(0, 0, 0), false) !== null,
+    "Plane.intersectLine reads a Line3",
+  );
+  const triangle = make("Triangle", v3(0, 0, 0), v3(2, 0, 0), v3(0, 2, 0));
+  const near = make("Box3", v3(0.2, 0.2, -1), v3(0.4, 0.4, 1));
+  const far = make("Box3", v3(5, 5, 5), v3(6, 6, 6));
+  check(
+    triangle.getArea() === 2 &&
+      at(triangle.getBarycoord(v3(0.5, 0.5, 0), v3(0, 0, 0)), 0.5, 0.25, 0.25) &&
+      at(
+        triangle.getInterpolation(v3(0.5, 0.5, 0), v2(1, 0), v2(0, 1), v2(1, 1), v2(0, 0)),
+        0.75,
+        0.5,
+      ) &&
+      at(triangle.closestPointToPoint(v3(3, -1, 0), v3(0, 0, 0)), 2, 0) &&
+      triangle.containsPoint(v3(0.5, 0.5, 0)) &&
+      !triangle.containsPoint(v3(3, 3, 0)) &&
+      triangle.intersectsBox(near) &&
+      !triangle.intersectsBox(far),
+    "Triangle on Wasm",
+  );
+  const spherical = make("Spherical").setFromVector3(v3(1, 2, 3));
+  const cylindrical = make("Cylindrical").setFromVector3(v3(1, 2, 3));
+  check(
+    spherical.radius === 3.7416573867739413 &&
+      spherical.phi === 1.0068536854342678 &&
+      spherical.theta === 0.3217505543966422 &&
+      cylindrical.radius === 3.1622776601683795 &&
+      cylindrical.theta === 0.3217505543966422 &&
+      cylindrical.y === 2,
+    "Spherical and Cylindrical on Wasm",
+  );
+  check(
+    at(make("LineCurve", v2(1, 2), v2(5, -3)).getPoint(0.5), 3, -0.5) &&
+      at(make("QuadraticBezierCurve", v2(0, 0), v2(1, 3), v2(4, 0)).getPoint(0.5), 1.5, 1.5) &&
+      at(make("CubicBezierCurve", v2(0, 0), v2(1, 3), v2(3, 3), v2(4, 0)).getPoint(0.5), 2, 2.25) &&
+      at(
+        make("EllipseCurve", 1, 2, 3, 2, 0.2, 4.1, false, 0.5).getPoint(0.5),
+        -1.2435159340990816,
+        2.681643838997747,
+      ) &&
+      at(make("ArcCurve", 1, 1, 2, 0, Math.PI, false).getPoint(0.5), 1, 3) &&
+      make("ArcCurve").type === "ArcCurve" &&
+      at(make("SplineCurve", [v2(0, 0), v2(1, 2), v2(3, 1), v2(4, 4)]).getPoint(0.5), 2, 1.4375) &&
+      at(make("LineCurve3", v3(1, 2, 3), v3(-4, 5, 6)).getPoint(0.5), -1.5, 3.5, 4.5) &&
+      at(
+        make("CubicBezierCurve3", v3(0, 0, 0), v3(1, 3, 1), v3(3, 3, -1), v3(4, 0, 2)).getPoint(
+          0.5,
+        ),
+        2,
+        2.25,
+        0.25,
+      ),
+    "2D and 3D curves on Wasm",
+  );
+  const edge = make("LineCurve", v2(0, 0), v2(2, 0));
+  const edited = edge.clone();
+  edited.v2.x = 9;
+  check(edge.getLength() === 2 && edited.getLength() === 9, "a cloned curve owns its points");
+  const path = make("CurvePath");
+  path.add(make("LineCurve", v2(0, 0), v2(2, 0)));
+  path.add(make("QuadraticBezierCurve", v2(2, 0), v2(3, 1), v2(2, 2)));
+  check(
+    Math.abs(path.getLength() - 4.2955812568232385) < 1e-9 &&
+      at(path.getPoint(0.3), 1.2886743770469715, 0) &&
+      path.curves.length === 2 &&
+      path.clone().getLength() === path.getLength() &&
+      make("CurvePath").getPoint(0.5) === null,
+    "CurvePath on Wasm",
+  );
+}
+// PRD-960 lane D: BufferAttribute's plain fields take writes, copy() replaces the array, the typed and
+// half-float attributes keep three's storage, and LineLoop, the polyhedra, WireframeGeometry and the layered
+// targets' listeners exist. The same calls run on pinned three and on the engine; every answer must be equal.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  type Ctor = new (...args: unknown[]) => Dyn;
+  const names = [
+    "BufferAttribute",
+    "Float32BufferAttribute",
+    "Int8BufferAttribute",
+    "Int16BufferAttribute",
+    "Int32BufferAttribute",
+    "Uint8ClampedBufferAttribute",
+    "Uint16BufferAttribute",
+    "Float16BufferAttribute",
+    "LineLoop",
+    "Line",
+    "TetrahedronGeometry",
+    "PolyhedronGeometry",
+    "WireframeGeometry",
+    "BoxGeometry",
+    "CubeRenderTarget",
+    "RenderTarget3D",
+  ];
+  const web = (await bindWebEngine(createTnAbi, names)) as Record<string, Ctor>;
+  const upstream = (await import(
+    pathToFileURL(
+      createRequire(path.join(import.meta.dirname, "../../core/package.json")).resolve(
+        "three/webgpu",
+      ),
+    ).href
+  )) as Record<string, Ctor>;
+  const probe = (K: Record<string, Ctor>): string => {
+    const out: unknown[] = [];
+    const A = K.BufferAttribute as Ctor;
+    const T = (name: string) => K[name] as Ctor;
+    // Item 2: the fields three leaves writable. `version` is what needsUpdate bumps.
+    const fields = new A(new Float32Array(12), 3);
+    fields.version = 5;
+    out.push(fields.version);
+    fields.needsUpdate = true;
+    out.push(fields.version);
+    fields.normalized = true;
+    out.push(fields.normalized);
+    fields.itemSize = 2;
+    out.push(fields.itemSize);
+    const counted = new A(new Float32Array(12), 3);
+    counted.count = 2;
+    out.push(counted.count);
+    // copy(): the source's array type, items and settings; the copy owns its array.
+    const source = new (T("Uint16BufferAttribute"))([1, 2, 3, 4, 5, 6], 2, true);
+    const copied = new A(new Float32Array(3), 1);
+    out.push(copied.copy(source) === copied);
+    copied.array[0] = 9;
+    out.push([
+      copied.array.constructor.name,
+      Array.from(copied.array),
+      copied.itemSize,
+      copied.normalized,
+      copied.count,
+      Array.from(source.array),
+    ]);
+    // The typed attributes keep the array's own type, and a normalized lane reads back through it.
+    out.push(
+      [
+        new (T("Int8BufferAttribute"))([-1, 300, 5], 1),
+        new (T("Int16BufferAttribute"))([-32768, 16384], 1, true),
+        new (T("Int32BufferAttribute"))([-5, 2 ** 31], 1),
+        new (T("Uint8ClampedBufferAttribute"))([300, -5, 7.5], 1, true),
+      ].map((a) => [a.array.constructor.name, Array.from(a.array), a.getX(0), a.getX(1)]),
+    );
+    const half = new (T("Float16BufferAttribute"))([15872, 49152, 11878], 1);
+    half.setX(1, 3.25);
+    out.push([half.getX(0), half.getX(1), half.getX(2), Array.from(half.array)]);
+    // Item 3 and 4: LineLoop, the polyhedra and the wireframe.
+    const loop = new (T("LineLoop"))();
+    out.push([
+      loop.type,
+      loop.isLine,
+      loop.isLineLoop,
+      loop.isLineSegments === true,
+      loop instanceof (T("Line") as Ctor),
+    ]);
+    const geometry = (g: Dyn) => [
+      g.type,
+      JSON.stringify(Object.entries(g.parameters).sort()), // the engine writes its parameters sorted
+      g.getAttribute("position").count,
+      Array.from(g.getAttribute("position").array),
+      Array.from(g.getAttribute("normal")?.array ?? []),
+    ];
+    out.push(geometry(new (T("TetrahedronGeometry"))(2, 1)));
+    out.push(
+      geometry(
+        new (T("PolyhedronGeometry"))(
+          [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1],
+          [0, 2, 3, 1, 2, 3],
+          1,
+          0,
+        ),
+      ),
+    );
+    const wire = (source: Dyn) => {
+      const g = new (T("WireframeGeometry"))(source);
+      return [
+        g.type,
+        g.getAttribute("position").count,
+        Array.from(g.getAttribute("position").array),
+      ];
+    };
+    out.push(wire(new (T("BoxGeometry"))(1, 1, 1, 1, 1, 1)));
+    out.push(wire(new (T("TetrahedronGeometry"))(1, 0)));
+    // Item 5: a layered target is an event target.
+    for (const make of [
+      () => new (T("CubeRenderTarget"))(4),
+      () => new (T("RenderTarget3D"))(2, 2, 2),
+    ]) {
+      const target = make();
+      const listener = () => {};
+      let fired = 0;
+      target.addEventListener("dispose", listener);
+      target.addEventListener("dispose", () => {
+        fired += 1;
+      });
+      const had = target.hasEventListener("dispose", listener);
+      target.dispose();
+      target.removeEventListener("dispose", listener);
+      out.push([had, fired, target.hasEventListener("dispose", listener)]);
+    }
+    return JSON.stringify(out);
+  };
+  const [got, want] = [probe(web), probe(upstream)];
+  check(
+    got === want,
+    `typed attributes, field writes, copy, LineLoop and polyhedra equal three's:\nweb   ${got}\nthree ${want}`,
+  );
+  // The engine's count is the array's: a count past the end is refused, not stored (three stores any number).
+  const short = new (web.BufferAttribute as Ctor)(new Float32Array(6), 3);
+  let refused = false;
+  try {
+    short.count = 3;
+  } catch {
+    refused = true;
+  }
+  check(refused && short.count === 2, "count past the array's end is refused and the count stays");
+}
 // three's CanvasTexture is the engine's own class (PRD-546): three's Texture defaults (flipped, linear,
 // mipmapped) on the canvas's pixels, and a needsUpdate re-reads the canvas.
 {
@@ -2120,6 +2382,629 @@ if (runtime.tsl !== undefined) {
   check(
     JSON.stringify(picks) === JSON.stringify([[0, 1], [], [0, 0], [0, 1]]),
     `__tnModelLodSelect answers changed levels only: ${JSON.stringify(picks)}`,
+  );
+}
+// PRD-960 blind-spot fixes: Sprite.center as Vector2, deep Object3D.copy() across subclasses +
+// recursive children, and Scene.copy/clone owning distinct Color background and Fog copies.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AmbientLight",
+    "Bone",
+    "BoxGeometry",
+    "Color",
+    "DirectionalLight",
+    "Fog",
+    "FogExp2",
+    "Group",
+    "HemisphereLight",
+    "InstancedMesh",
+    "LOD",
+    "Line",
+    "LineBasicMaterial",
+    "LineSegments",
+    "Matrix4",
+    "Mesh",
+    "MeshBasicMaterial",
+    "MeshStandardMaterial",
+    "OrthographicCamera",
+    "PerspectiveCamera",
+    "PointLight",
+    "Points",
+    "PointsMaterial",
+    "Scene",
+    "Skeleton",
+    "SkinnedMesh",
+    "SpotLight",
+    "Sprite",
+    "SpriteMaterial",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+
+  // Sprite.center is a fixed Vector2 member with stable identity and Vector2 methods.
+  const sprite = make("Sprite", make("SpriteMaterial"));
+  const center0 = sprite.center;
+  check(
+    center0.isVector2 === true && sprite.center === center0 && typeof center0.set === "function",
+    "Sprite.center is a Vector2 with stable identity",
+  );
+  sprite.center.set(0.25, 0.75);
+  const spriteCopy = make("Sprite");
+  spriteCopy.copy(sprite);
+  const spriteClone = sprite.clone();
+  spriteClone.center.set(0.1, 0.9);
+  check(
+    sprite.center.x === 0.25 &&
+      sprite.center.y === 0.75 &&
+      spriteCopy.center.x === 0.25 &&
+      spriteCopy.center.y === 0.75 &&
+      spriteCopy.material === sprite.material &&
+      spriteClone.center.x === 0.1 &&
+      sprite.center.x === 0.25,
+    "Sprite.center.set, Sprite.copy and Sprite.clone preserve independent Vector2 center",
+  );
+
+  // Object3D.copy respects recursive = true (default) vs false.
+  const srcGroup = make("Group");
+  srcGroup.name = "src";
+  const srcChild = make("Group");
+  srcChild.name = "kid";
+  srcGroup.add(srcChild);
+  const dstShallow = make("Group").copy(srcGroup, false);
+  const dstDeep = make("Group").copy(srcGroup);
+  check(
+    dstShallow.children.length === 0 &&
+      dstDeep.children.length === 1 &&
+      dstDeep.children[0]?.name === "kid" &&
+      dstDeep.children[0] !== srcChild,
+    `Group.copy recursive=${dstDeep.children.length} non-recursive=${dstShallow.children.length}`,
+  );
+
+  // Mesh, InstancedMesh, SkinnedMesh, Points, Line, LineSegments, LOD copy subclass state.
+  const boxGeo = make("BoxGeometry", 2, 2, 2);
+  const stdMat = make("MeshStandardMaterial", { color: 0xff0000 });
+  const srcMesh = make("Mesh", boxGeo, stdMat);
+  srcMesh.add(make("Group"));
+  const dstMesh = make("Mesh").copy(srcMesh);
+  check(
+    dstMesh.geometry === boxGeo && dstMesh.material === stdMat && dstMesh.children.length === 1,
+    "Mesh.copy copies geometry, material and children",
+  );
+
+  const srcInst = make("InstancedMesh", boxGeo, stdMat, 3);
+  srcInst.setMatrixAt(0, make("Matrix4").makeTranslation(7, 8, 9));
+  srcInst.setColorAt(0, make("Color", 0.2, 0.4, 0.6));
+  srcInst.count = 2;
+  const dstInst = make("InstancedMesh", make("BoxGeometry"), make("MeshBasicMaterial"), 1);
+  dstInst.copy(srcInst);
+  const m0 = make("Matrix4");
+  const c0 = make("Color");
+  dstInst.getMatrixAt(0, m0);
+  dstInst.getColorAt(0, c0);
+  dstInst.setMatrixAt(0, make("Matrix4"));
+  const srcM0 = make("Matrix4");
+  srcInst.getMatrixAt(0, srcM0);
+  check(
+    dstInst.count === 2 &&
+      dstInst.geometry === boxGeo &&
+      m0.elements[12] === 7 &&
+      Math.abs(c0.r - 0.2) < 1e-6 &&
+      srcM0.elements[12] === 7,
+    "InstancedMesh.copy copies count, geometry, cloned instanceMatrix and instanceColor",
+  );
+
+  const bone = make("Bone");
+  const skel = make("Skeleton", [bone]);
+  const srcSkinned = make("SkinnedMesh", boxGeo, stdMat);
+  srcSkinned.add(bone);
+  srcSkinned.bind(skel);
+  const dstSkinned = make("SkinnedMesh").copy(srcSkinned);
+  check(
+    dstSkinned.skeleton === skel && dstSkinned.bindMode === "attached",
+    "SkinnedMesh.copy copies skeleton and bindMode",
+  );
+
+  const srcPts = make("Points", boxGeo, make("PointsMaterial"));
+  const dstPts = make("Points").copy(srcPts);
+  const srcLine = make("Line", boxGeo, make("LineBasicMaterial"));
+  const dstLine = make("Line").copy(srcLine);
+  const srcSegs = make("LineSegments", boxGeo, make("LineBasicMaterial"));
+  const dstSegs = make("LineSegments").copy(srcSegs);
+  check(
+    dstPts.geometry === boxGeo &&
+      dstPts.material === srcPts.material &&
+      dstLine.geometry === boxGeo &&
+      dstLine.material === srcLine.material &&
+      dstSegs.geometry === boxGeo &&
+      dstSegs.material === srcSegs.material,
+    "Points/Line/LineSegments.copy copy geometry and material",
+  );
+
+  const srcLod = make("LOD");
+  srcLod.autoUpdate = false;
+  srcLod.addLevel(make("Mesh", boxGeo, stdMat), 15);
+  const dstLod = make("LOD").copy(srcLod);
+  check(
+    dstLod.autoUpdate === false &&
+      dstLod.levels.length === 1 &&
+      dstLod.levels[0]?.distance === 15 &&
+      dstLod.levels[0]?.object !== srcLod.levels[0]?.object,
+    "LOD.copy copies autoUpdate and clones levels",
+  );
+
+  // Cameras and lights copy subclass state.
+  const srcPersp = make("PerspectiveCamera", 45, 2.0, 0.5, 500);
+  srcPersp.zoom = 2;
+  srcPersp.updateProjectionMatrix();
+  srcPersp.add(make("Group"));
+  const dstPersp = make("PerspectiveCamera").copy(srcPersp, false);
+  const srcOrtho = make("OrthographicCamera", -5, 5, 4, -4, 0.2, 200);
+  srcOrtho.zoom = 1.5;
+  srcOrtho.updateProjectionMatrix();
+  srcOrtho.add(make("Group"));
+  const dstOrtho = make("OrthographicCamera").copy(srcOrtho, true);
+  check(
+    dstPersp.fov === 45 &&
+      dstPersp.aspect === 2.0 &&
+      dstPersp.near === 0.5 &&
+      dstPersp.far === 500 &&
+      dstPersp.zoom === 2 &&
+      dstPersp.children.length === 0 &&
+      dstOrtho.left === -5 &&
+      dstOrtho.top === 4 &&
+      dstOrtho.zoom === 1.5 &&
+      dstOrtho.children.length === 1,
+    "PerspectiveCamera.copy and OrthographicCamera.copy copy lens and recursive children",
+  );
+
+  const srcAmb = make("AmbientLight", 0xff0000, 2.5);
+  const dstAmb = make("AmbientLight").copy(srcAmb);
+  const srcHemi = make("HemisphereLight", 0xff0000, 0x00ff00, 2.0);
+  const dstHemi = make("HemisphereLight").copy(srcHemi);
+  const srcDir = make("DirectionalLight", 0xff0000, 3.0);
+  srcDir.shadow.bias = -0.002;
+  srcDir.shadow.radius = 5;
+  srcDir.target.position.set(1, 2, 3);
+  const dstDir = make("DirectionalLight").copy(srcDir);
+  const srcPt = make("PointLight", 0x00ff00, 4.0, 20, 1.5);
+  const dstPt = make("PointLight").copy(srcPt);
+  const srcSpot = make("SpotLight", 0x0000ff, 5.0, 30, 0.4, 0.3, 1.8);
+  const dstSpot = make("SpotLight").copy(srcSpot);
+  check(
+    dstAmb.intensity === 2.5 &&
+      dstAmb.color.r === 1 &&
+      dstHemi.intensity === 2.0 &&
+      dstHemi.groundColor.g === 1 &&
+      dstDir.intensity === 3.0 &&
+      dstDir.shadow.bias === -0.002 &&
+      dstDir.shadow.radius === 5 &&
+      dstDir.target !== srcDir.target &&
+      dstDir.target.position.x === 1 &&
+      dstPt.intensity === 4.0 &&
+      dstPt.distance === 20 &&
+      dstPt.decay === 1.5 &&
+      dstSpot.intensity === 5.0 &&
+      dstSpot.distance === 30 &&
+      Math.abs(dstSpot.angle - 0.4) < 1e-9 &&
+      dstSpot.penumbra === 0.3 &&
+      dstSpot.decay === 1.8,
+    "Light.copy copies color, intensity, shape, target and shadow across all light types",
+  );
+
+  // Scene.copy / Scene.clone copy scene fields and clone Color background and Fog.
+  const srcScene = make("Scene");
+  srcScene.background = make("Color", 0x112233);
+  srcScene.fog = make("Fog", 0x445566, 2, 20);
+  srcScene.backgroundIntensity = 0.5;
+  srcScene.environmentIntensity = 0.7;
+  const dstScene = make("Scene").copy(srcScene);
+  const clonedScene = srcScene.clone();
+  clonedScene.background.setHex(0xffffff);
+  clonedScene.fog.near = 99;
+  check(
+    dstScene.backgroundIntensity === 0.5 &&
+      dstScene.environmentIntensity === 0.7 &&
+      dstScene.background !== srcScene.background &&
+      dstScene.fog !== srcScene.fog &&
+      dstScene.fog.near === 2 &&
+      srcScene.fog.near === 2 &&
+      srcScene.background.getHex() === 0x112233,
+    "Scene.copy and Scene.clone clone background Color and Fog independently",
+  );
+}
+// PRD-960 blind-spot fixes: userData and animations survive clone(), copy() and SkeletonUtils.clone().
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AnimationClip",
+    "Bone",
+    "BoxGeometry",
+    "BufferGeometry",
+    "DataTexture",
+    "Group",
+    "LOD",
+    "Mesh",
+    "MeshStandardMaterial",
+    "Skeleton",
+    "SkeletonUtils",
+    "SkinnedMesh",
+    "Texture",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+
+  // Object3D.clone and Object3D.copy deep-copy userData and shallow-copy animations through subtrees.
+  const clip = make("AnimationClip", "idle", 1, []);
+  const root = make("Group");
+  root.userData = { hp: 100, nested: { tag: "boss" } };
+  root.animations = [clip];
+  const child = make("Mesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  child.name = "weapon";
+  child.userData = { dmg: 25 };
+  child.animations = [clip];
+  root.add(child);
+
+  const cloned = root.clone(true);
+  const copied = make("Group");
+  const existing = make("Group");
+  existing.userData = { keep: true };
+  copied.add(existing);
+  copied.copy(root, true);
+  const copiedShallow = make("Group").copy(root, false);
+
+  root.userData.hp = 0;
+  root.userData.nested.tag = "mutated";
+  child.userData.dmg = 0;
+
+  check(
+    cloned.userData.hp === 100 &&
+      cloned.userData.nested.tag === "boss" &&
+      cloned.userData !== root.userData &&
+      cloned.children[0].userData.dmg === 25 &&
+      cloned.animations.length === 1 &&
+      cloned.animations[0] === clip &&
+      cloned.animations !== root.animations &&
+      cloned.children[0].animations.length === 1 &&
+      copied.userData.hp === 100 &&
+      copied.children[0].userData.keep === true &&
+      copied.children[1].userData.dmg === 25 &&
+      copiedShallow.userData.hp === 100 &&
+      copiedShallow.children.length === 0,
+    "Object3D clone/copy deep-copies userData and slices animations across subtrees",
+  );
+
+  // LOD.clone copies userData on both LOD and its cloned level objects.
+  const lod = make("LOD");
+  lod.userData = { lodTag: "tree" };
+  const lodMesh = make("Mesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  lodMesh.userData = { level: 0 };
+  lod.addLevel(lodMesh, 10);
+  const lodClone = lod.clone();
+  lod.userData.lodTag = "changed";
+  lodMesh.userData.level = 9;
+  check(
+    lodClone.userData.lodTag === "tree" && lodClone.levels[0].object.userData.level === 0,
+    "LOD.clone deep-copies userData on LOD and level objects",
+  );
+
+  // SkeletonUtils.clone deep-copies userData across the cloned rig.
+  const rig = make("Group");
+  rig.userData = { character: "knight" };
+  const bone = make("Bone");
+  bone.name = "hips";
+  bone.userData = { joint: true };
+  const skinned = make("SkinnedMesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  skinned.name = "body";
+  skinned.userData = { slot: "torso" };
+  rig.add(bone, skinned);
+  skinned.bind(make("Skeleton", [bone]));
+  const rigClone = (web.SkeletonUtils as { clone(o: Dyn): Dyn }).clone(rig);
+  rig.userData.character = "mutated";
+  skinned.userData.slot = "mutated";
+  check(
+    rigClone.userData.character === "knight" &&
+      rigClone.getObjectByName("body").userData.slot === "torso" &&
+      rigClone.getObjectByName("hips").userData.joint === true,
+    "SkeletonUtils.clone deep-copies userData across the cloned hierarchy",
+  );
+
+  // Material, Texture and BufferGeometry clone/copy userData per three@0.187 semantics.
+  const mat = make("MeshStandardMaterial");
+  mat.userData = { tier: 2, flags: [1, 2] };
+  const matClone = mat.clone();
+  const matCopy = make("MeshStandardMaterial").copy(mat);
+  mat.userData.tier = 99;
+  mat.userData.flags.push(3);
+  check(
+    matClone.userData.tier === 2 &&
+      matClone.userData.flags.length === 2 &&
+      matCopy.userData.tier === 2 &&
+      matCopy.userData.flags.length === 2,
+    "Material clone/copy deep-copies userData",
+  );
+
+  const tex = make("DataTexture", new Uint8Array([255, 0, 0, 255]), 1, 1);
+  tex.userData = { mip: 1 };
+  const texClone = tex.clone();
+  tex.userData.mip = 9;
+  check(
+    texClone.userData.mip === 1 && texClone.userData !== tex.userData,
+    "Texture.clone deep-copies userData",
+  );
+
+  const geo = make("BoxGeometry", 1, 1, 1);
+  geo.userData = { tag: "prop" };
+  const geoClone = geo.clone();
+  const geoCopy = make("BufferGeometry").copy(geo);
+  check(
+    geoClone.userData === geo.userData &&
+      geoCopy.userData === geo.userData &&
+      geoClone.userData.tag === "prop",
+    "BufferGeometry clone/copy copies userData reference (three@0.187)",
+  );
+}
+// PRD-960 blind-spot fixes: MathUtils extras, Vector3 spherical/cylindrical setters, and class statics.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AnimationClip",
+    "BufferAttribute",
+    "Cylindrical",
+    "Group",
+    "MathUtils",
+    "Object3D",
+    "Quaternion",
+    "Spherical",
+    "Texture",
+    "Triangle",
+    "Vector2",
+    "Vector3",
+    "Vector4",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+  const M = web.MathUtils as Dyn;
+  const uuid1 = M.generateUUID();
+  const uuid2 = M.generateUUID();
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  const properQ = make("Quaternion");
+  M.setQuaternionFromProperEuler(properQ, 0.2, 0.4, 0.6, "ZYZ");
+  check(
+    uuidRe.test(uuid1) &&
+      uuidRe.test(uuid2) &&
+      uuid1 !== uuid2 &&
+      M.denormalize(255, new Uint8Array(1)) === 1 &&
+      M.denormalize(-128, new Int8Array(1)) === -1 &&
+      M.denormalize(0.5, new Float32Array(1)) === 0.5 &&
+      M.normalize(1, new Uint8Array(1)) === 255 &&
+      M.normalize(0.5, new Uint16Array(1)) === 32768 &&
+      M.normalize(0.5, new Float32Array(1)) === 0.5 &&
+      Math.abs(properQ.x - 0.039469502998557456) < 1e-12 &&
+      Math.abs(properQ.y - 0.19470917115432523) < 1e-12 &&
+      Math.abs(properQ.z - 0.3816559020950483) < 1e-12 &&
+      Math.abs(properQ.w - 0.90270109637546) < 1e-12,
+    "MathUtils generateUUID, normalize, denormalize and setQuaternionFromProperEuler match three@0.187",
+  );
+
+  const fromSph = make("Vector3").setFromSpherical(make("Spherical", 5, Math.PI / 3, Math.PI / 4));
+  const fromCyl = make("Vector3").setFromCylindrical(make("Cylindrical", 3, Math.PI / 6, 4));
+  check(
+    Math.abs(fromSph.x - 3.0618621784789726) < 1e-12 &&
+      Math.abs(fromSph.y - 2.5) < 1e-12 &&
+      Math.abs(fromSph.z - 3.0618621784789726) < 1e-12 &&
+      Math.abs(fromCyl.x - 1.5) < 1e-12 &&
+      Math.abs(fromCyl.y - 4) < 1e-12 &&
+      Math.abs(fromCyl.z - 2.598076211353316) < 1e-12,
+    "Vector3.setFromSpherical and setFromCylindrical match three@0.187",
+  );
+
+  const Tri = web.Triangle as Dyn;
+  const ta = make("Vector3", 0, 0, 0);
+  const tb = make("Vector3", 2, 0, 0);
+  const tc = make("Vector3", 0, 2, 0);
+  const normal = make("Vector3");
+  const bary = make("Vector3");
+  const interp = make("Vector2");
+  const attrTarget = make("Vector4");
+  const attr = make("BufferAttribute", new Float32Array([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1]), 4);
+  check(
+    Tri.getNormal(ta, tb, tc, normal) === normal &&
+      normal.x === 0 &&
+      normal.y === 0 &&
+      normal.z === 1 &&
+      Tri.getBarycoord(make("Vector3", 0.5, 0.5, 0), ta, tb, tc, bary) === bary &&
+      bary.x === 0.5 &&
+      bary.y === 0.25 &&
+      bary.z === 0.25 &&
+      Tri.getBarycoord(ta, ta, ta, ta, make("Vector3")) === null &&
+      Tri.containsPoint(make("Vector3", 0.5, 0.5, 0), ta, tb, tc) === true &&
+      Tri.containsPoint(make("Vector3", 3, 3, 0), ta, tb, tc) === false &&
+      Tri.getInterpolation(
+        make("Vector3", 0.5, 0.5, 0),
+        ta,
+        tb,
+        tc,
+        make("Vector2", 1, 0),
+        make("Vector2", 0, 1),
+        make("Vector2", 1, 1),
+        interp,
+      ) === interp &&
+      interp.x === 0.75 &&
+      interp.y === 0.5 &&
+      Tri.getInterpolatedAttribute(attr, 0, 1, 2, bary, attrTarget) === attrTarget &&
+      Math.abs(attrTarget.x - 0.5) < 1e-6 &&
+      Math.abs(attrTarget.y - 0.25) < 1e-6 &&
+      Math.abs(attrTarget.z - 0.25) < 1e-6 &&
+      Tri.isFrontFacing(ta, tb, tc, make("Vector3", 0, 0, -1)) === true &&
+      Tri.isFrontFacing(ta, tb, tc, make("Vector3", 0, 0, 1)) === false,
+    "Triangle static helpers match three@0.187",
+  );
+
+  const O3D = web.Object3D as Dyn;
+  const Clip = web.AnimationClip as Dyn;
+  const Tex = web.Texture as Dyn;
+  const c1 = make("AnimationClip", "walk", 1, []);
+  const c2 = make("AnimationClip", "run", 2, []);
+  const holder = make("Group");
+  holder.animations = [c1, c2];
+  check(
+    O3D.DEFAULT_UP.x === 0 &&
+      O3D.DEFAULT_UP.y === 1 &&
+      O3D.DEFAULT_UP.z === 0 &&
+      O3D.DEFAULT_MATRIX_AUTO_UPDATE === true &&
+      O3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE === true &&
+      Clip.findByName([c1, c2], "run") === c2 &&
+      Clip.findByName(holder, "walk") === c1 &&
+      Clip.findByName([c1], "missing") === null &&
+      Tex.DEFAULT_IMAGE === null &&
+      Tex.DEFAULT_MAPPING === 300 &&
+      Tex.DEFAULT_ANISOTROPY === 1,
+    "Object3D, AnimationClip and Texture class statics match three@0.187",
+  );
+}
+// PRD-960 lane E: Object3D.pivot reads null until set and takes a Vector3, Fog.name, AnimationClip's clone,
+// optimize, trim, validate, resetDuration and writable duration, writable texture and material `version`,
+// Object3D.intersectsFrustum and BatchedMesh.clone. The same calls run on pinned three and on the engine.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  type Ctor = new (...args: unknown[]) => Dyn;
+  const names = [
+    "AnimationClip",
+    "BatchedMesh",
+    "BoxGeometry",
+    "DataTexture",
+    "Fog",
+    "FogExp2",
+    "Frustum",
+    "Group",
+    "Matrix4",
+    "Mesh",
+    "MeshStandardMaterial",
+    "NumberKeyframeTrack",
+    "PerspectiveCamera",
+    "Scene",
+    "Sprite",
+    "SpriteMaterial",
+    "Texture",
+    "Vector3",
+  ];
+  const web = (await bindWebEngine(createTnAbi, names)) as Record<string, Ctor>;
+  const upstream = (await import(
+    pathToFileURL(
+      createRequire(path.join(import.meta.dirname, "../../core/package.json")).resolve(
+        "three/webgpu",
+      ),
+    ).href
+  )) as Record<string, Ctor>;
+  const probe = (K: Record<string, Ctor>): string => {
+    const T = (name: string) => K[name] as Ctor;
+    const out: unknown[] = [];
+    const round = (list: ArrayLike<number>): number[] =>
+      Array.from(list, (n) => Math.round(n * 1e6) / 1e6);
+    // pivot: null until set, then a Vector3 the matrix honours.
+    for (const make of [
+      () => new (T("Group"))(),
+      () => new (T("Mesh"))(new (T("BoxGeometry"))(), new (T("MeshStandardMaterial"))()),
+      () => new (T("Scene"))(),
+    ]) {
+      const node = make();
+      const before = node.pivot;
+      node.rotation.y = 1;
+      node.updateMatrix();
+      const plain = round(node.matrix.elements);
+      node.pivot = new (T("Vector3"))(1, 2, 3);
+      const set = [node.pivot.x, node.pivot.y, node.pivot.z];
+      node.updateMatrix();
+      const pivoted = round(node.matrix.elements);
+      node.pivot.set(4, 5, 6);
+      node.updateMatrix();
+      const moved = [round(node.matrix.elements), node.pivot.x, node.pivot.z];
+      node.pivot = null;
+      node.updateMatrix();
+      out.push([before, plain, set, pivoted, moved, node.pivot, round(node.matrix.elements)]);
+    }
+    // Fog.name.
+    for (const fog of [new (T("Fog"))(0x808080, 1, 100), new (T("FogExp2"))(0x808080, 0.01)]) {
+      const first = fog.name;
+      fog.name = "haze";
+      out.push([first, fog.name, fog.clone().name]);
+    }
+    // AnimationClip.
+    const track = (times: number[], values: number[]) =>
+      new (T("NumberKeyframeTrack"))(".x", times, values);
+    const shape = (clip: Dyn) => [
+      clip.name,
+      clip.duration,
+      clip.blendMode,
+      clip.tracks.map((t: Dyn) => [round(t.times), round(t.values)]),
+    ];
+    const clip = new (T("AnimationClip"))("walk", -1, [
+      track([0, 1, 2, 3, 4], [0, 0, 0, 1, 1]),
+      track([0, 2, 4], [5, 6, 7]),
+    ]);
+    clip.userData = { tag: { deep: 1 } };
+    const copy = clip.clone();
+    clip.userData.tag.deep = 2;
+    out.push([shape(copy), copy.userData, copy.validate()]);
+    out.push([clip.optimize() === clip, shape(clip), clip.validate()]);
+    clip.duration = 1.5;
+    out.push([clip.duration, clip.trim() === clip, shape(clip)]);
+    clip.duration = 99;
+    out.push([clip.resetDuration() === clip, clip.duration]);
+    // Texture, DataTexture and material `version` are plain counters.
+    const data = new (T("DataTexture"))(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    for (const subject of [new (T("Texture"))(), data, new (T("MeshStandardMaterial"))()]) {
+      subject.version = 7;
+      const written = subject.version;
+      subject.needsUpdate = true;
+      out.push([written, subject.version]);
+    }
+    // Object3D.intersectsFrustum.
+    const camera = new (T("PerspectiveCamera"))(60, 1, 0.1, 100);
+    camera.updateMatrixWorld();
+    const frustum = new (T("Frustum"))().setFromProjectionMatrix(
+      new (T("Matrix4"))().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    const sprite = new (T("Sprite"))(new (T("SpriteMaterial"))());
+    sprite.position.set(0, 0, 50);
+    sprite.updateMatrixWorld();
+    const hits: boolean[] = [new (T("Group"))().intersectsFrustum(frustum)];
+    for (const z of [-5, 50, -500]) {
+      const mesh = new (T("Mesh"))(new (T("BoxGeometry"))(), new (T("MeshStandardMaterial"))());
+      mesh.position.set(0, 0, z);
+      mesh.updateMatrixWorld();
+      hits.push(mesh.intersectsFrustum(frustum));
+    }
+    hits.push(sprite.intersectsFrustum(frustum));
+    out.push(hits);
+    // BatchedMesh.clone keeps geometries and instances.
+    const batched = new (T("BatchedMesh"))(4, 64, 128, new (T("MeshStandardMaterial"))());
+    const geometry = batched.addGeometry(new (T("BoxGeometry"))());
+    const first = batched.addInstance(geometry);
+    batched.addInstance(geometry);
+    batched.setMatrixAt(first, new (T("Matrix4"))().makeTranslation(3, 0, 0));
+    batched.setVisibleAt(1, false);
+    batched.position.set(1, 2, 3);
+    for (const cloned of [batched.clone(), batched.clone(false)]) {
+      const matrix = new (T("Matrix4"))();
+      cloned.getMatrixAt(first, matrix);
+      out.push([
+        cloned.maxInstanceCount,
+        cloned.instanceCount,
+        cloned.getVisibleAt(0),
+        cloned.getVisibleAt(1),
+        round(matrix.elements),
+        cloned.position.y,
+        cloned !== batched,
+      ]);
+    }
+    return JSON.stringify(out);
+  };
+  const [got, want] = [probe(web), probe(upstream)];
+  check(
+    got === want,
+    `pivot, Fog.name, AnimationClip, version, intersectsFrustum and BatchedMesh.clone equal three's:\nweb   ${got}\nthree ${want}`,
   );
 }
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

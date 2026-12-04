@@ -65,13 +65,19 @@ void InstancedMesh::computeBoundingBox() {
 
 Scene& Scene::copy(const Scene& source) {
     Object3D::copy(source);
-    // Resource clone support is not ported: this copy retains shared background/environment/fog
-    // resources, as the existing scene copy contract does.
-    background = source.background;
+    // three's Scene.copy clones background Color and Fog; Texture and shader nodes stay shared.
+    background = source.background ? std::make_shared<Color>(*source.background) : nullptr;
     backgroundTexture = source.backgroundTexture;
     backgroundNode = source.backgroundNode;
     environment = source.environment;
-    fog = source.fog;
+    if (source.fog) {
+        fog = source.fog->exponential()
+                  ? std::static_pointer_cast<Fog>(std::make_shared<FogExp2>(source.fog->color, source.fog->density))
+                  : std::make_shared<Fog>(source.fog->color, source.fog->near, source.fog->far);
+        fog->name = source.fog->name;
+    } else {
+        fog = nullptr;
+    }
     fogNode = source.fogNode;
     overrideMaterial = source.overrideMaterial;
     backgroundBlurriness = source.backgroundBlurriness;
@@ -250,6 +256,23 @@ bool BatchedMesh::getVisibleAt(uint32_t id) const { return instance(id).visible;
 
 uint32_t BatchedMesh::instanceCount() const {
     return uint32_t(instances_.size() - freeInstances_.size());
+}
+
+void BatchedMesh::copyBatch(const BatchedMesh& source) {
+    if (source.maxInstanceCount != maxInstanceCount || source.maxVertexCount != maxVertexCount ||
+        source.maxIndexCount != maxIndexCount)
+        throw std::runtime_error("THREE.BatchedMesh: copy needs the same maximum instance, vertex and index counts.");
+    geometries_.clear();
+    for (const auto& geometry : source.geometries_) geometries_.push_back(geometry->clone());
+    instances_ = source.instances_;
+    freeInstances_ = source.freeInstances_;
+    nextVertex_ = source.nextVertex_;
+    nextIndex_ = source.nextIndex_;
+    colored_ = source.colored_;
+    perObjectFrustumCulled = source.perObjectFrustumCulled;
+    sortObjects = source.sortObjects;
+    batches_.clear();
+    dirty_ = true;
 }
 
 const std::vector<std::shared_ptr<InstancedMesh>>& BatchedMesh::drawBatches() {

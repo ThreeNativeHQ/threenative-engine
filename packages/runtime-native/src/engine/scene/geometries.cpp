@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace tn::engine {
@@ -1351,6 +1353,72 @@ std::shared_ptr<BufferGeometry> makeDodecahedronGeometry(double radius, double d
     geometry->parameters.clear();
     geometry->parameters["radius"] = num(radius);
     geometry->parameters["detail"] = num(detail);
+    return geometry;
+}
+
+// ------------------------------------------------------------------- TetrahedronGeometry
+
+std::shared_ptr<BufferGeometry> makeTetrahedronGeometry(double radius, double detail) {
+    const std::vector<double> vertices = {1, 1, 1,  -1, -1, 1,  -1, 1, -1,  1, -1, -1};
+    const std::vector<uint32_t> indices = {2, 1, 0,  0, 3, 2,  1, 3, 0,  2, 3, 1};
+    auto geometry = makePolyhedronGeometry(vertices, indices, radius, detail);
+    geometry->type = "TetrahedronGeometry";
+    geometry->parameters.clear();
+    geometry->parameters["radius"] = num(radius);
+    geometry->parameters["detail"] = num(detail);
+    return geometry;
+}
+
+// --------------------------------------------------------------------- WireframeGeometry
+
+std::shared_ptr<BufferGeometry> makeWireframeGeometry(const BufferGeometry* source) {
+    auto geometry = std::make_shared<BufferGeometry>();
+    geometry->type = "WireframeGeometry";
+    const auto position = source ? source->getAttribute("position") : nullptr;
+    std::vector<double> vertices;
+    if (position) {
+        std::unordered_set<std::string> edges;
+        Vector3 start, end;
+        // three keys an edge by its endpoints as JS prints them, in either order.
+        const auto key = [](const Vector3& a, const Vector3& b) {
+            return jsNumber(a.x) + "," + jsNumber(a.y) + "," + jsNumber(a.z) + "-" + jsNumber(b.x) + "," +
+                   jsNumber(b.y) + "," + jsNumber(b.z);
+        };
+        const auto addEdge = [&](uint64_t index1, uint64_t index2) {
+            position->getXYZ(index1, start);
+            position->getXYZ(index2, end);
+            const std::string forward = key(start, end), backward = key(end, start);
+            if (edges.count(forward) || edges.count(backward)) return;
+            edges.insert(forward);
+            edges.insert(backward);
+            for (const Vector3* v : {&start, &end}) {
+                vertices.push_back(v->x);
+                vertices.push_back(v->y);
+                vertices.push_back(v->z);
+            }
+        };
+        if (source->index) {
+            const uint64_t held = source->index->count();
+            std::vector<GeometryGroup> groups = source->groups;
+            if (groups.empty()) groups.push_back({0, static_cast<double>(held), 0});
+            for (const GeometryGroup& group : groups) {
+                // A group past the index would read nothing in three but NaN; it ends at the index here.
+                const double last = std::min(group.start + group.count, static_cast<double>(held));
+                // An index the array does not hold reads NaN: it names no vertex, so its edge ends at NaN, as in three.
+                const auto vertexAt = [&](uint64_t k) {
+                    const double v = source->index->getX(k);
+                    return std::isnan(v) ? std::numeric_limits<uint64_t>::max() : static_cast<uint64_t>(v);
+                };
+                for (double i = std::max(group.start, 0.0); i < last; i += 3)
+                    for (uint64_t j = 0; j < 3; ++j)
+                        addEdge(vertexAt(static_cast<uint64_t>(i) + j), vertexAt(static_cast<uint64_t>(i) + (j + 1) % 3));
+            }
+        } else {
+            for (uint64_t i = 0, triangles = position->count() / 3; i < triangles; ++i)
+                for (uint64_t j = 0; j < 3; ++j) addEdge(3 * i + j, 3 * i + (j + 1) % 3);
+        }
+    }
+    geometry->setAttribute("position", BufferAttribute::fromFloats(vertices, 3));
     return geometry;
 }
 

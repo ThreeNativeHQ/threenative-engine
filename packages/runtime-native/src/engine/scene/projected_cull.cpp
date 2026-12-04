@@ -31,7 +31,7 @@ constexpr uint64_t kRateMeasureFrames = 4;   // render-camera-cull.ts RATE_MEASU
 // projection-plan.ts isRenderable: three's isMesh, isSprite, isPoints and isLine classes.
 bool renderable(std::string_view type) {
     return type == "Mesh" || type == "InstancedMesh" || type == "SkinnedMesh" || type == "BatchedMesh" ||
-           type == "Sprite" || type == "Line" || type == "LineSegments" || type == "Points";
+           type == "Sprite" || type == "Line" || type == "LineSegments" || type == "LineLoop" || type == "Points";
 }
 
 }  // namespace

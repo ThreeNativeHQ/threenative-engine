@@ -63,7 +63,10 @@ double optional(const Args& a, size_t i, double fallback) {
 
 bool flag(const Value& v) { return v.kind == Value::Kind::Bool ? v.flag : number(v) != 0; }
 
-bool boolean(const Args& a, size_t i, bool fallback) { return i < a.size() && a.at(i).kind != Value::Kind::Null ? flag(a.at(i)) : fallback; }
+bool boolean(const Args& a, size_t i, bool fallback) {
+    return i < a.size() && a.at(i).kind != Value::Kind::Null && a.at(i).kind != Value::Kind::Undefined ? flag(a.at(i))
+                                                                                                       : fallback;
+}
 
 template <typename T>
 T* as(void* self) {
@@ -1062,9 +1065,24 @@ void registerObject3D(ClassBinding& b) {
             rotation.notify();
         };
     }
-    // `pivot` is `null` in three until something sets it, and the protocol's `set` carries one value,
-    // so there is no way to make it non-null through a binding: a C++ caller assigns the member. Both
-    // directions therefore refuse while it is null, rather than inventing a zero pivot.
+    // `pivot` is `null` in three until something sets it: the member answers null, or the pivot's own
+    // Vector3, and the setter takes a Vector3 (copied in) or null. A read marks the transform dirty,
+    // because a caller that holds the answer may write its lanes, which no setter sees. The dotted
+    // lanes below refuse while it is null, rather than inventing a zero pivot.
+    b.members["pivot"] = [](void* self, const Args&, Store& store) -> Value {
+        Object3D* node = as<Object3D>(self);
+        if (!node->pivot.has_value()) return Value{};
+        node->prepareLocalTransformWrite();
+        node->markLocalTransformDirty();
+        return memberAlias(store, self, *node->pivot, "Vector3");
+    };
+    b.setters["pivot"] = [](void* self, const Value& v, Store& store) {
+        Object3D* node = as<Object3D>(self);
+        node->prepareLocalTransformWrite();
+        if (v.kind == Value::Kind::Null) node->pivot.reset();
+        else node->pivot = store.ref<Vector3>(v, "Vector3");
+        node->markLocalTransformDirty();
+    };
     for (int i = 0; i < 3; ++i) {
         const std::string path = std::string("pivot.") + "xyz"[i];
         b.getters[path] = [i](void* self) {
@@ -1675,6 +1693,16 @@ void registerObject3D(ClassBinding& b) {
         as<Object3D>(self)->updateMatrixWorld(boolean(a, 0, false));
         return chain();
     };
+    // three's Object3D.intersectsFrustum is true; a mesh (a Line and Points are meshes here) and a sprite
+    // test their world bounding sphere, as three's overrides do through Frustum.intersectsObject/Sprite.
+    b.methods["intersectsFrustum"] = [](void* self, const Args& a, Store& store) {
+        Object3D& object = *as<Object3D>(self);
+        if (auto* sprite = dynamic_cast<Sprite*>(&object))
+            return Value::of(frustumIntersectsSprite(store.ref<Frustum>(a.at(0), "Frustum"), *sprite));
+        if (dynamic_cast<Mesh*>(&object))
+            return Value::of(frustumIntersectsObject(store.ref<Frustum>(a.at(0), "Frustum"), object));
+        return Value::of(true);
+    };
     b.methods["updateWorldMatrix"] = [](void* self, const Args& a, Store&) {
         as<Object3D>(self)->updateWorldMatrix(boolean(a, 0, false), boolean(a, 1, false),
                                                boolean(a, 2, false));
@@ -1781,7 +1809,9 @@ void registerObject3D(ClassBinding& b) {
         return a.at(0);
     };
     b.methods["copy"] = [](void* self, const Args& a, Store& store) {
-        as<Object3D>(self)->copy(objectArg(store, a.at(0)));
+        std::string error;
+        if (!copyObject(*as<Object3D>(self), objectArg(store, a.at(0)), boolean(a, 1, true), error))
+            throw Unsupported{error};
         return chain();
     };
     registerEvents(b, [](void* self) -> EventDispatcher* { return as<Object3D>(self); },
@@ -2018,6 +2048,15 @@ void registerFog(ClassBinding& b, bool exp2) {
         if (exp2) return std::make_shared<FogExp2>(color, optional(a, 1, 0.00025));
         return std::make_shared<Fog>(color, optional(a, 1, 1), optional(a, 2, 1000));
     };
+    // three's clone(): a new fog of the same class with this one's color and range (the name is not copied).
+    b.methods["clone"] = [exp2](void* self, const Args&, Store& store) {
+        const auto& fog = *as<Fog>(self);
+        std::shared_ptr<Fog> copy = exp2 ? std::make_shared<FogExp2>(fog.color, fog.density)
+                                         : std::make_shared<Fog>(fog.color, fog.near, fog.far);
+        return store.adopt(exp2 ? "FogExp2" : "Fog", std::static_pointer_cast<void>(copy));
+    };
+    b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<Fog>(self)->name}; };
+    b.setters["name"] = [](void* self, const Value& v) { as<Fog>(self)->name = v.text; };
     fixedMember(b, "color", memberAliasMethod(&Fog::color, "Color"));
     for (int i = 0; i < 3; ++i) {
         const std::string path = std::string("color.") + "rgb"[i];
@@ -2044,7 +2083,8 @@ std::shared_ptr<BufferGeometry> geometryArg(Store& store, const Value& arg) {
         "BufferGeometry", "PlaneGeometry",  "BoxGeometry",   "SphereGeometry", "CylinderGeometry",
         "ConeGeometry",   "CircleGeometry", "TorusGeometry", "RingGeometry", "RoundedBoxGeometry", "LatheGeometry",
         "TubeGeometry", "ShapeGeometry", "ExtrudeGeometry", "IcosahedronGeometry", "CapsuleGeometry",
-        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry"};
+        "DodecahedronGeometry", "OctahedronGeometry", "TorusKnotGeometry", "InstancedBufferGeometry",
+        "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry"};
     Object* found = store.find(arg);
     if (found == nullptr) throw Unsupported{"argument is not a BufferGeometry"};
     for (const char* cls : kClasses) {
@@ -2785,6 +2825,65 @@ double interpolationConstant(tn::engine::animation::Interpolation mode) {
     return mode == Interpolation::Discrete ? 2300 : mode == Interpolation::Smooth ? 2302 : 2301;
 }
 
+// three's KeyframeTrack.trim, validate and optimize, which AnimationClip runs over every track.
+void trimTrack(tn::engine::animation::KeyframeTrack& track, double start, double end) {
+    const std::size_t keys = track.times.size();
+    std::size_t from = 0;
+    std::ptrdiff_t to = static_cast<std::ptrdiff_t>(keys) - 1;
+    while (from != keys && track.times[from] < start) ++from;
+    while (to != -1 && track.times[to] > end) --to;
+    ++to;  // inclusive -> exclusive bound
+    if (from == 0 && static_cast<std::size_t>(to) == keys) return;
+    if (static_cast<std::ptrdiff_t>(from) >= to) {  // empty tracks are forbidden: keep one keyframe
+        to = std::max<std::ptrdiff_t>(to, 1);
+        from = static_cast<std::size_t>(to) - 1;
+    }
+    const std::size_t stride = track.valueSize();
+    track.values = std::vector<double>(track.values.begin() + from * stride, track.values.begin() + to * stride);
+    track.times = std::vector<double>(track.times.begin() + from, track.times.begin() + to);
+}
+
+bool validTrack(const tn::engine::animation::KeyframeTrack& track) {
+    if (track.times.empty() || track.values.size() % track.times.size() != 0) return false;
+    for (std::size_t i = 0; i < track.times.size(); ++i)
+        if (std::isnan(track.times[i]) || (i > 0 && track.times[i - 1] > track.times[i])) return false;
+    return std::none_of(track.values.begin(), track.values.end(), [](double v) { return std::isnan(v); });
+}
+
+void optimizeTrack(tn::engine::animation::KeyframeTrack& track) {
+    // (0,0,0,0,1,1,1,0,0,0,0,0,0,0) --> (0,0,1,1,0,0)
+    std::vector<double> times = track.times, values = track.values;
+    const std::size_t stride = track.valueSize(), last = times.size() - 1;
+    const bool smooth = track.interpolation == tn::engine::animation::Interpolation::Smooth;
+    std::size_t write = 1;
+    for (std::size_t i = 1; i < last; ++i) {
+        bool keep = false;
+        // adjacent keyframes at the same time go, and so do keyframes equal to both neighbours
+        if (times[i] != times[i + 1] && (i != 1 || times[i] != times[0])) {
+            if (smooth) keep = true;
+            else
+                for (std::size_t j = 0; j != stride && !keep; ++j)
+                    keep = values[i * stride + j] != values[(i - 1) * stride + j] ||
+                           values[i * stride + j] != values[(i + 1) * stride + j];
+        }
+        if (!keep) continue;
+        if (i != write) {
+            times[write] = times[i];
+            for (std::size_t j = 0; j != stride; ++j) values[write * stride + j] = values[i * stride + j];
+        }
+        ++write;
+    }
+    if (last > 0) {  // flush the last keyframe: compaction looks ahead
+        times[write] = times[last];
+        for (std::size_t j = 0; j != stride; ++j) values[write * stride + j] = values[last * stride + j];
+        ++write;
+    }
+    times.resize(write);
+    values.resize(write * stride);
+    track.times = std::move(times);
+    track.values = std::move(values);
+}
+
 // three's Quaternion-, Vector- and NumberKeyframeTrack(name, times, values, interpolation). Values
 // that are not a whole number of keys of the type's size are refused; three would read past them.
 void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType type) {
@@ -2831,6 +2930,16 @@ void registerKeyframeTrack(ClassBinding& b, tn::engine::animation::TrackType typ
         const auto* track = as<KeyframeTrack>(self);
         return store.adopt(trackClass(track->type), std::make_shared<KeyframeTrack>(*track));
     };
+    b.methods["trim"] = [](void* self, const Args& a, Store&) {
+        if (a.size() < 2) throw Unsupported{"trim needs a start and an end time"};
+        trimTrack(*as<KeyframeTrack>(self), number(a.at(0)), number(a.at(1)));
+        return chain();
+    };
+    b.methods["validate"] = [](void* self, const Args&, Store&) { return Value{Value::Kind::Bool, 0, {}, validTrack(*as<KeyframeTrack>(self))}; };
+    b.methods["optimize"] = [](void* self, const Args&, Store&) {
+        optimizeTrack(*as<KeyframeTrack>(self));
+        return chain();
+    };
 }
 
 // three's AnimationClip(name, duration = -1, tracks, blendMode). The clip holds copies of the
@@ -2861,6 +2970,28 @@ void registerAnimationClip(ClassBinding& b) {
     };
     b.getters["name"] = [](void* self) { return Value{Value::Kind::String, 0, as<AnimationClip>(self)->name}; };
     b.getters["duration"] = [](void* self) { return Value::of(as<AnimationClip>(self)->duration); };
+    b.setters["duration"] = [](void* self, const Value& v) { as<AnimationClip>(self)->duration = number(v); };
+    // three's clone copies the tracks, name, duration and blend mode (the wrapper carries userData).
+    b.methods["clone"] = [](void* self, const Args&, Store& store) {
+        return store.adopt("AnimationClip", std::make_shared<AnimationClip>(*as<AnimationClip>(self)));
+    };
+    b.methods["resetDuration"] = [](void* self, const Args&, Store&) {
+        as<AnimationClip>(self)->resetDuration();
+        return chain();
+    };
+    b.methods["trim"] = [](void* self, const Args&, Store&) {
+        auto* clip = as<AnimationClip>(self);
+        for (auto& track : clip->tracks) trimTrack(track, 0, clip->duration);
+        return chain();
+    };
+    b.methods["optimize"] = [](void* self, const Args&, Store&) {
+        for (auto& track : as<AnimationClip>(self)->tracks) optimizeTrack(track);
+        return chain();
+    };
+    b.methods["validate"] = [](void* self, const Args&, Store&) {
+        const auto& tracks = as<AnimationClip>(self)->tracks;
+        return Value{Value::Kind::Bool, 0, {}, std::all_of(tracks.begin(), tracks.end(), validTrack)};
+    };
     // three's NormalAnimationBlendMode 2500 and AdditiveAnimationBlendMode 2501.
     b.getters["blendMode"] = [](void* self) { return Value::of(as<AnimationClip>(self)->blendMode == BlendMode::Additive ? 2501.0 : 2500.0); };
     b.setters["blendMode"] = [](void* self, const Value& v) {
@@ -3150,12 +3281,13 @@ void registerSceneBindings(Registry& classes) {
     registerMesh(classes["Mesh"]);
     registerInstancedMesh(classes["InstancedMesh"]);
     registerBatchedMesh(classes["BatchedMesh"]);
-    for (const char* name : {"Line", "LineSegments"}) {
+    for (const char* name : {"Line", "LineSegments", "LineLoop"}) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
         const bool segments = std::string_view(name) == "LineSegments";
-        line.ctor = [segments](const Args& a, Store& store) {
+        const bool loop = std::string_view(name) == "LineLoop";
+        line.ctor = [segments, loop](const Args& a, Store& store) {
             auto geometry = !a.empty() && a.at(0).kind == Value::Kind::Ref ? geometryArg(store, a.at(0))
                                                                            : std::make_shared<BufferGeometry>();
             auto material = a.size() >= 2 && a.at(1).kind == Value::Kind::Ref ? materialArg(store, a.at(1)) : nullptr;
@@ -3164,6 +3296,7 @@ void registerSceneBindings(Registry& classes) {
                 material->lineMaterial = true;
             }
             if (segments) return std::static_pointer_cast<void>(std::make_shared<LineSegments>(geometry, material));
+            if (loop) return std::static_pointer_cast<void>(std::make_shared<LineLoop>(geometry, material));
             return std::static_pointer_cast<void>(std::make_shared<Line>(geometry, material));
         };
     }
@@ -3196,6 +3329,7 @@ void registerSceneBindings(Registry& classes) {
         if (!std::isfinite(n) || n < 0 || n != std::floor(n) || n > UINT32_MAX) throw Unsupported{"Sprite count must be a whole number of instances"};
         as<Sprite>(self)->count = static_cast<uint32_t>(n);
     };
+    fixedMember(sprite, "center", memberAliasMethod(&Sprite::center, "Vector2"));
     for (int i = 0; i < 2; ++i) {
         const std::string path = i == 0 ? "center.x" : "center.y";
         sprite.getters[path] = [i](void* self) { const auto& c = as<Sprite>(self)->center; return Value::of(i == 0 ? c.x : c.y); };
