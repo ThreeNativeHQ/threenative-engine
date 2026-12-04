@@ -52,7 +52,7 @@ export function assertionDiffs(report: IStandalonePlaytestReport): IPlaytestAsse
 function compact(diff: IPlaytestAssertionDiff): IPlaytestAssertionDiff {
   return Object.fromEntries(Object.entries(diff)
     .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => [key, key === "id" || key === "atStep" ? value : clipValue(value)])) as unknown as IPlaytestAssertionDiff;
+    .map(([key, value]) => [key, key === "id" || key === "atStep" ? value : clipValue(value)])) as IPlaytestAssertionDiff;
 }
 
 export function formatScenarioSummary(report: IStandalonePlaytestReport): { scenarioSummary: Record<string, unknown> } {
@@ -207,11 +207,12 @@ export function collapseTelemetryConsole(entries: readonly IRunnerConsoleEntry[]
  * caller to write beside the artifacts; a scenario asserting on series keeps them inline.
  */
 export function slimReport(report: IStandalonePlaytestReport): { full?: IStandalonePlaytestReport; report: IStandalonePlaytestReport } {
-  const observations = report.observations as unknown as Record<string, unknown> | undefined;
-  if (observations === undefined) return { report };
-  const consoleEntries = Array.isArray(observations.console) ? observations.console as IRunnerConsoleEntry[] : undefined;
+  const source = report.observations;
+  if (source === undefined) return { report };
+  const consoleEntries = Array.isArray(source.console) ? source.console as IRunnerConsoleEntry[] : undefined;
   const console = consoleEntries === undefined ? undefined : collapseTelemetryConsole(consoleEntries);
-  const slimmed: Record<string, unknown> = { ...observations, ...(console === undefined ? {} : { console }) };
+  // The loop below drops whole series from this copy, so it is read and written by key.
+  const slimmed: NonNullable<IStandalonePlaytestReport["observations"]> = { ...source, ...(console === undefined ? {} : { console }) };
   const omitted: Record<string, number> = {};
   const keepSeries = (report.assertionResults ?? []).some(({ id }) => SERIES_ASSERTIONS.test(id));
   // Measured as the CLI writes it (two-space indent), so the file on disk is what stays in budget.
@@ -219,18 +220,18 @@ export function slimReport(report: IStandalonePlaytestReport): { full?: IStandal
   while (!keepSeries && size() > REPORT_BYTE_BUDGET) {
     const largest = Object.keys(slimmed)
       .filter((key) => !KEPT_OBSERVATIONS.has(key) && omitted[key] === undefined)
-      .map((key) => [key, bytes(slimmed[key])] as const)
+      .map((key) => [key, bytes(Reflect.get(slimmed, key))] as const)
       .sort((a, b) => b[1] - a[1])[0];
     if (largest === undefined || largest[1] < 64) break;
     omitted[largest[0]] = largest[1];
-    delete slimmed[largest[0]];
+    Reflect.deleteProperty(slimmed, largest[0]);
   }
   if (console?.length === consoleEntries?.length && Object.keys(omitted).length === 0) return { report };
   return {
     full: report,
     report: {
       ...report,
-      observations: slimmed as unknown as IStandalonePlaytestReport["observations"],
+      observations: slimmed,
       ...(Object.keys(omitted).length === 0 ? {} : { omittedObservations: omitted }),
     } as IStandalonePlaytestReport,
   };

@@ -91,14 +91,15 @@ export async function probePage(
     });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url, { timeout: timeoutMs, waitUntil: "load" });
-    const bridge = await connectPlaytestBridge(page, {
+    const scenario: IPlaytestScenario = {
       name: "probe",
       schemaVersion: 1,
       steps: [],
-      target: "browser",
+      target: "web",
       viewport: { height: 720, width: 1280 },
       warmupFrames: 0,
-    } as unknown as IPlaytestScenario, timeoutMs);
+    };
+    const bridge = await connectPlaytestBridge(page, scenario, timeoutMs);
     if (bridge === undefined) {
       throw new Error("TN_PLAYTEST_BRIDGE_MISSING: the page at this URL installs no playtest bridge. Install playtest() in defineGame, or installThreePlaytestBridge for a plain Three.js project.");
     }
