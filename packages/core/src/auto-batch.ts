@@ -580,6 +580,8 @@ export class AutoBatch {
   reset(): void {
     for (const record of this.#records) if (!record.out) this.#giveBack(record);
     this.#records = [];
+    // The lap the guard was walking went with them, so its cursor names no record of the next scene.
+    this.#cursor = 0;
     this.#ancestors.clear();
     this.#watchEngine();
     this.#watched.clear();
