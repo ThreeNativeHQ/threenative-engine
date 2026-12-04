@@ -106,6 +106,8 @@ export interface IPlaytestBridgeClient {
   readiness(): Promise<IPlaytestBridgeReady>;
   /** Draws the current world once without advancing it. Requires `runtime.renderOnly`. */
   renderOnly(): Promise<void>;
+  /** Milliseconds the game's own fixedStep took across every advance so far; 0 from a bridge that does not report it. */
+  simulationMs?(): number;
   sample(request: IPlaytestSampleRequest): Promise<IPlaytestObservationSnapshot>;
 }
 
@@ -244,11 +246,12 @@ export async function connectPlaytestBridgeTransport(
       { path: unavailable.path },
     ));
   }
+  let simulationMs = 0;
   return {
     advance: async (ticks, options) => {
       const { onSamples, ...wire } = options ?? {};
       // Scaled by the work requested, not fixed. See PLAYTEST_ADVANCE_TICK_BUDGET_MS.
-      const result = await transport.call<{ samples?: unknown; ticks?: unknown } | undefined>(
+      const result = await transport.call<{ samples?: unknown; simulationMs?: unknown; ticks?: unknown } | undefined>(
         "advance", ticks, advanceTimeoutMs(ticks), options === undefined ? undefined : wire,
       );
       if (wire.sample !== undefined) {
@@ -256,6 +259,7 @@ export async function connectPlaytestBridgeTransport(
         if (!Array.isArray(result?.samples)) throw new Error("Bridge advance ignored its sample request; it must advertise runtime.advanceBatch only when it samples in the batch.");
         onSamples?.(result.samples as IPlaytestObservationSnapshot[]);
       }
+      if (typeof result?.simulationMs === "number" && Number.isFinite(result.simulationMs)) simulationMs += result.simulationMs;
       return typeof result?.ticks === "number" ? result.ticks : undefined;
     },
     applySetup: async (request) => {
@@ -275,6 +279,7 @@ export async function connectPlaytestBridgeTransport(
     renderOnly: async () => {
       await transport.call("renderOnly");
     },
+    simulationMs: () => simulationMs,
     sample: async (request) => {
       assertBoundedPayload(request);
       const snapshot = await transport.call<IPlaytestObservationSnapshot>("sample", request);

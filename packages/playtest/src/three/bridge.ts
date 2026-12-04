@@ -140,6 +140,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
             const { sample, untilResource, ...stepOptions } = advanceOptions ?? {};
             const samples: IPlaytestObservationSnapshot[] = [];
             let reached = false;
+            let simulationMs = 0;
             // One request, many ticks: the batch splits in the page at each sample point, and a
             // resource wait goes one tick at a time so it stops on the exact tick the predicate holds.
             if (sample !== undefined && (!Number.isInteger(sample.every) || sample.every <= 0 || !Number.isInteger(sample.offset) || sample.offset < 0))
@@ -150,7 +151,9 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
               if (done > 0) await yieldTask();
               const toSample = sample === undefined ? ticks - done : sample.every - ((sample.offset + done) % sample.every);
               const run = Math.min(ticks - done, YIELD_TICKS, untilResource === undefined ? toSample : 1);
+              const stepStarted = performance.now();
               await options.fixedStep!(run, stepOptions);
+              simulationMs += performance.now() - stepStarted;
               const ran = options.tick!() - startTick;
               if (ran <= done) break;
               if (sample !== undefined && (sample.offset + ran) % sample.every === 0) samples.push(observing(() => sampleStepWitness(sample.request)));
@@ -161,7 +164,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
             const advanced = tick - startTick;
             // An early stop is the predicate's tick, never a short count.
             if (reached && advanced >= 1)
-              return { clock: { mode: clockMode(), tick }, samples, ticks: advanced };
+              return { clock: { mode: clockMode(), tick }, samples, simulationMs, ticks: advanced };
             // A fixed-step producer is asked for a count and must deliver exactly that count. A
             // wall-clock producer is asked for the span those ticks cover and reports what the
             // host's own frame pump ran in it, so the only count that can fail closed here is none
@@ -170,7 +173,7 @@ export function installThreePlaytestBridge(options: IThreePlaytestBridgeOptions)
               throw new Error(clockMode() === "wall-clock"
                 ? `wall-clock advance moved no tick in ${ticks} step(s) of wall time; the host presented no frame.`
                 : `fixedStep advanced ${advanced} actual ticks; expected ${ticks}.`);
-            return { clock: { mode: clockMode(), tick }, ...(sample === undefined ? {} : { samples }), ticks: advanced };
+            return { clock: { mode: clockMode(), tick }, ...(sample === undefined ? {} : { samples }), simulationMs, ticks: advanced };
           },
         }),
     applySetup: async (request) => {

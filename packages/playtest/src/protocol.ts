@@ -636,6 +636,8 @@ export interface IPlaytestAdvanceResult {
   clock: IPlaytestObservationSnapshot["clock"];
   /** The in-page samples an `advance({ sample })` took, in tick order. */
   samples?: IPlaytestObservationSnapshot[];
+  /** Wall milliseconds the game's own fixedStep took in this advance: game work, not runner work. */
+  simulationMs?: number;
   ticks: number;
 }
 

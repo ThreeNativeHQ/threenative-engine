@@ -60,6 +60,8 @@ export interface IPlaytestRunTimings {
   gotoMs?: number;
   lockWaitMs?: number;
   screenshotMs?: number;
+  /** The game's own fixedStep time inside stepsMs, as the bridge measured it: what no runner change can cut. */
+  simulationMs?: number;
   startupReadyMs?: number;
   stepsMs?: number;
   teardownMs?: number;

@@ -162,7 +162,8 @@ fails). A step with `screenshot: true` saves `<label>.png`; it needs a file-safe
 
 Every report carries `timings` in milliseconds: `lockWaitMs`, `browserLaunchMs`, `gotoMs`,
 `warmupMs`, `startupReadyMs`, `stepsMs`, `screenshotMs`, `teardownMs` and `totalMs`, with `0` for a
-phase the run skipped. The default report stays at or under 64 KB as written: repeated `TN_`
+phase the run skipped. `simulationMs` is the part of `stepsMs` the game's own `fixedStep` took, as
+the bridge measured it: what no runner change can cut. The default report stays at or under 64 KB as written: repeated `TN_`
 telemetry console lines collapse into their last entry with a `repeat` count (errors never
 collapse), and the largest observation series are left out, named with their byte counts in
 `omittedObservations`. The untouched report sits beside the artifacts as `report.full.json`, named
