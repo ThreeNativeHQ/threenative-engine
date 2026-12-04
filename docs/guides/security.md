@@ -23,7 +23,7 @@ Asset inspection and conversion can start local FFmpeg or FFprobe, pinned Blende
 
 The generated host config contains download paths. It carries no provider keys. Supply `SKETCHFAB_API_TOKEN` for Sketchfab download access, `ELEVENLABS_API_KEY` for audio generation, or `OPENROUTER_API_KEY` for AI texture generation through the host's private environment. Blendkit workflows use their configured client and the `BLENDKIT_PROVIDER_PERMISSION` acknowledgment. Store credentials outside committed host configuration. Restrict the process environment to the keys needed for its current workflow.
 
-The [Asset MCP tool permissions and security policy](https://github.com/ThreeNativeHQ/threenative-asset-mcp/blob/main/docs/security.md) lists the asset tools by scope. Each package publishes its license separately. Provider assets and third-party converters retain their own terms.
+The [Asset MCP tool permissions and security policy](https://github.com/ThreeNativeHQ/threenative-asset-mcp/blob/main/docs/security.md) lists the asset tools by scope. The [Asset MCP source is MIT-licensed](https://github.com/ThreeNativeHQ/threenative-asset-mcp/blob/main/LICENSE). Provider assets and third-party converters retain their own terms.
 
 ## Use a smaller set of tools
 
