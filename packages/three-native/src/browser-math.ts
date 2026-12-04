@@ -126,6 +126,22 @@ export function defineMath() {
       this.z = v.z;
       return this;
     }
+    random(): this {
+      this.x = Math.random();
+      this.y = Math.random();
+      this.z = Math.random();
+      return this;
+    }
+    randomDirection(): this {
+      // https://mathworld.wolfram.com/SpherePointPicking.html
+      const theta = Math.random() * Math.PI * 2;
+      const u = Math.random() * 2 - 1;
+      const c = Math.sqrt(1 - u * u);
+      this.x = c * Math.cos(theta);
+      this.y = u;
+      this.z = c * Math.sin(theta);
+      return this;
+    }
     add(v: IVec3): this {
       this.x += v.x;
       this.y += v.y;

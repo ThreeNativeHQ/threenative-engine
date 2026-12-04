@@ -26,6 +26,7 @@
 #include "engine/scene/geometry.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/projected_cull.h"
+#include "engine/scene/raycaster.h"
 #include "engine/renderer/lod/instanced_lod.h"
 
 #include <algorithm>
@@ -4521,6 +4522,72 @@ void instanced_mesh_clone() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// three's Camera/PerspectiveCamera/OrthographicCamera/Points/Sprite/LOD `copy`: a racing scene cloned a Group holding
+// a PerspectiveCamera and the owned engine threw TN_NATIVE_CLONE_UNSUPPORTED (PRD-960).
+void object3d_clone_cameras_points_sprite_lod() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+
+    auto geometry = makeBoxGeometry();
+    auto material = std::make_shared<Material>(MaterialType::Basic);
+    auto root = std::make_shared<Group>();
+    auto persp = std::make_shared<PerspectiveCamera>(70, 1.5, 0.5, 300);
+    persp->zoom = 2;
+    persp->position.set(1, 2, 3);
+    persp->updateProjectionMatrix();
+    auto ortho = std::make_shared<OrthographicCamera>(-4, 6, 3, -2, 0.25, 90);
+    ortho->zoom = 1.5;
+    ortho->updateProjectionMatrix();
+    auto bare = std::make_shared<Camera>();
+    auto points = std::make_shared<Points>(geometry, material);
+    auto sprite = std::make_shared<Sprite>(material);
+    sprite->center.set(0.2, 0.8);
+    auto lod = std::make_shared<LOD>();
+    auto near = std::make_shared<Mesh>(geometry, material);
+    auto far = std::make_shared<Mesh>(geometry, material);
+    lod->addLevel(*near, 0, 0).addLevel(*far, 50, 0.1);
+    lod->autoUpdate = false;
+    root->add(*persp).add(*ortho).add(*bare).add(*points).add(*sprite).add(*lod);
+
+    tn_value_t tree{};
+    const tn_value_t recursive = boolean(true);
+    const auto status = tn_invoke(tn::abi::shareObject(ctx, "Group", root), "clone", &recursive, 1, &tree, &d.value);
+    if (status != TN_OK) std::fprintf(stderr, "Group.clone(true): %s\n", d.message().c_str());
+    CHECK(status == TN_OK && tree.kind == TN_VALUE_HANDLE);
+    if (status == TN_OK && tree.kind == TN_VALUE_HANDLE) {
+        const auto& kids = engineObject<Object3D>(tree.handle)->children;
+        CHECK(kids.size() == 6);
+        if (kids.size() == 6) {
+            auto* p = dynamic_cast<PerspectiveCamera*>(kids[0]);
+            CHECK(p && p != persp.get() && p->fov == 70 && p->aspect == 1.5 && p->near == 0.5 && p->far == 300 &&
+                  p->zoom == 2 && p->position.x == 1 && p->position.z == 3 &&
+                  p->projectionMatrix.equals(persp->projectionMatrix));
+            auto* o = dynamic_cast<OrthographicCamera*>(kids[1]);
+            CHECK(o && o != ortho.get() && o->left == -4 && o->right == 6 && o->top == 3 && o->bottom == -2 &&
+                  o->near == 0.25 && o->far == 90 && o->zoom == 1.5 &&
+                  o->projectionMatrix.equals(ortho->projectionMatrix));
+            const auto* c = dynamic_cast<const Camera*>(kids[2]);
+            CHECK(c && c != bare.get() && c->type() == "Camera");
+            const auto* pt = dynamic_cast<const Points*>(kids[3]);
+            CHECK(pt && pt != points.get() && pt->geometry == geometry && pt->material == material);
+            const auto* sp = dynamic_cast<const Sprite*>(kids[4]);
+            CHECK(sp && sp != sprite.get() && sp->geometry == sprite->geometry && sp->material == material &&
+                  sp->center.x == 0.2 && sp->center.y == 0.8);
+            const auto* l = dynamic_cast<const LOD*>(kids[5]);
+            CHECK(l && l != lod.get() && !l->autoUpdate && l->levels.size() == 2 && l->children.size() == 2);
+            if (l && l->levels.size() == 2 && l->children.size() == 2) {
+                CHECK(l->levels[0].object == l->children[0] && l->levels[1].object == l->children[1]);
+                CHECK(l->levels[0].object != near.get() && l->levels[1].object != far.get());
+                CHECK(l->levels[0].distance == 0 && l->levels[1].distance == 50 && l->levels[1].hysteresis == 0.1);
+            }
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void instanced_lod_partial_partition() {
     using namespace tn::engine;
     auto lod0 = makeBoxGeometry(); // 12 tris
@@ -5495,6 +5562,6 @@ TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_fiel
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
-             {"instanced_mesh_clone", instanced_mesh_clone}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
+             {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})

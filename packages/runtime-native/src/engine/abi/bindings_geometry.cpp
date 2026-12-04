@@ -12,10 +12,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -78,6 +80,42 @@ int jsComponent(const Value& v) {
 Value component(const BufferAttribute& attribute, uint64_t index, int c) {
     uint64_t at = 0;
     return attribute.element(index, c, at) ? Value::of(attribute.getComponent(index, c)) : Value{};
+}
+
+
+// A generator's `parameters` as the record three gives, from the JSON text each value is stored as:
+// numbers (`null` for a non-finite one), booleans and LatheGeometry's array of `{x, y}` points.
+Value parameterValue(std::string_view text, size_t& at) {
+    while (at < text.size() && text[at] == ' ') ++at;
+    if (at >= text.size()) return Value{};
+    if (text[at] == '[') {
+        std::vector<Value> items;
+        for (++at; at < text.size() && text[at] != ']';) {
+            items.push_back(parameterValue(text, at));
+            if (at < text.size() && text[at] == ',') ++at;
+        }
+        ++at;
+        return Value::array(std::move(items));
+    }
+    if (text[at] == '{') {
+        std::vector<std::pair<std::string, Value>> fields;
+        for (++at; at < text.size() && text[at] != '}';) {
+            const size_t open = text.find('"', at), close = text.find('"', open + 1);
+            if (open == std::string_view::npos || close == std::string_view::npos) break;
+            std::string name(text.substr(open + 1, close - open - 1));
+            at = text.find(':', close) + 1;
+            fields.emplace_back(std::move(name), parameterValue(text, at));
+            if (at < text.size() && text[at] == ',') ++at;
+        }
+        ++at;
+        return Value::record(std::move(fields));
+    }
+    const size_t end = text.find_first_of(",]}", at);
+    const std::string_view word = text.substr(at, end == std::string_view::npos ? text.size() - at : end - at);
+    at += word.size();
+    if (word == "true" || word == "false") return Value{Value::Kind::Bool, 0, {}, word == "true"};
+    if (word == "null") return Value{};
+    return Value{Value::Kind::Number, std::strtod(std::string(word).c_str(), nullptr)};
 }
 
 }  // namespace
@@ -515,9 +553,10 @@ void registerBufferGeometry(ClassBinding& b) {
         return Value::record(std::move(attributes));
     };
     b.getters["parameters"] = [](void* self) {
-        std::string json = as<BufferGeometry>(self)->parametersJson();
+        const std::string json = as<BufferGeometry>(self)->parametersJson();
         if (json.empty()) throw Unsupported{"this geometry has no parameters"};
-        return string(std::move(json));
+        size_t at = 0;
+        return parameterValue(json, at);
     };
     b.getters["attributes.position.array"] = [](void* self) {
         return attributeArray(*as<BufferGeometry>(self), "position");
@@ -753,6 +792,32 @@ void registerBufferGeometry(ClassBinding& b) {
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<BufferGeometry>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));
+        return chain();
+    };
+    b.methods["applyQuaternion"] = [](void* self, const Args& a, Store& store) {
+        Matrix4 matrix;
+        matrix.makeRotationFromQuaternion(store.ref<Quaternion>(a.at(0), "Quaternion"));
+        as<BufferGeometry>(self)->applyMatrix4(matrix);
+        return chain();
+    };
+    // three's lookAt(vector): an Object3D at the origin looks at the vector, and its matrix is applied.
+    b.methods["lookAt"] = [](void* self, const Args& a, Store& store) {
+        Matrix4 look;
+        look.lookAt(store.ref<Vector3>(a.at(0), "Vector3"), Vector3(), Vector3(0, 1, 0));
+        Quaternion rotation;
+        rotation.setFromRotationMatrix(look);
+        Matrix4 matrix;
+        matrix.compose(Vector3(), rotation, Vector3(1, 1, 1));
+        as<BufferGeometry>(self)->applyMatrix4(matrix);
+        return chain();
+    };
+    b.methods["copy"] = [](void* self, const Args& a, Store& store) {
+        const Object* found = store.find(a.at(0));
+        if (found == nullptr || !found->cls.ends_with("Geometry")) throw Unsupported{"copy takes a BufferGeometry"};
+        const auto& source = *static_cast<const BufferGeometry*>(found->ptr.get());
+        auto& geometry = *as<BufferGeometry>(self);
+        geometry.copy(source);
+        geometry.parameters = source.parameters;  // a generator's copy() keeps its parameters
         return chain();
     };
     b.methods["translate"] = [](void* self, const Args& a, Store&) {

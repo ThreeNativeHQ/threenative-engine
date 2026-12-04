@@ -122,6 +122,27 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
         "{ nodeName: string; objectName: string; objectIndex: string; propertyName: string; propertyIndex: string }",
     },
   ],
+  // Material's published parameters type: these subclasses' own `*Parameters` interfaces are not in the catalog.
+  ...Object.fromEntries(
+    [
+      "LineBasicMaterial",
+      "MeshBasicNodeMaterial",
+      "MeshStandardNodeMaterial",
+      "NodeMaterial",
+      "PointsMaterial",
+      "SpriteMaterial",
+      "MeshLambertMaterial",
+      "MeshPhongMaterial",
+    ].map((name) => [
+      `${name}.setValues`,
+      [
+        {
+          parameters: [{ name: "values", type: "MaterialParameters", optional: true }],
+          returns: "void",
+        },
+      ],
+    ]),
+  ),
   // three's addon namespace utils/SkeletonUtils (not in @types/three's class chain).
   "SkeletonUtils.clone": [
     { parameters: [{ name: "source", type: "Object3D", optional: false }], returns: "Object3D" },

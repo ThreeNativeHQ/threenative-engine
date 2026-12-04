@@ -5,7 +5,7 @@ prd_contract: v1
 # PRD-960 — Find every owned-engine Three.js API gap with one generated sweep, then close them by root cause
 
 **Status:** PARTIAL
-**Priority:** P1 — a game that calls a valid Three.js API on the default engine still fails at scene load (`TN_NATIVE_CLONE_UNSUPPORTED: PerspectiveCamera` on 2026-12-04); the Phase 2 clone and missing-member groups are open
+**Priority:** P1 — 1 002 known gaps in 252 groups remain where a valid Three.js call fails on the default engine, and 1 813 methods are not yet swept (Phase 3)
 **Owner:** João
 **Depends on:** None. Related: `PRD-952` (renderer-side gaps: transmission, environment mapping), `PRD-957` (telemetry blind spot).
 
@@ -46,9 +46,9 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: the sweep runs on the Wasm ABI module and exits `TN_SWEEP_OK` against the committed baseline — proof: `ctest -R native_engine_wasm_api_sweep` in the `wasm` build.
-- [ ] AC-2 [local]: `group.add(new PerspectiveCamera()); group.clone()` and the same for `OrthographicCamera`, `Points`, `Sprite` and `LOD` succeed on the web engine — proof: the sweep baseline holds none of `*.clone(*)` for those classes, plus a C++ `abi_test` case.
-- [ ] AC-3 [local]: the baseline holds no `missing` gap for `BufferGeometry.copy`, `applyQuaternion`, `lookAt`, `Material.setValues`, `Fog.clone`, `Plane.clone` or `Object3D.animations` — proof: `jq` count on `sweep-baseline.json` is 0 for those ids.
+- [x] AC-1 [local]: the sweep runs on the Wasm ABI module and exits `TN_SWEEP_OK` against the committed baseline — proof: `ctest -R native_engine_wasm_api_sweep` in the `wasm` build — 1/1 passed (2026-12-04).
+- [x] AC-2 [local]: `group.add(new PerspectiveCamera()); group.clone()` and the same for `OrthographicCamera`, `Points`, `Sprite` and `LOD` succeed on the web engine — proof: the sweep baseline holds none of `*.clone(*)` for those classes, plus a C++ `abi_test` case — 0 such ids in the baseline; `object3d_clone_cameras_points_sprite_lod` red (`TN_NATIVE_CLONE_UNSUPPORTED: PerspectiveCamera`) then green (2026-12-04).
+- [x] AC-3 [local]: the baseline holds no `missing` gap for `BufferGeometry.copy`, `applyQuaternion`, `lookAt`, `Material.setValues`, `Fog.clone`, `Plane.clone` or `Object3D.animations` — proof: `jq` count on `sweep-baseline.json` is 0 for those ids — 0 left in the 1 002-line baseline (2026-12-04).
 
 ## Integration Ledger
 
@@ -68,12 +68,12 @@ flowchart LR
 - [x] Generator unit spec — proof: `pnpm exec vitest run packages/three-native/__tests__/api-sweep.spec.ts` 5/5 pass.
 
 #### Phase 2: Close the groups that fail a scene load
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/runtime-native/src/engine/animation/skinning/skeleton.cpp`, `packages/runtime-native/src/engine/abi/bindings_*.cpp`, `packages/three-native/api/native-registry.json`, `packages/three-native/api/catalog.json`, `packages/three-native/tests/compatibility/sweep-baseline.json`
-- [ ] `cloneObject` clones `PerspectiveCamera`, `OrthographicCamera`, `Points`, `Sprite` and `LOD` (three's `copy` semantics) — proof: red-green `abi_test` case, then the sweep `--check` lists those ids as fixed and the baseline drops them.
-- [ ] Bind the missing core members: `BufferGeometry.copy/applyQuaternion/lookAt`, `Material.setValues`, `Fog.clone`, `FogExp2.clone`, `Plane.clone`, `Vector3.random/randomDirection` — proof: sweep `--check` after the registry regeneration, baseline lines removed.
-- [ ] `Object3D.animations` reads `[]` and `geometry.parameters` reads an object, not a JSON string — proof: sweep `--check`, baseline lines removed.
-- [ ] `Path.getLength()` and `Shape.getLength()` stop reading out of Wasm bounds — proof: sweep `--check`, baseline lines removed.
+- [x] `cloneObject` clones `PerspectiveCamera`, `OrthographicCamera`, `Points`, `Sprite` and `LOD` (three's `copy` semantics) — proof: red-green `abi_test` case, then the sweep `--check` lists those ids as fixed and the baseline drops them — `abi_test` 82/82 ctests pass; LOD follows three's `LOD.copy` (levels re-cloned, `recursive` ignored).
+- [x] Bind the missing core members: `BufferGeometry.copy/applyQuaternion/lookAt`, `Material.setValues`, `Fog.clone`, `FogExp2.clone`, `Plane.clone`, `Vector3.random/randomDirection` — proof: sweep `--check` after the registry regeneration, baseline lines removed — 128 ids fixed, 0 new; `native_engine_registry_snapshot` 1/1; catalog-registry + coverage specs pass.
+- [x] `Object3D.animations` reads `[]` and `geometry.parameters` reads an object, not a JSON string — proof: sweep `--check`, baseline lines removed — 22 + 14 ids fixed; `new BoxGeometry(2,3,4).parameters` reads `{width:2,height:3,depth:4,...}` on the web engine.
+- [x] `Path.getLength()` and `Shape.getLength()` stop reading out of Wasm bounds — proof: sweep `--check`, baseline lines removed — 2 ids fixed; an empty path's `closePath()` is guarded too.
 
 #### Phase 3: Widen the sweep and close the rest by group
 **Status:** NOT STARTED
@@ -84,3 +84,9 @@ flowchart LR
 ## Decisions
 
 - 2026-12-04 (owner: "1", "also check 2", "maybe paralelize, just sort this out"): use the generated sweep as the gap source and rank fixes by telemetry where it has data.
+- 2026-12-04 (lead): `Material.setValues` throws `TN_NATIVE_MATERIAL_PARAMETER` on a key the engine does not bind, where three only warns. It matches the facade constructor, which already refuses unknown keys (`TN_BROWSER_PARAMETER_UNSUPPORTED`). Revisit with the telemetry `alphaMap` group in Phase 3.
+
+## Evidence (2026-12-04, local)
+
+- Sweep before/after Phase 2: 1 146 gaps / 346 groups to 1 002 / 252; 144 fixed, 0 new.
+- Not run: the desktop V8 player and Android. The clone and binding fixes live in the shared C++ bindings both use, but no desktop or device run proves it.

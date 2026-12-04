@@ -133,6 +133,7 @@ export interface ICatalogShape {
 /** Members every scene-graph class gets in JavaScript: game state, walks over `children` and `raycast`. */
 export const LANGUAGE_MEMBERS = [
   "userData",
+  "animations",
   "traverse",
   "traverseVisible",
   "traverseAncestors",
@@ -654,6 +655,8 @@ export function defineBrowserClasses(
   let sinceFullPass = 0;
   // userData is the game's: it lives with the wrapper, which `held` keeps while the engine references it.
   const userData = new WeakMap<object, unknown>();
+  // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
+  const animations = new WeakMap<object, unknown>();
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -867,6 +870,9 @@ export function defineBrowserClasses(
   // Geometry methods that write attribute bytes, so a kept shadow must be refreshed after them.
   const geometryWrites = new Set([
     "applyMatrix4",
+    "applyQuaternion",
+    "lookAt",
+    "copy",
     "translate",
     "rotateX",
     "rotateY",
@@ -1777,6 +1783,17 @@ export function defineBrowserClasses(
         },
       });
     }
+    if (graphNode)
+      Object.defineProperty(prototype, "animations", {
+        configurable: true,
+        get(this: object) {
+          if (!animations.has(this)) animations.set(this, []);
+          return animations.get(this);
+        },
+        set(this: object, value: unknown) {
+          animations.set(this, value);
+        },
+      });
     if (graphNode) {
       defineTraversal(
         prototype,

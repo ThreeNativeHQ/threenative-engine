@@ -1017,6 +1017,24 @@ void registerMaterialBindings(Registry& classes) {
     registerPointLight(classes["PointLight"]);
     registerSpotLight(classes["SpotLight"]);
     registerHemisphereLight(classes["HemisphereLight"]);
+    // three's setValues(values): each defined key is written through the setter an assignment would use, so a
+    // Color takes `set(value)` and a Vector2 member copies. A key the class does not bind is refused by name,
+    // where three warns and drops it: the same rule the facades' constructor parameters follow.
+    for (auto& [name, binding] : classes) {
+        if (!name.ends_with("Material") || !binding.methods.contains("clone")) continue;
+        binding.methods["setValues"] = [className = name, setters = binding.setters](void* self, const Args& a, Store& store) {
+            if (a.empty() || a.at(0).kind == Value::Kind::Undefined) return Value{Value::Kind::Undefined};
+            if (a.at(0).kind != Value::Kind::Record) throw Unsupported{"setValues takes a parameters object"};
+            for (const auto& [key, value] : a.at(0).fields) {
+                if (value.kind == Value::Kind::Undefined) continue;
+                const auto setter = setters.find(key);
+                if (setter == setters.end())
+                    throw Unsupported{"TN_NATIVE_MATERIAL_PARAMETER: " + className + "." + key + " is not a bound material property"};
+                setter->second(self, value, store);
+            }
+            return Value{Value::Kind::Undefined};
+        };
+    }
 }
 
 void registerTextureBindings(Registry& classes) {

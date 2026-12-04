@@ -1156,6 +1156,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/LineSegments. */
@@ -1593,6 +1595,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshStandardMaterial. */
@@ -1768,6 +1772,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MinEquation. */
@@ -1898,6 +1904,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog partial (native-not-implemented): three/NormalAnimationBlendMode. */
@@ -2306,6 +2314,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog partial (members-not-catalogued, media-sources-unbound): three/PositionalAudio. */
@@ -2805,6 +2815,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/webgpu/SpriteNodeMaterial. */
@@ -3562,6 +3574,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshPhongMaterial. */
@@ -3613,6 +3627,8 @@ alphaToCoverage: boolean;
   copy(source: Material): this;
 
   dispose(): void;
+
+  setValues(values?: MaterialParameters): void;
 }
 
 /** Catalog supported: three/MeshPhysicalMaterial. */

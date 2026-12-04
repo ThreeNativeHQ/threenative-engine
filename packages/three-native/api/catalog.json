@@ -3094,8 +3094,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -3206,8 +3205,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -3366,8 +3364,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -6612,8 +6609,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -6703,8 +6699,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -8626,6 +8621,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -11979,8 +11993,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -12540,6 +12553,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -13378,8 +13410,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -14110,6 +14141,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -14855,6 +14905,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -17819,8 +17888,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -18642,6 +18710,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -22053,6 +22140,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],
@@ -26424,8 +26530,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -26438,8 +26543,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -29117,6 +29221,25 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
         }
       ]
     },
@@ -29530,6 +29653,25 @@
           "overloads": [
             {
               "parameters": [],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "setValues",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "values",
+                  "type": "MaterialParameters",
+                  "optional": true
+                }
+              ],
               "returns": "void"
             }
           ],

@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -109,6 +110,12 @@ Ctor ctor(Build build) {
         build(*object, a);
         return std::static_pointer_cast<void>(object);
     };
+}
+
+/** A draw from [0, 1), like Math.random. */
+double unitRandom() {
+    static thread_local std::mt19937_64 engine(std::random_device{}());
+    return std::uniform_real_distribution<double>(0.0, 1.0)(engine);
 }
 
 /** `clone()` is three's only method that answers a new object; the fixture binds it by result id. */
@@ -464,6 +471,18 @@ void registerVector3(ClassBinding& b) {
     fromArray<Vector3>(b, "fromArray");
     toArray<Vector3>(b, "toArray", &Vector3::toArray);
     b.methods["clone"] = cloneAs<Vector3>("Vector3");
+    // three's random() and randomDirection() draw from Math.random; the engine has its own generator.
+    b.methods["random"] = [](void* self, const Args&, Store&) {
+        auto& v = *as<Vector3>(self);
+        v.x = unitRandom(); v.y = unitRandom(); v.z = unitRandom();
+        return chain();
+    };
+    b.methods["randomDirection"] = [](void* self, const Args&, Store&) {
+        auto& v = *as<Vector3>(self);
+        const double theta = unitRandom() * std::numbers::pi * 2, u = unitRandom() * 2 - 1, c = std::sqrt(1 - u * u);
+        v.x = c * std::cos(theta); v.y = u; v.z = c * std::sin(theta);
+        return chain();
+    };
 
     b.methods["setFromEuler"] = [](void* self, const Args& a, Store& d) {
         as<Vector3>(self)->setFromEuler(d.ref<Euler>(a.at(0), "Euler"));
@@ -1160,6 +1179,7 @@ void registerPlane(ClassBinding& b) {
     chainVoid<Plane>(b, "normalize", &Plane::normalize);
     chainVoid<Plane>(b, "negate", &Plane::negate);
     chainRef<Plane, Plane>(b, "copy", "Plane", &Plane::copy);
+    b.methods["clone"] = cloneAs<Plane>("Plane");
     chainRef<Plane, Vector3>(b, "translate", "Vector3", &Plane::translate);
     chainRef<Plane, Matrix4>(b, "applyMatrix4", "Matrix4", &Plane::applyMatrix4);
 

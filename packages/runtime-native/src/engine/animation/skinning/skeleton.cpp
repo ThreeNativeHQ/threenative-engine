@@ -3,7 +3,9 @@
 // three's `undefined`, skipped by pose and replaced by the identity in update.
 
 #include "engine/animation/skinning/skeleton.h"
+#include "engine/scene/camera.h"
 #include "engine/scene/lights.h"
+#include "engine/scene/raycaster.h"
 
 #include <algorithm>
 #include <atomic>
@@ -529,7 +531,8 @@ std::shared_ptr<Object3D> cloneLight(const Object3D& from, std::string_view kind
 
 std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, std::string& error) {
     error.clear();
-    const std::function<std::shared_ptr<Object3D>(const Object3D&)> clone = [&](const Object3D& from) -> std::shared_ptr<Object3D> {
+    const std::function<std::shared_ptr<Object3D>(const Object3D&, bool)> clone =
+        [&](const Object3D& from, bool recursive) -> std::shared_ptr<Object3D> {
         std::shared_ptr<Object3D> to;
         const auto kind = from.type();
         if (kind == "Scene") {
@@ -573,6 +576,41 @@ std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, st
                 next->skeleton = mesh.skeleton;
                 if (mesh.boundingBox) next->boundingBox = std::make_shared<Box3>(*mesh.boundingBox);
                 to = std::move(next);
+            } else if (kind == "Points") {
+                // three's Points.copy: the same geometry and material.
+                const auto& points = static_cast<const Points&>(from);
+                to = std::make_shared<Points>(points.geometry, points.material);
+            } else if (kind == "Sprite") {
+                // three's Sprite.copy: the same material and `center`; every sprite shares one quad geometry in three.
+                const auto& sprite = static_cast<const Sprite&>(from);
+                auto next = std::make_shared<Sprite>(sprite.material);
+                next->geometry = sprite.geometry;
+                next->center = sprite.center;
+                to = std::move(next);
+            } else if (kind == "LOD") {
+                // three's LOD.copy: each level's object is cloned (whole subtree) and added back at its distance,
+                // so the copy's children are those clones; autoUpdate comes over.
+                const auto& lod = static_cast<const LOD&>(from);
+                auto next = std::make_shared<LOD>();
+                next->autoUpdate = lod.autoUpdate;
+                for (const auto& level : lod.levels) {
+                    auto child = clone(*level.object, true);
+                    if (!child) return nullptr;
+                    next->addLevel(*child, level.distance, level.hysteresis);
+                }
+                to = std::move(next);
+            } else if (kind == "PerspectiveCamera") {
+                auto next = std::make_shared<PerspectiveCamera>();
+                next->copy(static_cast<const PerspectiveCamera&>(from));
+                to = std::move(next);
+            } else if (kind == "OrthographicCamera") {
+                auto next = std::make_shared<OrthographicCamera>();
+                next->copy(static_cast<const OrthographicCamera&>(from));
+                to = std::move(next);
+            } else if (kind == "Camera") {
+                auto next = std::make_shared<Camera>();
+                next->copy(static_cast<const Camera&>(from));
+                to = std::move(next);
             } else if (from.isLight()) {
                 to = cloneLight(from, kind);
                 if (!to) {
@@ -585,15 +623,16 @@ std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, st
             }
             to->copy(from);
         }
-        if (recursive)
+        // A LOD's children are its cloned levels, already added; three's LOD.copy ignores `recursive`.
+        if (recursive && kind != "LOD")
             for (const auto* child : from.children) {
-                auto next = clone(*child);
+                auto next = clone(*child, true);
                 if (!next) return nullptr;
                 to->add(*next);
             }
         return to;
     };
-    return clone(source);
+    return clone(source, recursive);
 }
 
 std::shared_ptr<Object3D> cloneSkeleton(const Object3D& source, std::string& error) {

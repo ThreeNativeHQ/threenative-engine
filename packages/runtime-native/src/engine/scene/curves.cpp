@@ -347,7 +347,12 @@ Vector2 Path::getPoint(double t) const {
     throw std::out_of_range("TN_PATH_POINT_OUT_OF_RANGE: t is past the path's length");
 }
 
-double Path::getLength() const { return getCurveLengths().back(); }
+// three reads the last cumulative length; an empty path has none (three's `undefined`), so 0, not an
+// out-of-bounds read of an empty vector.
+double Path::getLength() const {
+    const auto& lengths = getCurveLengths();
+    return lengths.empty() ? 0 : lengths.back();
+}
 
 void Path::updateArcLengths() {
     needsUpdate = true;
@@ -392,6 +397,7 @@ std::vector<Vector2> Path::getPoints(double divisions) const {
 }
 
 Path& Path::closePath() {
+    if (curves.empty()) return *this;  // three throws on an empty path; the engine must not read past it
     const Vector2 startPoint = curves[0]->getPoint(0);
     const Vector2 endPoint = curves.back()->getPoint(1);
     if (!startPoint.equals(endPoint)) curves.push_back(std::make_shared<LineCurve>(endPoint, startPoint));

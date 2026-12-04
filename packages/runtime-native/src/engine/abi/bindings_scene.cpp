@@ -2018,6 +2018,13 @@ void registerFog(ClassBinding& b, bool exp2) {
         if (exp2) return std::make_shared<FogExp2>(color, optional(a, 1, 0.00025));
         return std::make_shared<Fog>(color, optional(a, 1, 1), optional(a, 2, 1000));
     };
+    // three's clone(): a new fog of the same class with this one's color and range (the name is not copied).
+    b.methods["clone"] = [exp2](void* self, const Args&, Store& store) {
+        const auto& fog = *as<Fog>(self);
+        std::shared_ptr<Fog> copy = exp2 ? std::make_shared<FogExp2>(fog.color, fog.density)
+                                         : std::make_shared<Fog>(fog.color, fog.near, fog.far);
+        return store.adopt(exp2 ? "FogExp2" : "Fog", std::static_pointer_cast<void>(copy));
+    };
     fixedMember(b, "color", memberAliasMethod(&Fog::color, "Color"));
     for (int i = 0; i < 3; ++i) {
         const std::string path = std::string("color.") + "rgb"[i];
