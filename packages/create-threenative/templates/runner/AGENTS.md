@@ -38,7 +38,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `main.ts`, `physics.ts`, `render/`, `scenes/`, `state.ts`, `track.ts`, `ui/`.
-5 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+6 scenarios in `playtests/`; `playtests/survives.playtest.json` and `playtests/checkpoint-smoke.playtest.json` are the smoke proofs.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-runner.md`.
 <!-- /shared -->

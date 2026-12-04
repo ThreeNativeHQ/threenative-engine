@@ -14,5 +14,6 @@
     "sandbox",
     "open-world"
   ],
-  "kit": true
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

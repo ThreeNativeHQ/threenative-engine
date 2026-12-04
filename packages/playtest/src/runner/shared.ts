@@ -49,8 +49,34 @@ export interface IRunStepSamples {
   inputDriven: boolean;
 }
 
+/**
+ * Where a run's wall time went, in milliseconds. A phase the run did not reach, or did not run
+ * itself (a batch scenario borrows the batch's lock and display), is absent rather than zero.
+ * `startupReadyMs` includes the warmup frames when the bridge reports startup; `warmupMs` is
+ * present only when warmup ran on its own. `teardownMs` and `totalMs` are filled as the run ends.
+ */
+export interface IPlaytestRunTimings {
+  browserLaunchMs?: number;
+  gotoMs?: number;
+  lockWaitMs?: number;
+  screenshotMs?: number;
+  startupReadyMs?: number;
+  stepsMs?: number;
+  teardownMs?: number;
+  totalMs?: number;
+  warmupMs?: number;
+}
+
 export interface IStandalonePlaytestReport extends IPlaytestReport {
   artifactDirectory: string;
+  /** Phase wall times for this run. */
+  timings?: IPlaytestRunTimings;
+  /** Where the complete report went when the default one was slimmed (`--full-report` keeps it whole). */
+  fullReport?: string;
+  /** Observation series left out of this report for size, with their JSON byte counts. */
+  omittedObservations?: Record<string, number>;
+  /** Attached to a crash, blank capture, unobserved channel or no-motion failure (`failureDoctor`). */
+  doctor?: import("./scenario-summary.js").IPlaytestFailureDoctor;
   acquisition?: { requestUrls: readonly string[]; cpuWindows?: readonly ICpuWindow[]; completionWindow?: import("./steps.js").ICompletionWindow };
   /**
    * The clock this run measured on, as the protocol names it: `fixed-step` for the default

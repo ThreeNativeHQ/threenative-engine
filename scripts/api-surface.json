@@ -502,6 +502,7 @@
         "@threenative/playtest/runner#LocalDeviceMailbox": "export class LocalDeviceMailbox { … }",
         "@threenative/playtest/runner#ManagedServerError": "export class ManagedServerError extends Error { … }",
         "@threenative/playtest/runner#openPageAndConnectBridge": "export async function openPageAndConnectBridge( page: Page, config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, ): Promise<IPlaytestBridgeClient | undefined> { … }",
+        "@threenative/playtest/runner#openPlaytestBatchSession": "export async function openPlaytestBatchSession( needsPixels: boolean, launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser> = (options) => chromium.launch(options), ): Promise<IPlaytestBatchSession> { … }",
         "@threenative/playtest/runner#pageLifecycleDiagnostic": "export function pageLifecycleDiagnostic( error: unknown, lifecycle: IPageLifecycle, url: string, ): IPlaytestProtocolDiagnostic | undefined { … }",
         "@threenative/playtest/runner#parseAndroidConsole": "export function parseAndroidConsole(output: string): Array< { … }",
         "@threenative/playtest/runner#parseAndroidTouchViewport": "export function parseAndroidTouchViewport(output: string): IAndroidTouchViewport { … }",

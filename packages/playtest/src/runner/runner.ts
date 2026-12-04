@@ -4,7 +4,7 @@ import type { IPlaytestToneCaptureObservation } from "../tone.js";
 import { advanceFixedStep, completionWindowEnvironment, completionWindowLabel, measureCompletionWindow, sampleFootSlip, samplePathPosition, sampleSightLine, setPointerButtons, setBrowserPointers, type ICompletionWindow, waitFrames, waitWarmupFrames, captureVisualSurface, assertBrowserCaptureNotBlank, runStep, sampleVisualElementBounds, screenshotObservations, sampleAfterTransition } from "./steps.js";
 import type { StepInputState } from "./steps.js";
 import { withPerformanceBudget } from "./buildReport.js";
-import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
+import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
 import type { IPageLifecycle } from "./server.js";
 import { stopManagedServer, boundedTeardownStep, settledTeardownValue, assertManagedUrlAvailable, startManagedServer, waitForUrl, openPageAndConnectBridge, pageLifecycleDiagnostic, findFreePort, withPort } from "./server.js";
 import { sampleHud, sampleHudAudit } from "./sampling.js";
@@ -24,6 +24,7 @@ import {
 import type {
   IRunStepSamples,
   IStandalonePlaytestReport,
+  IPlaytestRunTimings,
   ILabeledPlaytestSample,
   IMovementSampleInterval,
   IRunnerConsoleEntry,
@@ -193,6 +194,8 @@ export interface IStandalonePlaytestRunOptions {
 }
 
 interface IStandalonePlaytestInternalOptions extends IStandalonePlaytestRunOptions {
+  /** The batch's capture lease, display and browser, shared by every scenario that can use them. */
+  batch?: IPlaytestBatchSession;
   remoteBrowser?: IRemoteBrowserSession;
   /** Set on the relaunch after the page showed a game drawing from a worker (PRD-752). */
   gameThread?: "worker";
@@ -200,6 +203,70 @@ interface IStandalonePlaytestInternalOptions extends IStandalonePlaytestRunOptio
 
 /** The page runs its game in a worker, so the run relaunches with that thread's measurement flags. */
 class WorkerGameRelaunch extends Error {}
+
+/**
+ * One capture lease, one display and one Chromium for a multi-scenario batch. Each scenario still
+ * gets a fresh BrowserContext (its own storage, cookies and page), so only the process and its GPU
+ * shader cache carry over. A scenario whose launch flags differ gets the browser relaunched with
+ * them; one that measures its own process tree (CPU or completion windows) launches its own.
+ */
+export interface IPlaytestBatchSession {
+  browser(args: readonly string[] | undefined, headless: boolean | undefined): Promise<Browser>;
+  close(): Promise<void>;
+  display: IProvidedDisplay | undefined;
+  /** How many Chromium processes the batch launched, for the report and its test. */
+  readonly launches: number;
+}
+
+export async function openPlaytestBatchSession(
+  needsPixels: boolean,
+  launch: (options: Parameters<typeof chromium.launch>[0]) => Promise<Browser> = (options) => chromium.launch(options),
+): Promise<IPlaytestBatchSession> {
+  const lease = needsPixels ? await acquireRunnerCaptureLock() : undefined;
+  let display: IProvidedDisplay | undefined;
+  try {
+    display = needsPixels ? await provideRunDisplay() : undefined;
+  } catch (error) {
+    await lease?.release().catch(() => undefined);
+    throw error;
+  }
+  const profilesBefore = playwrightProfileDirectories();
+  let current: { browser: Browser; key: string } | undefined;
+  let launches = 0;
+  const closeCurrent = async (): Promise<void> => {
+    if (current === undefined) return;
+    const closing = current.browser;
+    current = undefined;
+    await teardownBrowserSession(undefined, undefined, closing, undefined, undefined);
+  };
+  return {
+    browser: async (args, headless) => {
+      const resolved = args === undefined ? undefined : resolveBrowserArguments(args);
+      const key = JSON.stringify([resolved ?? [], headless === true]);
+      if (current?.key === key && current.browser.isConnected()) return current.browser;
+      await closeCurrent();
+      const browser = await launch({
+        ...(resolved === undefined ? {} : { args: resolved }),
+        ...(display === undefined ? {} : { env: display.env }),
+        headless,
+      });
+      launches += 1;
+      current = { browser, key };
+      return browser;
+    },
+    close: async () => {
+      await closeCurrent();
+      const removed = removeStrandedProfiles(profilesBefore);
+      if (removed.length > 0) process.stderr.write(`${JSON.stringify({ reclaimedBrowserProfiles: removed.length })}\n`);
+      await display?.release().catch(() => undefined);
+      await lease?.release().catch(() => undefined);
+    },
+    display,
+    get launches() {
+      return launches;
+    },
+  };
+}
 
 
 export async function runStandalonePlaytest(
@@ -228,6 +295,18 @@ async function runStandalonePlaytestOnce(
   config: IStandalonePlaytestConfig,
   options: IStandalonePlaytestInternalOptions,
 ): Promise<IStandalonePlaytestReport> {
+  const runStartedAt = globalThis.performance.now();
+  // Every phase is present, 0 when the run skipped it, so a reader never guesses at a missing key.
+  const timings: IPlaytestRunTimings = { browserLaunchMs: 0, gotoMs: 0, lockWaitMs: 0, screenshotMs: 0, startupReadyMs: 0, stepsMs: 0, teardownMs: 0, totalMs: 0, warmupMs: 0 };
+  /** Adds the time `work` took to one phase, so a phase that runs twice is summed, not overwritten. */
+  const timed = async <T>(phase: keyof IPlaytestRunTimings, work: () => Promise<T>): Promise<T> => {
+    const startedAt = globalThis.performance.now();
+    try {
+      return await work();
+    } finally {
+      timings[phase] = Math.round((timings[phase] ?? 0) + globalThis.performance.now() - startedAt);
+    }
+  };
   const usesFreePort = config.server !== undefined && config.port === 0;
   const resolvedConfig = usesFreePort ? await resolveManagedServerConfig(config) : config;
   const scenario = withPerformanceBudget(
@@ -318,7 +397,9 @@ async function runStandalonePlaytestOnce(
       // yet assigned. Closing only the assigned handle would close nothing and exit the process
       // over a live Chromium, stranding it and its profile directory — which is the orphan the
       // suite gate catches. Wait for the launch to settle, then close whatever it produced.
-      await teardownBrowserSession(page, context, browser, browserLaunch, options.remoteBrowser);
+      // A shared batch browser outlives this scenario: close only what the scenario opened.
+      if (sharedBatch !== undefined) await teardownBrowserSession(page, context, undefined, undefined, undefined);
+      else await teardownBrowserSession(page, context, browser, browserLaunch, options.remoteBrowser);
       // Teardown above is deliberately bounded, and the CLI exits as soon as it returns — so
       // Playwright's own removal of the profile directory may never run. Reclaim what this run
       // launched and nothing else; the orphan gate reports whatever is left.
@@ -356,6 +437,11 @@ async function runStandalonePlaytestOnce(
   // whenever Linux offers no usable X display), so the wrapper-only preflight advice is
   // muted exactly where provisioning answers it; every other run keeps it.
   const needsPixels = options.remoteBrowser === undefined && (completionLabel !== undefined || activeConfig.headless !== true || requiresPixels(scenario));
+  // A batch browser is shared unless this run measures its own process tree.
+  const sharedBatch = options.batch !== undefined && options.remoteBrowser === undefined && cpuLabels.length === 0 && completionLabel === undefined
+    && (!needsPixels || options.batch.display !== undefined)
+    ? options.batch
+    : undefined;
   const preflight = needsPixels ? undefined : preflightDisplay(activeConfig, scenario);
   if (preflight !== undefined) {
     process.stderr.write(`${JSON.stringify({ diagnostics: [preflight] })}\n`);
@@ -365,12 +451,15 @@ async function runStandalonePlaytestOnce(
   const consoleEntries: IRunnerConsoleEntry[] = [];
   const networkEntries: Array<{ method: string; url: string }> = [];
   try {
-    if (needsPixels) {
+    if (needsPixels && options.batch?.display !== undefined) {
+      // The batch holds the lease and the display for every scenario in it.
+      providedDisplay = options.batch.display;
+    } else if (needsPixels) {
       leaseAcquisition = acquireRunnerCaptureLock();
-      await leaseAcquisition;
+      await timed("lockWaitMs", () => leaseAcquisition!);
       ensureRunning();
       displayAcquisition = provideRunDisplay();
-      providedDisplay = await displayAcquisition;
+      providedDisplay = await timed("lockWaitMs", () => displayAcquisition!);
       ensureRunning();
     }
     if (activeConfig.server !== undefined && server === undefined) {
@@ -384,15 +473,17 @@ async function runStandalonePlaytestOnce(
     await options.remoteBrowser?.prepare(activeConfig);
     ensureRunning();
     // Snapshot the profiles that already exist, so teardown can tell this run's from a sibling's.
-    profilesBeforeLaunch = playwrightProfileDirectories();
-    browserLaunch = options.remoteBrowser === undefined
+    if (sharedBatch === undefined) profilesBeforeLaunch = playwrightProfileDirectories();
+    browserLaunch = sharedBatch !== undefined
+      ? sharedBatch.browser(browserConfig.browserArgs, activeConfig.headless)
+      : options.remoteBrowser === undefined
       ? chromium.launch({
           ...(browserConfig.browserArgs === undefined ? {} : { args: resolveBrowserArguments(browserConfig.browserArgs) }),
           ...(providedDisplay === undefined ? {} : { env: providedDisplay.env }),
           headless: activeConfig.headless,
         })
       : options.remoteBrowser.connect(activeConfig);
-    browser = await browserLaunch;
+    browser = await timed("browserLaunchMs", () => browserLaunch!);
     ensureRunning();
     if (options.remoteBrowser === undefined && server !== undefined && options.managedServer === undefined) {
       await waitForUrl(activeConfig.url, activeConfig.server?.timeoutMs ?? activeConfig.timeoutMs, server);
@@ -489,7 +580,7 @@ async function runStandalonePlaytestOnce(
     }
     // Started before navigation: the frames a player sees first are the ones a cover must own.
     const coverRecorder = scenario.assert?.startup?.steadyCover === true ? await recordStartupCover(page) : undefined;
-    const bridge = await openRunnerPage(page, browserConfig, scenario, options.remoteBrowser);
+    const bridge = await timed("gotoMs", () => openRunnerPage(page!, browserConfig, scenario, options.remoteBrowser));
     // Browser flags are per process, so the thread the game draws on can only pick them on a relaunch.
     if (options.gameThread === undefined && measurementArgs.includes("--disable-frame-rate-limit")
       && await runsGameInWorker(page)) {
@@ -519,16 +610,16 @@ async function runStandalonePlaytestOnce(
     // `allowSoftwareAdapter` is the operator saying out loud that this machine has no GPU. The
     // wait still runs to full readiness; the declaration is the only thing that labels the result
     // as the non-smoothness measurement it is. Nothing infers it from a slow run.
-    if (bridge === undefined || scenario.awaitStartup === false) await waitFrames(page, scenario.warmupFrames);
+    if (bridge === undefined || scenario.awaitStartup === false) await timed("warmupMs", () => waitFrames(activePage, scenario.warmupFrames));
     const startupOutcome = bridge === undefined || scenario.awaitStartup === false
       ? undefined
-      : await waitForStartupReady({
+      : await timed("startupReadyMs", () => waitForStartupReady({
           aborted: () => tearingDown,
           bridge,
           declaredSoftware: activeConfig.allowSoftwareAdapter === true,
           warmup: () => waitWarmupFrames(activePage, scenario.warmupFrames),
           pump: (remainingMs?: number) => waitFrames(activePage, 1, remainingMs),
-        });
+        }));
     // No readiness stamp leaves the window unbounded, so the cover goes unobserved and fails.
     const readyMs = startupOutcome?.startup.timeline?.readyMs;
     const startupCover = coverRecorder === undefined || readyMs === undefined ? undefined : await coverRecorder.finish(readyMs);
@@ -635,6 +726,8 @@ async function runStandalonePlaytestOnce(
       // exceeded` after reporting `fonts loaded`, which reads as a broken game rather than a slow
       // one. The scenario's own timeout still bounds the run; this only stops a slow machine from
       // being reported as a failed capture.
+      const screenshotStartedAt = globalThis.performance.now();
+      try {
       const options = { timeout: SCREENSHOT_TIMEOUT_MS, ...requested };
       let elementRegions = captureElementBounds
         ? await sampleVisualElementBounds(activePage, visualAssertions)
@@ -675,6 +768,9 @@ async function runStandalonePlaytestOnce(
         if (!(error instanceof CaptureGuardError)) throw error;
         captureFailure ??= { code: error.code, label: error.label, reason: error.reason };
         return undefined;
+      }
+      } finally {
+        timings.screenshotMs = Math.round((timings.screenshotMs ?? 0) + globalThis.performance.now() - screenshotStartedAt);
       }
     };
     const captureVisualPage = async (
@@ -785,6 +881,7 @@ async function runStandalonePlaytestOnce(
           await samplePathPosition(bridge, pathEntity, pathPositions);
           await sampleSightLine(bridge, sightLine);
         };
+    const stepsStartedAt = globalThis.performance.now();
     for (const [index, step] of scenario.steps.entries()) {
       const framebufferAssertion = scenario.assert?.framebufferCoverage;
       if (framebufferAssertion !== undefined
@@ -894,6 +991,7 @@ async function runStandalonePlaytestOnce(
         await captureVisualPage(`tone-${index}.png`, join(activeConfig.artifactDirectory, `tone-${index}.png`), step.label);
       }
     }
+    timings.stepsMs = Math.round(globalThis.performance.now() - stepsStartedAt);
     const afterSnapshot = await sampleAfterTransition(page, bridge, sampleRequest);
     if (afterSnapshot !== undefined && pathEntity !== undefined) {
       const position = entityPosition(afterSnapshot, pathEntity);
@@ -973,7 +1071,8 @@ async function runStandalonePlaytestOnce(
     await stopCpuProfile(true);
     if (options.remoteBrowser === undefined) await context.close();
     else await page.close();
-    return addPreflightDiagnostic(report, preflight);
+    report.timings = timings;
+    return addPreflightDiagnostic(addNonFiniteTransformFailure(report, afterSnapshot), preflight);
   } catch (error) {
     if (error instanceof WorkerGameRelaunch) throw error;
     // Retain already-collected observations under the existing artifact policy.
@@ -990,20 +1089,24 @@ async function runStandalonePlaytestOnce(
       } catch { /* Preserve the primary failure if diagnostic logging also fails. */ }
     }
     if (error instanceof PlaytestBridgeError || error instanceof ManagedServerError) {
-      return addPreflightDiagnostic(failureReport(activeConfig, scenario, withPageCause(error.diagnostic, consoleEntries)), preflight);
+      return addPreflightDiagnostic({ ...failureReport(activeConfig, scenario, withPageCause(error.diagnostic, consoleEntries)), timings }, preflight);
     }
     const lifecycleDiagnostic = pageLifecycleDiagnostic(error, pageLifecycle, activeConfig.url);
     if (lifecycleDiagnostic !== undefined) {
-      return addPreflightDiagnostic(failureReport(activeConfig, scenario, lifecycleDiagnostic), preflight);
+      return addPreflightDiagnostic({ ...failureReport(activeConfig, scenario, lifecycleDiagnostic), timings }, preflight);
     }
     throw error;
   } finally {
     process.off("SIGINT", handleSignal);
     process.off("SIGTERM", handleSignal);
     await stopCpuProfile(false);
+    const teardownStartedAt = globalThis.performance.now();
     await teardown();
     // Signal and normal/error teardown share the same idempotent owner-handle release.
     await releaseOwnedResources();
+    // The report object is already built; these two land on it before the caller serializes it.
+    timings.teardownMs = Math.round(globalThis.performance.now() - teardownStartedAt);
+    timings.totalMs = Math.round(globalThis.performance.now() - runStartedAt);
   }
 }
 
@@ -1015,16 +1118,21 @@ export async function runStandalonePlaytests(
     return [await runStandalonePlaytestInternal({ ...config, scenarioPath: scenarioPaths[0]! })];
   }
   if (config.server === undefined) {
-    const reports: IStandalonePlaytestReport[] = [];
-    for (const [index, scenarioPath] of scenarioPaths.entries()) {
-      reports.push(await runStandalonePlaytestInternal({
-        ...config,
-        artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
-        scenarioPath,
-        scenarioPaths: undefined,
-      }));
+    const batch = await openBatchFor(config, scenarioPaths);
+    try {
+      const reports: IStandalonePlaytestReport[] = [];
+      for (const [index, scenarioPath] of scenarioPaths.entries()) {
+        reports.push(await runStandalonePlaytestInternal({
+          ...config,
+          artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
+          scenarioPath,
+          scenarioPaths: undefined,
+        }, { batch }));
+      }
+      return reports;
+    } finally {
+      await batch.close();
     }
-    return reports;
   }
 
   const usesFreePort = config.port === 0;
@@ -1037,10 +1145,12 @@ export async function runStandalonePlaytests(
     ));
   }
   let server: ChildProcess | undefined;
+  let batch: IPlaytestBatchSession | undefined;
   try {
     if (!usesFreePort) await assertManagedUrlAvailable(activeConfig.url);
     server = startManagedServer(activeConfig, usesFreePort ? activeConfig.port : undefined);
     await waitForUrl(activeConfig.url, activeConfig.server?.timeoutMs ?? activeConfig.timeoutMs, server);
+    batch = await openBatchFor(activeConfig, scenarioPaths, scenarios);
     const reports: IStandalonePlaytestReport[] = [];
     for (const [index, scenarioPath] of scenarioPaths.entries()) {
       const report = await runStandalonePlaytestInternal({
@@ -1048,7 +1158,7 @@ export async function runStandalonePlaytests(
         artifactDirectory: batchArtifactDirectory(activeConfig.artifactDirectory, scenarioPath, index),
         scenarioPath,
         scenarioPaths: undefined,
-      }, { managedServer: server });
+      }, { batch, managedServer: server });
       reports.push(report);
       // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
       // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
@@ -1066,8 +1176,19 @@ export async function runStandalonePlaytests(
       scenarioPaths: undefined,
     }, scenario, error.diagnostic));
   } finally {
+    await batch?.close();
     await stopManagedServer(server);
   }
+}
+
+/** A batch holds a display only when one of its scenarios draws pixels, exactly as a single run would. */
+async function openBatchFor(
+  config: IStandalonePlaytestConfig,
+  scenarioPaths: readonly string[],
+  loaded?: readonly IPlaytestScenario[],
+): Promise<IPlaytestBatchSession> {
+  const scenarios = loaded ?? await Promise.all(scenarioPaths.map((path) => loadPlaytestScenario(config.projectPath, path)));
+  return openPlaytestBatchSession(config.headless !== true || scenarios.some((scenario) => requiresPixels(scenario)));
 }
 
 export function batchArtifactDirectory(base: string, scenarioPath: string, index: number): string {

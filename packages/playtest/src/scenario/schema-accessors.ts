@@ -1,7 +1,7 @@
 import { PLAYTEST_ASSERTION_REGISTRY } from "../assertions.js";
 import { PLAYTEST_FRAME_BUDGET_PHASES, PLAYTEST_FRAME_PASS_KINDS } from "../protocol.js";
 import { PlaytestScenarioError, invalidScenario, rejectUnknownKeys } from "./errors.js";
-import { MIN_TRIVIALITY_REASON_LENGTH, NUMERIC_COMPARISON_KEYS, PLAYTEST_PER_ADAPTER_KEYS } from "./schema-base.js";
+import { MIN_TRIVIALITY_REASON_LENGTH, NUMERIC_COMPARISON_KEYS, PLAYTEST_PER_ADAPTER_KEYS, PLAYTEST_STEP_EXPECTATION_KEYS, type IPlaytestStepExpectation } from "./schema-base.js";
 import { GENERATED_ASSERTION_FIELD_VALIDATORS } from "./generated-assertion-validators.js";
 import type { IPlaytestVisualAssertion, PlaytestTarget, IPlaytestPerformanceAssertion, IPlaytestFramebufferCoverageAssertion, IPlaytestStateAssertion, IPlaytestTagCountAssertion, IPlaytestContactAssertion, IPlaytestSignalAssertion, IPlaytestAnimationAssertion,
   IPlaytestSceneAssertion, IPlaytestSceneNodesAssertion, IPlaytestFootSlipAssertion, IPlaytestSightLineAssertion, IPlaytestEngineCostAssertion, IPlaytestHudAuditAssertion, IPlaytestSceneNodeSelectorSpec, IPlaytestCausedByAssertion, IPlaytestCauseSpec, IPlaytestEffectSpec, IPlaytestVisibilityAssertion, IPlaytestPathAssertion, IPlaytestResourceAssertion, IPlaytestResourcePathAlternative, IPlaytestViewport, IPlaytestScenarioAssertions, IPlaytestDeviceMetricsAssertion, IPlaytestParityAssertion, IPlaytestRenderChainAssertion, IPlaytestRenderChainExpectation, IPlaytestStartupAssertion, IPlaytestPipelineCensusAssertion, IPlaytestVisualRegionTarget } from "./schema-base.js";
@@ -1078,6 +1078,33 @@ export function validateVisibilityAssertion(value: unknown, scenarioPath: string
   };
 }
 
+/**
+ * One `atSteps[]` entry, shared by resources and components so both take the same comparators.
+ * An entry with no comparator passes on the sample merely existing, so it fails at load.
+ */
+export function validateStepExpectation(step: unknown, scenarioPath: string, stepPath: string): IPlaytestStepExpectation {
+  const entry = requireRecord(step, scenarioPath, stepPath);
+  rejectUnknownKeys(entry, PLAYTEST_STEP_EXPECTATION_KEYS, scenarioPath, stepPath);
+  const numbers = Object.fromEntries((["gt", "gte", "lt", "lte"] as const).map((key) => [key, optionalNumber(entry, key, scenarioPath, stepPath)]));
+  const changed = optionalBoolean(entry, "changed", scenarioPath, stepPath);
+  const textIncludes = optionalString(entry, "textIncludes", scenarioPath, stepPath);
+  if (!hasKey(entry, "equals") && !hasKey(entry, "notEquals") && changed === undefined && textIncludes === undefined
+    && Object.values(numbers).every((number) => number === undefined)) {
+    throw invalidScenario(scenarioPath, `'${stepPath}' must set one of equals, notEquals, gt, gte, lt, lte, textIncludes or changed; a labeled step with no expectation passes on any value.`);
+  }
+  return {
+    ...present("changed", changed),
+    ...(hasKey(entry, "equals") ? { equals: entry.equals } : {}),
+    ...present("gt", numbers.gt),
+    ...present("gte", numbers.gte),
+    label: requireString(entry, "label", scenarioPath, stepPath),
+    ...present("lt", numbers.lt),
+    ...present("lte", numbers.lte),
+    ...(hasKey(entry, "notEquals") ? { notEquals: entry.notEquals } : {}),
+    ...present("textIncludes", textIncludes),
+  };
+}
+
 export function validatePathAssertion(value: unknown, scenarioPath: string, objectPath: string): IPlaytestPathAssertion {
   const record = requireRecord(value, scenarioPath, objectPath);
   // An entry without an id used to be filtered out of the array and a wrong-typed
@@ -1088,23 +1115,8 @@ export function validatePathAssertion(value: unknown, scenarioPath: string, obje
   if (record.atSteps !== undefined && (!Array.isArray(record.atSteps) || record.atSteps.length === 0)) {
     throw invalidScenario(scenarioPath, `'${objectPath}.atSteps' must be a non-empty array of expected labeled-step values; an empty one asserts nothing.`);
   }
-  // An entry with no `equals` and no `textIncludes` passes on the sample merely existing, and an
-  // empty array is skipped by the evaluator's `(length ?? 0) > 0` guard.
   const atSteps = Array.isArray(record.atSteps)
-    ? record.atSteps.map((step, index) => {
-      const stepPath = `${objectPath}.atSteps[${index}]`;
-      const entry = requireRecord(step, scenarioPath, stepPath);
-      const stepLte = optionalNumber(entry, "lte", scenarioPath, stepPath);
-      if (!hasKey(entry, "equals") && entry.textIncludes === undefined && stepLte === undefined) {
-        throw invalidScenario(scenarioPath, `'${stepPath}' must set equals, lte or textIncludes; a labeled step with no expectation passes on any value.`);
-      }
-      return {
-        ...(hasKey(entry, "equals") ? { equals: entry.equals } : {}),
-        label: requireString(entry, "label", scenarioPath, stepPath),
-        ...present("lte", stepLte),
-        ...present("textIncludes", optionalString(entry, "textIncludes", scenarioPath, stepPath)),
-      };
-    })
+    ? record.atSteps.map((step, index) => validateStepExpectation(step, scenarioPath, `${objectPath}.atSteps[${index}]`))
     : undefined;
   return {
     ...(atSteps === undefined ? {} : { atSteps }),
@@ -1306,7 +1318,7 @@ export function validateNestedAssertionKeys(
     if (Array.isArray(value.atSteps)) {
       value.atSteps.forEach((step, index) => {
         if (isRecord(step)) {
-          rejectUnknownKeys(step, kind === "components" ? ["equals", "label"] : ["equals", "label", "lte", "textIncludes"], scenarioPath, `assert.${kind}${suffix}.atSteps[${index}]`);
+          rejectUnknownKeys(step, PLAYTEST_STEP_EXPECTATION_KEYS, scenarioPath, `assert.${kind}${suffix}.atSteps[${index}]`);
         }
       });
     }

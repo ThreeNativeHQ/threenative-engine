@@ -1,0 +1,45 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "camera.main",
+      "pathLength": 1
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "rts-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": ["Space", "KeyM", "KeyH", "KeyX", "F2", "Escape"],
+      "pointer": true
+    }
+  ],
+  "subject": "camera.main",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

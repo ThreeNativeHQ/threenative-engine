@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Scene, type Vector2 } from "three";
+import { Object3D, PerspectiveCamera, Scene, type Vector2 } from "three";
 import { installThreePlaytestBridge } from "../src/three/bridge.js";
 import { describe, expect, it, vi } from "vitest";
 import type { Page } from "playwright";
@@ -6,7 +6,7 @@ import { completionWindowEnvironment, completionWindowLabel, measureCompletionWi
 import type { IPlaytestBridgeClient } from "../src/runner/bridgeClient.js";
 
 describe("fixed-step request scheduling", () => {
-  it("submits one tick per bridge request while retaining the 10-tick sample cadence", async () => {
+  it("sends each 10-tick sample group as one request on a bridge without runtime.advanceBatch", async () => {
     const advances: number[] = [];
     const bridge = {
       advance: vi.fn(async (ticks: number) => {
@@ -40,9 +40,116 @@ describe("fixed-step request scheduling", () => {
       false,
     );
 
-    expect(advances).toEqual(Array.from({ length: 25 }, () => 1));
+    expect(advances).toEqual([10, 10, 5]);
     expect(advances.reduce((total, ticks) => total + ticks, 0)).toBe(25);
     expect(bridge.sample).toHaveBeenCalledTimes(3);
+  });
+
+  it("runs a 12 000-tick step in at most 1/50 of the requests and samples the path in the page", async () => {
+    let tick = 0;
+    const player = new Object3D();
+    const scene = new Scene();
+    scene.add(player);
+    const real = installThreePlaytestBridge({
+      camera: new PerspectiveCamera(),
+      entities: [{ id: "player", object: player }],
+      // The player moves one unit a tick, so each in-page sample records the tick it was taken on.
+      fixedStep: (ticks: number) => { tick += ticks; player.position.x = tick; },
+      renderer: { getDrawingBufferSize: (target: Vector2) => target.set(64, 64) },
+      scene,
+      tick: () => tick,
+    });
+    try {
+      const requests: number[] = [];
+      const bridge = {
+        advance: vi.fn(async (ticks: number, options?: Parameters<IPlaytestBridgeClient["advance"]>[1]) => {
+          requests.push(ticks);
+          const { onSamples, ...wire } = options ?? {};
+          const result = await real.bridge.advance!(ticks, wire);
+          if (wire.sample !== undefined) onSamples?.(result.samples ?? []);
+          return result.ticks;
+        }),
+        description: { capabilities: ["runtime.fixedStep", "runtime.advanceBatch"], limits: {}, name: "three", protocolVersion: "0.1.0" },
+        sample: vi.fn(async () => ({ clock: { mode: "fixed-step", tick }, entities: [{ id: "player", transform: { position: [1, 0, 0] } }] })),
+      } as unknown as IPlaytestBridgeClient;
+      const positions: unknown[] = [];
+      await runStep(
+        { evaluate: vi.fn(async () => undefined) } as unknown as Page,
+        bridge,
+        { kind: "wait", release: false, waitTicks: 12_005 },
+        { height: 100, width: 100 },
+        "player",
+        positions as never,
+        { heldKeys: new Set(), pointerButtons: 0, pointers: new Map() },
+        undefined,
+        false,
+      );
+      expect(tick).toBe(12_005);
+      // Before: one request per tick (12 005) plus a sample every 10 ticks (1 201).
+      expect(requests.length).toBeLessThanOrEqual(12_005 / 50);
+      // Same cadence as the host loop: every 10th tick in the page, then the partial tail on the host.
+      expect(positions).toHaveLength(1201);
+      expect((positions[0] as number[])[0]).toBe(10);
+      expect((positions[1199] as number[])[0]).toBe(12_000);
+      expect(bridge.sample).toHaveBeenCalledTimes(1);
+    } finally {
+      real.dispose();
+    }
+  });
+
+  it("stops an untilResource step on the exact tick the predicate holds", async () => {
+    let tick = 0;
+    const real = installThreePlaytestBridge({
+      camera: new PerspectiveCamera(),
+      fixedStep: (ticks: number) => { tick += ticks; },
+      renderer: { getDrawingBufferSize: (target: Vector2) => target.set(64, 64) },
+      resources: { read: () => ({ race: { lap: Math.floor(tick / 100) } }) },
+      scene: new Scene(),
+      tick: () => tick,
+    });
+    try {
+      const bridge = {
+        advance: vi.fn(async (ticks: number, options?: Parameters<IPlaytestBridgeClient["advance"]>[1]) => {
+          const { onSamples: _drop, ...wire } = options ?? {};
+          return (await real.bridge.advance!(ticks, wire)).ticks;
+        }),
+        description: { capabilities: ["runtime.fixedStep", "runtime.advanceBatch", "runtime.resources"], limits: {}, name: "three", protocolVersion: "0.1.0" },
+        sample: vi.fn(async () => real.bridge.sample({ entities: [], include: ["resources"], resources: ["race"] })),
+      } as unknown as IPlaytestBridgeClient;
+      const step = { kind: "wait" as const, release: false, untilResource: { gte: 3, id: "race", path: "lap" }, waitTicks: 1000 };
+      const run = () => runStep(
+        { evaluate: vi.fn(async () => undefined) } as unknown as Page,
+        bridge, step, { height: 100, width: 100 }, undefined, [],
+        { heldKeys: new Set(), pointerButtons: 0, pointers: new Map() }, undefined, false,
+      );
+      await run();
+      expect(tick).toBe(300);
+      expect(bridge.advance).toHaveBeenCalledTimes(1);
+      // A predicate that never holds inside the budget fails by name, not by running out quietly.
+      await expect(runStep(
+        { evaluate: vi.fn(async () => undefined) } as unknown as Page,
+        bridge, { ...step, untilResource: { equals: -1, id: "race", path: "lap" }, waitTicks: 50 }, { height: 100, width: 100 }, undefined, [],
+        { heldKeys: new Set(), pointerButtons: 0, pointers: new Map() }, undefined, false,
+      )).rejects.toThrow("never met");
+      expect(tick).toBe(350);
+    } finally {
+      real.dispose();
+    }
+  });
+
+  it("refuses untilResource on a bridge that cannot stop inside a batch", async () => {
+    const bridge = {
+      advance: vi.fn(async (ticks: number) => ticks),
+      description: { capabilities: ["runtime.fixedStep"], limits: {}, name: "native", protocolVersion: "0.1.0" },
+      sample: vi.fn(),
+    } as unknown as IPlaytestBridgeClient;
+    await expect(runStep(
+      { evaluate: vi.fn(async () => undefined) } as unknown as Page,
+      bridge, { kind: "wait", release: false, untilResource: { gte: 1, id: "race", path: "lap" }, waitTicks: 10 },
+      { height: 100, width: 100 }, undefined, [],
+      { heldKeys: new Set(), pointerButtons: 0, pointers: new Map() }, undefined, false,
+    )).rejects.toThrow("runtime.advanceBatch");
+    expect(bridge.advance).not.toHaveBeenCalled();
   });
 
   it("draws one frame every drawEvery ticks of a step, across the 10-tick path cadence", async () => {

@@ -634,12 +634,31 @@ export interface IPlaytestSetupConfirmation {
 
 export interface IPlaytestAdvanceResult {
   clock: IPlaytestObservationSnapshot["clock"];
+  /** The in-page samples an `advance({ sample })` took, in tick order. */
+  samples?: IPlaytestObservationSnapshot[];
   ticks: number;
+}
+
+/** A resource predicate the bridge checks after every tick of one `advance`, ending the batch on the first tick it holds. */
+export interface IPlaytestAdvanceUntilResource {
+  id: string;
+  path: string;
+  equals?: JsonValue;
+  gte?: number;
+  lte?: number;
+}
+
+/** Requires `runtime.advanceBatch`: a bridge without it never receives these keys. */
+export interface IPlaytestAdvanceOptions {
+  render?: boolean;
+  /** Sample `request` in the page after every tick where `(offset + ticksRun) % every === 0`. */
+  sample?: { every: number; offset: number; request: IPlaytestSampleRequest };
+  untilResource?: IPlaytestAdvanceUntilResource;
 }
 
 export interface IPlaytestBridgeV1 {
   /** A core bridge draws a driven frame only when asked (`render: true`), as a measurement that couples updates to draws does. */
-  advance?(ticks: number, options?: { render?: boolean }): Promise<IPlaytestAdvanceResult>;
+  advance?(ticks: number, options?: IPlaytestAdvanceOptions): Promise<IPlaytestAdvanceResult>;
   applySetup?(request: IPlaytestSetupRequest): Promise<IPlaytestSetupConfirmation | void>;
   describe(): IPlaytestBridgeDescription | Promise<IPlaytestBridgeDescription>;
   drainEvents?(limit?: number): Promise<JsonValue[]>;

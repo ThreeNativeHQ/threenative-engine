@@ -45,6 +45,8 @@ export interface IStandalonePlaytestConfig {
   captureArtifactScreenshots?: boolean;
   /** `--no-observations`: drop `observations` from the printed and written report. */
   omitObservations?: boolean;
+  /** Keep every observation series in the report instead of slimming it to 64 KB. */
+  fullReport?: boolean;
   /** `--out`: the file that receives the full JSON report. */
   outPath?: string;
   /** `--summary`: print the compact summary instead of the full report. */
@@ -130,6 +132,7 @@ export const PLAYTEST_FLAGS = {
   "--skip-check": { default: "false", summary: "skip an installed project's typecheck and lint scripts, which otherwise run first and fail the run (reported as TN_PLAYTEST_CHECK_SKIPPED)", takesValue: false },
   "--summary": { default: "false", summary: "print one compact JSON summary (under 4 KB: verdict, movementDelta, failed assertions, top diagnostics, final state, artifact paths) instead of the full report", takesValue: false },
   "--out": { default: "none", summary: "write the full JSON report to this file; stdout then carries only the summary when --summary is set", takesValue: true },
+  "--full-report": { default: "false", summary: "keep every observation series inline; by default a report over 64 KB keeps assertions and diagnostics, collapses repeated TN_ console lines, and moves the largest series to report.full.json", takesValue: false },
   "--no-observations": { default: "false", summary: "drop the per-run observations (often megabytes) from the report", takesValue: false },
   "--no-screenshots": { default: "false", summary: "skip the before/after artifact frames; scenarios that assert on a frame still capture one", takesValue: false },
   "--browser-arg": { allowDashValue: true, default: "none (repeatable)", repeatable: true, summary: "one additional Chromium argument", takesValue: true },
@@ -192,6 +195,16 @@ export function formatUsage(): string {
     "                        --text prints either as a human-readable report;",
     "                        --browser-arg extends the WebGPU recipe, repeatable",
     "  init                  create a starter playtest configuration",
+    "  explore --url <url> [--seed <n>] [--ticks <n>] [--subject <id>]",
+    "                        press every bound key with a seeded explorer, pause, retry,",
+    "                        and fail on errors, NaN transforms, a blank or soft frame,",
+    "                        or a subject that never moved or left the camera's sight",
+    "  probe --url <url>     read the running game once: entity ids and transforms,",
+    "                        resource dot-paths and values, InputMap bindings, startup",
+    "                        readiness and recent errors, as JSON for writing a scenario",
+    "  validate <scenario..> parse scenarios only (schema, empty and trivial assertions,",
+    "                        required bridge capabilities); no browser, display or project",
+    "                        check; exits 2 when one is invalid",
     "  perf                  read TN_FRAME_BUDGET / TN_HOST_GAP from one source and report",
     "                        frame, phase and host-gap windows; window 1 is discarded as",
     "                        startup; exits 2 when not enough steady windows arrived",
@@ -426,6 +439,7 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     artifactDirectory: resolve(projectPath, flags.get("--artifacts")?.[0] ?? "artifacts/playtest"),
     captureArtifactScreenshots: !argv.includes("--no-screenshots"),
     ...(argv.includes("--no-observations") ? { omitObservations: true } : {}),
+    ...(argv.includes("--full-report") ? { fullReport: true } : {}),
     ...(outFlag === undefined ? {} : { outPath: resolve(projectPath, outFlag) }),
     ...(argv.includes("--summary") ? { summary: true } : {}),
     ...(browserArgs.length === 0 ? {} : { browserArgs }),

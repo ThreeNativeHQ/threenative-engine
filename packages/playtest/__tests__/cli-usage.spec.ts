@@ -1,7 +1,7 @@
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { main } from "../src/runner/cli.js";
 import { CaptureLockTimeoutError } from "../src/runner/captureLock.js";
@@ -165,6 +165,12 @@ async function runCapturing(args: string[]): Promise<{ exitCode: number; stdout:
   }
 }
 
+// Each test gets its own directory: the CLI writes report.full.json there, and a directory shared
+// across tests is recreated by that write after the earlier test removed it.
+let artifactRoot = "";
+beforeEach(async () => {
+  artifactRoot = await makeTempDir("playtest-cli-artifacts-");
+});
 function bigReport(pass: boolean) {
   return {
     ...report(pass, [
@@ -172,7 +178,7 @@ function bigReport(pass: boolean) {
       { code: "TN_WARN", message: "same", severity: "warning" },
     ]),
     after: { frame: 9, position: [1, 2, 3] },
-    artifactDirectory: "/tmp/artifacts",
+    artifactDirectory: artifactRoot,
     frames: 9,
     movementDelta: [1, 0, 0],
     observations: { console: [], resources: { score: { after: { points: 3 } } }, blob: "x".repeat(200_000) },
@@ -180,7 +186,7 @@ function bigReport(pass: boolean) {
   };
 }
 
-test("--summary prints a compact verdict, --out keeps the full report, exit code is kept", async () => {
+test("--summary prints a compact verdict, --out keeps the report under 64 KB and the full one beside the artifacts", async () => {
   runStandalonePlaytests.mockResolvedValueOnce([bigReport(false)]);
   const outFile = join(await makeTempDir("playtest-cli-out-"), "full.json");
 
@@ -192,13 +198,18 @@ test("--summary prints a compact verdict, --out keeps the full report, exit code
   expect(summary.pass).toBe(false);
   expect(summary.out).toBe(outFile);
   expect(summary.scenarios[0]).toMatchObject({
-    artifactDirectory: "/tmp/artifacts",
+    artifactDirectory: artifactRoot,
     diagnosticDetails: [{ code: "TN_WARN", count: 2, message: "same" }],
     failed: ["movement"],
     finalState: { after: { frame: 9 }, resources: { score: '{"points":3}' } },
     movementDelta: [1, 0, 0],
   });
-  const full = JSON.parse(await readFile(outFile, "utf8")) as { observations: { blob: string } };
+  const out = await readFile(outFile, "utf8");
+  expect(Buffer.byteLength(out)).toBeLessThanOrEqual(64 * 1024);
+  const slim = JSON.parse(out) as { fullReport: string; omittedObservations: Record<string, number> };
+  expect(slim.omittedObservations).toHaveProperty("blob");
+  expect(slim.fullReport).toBe(join(artifactRoot, "report.full.json"));
+  const full = JSON.parse(await readFile(slim.fullReport, "utf8")) as { observations: { blob: string } };
   expect(full.observations.blob).toHaveLength(200_000);
 });
 
@@ -221,7 +232,7 @@ test("--summary stays under 4 KB for a failing run with 50+ long error diagnosti
 });
 
 test("--summary over 10+ scenarios keeps stdout under 4 KB, failing scenarios first, with a count and an --out pointer", async () => {
-  const many = Array.from({ length: 14 }, (_, index) => ({ ...bigReport(index % 5 !== 0), scenario: `s${index}` }));
+  const many = Array.from({ length: 40 }, (_, index) => ({ ...bigReport(index % 5 !== 0), scenario: `s${index}` }));
   runStandalonePlaytests.mockResolvedValueOnce(many);
   const outFile = join(await makeTempDir("playtest-cli-out-"), "full.json");
 
@@ -231,10 +242,11 @@ test("--summary over 10+ scenarios keeps stdout under 4 KB, failing scenarios fi
   const summary = JSON.parse(stdout) as { omitted: number; note: string; out: string; scenarios: Array<{ pass: boolean; scenario: string }> };
   expect(summary.out).toBe(outFile);
   expect(summary.omitted).toBeGreaterThan(0);
-  expect(summary.scenarios.length + summary.omitted).toBe(14);
+  expect(summary.scenarios.length + summary.omitted).toBe(40);
   expect(summary.note).toContain("--out");
-  expect(summary.scenarios.slice(0, 3).map(({ scenario }) => scenario).sort()).toEqual(["s0", "s10", "s5"]);
-  expect(summary.scenarios.slice(0, 3).every(({ pass }) => !pass)).toBe(true);
+  // Eight of the forty fail, and every failing scenario is listed before any passing one.
+  expect(summary.scenarios.slice(0, 8).map(({ scenario }) => scenario).sort()).toEqual(["s0", "s10", "s15", "s20", "s25", "s30", "s35", "s5"]);
+  expect(summary.scenarios.slice(0, 8).every(({ pass }) => !pass)).toBe(true);
 });
 
 test("--no-observations drops observations from stdout and --out, exit code is kept", async () => {
@@ -248,8 +260,42 @@ test("--no-observations drops observations from stdout and --out, exit code is k
   expect(await readFile(outFile, "utf8")).not.toContain("observations");
 });
 
-test("without the new flags stdout stays the full report", async () => {
+test("--full-report keeps every observation inline; the default slims the same report", async () => {
   runStandalonePlaytests.mockResolvedValueOnce([bigReport(true)]);
-  const { stdout } = await runCapturing(await scenarioArguments());
+  const { stdout } = await runCapturing([...await scenarioArguments(), "--full-report"]);
   expect(JSON.parse(stdout)).toMatchObject({ observations: { blob: "x".repeat(200_000) } });
+  runStandalonePlaytests.mockResolvedValueOnce([bigReport(true)]);
+  const slim = JSON.parse((await runCapturing(await scenarioArguments())).stdout) as { observations: Record<string, unknown> };
+  expect(slim.observations).not.toHaveProperty("blob");
+});
+
+test("validate parses scenarios without a browser and exits 2 on the first invalid one (PRD-958)", async () => {
+  const directory = await makeTempDir("playtest-validate-");
+  const base = { assert: { diagnostics: { noConsoleErrors: true } }, name: "ok", schemaVersion: 1, steps: [{ holdTicks: 4, press: "KeyW", release: true }] };
+  await writeFile(join(directory, "ok.json"), JSON.stringify(base));
+  await writeFile(join(directory, "bad.json"), JSON.stringify({ ...base, assert: { resources: [{ id: "Race", path: "lap", gte: 0, atSteps: [{ label: "x", atLeast: 1 }] }] } }));
+  const output: string[] = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    output.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    expect(await main(["validate", join(directory, "ok.json")])).toBe(0);
+    expect(await main(["validate", join(directory, "ok.json"), join(directory, "bad.json")])).toBe(2);
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  const last = JSON.parse(output.at(-1)!) as { pass: boolean; scenarios: Array<{ error?: { message: string }; pass: boolean }> };
+  expect(last.pass).toBe(false);
+  expect(last.scenarios.map(({ pass }) => pass)).toEqual([true, false]);
+  expect(last.scenarios[1]!.error!.message).toContain("atLeast");
+  expect(runStandalonePlaytests).not.toHaveBeenCalled();
+});
+
+test("the validate module never reaches Playwright, so the bin answers before it loads (PRD-958)", async () => {
+  const source = await readFile(new URL("../src/runner/validate.ts", import.meta.url), "utf8");
+  expect(source).not.toMatch(/from "(playwright|\.\/runner\.js|\.\/cli\.js)"/u);
+  const bin = await readFile(new URL("../src/runner/bin.ts", import.meta.url), "utf8");
+  expect(bin).toMatch(/argv\[0\] === "validate"/u);
 });
