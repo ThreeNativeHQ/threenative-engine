@@ -65,13 +65,19 @@ void InstancedMesh::computeBoundingBox() {
 
 Scene& Scene::copy(const Scene& source) {
     Object3D::copy(source);
-    // Resource clone support is not ported: this copy retains shared background/environment/fog
-    // resources, as the existing scene copy contract does.
-    background = source.background;
+    // three's Scene.copy clones background Color and Fog; Texture and shader nodes stay shared.
+    background = source.background ? std::make_shared<Color>(*source.background) : nullptr;
     backgroundTexture = source.backgroundTexture;
     backgroundNode = source.backgroundNode;
     environment = source.environment;
-    fog = source.fog;
+    if (source.fog) {
+        fog = source.fog->exponential()
+                  ? std::static_pointer_cast<Fog>(std::make_shared<FogExp2>(source.fog->color, source.fog->density))
+                  : std::make_shared<Fog>(source.fog->color, source.fog->near, source.fog->far);
+        fog->name = source.fog->name;
+    } else {
+        fog = nullptr;
+    }
     fogNode = source.fogNode;
     overrideMaterial = source.overrideMaterial;
     backgroundBlurriness = source.backgroundBlurriness;

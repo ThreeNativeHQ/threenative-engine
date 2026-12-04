@@ -492,148 +492,152 @@ void copyShadow(LightShadow& to, const LightShadow& from) {
         static_cast<PerspectiveCamera&>(*to.camera).copy(static_cast<const PerspectiveCamera&>(*from.camera));
 }
 
-// three's Light.copy for the lights the renderer draws; an unknown kind returns null.
-std::shared_ptr<Object3D> cloneLight(const Object3D& from, std::string_view kind) {
-    if (kind == "AmbientLight") {
-        const auto& light = static_cast<const AmbientLight&>(from);
-        return std::make_shared<AmbientLight>(light.color, light.intensity);
-    }
-    if (kind == "HemisphereLight") {
-        const auto& light = static_cast<const HemisphereLight&>(from);
-        return std::make_shared<HemisphereLight>(light.color, light.groundColor, light.intensity);
-    }
-    if (kind == "DirectionalLight") {
-        const auto& light = static_cast<const DirectionalLight&>(from);
-        auto next = std::make_shared<DirectionalLight>(light.color, light.intensity);
-        next->target = std::make_shared<Object3D>();
-        next->target->copy(*light.target);
-        copyShadow(next->shadow, light.shadow);
-        return next;
-    }
-    if (kind == "PointLight") {
-        const auto& light = static_cast<const PointLight&>(from);
-        auto next = std::make_shared<PointLight>(light.color, light.intensity, light.distance, light.decay);
-        copyShadow(next->shadow, light.shadow);
-        return next;
-    }
-    if (kind == "SpotLight") {
-        const auto& light = static_cast<const SpotLight&>(from);
-        auto next = std::make_shared<SpotLight>(light.color, light.intensity, light.distance, light.angle,
-                                                light.penumbra, light.decay);
-        next->target->copy(*light.target);
-        copyShadow(next->shadow, light.shadow);
-        return next;
-    }
+// Construct an empty instance of `source`'s concrete Object3D subclass; null for unsupported kinds.
+std::shared_ptr<Object3D> makeEmptyClone(const Object3D& source, std::string& error) {
+    const auto kind = source.type();
+    if (kind == "Object3D") return std::make_shared<Object3D>();
+    if (kind == "Group") return std::make_shared<Group>();
+    if (kind == "Bone") return std::make_shared<Bone>();
+    if (kind == "Scene") return std::make_shared<Scene>();
+    if (kind == "Mesh") return std::make_shared<Mesh>();
+    if (kind == "InstancedMesh") return std::make_shared<InstancedMesh>(nullptr, nullptr, 0);
+    if (kind == "Line") return std::make_shared<Line>();
+    if (kind == "LineSegments") return std::make_shared<LineSegments>();
+    if (kind == "LineLoop") return std::make_shared<LineLoop>();
+    if (kind == "SkinnedMesh") return std::make_shared<SkinnedMesh>();
+    if (kind == "Points") return std::make_shared<Points>();
+    if (kind == "Sprite") return std::make_shared<Sprite>(static_cast<const Sprite&>(source).material);
+    if (kind == "LOD") return std::make_shared<LOD>();
+    if (kind == "PerspectiveCamera") return std::make_shared<PerspectiveCamera>();
+    if (kind == "OrthographicCamera") return std::make_shared<OrthographicCamera>();
+    if (kind == "Camera") return std::make_shared<Camera>();
+    if (kind == "AmbientLight") return std::make_shared<AmbientLight>();
+    if (kind == "HemisphereLight") return std::make_shared<HemisphereLight>();
+    if (kind == "DirectionalLight") return std::make_shared<DirectionalLight>();
+    if (kind == "PointLight") return std::make_shared<PointLight>();
+    if (kind == "SpotLight") return std::make_shared<SpotLight>();
+    error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
     return nullptr;
 }
 
 }  // namespace
 
+bool copyObject(Object3D& target, const Object3D& source, bool recursive, std::string& error) {
+    error.clear();
+    if (auto* dstScene = dynamic_cast<Scene*>(&target)) {
+        if (const auto* srcScene = dynamic_cast<const Scene*>(&source)) dstScene->copy(*srcScene);
+        else target.copy(source);
+    } else if (auto* dstPersp = dynamic_cast<PerspectiveCamera*>(&target)) {
+        if (const auto* srcPersp = dynamic_cast<const PerspectiveCamera*>(&source)) dstPersp->copy(*srcPersp);
+        else if (const auto* srcCam = dynamic_cast<const Camera*>(&source)) dstPersp->Camera::copy(*srcCam);
+        else target.copy(source);
+    } else if (auto* dstOrtho = dynamic_cast<OrthographicCamera*>(&target)) {
+        if (const auto* srcOrtho = dynamic_cast<const OrthographicCamera*>(&source)) dstOrtho->copy(*srcOrtho);
+        else if (const auto* srcCam = dynamic_cast<const Camera*>(&source)) dstOrtho->Camera::copy(*srcCam);
+        else target.copy(source);
+    } else if (auto* dstCam = dynamic_cast<Camera*>(&target)) {
+        if (const auto* srcCam = dynamic_cast<const Camera*>(&source)) dstCam->copy(*srcCam);
+        else target.copy(source);
+    } else {
+        target.copy(source);
+    }
+
+    if (auto* dstMesh = dynamic_cast<Mesh*>(&target)) {
+        if (const auto* srcMesh = dynamic_cast<const Mesh*>(&source)) {
+            dstMesh->geometry = srcMesh->geometry;
+            dstMesh->material = srcMesh->material;
+            dstMesh->materials = srcMesh->materials;
+            dstMesh->morphTargetInfluences = srcMesh->morphTargetInfluences;
+        }
+    }
+    if (auto* dstInst = dynamic_cast<InstancedMesh*>(&target)) {
+        if (const auto* srcInst = dynamic_cast<const InstancedMesh*>(&source)) {
+            dstInst->count = srcInst->count;
+            dstInst->instanceMatrix = srcInst->instanceMatrix ? srcInst->instanceMatrix->clone() : nullptr;
+            dstInst->instanceColor = srcInst->instanceColor ? srcInst->instanceColor->clone() : nullptr;
+            dstInst->boundingBox = srcInst->boundingBox ? std::make_shared<Box3>(*srcInst->boundingBox) : nullptr;
+            dstInst->boundingSphere =
+                srcInst->boundingSphere ? std::make_shared<Sphere>(*srcInst->boundingSphere) : nullptr;
+        }
+    }
+    if (auto* dstSkinned = dynamic_cast<SkinnedMesh*>(&target)) {
+        if (const auto* srcSkinned = dynamic_cast<const SkinnedMesh*>(&source)) {
+            dstSkinned->attached = srcSkinned->attached;
+            dstSkinned->bindMatrix.copy(srcSkinned->bindMatrix);
+            dstSkinned->bindMatrixInverse.copy(srcSkinned->bindMatrixInverse);
+            dstSkinned->skeleton = srcSkinned->skeleton;
+            dstSkinned->boundingBox =
+                srcSkinned->boundingBox ? std::make_shared<Box3>(*srcSkinned->boundingBox) : nullptr;
+        }
+    }
+    if (auto* dstSprite = dynamic_cast<Sprite*>(&target)) {
+        if (const auto* srcSprite = dynamic_cast<const Sprite*>(&source)) dstSprite->center = srcSprite->center;
+    }
+    if (auto* dstLight = dynamic_cast<Light*>(&target)) {
+        if (const auto* srcLight = dynamic_cast<const Light*>(&source)) {
+            dstLight->color.copy(srcLight->color);
+            dstLight->intensity = srcLight->intensity;
+        }
+        if (auto* dstHemi = dynamic_cast<HemisphereLight*>(dstLight)) {
+            if (const auto* srcHemi = dynamic_cast<const HemisphereLight*>(&source))
+                dstHemi->groundColor.copy(srcHemi->groundColor);
+        } else if (auto* dstDir = dynamic_cast<DirectionalLight*>(dstLight)) {
+            if (const auto* srcDir = dynamic_cast<const DirectionalLight*>(&source)) {
+                dstDir->target = std::make_shared<Object3D>();
+                if (srcDir->target) dstDir->target->copy(*srcDir->target);
+                copyShadow(dstDir->shadow, srcDir->shadow);
+            }
+        } else if (auto* dstPt = dynamic_cast<PointLight*>(dstLight)) {
+            if (const auto* srcPt = dynamic_cast<const PointLight*>(&source)) {
+                dstPt->distance = srcPt->distance;
+                dstPt->decay = srcPt->decay;
+                dstPt->sourceRadius = srcPt->sourceRadius;
+                copyShadow(dstPt->shadow, srcPt->shadow);
+            }
+        } else if (auto* dstSpot = dynamic_cast<SpotLight*>(dstLight)) {
+            if (const auto* srcSpot = dynamic_cast<const SpotLight*>(&source)) {
+                dstSpot->distance = srcSpot->distance;
+                dstSpot->angle = srcSpot->angle;
+                dstSpot->penumbra = srcSpot->penumbra;
+                dstSpot->decay = srcSpot->decay;
+                dstSpot->sourceRadius = srcSpot->sourceRadius;
+                dstSpot->target = std::make_shared<Object3D>();
+                if (srcSpot->target) dstSpot->target->copy(*srcSpot->target);
+                copyShadow(dstSpot->shadow, srcSpot->shadow);
+            }
+        }
+    }
+
+    // three's LOD.copy ignores `recursive` and re-clones every level object into `levels` (which adds them as children).
+    if (auto* dstLod = dynamic_cast<LOD*>(&target)) {
+        if (const auto* srcLod = dynamic_cast<const LOD*>(&source)) {
+            dstLod->autoUpdate = srcLod->autoUpdate;
+            for (const auto& level : srcLod->levels) {
+                auto child = cloneObject(*level.object, true, error);
+                if (!child) return false;
+                dstLod->addLevel(*child, level.distance, level.hysteresis);
+            }
+            return true;
+        }
+    }
+
+    if (recursive) {
+        const auto children = source.children;
+        for (const auto* child : children) {
+            auto next = cloneObject(*child, true, error);
+            if (!next) return false;
+            target.add(*next);
+        }
+    }
+    return true;
+}
+
 std::shared_ptr<Object3D> cloneObject(const Object3D& source, bool recursive, std::string& error) {
     error.clear();
-    const std::function<std::shared_ptr<Object3D>(const Object3D&, bool)> clone =
-        [&](const Object3D& from, bool recursive) -> std::shared_ptr<Object3D> {
-        std::shared_ptr<Object3D> to;
-        const auto kind = from.type();
-        if (kind == "Scene") {
-            auto scene = std::make_shared<Scene>();
-            scene->copy(static_cast<const Scene&>(from));
-            to = std::move(scene);
-        } else {
-            if (kind == "Object3D") to = std::make_shared<Object3D>();
-            else if (kind == "Group") to = std::make_shared<Group>();
-            else if (kind == "Bone") to = std::make_shared<Bone>();
-            else if (kind == "Mesh") {
-                const auto& mesh = static_cast<const Mesh&>(from);
-                auto next = std::make_shared<Mesh>(mesh.geometry, mesh.material);
-                next->morphTargetInfluences = mesh.morphTargetInfluences;
-                next->materials = mesh.materials;
-                to = std::move(next);
-            } else if (kind == "InstancedMesh") {
-                const auto& mesh = static_cast<const InstancedMesh&>(from);
-                auto next = std::make_shared<InstancedMesh>(mesh.geometry, mesh.material, 0);
-                next->materials = mesh.materials;
-                next->morphTargetInfluences = mesh.morphTargetInfluences;
-                next->count = mesh.count;
-                next->instanceMatrix = mesh.instanceMatrix->clone();
-                if (mesh.instanceColor) next->instanceColor = mesh.instanceColor->clone();
-                if (mesh.boundingBox) next->boundingBox = std::make_shared<Box3>(*mesh.boundingBox);
-                if (mesh.boundingSphere) next->boundingSphere = std::make_shared<Sphere>(*mesh.boundingSphere);
-                to = std::move(next);
-            } else if (kind == "Line" || kind == "LineSegments" || kind == "LineLoop") {
-                // three's Line.copy: the same geometry and material.
-                const auto& line = static_cast<const Line&>(from);
-                if (kind == "Line") to = std::make_shared<Line>(line.geometry, line.material);
-                else if (kind == "LineLoop") to = std::make_shared<LineLoop>(line.geometry, line.material);
-                else to = std::make_shared<LineSegments>(line.geometry, line.material);
-            } else if (kind == "SkinnedMesh") {
-                // three's SkinnedMesh.copy: bindMode, both bind matrices and the same skeleton.
-                const auto& mesh = static_cast<const SkinnedMesh&>(from);
-                auto next = std::make_shared<SkinnedMesh>(mesh.geometry, mesh.material);
-                next->morphTargetInfluences = mesh.morphTargetInfluences;
-                next->attached = mesh.attached;
-                next->bindMatrix.copy(mesh.bindMatrix);
-                next->bindMatrixInverse.copy(mesh.bindMatrixInverse);
-                next->skeleton = mesh.skeleton;
-                if (mesh.boundingBox) next->boundingBox = std::make_shared<Box3>(*mesh.boundingBox);
-                to = std::move(next);
-            } else if (kind == "Points") {
-                // three's Points.copy: the same geometry and material.
-                const auto& points = static_cast<const Points&>(from);
-                to = std::make_shared<Points>(points.geometry, points.material);
-            } else if (kind == "Sprite") {
-                // three's Sprite.copy: the same material and `center`; every sprite shares one quad geometry in three.
-                const auto& sprite = static_cast<const Sprite&>(from);
-                auto next = std::make_shared<Sprite>(sprite.material);
-                next->geometry = sprite.geometry;
-                next->center = sprite.center;
-                to = std::move(next);
-            } else if (kind == "LOD") {
-                // three's LOD.copy: each level's object is cloned (whole subtree) and added back at its distance,
-                // so the copy's children are those clones; autoUpdate comes over.
-                const auto& lod = static_cast<const LOD&>(from);
-                auto next = std::make_shared<LOD>();
-                next->autoUpdate = lod.autoUpdate;
-                for (const auto& level : lod.levels) {
-                    auto child = clone(*level.object, true);
-                    if (!child) return nullptr;
-                    next->addLevel(*child, level.distance, level.hysteresis);
-                }
-                to = std::move(next);
-            } else if (kind == "PerspectiveCamera") {
-                auto next = std::make_shared<PerspectiveCamera>();
-                next->copy(static_cast<const PerspectiveCamera&>(from));
-                to = std::move(next);
-            } else if (kind == "OrthographicCamera") {
-                auto next = std::make_shared<OrthographicCamera>();
-                next->copy(static_cast<const OrthographicCamera&>(from));
-                to = std::move(next);
-            } else if (kind == "Camera") {
-                auto next = std::make_shared<Camera>();
-                next->copy(static_cast<const Camera&>(from));
-                to = std::move(next);
-            } else if (from.isLight()) {
-                to = cloneLight(from, kind);
-                if (!to) {
-                    error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
-                    return nullptr;
-                }
-            } else {
-                error = "TN_NATIVE_CLONE_UNSUPPORTED: " + std::string(kind);
-                return nullptr;
-            }
-            to->copy(from);
-        }
-        // A LOD's children are its cloned levels, already added; three's LOD.copy ignores `recursive`.
-        if (recursive && kind != "LOD")
-            for (const auto* child : from.children) {
-                auto next = clone(*child, true);
-                if (!next) return nullptr;
-                to->add(*next);
-            }
-        return to;
-    };
-    return clone(source, recursive);
+    auto to = makeEmptyClone(source, error);
+    if (!to) return nullptr;
+    if (!copyObject(*to, source, recursive, error)) return nullptr;
+    return to;
 }
 
 std::shared_ptr<Object3D> cloneSkeleton(const Object3D& source, std::string& error) {

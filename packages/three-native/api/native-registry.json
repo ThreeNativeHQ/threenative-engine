@@ -10650,6 +10650,7 @@
         "visible"
       ],
       "members": [
+        "center",
         "children",
         "geometry",
         "layers",
@@ -10666,6 +10667,7 @@
       "callbacks": ["onBeforeRender"],
       "events": ["added", "childadded", "childremoved", "removed"],
       "fixedMembers": [
+        "center",
         "layers",
         "matrix",
         "matrixWorld",

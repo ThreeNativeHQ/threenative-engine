@@ -21895,6 +21895,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "center",
+          "type": "Vector2",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [

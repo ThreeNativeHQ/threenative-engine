@@ -2384,4 +2384,233 @@ if (runtime.tsl !== undefined) {
     `__tnModelLodSelect answers changed levels only: ${JSON.stringify(picks)}`,
   );
 }
+// PRD-960 blind-spot fixes: Sprite.center as Vector2, deep Object3D.copy() across subclasses +
+// recursive children, and Scene.copy/clone owning distinct Color background and Fog copies.
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AmbientLight",
+    "Bone",
+    "BoxGeometry",
+    "Color",
+    "DirectionalLight",
+    "Fog",
+    "FogExp2",
+    "Group",
+    "HemisphereLight",
+    "InstancedMesh",
+    "LOD",
+    "Line",
+    "LineBasicMaterial",
+    "LineSegments",
+    "Matrix4",
+    "Mesh",
+    "MeshBasicMaterial",
+    "MeshStandardMaterial",
+    "OrthographicCamera",
+    "PerspectiveCamera",
+    "PointLight",
+    "Points",
+    "PointsMaterial",
+    "Scene",
+    "Skeleton",
+    "SkinnedMesh",
+    "SpotLight",
+    "Sprite",
+    "SpriteMaterial",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+
+  // Sprite.center is a fixed Vector2 member with stable identity and Vector2 methods.
+  const sprite = make("Sprite", make("SpriteMaterial"));
+  const center0 = sprite.center;
+  check(
+    center0.isVector2 === true && sprite.center === center0 && typeof center0.set === "function",
+    "Sprite.center is a Vector2 with stable identity",
+  );
+  sprite.center.set(0.25, 0.75);
+  const spriteCopy = make("Sprite");
+  spriteCopy.copy(sprite);
+  const spriteClone = sprite.clone();
+  spriteClone.center.set(0.1, 0.9);
+  check(
+    sprite.center.x === 0.25 &&
+      sprite.center.y === 0.75 &&
+      spriteCopy.center.x === 0.25 &&
+      spriteCopy.center.y === 0.75 &&
+      spriteCopy.material === sprite.material &&
+      spriteClone.center.x === 0.1 &&
+      sprite.center.x === 0.25,
+    "Sprite.center.set, Sprite.copy and Sprite.clone preserve independent Vector2 center",
+  );
+
+  // Object3D.copy respects recursive = true (default) vs false.
+  const srcGroup = make("Group");
+  srcGroup.name = "src";
+  const srcChild = make("Group");
+  srcChild.name = "kid";
+  srcGroup.add(srcChild);
+  const dstShallow = make("Group").copy(srcGroup, false);
+  const dstDeep = make("Group").copy(srcGroup);
+  check(
+    dstShallow.children.length === 0 &&
+      dstDeep.children.length === 1 &&
+      dstDeep.children[0]?.name === "kid" &&
+      dstDeep.children[0] !== srcChild,
+    `Group.copy recursive=${dstDeep.children.length} non-recursive=${dstShallow.children.length}`,
+  );
+
+  // Mesh, InstancedMesh, SkinnedMesh, Points, Line, LineSegments, LOD copy subclass state.
+  const boxGeo = make("BoxGeometry", 2, 2, 2);
+  const stdMat = make("MeshStandardMaterial", { color: 0xff0000 });
+  const srcMesh = make("Mesh", boxGeo, stdMat);
+  srcMesh.add(make("Group"));
+  const dstMesh = make("Mesh").copy(srcMesh);
+  check(
+    dstMesh.geometry === boxGeo && dstMesh.material === stdMat && dstMesh.children.length === 1,
+    "Mesh.copy copies geometry, material and children",
+  );
+
+  const srcInst = make("InstancedMesh", boxGeo, stdMat, 3);
+  srcInst.setMatrixAt(0, make("Matrix4").makeTranslation(7, 8, 9));
+  srcInst.setColorAt(0, make("Color", 0.2, 0.4, 0.6));
+  srcInst.count = 2;
+  const dstInst = make("InstancedMesh", make("BoxGeometry"), make("MeshBasicMaterial"), 1);
+  dstInst.copy(srcInst);
+  const m0 = make("Matrix4");
+  const c0 = make("Color");
+  dstInst.getMatrixAt(0, m0);
+  dstInst.getColorAt(0, c0);
+  dstInst.setMatrixAt(0, make("Matrix4"));
+  const srcM0 = make("Matrix4");
+  srcInst.getMatrixAt(0, srcM0);
+  check(
+    dstInst.count === 2 &&
+      dstInst.geometry === boxGeo &&
+      m0.elements[12] === 7 &&
+      Math.abs(c0.r - 0.2) < 1e-6 &&
+      srcM0.elements[12] === 7,
+    "InstancedMesh.copy copies count, geometry, cloned instanceMatrix and instanceColor",
+  );
+
+  const bone = make("Bone");
+  const skel = make("Skeleton", [bone]);
+  const srcSkinned = make("SkinnedMesh", boxGeo, stdMat);
+  srcSkinned.add(bone);
+  srcSkinned.bind(skel);
+  const dstSkinned = make("SkinnedMesh").copy(srcSkinned);
+  check(
+    dstSkinned.skeleton === skel && dstSkinned.bindMode === "attached",
+    "SkinnedMesh.copy copies skeleton and bindMode",
+  );
+
+  const srcPts = make("Points", boxGeo, make("PointsMaterial"));
+  const dstPts = make("Points").copy(srcPts);
+  const srcLine = make("Line", boxGeo, make("LineBasicMaterial"));
+  const dstLine = make("Line").copy(srcLine);
+  const srcSegs = make("LineSegments", boxGeo, make("LineBasicMaterial"));
+  const dstSegs = make("LineSegments").copy(srcSegs);
+  check(
+    dstPts.geometry === boxGeo &&
+      dstPts.material === srcPts.material &&
+      dstLine.geometry === boxGeo &&
+      dstLine.material === srcLine.material &&
+      dstSegs.geometry === boxGeo &&
+      dstSegs.material === srcSegs.material,
+    "Points/Line/LineSegments.copy copy geometry and material",
+  );
+
+  const srcLod = make("LOD");
+  srcLod.autoUpdate = false;
+  srcLod.addLevel(make("Mesh", boxGeo, stdMat), 15);
+  const dstLod = make("LOD").copy(srcLod);
+  check(
+    dstLod.autoUpdate === false &&
+      dstLod.levels.length === 1 &&
+      dstLod.levels[0]?.distance === 15 &&
+      dstLod.levels[0]?.object !== srcLod.levels[0]?.object,
+    "LOD.copy copies autoUpdate and clones levels",
+  );
+
+  // Cameras and lights copy subclass state.
+  const srcPersp = make("PerspectiveCamera", 45, 2.0, 0.5, 500);
+  srcPersp.zoom = 2;
+  srcPersp.updateProjectionMatrix();
+  srcPersp.add(make("Group"));
+  const dstPersp = make("PerspectiveCamera").copy(srcPersp, false);
+  const srcOrtho = make("OrthographicCamera", -5, 5, 4, -4, 0.2, 200);
+  srcOrtho.zoom = 1.5;
+  srcOrtho.updateProjectionMatrix();
+  srcOrtho.add(make("Group"));
+  const dstOrtho = make("OrthographicCamera").copy(srcOrtho, true);
+  check(
+    dstPersp.fov === 45 &&
+      dstPersp.aspect === 2.0 &&
+      dstPersp.near === 0.5 &&
+      dstPersp.far === 500 &&
+      dstPersp.zoom === 2 &&
+      dstPersp.children.length === 0 &&
+      dstOrtho.left === -5 &&
+      dstOrtho.top === 4 &&
+      dstOrtho.zoom === 1.5 &&
+      dstOrtho.children.length === 1,
+    "PerspectiveCamera.copy and OrthographicCamera.copy copy lens and recursive children",
+  );
+
+  const srcAmb = make("AmbientLight", 0xff0000, 2.5);
+  const dstAmb = make("AmbientLight").copy(srcAmb);
+  const srcHemi = make("HemisphereLight", 0xff0000, 0x00ff00, 2.0);
+  const dstHemi = make("HemisphereLight").copy(srcHemi);
+  const srcDir = make("DirectionalLight", 0xff0000, 3.0);
+  srcDir.shadow.bias = -0.002;
+  srcDir.shadow.radius = 5;
+  srcDir.target.position.set(1, 2, 3);
+  const dstDir = make("DirectionalLight").copy(srcDir);
+  const srcPt = make("PointLight", 0x00ff00, 4.0, 20, 1.5);
+  const dstPt = make("PointLight").copy(srcPt);
+  const srcSpot = make("SpotLight", 0x0000ff, 5.0, 30, 0.4, 0.3, 1.8);
+  const dstSpot = make("SpotLight").copy(srcSpot);
+  check(
+    dstAmb.intensity === 2.5 &&
+      dstAmb.color.r === 1 &&
+      dstHemi.intensity === 2.0 &&
+      dstHemi.groundColor.g === 1 &&
+      dstDir.intensity === 3.0 &&
+      dstDir.shadow.bias === -0.002 &&
+      dstDir.shadow.radius === 5 &&
+      dstDir.target !== srcDir.target &&
+      dstDir.target.position.x === 1 &&
+      dstPt.intensity === 4.0 &&
+      dstPt.distance === 20 &&
+      dstPt.decay === 1.5 &&
+      dstSpot.intensity === 5.0 &&
+      dstSpot.distance === 30 &&
+      Math.abs(dstSpot.angle - 0.4) < 1e-9 &&
+      dstSpot.penumbra === 0.3 &&
+      dstSpot.decay === 1.8,
+    "Light.copy copies color, intensity, shape, target and shadow across all light types",
+  );
+
+  // Scene.copy / Scene.clone copy scene fields and clone Color background and Fog.
+  const srcScene = make("Scene");
+  srcScene.background = make("Color", 0x112233);
+  srcScene.fog = make("Fog", 0x445566, 2, 20);
+  srcScene.backgroundIntensity = 0.5;
+  srcScene.environmentIntensity = 0.7;
+  const dstScene = make("Scene").copy(srcScene);
+  const clonedScene = srcScene.clone();
+  clonedScene.background.setHex(0xffffff);
+  clonedScene.fog.near = 99;
+  check(
+    dstScene.backgroundIntensity === 0.5 &&
+      dstScene.environmentIntensity === 0.7 &&
+      dstScene.background !== srcScene.background &&
+      dstScene.fog !== srcScene.fog &&
+      dstScene.fog.near === 2 &&
+      srcScene.fog.near === 2 &&
+      srcScene.background.getHex() === 0x112233,
+    "Scene.copy and Scene.clone clone background Color and Fog independently",
+  );
+}
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

@@ -2773,6 +2773,7 @@ count: number;
 readonly morphTargetInfluences: number[];
 geometry: BufferGeometry;
 material: SpriteMaterial;
+readonly center: Vector2;
 
   updateMorphTargets(): void;
 }

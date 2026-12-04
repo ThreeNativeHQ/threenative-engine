@@ -63,7 +63,10 @@ double optional(const Args& a, size_t i, double fallback) {
 
 bool flag(const Value& v) { return v.kind == Value::Kind::Bool ? v.flag : number(v) != 0; }
 
-bool boolean(const Args& a, size_t i, bool fallback) { return i < a.size() && a.at(i).kind != Value::Kind::Null ? flag(a.at(i)) : fallback; }
+bool boolean(const Args& a, size_t i, bool fallback) {
+    return i < a.size() && a.at(i).kind != Value::Kind::Null && a.at(i).kind != Value::Kind::Undefined ? flag(a.at(i))
+                                                                                                       : fallback;
+}
 
 template <typename T>
 T* as(void* self) {
@@ -1781,7 +1784,9 @@ void registerObject3D(ClassBinding& b) {
         return a.at(0);
     };
     b.methods["copy"] = [](void* self, const Args& a, Store& store) {
-        as<Object3D>(self)->copy(objectArg(store, a.at(0)));
+        std::string error;
+        if (!copyObject(*as<Object3D>(self), objectArg(store, a.at(0)), boolean(a, 1, true), error))
+            throw Unsupported{error};
         return chain();
     };
     registerEvents(b, [](void* self) -> EventDispatcher* { return as<Object3D>(self); },
@@ -3206,6 +3211,7 @@ void registerSceneBindings(Registry& classes) {
         if (!std::isfinite(n) || n < 0 || n != std::floor(n) || n > UINT32_MAX) throw Unsupported{"Sprite count must be a whole number of instances"};
         as<Sprite>(self)->count = static_cast<uint32_t>(n);
     };
+    fixedMember(sprite, "center", memberAliasMethod(&Sprite::center, "Vector2"));
     for (int i = 0; i < 2; ++i) {
         const std::string path = i == 0 ? "center.x" : "center.y";
         sprite.getters[path] = [i](void* self) { const auto& c = as<Sprite>(self)->center; return Value::of(i == 0 ? c.x : c.y); };
