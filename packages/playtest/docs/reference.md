@@ -36,6 +36,13 @@ to watch it. An explicit host request verifies the X connection with `xdpyinfo` 
 abstract Xwayland sockets) using the session's `DISPLAY` and credentials. Missing `DISPLAY`,
 an unavailable connection, or a missing probe command fails with
 `TN_PLAYTEST_HOST_DISPLAY_UNAVAILABLE`; it never silently substitutes a private Xvfb.
+**A headless browser run that reads no pixels needs no display**, so a scenario that checks only
+bridge state (resources, entities, events) runs on Linux without `DISPLAY` or Xvfb. All four
+conditions must hold (`requiresPixels()` in `src/runner/captureEnvironment.ts`):
+`"artifacts": { "screenshots": false }` (screenshots are on by default), no step with a
+`screenshot`, no `visual` or `tone` assertion, and no `framebufferCoverage` assertion.
+`--headed`, `--browser-recipe webgpu` (which launches headed) and a completion-window run always
+need a display.
 Do **not** reach for `--headless` to keep windows off a screen: headless Chromium
 cannot capture WebGPU here, so it changes what you measure. `--browser-recipe webgpu` therefore
 launches headed without `--headed`: on a GPU-less Linux host headless Chromium serves WebGPU from
