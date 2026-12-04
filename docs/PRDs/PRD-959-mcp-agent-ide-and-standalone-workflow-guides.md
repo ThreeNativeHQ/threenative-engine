@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-959 — Agent IDE MCP Setup Guides, Standalone Workflow Docs, and `/docs/security/`
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — `threenative-site` automatically renders `docs/guides/*.md` to `/docs/<slug>/` (`guides-plugin.ts`), yet `docs/guides/` currently lacks IDE-specific MCP guides (`Claude Code`, `Cursor`, `Codex`, `Gemini CLI`), Unity `.unitypackage` → GLB docs, standalone `@threenative/playtest` docs for plain Three.js, and `/docs/security/` MCP scope documentation (AC-1 to AC-4).
 **Complexity:** 2 (LOW)
 **Owner:** João
@@ -49,8 +49,8 @@ Complexity: 2 → LOW; risk override: none (6–10 documentation files plus `doc
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: All 4 agent IDE setup guides (`claude-code-mcp.md`, `cursor-mcp.md`, `codex-mcp.md`, `gemini-cli-mcp.md`) exist in `docs/guides/`, match `packages/core/mcp/install.mjs` host paths, plus appear in `docs/guides/README.md` — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/check-doc-links.spec.ts scripts/__tests__/guide-drift.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: `unity-assets.md`, `standalone-playtest.md`, and `security.md` exist in `docs/guides/` with accurate tool/export names, zero unshipped claims, plus clean `docs/guides/README.md` registration — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/guide-imports.spec.ts scripts/__tests__/guide-snippets.spec.ts scripts/__tests__/guide-template-names.spec.ts` — Evidence: pending.
+- [x] AC-1 [local]: All 4 agent IDE setup guides (`claude-code-mcp.md`, `cursor-mcp.md`, `codex-mcp.md`, `gemini-cli-mcp.md`) exist in `docs/guides/`, match `packages/core/mcp/install.mjs` host paths, plus appear in `docs/guides/README.md` — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/check-doc-links.spec.ts scripts/__tests__/guide-drift.spec.ts` — Evidence: verified project host paths against `packages/core/mcp/install.mjs`. Engine doc links and guide drift tests passed on 2026-12-04.
+- [x] AC-2 [local]: `unity-assets.md`, `standalone-playtest.md`, and `security.md` exist in `docs/guides/` with accurate tool/export names, zero unshipped claims, plus clean `docs/guides/README.md` registration — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/guide-imports.spec.ts scripts/__tests__/guide-snippets.spec.ts scripts/__tests__/guide-template-names.spec.ts` — Evidence: `pnpm check:docs` checked 4,272 links. Five guide and docs spec files passed all 25 tests on 2026-12-04. The package license remains subject to PRD-946.
 - [ ] AC-3 [local]: Building `../threenative-site` against this engine checkout prerenders all 7 `/docs/<slug>/` HTML pages, `.md` twins, unique titles/descriptions, plus `llms.txt` entries without orphan warnings — proof: `(cd ../threenative-site && TN_ENGINE_ROOT=../threenative-engine pnpm run build && pnpm exec vitest run __tests__/routes.spec.ts __tests__/seo.spec.ts __tests__/llms.spec.ts)` — Evidence: pending.
 
 ## Blocked on
@@ -75,21 +75,21 @@ Complexity: 2 → LOW; risk override: none (6–10 documentation files plus `doc
 
 #### Phase 1: Agent IDE MCP Setup Guides (`claude-code`, `cursor`, `codex`, `gemini-cli`)
 
-**Status:** NOT STARTED
+**Status:** VERIFIED LOCALLY
 **Files:** `docs/guides/claude-code-mcp.md`, `docs/guides/cursor-mcp.md`, `docs/guides/codex-mcp.md`, `docs/guides/gemini-cli-mcp.md`, `docs/guides/README.md`
 **Implementation:**
 1. Create the 4 IDE MCP setup guides with `# Title`, concise summary paragraph, exact host config paths/formats from `packages/core/mcp/install.mjs`, standalone `threenative-asset-mcp` snippet, 6-server project `.mcp` layout from `packages/core/mcp/servers.mjs`, and verification prompt.
 2. Register all 4 files under `docs/guides/README.md` (`## Start` or `## Build`) and run `pnpm check:docs` plus `check-doc-links.spec.ts` / `guide-drift.spec.ts`.
-- [ ] All 4 IDE MCP setup guides are indexed in `docs/guides/README.md` and pass engine doc link checks — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/check-doc-links.spec.ts scripts/__tests__/guide-drift.spec.ts` — covers AC-1.
+- [x] All 4 IDE MCP setup guides are indexed in `docs/guides/README.md` and pass engine doc link checks — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/check-doc-links.spec.ts scripts/__tests__/guide-drift.spec.ts` — covers AC-1.
 
 #### Phase 2: Unity Import, Standalone Playtest, and `/docs/security/` Guides
 
-**Status:** NOT STARTED
+**Status:** VERIFIED LOCALLY
 **Files:** `docs/guides/unity-assets.md`, `docs/guides/standalone-playtest.md`, `docs/guides/security.md`, `docs/guides/README.md`
 **Implementation:**
 1. Author `docs/guides/unity-assets.md` (local `.unitypackage` → GLB workflow + headless Blender `4.5 LTS` prerequisite), `docs/guides/standalone-playtest.md` (plain Three.js + `npx @threenative/playtest init` + fail-closed checks), and `docs/guides/security.md` (6-server stdio boundaries, read-only vs. path-confined writes, subprocesses, API-key isolation).
 2. Register all 3 files in `docs/guides/README.md` and run `pnpm check:docs` plus guide import/snippet/template tests.
-- [ ] Unity import, standalone playtest, plus security guides pass doc-link and guide validation specs — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/guide-imports.spec.ts scripts/__tests__/guide-snippets.spec.ts scripts/__tests__/guide-template-names.spec.ts` — covers AC-2.
+- [x] Unity import, standalone playtest, plus security guides pass doc-link and guide validation specs — proof: `pnpm check:docs && pnpm exec vitest run scripts/__tests__/guide-imports.spec.ts scripts/__tests__/guide-snippets.spec.ts scripts/__tests__/guide-template-names.spec.ts` — covers AC-2.
 
 #### Phase 3: Cross-Repo Site Build, Twin Serving, and Uniqueness Verification
 
