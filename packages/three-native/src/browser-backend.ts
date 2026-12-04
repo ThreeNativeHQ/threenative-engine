@@ -657,6 +657,53 @@ export function defineBrowserClasses(
   const userData = new WeakMap<object, unknown>();
   // `animations` is the game's too: three gives every Object3D an empty clip list it may fill.
   const animations = new WeakMap<object, unknown>();
+  // Fast-path flag: skip subtree walks on clone/copy when no graph node has touched userData/animations.
+  let graphMetaTouched = false;
+  const copyUserData = (from: object, to: object, deep: boolean): void => {
+    if (from === to) return;
+    if (!userData.has(from)) {
+      userData.delete(to);
+      return;
+    }
+    const raw = userData.get(from);
+    userData.set(to, deep ? JSON.parse(JSON.stringify(raw)) : raw);
+  };
+  const copyAnimations = (from: object, to: object): void => {
+    if (from === to) return;
+    if (!animations.has(from)) {
+      animations.delete(to);
+      return;
+    }
+    const raw = animations.get(from);
+    animations.set(to, Array.isArray(raw) ? raw.slice() : raw);
+  };
+  const childPairs = (from: object, to: object): readonly [object, object][] => {
+    const lod = from as { isLOD?: boolean; levels?: { object?: object }[] };
+    const fromList =
+      lod.isLOD === true
+        ? (lod.levels ?? []).map((level) => level.object)
+        : ((from as { children?: object[] }).children ?? []);
+    const toList =
+      lod.isLOD === true
+        ? ((to as { levels?: { object?: object }[] }).levels ?? []).map((level) => level.object)
+        : ((to as { children?: object[] }).children ?? []);
+    const offset = toList.length - fromList.length;
+    if (offset < 0) return [];
+    const pairs: [object, object][] = [];
+    for (let i = 0; i < fromList.length; i += 1) {
+      const src = fromList[i];
+      const dst = toList[offset + i];
+      if (src !== undefined && dst !== undefined) pairs.push([src, dst]);
+    }
+    return pairs;
+  };
+  const syncGraphMeta = (from: object, to: object, recursive: boolean): void => {
+    if (from === to) return;
+    copyUserData(from, to, true);
+    copyAnimations(from, to);
+    if (!recursive || !graphMetaTouched) return;
+    for (const [src, dst] of childPairs(from, to)) syncGraphMeta(src, dst, true);
+  };
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
@@ -908,6 +955,8 @@ export function defineBrowserClasses(
     // material instance its accessors as own ones. `for...in`, `Object.keys` and `Object.values` find
     // them on the web too: core's node-twin copy loops and "dispose every texture" rely on that.
     const materialClass = name.endsWith("Material");
+    const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
+    const hasUserData = graphNode || binding.methods.includes("dispose");
     const hierarchyClass = readWord !== undefined && binding.getters.includes("__hierarchy");
     const own: IOwnField[] = [];
     const engineClass = class {
@@ -1123,6 +1172,39 @@ export function defineBrowserClasses(
               const host = globalThis as Record<symbol, unknown>;
               const key = Symbol.for("threenative.materialGraphVersion");
               host[key] = ((host[key] as number | undefined) ?? 0) + 1;
+            }
+          }
+          // JS-owned `userData` and `animations` live on wrappers, so clone/copy and SkeletonUtils.clone
+          // carry them over per three@0.187 (deep JSON clone except BufferGeometry, which shares userData).
+          if (method === "clone" || method === "copy") {
+            if (
+              name === "SkeletonUtils" &&
+              method === "clone" &&
+              typeof args[0] === "object" &&
+              args[0] !== null &&
+              typeof result === "object" &&
+              result !== null
+            ) {
+              syncGraphMeta(args[0], result, true);
+            } else if (hasUserData) {
+              const [from, to] = method === "clone" ? [this, result] : [args[0], this];
+              if (
+                typeof from === "object" &&
+                from !== null &&
+                typeof to === "object" &&
+                to !== null
+              ) {
+                if (graphNode) {
+                  const recursiveArg = method === "clone" ? args[0] : args[1];
+                  const recursive =
+                    recursiveArg === undefined || recursiveArg === null
+                      ? true
+                      : Boolean(recursiveArg);
+                  syncGraphMeta(from, to, recursive);
+                } else {
+                  copyUserData(from, to, !geometryClass);
+                }
+              }
             }
           }
           if (method === "copy") {
@@ -1779,17 +1861,18 @@ export function defineBrowserClasses(
         },
       });
     }
-    const graphNode = binding.members.includes("parent") || binding.getters.includes("parent");
     // three gives Object3D, Material, Texture and BufferGeometry a `userData`; the engine classes
     // with a parent or a `dispose` are those.
-    if (graphNode || binding.methods.includes("dispose")) {
+    if (hasUserData) {
       Object.defineProperty(prototype, "userData", {
         configurable: true,
         get(this: object) {
+          if (graphNode) graphMetaTouched = true;
           if (!userData.has(this)) userData.set(this, {});
           return userData.get(this);
         },
         set(this: object, value: unknown) {
+          if (graphNode) graphMetaTouched = true;
           userData.set(this, value);
         },
       });
@@ -1798,10 +1881,12 @@ export function defineBrowserClasses(
       Object.defineProperty(prototype, "animations", {
         configurable: true,
         get(this: object) {
+          graphMetaTouched = true;
           if (!animations.has(this)) animations.set(this, []);
           return animations.get(this);
         },
         set(this: object, value: unknown) {
+          graphMetaTouched = true;
           animations.set(this, value);
         },
       });

@@ -2613,4 +2613,135 @@ if (runtime.tsl !== undefined) {
     "Scene.copy and Scene.clone clone background Color and Fog independently",
   );
 }
+// PRD-960 blind-spot fixes: userData and animations survive clone(), copy() and SkeletonUtils.clone().
+{
+  type Dyn = ReturnType<typeof JSON.parse>;
+  const web = (await bindWebEngine(createTnAbi, [
+    "AnimationClip",
+    "Bone",
+    "BoxGeometry",
+    "BufferGeometry",
+    "DataTexture",
+    "Group",
+    "LOD",
+    "Mesh",
+    "MeshStandardMaterial",
+    "Skeleton",
+    "SkeletonUtils",
+    "SkinnedMesh",
+    "Texture",
+  ])) as Record<string, unknown>;
+  const make = (kind: string, ...args: unknown[]): Dyn =>
+    new (web[kind] as new (...rest: unknown[]) => Dyn)(...args);
+
+  // Object3D.clone and Object3D.copy deep-copy userData and shallow-copy animations through subtrees.
+  const clip = make("AnimationClip", "idle", 1, []);
+  const root = make("Group");
+  root.userData = { hp: 100, nested: { tag: "boss" } };
+  root.animations = [clip];
+  const child = make("Mesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  child.name = "weapon";
+  child.userData = { dmg: 25 };
+  child.animations = [clip];
+  root.add(child);
+
+  const cloned = root.clone(true);
+  const copied = make("Group");
+  const existing = make("Group");
+  existing.userData = { keep: true };
+  copied.add(existing);
+  copied.copy(root, true);
+  const copiedShallow = make("Group").copy(root, false);
+
+  root.userData.hp = 0;
+  root.userData.nested.tag = "mutated";
+  child.userData.dmg = 0;
+
+  check(
+    cloned.userData.hp === 100 &&
+      cloned.userData.nested.tag === "boss" &&
+      cloned.userData !== root.userData &&
+      cloned.children[0].userData.dmg === 25 &&
+      cloned.animations.length === 1 &&
+      cloned.animations[0] === clip &&
+      cloned.animations !== root.animations &&
+      cloned.children[0].animations.length === 1 &&
+      copied.userData.hp === 100 &&
+      copied.children[0].userData.keep === true &&
+      copied.children[1].userData.dmg === 25 &&
+      copiedShallow.userData.hp === 100 &&
+      copiedShallow.children.length === 0,
+    "Object3D clone/copy deep-copies userData and slices animations across subtrees",
+  );
+
+  // LOD.clone copies userData on both LOD and its cloned level objects.
+  const lod = make("LOD");
+  lod.userData = { lodTag: "tree" };
+  const lodMesh = make("Mesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  lodMesh.userData = { level: 0 };
+  lod.addLevel(lodMesh, 10);
+  const lodClone = lod.clone();
+  lod.userData.lodTag = "changed";
+  lodMesh.userData.level = 9;
+  check(
+    lodClone.userData.lodTag === "tree" && lodClone.levels[0].object.userData.level === 0,
+    "LOD.clone deep-copies userData on LOD and level objects",
+  );
+
+  // SkeletonUtils.clone deep-copies userData across the cloned rig.
+  const rig = make("Group");
+  rig.userData = { character: "knight" };
+  const bone = make("Bone");
+  bone.name = "hips";
+  bone.userData = { joint: true };
+  const skinned = make("SkinnedMesh", make("BoxGeometry"), make("MeshStandardMaterial"));
+  skinned.name = "body";
+  skinned.userData = { slot: "torso" };
+  rig.add(bone, skinned);
+  skinned.bind(make("Skeleton", [bone]));
+  const rigClone = (web.SkeletonUtils as { clone(o: Dyn): Dyn }).clone(rig);
+  rig.userData.character = "mutated";
+  skinned.userData.slot = "mutated";
+  check(
+    rigClone.userData.character === "knight" &&
+      rigClone.getObjectByName("body").userData.slot === "torso" &&
+      rigClone.getObjectByName("hips").userData.joint === true,
+    "SkeletonUtils.clone deep-copies userData across the cloned hierarchy",
+  );
+
+  // Material, Texture and BufferGeometry clone/copy userData per three@0.187 semantics.
+  const mat = make("MeshStandardMaterial");
+  mat.userData = { tier: 2, flags: [1, 2] };
+  const matClone = mat.clone();
+  const matCopy = make("MeshStandardMaterial").copy(mat);
+  mat.userData.tier = 99;
+  mat.userData.flags.push(3);
+  check(
+    matClone.userData.tier === 2 &&
+      matClone.userData.flags.length === 2 &&
+      matCopy.userData.tier === 2 &&
+      matCopy.userData.flags.length === 2,
+    "Material clone/copy deep-copies userData",
+  );
+
+  const tex = make("DataTexture", new Uint8Array([255, 0, 0, 255]), 1, 1);
+  tex.userData = { mip: 1 };
+  const texClone = tex.clone();
+  tex.userData.mip = 9;
+  check(
+    texClone.userData.mip === 1 && texClone.userData !== tex.userData,
+    "Texture.clone deep-copies userData",
+  );
+
+  const geo = make("BoxGeometry", 1, 1, 1);
+  geo.userData = { tag: "prop" };
+  const geoClone = geo.clone();
+  const geoCopy = make("BufferGeometry").copy(geo);
+  check(
+    geoClone.userData === geo.userData &&
+      geoCopy.userData === geo.userData &&
+      geoClone.userData.tag === "prop",
+    "BufferGeometry clone/copy copies userData reference (three@0.187)",
+  );
+}
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");
