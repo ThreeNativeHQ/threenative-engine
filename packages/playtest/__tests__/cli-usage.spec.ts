@@ -1,7 +1,7 @@
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { main } from "../src/runner/cli.js";
 import { CaptureLockTimeoutError } from "../src/runner/captureLock.js";
@@ -165,7 +165,12 @@ async function runCapturing(args: string[]): Promise<{ exitCode: number; stdout:
   }
 }
 
-let artifactRoot = await makeTempDir("playtest-cli-artifacts-");
+// Each test gets its own directory: the CLI writes report.full.json there, and a directory shared
+// across tests is recreated by that write after the earlier test removed it.
+let artifactRoot = "";
+beforeEach(async () => {
+  artifactRoot = await makeTempDir("playtest-cli-artifacts-");
+});
 function bigReport(pass: boolean) {
   return {
     ...report(pass, [
@@ -182,7 +187,6 @@ function bigReport(pass: boolean) {
 }
 
 test("--summary prints a compact verdict, --out keeps the report under 64 KB and the full one beside the artifacts", async () => {
-  artifactRoot = await makeTempDir("playtest-cli-artifacts-");
   runStandalonePlaytests.mockResolvedValueOnce([bigReport(false)]);
   const outFile = join(await makeTempDir("playtest-cli-out-"), "full.json");
 
@@ -257,7 +261,6 @@ test("--no-observations drops observations from stdout and --out, exit code is k
 });
 
 test("--full-report keeps every observation inline; the default slims the same report", async () => {
-  artifactRoot = await makeTempDir("playtest-cli-artifacts-");
   runStandalonePlaytests.mockResolvedValueOnce([bigReport(true)]);
   const { stdout } = await runCapturing([...await scenarioArguments(), "--full-report"]);
   expect(JSON.parse(stdout)).toMatchObject({ observations: { blob: "x".repeat(200_000) } });
