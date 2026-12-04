@@ -12,7 +12,7 @@
 
 <table>
   <tr>
-    <td colspan="3"><a href="docs/media/readme/midway-dogfight.webp"><img src="docs/media/readme/midway-dogfight.webp" alt="Midway: Open Pacific, a fighter banks over a sunlit ocean with an enemy carrier below" width="100%"></a></td>
+    <td colspan="3"><a href="docs/media/readme/midway-reel.mp4"><img src="docs/media/readme/midway-dogfight.webp" alt="Midway: Open Pacific, a fighter banks over a sunlit ocean with an enemy carrier below" width="100%"></a></td>
   </tr>
   <tr>
     <td width="33%"><a href="docs/media/readme/midway-title.webp"><img src="docs/media/readme/midway-title.webp" alt="The Midway title screen over a live carrier deck with parked aircraft"></a></td>
@@ -21,7 +21,7 @@
   </tr>
 </table>
 
-<sub><b>Midway: Open Pacific</b>, built with ThreeNative. Bottom right: the native desktop build. Click to enlarge.</sub>
+<sub><b>Midway: Open Pacific</b>, built with ThreeNative. Click the still for the 47-second combat reel. Bottom right: the native desktop build.</sub>
 
 **[▶ Play Midway in your browser](https://midway.threenative.com/)**
 
