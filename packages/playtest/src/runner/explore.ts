@@ -110,8 +110,8 @@ export async function exploreCommand(argv: readonly string[], run: (argv: string
   const scenario = exploreScenario(await probePage(url), options);
   const directory = await mkdtemp(join(tmpdir(), "tn-explore-"));
   const file = join(directory, "explore.playtest.json");
-  await writeFile(file, `${JSON.stringify(scenario, null, 2)}\n`);
   try {
+    await writeFile(file, `${JSON.stringify(scenario, null, 2)}\n`);
     return await run(["--scenario", file, ...forwarded]);
   } finally {
     await rm(directory, { force: true, recursive: true });
