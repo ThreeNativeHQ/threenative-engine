@@ -1,0 +1,135 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "squad.1",
+      "pathLength": 1
+    },
+    "resources": [
+      {
+        "atSteps": [
+          {
+            "equals": "playing",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "phase"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": "squad",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "turn"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 1,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "round"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "shots"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "kills"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 39,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "tu"
+      }
+    ],
+    "sightLine": {
+      "entity": "squad.1",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "turn-based-tactics-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": [
+        "KeyW",
+        "KeyA",
+        "KeyS",
+        "KeyD"
+      ],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": [
+        "Enter",
+        "KeyC",
+        "KeyO",
+        "KeyQ",
+        "KeyE",
+        "KeyF"
+      ]
+    },
+    {
+      "holdTicks": 1,
+      "kind": "input",
+      "label": "restarted",
+      "press": "KeyR",
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "release": true,
+      "waitTicks": 30
+    }
+  ],
+  "subject": "squad.1",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

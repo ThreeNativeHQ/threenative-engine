@@ -4,7 +4,7 @@ import type { IPlaytestToneCaptureObservation } from "../tone.js";
 import { advanceFixedStep, completionWindowEnvironment, completionWindowLabel, measureCompletionWindow, sampleFootSlip, samplePathPosition, sampleSightLine, setPointerButtons, setBrowserPointers, type ICompletionWindow, waitFrames, waitWarmupFrames, captureVisualSurface, assertBrowserCaptureNotBlank, runStep, sampleVisualElementBounds, screenshotObservations, sampleAfterTransition } from "./steps.js";
 import type { StepInputState } from "./steps.js";
 import { withPerformanceBudget } from "./buildReport.js";
-import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
+import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
 import type { IPageLifecycle } from "./server.js";
 import { stopManagedServer, boundedTeardownStep, settledTeardownValue, assertManagedUrlAvailable, startManagedServer, waitForUrl, openPageAndConnectBridge, pageLifecycleDiagnostic, findFreePort, withPort } from "./server.js";
 import { sampleHud, sampleHudAudit } from "./sampling.js";
@@ -1072,7 +1072,7 @@ async function runStandalonePlaytestOnce(
     if (options.remoteBrowser === undefined) await context.close();
     else await page.close();
     report.timings = timings;
-    return addPreflightDiagnostic(report, preflight);
+    return addPreflightDiagnostic(addNonFiniteTransformFailure(report, afterSnapshot), preflight);
   } catch (error) {
     if (error instanceof WorkerGameRelaunch) throw error;
     // Retain already-collected observations under the existing artifact policy.

@@ -3,6 +3,9 @@
   "title": "Minimal",
   "blurb": "The smallest ThreeNative project for learning the framework and building from scratch.",
   "genre": "minimal",
-  "aliases": ["movement-sandbox"],
-  "kit": false
+  "aliases": [
+    "movement-sandbox"
+  ],
+  "kit": false,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

@@ -2,6 +2,8 @@ import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CHECKPOINT_SMOKE_FILE,
+  checkpointSmokeScenario,
   type IKitContractEntry,
   KIT_CONTRACT_ROWS,
   planKitContract,
@@ -10,6 +12,7 @@ import { validatePlaytestScenario } from "../../packages/playtest/src/scenario.j
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import { allTemplates } from "../../test-support/templates.js";
 import { writeKitContractRow } from "../kit-contract-row.js";
+import { checkpointSmokeDrift } from "../write-checkpoint-smoke.js";
 import {
   assertKitContractPassed,
   formatKitContractMatrix,
@@ -160,5 +163,32 @@ describe("one contract row for a CI job", () => {
       await writeKitContractRow("engine-cost", "demo", path.join(root, "demo"), fixture),
     ).toBeUndefined();
     await expect(readdir(path.join(root, "demo"))).rejects.toThrow();
+  });
+});
+
+describe("checkpoint-smoke (PRD-958)", () => {
+  it("ships in every kit, named by its kit.json, current with the contract, and valid for the harness", async () => {
+    expect(await checkpointSmokeDrift(false)).toEqual([]);
+    for (const kit of allTemplates()) {
+      const file = path.join("packages/create-threenative/templates", kit, CHECKPOINT_SMOKE_FILE);
+      const scenario = JSON.parse(await readFile(file, "utf8"));
+      expect(() => validatePlaytestScenario(scenario, file)).not.toThrow();
+    }
+  });
+
+  it("keeps a row the kit opts out of out of the smoke", () => {
+    const entry: IKitContractEntry = {
+      move: ["KeyW"],
+      optOut: { "camera-sees-subject": "a top-down board has no wall to hide behind", "restart-resets": "the run has no retry key at all" },
+      restart: { key: "KeyR", resets: [{ equals: 0, id: "score", path: "points" }] },
+      subject: "cursor",
+    };
+    const smoke = checkpointSmokeScenario("board", entry) as { assert: Record<string, unknown>; name: string; steps: Array<{ label?: string }> };
+    expect(smoke.name).toBe("board-checkpoint-smoke");
+    expect(Object.keys(smoke.assert).sort()).toEqual(["diagnostics", "movement", "visual"]);
+    expect(smoke.steps.map(({ label }) => label)).toEqual(["explored"]);
+    const full = checkpointSmokeScenario("board", { ...entry, optOut: {} }) as typeof smoke;
+    expect(Object.keys(full.assert).sort()).toEqual(["diagnostics", "movement", "resources", "sightLine", "visual"]);
+    expect(full.steps.map(({ label }) => label)).toEqual(["explored", "restarted", "settled"]);
   });
 });

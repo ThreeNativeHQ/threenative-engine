@@ -3,6 +3,11 @@
   "title": "Endless runner",
   "blurb": "Three lanes, a track that builds itself ahead of you, and obstacles that end the run.",
   "genre": "endless-runner",
-  "aliases": ["subway-surfers", "runner", "lane-runner"],
-  "kit": true
+  "aliases": [
+    "subway-surfers",
+    "runner",
+    "lane-runner"
+  ],
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

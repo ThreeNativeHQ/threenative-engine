@@ -1,0 +1,151 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "p1",
+      "pathLength": 1
+    },
+    "resources": [
+      {
+        "atSteps": [
+          {
+            "equals": "playing",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "phase"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 1,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "round"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 100,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "p1.life"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 100,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "cpu.life"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "p1.wins"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "cpu.wins"
+      }
+    ],
+    "sightLine": {
+      "entity": "p1",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "arena-fighter-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "label": "round-fight",
+      "release": false,
+      "timeoutMs": 15000,
+      "waitForResource": {
+        "id": "state",
+        "path": "roundPhase",
+        "equals": "fight"
+      }
+    },
+    {
+      "kind": "input",
+      "label": "still-opponent",
+      "press": "Digit1",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": [
+        "KeyD",
+        "KeyA",
+        "KeyS",
+        "KeyQ"
+      ],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": [
+        "KeyJ",
+        "KeyK",
+        "KeyL",
+        "KeyI",
+        "KeyE"
+      ]
+    },
+    {
+      "holdTicks": 1,
+      "kind": "input",
+      "label": "restarted",
+      "press": "KeyR",
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "release": true,
+      "waitTicks": 30
+    }
+  ],
+  "subject": "p1",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

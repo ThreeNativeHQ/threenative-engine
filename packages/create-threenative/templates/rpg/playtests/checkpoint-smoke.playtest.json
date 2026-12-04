@@ -1,0 +1,146 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "hero",
+      "pathLength": 1
+    },
+    "resources": [
+      {
+        "atSteps": [
+          {
+            "equals": "playing",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "phase"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": "hero",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "leader"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 2,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "partySize"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "kills"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "coins"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "questStage"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 3,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "medpacks"
+      }
+    ],
+    "sightLine": {
+      "entity": "hero",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "rpg-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": [
+        "KeyW",
+        "KeyA",
+        "KeyS",
+        "KeyD"
+      ],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": [
+        "KeyF",
+        "KeyG",
+        "KeyT",
+        "KeyE",
+        "Digit1",
+        "Escape",
+        "KeyJ"
+      ]
+    },
+    {
+      "holdTicks": 1,
+      "kind": "input",
+      "label": "restarted",
+      "press": "KeyR",
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "release": true,
+      "waitTicks": 30
+    }
+  ],
+  "subject": "hero",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

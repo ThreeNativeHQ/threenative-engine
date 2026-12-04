@@ -3,6 +3,11 @@
   "title": "Physics puzzle",
   "blurb": "A forty-five body vault: shove the pile, walk through the glowing ward, and stand on the seal.",
   "genre": "physics-puzzle",
-  "aliases": ["box-push", "crate-push", "sokoban-style"],
-  "kit": true
+  "aliases": [
+    "box-push",
+    "crate-push",
+    "sokoban-style"
+  ],
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

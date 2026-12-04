@@ -1,0 +1,101 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "player",
+      "pathLength": 1
+    },
+    "resources": [
+      {
+        "atSteps": [
+          {
+            "equals": false,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "finished"
+      },
+      {
+        "atSteps": [
+          {
+            "lte": 1,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "time"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 0,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "gems"
+      }
+    ],
+    "sightLine": {
+      "entity": "player",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "platformer-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": [
+        "KeyW",
+        "KeyA",
+        "KeyS",
+        "KeyD"
+      ],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": [
+        "Space",
+        "ShiftLeft"
+      ]
+    },
+    {
+      "holdTicks": 1,
+      "kind": "input",
+      "label": "restarted",
+      "press": "KeyR",
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "release": true,
+      "waitTicks": 30
+    }
+  ],
+  "subject": "player",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

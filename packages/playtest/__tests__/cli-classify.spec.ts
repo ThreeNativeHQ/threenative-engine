@@ -1,6 +1,9 @@
 import { describe, expect, it, test } from "vitest";
 import { failureDoctor } from "../src/runner/scenario-summary.js";
 import { flattenResources } from "../src/runner/probe.js";
+import { exploreScenario } from "../src/runner/explore.js";
+import { addNonFiniteTransformFailure } from "../src/runner/runner-support.js";
+import { validatePlaytestScenario } from "../src/scenario.js";
 import type { IStandalonePlaytestReport } from "../src/runner/shared.js";
 
 import { classifyRunnerError, exitCodeForReport } from "../src/runner/cli.js";
@@ -81,5 +84,42 @@ describe("failure doctor and probe readout (PRD-958)", () => {
     expect(paths).toEqual({ "Race.car.speed": 3, "Race.lap": 1 });
     expect(truncated).toBe(1);
     expect(flattenResources({ Hud: { lines: Array.from({ length: 20 }, () => 1) } }).paths).toEqual({ "Hud.lines": { length: 20 } });
+  });
+});
+
+describe("explore and the finite-transform invariant (PRD-958)", () => {
+  const probe = {
+    entities: [{ id: "player" }, { id: "rival" }],
+    inputBindings: {
+      jump: { keys: ["Space"] },
+      move: { down: ["KeyS"], left: ["KeyA"], right: ["KeyD"], up: ["KeyW", "ArrowUp"] },
+      pause: { keys: ["Escape"] },
+      restart: { keys: ["KeyR"] },
+    },
+    url: "http://127.0.0.1:5173",
+  };
+
+  it("drives the game's own keys, then pauses, resumes and retries, and the same seed replays the same run", () => {
+    const scenario = exploreScenario(probe, { seed: 7, ticks: 600 }) as { assert: Record<string, unknown>; steps: Array<Record<string, unknown>>; subject?: string };
+    expect(scenario.steps[0]).toEqual({ actions: ["Space"], kind: "explore", label: "explored", move: ["KeyW", "ArrowUp", "KeyS", "KeyA", "KeyD"], seed: 7, ticks: 600 });
+    expect(scenario.steps.slice(1).map(({ label }) => label)).toEqual(["paused", "held-paused", "resumed", "restarted", "settled"]);
+    expect(scenario.subject).toBe("player");
+    expect(Object.keys(scenario.assert).sort()).toEqual(["diagnostics", "movement", "sightLine", "visual"]);
+    const expand = (seed: number) => validatePlaytestScenario(exploreScenario(probe, { seed, ticks: 600 }), "explore.json").steps;
+    expect(expand(7)).toEqual(expand(7));
+    expect(expand(7)).not.toEqual(expand(8));
+  });
+
+  it("refuses a page with no bindings instead of exploring nothing", () => {
+    expect(() => exploreScenario({ entities: [], url: "u" }, { seed: 1, ticks: 10 })).toThrow("publishes no InputMap bindings");
+  });
+
+  it("fails a run whose last sample holds a NaN or infinite transform, and leaves a finite one alone", () => {
+    const report = { assertionResults: [], diagnostics: [], pass: true } as unknown as IStandalonePlaytestReport;
+    const broken = addNonFiniteTransformFailure(report, { entities: [{ id: "player", transform: { position: [0, Number.NaN, 0] } }, { id: "rival", transform: { position: [1, 2, 3] } }] });
+    expect(broken.pass).toBe(false);
+    expect(broken.assertionResults).toEqual([{ details: { entities: ["player"] }, id: "invariants.finiteTransforms", pass: false }]);
+    expect(broken.diagnostics[0]?.code).toBe("TN_PLAYTEST_TRANSFORM_NON_FINITE");
+    expect(addNonFiniteTransformFailure(report, { entities: [{ id: "rival", transform: { position: [1, 2, 3] } }] })).toBe(report);
   });
 });

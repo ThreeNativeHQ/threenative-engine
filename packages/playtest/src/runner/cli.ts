@@ -333,6 +333,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     }
     if (argv[0] === "validate") return await validateCommand(argv.slice(1));
     if (argv[0] === "probe") return await probeCommand(argv.slice(1));
+    if (argv[0] === "explore") {
+      const { exploreCommand } = await import("./explore.js");
+      return await exploreCommand(argv.slice(1), main);
+    }
     if (argv[0] === "doctor") return await doctorCommand(argv.slice(1));
     if (argv[0] === "perf") return await perfCommand(argv.slice(1));
     if (argv[0] === "trace") return await traceCommand(argv.slice(1));
