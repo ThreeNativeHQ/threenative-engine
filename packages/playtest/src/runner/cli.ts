@@ -1,3 +1,4 @@
+import type { IPlaytestProtocolDiagnostic } from "../diagnostics.js";
 import { toneCommand } from "./tone.js";
 import { runProjectCheck } from "./projectCheck.js";
 import { existsSync, realpathSync } from "node:fs";
@@ -365,22 +366,26 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return await finishReports(config, reports);
     }
     // The project's typecheck and lint are its guardrails; a run of a game that fails them is a defect.
+    // They run beside the scenarios (5.9 s on racing, before any browser started) and their verdict
+    // still decides the run: a failing check fails it whatever the scenarios reported.
+    let check: Promise<IPlaytestProtocolDiagnostic | undefined> = Promise.resolve(undefined);
     if (argv.includes("--skip-check")) {
       process.stderr.write(`${JSON.stringify({ diagnostics: [{ code: "TN_PLAYTEST_CHECK_SKIPPED", message: "--skip-check: the project's typecheck and lint did not run before these scenarios.", severity: "warning" }] })}\n`);
     } else {
-      const failed = runProjectCheck(config.projectPath);
-      if (failed !== undefined) {
-        process.stderr.write(`${JSON.stringify({ diagnostics: [failed], pass: false }, null, 2)}\n`);
-        process.exitCode = 1;
-        return 1;
-      }
+      check = runProjectCheck(config.projectPath);
     }
     const scenarioPaths = config.scenarioPaths ?? [config.scenarioPath];
-    const reports = config.target === "browser"
+    const reports = await (config.target === "browser"
       ? config.device === undefined
-        ? await runStandalonePlaytests(config)
-        : await runAndroidBrowserPlaytests(config)
-      : await runDevicePlaytests(config, scenarioPaths);
+        ? runStandalonePlaytests(config)
+        : runAndroidBrowserPlaytests(config)
+      : runDevicePlaytests(config, scenarioPaths)).finally(() => check);
+    const failed = await check;
+    if (failed !== undefined) {
+      process.stderr.write(`${JSON.stringify({ diagnostics: [failed], pass: false }, null, 2)}\n`);
+      process.exitCode = 1;
+      return 1;
+    }
     return await finishReports(config, reports);
   } catch (error) {
     // A capture-lock timeout is the queue saying "wait", not the game saying "broken" — it

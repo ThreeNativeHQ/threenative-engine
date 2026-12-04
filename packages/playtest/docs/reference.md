@@ -53,8 +53,8 @@ either way. `sh scripts/xvfb.sh` remains as an optional compatibility wrapper â€
 whose exit status is its own failing cleanup kill rather than the command's.
 
 An installed project (no `pnpm-workspace.yaml` above it) runs its own `typecheck` and `lint`
-scripts before any scenario. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
-output: those rules are the framework's guardrails, and a game that breaks them is not passing.
+scripts beside its scenarios. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
+output, whatever the scenarios reported: those rules are the framework's guardrails, and a game that breaks them is not passing.
 `--skip-check` skips them and prints `TN_PLAYTEST_CHECK_SKIPPED`.
 
 ## Logic mode: fixed steps in this process, no Chromium
