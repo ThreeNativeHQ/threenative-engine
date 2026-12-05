@@ -371,6 +371,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // One frame in flight per renderer: the game thread may not plan while the encode half is pending or running.
     if (!compilation && (pendingEncode_ || encoding_))
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
+    if (!compilation && ownsPassTimer_) {
+        textures_->frameUploadBytes = 0;
+        textures_->frameUploadTime = {};
+        textures_->allocatedUploadSlot = false;
+        textures_->limitUpload = revealed_;
+    }
     // Target draws the post graph does not sample (a sky the world material reads) are recorded ahead of the scene pass.
     if (!compilation) recordDeferred(false);
     const uint64_t id = compilation ? renderId_ : ++renderId_;
@@ -4562,11 +4568,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
 
     // Refresh every view before selecting groups: a later upload invalidates groups of earlier draws.
     for (const Planned& p : plan) {
-        if (p.item->normalMap) materialTexture(*p.item->normalMap);
-        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture);
+        if (p.item->normalMap) materialTexture(*p.item->normalMap, !compilation, true);
+        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture, !compilation);
         if (p.item->map) {
             if (p.item->background) backgroundCube(*p.item->map);
-            else materialTexture(*p.item->map);
+            else materialTexture(*p.item->map, !compilation);
         }
         if (p.item->envMap) environment(*p.item->envMap);
         if (p.item->pmremMap) environment(*p.item->pmremMap);
@@ -4583,13 +4589,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (const auto& texture : postTextures_) materialTexture(*texture.second);
     for (const ShadowPass& pass : shadowPasses)
         for (const Planned& draw : pass.draws)
-            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map);
+            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map, !compilation);
     for (Planned& draw : velocityPlan) draw.vertexGroup = vertexGroupOf(draw);
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
             draw.vertexGroup = vertexGroupOf(draw);
             if (!draw.item->material->alphaHash || !draw.item->map) continue;
-            const MaterialTexture* map = materialTexture(*draw.item->map);
+            const MaterialTexture* map = materialTexture(*draw.item->map, !compilation);
             // Keyed by the views it binds, not by a string built from their addresses: a page redraws its casters
             // every frame, and three concatenations per draw per frame bought nothing the pointers do not.
             const DepthMapGroupKey key{draw.program, map->view, map->sampler, true};
@@ -4623,11 +4629,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (viewport)
             graphKey += "|viewport," + std::to_string(reinterpret_cast<uintptr_t>(viewportColorView_)) + "," +
                         std::to_string(reinterpret_cast<uintptr_t>(viewportDepthView_));
-        const MaterialTexture* normal = p.item->normalMap ? materialTexture(*p.item->normalMap) : nullptr;
+        const MaterialTexture* normal = p.item->normalMap ? materialTexture(*p.item->normalMap, !compilation, true) : nullptr;
         std::array<const MaterialTexture*, shader::kPbrMapCount> pbrTextures{};
         for (int k = 0; k < shader::kPbrMapCount; ++k)
-            if (p.item->pbrMaps[k]) pbrTextures[k] = materialTexture(*p.item->pbrMaps[k]);
-        const MaterialTexture* map = p.item->map && !p.item->background ? materialTexture(*p.item->map) : nullptr;
+            if (p.item->pbrMaps[k]) pbrTextures[k] = materialTexture(*p.item->pbrMaps[k], !compilation);
+        const MaterialTexture* map = p.item->map && !p.item->background ? materialTexture(*p.item->map, !compilation) : nullptr;
         const BackgroundCube* cube = p.item->background && p.item->map ? &backgroundCube(*p.item->map) : nullptr;
         const EnvironmentGpu* env = p.item->envMap ? &environment(*p.item->envMap) : nullptr;
         const EnvironmentGpu* pmrem = p.item->pmremMap ? &environment(*p.item->pmremMap) : nullptr;
@@ -4666,7 +4672,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
             if ((!draw.item->map && !draw.item->nodeTextures) || !probesOf(*draw.program).fragmentPerDraw) continue;
-            const MaterialTexture* map = draw.item->map ? materialTexture(*draw.item->map) : nullptr;
+            const MaterialTexture* map = draw.item->map ? materialTexture(*draw.item->map, !compilation) : nullptr;
             const WGPUTextureView mapView = map ? map->view : nullptr;
             const WGPUSampler mapSampler = map ? map->sampler : nullptr;
             if (!draw.item->nodeTextures || draw.item->nodeTextures->empty()) {

@@ -227,6 +227,7 @@ function mergeChunk(
   chunk.updateMatrixWorld(true);
   const meshes: Mesh[] = [];
   const skipped = new Set<Mesh>();
+  const materialsWithUv = new Set<Material>();
   let instanced = 0;
   chunk.traverse((object) => {
     const mesh = object as Mesh & { isInstancedMesh?: boolean };
@@ -243,7 +244,18 @@ function mergeChunk(
       return;
     }
     if (mesh.isInstancedMesh === true) instanced += 1;
+    if (!Array.isArray(mesh.material) && mesh.geometry.hasAttribute("uv"))
+      materialsWithUv.add(mesh.material);
   });
+  // A shared material can have both UV layouts. Keep the unmapped parts and merge their peers.
+  for (const mesh of meshes) {
+    if (
+      !Array.isArray(mesh.material) &&
+      materialsWithUv.has(mesh.material) &&
+      !mesh.geometry.hasAttribute("uv")
+    )
+      skipped.add(mesh);
+  }
   const before = meshes.length;
   let result: Mesh[];
   try {

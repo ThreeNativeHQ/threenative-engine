@@ -130,6 +130,28 @@ async function drawn(parameters: Record<string, unknown>) {
   return { samples: renderer.samples, handed: state.mock.calls.at(-1)?.[5] };
 }
 
+it.each([true, false])(
+  "publishes upload telemetry only when the host has it (%s)",
+  async (supported) => {
+    const uploads = { uploadQueueDepth: 3, uploadBytesPerFrame: 1048576 };
+    const { Renderer, canvas, scene, camera } = host((field) => {
+      if (field === WEB_FRAME_FIELD.uploadQueueDepth)
+        return supported ? uploads.uploadQueueDepth : Number.NaN;
+      if (field === WEB_FRAME_FIELD.uploadBytesPerFrame)
+        return supported ? uploads.uploadBytesPerFrame : Number.NaN;
+      return 0;
+    });
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      info: { engine: { textureUploads?: typeof uploads } };
+    };
+    await renderer.init();
+    renderer.render(scene, camera);
+    expect(renderer.info.engine.textureUploads).toEqual(supported ? uploads : undefined);
+  },
+);
+
 describe("the owned engine's CPU stage totals (PRD-771)", () => {
   const stageAddress = (field: number) => (field === 78 ? 64 : 0);
 
@@ -733,10 +755,27 @@ describe("the Wasm engine's WebGPURenderer sample count", () => {
     errors.mockRestore();
   });
 
-  it("destroys the engine's GPU device when the page goes away, not when it enters the back-forward cache", async () => {
+  it("exposes GPU validation and submission on the owned device and frees it when the page goes away", async () => {
     // A reload left the device for the browser to free with the old document; a reload storm stacked them
     // until vkAllocateMemory failed. The device is the one Dawn's bindings asked navigator.gpu for.
-    const device = { destroy: vi.fn() };
+    const validationError = { message: "invalid usage" };
+    const descriptor = { size: 16, usage: 0 };
+    const buffer = {};
+    const device = {
+      destroy: vi.fn(),
+      pushErrorScope: vi.fn(function (this: unknown, _filter: string) {
+        expect(this).toBe(device);
+      }),
+      popErrorScope: vi.fn(async function (this: unknown) {
+        expect(this).toBe(device);
+        return validationError;
+      }),
+      createBuffer: vi.fn(function (this: unknown, _descriptor: unknown) {
+        expect(this).toBe(device);
+        return buffer;
+      }),
+      queue: { onSubmittedWorkDone: vi.fn(async () => {}) },
+    };
     const prototype = { requestAdapter: async () => ({ requestDevice: async () => device }) };
     const gpu = Object.create(prototype) as typeof prototype;
     const listeners = new Map<string, (event: Event) => void>();
@@ -751,9 +790,21 @@ describe("the Wasm engine's WebGPURenderer sample count", () => {
         void gpu.requestAdapter().then((adapter) => adapter.requestDevice());
         return 0;
       });
-      const renderer = new Renderer({ canvas }) as { init(): Promise<unknown> };
+      const renderer = new Renderer({ canvas }) as {
+        init(): Promise<unknown>;
+        backend: { device: Omit<typeof device, "destroy"> };
+      };
       await renderer.init();
       await new Promise((resolve) => setTimeout(resolve, 0));
+      const backendDevice = renderer.backend.device;
+      backendDevice.pushErrorScope("validation");
+      expect(device.pushErrorScope).toHaveBeenCalledWith("validation");
+      expect(backendDevice.createBuffer(descriptor)).toBe(buffer);
+      expect(device.createBuffer).toHaveBeenCalledWith(descriptor);
+      expect(await backendDevice.popErrorScope()).toBe(validationError);
+      expect(backendDevice.queue).toBe(device.queue);
+      await backendDevice.queue.onSubmittedWorkDone();
+      expect(device.queue.onSubmittedWorkDone).toHaveBeenCalledOnce();
       // The hook lasted the one call: navigator.gpu is the browser's again.
       expect(Object.hasOwn(gpu, "requestAdapter")).toBe(false);
       listeners.get("pagehide")?.(Object.assign(new Event("pagehide"), { persisted: true }));

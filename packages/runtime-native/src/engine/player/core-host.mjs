@@ -95,9 +95,12 @@ globalThis.__tnDispatchInput = (event) => {
 
 // `assets.resolve()` answers `tnpk:<path>` on the player, and a game reads that URL with fetch (procedural-animals
 // loads its `.animal` packs so). This fetch serves the installed package's Buffer entries and nothing else: a
-// network URL is refused by name, so the player still makes no request.
+// network URL is refused by name. Blob and data URLs use the local shim.
+const fetchEmbedded = globalThis.__tnFetchEmbedded;
+delete globalThis.__tnFetchEmbedded;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
+  if (fetchEmbedded && /^(?:blob|data):/i.test(url)) return fetchEmbedded(input, init);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url))
     throw new TypeError(`TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: ${url} (the native player reads only its installed package)`);
   init?.signal?.throwIfAborted?.();

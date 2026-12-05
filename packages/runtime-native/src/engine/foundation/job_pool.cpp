@@ -1,6 +1,7 @@
 #include "job_pool.h"
 #include "engine/foundation/flags.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -99,23 +100,22 @@ void JobPool::resetShared(unsigned workers) {
     pool = std::make_unique<JobPool>(workers);
 }
 
-void JobPool::runItems(const Job& job) {
+void JobPool::runItems(Job& job) {
     // An exception that left a worker's item ended that thread before it left the job, and the caller spun on the
     // join forever. An item's failure now reaches the caller like any other error.
-    for (uint32_t i; (i = next_.fetch_add(1, std::memory_order_relaxed)) < job.count;) {
+    for (uint32_t i; (i = job.next.fetch_add(1, std::memory_order_relaxed)) < job.count;) {
         try {
             job.call(job.context, i);
         } catch (...) {
             std::lock_guard lock(mutex_);
-            if (!failure_) failure_ = std::current_exception();
+            if (!job.failure) job.failure = std::current_exception();
         }
     }
 }
 
 void JobPool::run(uint32_t count, Call call, void* context) {
     if (count == 0) return;
-    // One job at a time: a second caller (another thread, or an item) runs its items inline.
-    if (threads_.empty() || count == 1 || inJob_ || running_.exchange(true, std::memory_order_acquire)) {
+    if (threads_.empty() || count == 1 || inJob_) {
         // The same contract as the shared path: every item runs, and the first failure is rethrown after the last.
         std::exception_ptr first;
         for (uint32_t i = 0; i < count; ++i) {
@@ -130,15 +130,14 @@ void JobPool::run(uint32_t count, Call call, void* context) {
     }
     runs_.fetch_add(1, std::memory_order_relaxed);
     items_.fetch_add(count, std::memory_order_relaxed);
-    const Job job{call, context, count, ++generation_};
-    {
-        std::lock_guard lock(mutex_);
-        next_.store(0, std::memory_order_relaxed);
-        pending_.push_back(job);
-    }
+    Job job{call, context, count};
 #ifdef __EMSCRIPTEN_PTHREADS__
     const std::size_t heap = emscripten_get_heap_size();
 #endif
+    {
+        std::lock_guard lock(mutex_);
+        pending_.push_back(&job);
+    }
     wake_.notify_all();
     inJob_ = true;
     runItems(job);
@@ -146,44 +145,37 @@ void JobPool::run(uint32_t count, Call call, void* context) {
     {
         // A worker joins a job only while it is pending, so after this only joined workers remain.
         std::lock_guard lock(mutex_);
-        pending_.clear();
+        std::erase(pending_, &job);
     }
     // Not a wait on the GPU or on async work: the items left are CPU work already running on a worker.
-    while (busy_.load(std::memory_order_acquire) != 0) {}
-    running_.store(false, std::memory_order_release);
+    while (job.busy.load(std::memory_order_acquire) != 0) {}
 #ifdef __EMSCRIPTEN_PTHREADS__
     if (emscripten_get_heap_size() != heap) tn_job_pool_refresh_views();
 #endif
-    std::exception_ptr failure;
-    {
-        std::lock_guard lock(mutex_);
-        failure = std::exchange(failure_, nullptr);
-    }
-    if (failure) std::rethrow_exception(failure);
+    if (job.failure) std::rethrow_exception(job.failure);
 }
 
 void JobPool::work() {
-    uint64_t seen = 0;
     for (;;) {
-        Job job;
+        Job* job = nullptr;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !pending_.empty(); });  // TN_WORKER_ONLY: a worker entry parks between jobs
+            wake_.wait(lock, [&] {  // TN_WORKER_ONLY: park until at least one item is available
+                if (stopping_) return true;
+                const auto next = std::find_if(pending_.begin(), pending_.end(), [](const Job* pending) {
+                    return pending->next.load(std::memory_order_relaxed) < pending->count;
+                });
+                if (next == pending_.end()) return false;
+                job = *next;
+                return true;
+            });
             if (stopping_) return;
-            job = pending_.back();
-            if (job.generation == seen) {
-                // This worker ran its share; the caller clears the job at its join, an item's time away.
-                lock.unlock();
-                std::this_thread::yield();
-                continue;
-            }
-            seen = job.generation;
-            busy_.fetch_add(1, std::memory_order_relaxed);
+            job->busy.fetch_add(1, std::memory_order_relaxed);
         }
         inJob_ = true;
-        runItems(job);
+        runItems(*job);
         inJob_ = false;
-        busy_.fetch_sub(1, std::memory_order_release);
+        job->busy.fetch_sub(1, std::memory_order_release);
     }
 }
 

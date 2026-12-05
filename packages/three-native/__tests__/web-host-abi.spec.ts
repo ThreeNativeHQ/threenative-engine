@@ -34,6 +34,8 @@ const PINNED: Record<number, string> = {
   // model's LOD scenes load, PRD-762) and 13 (tnw_web_device_feature, PRD-857) over PRD-860's 12; the loader
   // thread's tnw_web_load_gltf_finish returns the scenes too.
   13: "ce02034f812ee60e",
+  // 14 = the cooked image probe, immutable staging and glTF completion word (PRD-964).
+  14: "b58e604212cf12dd",
 };
 
 function signatures(): string[] {

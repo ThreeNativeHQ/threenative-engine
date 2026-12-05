@@ -438,6 +438,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         firstWorldPass &&
         (explicitWarmUpPending || (startupCoverActive() && !startupReadiness.compileSettled));
       let worldPasses: ReturnType<RenderPassBudget["passes"]> | undefined;
+      let textureUploads: { uploadQueueDepth: number; uploadBytesPerFrame: number } | undefined;
       // Before the scene has entered, the world pass runs only under an opaque cover. With nothing
       // over it, the draw presents the clear colour: Hop Garden showed three black frames during
       // `load()` for 0.5 s when the page mounted the canvas. Under the cover it is what compiles the
@@ -602,10 +603,17 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
           startup.renders += 1;
           // Count declined frames without treating them as drawn-frame render cost.
           const gateSkips = rendererFrameGateSkips(renderer.raw);
+          const declined = gateSkips !== undefined && gateSkips > lastGateSkips;
           if (gateSkips !== undefined) {
-            if (gateSkips > lastGateSkips) frameBudget?.addRenderSkip();
+            if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
           }
+          if (!declined && frameBudget !== undefined)
+            textureUploads = (
+              renderer.raw as {
+                info?: { engine?: { textureUploads?: typeof textureUploads } };
+              }
+            ).info?.engine?.textureUploads;
           // *After* the render, because that is where the draw happened. The matrices read here are
           // the ones drawn: the walk above refreshed them and `render()` did not touch them. The
           // frozen roots are passed because the draw root is the projection's mirror when the
@@ -765,7 +773,9 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         countDebug("autoBatchUnsettled", batch.unsettled, "renderer", "AutoBatch.census");
       }
       const boundary = frameCounters?.read();
-      const engine = engineCounters();
+      const engineWork = engineCounters();
+      const engine =
+        textureUploads === undefined ? engineWork : { ...engineWork, ...textureUploads };
       // The owned engine's work counts; a JS back end with its own queue counters (`boundary`) outranks them.
       const work = readWork?.(crossings);
       frameBudget?.addCounters({

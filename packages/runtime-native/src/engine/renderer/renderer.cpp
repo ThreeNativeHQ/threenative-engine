@@ -472,6 +472,8 @@ Renderer::~Renderer() {
     if (gpuJoints_) gpuJoints_->revoke();
     gpuJointPass_.reset();
     if (mipEncoder_) wgpuCommandEncoderRelease(mipEncoder_);
+    for (const auto& slot : textureUploadsToRemap_)
+        slot->state.store(TextureUploadSlot::State::Unavailable, std::memory_order_release);
     for (WGPUBindGroup group : mipGroups_) wgpuBindGroupRelease(group);
     for (WGPUTextureView view : mipViews_) wgpuTextureViewRelease(view);
     dropBundles();
@@ -1825,6 +1827,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     }
     {
         std::lock_guard lock(frameMailMutex_);
+        lastFrame_.virtualShadowRenderedLevels = uint32_t(shadowCosts.size());
         lastFrame_.keptShadowMaps = job.keptShadowMaps;
         lastFrame_.uniformBytes = job.uniformBytes;
         lastFrame_.paletteWrites = job.paletteWrites;

@@ -11,7 +11,7 @@
  */
 // quality-allow: the symbol exists only in the web engine module the bundler resolves "three" to, so no declaration can type it.
 // @ts-expect-error -- `__tnLoadGltf` exists only in the web engine module "three" resolves to.
-import { __tnLoadGltf } from "three";
+import { DefaultLoadingManager, __tnHasDecodedImage, __tnLoadGltf } from "three";
 
 interface IEngineModel {
   readonly scene: object;
@@ -32,8 +32,16 @@ export interface IGltfResult {
 }
 
 const load = __tnLoadGltf as
-  | ((bytes: Uint8Array, files: ReadonlyMap<string, Uint8Array>) => Promise<IEngineModel>)
+  | ((
+      bytes: Uint8Array,
+      files: ReadonlyMap<string, Uint8Array>,
+      immutableFiles?: ReadonlySet<string>,
+    ) => Promise<IEngineModel>)
   | undefined;
+
+const hasDecodedImage = __tnHasDecodedImage as ((uri: string) => boolean) | undefined;
+const COOKED_IMAGE = /(?:^|\/)shared\/images\/[0-9a-f]{16}\.[a-z0-9]+\.(?:ktx2|png|jpg|webp)$/u;
+const CACHED_IMAGE = new Uint8Array();
 
 interface IGltfJson {
   accessors?: {
@@ -44,6 +52,7 @@ interface IGltfJson {
     sparse?: unknown;
     type?: string;
   }[];
+  buffers?: { uri?: unknown }[];
   bufferViews?: {
     byteLength?: number;
     byteOffset?: number;
@@ -105,16 +114,24 @@ function readGltf(data: ArrayBuffer | string): { json: IGltfJson; bin: Uint8Arra
  * the model), which the engine loader cannot fetch itself. Data URIs and GLB-embedded images are not.
  */
 export function externalImageUris(data: ArrayBuffer | string): string[] {
+  return externalFiles(data).images;
+}
+
+function externalFiles(data: ArrayBuffer | string): { images: string[]; buffers: string[] } {
   let json: IGltfJson;
   try {
     json = readGltf(data).json;
   } catch {
-    return []; // a malformed file is refused by name when the engine loader parses it
+    return { images: [], buffers: [] }; // the engine loader reports malformed models by name
   }
-  const uris = (json.images ?? []).flatMap(({ uri }) =>
-    typeof uri === "string" && !uri.startsWith("data:") ? [uri] : [],
-  );
-  return [...new Set(uris)];
+  const names = (entries: { uri?: unknown }[] = []) => [
+    ...new Set(
+      entries.flatMap(({ uri }) =>
+        typeof uri === "string" && !uri.startsWith("data:") ? [uri] : [],
+      ),
+    ),
+  ];
+  return { images: names(json.images), buffers: names(json.buffers) };
 }
 
 function refuse(what: string): never {
@@ -273,7 +290,7 @@ function hostPlugins(
  * fetch lands. ponytail: a model loaded later fetches again; keep the bytes if that shows in a load.
  */
 const inFlight = new Map<string, Promise<Uint8Array>>();
-function imageBytes(url: string): Promise<Uint8Array> {
+function fileBytes(url: string): Promise<Uint8Array> {
   const key = new URL(url, globalThis.location?.href ?? "http://localhost/").href;
   let pending = inFlight.get(key);
   if (pending === undefined) {
@@ -304,6 +321,8 @@ export class GLTFLoader {
   readonly failClosed = true;
   readonly #factories: PluginFactory[] = [];
   #meshopt: IMeshoptDecoder | undefined;
+
+  constructor(public manager = DefaultLoadingManager) {}
 
   setPath(path: string): this {
     this.path = path;
@@ -346,14 +365,16 @@ export class GLTFLoader {
     return this;
   }
 
-  /** `onLoad` or `onError` runs once, as three's does; images named by uri are fetched first. */
+  /** `onLoad` or `onError` runs once, as three's does; external files are fetched first. */
   parse(
     data: ArrayBuffer | string,
     path: string,
     onLoad: (gltf: IGltfResult) => void,
     onError?: (error: unknown) => void,
   ): void {
-    const settle = async (files: ReadonlyMap<string, Uint8Array>): Promise<void> => {
+    const immutableFiles = new Set<string>();
+    const residentUrls = new Map<string, string>();
+    const settle = async (files: Map<string, Uint8Array>): Promise<void> => {
       let result: IGltfResult;
       try {
         if (load === undefined)
@@ -361,7 +382,22 @@ export class GLTFLoader {
         const bytes =
           typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
         const hosted = hostPlugins(this.#factories, data, this.#meshopt);
-        const model = await load(bytes, files);
+        let model: IEngineModel;
+        try {
+          model = await (immutableFiles.size > 0
+            ? load(bytes, files, immutableFiles)
+            : load(bytes, files));
+        } catch (error) {
+          // Another model may release the last reference between the JS probe and Wasm staging.
+          if (!(error instanceof Error) || error.message !== "TN_WASM_GLTF_IMAGE_EVICTED")
+            throw error;
+          await Promise.all(
+            Array.from(residentUrls, async ([uri, url]) =>
+              files.set(uri, await this.#fetchFile(url, url)),
+            ),
+          );
+          model = await load(bytes, files, immutableFiles);
+        }
         result = {
           scene: model.scene,
           scenes: [...model.scenes],
@@ -382,21 +418,38 @@ export class GLTFLoader {
       }
       onLoad(result);
     };
-    const uris = externalImageUris(data);
-    if (uris.length === 0) {
+    const { images, buffers } = externalFiles(data);
+    if (images.length === 0 && buffers.length === 0) {
       void settle(new Map());
       return;
     }
-    Promise.all(
-      // The engine loader asks for the uri with its percent escapes decoded.
-      uris.map(
-        async (uri) =>
-          [
-            decodeURIComponent(uri),
-            (await this.imageSource?.(path + uri)) ?? (await imageBytes(path + uri)),
-          ] as const,
-      ),
-    ).then(
+    (async () => {
+      const filesToStage = new Map(
+        buffers.map((uri) => [decodeURIComponent(uri), { uri, image: false }]),
+      );
+      for (const uri of images) {
+        const decoded = decodeURIComponent(uri);
+        if (!filesToStage.has(decoded)) filesToStage.set(decoded, { uri, image: true });
+      }
+      return Promise.all(
+        Array.from(filesToStage, async ([decoded, { uri, image }]) => {
+          const url = path + uri;
+          if (image) {
+            const supplied = await this.imageSource?.(url);
+            if (supplied !== undefined) return [decoded, supplied] as const;
+          }
+          const resolved = this.manager.resolveURL(url);
+          if (image && resolved === url && COOKED_IMAGE.test(decoded)) {
+            immutableFiles.add(decoded);
+            if (hasDecodedImage?.(decoded)) {
+              residentUrls.set(decoded, url);
+              return [decoded, CACHED_IMAGE] as const;
+            }
+          }
+          return [decoded, await this.#fetchFile(url, resolved)] as const;
+        }),
+      );
+    })().then(
       (files) => settle(new Map(files)),
       (error: unknown) => {
         if (onError === undefined) throw error;
@@ -405,18 +458,40 @@ export class GLTFLoader {
     );
   }
 
+  async #fetchFile(url: string, resolved: string): Promise<Uint8Array> {
+    const manager = this.manager;
+    manager.itemStart(url);
+    try {
+      return await fileBytes(resolved);
+    } catch (error) {
+      manager.itemError(url);
+      throw error;
+    } finally {
+      manager.itemEnd(url);
+    }
+  }
+
   parseAsync(data: ArrayBuffer | string, path: string): Promise<IGltfResult> {
     return new Promise((resolve, reject) => this.parse(data, path, resolve, reject));
   }
 
   async loadAsync(url: string): Promise<IGltfResult> {
-    const response = await fetch(this.path + url);
-    if (!response.ok) throw new Error(`TN_WASM_GLTF_FETCH: ${response.status} ${url}`);
-    const resolved = this.path + url;
-    return this.parseAsync(
-      await response.arrayBuffer(),
-      resolved.slice(0, resolved.lastIndexOf("/") + 1),
-    );
+    const source = this.path + url;
+    const manager = this.manager;
+    manager.itemStart(source);
+    try {
+      const response = await fetch(manager.resolveURL(source));
+      if (!response.ok) throw new Error(`TN_WASM_GLTF_FETCH: ${response.status} ${url}`);
+      return await this.parseAsync(
+        await response.arrayBuffer(),
+        source.slice(0, source.lastIndexOf("/") + 1),
+      );
+    } catch (error) {
+      manager.itemError(source);
+      throw error;
+    } finally {
+      manager.itemEnd(source);
+    }
   }
 
   load(

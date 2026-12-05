@@ -6,12 +6,14 @@ import { gltfOf } from "../src/browser-abi-types.js";
 describe("gltfOf side-file scratch", () => {
   const MB = 1024 * 1024;
 
-  function harness() {
+  function harness({ fileStatus = 0, resident = 0, probe = true } = {}) {
     const heap = new Uint8Array(8 * MB);
     let live = 0;
     const stack: number[] = [];
     let next = 8;
+    const allocSizes: number[] = [];
     const alloc = (size: number): number => {
+      allocSizes.push(size);
       stack.push(size);
       live += size;
       const pointer = next;
@@ -27,6 +29,8 @@ describe("gltfOf side-file scratch", () => {
       }
     };
     const liveAtFileCall: number[] = [];
+    const fileCalls: number[][] = [];
+    const allocsAtFileCall: number[][] = [];
     const clear = vi.fn(() => 0);
     const abi = {
       HEAPU8: heap,
@@ -35,9 +39,12 @@ describe("gltfOf side-file scratch", () => {
       UTF8ToString: () => "",
       _tnw_web_load_error: () => 0,
       _tnw_web_gltf_files_clear: clear,
-      _tnw_web_gltf_file: () => {
+      ...(probe ? { _tnw_web_has_decoded_image: () => resident } : {}),
+      _tnw_web_gltf_file: (name: number, copy: number, size: number, immutable: number) => {
         liveAtFileCall.push(live);
-        return 0;
+        fileCalls.push([name, copy, size, immutable]);
+        allocsAtFileCall.push([...allocSizes]);
+        return fileStatus;
       },
       _tnw_web_load_gltf: (
         _c: number,
@@ -52,7 +59,7 @@ describe("gltfOf side-file scratch", () => {
       },
     };
     const gltf = gltfOf(abi as never, 1, { scoped, alloc, keyOf: () => ({}) as never });
-    return { gltf, liveAtFileCall, clear, live: () => live };
+    return { gltf, liveAtFileCall, fileCalls, allocsAtFileCall, clear, live: () => live };
   }
 
   it("frees each file's scratch right after the engine copies it", () => {
@@ -64,6 +71,52 @@ describe("gltfOf side-file scratch", () => {
     for (const seen of liveAtFileCall) expect(seen).toBeLessThanOrEqual(4 * MB + 64);
     expect(live()).toBe(0);
     expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  // PRD-964 AC-1: a cooked image the engine already holds is staged as a marker — pointer 0, size 0,
+  // flag 1 — so the loader adopts the resident TextureSource and the page copies no bytes at all.
+  it("stages a resident image as pointer 0, size 0, flag 1, reserving no heap for its bytes", () => {
+    const { gltf, fileCalls, allocsAtFileCall, liveAtFileCall, live } = harness();
+    const uri = "shared/images/0123456789abcdef.uastc.ktx2";
+    gltf.loadGltf?.(new Uint8Array(16), new Map([[uri, new Uint8Array(0)]]), new Set([uri]));
+    expect(fileCalls.map(([, copy, size, immutable]) => [copy, size, immutable])).toEqual([
+      [0, 0, 1],
+    ]);
+    // Only the uri's name is on the heap: no scratch copy of an image the engine already holds.
+    expect(liveAtFileCall[0]).toBe(uri.length + 1);
+    expect(allocsAtFileCall[0]).toEqual([uri.length + 1]);
+    expect(live()).toBe(0);
+  });
+
+  // A whole file the page did fetch is marker-immutable but still copied once for the engine.
+  it("stages fetched cooked bytes with flag 1 and a real copy", () => {
+    const { gltf, fileCalls, allocsAtFileCall } = harness();
+    const uri = "shared/images/0123456789abcdef.uastc.ktx2";
+    gltf.loadGltf?.(new Uint8Array(16), new Map([[uri, new Uint8Array(6)]]), new Set([uri]));
+    expect(fileCalls.map(([, , size, immutable]) => [size, immutable])).toEqual([[6, 1]]);
+    expect(allocsAtFileCall[0]).toEqual([uri.length + 1, 6]);
+  });
+
+  // The engine can release the last reference between the page's probe and its staging; the sentinel
+  // lets the loader fetch the image and load again instead of failing the model.
+  it("reports an evicted resident image by its sentinel and still clears the staged files", () => {
+    const { gltf, clear } = harness({ fileStatus: 2, resident: 1 });
+    const uri = "shared/images/0123456789abcdef.uastc.ktx2";
+    expect(() =>
+      gltf.loadGltf?.(new Uint8Array(16), new Map([[uri, new Uint8Array(0)]]), new Set([uri])),
+    ).toThrow("TN_WASM_GLTF_IMAGE_EVICTED");
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  // PRD-964: the probe the loader asks before it fetches. Absent from an old module, so it stays optional.
+  it("answers whether the engine holds a cooked image, and is absent without the export", () => {
+    const resident = harness({ resident: 1 });
+    expect(resident.gltf.hasDecodedImage?.("shared/images/0123456789abcdef.uastc.ktx2")).toBe(true);
+    expect(resident.live()).toBe(0);
+    expect(harness({ resident: 0 }).gltf.hasDecodedImage?.("shared/images/x.uastc.ktx2")).toBe(
+      false,
+    );
+    expect(harness({ probe: false }).gltf.hasDecodedImage).toBeUndefined();
   });
 });
 
@@ -111,10 +164,11 @@ describe("gltfOf scenes", () => {
 // PRD-860: with the loader-thread exports, the load returns at once and hands the model over once the
 // engine reports the ticket done; the main thread never waits inside the parse.
 describe("gltfOf loader thread", () => {
-  it("polls the ticket and shares the model only once the engine is done", async () => {
-    const heap = new Uint8Array(1024);
+  it("wakes on the ticket and shares the model only once the engine is done", async () => {
+    const heap = new Uint8Array(new SharedArrayBuffer(1024));
+    const address = 4;
+    const words = new Int32Array(heap.buffer);
     let next = 8;
-    let finished = false;
     const calls: string[] = [];
     const abi = {
       HEAPU8: heap,
@@ -132,7 +186,8 @@ describe("gltfOf loader thread", () => {
         calls.push(`begin:${String(size)}`);
         return 7;
       },
-      _tnw_web_load_gltf_done: (ticket: number) => (ticket === 7 && finished ? 1 : 0),
+      _tnw_web_load_gltf_completion: () => address,
+      _tnw_web_load_gltf_done: (ticket: number) => (ticket === 7 ? Atomics.load(words, 1) : 0),
       _tnw_web_load_gltf_finish: (
         _c: number,
         ticket: number,
@@ -161,9 +216,9 @@ describe("gltfOf loader thread", () => {
 
     const loading = gltf.loadGltfAsync?.(new Uint8Array(16));
     expect(loading).toBeInstanceOf(Promise);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls).toEqual(["begin:16"]);
-    finished = true;
+    Atomics.store(words, 1, 1);
+    expect(Atomics.notify(words, 1)).toBe(1);
     const model = await loading;
     expect(calls).toEqual(["begin:16", "finish:7"]);
     expect(model?.animations).toHaveLength(1);

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -42,7 +43,7 @@ using animation::TrackType;
  * Images a model names by uri (the cook's shared images), decoded once for every model that names the
  * same bytes: ten spruce files over six 2048 px atlases held ten RGBA copies each and ran the web
  * engine's 4 GB heap out mid-load. Weak, so the pixels go when the last texture over them does.
- * Keyed by uri, size and FNV-1a of the bytes, so two files that reuse one name never share pixels.
+ * Cooked whole files use their content address. Mutable and streamed files use a byte hash.
  */
 std::shared_ptr<TextureSource> decodedUriImage(const std::string& key, std::shared_ptr<TextureSource> store = {}) {
     static std::mutex mutex;
@@ -52,6 +53,21 @@ std::shared_ptr<TextureSource> decodedUriImage(const std::string& key, std::shar
     for (auto it = images.begin(); it != images.end();) it = it->second.expired() ? images.erase(it) : std::next(it);
     const auto found = images.find(key);
     return found == images.end() ? nullptr : found->second.lock();
+}
+
+std::string cookedImageKey(std::string_view uri) {
+    constexpr std::string_view folder = "shared/images/";
+    const auto at = uri.rfind(folder);
+    if (at == uri.npos || (at != 0 && uri[at - 1] != '/')) return {};
+    const auto file = uri.substr(at + folder.size());
+    const auto codecEnd = file.find('.', 17);
+    if (codecEnd == file.npos || codecEnd == 17 || file[16] != '.') return {};
+    if (file.substr(0, 16).find_first_not_of("0123456789abcdef") != file.npos ||
+        file.substr(17, codecEnd - 17).find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz") != file.npos)
+        return {};
+    const auto extension = file.substr(codecEnd + 1);
+    if (extension != "ktx2" && extension != "png" && extension != "jpg" && extension != "webp") return {};
+    return "cook:" + std::string(file);
 }
 
 // FNV-1a over 8-byte words with a fold of the high half, then the tail bytes: every byte still counts,
@@ -138,6 +154,7 @@ class Builder {
         LoadResult result;
         if (!checkExtensions()) return fail(result);
         markDefs();
+        predecodeViews();
         predecodeImages();
         const Value* scenes = member(&json_, "scenes");
         for (std::size_t i = 0; i < data_.scenes_count; ++i) {
@@ -668,26 +685,57 @@ class Builder {
         return why.empty();
     }
 
-    /**
-     * The buffer view's bytes: the compressed stream decoded into `decoded`, once per view, when the
-     * view declares a meshopt extension, else the view's own range of its buffer. Null with `error_`
-     * set on a malformed stream, so a damaged file is a refusal and never a crash.
-     */
+    struct DecodedView {
+        std::vector<uint8_t> bytes;
+        std::string refusal;
+    };
+
+    DecodedView loadView(const cgltf_buffer_view& view) {
+        DecodedView decoded;
+        bool found = false;
+        Compressed compressed;
+        if (compressedView(view, compressed, found, decoded.refusal))
+            decoded.refusal = decodeView(compressed, decoded.bytes);
+        return decoded;
+    }
+
+    void predecodeViews() {
+        std::vector<const cgltf_buffer_view*> views;
+        const auto add = [&](const cgltf_buffer_view* view) {
+            if (view && meshoptExtension(*view) && decodedViews_.try_emplace(view).second)
+                views.push_back(view);
+        };
+        for (std::size_t i = 0; i < data_.accessors_count; ++i) {
+            const auto& accessor = data_.accessors[i];
+            add(accessor.buffer_view);
+            if (accessor.is_sparse) {
+                add(accessor.sparse.indices_buffer_view);
+                add(accessor.sparse.values_buffer_view);
+            }
+        }
+        for (std::size_t i = 0; i < data_.images_count; ++i) add(data_.images[i].buffer_view);
+        std::vector<DecodedView> decoded(views.size());
+        if (views.size() == 1) decoded[0] = loadView(*views[0]);
+        else if (!views.empty())
+            JobPool::shared().forEach(static_cast<uint32_t>(views.size()), [&](uint32_t i) {
+                decoded[i] = loadView(*views[i]);
+            });
+        for (std::size_t i = 0; i < views.size(); ++i) decodedViews_.at(views[i]) = std::move(decoded[i]);
+    }
+
+    /** Null with error_ set if the requested meshopt view was refused. */
     const uint8_t* viewBytes(const cgltf_buffer_view* view) {
         if (!view) return nullptr;
-        // A view already decoded answers from the cache; an empty one is a refusal already reported.
-        if (const auto known = decodedViews_.find(view); known != decodedViews_.end())
-            return known->second.empty() ? nullptr : known->second.data();
-        bool found = false;
-        std::string why;
-        Compressed compressed;
-        if (!compressedView(*view, compressed, found, why)) {
-            if (found) refuse(viewError(*view, why));
-            return found ? nullptr : static_cast<const uint8_t*>(cgltf_buffer_view_data(view));
+        auto known = decodedViews_.find(view);
+        if (known == decodedViews_.end()) {
+            if (!meshoptExtension(*view)) return static_cast<const uint8_t*>(cgltf_buffer_view_data(view));
+            known = decodedViews_.emplace(view, loadView(*view)).first;
         }
-        std::vector<uint8_t>& bytes = decodedViews_[view];
-        if (!decodeView(*view, compressed, bytes)) return nullptr;
-        return bytes.data();
+        if (!known->second.refusal.empty()) {
+            refuse(viewError(*view, known->second.refusal));
+            return nullptr;
+        }
+        return known->second.bytes.data();
     }
 
     // Every meshopt refusal: the stable code, the buffer view it names, then why.
@@ -696,25 +744,22 @@ class Builder {
                ": " + why;
     }
 
-    bool decodeView(const cgltf_buffer_view& view, const Compressed& c, std::vector<uint8_t>& out) {
+    std::string decodeView(const Compressed& c, std::vector<uint8_t>& out) {
 #ifndef TN_ENGINE_MESHOPT
         // Unreachable: checkExtensions refuses both extensions without the decoder.
-        refuse(viewError(view, "no meshopt decoder in this build"));
-        return false;
+        return "no meshopt decoder in this build";
 #else
         const uint8_t* buffer = c.buffer->data ? static_cast<const uint8_t*>(c.buffer->data) : nullptr;
-        if (!buffer || c.offset > c.buffer->size || c.size > c.buffer->size - c.offset) {
-            refuse(viewError(view, "the compressed bytes are outside the buffer"));
-            return false;
-        }
+        if (!buffer || c.offset > c.buffer->size || c.size > c.buffer->size - c.offset)
+            return "the compressed bytes are outside the buffer";
         out.resize(c.count * c.stride);  // == view.size, checked in compressedView
         const uint8_t* source = buffer + c.offset;
         const int result = c.mode == 0 ? meshopt_decodeVertexBuffer(out.data(), c.count, c.stride, source, c.size)
                             : c.mode == 1 ? meshopt_decodeIndexBuffer(out.data(), c.count, c.stride, source, c.size)
                                           : meshopt_decodeIndexSequence(out.data(), c.count, c.stride, source, c.size);
         if (result != 0) {
-            refuse(viewError(view, "meshopt decode failed (" + std::to_string(result) + ")"));
-            return false;
+            out = {};
+            return "meshopt decode failed (" + std::to_string(result) + ")";
         }
         switch (c.filter) {
             case 1: meshopt_decodeFilterOct(out.data(), c.count, c.stride); break;
@@ -723,7 +768,7 @@ class Builder {
             case 4: meshopt_decodeFilterColor(out.data(), c.count, c.stride); break;
             default: break;
         }
-        return true;
+        return {};
 #endif
     }
 
@@ -1066,6 +1111,9 @@ class Builder {
         std::string uri = image.uri;
         cgltf_decode_uri(uri.data());
         uri.resize(std::strlen(uri.c_str()));
+        if (options_.immutableUri && options_.immutableUri(uri)) {
+            if (auto key = cookedImageKey(uri); !key.empty()) return key;
+        }
         const auto bytes = options_.readUri(uri);
         return bytes.empty() ? std::string{} : uriImageKey(uri, bytes);
     }
@@ -1328,11 +1376,16 @@ class Builder {
     std::map<std::string, std::shared_ptr<Material>> finalMaterials_;
     std::map<std::size_t, std::shared_ptr<Texture>> textures_;
     std::map<int, std::string> imageKeys_;      // sharedImageKey by glTF image index
-    std::map<const cgltf_buffer_view*, std::vector<uint8_t>> decodedViews_;  // meshopt views, decoded once
+    std::map<const cgltf_buffer_view*, DecodedView> decodedViews_;  // meshopt views, decoded once
     std::map<int, TextureSource> predecoded_;  // predecodeImages' pixels by glTF image index, until a texture takes them
 };
 
 } // namespace
+
+std::shared_ptr<TextureSource> findCookedImage(std::string_view uri) {
+    const auto key = cookedImageKey(uri);
+    return key.empty() ? nullptr : decodedUriImage(key);
+}
 
 namespace {
 bool alignedView(const cgltf_buffer_view* view, cgltf_size offset, cgltf_size componentSize) {
@@ -1364,9 +1417,29 @@ LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) 
         result.error = "TN_NATIVE_GLTF_PARSE_FAILED";
         return result;
     }
-    // External files are not read: a GLB's own chunk and data URIs only.
+    const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> parsed(data, cgltf_free);
+    if (hostOptions.readUri) {
+        for (cgltf_size i = 0; i < data->buffers_count; ++i) {
+            auto& buffer = data->buffers[i];
+            if (!buffer.uri || std::strncmp(buffer.uri, "data:", 5) == 0) continue;
+            std::string uri(buffer.uri);
+            uri.resize(cgltf_decode_uri(uri.data()));
+            const auto bytes = hostOptions.readUri(uri);
+            if (bytes.empty() || bytes.size() < buffer.size) {
+                result.error = "TN_NATIVE_GLTF_BUFFER_MISSING an external or unreadable buffer";
+                return result;
+            }
+            // Packaged entries can be unaligned. cgltf validates indices through typed pointers.
+            buffer.data = data->memory.alloc_func(data->memory.user_data, buffer.size);
+            if (!buffer.data) {
+                result.error = "TN_NATIVE_GLTF_BUFFER_MISSING unable to allocate external buffer";
+                return result;
+            }
+            buffer.data_free_method = cgltf_data_free_method_memory_free;
+            std::memcpy(buffer.data, bytes.data(), buffer.size);
+        }
+    }
     if (cgltf_load_buffers(&options, data, nullptr) != cgltf_result_success) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_BUFFER_MISSING an external or unreadable buffer";
         return result;
     }
@@ -1374,25 +1447,20 @@ LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) 
     // fails on such a file too (a typed array cannot start there). Checked before cgltf_validate,
     // whose index-bound pass reads index data through an aligned cast.
     if (!aligned(*data)) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_ACCESSOR_INVALID misaligned accessor";
         return result;
     }
     if (cgltf_validate(data) != cgltf_result_success) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_INVALID";
         return result;
     }
     json::Value json;
     json::Error error;
     if (!json::parse(std::string_view(data->json, data->json_size), json, error)) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_PARSE_FAILED json";
         return result;
     }
-    result = Builder(*data, json, hostOptions).run();
-    cgltf_free(data);
-    return result;
+    return Builder(*data, json, hostOptions).run();
 }
 
 } // namespace tn::engine::gltf
