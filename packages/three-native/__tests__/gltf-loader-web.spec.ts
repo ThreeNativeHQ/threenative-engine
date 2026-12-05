@@ -1,3 +1,4 @@
+import { LoadingManager } from "three/src/loaders/LoadingManager.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // PRD-617: the web GLTFLoader hands a model to the engine's own loader, which reads no files. A cooked
@@ -18,7 +19,12 @@ const loadGltf = vi.hoisted(() =>
 );
 // PRD-964: the engine answers whether it already holds a cooked shared image's decoded bytes.
 const hasDecodedImage = vi.hoisted(() => vi.fn((_uri: string) => false));
-vi.mock("three", () => ({ __tnHasDecodedImage: hasDecodedImage, __tnLoadGltf: loadGltf }));
+vi.mock("three", async () => ({
+  DefaultLoadingManager: (await import("three/src/loaders/LoadingManager.js"))
+    .DefaultLoadingManager,
+  __tnHasDecodedImage: hasDecodedImage,
+  __tnLoadGltf: loadGltf,
+}));
 
 const { GLTFLoader, externalImageUris } = await import("../src/addons/gltf-loader-web.js");
 
@@ -71,6 +77,48 @@ describe("the web GLTFLoader's scenes", () => {
       "fir_lod2",
     ]);
     expect(gltf.scenes).toContain(gltf.scene);
+  });
+});
+
+describe("the web GLTFLoader's loading manager", () => {
+  it("resolves a model URL and tracks the model until decode completes", async () => {
+    const manager = new LoadingManager();
+    const done = vi.fn(() => expect(loadGltf).toHaveBeenCalledOnce());
+    manager.onLoad = done;
+    manager.onStart = vi.fn();
+    manager.setURLModifier((url) => (url.endsWith(".glb") ? "/models/cached.glb" : url));
+    const fetchModel = vi.fn(async (url: string) => {
+      expect(done).not.toHaveBeenCalled();
+      const bytes = url === "/models/cached.glb" ? MODEL : new Uint8Array([1]).buffer;
+      return new Response(bytes);
+    });
+    vi.stubGlobal("fetch", fetchModel);
+
+    await new GLTFLoader(manager).setPath("/assets/").loadAsync("level.glb");
+
+    expect(fetchModel.mock.calls).toEqual([
+      ["/models/cached.glb"],
+      ["/assets/shared/images/a%20b.jpg"],
+    ]);
+    expect(loadGltf).toHaveBeenCalledOnce();
+    expect(manager.onStart).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  it("reports a decode failure and completes its tracked item", async () => {
+    const manager = new LoadingManager();
+    const error = new Error("decode failed");
+    manager.onError = vi.fn();
+    manager.onLoad = vi.fn();
+    vi.stubGlobal("fetch", async () => new Response(glb({ asset: { version: "2.0" } })));
+    loadGltf.mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(new GLTFLoader(manager).loadAsync("broken.glb")).rejects.toBe(error);
+
+    expect(manager.onError).toHaveBeenCalledExactlyOnceWith("broken.glb");
+    expect(manager.onLoad).toHaveBeenCalledOnce();
   });
 });
 

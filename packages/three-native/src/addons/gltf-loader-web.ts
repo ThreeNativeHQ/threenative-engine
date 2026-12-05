@@ -11,7 +11,7 @@
  */
 // quality-allow: the symbol exists only in the web engine module the bundler resolves "three" to, so no declaration can type it.
 // @ts-expect-error -- `__tnLoadGltf` exists only in the web engine module "three" resolves to.
-import { __tnHasDecodedImage, __tnLoadGltf } from "three";
+import { DefaultLoadingManager, __tnHasDecodedImage, __tnLoadGltf } from "three";
 
 interface IEngineModel {
   readonly scene: object;
@@ -313,6 +313,8 @@ export class GLTFLoader {
   readonly #factories: PluginFactory[] = [];
   #meshopt: IMeshoptDecoder | undefined;
 
+  constructor(public manager = DefaultLoadingManager) {}
+
   setPath(path: string): this {
     this.path = path;
     return this;
@@ -440,13 +442,22 @@ export class GLTFLoader {
   }
 
   async loadAsync(url: string): Promise<IGltfResult> {
-    const response = await fetch(this.path + url);
-    if (!response.ok) throw new Error(`TN_WASM_GLTF_FETCH: ${response.status} ${url}`);
-    const resolved = this.path + url;
-    return this.parseAsync(
-      await response.arrayBuffer(),
-      resolved.slice(0, resolved.lastIndexOf("/") + 1),
-    );
+    const source = this.path + url;
+    const manager = this.manager;
+    manager.itemStart(source);
+    try {
+      const response = await fetch(manager.resolveURL(source));
+      if (!response.ok) throw new Error(`TN_WASM_GLTF_FETCH: ${response.status} ${url}`);
+      return await this.parseAsync(
+        await response.arrayBuffer(),
+        source.slice(0, source.lastIndexOf("/") + 1),
+      );
+    } catch (error) {
+      manager.itemError(source);
+      throw error;
+    } finally {
+      manager.itemEnd(source);
+    }
   }
 
   load(
