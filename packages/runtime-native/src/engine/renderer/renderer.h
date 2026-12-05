@@ -71,6 +71,7 @@ class PostEffects;
 struct TraaOptions;
 class Fog;
 class Texture;  // the material's diffuse `map` (engine/scene/texture.h)
+struct TextureMipmap;
 class RetiredTextures;  // this renderer's subscription to texture retirements
 
 /** Which program a draw uses; each kind reads the StandardMaterial fields it needs. */
@@ -1289,6 +1290,7 @@ private:
         // A compressed texture: the levels `writeMipLevel` had written at its last upload, and the finest
         // resident level, which is the base of `view`.
         uint32_t uploadedLevels = 0, viewBase = 0;
+        uint32_t uploadRow = 0, uploadVersion = 0;
         Key key;
         void release();
     };
@@ -1298,6 +1300,8 @@ private:
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
     void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels);
+    void uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+                              uint32_t firstRow, uint32_t rows);
     /** Creates a material texture, counting the bytes it allocates as GpuResources counts its own. */
     WGPUTexture createMaterialTexture(const MaterialTexture::Key& key);
     /** Writes `texture`'s pixels into `destination` and regenerates the mip chain it was created with. */
@@ -1509,6 +1513,9 @@ private:
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
         uint64_t generation = 0;  // moves when a record's view is replaced or released
         uint64_t uploadBytes = 0;
+        uint64_t frameUploadBytes = 0;
+        std::chrono::steady_clock::duration frameUploadTime{};
+        bool limitUpload = false;
         ExternalImageCopy copyExternal;
         ~MaterialTextureStore();
     };

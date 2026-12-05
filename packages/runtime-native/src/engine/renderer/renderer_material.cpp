@@ -504,18 +504,27 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
             throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: compressed level " + std::to_string(level) + " is " +
                                      std::to_string(mip.width) + "x" + std::to_string(mip.height) + ", " +
                                      std::to_string(mip.data.size()) + " bytes");
-        WGPUImageCopyTexture_Compat image = {};
-        image.texture = destination;
-        image.aspect = WGPUTextureAspect_All;
-        image.mipLevel = level;
-        WGPUTextureDataLayout_Compat layout = {};
-        layout.bytesPerRow = blocksX * 16;
-        layout.rowsPerImage = blocksY;
-        const WGPUExtent3D extent = {blocksX * 4, blocksY * 4, 1};
-        wgpuQueueWriteTexture(queue_, &image, mip.data.data(), mip.data.size(), &layout, &extent);
-        textures_->uploadBytes += mip.data.size();
-        waste::debugAdd(waste::counters().textureUploadBytes, mip.data.size());
+        uploadCompressedRows(destination, mip, level, 0, blocksY);
     }
+}
+
+void Renderer::uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+                                    uint32_t firstRow, uint32_t rows) {
+    const uint32_t blocksX = (mip.width + 3) / 4;
+    WGPUImageCopyTexture_Compat image = {};
+    image.texture = destination;
+    image.aspect = WGPUTextureAspect_All;
+    image.mipLevel = level;
+    image.origin.y = firstRow * 4;
+    WGPUTextureDataLayout_Compat layout = {};
+    layout.bytesPerRow = blocksX * 16;
+    layout.rowsPerImage = rows;
+    const WGPUExtent3D extent = {blocksX * 4, rows * 4, 1};
+    const size_t bytes = size_t(rows) * layout.bytesPerRow;
+    wgpuQueueWriteTexture(queue_, &image, mip.data.data() + size_t(firstRow) * layout.bytesPerRow,
+                          bytes, &layout, &extent);
+    textures_->uploadBytes += bytes;
+    waste::debugAdd(waste::counters().textureUploadBytes, bytes);
 }
 
 const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture) {
@@ -586,13 +595,13 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     // sampler, every bind group that bound them and every recorded bundle stay valid. Releasing the record
     // instead builds a new texture whose view can reuse the old one's address, so every group and bundle made
     // for that address is stale — a fog-of-war texture updated 20 times a second rebuilt all of them.
-    const auto createView = [&] {
+    const auto createView = [&](uint32_t base) {
         WGPUTextureViewDescriptor view = {};
         view.dimension = key.volume ? WGPUTextureViewDimension_3D
                         : key.cube ? WGPUTextureViewDimension_Cube
                         : key.array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         // A compressed texture samples from its finest resident level: streaming writes the finer ones later.
-        view.baseMipLevel = texture.compressed() ? texture.residentLevel() : 0;
+        view.baseMipLevel = base;
         view.mipLevelCount = key.levels - view.baseMipLevel;
         view.arrayLayerCount = key.array || key.cube ? key.depth : 1;
         view.format = key.format;
@@ -606,13 +615,48 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         if (texture.compressed()) {
             // writeMipLevel: only the levels written since the last upload go up; any other needsUpdate writes all.
             const uint32_t written = texture.imageSource->writtenLevels, fresh = written & ~record.uploadedLevels;
-            uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u);
-            record.uploadedLevels = written;
-            if (texture.residentLevel() != record.viewBase) {
-                // A finer level is resident: same texture, a view that reaches it. Groups holding the old view drop.
-                texturesChanged();
-                createView();
+            const uint32_t resident = texture.residentLevel();
+            if (resident < record.viewBase && fresh != 0) {
+                constexpr uint64_t byteLimit = 4u * 1024 * 1024;
+                constexpr auto timeLimit = std::chrono::milliseconds(2);
+                if (record.uploadVersion != texture.version()) {
+                    record.uploadVersion = texture.version();
+                    record.uploadRow = 0;
+                }
+                while (record.viewBase > resident) {
+                    const uint32_t level = record.viewBase - 1;
+                    const auto& mip = texture.mipmaps[level];
+                    const uint32_t rowBytes = ((mip.width + 3) / 4) * 16;
+                    const uint32_t totalRows = (mip.height + 3) / 4;
+                    uint32_t rows = totalRows - record.uploadRow;
+                    if (textures_->limitUpload) {
+                        if (textures_->frameUploadTime >= timeLimit) return &record;
+                        const uint64_t bytes = std::min<uint64_t>(1024 * 1024, byteLimit - textures_->frameUploadBytes);
+                        rows = std::min<uint32_t>(uint32_t(bytes / rowBytes), rows);
+                    }
+                    if (rows == 0) return &record;
+                    const auto started = std::chrono::steady_clock::now();
+                    gpu_.sync();
+                    uploadCompressedRows(record.texture, mip, level, record.uploadRow, rows);
+                    textures_->frameUploadTime += std::chrono::steady_clock::now() - started;
+                    textures_->frameUploadBytes += uint64_t(rows) * rowBytes;
+                    record.uploadRow += rows;
+                    if (record.uploadRow == totalRows) {
+                        record.uploadedLevels |= 1u << level;
+                        record.uploadRow = 0;
+                        texturesChanged();
+                        createView(level);
+                    }
+                }
+            } else {
+                uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u);
+                record.uploadRow = 0;
+                if (resident != record.viewBase) {
+                    texturesChanged();
+                    createView(resident);
+                }
             }
+            record.uploadedLevels = written;
         } else {
             uploadMaterialTexture(record.texture, texture, key);
         }
@@ -626,7 +670,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         try {
             if (key.kind != MaterialTexture::kStorage) uploadMaterialTexture(record.texture, texture, key);
             record.uploadedLevels = texture.imageSource->writtenLevels;
-            createView();
+            createView(texture.compressed() ? texture.residentLevel() : 0);
         } catch (...) {
             record.release();
             throw;

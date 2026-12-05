@@ -371,6 +371,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // One frame in flight per renderer: the game thread may not plan while the encode half is pending or running.
     if (!compilation && (pendingEncode_ || encoding_))
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
+    if (!compilation && ownsPassTimer_) {
+        textures_->frameUploadBytes = 0;
+        textures_->frameUploadTime = {};
+        textures_->limitUpload = revealed_;
+    }
     // Target draws the post graph does not sample (a sky the world material reads) are recorded ahead of the scene pass.
     if (!compilation) recordDeferred(false);
     const uint64_t id = compilation ? renderId_ : ++renderId_;

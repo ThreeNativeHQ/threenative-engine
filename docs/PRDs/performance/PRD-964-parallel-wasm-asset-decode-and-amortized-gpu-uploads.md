@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-964 — Parallel C++/Wasm glTF decode, zero-copy shared image hits, and amortized GPU uploads
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — resolves AC-1 through AC-4: stops JS from fetching and copying already-cached shared atlases across Wasm, parallelizes C++ glTF loading/meshopt decode with event-driven wakeup, and budgets per-frame GPU texture uploads to prevent streaming hitches
 **Complexity:** 8 (HIGH) — ~8 implementation files (+2), concurrent C++ glTF job pool & per-ticket error state (+2), C++/Wasm ABI v14 completion wake (+2), renderer-side budgeted GPU texture upload queue (+2); risk override: none
 **Owner:** João
@@ -86,7 +86,7 @@ flowchart LR
 
 #### Phase 1: Zero-copy shared-image cache hits (`tnw_web_has_decoded_image`)
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/assets/gltf/loader.cpp`, `packages/runtime-native/src/engine/wasm/web_host.cpp`, `packages/three-native/src/browser-abi-types.ts`, `packages/three-native/src/browser-renderer.ts`, `packages/three-native/src/addons/gltf-loader-web.ts`, `packages/three-native/__tests__/web-host-abi.spec.ts`, `packages/three-native/__tests__/gltf-files-scratch.spec.ts`.
 **Implementation:** In `loader.cpp:47-71`, key `decodedUriImage` directly by canonical URI when the URI carries a content digest, keeping the FNV-1a byte hash only as fallback for unhashed paths. Export `tnw_web_has_decoded_image(const char* uri)` in `web_host.cpp` (bumping `kWebHostAbi` and updating `web-host-abi.spec.ts`), and query it in `gltf-loader-web.ts:390-405` to skip `imageBytes()` and `stageFiles()` whenever C++ already holds the decoded `TextureSource`.
 - [x] Key content-addressed URIs in `loader.cpp` without hashing buffers, export `tnw_web_has_decoded_image` (`kWebHostAbi = 14`), and skip JS fetch/`stageFiles` on cache hits in `gltf-loader-web.ts`. proof: `pnpm exec vitest run packages/three-native/__tests__/web-host-abi.spec.ts packages/three-native/__tests__/gltf-files-scratch.spec.ts packages/three-native/__tests__/gltf-loader-web.spec.ts` — 24 facade, scratch and ABI tests passed. Both Wasm builds succeeded.
@@ -94,16 +94,20 @@ flowchart LR
 
 #### Phase 2: Parallel C++ glTF decode jobs and event-driven completion
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/wasm/web_host.cpp`, `packages/runtime-native/src/engine/assets/gltf/loader.cpp`, `packages/three-native/src/browser-abi-types.ts`, `packages/runtime-native/tests/`.
 **Implementation:** Replace the single FIFO `GltfLoaderThread` (`web_host.cpp:1089-1127`) with bounded concurrent glTF jobs (`min(4, max(1, workers / 2))`) and parallelize `meshopt` buffer-view decompression across views in `loader.cpp` so inner `JobPool` image decodes remain deadlock-free. Move `loadFailure` onto each `GltfJob` ticket for thread safety, and replace the 4 ms `setTimeout` loop in `browser-abi-types.ts:392` with `Atomics.waitAsync` / Emscripten callback wakeup.
-- [ ] Run bounded concurrent C++ `GltfJob` workers with parallel `meshopt` view decode and per-ticket error strings (preserving deadlock-free single-thread fallback). proof: `pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm wasm:build`
+- [x] Run bounded concurrent C++ `GltfJob` workers with parallel `meshopt` view decode and per-ticket error strings (preserving deadlock-free single-thread fallback). proof: `pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm wasm:build` — Both Wasm builds passed. The decoder browser suite passed on threaded and single-thread hosts, including 10 valid concurrent tickets and 2 distinct interleaved errors. The focused native glTF hierarchy test passed.
 - [ ] Replace `GLTF_POLL_MS = 4` polling in `browser-abi-types.ts` with immediate completion notification (<1 ms wakeup) and verify ≥2× throughput on a 10-model decode batch. proof: `pnpm exec vitest run packages/three-native/__tests__/gltf-files-scratch.spec.ts` plus 10-model concurrent Wasm decode timing run
 
 #### Phase 3: Budgeted per-frame GPU texture upload queue
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/renderer_material.cpp`, `packages/runtime-native/src/engine/renderer/renderer_frame.cpp`, `packages/runtime-native/src/engine/renderer/renderer.h`, `packages/core/src/game-frame-loop.ts`.
 **Implementation:** Queue new/upgraded texture uploads in `Renderer` (`renderer_material.cpp:515-538`, `renderer_frame.cpp:4564`) with a per-frame play budget (2 ms / 4 MB default; uncapped/8× while `startupCovered`), retaining the existing coarse/tail texture view until the pending upload slice commits. Expose `uploadQueueDepth` and `uploadBytesPerFrame` counters, then run `world-flythrough` and `pnpm parity`.
 - [ ] Add budgeted per-frame GPU texture upload queue in `Renderer` (2 ms / 4 MB play cap, uncapped/8× behind startup cover) keeping tail/coarse views active until commit. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm native:build && pnpm wasm:build`
 - [ ] Qualify `world-flythrough` frame pacing (p95 ≤16.7 ms, max ≤33 ms), `native-smoke` control, and cross-target parity (AC-3, AC-4). proof: `node packages/playtest/dist/runner/cli.js examples/abyss-framework/playtests/world-flythrough.playtest.json --browser-recipe webgpu` and `pnpm parity`
+
+The renderer now advances in row slices when adding finer compressed mips to an existing texture. The 4 MiB play cap and cover-time completion passed the native test with an 8 MiB BC7 level. The previous view stays active until a whole mip uploads. Both Wasm targets built and all five focused native codec tests passed. Newly allocated texture uploads and queue telemetry remain open.
+
+The headed NVIDIA Turing world flythrough reported 1.9 ms p95 and 82.5 ms maximum from its latest 1,024 frame samples. The maximum missed the 33 ms threshold. Eight terrain and shadow assertions failed. The run saved five gameplay captures.

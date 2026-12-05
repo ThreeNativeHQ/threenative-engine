@@ -216,6 +216,26 @@ void finerLevelWritesInPlace() {
     CHECK(a[0] < 25);                  // the black coarse level, not the red one
     CHECK(b[0] > 230 && b[1] < 25);    // the finer red level is sampled
     CHECK(uploaded == 2 * 2 * 16);     // level 0 alone: no re-create, no rewrite of level 1
+
+    // An 8 MiB promotion streams across frames with the old view bound until its level commits.
+    constexpr uint32_t width = 4096, height = 2048;
+    constexpr uint64_t fullBytes = uint64_t(width) * height;
+    auto large = std::make_shared<Texture>();
+    large->width = width;
+    large->height = height;
+    large->flipY = false;
+    large->allocateMipmaps(kTextureBC7Format, 2);
+    large->writeMipLevel(1, std::vector<uint8_t>(fullBytes / 4, 0));
+    (void)drawn(renderer, events, large);
+    const uint64_t start = renderer.textureUploadBytes();
+    large->writeMipLevel(0, std::vector<uint8_t>(fullBytes, 0));
+    (void)drawn(renderer, events, large);
+    const uint64_t first = renderer.textureUploadBytes() - start;
+    CHECK(first > 0 && first <= 4 * 1024 * 1024);
+
+    renderer.setPresentationRevealed(false);
+    (void)drawn(renderer, events, large);
+    CHECK(renderer.textureUploadBytes() == start + fullBytes);
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.
