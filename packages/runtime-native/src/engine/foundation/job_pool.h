@@ -82,6 +82,8 @@ private:
     void run(uint32_t count, Call call, void* context);
     void runItems(Job& job);
     void work();
+    /** The first queued job with an unclaimed item, or null. Called under mutex_. */
+    Job* claimable() const;
 
     std::vector<std::thread> threads_;
     std::mutex mutex_;
