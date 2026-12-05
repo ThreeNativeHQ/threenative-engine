@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { makeExternalGltfFixture } from "../../conformance/scenes/shared/gltf-loader-fixtures.js";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
 import { runComputeGame } from "./compute-harness.mjs";
 
@@ -985,10 +986,14 @@ function emissiveGlb(strength, required = "KHR_materials_emissive_strength") {
   return glb;
 }
 const emissivePackage = resolve(work, "emissive.tnpk");
+const externalGltf = makeExternalGltfFixture();
 await writeFile(emissivePackage, writeNativePackage([
   { name: "emissive.glb", kind: 6, data: emissiveGlb(2), uploadSize: 0 },
   { name: "default.glb", kind: 6, data: emissiveGlb(undefined), uploadSize: 0 },
   { name: "unknown.glb", kind: 6, data: emissiveGlb(2, "UNKNOWN_required_extension"), uploadSize: 0 },
+  { name: "external/model.gltf", kind: 6, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
+  { name: "external/fixture.bin", kind: 1, data: externalGltf.binary, uploadSize: 0 },
+  { name: "external/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
 ]));
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
@@ -1009,6 +1014,11 @@ try {
   try { globalThis.tn.loadAsset("model", "unknown.glb"); } catch (error) { refused = error.message; }
   if (!refused.includes("TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED UNKNOWN_required_extension"))
     throw Error("unknown required extension did not fail by name: " + refused);
+  const external = globalThis.tn.loadAsset("model", "external/model.gltf").value;
+  const mesh = external.scene.getObjectByName("ExternalGltfMesh");
+  if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
+    throw Error("packaged glTF did not load its external geometry and texture");
+  globalThis.tn.log("PACKAGED_EXTERNAL_GLTF_OK");
   globalThis.tn.log("EMISSIVE_STRENGTH_OK");
 } catch (error) {
   if (${process.argv.includes("--imports-only")} && /TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message))
@@ -1022,6 +1032,10 @@ const emissiveRun = spawnSync(resolve(executable), ["--check-game", outfile], { 
   env: { ...process.env, TN_NATIVE_ASSET_PACKAGE: emissivePackage } });
 assert.equal(emissiveRun.status, 0, `${emissiveRun.stdout}\n${emissiveRun.stderr}`);
 assert.match(emissiveRun.stdout, /EMISSIVE_STRENGTH_(OK|UNAVAILABLE)/);
+if (emissiveRun.stdout.includes("EMISSIVE_STRENGTH_OK")) {
+  assert.match(emissiveRun.stdout, /PACKAGED_EXTERNAL_GLTF_OK/);
+  console.log("PACKAGED_EXTERNAL_GLTF_OK");
+}
 console.log(emissiveRun.stdout.match(/EMISSIVE_STRENGTH_[^\n]*/)[0]);
 
 // Final loader release must not clear reusable TNPK cache entries: native owns no decoder workers.
@@ -1181,9 +1195,16 @@ pipeline.outputNode = smaa(composed.mul(fall));
 pipeline.render(); pipeline.render();
 // A post-chain frame pushes edited Color/VectorN uniforms, as renderer.render does.
 const tint = uniform(new Color(1, 0, 0)); tint.value.g = 0.5;
-const setUniform = globalThis.tsl.setUniform; let synced = false;
-globalThis.tsl.setUniform = (node, ...lanes) => { synced ||= node === tint && lanes[1] === 0.5; return setUniform(node, ...lanes); };
-pipeline.render(); globalThis.tsl.setUniform = setUniform;
+const { setUniforms } = globalThis.tsl; let synced = false;
+globalThis.tsl.setUniforms = (nodes, counts, lanes) => {
+  const index = nodes.indexOf(tint);
+  if (index >= 0) {
+    const offset = counts.slice(0, index).reduce((total, count) => total + count, 0);
+    synced ||= counts[index] === 3 && lanes[offset] === 1 && lanes[offset + 1] === 0.5 && lanes[offset + 2] === 0;
+  }
+  return setUniforms(nodes, counts, lanes);
+};
+try { pipeline.render(); } finally { globalThis.tsl.setUniforms = setUniforms; }
 check(synced, "RenderPipeline.render syncs edited uniforms");
 let refusedSlot = false;
 try { mrt({ normal: metalness }); } catch (error) { refusedSlot = /TN_NATIVE_MRT_UNSUPPORTED/.test(error.message); }
@@ -1254,13 +1275,15 @@ const accepted = await readFile(outfile, "utf8");
 const pointsEntry = resolve(work, "points.ts");
 const pointsOut = resolve(work, "points.js");
 await writeFile(pointsEntry, [
-  'import { BufferGeometry, Float32BufferAttribute, Points, PointsMaterial, Scene } from "three";',
+  'import { BufferGeometry, Float32BufferAttribute, PerspectiveCamera, Points, PointsMaterial, Scene } from "three";',
   'const geometry = new BufferGeometry();',
   'geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 1, 1, 1], 3));',
   'const cloud = new Points(geometry, new PointsMaterial({ size: 4, sizeAttenuation: true }));',
   'globalThis.tn.__pointsProof = [cloud.isPoints, cloud.material.type, cloud.material.size, cloud.geometry.getAttribute("position").count].join(",");',
   'globalThis.tn.scene = new Scene();',
   'globalThis.tn.scene.add(cloud);',
+  'globalThis.tn.camera = new PerspectiveCamera();',
+  'globalThis.tn.onUpdate(() => {});',
 ].join("\n"));
 await bundleNativeEngine({ entry: pointsEntry, outfile: pointsOut, boot: false });
 const points = spawnSync(resolve(executable), ["--check-game", pointsOut], { encoding: "utf8" });
