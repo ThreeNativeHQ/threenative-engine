@@ -1,0 +1,103 @@
+---
+prd_contract: v1
+---
+
+# PRD-962 — Instant loading screen and zero-waterfall boot
+
+**Status:** NOT STARTED
+**Priority:** P1 — resolves AC-1 through AC-4: eliminates the blank boot screen before Wasm/WebGPU bring-up, the ~147 ms 3D loading-cover CPU cost, serial manifest/KTX2Loader boot stalls, and unnecessary multi-frame startup-readiness delays
+**Complexity:** 6 (MEDIUM) — ~8 implementation files (+2), DOM/worker boot splash handoff (+2), startup-readiness gate timing changes (+2); risk override: none
+**Owner:** João
+**Depends on:** None. Builds on [PRD-860](./PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md) and the startup handoff/timeout fixes in PRD-951 and PRD-954.
+
+## Context
+
+ThreeNative games currently incur a strict boot waterfall before showing progress to the player and before reaching the first playable frame:
+
+1. **Blank page until Wasm + WebGPU + plugin setup finishes:** Every worker-hosted template (`packages/create-threenative/templates/*/index.html`, e.g., `platformer/index.html:1-12`, and `platformer/src/worker-page.ts:12-29`) renders an empty dark `bg-ink` container while the browser fetches `worker-page.ts`, spawns `worker.ts`, downloads and compiles the ~4.3 MB (~1.36 MB Brotli) Wasm engine, initializes WebGPU, creates `AssetLoader`, awaits plugins, and enters the start scene. Only after `startScenes()` runs does `packages/create-threenative/templates/*/src/render/loading.ts:150-296` draw its first progress bar as WebGPU `PlaneGeometry` meshes on `canvasLayer` — which [PRD-860](./PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md#L75) measured at **147 ms** of repeat-run CPU overhead just painting the cover.
+2. **Serial manifest fetch and eager JS `KTX2Loader` setup block `scene.load()`:**
+   - `packages/create-threenative/src/web-brand.ts:219-266` (`withEnginePreload`) preloads the Wasm engine and Rapier chunk from `<head>`, but never preloads (or inlines) `assets.manifest.json`.
+   - `packages/core/src/game-startup.ts:160-251` awaits `createRenderer(...)` first, only then constructs `createAssetLoader(...)` (`:249`), and immediately awaits `assets.compressedTextures.ready` (`:250`), which forces `manifestOnce()` (`packages/core/src/assets.ts:1090-1092`), dynamic `import("three/addons/loaders/KTX2Loader.js")`, and `loader.detectSupport(...)` (`assets.ts:736-746`) before `startScenes()` even calls `scene.load()`. On the default owned Wasm engine, `GLTFLoader` transcodes KTX2 in C++ and sets `failClosed = true` so Three's `KTX2Loader` goes unused for models (`assets.ts:1573-1577`).
+3. **Artificial post-ready latency and redundant warm-up:**
+   - `packages/core/src/startup-readiness.ts:104` requires `STARTUP_STABLE_FRAMES = 5` consecutive ≤50 ms frames after compilation settles (`:492-504`), followed by an `afterHolds` pass (`packages/core/src/game-startup.ts:435-437`) that unconditionally invokes `warmUpSceneWithCompletion(...)` and `queue.onSubmittedWorkDone()` (`packages/core/src/warmup.ts:1337-1347`) even when `hold()` added zero new materials/shaders.
+   - After `afterHoldsDone`, `StartupReadiness` requires `#quietFrames >= 2` (`startup-readiness.ts:485`), and reveal then waits `STARTUP_HANDOFF_FRAMES = 3` rendered frames (`game-startup.ts:89`, `game-frame-loop.ts:908-925`) before lifting `stateHandOffFrames` and revealing the UI. Together these gates add **10+ frames (170–300+ ms)** of dead time on fast GPUs.
+
+## Validation Scene & Controls
+
+- **Benefit workloads:**
+  - `collectathon` kit via `pnpm bench:load --kit collectathon --network 20000:40 --runs 5` (1 cold visit + 5 relaunches at 20 Mbit/s, 40 ms RTT, Brotli enabled).
+  - `platformer` worker-page boot (`packages/create-threenative/templates/platformer/index.html` + `src/worker-page.ts`) under headed WebGPU playtest to measure first-paint DOM splash timing and worker handoff.
+- **Control workloads (must not regress):**
+  - `minimal` kit (`pnpm bench:load --kit minimal --network 20000:40 --runs 5`) — minimal assets, verifying splash/preload/dirty-tracker bookkeeping costs zero extra time on small games.
+  - Native desktop verification (`pnpm native:verify:desktop`) — host without DOM, proving the 3D `CanvasLayer` cover fallback still presents cleanly with zero regressions.
+- **Hardware & Pass/Fail Bar:** Quiet laptop (Intel Iris Xe) and desktop RTX 2080, paired BEFORE/AFTER runs in one window:
+  - DOM splash visible (non-blank `#tn-boot-splash`) within **≤50 ms** of navigation (`firstContentfulPaint` / `DOMContentLoaded`) on web.
+  - `collectathon` repeat `readyMs` **≤900 ms** median (vs ~1,274 ms baseline) and cold `readyMs` **≤1,900 ms** median (vs ~2,521 ms baseline).
+  - `minimal` repeat & cold `readyMs` equal to or faster than baseline within run spread.
+  - Fresh visual judge returns `NEUTRAL` or `IMPROVEMENT` on the first uncovered world frame (zero black flash or unmetered exposure).
+
+## Solution
+
+Replace the blank-to-3D-cover startup with an instant HTML/CSS splash driven over the worker bridge, break the renderer → manifest → KTX2Loader → `scene.load()` serial chain at `t = 0 ms`, and trim redundant post-compile waits when shaders and presentation are already settled.
+
+```mermaid
+flowchart LR
+  T0["t=0 ms: inline #tn-boot-splash + preload Wasm & assets.manifest.json"] --> P["Parallel: WebGPU init + manifest/KTX2 prep + worker boot"]
+  P --> L["scene.load() + coarse assets (splash updates via worker postMessage)"]
+  L --> G{"New shaders added during holds?"}
+  G -- yes --> W["afterHolds warmup"]
+  G -- no --> Q["Skip redundant warmup (0 ms)"]
+  W --> Q
+  Q --> R["2 stable frames (HW GPU) + 1 handoff frame -> hide splash & reveal world"]
+```
+
+1. **Zero-JS HTML/CSS splash (`Phase 1`):** Inject `#tn-boot-splash` markup and inline styles in `web-brand.ts` `transformIndexHtml` (derived from `threenative.config.ts` `bootSplash` / loading palette), wire `worker.ts` to emit lightweight progress/reveal messages (`tn-worker-progress`, `tn-worker-revealed`) from `startup.progress` and `uiRevealed`, and update `templates/*/src/render/loading.ts` to skip creating 3D `CanvasLayer` backdrop/bar meshes when a DOM splash owns the cover (preserving `loading.canvasCover: true` override and automatic 3D cover on native hosts where `document` is absent).
+2. **Zero-waterfall `t = 0 ms` boot (`Phase 2`):** Preload `assets.manifest.json` in `withEnginePreload` (`web-brand.ts:219-266`) alongside Wasm (or inline manifests ≤64 KB directly in HTML on `build`), kick off `manifestOnce()` before awaiting `createRenderer()` in `game-startup.ts`, and stop blocking `startGameWorld()` on `assets.compressedTextures.ready` (`game-startup.ts:250`) when the owned Wasm engine is active (initializing JS `KTX2Loader` lazily only for `engine: "threejs"` or standalone non-Wasm `.ktx2` texture loads).
+3. **Minimal-wait readiness gates (`Phase 3`):** Track a material/shader dirty generation on `threeScene` so `afterHolds()` (`game-startup.ts:435-437`) resolves immediately in 0 ms when holds attached no uncompiled materials/compute nodes; reduce `STARTUP_STABLE_FRAMES` (`startup-readiness.ts:104`) from 5 to 2 on hardware GPUs once `compileSettled && imageReady` (keeping 5 on software adapters); reduce `STARTUP_HANDOFF_FRAMES` (`game-startup.ts:89`) from 3 to 1 on hardware paths once `rendererWorldPresented` confirms the first uncovered frame retired.
+
+## Non-Goals
+
+- Changing how KTX2 mips or coarse GLBs download and upgrade (`PRD-963`).
+- Modifying C++ glTF multithreading or GPU texture upload budgeting (`PRD-964`).
+- Removing the 3D `CanvasLayer` cover from native desktop/Android/iOS targets where DOM is unavailable.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: On web (`platformer` and `collectathon`), `#tn-boot-splash` paints in ≤50 ms before Wasm finishes loading, animates via worker progress updates, lifts cleanly on reveal with 0 3D cover draws (`CanvasLayer` bar skipped), while `pnpm native:verify:desktop` keeps its 3D cover. proof: Playwright first-paint & console check on `platformer` plus `pnpm native:verify:desktop` — Evidence: pending.
+- [ ] AC-2 [local]: `assets.manifest.json` preloads/inlines at `t = 0 ms` and `startGameWorld` on the owned Wasm engine runs zero serial `await assets.compressedTextures.ready` or eager `KTX2Loader.js` dynamic import before `scene.load()`. proof: `pnpm exec vitest run packages/core/__tests__/game.spec.ts packages/create-threenative/__tests__/web-brand.spec.ts` plus cold-profile CDP network trace on `collectathon` — Evidence: pending.
+- [ ] AC-3 [local]: Paired `pnpm bench:load` at `20000:40` reaches `collectathon` repeat `readyMs` ≤900 ms and cold `readyMs` ≤1,900 ms median, with `minimal` control no slower than baseline. proof: `pnpm bench:load --kit collectathon --network 20000:40 --runs 5` and `pnpm bench:load --kit minimal --network 20000:40 --runs 5` — Evidence: pending.
+- [ ] AC-4 [local]: A fresh visual judge rates the first uncovered frame `NEUTRAL` or `IMPROVEMENT` against current `develop` (two headed WebGPU runs per arm, zero black frames or unsettled exposure). proof: visual judge on headed `--browser-recipe webgpu` launch captures of `collectathon` and `platformer` — Evidence: pending.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+| --- | --- | --- | --- |
+| Inline DOM boot splash & worker progress | `web-brand.ts` `transformIndexHtml` → `worker-page.ts` ← `worker.ts` → `templates/*/src/render/loading.ts` | Replaces blank `bg-ink` + ~147 ms per-frame 3D cover on web; native keeps 3D cover (`canvasCover` override) | AC-1, AC-4 |
+| `t=0` manifest preload & lazy KTX2Loader | `web-brand.ts` `withEnginePreload` + `game-startup.ts:160-250` + `assets.ts:1085-1096` | Replaces post-renderer manifest start and eager JS `KTX2Loader` boot await on owned engine | AC-2, AC-3 |
+| Dirty-tracked `afterHolds` & tightened gate frames | `startup-readiness.ts:104`, `game-startup.ts:89,435-437`, `game-frame-loop.ts:908` | Replaces unconditional 2nd warmup and 5+2+3 frame delays on hardware GPUs | AC-3, AC-4 |
+
+## Execution Phases
+
+#### Phase 1: Zero-JS HTML/CSS boot splash and worker progress handoff
+
+**Status:** NOT STARTED
+**Files:** `packages/create-threenative/src/web-brand.ts`, `packages/core/src/worker.ts`, `packages/create-threenative/templates/*/src/worker-page.ts`, `packages/create-threenative/templates/*/src/render/loading.ts`, `packages/create-threenative/__tests__/web-brand.spec.ts`, `packages/core/__tests__/worker.spec.ts`.
+**Implementation:** Inject inline `#tn-boot-splash` HTML and critical CSS in `transformIndexHtml` using the project's configured `bootSplash` / palette colors. Add `tn-worker-progress` and `tn-worker-revealed` outbound messages in `worker.ts` driving the DOM bar from `worker-page.ts` and removing the splash on reveal. Skip building 3D `CanvasLayer` cover meshes in `loading.ts` when a DOM splash is active (`loading.canvasCover: true` opts back in; native hosts without DOM keep the 3D cover automatically).
+- [ ] Inject inline `#tn-boot-splash` markup/CSS in `web-brand.ts` and drive/dismiss it from `worker.ts` + `worker-page.ts` progress messages. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/worker.spec.ts`
+- [ ] Update template `loading.ts` + `scaffold.spec.ts` fingerprints so web builds skip the per-frame 3D cover while native hosts retain it (`loading.canvasCover` override works). proof: `pnpm exec vitest run packages/create-threenative/__tests__/scaffold.spec.ts` and `pnpm native:verify:desktop`
+
+#### Phase 2: Parallelize `t = 0 ms` preloads and remove serial `compressedTextures.ready` boot stall
+
+**Status:** NOT STARTED
+**Files:** `packages/create-threenative/src/web-brand.ts`, `packages/core/src/game-startup.ts`, `packages/core/src/assets.ts`, `packages/core/__tests__/game.spec.ts`, `packages/core/__tests__/assets-cache.spec.ts` (and related `assets*.spec.ts`).
+**Implementation:** Extend `withEnginePreload` (`web-brand.ts:219-266`) to preload `assets.manifest.json` (or inline it for manifests ≤64 KB when `assets.manifest.json` exists in bundle/public) right at page parse. In `game-startup.ts:160-251`, start manifest prefetching concurrently with `await createRenderer(...)`, and omit awaiting `assets.compressedTextures.ready` at boot when running on the owned Wasm engine unless raw ASTC validation or `engine: "threejs"` requires JS `KTX2Loader`.
+- [ ] Preload/inline `assets.manifest.json` in `web-brand.ts` and overlap manifest loading with `createRenderer()` in `game-startup.ts`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/game.spec.ts`
+- [ ] Skip eager `KTX2Loader.js` dynamic import and `compressedTextures.ready` boot wait on the owned Wasm engine while preserving lazy detection for standalone `.ktx2` textures and `engine: "threejs"`. proof: `pnpm exec vitest run packages/core/__tests__/assets*.spec.ts`
+
+#### Phase 3: Trim artificial startup-readiness waits and skip redundant `afterHolds` warmups
+
+**Status:** NOT STARTED
+**Files:** `packages/core/src/startup-readiness.ts`, `packages/core/src/game-startup.ts`, `packages/core/src/game-frame-loop.ts`, `packages/core/src/warmup.ts`, `packages/core/__tests__/startup-readiness.spec.ts`.
+**Implementation:** Record a scene shader/material/compute version before `startup.hold()` executes so `afterHolds()` (`game-startup.ts:435-437`) skips `warmUpSceneWithCompletion` + `onSubmittedWorkDone()` when no new materials or compute nodes were attached. Tighten `STARTUP_STABLE_FRAMES` (`startup-readiness.ts:104`) from 5 to 2 on non-software GPUs and `STARTUP_HANDOFF_FRAMES` (`game-startup.ts:89`) from 3 to 1 when `rendererWorldPresented` is verified, then benchmark `collectathon` and `minimal`.
+- [ ] Skip `afterHolds()` warm-up when no new materials/compute nodes joined during holds and lower hardware-GPU gate waits (`STARTUP_STABLE_FRAMES` 5 → 2, `STARTUP_HANDOFF_FRAMES` 3 → 1). proof: `pnpm exec vitest run packages/core/__tests__/startup-readiness.spec.ts packages/core/__tests__/game.spec.ts`
+- [ ] Qualify cold/repeat load times and visual stability on `collectathon` (benefit) and `minimal` (control) via `pnpm bench:load` and visual judge (AC-1 through AC-4). proof: `pnpm bench:load --kit collectathon --network 20000:40 --runs 5` and `pnpm bench:load --kit minimal --network 20000:40 --runs 5`
