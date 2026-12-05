@@ -1258,7 +1258,7 @@ private:
          *  mean the view and its sampler stay valid, so no bind group and no recorded bundle has to change. */
         struct Key {
             uint32_t width = 0, height = 0, depth = 1;
-            uint32_t levels = 1;
+            uint32_t levels = 1, mipBase = 0;
             uint32_t texelBytes = 4;  // of `format`: what the create path allocates
             WGPUTextureFormat format = WGPUTextureFormat_Undefined;
             WGPUTextureUsage usage = WGPUTextureUsage_None;
@@ -1273,7 +1273,7 @@ private:
             double anisotropy = 0;
             [[nodiscard]] bool operator==(const Key& other) const {
                 return kind == other.kind && width == other.width && height == other.height && depth == other.depth &&
-                       levels == other.levels && format == other.format && usage == other.usage && array == other.array &&
+                       levels == other.levels && mipBase == other.mipBase && format == other.format && usage == other.usage && array == other.array &&
                        cube == other.cube && volume == other.volume &&
                        wrapS == other.wrapS && wrapT == other.wrapT && wrapR == other.wrapR &&
                        magFilter == other.magFilter && minFilter == other.minFilter && anisotropy == other.anisotropy;
@@ -1297,7 +1297,7 @@ private:
     /** The key `texture` would be created with, from the descriptor its kind needs. */
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
-    void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels);
+    void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels, uint32_t mipBase);
     /** Creates a material texture, counting the bytes it allocates as GpuResources counts its own. */
     WGPUTexture createMaterialTexture(const MaterialTexture::Key& key);
     /** Writes `texture`'s pixels into `destination` and regenerates the mip chain it was created with. */

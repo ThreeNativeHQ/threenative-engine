@@ -181,6 +181,15 @@ describe("browser texture sources", () => {
       ["mipmaps.0.data", Array.from(fine)],
       ["needsUpdate", true],
     ]);
+    (mipmaps[0] as { data: Uint8Array | null }).data = null;
+    texture.needsUpdate = true;
+    (mipmaps[0] as { data: Uint8Array | null }).data = fine;
+    texture.needsUpdate = true;
+    expect(writes.slice(3).map(([, field]) => field)).toEqual([
+      "needsUpdate",
+      "mipmaps.0.data",
+      "needsUpdate",
+    ]);
   });
 
   it("reads a canvas through its 2D context when built and again on needsUpdate", () => {

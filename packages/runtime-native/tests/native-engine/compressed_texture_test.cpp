@@ -230,6 +230,35 @@ void finerLevelWritesInPlace() {
     CHECK(a[0] < 25);                  // the black coarse level, not the red one
     CHECK(b[0] > 230 && b[1] < 25);    // the finer red level is sampled
     CHECK(uploaded == 2 * 2 * 16);     // level 0 alone: no re-create, no rewrite of level 1
+
+    const uint64_t fullId = map->ident.value();
+    const uint64_t aliasId = alias->ident.value();
+    const uint64_t beforeTrim = renderer.textureUploadBytes();
+    CHECK(map->trimStreamedMipTail(1));
+    CHECK(alias->trimStreamedMipTail(1));
+    CHECK(map->ident.value() != fullId && alias->ident.value() != aliasId);
+    CHECK(map->mipAllocationBase() == 1 && alias->residentLevel() == 1);
+    const auto trimmed = drawn(renderer, events, alias);
+    CHECK(trimmed.size() == fine.size());
+    if (trimmed.size() != fine.size()) return;
+    CHECK(trimmed[(4 * 8 + 4) * 4] < 25);
+    const uint64_t trimmedBytes = renderer.textureUploadBytes() - beforeTrim;
+    CHECK(trimmedBytes == 16);
+    const uint64_t beforeRestore = renderer.textureUploadBytes();
+    map->writeMipLevel(0, red->mipmaps[0].data);
+    const auto restored = drawn(renderer, events, alias);
+    CHECK(restored == fine);
+    std::printf("TN_TEST_TEXTURE_POOL {\"promotedBytes\":%llu,\"trimmedBytes\":%llu,\"restoredBytes\":%llu,\"restoredMatches\":%s}\n",
+                static_cast<unsigned long long>(uploaded), static_cast<unsigned long long>(trimmedBytes),
+                static_cast<unsigned long long>(renderer.textureUploadBytes() - beforeRestore),
+                restored == fine ? "true" : "false");
+
+    Texture tinyTail;
+    tinyTail.width = tinyTail.height = 64;
+    tinyTail.allocateMipmaps(kTextureBC7Format, 7);
+    tinyTail.writeMipLevel(6, std::vector<uint8_t>(16, 0));
+    CHECK(tinyTail.trimStreamedMipTail(1));
+    CHECK(tinyTail.residentLevel() == 6 && tinyTail.mipAllocationBase() == 4);
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.

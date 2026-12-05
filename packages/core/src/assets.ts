@@ -101,6 +101,11 @@ export interface IAssetLoaderOptions {
    * mips draw.
    */
   readonly streamTextures?: boolean;
+  /**
+   * Byte budget for camera-driven compressed mip allocations. Coarse tails stay resident and
+   * explicit whole-file loads can exceed the budget. Absent keeps the in-place allocation path.
+   */
+  readonly texturePoolBytes?: number;
 }
 
 /** Tracks which external images the coarse parse already opened. */
@@ -257,7 +262,10 @@ interface ITrackedTexture extends IStreamedTextureStream {
   readonly mips?: CompressedTexture["mipmaps"];
   readonly native: boolean;
   readonly decode?: (bytes: Uint8Array) => Promise<Texture>;
+  readonly tail: number;
   resident: number;
+  lastVisible?: number;
+  pendingPoolBytes?: number;
   pending?: Promise<void>;
 }
 
@@ -1049,19 +1057,35 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       "TN_ASSETS_STREAM_MESHES_OFF: assets.streamMeshes is false; every model loads whole.",
     );
   const streamTextures = options.streamTextures !== false;
+  const texturePoolBytes = options.texturePoolBytes;
+  if (
+    texturePoolBytes !== undefined &&
+    (!Number.isSafeInteger(texturePoolBytes) || texturePoolBytes < 0)
+  )
+    throw new RangeError("assets.texturePoolBytes must be a nonnegative safe integer");
   if (!streamTextures)
     console.info(
       "TN_ASSETS_STREAM_TEXTURES_OFF: assets.streamTextures is false; every KTX2 texture loads whole, a model's and a standalone texture()'s.",
     );
   // What the texture streaming kept off the first-play path, read from the console as TN_STREAMING_POOL.
-  const pool = { files: 0, fullBytes: 0, ranged: 0, residentBytes: 0, upgraded: 0 };
+  const pool = { files: 0, fullBytes: 0, ranged: 0, residentBytes: 0, upgraded: 0, demoted: 0 };
   let poolTimer: ReturnType<typeof setTimeout> | undefined;
   const reportPool = (): void => {
     clearTimeout(poolTimer);
     poolTimer = setTimeout(() => {
       poolTimer = undefined;
+      const budget =
+        texturePoolBytes === undefined
+          ? {}
+          : {
+              texturePoolBytes,
+              allocatedMipBytes: [...activeMips].reduce(
+                (sum, entry) => sum + mipBytes(entry, entry.resident),
+                0,
+              ),
+            };
       console.info(
-        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, deferredBytes: pool.fullBytes - pool.residentBytes })}`,
+        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, ...budget, deferredBytes: pool.fullBytes - pool.residentBytes })}`,
       );
     }, 2000);
   };
@@ -1235,6 +1259,56 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
    * with the whole file, which is decoded whole and kept: one transfer, nothing fetched twice.
    */
   const activeMips = new Set<ITrackedTexture>();
+  const liveCopies = (entry: ITrackedTexture): Texture[] => {
+    const copies: Texture[] = [];
+    for (const ref of entry.copies) {
+      const copy = ref.deref();
+      if (copy === undefined || disposed.textures.has(copy)) entry.copies.delete(ref);
+      else copies.push(copy);
+    }
+    return copies;
+  };
+  const mipBytes = (entry: ITrackedTexture, count: number): number => {
+    const { pixelWidth, pixelHeight } = entry.index;
+    let base = entry.levelCount - count;
+    // WebGPU requires a block-aligned base extent on the owned compressed path.
+    while (
+      entry.native &&
+      base > 0 &&
+      ((pixelWidth >> base) % 4 ||
+        (pixelHeight >> base) % 4 ||
+        pixelWidth >> base < 4 ||
+        pixelHeight >> base < 4)
+    )
+      base -= 1;
+    let bytes = 0;
+    for (let level = base; level < entry.levelCount; level += 1) {
+      const w = Math.max(1, pixelWidth >> level);
+      const h = Math.max(1, pixelHeight >> level);
+      bytes += Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+    }
+    return bytes * liveCopies(entry).length;
+  };
+  const resizeMipTail = (entry: ITrackedTexture): void => {
+    const base = entry.levelCount - entry.tail;
+    for (const level of entry.mips?.slice(0, base) ?? [])
+      level.data = null as unknown as Uint8Array;
+    for (const copy of liveCopies(entry)) {
+      if (entry.native) {
+        const native = copy as Texture & { tnTrimStreamedMipTail(levels: number): boolean };
+        if (!native.tnTrimStreamedMipTail(entry.tail))
+          throw new Error("Cannot shrink the streamed texture");
+        if (entry.mips !== undefined) copy.needsUpdate = true;
+      } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
+        const mipmaps = entry.mips.slice(base);
+        copy.dispose();
+        copy.mipmaps = mipmaps;
+        copy.image = { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width };
+        copy.needsUpdate = true;
+      }
+    }
+    entry.resident = entry.tail;
+  };
   const loadStreamedKtx2 = async (url: string): Promise<Texture> => {
     const shared = await ktx2Decoder(url);
     const opened = textureStream(url);
@@ -1288,9 +1362,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       mips,
       native,
       resident: stream.residentLevels,
+      tail: stream.residentLevels,
       stream: opened,
       url,
     };
+    if (texturePoolBytes !== undefined && native) resizeMipTail(entry);
     streamedTextures.set(texture, entry);
     activeMips.add(entry);
     return texture;
@@ -1301,6 +1377,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     if (uris === undefined || !resident.active?.size) return [];
     const entries = new Map<string, ITrackedTexture>();
     const rejected = new Set<string>();
+    const seen = new WeakSet<Texture>();
     for (const mesh of meshesOf(model)) {
       forEachMaterialTexture(mesh, (texture) => {
         const native = texture as IStreamedModelTexture;
@@ -1327,6 +1404,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             levelCount: index.levelCount,
             native: true,
             resident: native.tnResidentMipCount,
+            tail: native.tnResidentMipCount,
             stream: Promise.resolve(stream),
             url: uri,
           };
@@ -1336,7 +1414,10 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
           rejected.add(key);
           return;
         }
-        if (!streamedTextures.has(texture)) entry.copies.add(new WeakRef(texture));
+        if (!streamedTextures.has(texture) && !seen.has(texture)) {
+          entry.copies.add(new WeakRef(texture));
+          seen.add(texture);
+        }
       });
     }
     const attached: ITrackedTexture[] = [];
@@ -1345,6 +1426,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         continue;
       resident.inPlace?.add(key);
       attached.push(entry);
+      if (texturePoolBytes !== undefined) resizeMipTail(entry);
       activeMips.add(entry);
       for (const ref of entry.copies) {
         const texture = ref.deref();
@@ -1360,7 +1442,44 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   const mipBounds = new Sphere();
   const mipFrustum = new Frustum();
   const mipProjection = new Matrix4();
-  const promoteMip = (entry: ITrackedTexture): Promise<void> | undefined => {
+  const reservePool = (
+    entry: ITrackedTexture,
+    visible: ReadonlyMap<ITrackedTexture, number>,
+  ): boolean => {
+    if (texturePoolBytes === undefined) return true;
+    const growth = mipBytes(entry, entry.resident + 1) - mipBytes(entry, entry.resident);
+    if (growth === 0) return true;
+    let bytes = growth;
+    const evictable: ITrackedTexture[] = [];
+    for (const tracked of activeMips) {
+      bytes += mipBytes(tracked, tracked.resident) + (tracked.pendingPoolBytes ?? 0);
+      if (
+        tracked !== entry &&
+        !visible.has(tracked) &&
+        !tracked.pending &&
+        tracked.resident > tracked.tail
+      )
+        evictable.push(tracked);
+    }
+    evictable.sort((a, b) => (a.lastVisible ?? 0) - (b.lastVisible ?? 0));
+    const victims: ITrackedTexture[] = [];
+    for (const tracked of evictable) {
+      if (bytes <= texturePoolBytes) break;
+      bytes -= mipBytes(tracked, tracked.resident) - mipBytes(tracked, tracked.tail);
+      victims.push(tracked);
+    }
+    if (bytes > texturePoolBytes) return false;
+    for (const tracked of victims) {
+      resizeMipTail(tracked);
+      pool.demoted += 1;
+    }
+    entry.pendingPoolBytes = growth;
+    return true;
+  };
+  const promoteMip = (
+    entry: ITrackedTexture,
+    visible?: ReadonlyMap<ITrackedTexture, number>,
+  ): Promise<void> | undefined => {
     if (entry.pending !== undefined) return entry.pending;
     if (!activeMips.has(entry)) return;
     const index = entry.levelCount - entry.resident - 1;
@@ -1372,6 +1491,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     const rangeEnd = level.byteOffset + level.byteLength;
     const reserved = 3 * rangeEnd + 4 * width * height;
     if (inFlightMipBytes + reserved > maxTempMemoryBytes) return;
+    if (visible !== undefined && !reservePool(entry, visible)) return;
     inFlightMipBytes += reserved;
     entry.pending = entry.stream
       .then((stream) => stream.readMipRange(index, index + 1))
@@ -1389,11 +1509,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             encoded[0] = index;
             encoded.set(bytes, 1);
           }
-          for (const ref of entry.copies) {
-            const copy = ref.deref();
-            if (copy === undefined || disposed.textures.has(copy)) {
-              entry.copies.delete(ref);
-            } else if (encoded !== undefined) {
+          for (const copy of liveCopies(entry)) {
+            if (encoded !== undefined) {
               (copy as IStreamedModelTexture).tnStreamKtx2Mip = encoded;
             } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
               copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
@@ -1408,7 +1525,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             pool.residentBytes += level.byteLength;
             if (entry.resident === entry.levelCount) pool.upgraded += 1;
           }
-          if (entry.resident === entry.levelCount) activeMips.delete(entry);
+          if (texturePoolBytes === undefined && entry.resident === entry.levelCount)
+            activeMips.delete(entry);
           reportPool();
         } finally {
           decoded?.dispose();
@@ -1420,12 +1538,13 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       })
       .finally(() => {
         entry.pending = undefined;
+        entry.pendingPoolBytes = undefined;
         inFlightMipBytes -= reserved;
       });
     return entry.pending;
   };
   const finishMips = async (entry: ITrackedTexture): Promise<void> => {
-    while (activeMips.has(entry)) {
+    while (entry.resident < entry.levelCount && activeMips.has(entry)) {
       const previous = entry.resident;
       const pending = promoteMip(entry);
       if (pending === undefined) {
@@ -1460,7 +1579,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       if (!(object instanceof Mesh)) return;
       forEachMaterialTexture(object, (texture) => {
         const entry = streamedTextures.get(texture);
-        if (entry === undefined || entry.pending || !activeMips.has(entry)) return;
+        if (entry === undefined || !activeMips.has(entry)) return;
         if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
         const bounds = object.geometry.boundingSphere;
         if (bounds == null) return;
@@ -1477,8 +1596,9 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       });
     });
     for (const [entry, target] of [...wanted].sort((a, b) => b[1] - a[1])) {
+      entry.lastVisible = nextMipScan;
       if (target <= entry.resident) continue;
-      void promoteMip(entry);
+      void promoteMip(entry, wanted);
     }
   };
 

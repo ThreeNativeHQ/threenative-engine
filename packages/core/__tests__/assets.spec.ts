@@ -1179,6 +1179,92 @@ describe("IAssetLoader compressed textures", () => {
     assets.dispose();
   });
 
+  it("keeps the current mip when the next level's staging reservation exceeds 50 MB", async () => {
+    const host = ktx2Host(wholeKtx2(4096, 13, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.z = -2;
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const scan = () => {
+      clock += 101;
+      assets.updateTextureMips?.(mesh, camera, 8192);
+    };
+    for (const size of [512, 1024, 2048]) {
+      scan();
+      await vi.waitFor(() => expect(texture.image.width).toBe(size));
+    }
+    const reads = host.ranges.length;
+    scan();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.ranges).toHaveLength(reads);
+    expect(texture.image.width).toBe(2048);
+    assets.dispose();
+  });
+
+  it("demotes the least recently visible texture before promoting another within the pool", async () => {
+    const file = wholeKtx2(2048, 12, 0);
+    const rock = ktx2Host(file, { ranges: true });
+    const stone = ktx2Host(file, { ranges: true });
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json"))
+        return manifestResponse({
+          version: 1,
+          entries: { "rock.png": { output: "rock.ktx2" }, "stone.png": { output: "stone.ktx2" } },
+        });
+      return (url.endsWith("/stone.ktx2") ? stone : rock).read(input, init);
+    });
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+      texturePoolBytes: 450_000,
+    });
+    const a = (await assets.texture("rock.png")) as CompressedTexture;
+    const b = (await assets.texture("stone.png")) as CompressedTexture;
+    const width = a.image.width;
+    expect(b.image.width).toBe(width);
+    const scene = new Group();
+    const meshes = [a, b].map((map) => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+    scene.add(...meshes);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const show = (visible: number) => {
+      clock += 101;
+      meshes.forEach((mesh, i) => mesh.position.set(i === visible ? 0 : 100, 0, -2));
+      scene.updateMatrixWorld(true);
+      assets.updateTextureMips?.(scene, camera, 2048);
+    };
+    show(0);
+    await vi.waitFor(() => expect(a.image.width).toBe(width * 2));
+    show(1);
+    await vi.waitFor(() => expect(b.image.width).toBe(width * 2));
+    expect(a.image.width).toBe(width);
+    show(0);
+    await vi.waitFor(() => expect(a.image.width).toBe(width * 2));
+    expect(b.image.width).toBe(width);
+    expect(rock.ranges).toHaveLength(2); // demotion keeps the downloaded bytes available
+    assets.dispose();
+  });
+
   it("refines a glTF model's existing material texture without parsing the model again", async () => {
     const uri = "/assets/shared/images/atlas.ktx2";
     const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });

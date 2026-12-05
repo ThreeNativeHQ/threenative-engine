@@ -2145,7 +2145,8 @@
         "options.cache?: boolean",
         "options.backgroundFill?: boolean",
         "options.streamMeshes?: boolean",
-        "options.streamTextures?: boolean"
+        "options.streamTextures?: boolean",
+        "options.texturePoolBytes?: number"
       ],
       "signature": "export function createAssetLoader(options: IAssetLoaderOptions = { … }",
       "situations": [

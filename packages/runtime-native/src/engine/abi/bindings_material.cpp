@@ -810,6 +810,12 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
     };
     b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
     b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
+    b.methods["tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
+        const double keep = optional(args, 0, 0);
+        if (!(keep >= 1 && keep <= 32) || std::floor(keep) != keep)
+            throw Unsupported{"tnTrimStreamedMipTail requires a positive mip count"};
+        return Value::of(as<Texture>(self)->trimStreamedMipTail(uint32_t(keep)));
+    };
     b.getters["name"] = [](void* self) { return string(as<Texture>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};

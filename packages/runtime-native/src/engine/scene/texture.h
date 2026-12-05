@@ -61,6 +61,8 @@ class TextureId {
     TextureId& operator=(const TextureId&) { return *this; }
     ~TextureId() { retire(value_); }
     [[nodiscard]] uint64_t value() const { return value_; }
+    /** Drop the allocations for a pooled image, including those held by an offscreen renderer. */
+    void renew() { retire(std::exchange(value_, next())); }
     /**
      * A renderer's subscription to retirements. Every watcher sees every id: a texture can be cached
      * by several renderers (the main one, a sibling pass, the probe capture renderer), and the first
@@ -156,6 +158,7 @@ struct TextureSource {
     /** Bit n: level n was written by `writeMipLevel`, so a renderer can upload that level alone. */
     uint32_t writtenLevels = 0;
     uint32_t streamedMipVersion = 0;
+    bool compactMipChain = false;
     uint32_t width = 0, height = 0, depth = 1, version = 0;
     std::shared_ptr<const ExternalImage> external;
     /** three's `source.dataReady`: false when the texels are written on the GPU (copyTextureToTexture), so none are uploaded or held. */
@@ -287,6 +290,26 @@ public:
         if (imageSource->streamedMipVersion != 0) ++imageSource->streamedMipVersion;
         needsUpdate();
     }
+    /** Keep the mip tail and replace the GPU allocation on demand with its smaller extent. */
+    bool trimStreamedMipTail(uint32_t keep) {
+        const uint32_t count = uint32_t(mipmaps.size());
+        if (!compressed() || keep == 0 || keep > count || count - keep < residentLevel()) return false;
+        const uint32_t base = count - keep;
+        for (uint32_t level = 0; level < base; ++level) std::vector<uint8_t>().swap(mipmaps[level].data);
+        imageSource->writtenLevels &= ~((1u << base) - 1u);
+        imageSource->compactMipChain = true;
+        ++imageSource->streamedMipVersion;
+        ident.renew();
+        return true;
+    }
+
+    /** WebGPU's compressed allocation starts at a mip whose extent is block aligned. */
+    [[nodiscard]] uint32_t mipAllocationBase() const {
+        uint32_t base = imageSource->compactMipChain ? residentLevel() : 0;
+        while (base != 0 && (std::max(1u, width >> base) % 4 || std::max(1u, height >> base) % 4)) --base;
+        return base;
+    }
+
     /** The finest level that holds blocks: the base of the sampled view. */
     [[nodiscard]] uint32_t residentLevel() const {
         uint32_t level = uint32_t(imageSource->mipmaps.size());
