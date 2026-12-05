@@ -1307,8 +1307,10 @@ private:
         void release();
     };
     friend class GraphCompute;
-    const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false);
-    const MaterialTexture* pendingTexturePlaceholder(bool normal);
+    /** `clear`: a pending map of an alpha-tested or blended material samples transparent, so it draws nothing. */
+    const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false,
+                                           bool clear = false);
+    const MaterialTexture* pendingTexturePlaceholder(bool normal, bool clear);
     /** The key `texture` would be created with, from the descriptor its kind needs. */
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
@@ -1535,7 +1537,7 @@ private:
     struct MaterialTextureStore {
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
-        std::array<MaterialTexture, 2> placeholders;
+        std::array<MaterialTexture, 3> placeholders;  // white, flat normal, transparent
         std::array<std::shared_ptr<TextureUploadSlot>, 4> uploadSlots;
         std::vector<uint8_t> uploadRowPadding;
         std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id

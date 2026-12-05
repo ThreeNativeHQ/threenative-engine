@@ -623,8 +623,8 @@ void Renderer::remapTextureUploadBuffers() {
     textureUploadsToRemap_.clear();
 }
 
-const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal) {
-    MaterialTexture& placeholder = textures_->placeholders[normal ? 1 : 0];
+const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal, bool clear) {
+    MaterialTexture& placeholder = textures_->placeholders[normal ? 1 : clear ? 2 : 0];
     if (placeholder.view) return &placeholder;
     MaterialTexture::Key key;
     key.width = key.height = 1;
@@ -636,8 +636,9 @@ const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal
         placeholder.release();
         throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: pending texture placeholder allocation failed");
     }
-    constexpr std::array<uint8_t, 4> white{255, 255, 255, 255}, flatNormal{128, 128, 255, 255};
-    const auto& bytes = normal ? flatNormal : white;
+    // White is glTF's neutral: no texture samples 1.0, so the material's factors alone show.
+    constexpr std::array<uint8_t, 4> white{255, 255, 255, 255}, flatNormal{128, 128, 255, 255}, transparent{0, 0, 0, 0};
+    const auto& bytes = normal ? flatNormal : clear ? transparent : white;
     WGPUImageCopyTexture_Compat image = {};
     image.texture = placeholder.texture;
     image.aspect = WGPUTextureAspect_All;
@@ -654,7 +655,8 @@ const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal
     return &placeholder;
 }
 
-const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal) {
+const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal,
+                                                           bool clear) {
     // A render target's texture is that target's last render, borrowed from its own renderer; every other
     // texture answers from its own record below. Ask the weak_ptr which one this is before locking it: a
     // texture that never had a target holds no control block, and that is the shape most draws sample (FM3).
@@ -896,7 +898,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         textures_->pendingUploads.insert(id);
     else
         textures_->pendingUploads.erase(id);
-    if (allowDeferred && record.texture && !record.view) return pendingTexturePlaceholder(normal);
+    if (allowDeferred && record.texture && !record.view) return pendingTexturePlaceholder(normal, clear);
     if (record.sampler != nullptr) return &record;
     WGPUSamplerDescriptor sampler = {};
     if (key.kind == MaterialTexture::kDepth) {

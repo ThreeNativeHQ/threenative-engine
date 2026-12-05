@@ -224,4 +224,63 @@ describe("gltfOf loader thread", () => {
     expect(model?.animations).toHaveLength(1);
     expect(model?.scenes).toHaveLength(2);
   });
+
+  it("polls the ticket where Atomics.waitAsync is missing instead of parsing on the main thread", async () => {
+    const heap = new Uint8Array(new SharedArrayBuffer(1024));
+    const words = new Int32Array(heap.buffer);
+    let next = 8;
+    const calls: string[] = [];
+    const abi = {
+      HEAPU8: heap,
+      lengthBytesUTF8: (text: string) => text.length,
+      stringToUTF8: () => {},
+      UTF8ToString: () => "",
+      _tnw_web_load_error: () => 0,
+      _tnw_web_gltf_files_clear: () => 0,
+      _tnw_web_gltf_file: () => 0,
+      _tnw_web_load_gltf: () => {
+        calls.push("sync");
+        return 1;
+      },
+      _tnw_web_load_gltf_begin: () => {
+        calls.push("begin");
+        return 7;
+      },
+      _tnw_web_load_gltf_completion: () => 4,
+      _tnw_web_load_gltf_done: () => Atomics.load(words, 1),
+      _tnw_web_load_gltf_finish: (
+        _c: number,
+        _ticket: number,
+        out: number,
+        _cap: number,
+        count: number,
+        scenes: number,
+      ) => {
+        calls.push("finish");
+        new DataView(heap.buffer).setUint32(count, 1, true);
+        new DataView(heap.buffer).setUint32(scenes, 1, true);
+        return out > 0 ? 0 : 1;
+      },
+    };
+    const waitAsync = Object.getOwnPropertyDescriptor(Atomics, "waitAsync");
+    Reflect.deleteProperty(Atomics, "waitAsync");
+    try {
+      const gltf = gltfOf(abi as never, 1, {
+        alloc: (size: number) => {
+          const pointer = next;
+          next += Math.max(8, size);
+          return pointer;
+        },
+        keyOf: (pointer) => ({ pointer }) as never,
+        scoped: (work) => work(),
+      });
+      const loading = gltf.loadGltfAsync?.(new Uint8Array(16));
+      expect(loading).toBeInstanceOf(Promise);
+      setTimeout(() => Atomics.store(words, 1, 1), 10);
+      await loading;
+      expect(calls).toEqual(["begin", "finish"]);
+    } finally {
+      if (waitAsync !== undefined) Object.defineProperty(Atomics, "waitAsync", waitAsync);
+    }
+  });
 });

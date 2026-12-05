@@ -77,10 +77,12 @@ std::vector<uint8_t> readPixels(Renderer& renderer, EventQueue& events) {
     return out;
 }
 
-std::vector<uint8_t> drawn(Renderer& renderer, EventQueue& events, const std::shared_ptr<const Texture>& map) {
+std::vector<uint8_t> drawn(Renderer& renderer, EventQueue& events, const std::shared_ptr<const Texture>& map,
+                           float alphaTest = 0) {
     renderer.setSize(8, 8);
     const Plane plane;
     shader::StandardMaterial material;
+    material.alphaTest = alphaTest;
     DrawItem item;
     item.key = item.id = 1;
     item.kind = MaterialKind::Basic;
@@ -377,6 +379,21 @@ void finerLevelWritesInPlace() {
           afterCommit[(4 * 8 + 4) * 4 + 1] < 25);
     CHECK(renderer.textureUploadBytes() - beforeRgba == rgba->data.size());
     CHECK(renderer.uploadBytesPerFrame() == rgba->data.size() - rgbaFirst && renderer.uploadQueueDepth() == 0);
+
+    // A pending map of an alpha-tested material samples transparent: a foliage card draws nothing, not a white quad.
+    auto masked = std::make_shared<Texture>();
+    masked->width = masked->height = 2048;
+    masked->generateMipmaps = false;
+    masked->repeat.set(8.0 / masked->width, 8.0 / masked->height);
+    masked->data.resize(size_t(masked->width) * masked->height * 4, 255);
+    masked->needsUpdate();
+    renderer.setPresentationRevealed(true);
+    const auto maskedPending = drawn(renderer, events, masked, 0.5f);
+    CHECK(renderer.uploadQueueDepth() == 1);
+    CHECK(maskedPending.size() == fine.size() && maskedPending[(4 * 8 + 4) * 4 + 1] < 25);
+    renderer.setPresentationRevealed(false);
+    (void)drawn(renderer, events, masked, 0.5f);
+    CHECK(renderer.uploadQueueDepth() == 0);
 
     // More than four slice buffers are needed. Drain them during play, including a padded row pitch.
     auto padded = std::make_shared<Texture>();

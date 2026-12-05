@@ -8,6 +8,11 @@ namespace tn::engine {
 
 namespace {
 
+/** A map whose alpha the material reads: a pending upload samples transparent there, never an opaque quad. */
+bool maskedMap(const DrawItem& item) {
+    return item.transparent || (item.material != nullptr && (item.material->alphaTest > 0 || item.material->alphaHash));
+}
+
 bool extractInstanceLocalSphere(const DrawItem& drawn, Vector3& center, double& radius) {
     if (drawn.geometryBox && !drawn.geometryBox->isEmpty()) {
         drawn.geometryBox->getCenter(center);
@@ -4574,7 +4579,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture, !compilation);
         if (p.item->map) {
             if (p.item->background) backgroundCube(*p.item->map);
-            else materialTexture(*p.item->map, !compilation);
+            else materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item));
         }
         if (p.item->envMap) environment(*p.item->envMap);
         if (p.item->pmremMap) environment(*p.item->pmremMap);
@@ -4635,7 +4640,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         std::array<const MaterialTexture*, shader::kPbrMapCount> pbrTextures{};
         for (int k = 0; k < shader::kPbrMapCount; ++k)
             if (p.item->pbrMaps[k]) pbrTextures[k] = materialTexture(*p.item->pbrMaps[k], !compilation);
-        const MaterialTexture* map = p.item->map && !p.item->background ? materialTexture(*p.item->map, !compilation) : nullptr;
+        const MaterialTexture* map =
+            p.item->map && !p.item->background ? materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item)) : nullptr;
         const BackgroundCube* cube = p.item->background && p.item->map ? &backgroundCube(*p.item->map) : nullptr;
         const EnvironmentGpu* env = p.item->envMap ? &environment(*p.item->envMap) : nullptr;
         const EnvironmentGpu* pmrem = p.item->pmremMap ? &environment(*p.item->pmremMap) : nullptr;
