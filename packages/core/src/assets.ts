@@ -88,9 +88,11 @@ export interface IAssetLoaderOptions {
   readonly streamMeshes?: boolean;
   /**
    * Draw a streamed model's KTX2 textures with their resident mips first, and the whole files when
-   * they land (PRD-860). On by default; `false` is the named override, reported once as
-   * `TN_ASSETS_STREAM_TEXTURES_OFF`. It rides on `streamMeshes`: the coarse parse is where the
-   * resident mips draw.
+   * they land (PRD-860), and read a standalone `texture()` `.ktx2` through the same `Range` stream
+   * (PRD-963). On by default; `false` is the named override, reported once as
+   * `TN_ASSETS_STREAM_TEXTURES_OFF`, and then every texture — a model's and a standalone one's —
+   * loads whole. Inside a model it rides on `streamMeshes`: the coarse parse is where the resident
+   * mips draw.
    */
   readonly streamTextures?: boolean;
 }
@@ -153,6 +155,15 @@ export interface IKTX2LoaderLike {
     url: string,
     onLoad: (texture: Texture) => void,
     onProgress?: (event: ProgressEvent<EventTarget>) => void,
+    onError?: (error: unknown) => void,
+  ): unknown;
+  /**
+   * Decodes KTX2 bytes already on hand. `load` would fetch the file again, so a stream that read its
+   * own `Range` bytes decodes here and never re-downloads byte 0.
+   */
+  parse(
+    buffer: ArrayBuffer,
+    onLoad: (texture: Texture) => void,
     onError?: (error: unknown) => void,
   ): unknown;
   setTranscoderPath(path: string): unknown;
@@ -220,9 +231,43 @@ export interface ITextureOptions {
   readonly anisotropy?: number;
 }
 
+/**
+ * A standalone `.ktx2` that resolved on its resident mip tail, waiting for a camera mip pass: the
+ * retained stream the finer levels still live in, and the level count the file declares. `want` on
+ * that stream reads only the levels still missing, never byte 0 again.
+ */
+export interface IStreamedTextureStream {
+  readonly url: string;
+  readonly levelCount: number;
+  /** The retained `Range` stream behind the tail; the one reader of the levels still missing. */
+  readonly stream: Promise<IKtx2Stream>;
+}
+
+/** The standalone `.ktx2` textures still owing finer mips, by the texture the game holds. */
+const streamedTextures = new WeakMap<Texture, IStreamedTextureStream>();
+
+/**
+ * What a standalone `.ktx2` texture still owes, or undefined when it is whole (a host that ignored
+ * `Range` sent the whole file, or the game passed `streamTextures: false`). PRD-963 Phase 2's camera
+ * mip pass reads this to drive `stream.want()`; a game asks `assets.texture(path)` instead.
+ *
+ * ponytail: the tail is what draws until that pass lands. A texture already on the GPU cannot take
+ * finer levels in place: `KTX2Loader` allocates the levels it was handed, and both engines fix the
+ * level count at allocation (the owned engine's `allocateMipmaps`, three's `texStorage2D`). Phase 2
+ * closes it by building the chain at the file's full `levelCount` or adding a per-level transcode
+ * seam; until then `TN_STREAMING_POOL.deferredBytes` carries the bytes still owed, so no texture
+ * loses resolution silently.
+ */
+export function streamedTextureOf(texture: Texture): IStreamedTextureStream | undefined {
+  return streamedTextures.get(texture);
+}
+
 /** What `texture(path, options)` hands back: the cached instance untouched, or a configured copy. */
 function configuredTexture(texture: Texture, options: ITextureOptions): Texture {
   const copy = texture.clone();
+  // A configured copy is its own texture to the GPU, so the camera mip pass has to reach it too.
+  const streamed = streamedTextures.get(texture);
+  if (streamed !== undefined) streamedTextures.set(copy, streamed);
   copy.colorSpace = options.data === true ? NoColorSpace : SRGBColorSpace;
   if (options.wrap !== undefined) copy.wrapS = copy.wrapT = options.wrap;
   const { repeat } = options;
@@ -535,6 +580,16 @@ interface IResourceDisposalSets {
 
 function loadWith<T>(loader: LoaderLike<T>, url: string): Promise<T> {
   return new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+}
+
+/** Decodes KTX2 bytes a stream already read, through the shared loader's own parser. */
+function parseKtx2(loader: IKTX2LoaderLike, bytes: Uint8Array): Promise<Texture> {
+  // A tight copy: `parse` reads a whole buffer, and the stream's view may sit inside a larger one.
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  return new Promise<Texture>((resolve, reject) => loader.parse(buffer, resolve, reject));
 }
 
 /**
@@ -974,7 +1029,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   const streamTextures = options.streamTextures !== false;
   if (!streamTextures)
     console.info(
-      "TN_ASSETS_STREAM_TEXTURES_OFF: assets.streamTextures is false; every model texture loads whole.",
+      "TN_ASSETS_STREAM_TEXTURES_OFF: assets.streamTextures is false; every KTX2 texture loads whole, a model's and a standalone texture()'s.",
     );
   // What the texture streaming kept off the first-play path, read from the console as TN_STREAMING_POOL.
   const pool = { files: 0, fullBytes: 0, ranged: 0, residentBytes: 0, upgraded: 0 };
@@ -1108,7 +1163,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   };
   let loaderDisposed = false;
 
-  const loadCompiledKtx2 = async (url: string): Promise<Texture> => {
+  /** The shared decoder, or the named error saying why this build cannot decode compiled output. */
+  const ktx2Decoder = async (url: string): Promise<IKTX2LoaderLike> => {
     if (compressedTextures === undefined) {
       throw new Error(
         `TN_ASSETS_KTX2_NO_RENDERER: '${url}' is compiled compressed output; construct the asset loader with { renderer } so KTX2 support can be detected.`,
@@ -1120,13 +1176,45 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         `TN_ASSETS_KTX2_UNPROBED: '${url}' is compiled compressed output but the provided renderer exposes no support-detection surface (neither WebGPU features nor WebGL extensions).`,
       );
     }
-    const texture = await loadWith(shared, url);
+    return shared;
+  };
+
+  /** Raw ASTC 4x4 is refused by name, whichever way the bytes arrived. */
+  const assertAstcTexture = (shared: IKTX2LoaderLike, texture: Texture, url: string): void => {
     if (texture.format === RGBA_ASTC_4x4_Format && !hasAstcSupport(shared)) {
       texture.dispose();
       throw new Error(
         `TN_ASSETS_ASTC_UNSUPPORTED: '${url}' contains raw ASTC 4x4 but the renderer lacks ASTC texture-compression support.`,
       );
     }
+  };
+
+  /** One compiled `.ktx2` file, whole: what a lightmap and `streamTextures: false` take. */
+  const loadCompiledKtx2 = async (url: string): Promise<Texture> => {
+    const shared = await ktx2Decoder(url);
+    const texture = await loadWith(shared, url);
+    assertAstcTexture(shared, texture, url);
+    return texture;
+  };
+
+  /**
+   * PRD-963: the same file resolved on its resident mip tail. The retained stream reads the header,
+   * metadata and tail by `Range` and the parser decodes those bytes, so a 4096 px texture draws now
+   * instead of holding the load open for the whole file. A host that ignored `Range` answered 200
+   * with the whole file, which is decoded whole and kept: one transfer, nothing fetched twice.
+   */
+  const loadStreamedKtx2 = async (url: string): Promise<Texture> => {
+    const shared = await ktx2Decoder(url);
+    const opened = textureStream(url);
+    const stream = await opened;
+    const texture = await parseKtx2(shared, stream.file());
+    assertAstcTexture(shared, texture, url);
+    if (stream.ranged && stream.residentLevels < stream.index.levelCount)
+      streamedTextures.set(texture, {
+        levelCount: stream.index.levelCount,
+        stream: opened,
+        url,
+      });
     return texture;
   };
 
@@ -1855,10 +1943,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     texture: async (path, textureOptions) => {
       const texture = await cached("texture", path, async (url, priority) => {
         if (options.texture !== undefined) return options.texture(url);
-        // Compiled output carries the content-addressed extension: anything ending in .ktx2
-        // goes through the shared KTX2 loader, everything else stays on TextureLoader.
-        if (/\.ktx2$/iu.test(url)) {
-          return loadCompiledKtx2(url);
+        // Compiled output carries the content-addressed extension: anything ending in .ktx2 (a query
+        // or hash suffix included) goes through the shared KTX2 loader, everything else stays on
+        // TextureLoader.
+        if (/\.ktx2(?:$|[?#])/iu.test(url)) {
+          return streamTextures ? loadStreamedKtx2(url) : loadCompiledKtx2(url);
         }
         if (typeof createImageBitmap === "function") {
           const expected = await bytesOf(path);

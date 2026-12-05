@@ -25,9 +25,11 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAssetLoader } from "../src/assets.js";
+import { createAssetLoader, streamedTextureOf } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
+import type { IKtx2Stream } from "../src/texture-streaming.js";
+import { wholeKtx2 } from "./support/ktx2.js";
 
 function testCanvas(): HTMLCanvasElement {
   const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
@@ -1007,7 +1009,9 @@ describe("IAssetLoader compressed textures", () => {
         throw new Error("unexpected transcoder init");
       });
       const detect = vi.spyOn(KTX2Loader.prototype, "detectSupport");
-      const assets = createAssetLoader({ basePath: "/assets", renderer });
+      // This arm mocks `load`: opt out of streaming so the loader contract under test is the one
+      // reached. The streamed path is covered by its own real-parser tests below this block.
+      const assets = createAssetLoader({ basePath: "/assets", renderer, streamTextures: false });
       await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
       const request = assets.texture("raw.png");
       if (format === "astc") {
@@ -1050,12 +1054,149 @@ describe("IAssetLoader compressed textures", () => {
       onLoad?.(texture);
       return undefined;
     });
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      // Mocked `load`: the whole-file branch, which is what this asserts.
+      streamTextures: false,
+    });
     await expect(assets.texture("basis.png")).resolves.toBe(texture);
     expect(disposed).not.toHaveBeenCalled();
     assets.release("texture", "basis.png");
     expect(disposed).toHaveBeenCalledOnce();
   });
+
+  /**
+   * A host serving one compiled `.ktx2`: the whole file with `200` (a static server that ignores
+   * `Range`), or byte slices with `206` and a `content-range` when it honours it. Records the
+   * `range` header of every read of that file.
+   */
+  function ktx2Host(
+    bytes: Uint8Array,
+    options: { readonly ranges?: boolean; readonly output?: string } = {},
+  ) {
+    const ranges: (string | null)[] = [];
+    const output = options.output ?? "rock.a1b2c3d4.ktx2";
+    const read = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).endsWith("assets.manifest.json"))
+        return manifestResponse({ version: 1, entries: { "rock.png": { output } } });
+      const range = new Headers(init?.headers).get("range");
+      ranges.push(range);
+      const bounds = /^bytes=(\d+)-(\d+)$/u.exec(range ?? "");
+      if (options.ranges !== true || bounds === null) return new Response(bytes.slice());
+      const start = Number(bounds[1]);
+      const end = Math.min(Number(bounds[2]), bytes.byteLength - 1);
+      return new Response(bytes.slice(start, end + 1), {
+        status: 206,
+        headers: { "content-range": `bytes ${start}-${end}/${bytes.byteLength}` },
+      });
+    };
+    return { ranges, read };
+  }
+
+  /** The retained stream a standalone texture kept, or a failure naming the missing label. */
+  async function streamOf(texture: Texture): Promise<IKtx2Stream> {
+    const streamed = streamedTextureOf(texture);
+    if (streamed === undefined)
+      throw new Error("the texture kept no stream: it did not resolve on a mip tail");
+    return streamed.stream;
+  }
+
+  // PRD-963 Phase 1: a standalone `texture()` `.ktx2` resolves on the mip tail the first `Range`
+  // read brings, not on the whole file, and the retained stream is where its finer levels come from.
+  it("resolves a standalone .ktx2 on its resident mip tail and keeps the stream", async () => {
+    const bytes = wholeKtx2(2048, 12, 0);
+    const host = ktx2Host(bytes, { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const stream = await streamOf(texture);
+    const resident = stream.residentLevels;
+    // The tail is resident: fewer levels than the file holds, based on the finest one that arrived.
+    expect(stream.ranged).toBe(true);
+    expect(resident).toBeLessThan(12);
+    expect(texture.mipmaps).toHaveLength(resident);
+    expect(texture.image.width).toBe(2048 >> (12 - resident));
+    expect(texture.image.width).toBeLessThan(2048);
+    expect(streamedTextureOf(texture)?.levelCount).toBe(12);
+    expect(streamedTextureOf(texture)?.url).toBe("/assets/rock.a1b2c3d4.ktx2");
+    // One read ever touched byte 0; the finer levels come from the same stream, re-reading nothing.
+    expect(host.ranges.filter((range) => range?.startsWith("bytes=0-"))).toHaveLength(1);
+    expect(await stream.want(12)).toBeInstanceOf(Uint8Array);
+    expect(stream.residentLevels).toBe(12);
+    expect(host.ranges.filter((range) => range?.startsWith("bytes=0-"))).toHaveLength(1);
+    expect(host.ranges).toHaveLength(2);
+    // A configured copy is its own texture to the GPU, so the camera pass has to reach it too.
+    const copy = await assets.texture("rock.png", { repeat: 3, wrap: RepeatWrapping });
+    expect(copy).not.toBe(texture);
+    expect(streamedTextureOf(copy)).toBe(streamedTextureOf(texture));
+    expect(copy.repeat.x).toBe(3);
+    expect(copy.wrapS).toBe(RepeatWrapping);
+    assets.dispose();
+  });
+
+  // The control: a static host ignores `Range`. Its 200 carries the whole file in the one read the
+  // stream asks for, which is decoded whole and owed nothing — and a suffix must not change that.
+  it("keeps a 200 host's single transfer for a standalone .ktx2 with a suffix", async () => {
+    const bytes = wholeKtx2(256, 9, 0);
+    const host = ktx2Host(bytes, { output: "rock.a1b2c3d4.ktx2?v=2" });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    expect(texture.mipmaps).toHaveLength(9);
+    expect(texture.image.width).toBe(256);
+    expect(streamedTextureOf(texture)).toBeUndefined();
+    expect(host.ranges).toEqual(["bytes=0-65535"]);
+    assets.dispose();
+  });
+
+  // The ASTC probe is ours, not the decoder's: raw ASTC 4x4 arrives from the stream like any other
+  // KTX2 and has to be refused by name on a renderer three would happily build the texture for.
+  it.each([true, false])(
+    "probes a streamed standalone raw ASTC texture (supported: %s)",
+    async (astc) => {
+      const bytes = Uint8Array.from(Buffer.from(rawAstcFixtures[0]?.base64 ?? "", "base64"));
+      const host = ktx2Host(bytes, { output: "raw.ktx2" });
+      vi.stubGlobal("fetch", host.read);
+      const assets = createAssetLoader({
+        basePath: "/assets",
+        renderer: astc
+          ? {
+              hasFeature: (name: string) => name === "texture-compression-astc",
+              isWebGPURenderer: true,
+            }
+          : webglRenderer(S3TC),
+      });
+      await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+      const request = assets.texture("rock.png");
+      if (astc) {
+        const texture = (await request) as CompressedTexture;
+        expect(texture.format).toBe(RGBA_ASTC_4x4_Format);
+        expect(streamedTextureOf(texture)).toBeUndefined();
+      } else {
+        await expect(request).rejects.toThrow(/TN_ASSETS_ASTC_UNSUPPORTED:.*raw\.ktx2/u);
+      }
+      expect(host.ranges).toHaveLength(1);
+      assets.dispose();
+    },
+  );
 
   function astcFixture(required: boolean, fallback = true): string {
     return JSON.stringify({
@@ -1456,7 +1597,12 @@ describe("IAssetLoader compressed textures", () => {
       },
     );
     const detectSpy = vi.spyOn(KTX2Loader.prototype, "detectSupport");
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    // Mocked `load`: this counts support detections, not the stream (see the streamed tests above).
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      streamTextures: false,
+    });
 
     // Two distinct textures: both go through the loader, detection must still run once.
     await Promise.all([assets.texture("rock.png"), assets.texture("wall.png")]);
@@ -1542,7 +1688,12 @@ describe("IAssetLoader compressed textures", () => {
             }),
       ),
     );
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      // Mocked `load`: the shared instance is what this asserts, not the stream.
+      streamTextures: false,
+    });
     const shared = await assets.compressedTextures?.loader;
 
     await Promise.all([assets.texture("rock.png"), assets.model("b.glb")]);

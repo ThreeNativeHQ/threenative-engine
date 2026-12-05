@@ -285,3 +285,36 @@ describe("openKtx2Stream", () => {
     await expect(stream.want(13)).rejects.toThrow("TN_KTX2_FETCH");
   });
 });
+
+it.each([0, 1] as const)("rebuilds only the requested KTX2 levels (scheme %s)", async (scheme) => {
+  const bytes = wholeKtx2(1024, 11, scheme);
+  const ranges: string[] = [];
+  const stream = await openKtx2Stream("image.ktx2", async (_url, init) => {
+    const range = new Headers(init.headers).get("range") ?? "";
+    const pair = /^bytes=(\d+)-(\d+)$/u.exec(range);
+    if (!pair) throw new Error(`unexpected ${range}`);
+    const start = Number(pair[1]);
+    const end = Math.min(Number(pair[2]), bytes.byteLength - 1);
+    ranges.push(range);
+    return new Response(bytes.slice(start, end + 1), {
+      headers: { "content-range": `bytes ${start}-${end}/${bytes.byteLength}` },
+      status: 206,
+    });
+  });
+
+  const delta = readKtx2(await stream.readMipRange(0, 2));
+  expect(delta.pixelWidth).toBe(1024);
+  expect(delta.levels.map((level: { levelData: Uint8Array }) => level.levelData[0])).toEqual([
+    0, 1,
+  ]);
+  if (scheme === 1) {
+    expect(
+      delta.globalData.imageDescs.map(
+        (image: { rgbSliceByteOffset: number }) => image.rgbSliceByteOffset,
+      ),
+    ).toEqual([1000, 1001]);
+    expect(delta.globalData.endpointsData).toEqual(new Uint8Array(32).fill(0xcb));
+  }
+  expect(ranges.filter((range) => range.startsWith("bytes=0-"))).toHaveLength(1);
+  expect(ranges).toHaveLength(2);
+});
