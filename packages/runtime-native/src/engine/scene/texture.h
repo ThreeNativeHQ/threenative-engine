@@ -154,7 +154,7 @@ struct TextureSource {
     std::vector<TextureMipmap> mipmaps;
     uint16_t mipmapFormat = 0;  // kTextureBC7Format or kTextureETC2RGBAFormat; 0 for an RGBA image
     /** Bit n: level n was written by `writeMipLevel`, so a renderer can upload that level alone. */
-    uint32_t writtenLevels = 0;
+    uint32_t writtenLevels = 0, mipRewriteVersion = 0;
     uint32_t width = 0, height = 0, depth = 1, version = 0;
     std::shared_ptr<const ExternalImage> external;
     /** three's `source.dataReady`: false when the texels are written on the GPU (copyTextureToTexture), so none are uploaded or held. */
@@ -229,6 +229,7 @@ public:
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: " + std::to_string(levels) + " levels of a " +
                                         std::to_string(width) + "x" + std::to_string(height) +
                                         " compressed texture (a multiple of 4, at most a full chain)");
+        if (!imageSource->mipmaps.empty()) ++imageSource->mipRewriteVersion;
         imageSource->mipmaps.assign(levels, {});
         for (uint32_t level = 0; level < levels; ++level)
             imageSource->mipmaps[level] = {{}, std::max(1u, width >> level), std::max(1u, height >> level)};
@@ -258,6 +259,7 @@ public:
         if (level + 1 < levels.size() && levels[level + 1].data.empty())
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: compressed level " + std::to_string(level) +
                                         " before level " + std::to_string(level + 1) + ": levels arrive coarse first");
+        if (!mip.data.empty()) ++imageSource->mipRewriteVersion;
         mip.data = std::move(bytes);
         imageSource->writtenLevels |= 1u << level;
         needsUpdate();

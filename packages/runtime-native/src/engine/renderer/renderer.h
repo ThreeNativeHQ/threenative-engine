@@ -1292,6 +1292,8 @@ private:
         // A compressed texture: the levels `writeMipLevel` had written at its last upload, and the finest
         // resident level, which is the base of `view`.
         uint32_t uploadedLevels = 0, viewBase = 0;
+        uint32_t mipRewriteVersion = 0;
+        std::optional<uint32_t> replacementUploadBase;
         uint32_t uploadRow = 0, uploadVersion = 0;
         bool uploadPending = false;
         Key key;

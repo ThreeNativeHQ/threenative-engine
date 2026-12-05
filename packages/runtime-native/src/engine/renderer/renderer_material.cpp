@@ -691,7 +691,8 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: FloatType requires float32-filterable");
     const uint64_t id = texture.ident.value();
     MaterialTexture& record = textures_->records[id];
-    if (record.view != nullptr && !record.uploadPending && record.version == texture.version()) return &record;
+    const uint32_t version = texture.compressed() ? texture.imageSource->version : texture.version();
+    if (record.view != nullptr && !record.uploadPending && record.version == version) return &record;
     const MaterialTexture::Key key = materialTextureKey(texture);
     if (texture.imageSource->mipmapFormat != 0) {
         const uint32_t resident = texture.residentLevel();
@@ -764,17 +765,35 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         }
     }
     try {
-        if (record.uploadVersion != texture.version()) {
-            record.uploadVersion = texture.version();
+        if (record.uploadVersion != version) {
+            record.uploadVersion = version;
             record.uploadRow = 0;
+            if (record.replacementUploadBase) record.replacementUploadBase = key.levels;
         }
         if (texture.compressed()) {
             const uint32_t written = texture.imageSource->writtenLevels;
             const uint32_t resident = texture.residentLevel();
-            // Keeping the old view lets earlier coarse levels draw while a finer one is still writing.
-            if (resident < record.viewBase) {
-                while (record.viewBase > resident) {
-                    const uint32_t level = record.viewBase - 1;
+            const bool rewroteMip = record.mipRewriteVersion != texture.imageSource->mipRewriteVersion;
+            if (deferUpload && record.view && !record.replacementUploadBase &&
+                (rewroteMip || resident == record.viewBase)) {
+                // A sampled mip cannot be overwritten in slices without exposing a partial update.
+                // Its old view retains the old texture until the copy of the new chain is complete.
+                const auto replacement = createMaterialTexture(key);
+                wgpuTextureRelease(record.texture);
+                record.texture = replacement;
+                record.replacementUploadBase = key.levels;
+                record.uploadRow = 0;
+            }
+            uint32_t base = record.replacementUploadBase.value_or(record.viewBase);
+            if (!deferUpload && rewroteMip && !record.replacementUploadBase && record.view) {
+                account([&] { uploadCompressedLevels(record.texture, texture, ~0u); });
+                if (resident != record.viewBase) {
+                    texturesChanged();
+                    createView(resident);
+                }
+            } else if (resident < base) {
+                while (base > resident) {
+                    const uint32_t level = base - 1;
                     const auto& mip = texture.mipmaps[level];
                     const uint32_t rowBytes = ((mip.width + 3) / 4) * 16;
                     const uint32_t totalRows = (mip.height + 3) / 4;
@@ -787,10 +806,14 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                     if (!uploaded) break;
                     record.uploadRow += rows;
                     if (record.uploadRow == totalRows) {
-                        record.uploadedLevels |= 1u << level;
                         record.uploadRow = 0;
-                        texturesChanged();
-                        createView(level);
+                        base = level;
+                        if (record.replacementUploadBase) {
+                            record.replacementUploadBase = level;
+                        } else {
+                            texturesChanged();
+                            createView(level);
+                        }
                     }
                 }
             } else {
@@ -798,10 +821,16 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                 account([&] { uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u); });
                 record.uploadRow = 0;
             }
-            record.uploadPending = record.viewBase != resident;
+            if (record.replacementUploadBase && base == resident) {
+                texturesChanged();
+                createView(resident);
+                record.replacementUploadBase.reset();
+            }
+            record.uploadPending = record.replacementUploadBase.has_value() || record.viewBase != resident;
             if (!record.uploadPending) {
                 record.uploadedLevels = written;
-                record.version = texture.version();
+                record.mipRewriteVersion = texture.imageSource->mipRewriteVersion;
+                record.version = version;
             }
         } else if (key.kind == MaterialTexture::kImage && !key.array && texture.dataReady &&
                    !record.view && (!kCpuMipChain || key.levels == 1) &&

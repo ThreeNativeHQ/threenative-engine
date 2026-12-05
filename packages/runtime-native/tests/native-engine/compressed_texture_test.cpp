@@ -15,11 +15,14 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
 #include <thread>
+
+extern "C" int stbi_write_png(const char* filename, int w, int h, int comp, const void* data, int stride);
 
 using namespace tn::engine;
 
@@ -273,6 +276,38 @@ void finerLevelWritesInPlace() {
     CHECK(finishedArrival.size() == fine.size() && finishedArrival[(4 * 8 + 4) * 4] > 230 &&
           finishedArrival[(4 * 8 + 4) * 4 + 1] < 25);
     CHECK(arrived > 0);
+
+    // Rewriting an already visible mip must still respect the play budget and keep the old view.
+    renderer.setPresentationRevealed(true);
+    const uint64_t beforeRewrite = renderer.textureUploadBytes();
+    arriving->writeMipLevel(0, std::vector<uint8_t>(fullBytes, 0));
+    const auto duringRewrite = drawn(renderer, events, arriving);
+    const uint64_t rewriteFirst = renderer.textureUploadBytes() - beforeRewrite;
+    std::printf("TN_TEST_COMPRESSED_REWRITE firstBytes=%llu\n", static_cast<unsigned long long>(rewriteFirst));
+    CHECK(rewriteFirst > 0 && rewriteFirst <= 4 * 1024 * 1024);
+    CHECK(renderer.uploadQueueDepth() == 1);
+    CHECK(duringRewrite.size() == fine.size() && duringRewrite[(4 * 8 + 4) * 4] > 230);
+    for (int frame = 0; frame < 20 && renderer.uploadQueueDepth() != 0; ++frame) {
+        const auto rewriting = drawn(renderer, events, arriving);
+        CHECK(renderer.uploadBytesPerFrame() <= 4 * 1024 * 1024);
+        if (renderer.uploadQueueDepth() != 0)
+            CHECK(rewriting.size() == fine.size() && rewriting[(4 * 8 + 4) * 4] > 230);
+    }
+    CHECK(renderer.uploadQueueDepth() == 0);
+    const auto rewritten = drawn(renderer, events, arriving);
+    CHECK(rewritten.size() == fine.size() && rewritten[(4 * 8 + 4) * 4] < 25);
+    if (const char* capture = std::getenv("TN_COMPRESSED_REWRITE_CAPTURE")) {
+        std::printf("TN_TEST_RED_BC7 ");
+        for (size_t i = 0; i < 16; ++i) std::printf("%02x", red->mipmaps[0].data[i]);
+        std::puts("");
+        const auto save = [&](const char* name, const std::vector<uint8_t>& pixels) {
+            const auto path = std::string(capture) + "-" + name + ".png";
+            CHECK(pixels.size() == 8 * 8 * 4 && stbi_write_png(path.c_str(), 8, 8, 4, pixels.data(), 8 * 4));
+        };
+        save("before", finishedArrival);
+        save("pending", duringRewrite);
+        save("committed", rewritten);
+    }
 
     // A late RGBA texture commits atomically as well, even when its rows have to be flipped.
     auto rgba = std::make_shared<Texture>();
