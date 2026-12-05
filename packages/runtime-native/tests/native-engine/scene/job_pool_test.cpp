@@ -17,6 +17,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
@@ -413,6 +414,27 @@ void itemFailureReachesTheCaller() {
         pool.forEach(64, [&](uint32_t) { ran.fetch_add(1, std::memory_order_relaxed); });
         CHECK(ran.load() == 64);
     }
+
+    std::atomic<unsigned> wrongCaller{0};
+    const auto dispatch = [&](const char* ownError) {
+        for (unsigned run = 0; run < 4096; ++run) {
+            try {
+                pool.forEach(8, [&](uint32_t i) {
+                    if (i == 0 && ownError) throw std::runtime_error(ownError);
+                });
+                if (ownError) wrongCaller.fetch_add(1, std::memory_order_relaxed);
+            } catch (const std::runtime_error& error) {
+                if (!ownError || std::string_view(error.what()) != ownError)
+                    wrongCaller.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    };
+    std::thread a(dispatch, "caller A");
+    std::thread b(dispatch, "caller B");
+    dispatch(nullptr);
+    a.join();
+    b.join();
+    CHECK(wrongCaller.load() == 0);
 }
 
 // PRD-875 H1: two rigs of one frame write their own rotation. `Euler::setFromQuaternion` held a

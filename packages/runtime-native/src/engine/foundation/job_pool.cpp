@@ -150,7 +150,6 @@ void JobPool::run(uint32_t count, Call call, void* context) {
     }
     // Not a wait on the GPU or on async work: the items left are CPU work already running on a worker.
     while (busy_.load(std::memory_order_acquire) != 0) {}
-    running_.store(false, std::memory_order_release);
 #ifdef __EMSCRIPTEN_PTHREADS__
     if (emscripten_get_heap_size() != heap) tn_job_pool_refresh_views();
 #endif
@@ -159,6 +158,7 @@ void JobPool::run(uint32_t count, Call call, void* context) {
         std::lock_guard lock(mutex_);
         failure = std::exchange(failure_, nullptr);
     }
+    running_.store(false, std::memory_order_release);
     if (failure) std::rethrow_exception(failure);
 }
 
@@ -168,15 +168,11 @@ void JobPool::work() {
         Job job;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !pending_.empty(); });  // TN_WORKER_ONLY: a worker entry parks between jobs
+            wake_.wait(lock, [this, seen] {  // TN_WORKER_ONLY: park until this worker has another job
+                return stopping_ || (!pending_.empty() && pending_.back().generation != seen);
+            });
             if (stopping_) return;
             job = pending_.back();
-            if (job.generation == seen) {
-                // This worker ran its share; the caller clears the job at its join, an item's time away.
-                lock.unlock();
-                std::this_thread::yield();
-                continue;
-            }
             seen = job.generation;
             busy_.fetch_add(1, std::memory_order_relaxed);
         }
