@@ -16,6 +16,7 @@ import { palette } from "./palette.js";
 export const loading = {
   backgroundColor: palette.void,
   backgroundImage: undefined as string | undefined,
+  canvasCover: false as boolean,
   enabled: true,
   fillImage: undefined as string | undefined,
   logoImage: undefined as string | undefined,
@@ -38,6 +39,7 @@ interface ILoadingHost {
   readonly scene: Scene;
   readonly sceneLoad: { readonly progress: number };
   readonly startup: {
+    readonly domCover?: boolean;
     readonly progress: number;
     readonly warmup?: { readonly status: "complete" | "incomplete" | "unavailable" };
     whenReady(): Promise<void>;
@@ -142,7 +144,7 @@ function statusMesh(
 
 export function createLoadingScreen(host: ILoadingHost): ILoadingController {
   const layer = host.canvasLayer;
-  if (!loading.enabled) return noOp(layer);
+  if (!loading.enabled || (host.startup.domCover && !loading.canvasCover)) return noOp(layer);
   const camera = layer.camera;
   const backdrop = meshFor(
     layer,

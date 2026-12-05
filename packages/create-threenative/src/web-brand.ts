@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
 import { type IWebEnginePlugin, WEB_ENGINE_ID, createWebEnginePlugin } from "./web-engine.js";
@@ -13,6 +14,7 @@ export interface IWebBrandVitePlugin {
   configResolved(config: {
     readonly root: string;
     readonly command?: "build" | "serve";
+    readonly publicDir?: string | false;
   }): Promise<void>;
   transformIndexHtml(
     html: string,
@@ -220,13 +222,21 @@ export function withEnginePreload(
   html: string,
   bundle: Readonly<Record<string, IBundleFile>> | undefined,
   threaded: boolean,
+  publicManifest = false,
 ): string {
-  if (bundle === undefined) return html;
-  const files = Object.values(bundle);
+  const files = Object.values(bundle ?? {});
   const entry = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]*)"/iu.exec(html)?.[1];
   const entryFile = files.find((file) => entry?.endsWith(file.fileName) === true);
-  if (entry === undefined || entryFile === undefined) return html;
-  const base = entry.slice(0, entry.length - entryFile.fileName.length);
+  const base =
+    entry === undefined || entryFile === undefined
+      ? "./"
+      : entry.slice(0, entry.length - entryFile.fileName.length);
+  const manifest = "assets.manifest.json";
+  if (publicManifest || files.some((file) => file.fileName === manifest)) {
+    const hint = `<link rel="preload" href="${htmlAttribute(base + manifest)}" as="fetch" crossorigin>`;
+    html = html.replace(/<head\b[^>]*>/iu, (tag) => `${tag}\n    ${hint}`);
+  }
+  if (entryFile === undefined) return html;
   const href = (test: (file: IBundleFile) => boolean): string | undefined => {
     const found = files.find(test);
     return found === undefined ? undefined : base + found.fileName;
@@ -263,6 +273,63 @@ export function withEnginePreload(
   };
 })();</script>`;
   return html.replace(/<script/iu, `${script}\n    <script`);
+}
+
+/** Vite's output chunk is named after the HTML, so also check the source modules it bundled. */
+function hasGamePageEntry(
+  html: string,
+  bundle: Readonly<Record<string, IBundleFile>> | undefined,
+): boolean {
+  for (const [tag] of html.matchAll(/<script\b[^>]*>/giu)) {
+    if (!/\btype="module"/iu.test(tag)) continue;
+    const src = /\bsrc="([^"]*)"/iu.exec(tag)?.[1]?.split(/[?#]/u, 1)[0] ?? "";
+    if (/(?:^|\/)(?:main|worker-page)(?:-[^/]+)?\.[cm]?[jt]sx?$/u.test(src)) return true;
+    const entry = Object.values(bundle ?? {}).find((file) => src.endsWith(file.fileName));
+    if (
+      entry?.moduleIds?.some((id) => /[\\/]src[\\/](?:main|worker-page)\.[cm]?[jt]sx?$/u.test(id))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** config validates a brand colour to `#rrggbb`; anything else falls back, so the CSS carries no markup. */
+function brandColor(value: string | undefined): string {
+  const color = value ?? "#000000";
+  return /^#[0-9a-f]{6}$/iu.test(color) ? color : "#000000";
+}
+
+/** WCAG relative luminance: above 0.179, a background reads light and takes dark ink. */
+function relativeLuminance(color: string): number {
+  const hex = /^#([0-9a-f]{6})$/iu.exec(color)?.[1] ?? "000000";
+  const channel = (at: number): number => {
+    const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+}
+
+/** Paint before the game module, then let the game or its worker host update the progress. */
+export function withBootSplash(
+  html: string,
+  config: Pick<IResolvedThreeNativeConfig, "app" | "bootSplash">,
+  bundle?: Readonly<Record<string, IBundleFile>>,
+): string {
+  if (!hasGamePageEntry(html, bundle) || !/<body\b/iu.test(html)) return html;
+  const background = brandColor(config.bootSplash?.backgroundColor);
+  const light = relativeLuminance(background) > 0.179;
+  const css = [
+    `#tn-boot-splash{--tn-boot-bar:${light ? "#111111" : "#ffffff"};--tn-boot-track:${light ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.22)"};position:fixed;inset:0;z-index:999;display:grid;place-items:center;background:${background}}`,
+    "#tn-boot-splash progress{appearance:none;width:min(62vw,75rem);height:6px;border:0;border-radius:999px;overflow:hidden;background:var(--tn-boot-track)}",
+    "#tn-boot-splash progress::-webkit-progress-bar{background:var(--tn-boot-track)}",
+    "#tn-boot-splash progress::-webkit-progress-value{background:var(--tn-boot-bar);border-radius:999px}",
+    "#tn-boot-splash progress::-moz-progress-bar{background:var(--tn-boot-bar);border-radius:999px}",
+  ].join("\n");
+  // `role="status"` names the cover for a screen reader; the progress element carries the value,
+  // so the page listener only has to set `value` and let the browser announce it.
+  const markup = `<div id="tn-boot-splash" role="status" aria-label="Loading ${htmlAttribute(config.app.name)}"><progress max="1" value="0" aria-label="Loading progress"></progress></div>`;
+  const styled = html.replace(/(<head\b[^>]*>)/iu, (head) => `${head}\n    <style>${css}</style>`);
+  return styled.replace(/(<body\b[^>]*>)/iu, (body) => `${body}\n    ${markup}`);
 }
 
 function htmlAttribute(value: string): string {
@@ -358,6 +425,7 @@ function updateLaunchMarkup(
 export function createWebBrandPlugin(): IWebBrandVitePlugin {
   let root = process.cwd();
   let config: IResolvedThreeNativeConfig | undefined;
+  let publicDir: string | false;
   let engine: IWebEnginePlugin | undefined;
   // Set once the threaded engine is in the bundle: only then does the page need isolation at boot.
   let threaded = false;
@@ -410,6 +478,7 @@ export function createWebBrandPlugin(): IWebBrandVitePlugin {
     load,
     async configResolved(resolved) {
       root = resolved.root;
+      publicDir = resolved.publicDir ?? path.join(root, "public");
       serve = resolved.command === "serve";
       config = await loadConfig(root);
       // The Wasm engine is the browser's. `runtime-native/scripts/bundle.mjs` builds a native
@@ -425,7 +494,15 @@ export function createWebBrandPlugin(): IWebBrandVitePlugin {
     },
     transformIndexHtml(html, context) {
       if (config === undefined) throw new Error("TN_WEB_BRAND_CONFIG_MISSING");
-      const booted = withBootGlobals(withBuildId(updateLaunchMarkup(root, config, html)), config);
+      // The DOM splash is the page's own first paint (PRD-962), so it joins the head here, before
+      // any script this hook writes. A native host paints the 3D cover instead: its HUD build runs
+      // this hook too, on a web view whose game runs natively behind it.
+      const launched = updateLaunchMarkup(root, config, html);
+      const page =
+        process.env.THREENATIVE_NATIVE_BUNDLE === undefined
+          ? withBootSplash(launched, config, context?.bundle)
+          : launched;
+      const booted = withBootGlobals(withBuildId(page), config);
       const output =
         config.engine === "threenative" && (threaded || serve)
           ? withWebglFallbackWorkerFlag(booted)
@@ -434,7 +511,14 @@ export function createWebBrandPlugin(): IWebBrandVitePlugin {
       const isolated = threaded
         ? output.replace(/<script/iu, `${ISOLATION_BOOT}\n    <script`)
         : output;
-      return withEnginePreload(isolated, context?.bundle, threaded);
+      return withEnginePreload(
+        isolated,
+        context?.bundle,
+        threaded,
+        process.env.THREENATIVE_NATIVE_BUNDLE === undefined &&
+          publicDir !== false &&
+          existsSync(path.join(publicDir, "assets.manifest.json")),
+      );
     },
     // Every page links the manifest, and only a build emits it: in dev Vite would answer the link
     // with index.html, which the browser reports as a manifest syntax error on each load.

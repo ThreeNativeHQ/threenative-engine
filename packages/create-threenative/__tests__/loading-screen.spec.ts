@@ -103,6 +103,31 @@ function resizeCanvas(camera: OrthographicCamera, width: number, height: number)
 }
 
 describe("template loading screen", () => {
+  it("skips the mesh cover only while the host page covers boot, with a CanvasLayer override", () => {
+    const page = host();
+    const pageHost = { ...page, startup: { ...page.startup, domCover: true } };
+    createLoadingScreen(pageHost).update();
+    expect(page.canvasLayer.opaque).toBe(false);
+    expect(page.canvasLayer.scene.children).toHaveLength(0);
+
+    const native = host();
+    const nativeCover = createLoadingScreen(native);
+    expect(native.canvasLayer.opaque).toBe(true);
+    expect(native.canvasLayer.scene.children).toHaveLength(3);
+    nativeCover.finish();
+
+    const before = loading.canvasCover;
+    setLoadingValue("canvasCover", true);
+    try {
+      const cover = createLoadingScreen(pageHost);
+      expect(page.canvasLayer.opaque).toBe(true);
+      expect(page.canvasLayer.scene.children).toHaveLength(3);
+      cover.finish();
+    } finally {
+      setLoadingValue("canvasCover", before);
+    }
+  });
+
   it("requires every full kit to ship the loading source", async () => {
     for (const template of stampedTemplates) {
       await expect(readFile(loadingPath(template), "utf8"), template).resolves.toContain(

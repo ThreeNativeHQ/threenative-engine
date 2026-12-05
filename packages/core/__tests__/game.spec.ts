@@ -74,6 +74,39 @@ class EmptyScene extends Scene {
 }
 
 describe("IGame", () => {
+  it("starts the manifest before renderer creation and leaves owned-engine KTX2 detection lazy", async () => {
+    const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
+    const detectSupport = vi.spyOn(KTX2Loader.prototype, "detectSupport");
+    const fetchManifest = vi.fn(async () => new Response('{"version":1,"entries":{}}'));
+    vi.stubGlobal("fetch", fetchManifest);
+    const canvas = testCanvas();
+    const atRendererCreation = vi.fn();
+    const game = defineGame({
+      assets: { basePath: "/test-assets", manifest: "packed.json" },
+      renderer: {
+        ...renderer(canvas),
+        webgl2Factory: () => {
+          atRendererCreation(fetchManifest.mock.calls.length);
+          return { ...renderer(canvas).webgl2Factory(), info: { engine: {} } };
+        },
+      },
+      scenes: { test: EmptyScene },
+      start: "test",
+    });
+    try {
+      await game.start();
+      expect(atRendererCreation).toHaveBeenCalledWith(1);
+      expect(fetchManifest).toHaveBeenCalledExactlyOnceWith("/test-assets/packed.json");
+      expect(detectSupport).not.toHaveBeenCalled();
+      await game.ctx?.assets.compressedTextures?.loader;
+      expect(detectSupport).toHaveBeenCalledTimes(1);
+    } finally {
+      game.stop();
+      detectSupport.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("disposes the asset loader's KTX2 decoder pool on stop", async () => {
     const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
     const loaderDispose = vi.spyOn(KTX2Loader.prototype, "dispose");

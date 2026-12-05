@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-962 — Instant loading screen and zero-waterfall boot
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Priority:** P1 — resolves AC-1 through AC-4: eliminates the blank boot screen before Wasm/WebGPU bring-up, the ~147 ms 3D loading-cover CPU cost, serial manifest/KTX2Loader boot stalls, and unnecessary multi-frame startup-readiness delays
 **Complexity:** 6 (MEDIUM) — ~8 implementation files (+2), DOM/worker boot splash handoff (+2), startup-readiness gate timing changes (+2); risk override: none
 **Owner:** João
@@ -80,24 +80,24 @@ flowchart LR
 
 #### Phase 1: Zero-JS HTML/CSS boot splash and worker progress handoff
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `packages/create-threenative/src/web-brand.ts`, `packages/core/src/worker.ts`, `packages/create-threenative/templates/*/src/worker-page.ts`, `packages/create-threenative/templates/*/src/render/loading.ts`, `packages/create-threenative/__tests__/web-brand.spec.ts`, `packages/core/__tests__/worker.spec.ts`.
 **Implementation:** Inject inline `#tn-boot-splash` HTML and critical CSS in `transformIndexHtml` using the project's configured `bootSplash` / palette colors. Add `tn-worker-progress` and `tn-worker-revealed` outbound messages in `worker.ts` driving the DOM bar from `worker-page.ts` and removing the splash on reveal. Skip building 3D `CanvasLayer` cover meshes in `loading.ts` when a DOM splash is active (`loading.canvasCover: true` opts back in; native hosts without DOM keep the 3D cover automatically).
-- [ ] Inject inline `#tn-boot-splash` markup/CSS in `web-brand.ts` and drive/dismiss it from `worker.ts` + `worker-page.ts` progress messages. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/worker.spec.ts`
+- [x] Inject inline `#tn-boot-splash` markup/CSS in `web-brand.ts` and drive/dismiss it from `worker.ts` + `worker-page.ts` progress messages. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/worker.spec.ts` — 16 web-brand and 45 worker tests passed. Headed GPU capture remains AC-1.
 - [ ] Update template `loading.ts` + `scaffold.spec.ts` fingerprints so web builds skip the per-frame 3D cover while native hosts retain it (`loading.canvasCover` override works). proof: `pnpm exec vitest run packages/create-threenative/__tests__/scaffold.spec.ts` and `pnpm native:verify:desktop`
 
 #### Phase 2: Parallelize `t = 0 ms` preloads and remove serial `compressedTextures.ready` boot stall
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `packages/create-threenative/src/web-brand.ts`, `packages/core/src/game-startup.ts`, `packages/core/src/assets.ts`, `packages/core/__tests__/game.spec.ts`, `packages/core/__tests__/assets-cache.spec.ts` (and related `assets*.spec.ts`).
 **Implementation:** Extend `withEnginePreload` (`web-brand.ts:219-266`) to preload `assets.manifest.json` (or inline it for manifests ≤64 KB when `assets.manifest.json` exists in bundle/public) right at page parse. In `game-startup.ts:160-251`, start manifest prefetching concurrently with `await createRenderer(...)`, and omit awaiting `assets.compressedTextures.ready` at boot when running on the owned Wasm engine unless raw ASTC validation or `engine: "threejs"` requires JS `KTX2Loader`.
-- [ ] Preload/inline `assets.manifest.json` in `web-brand.ts` and overlap manifest loading with `createRenderer()` in `game-startup.ts`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/game.spec.ts`
-- [ ] Skip eager `KTX2Loader.js` dynamic import and `compressedTextures.ready` boot wait on the owned Wasm engine while preserving lazy detection for standalone `.ktx2` textures and `engine: "threejs"`. proof: `pnpm exec vitest run packages/core/__tests__/assets*.spec.ts`
+- [x] Preload/inline `assets.manifest.json` in `web-brand.ts` and overlap manifest loading with `createRenderer()` in `game-startup.ts`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/web-brand.spec.ts packages/core/__tests__/game.spec.ts` — 16 web-brand and 89 game tests passed. Cold network trace remains AC-2.
+- [x] Skip eager `KTX2Loader.js` dynamic import and `compressedTextures.ready` boot wait on the owned Wasm engine while preserving lazy detection for standalone `.ktx2` textures and `engine: "threejs"`. proof: `pnpm exec vitest run packages/core/__tests__/assets*.spec.ts` — 345 related core tests passed, including KTX2 disposal, raw ASTC support, fetch order and lazy probe.
 
 #### Phase 3: Trim artificial startup-readiness waits and skip redundant `afterHolds` warmups
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `packages/core/src/startup-readiness.ts`, `packages/core/src/game-startup.ts`, `packages/core/src/game-frame-loop.ts`, `packages/core/src/warmup.ts`, `packages/core/__tests__/startup-readiness.spec.ts`.
 **Implementation:** Record a scene shader/material/compute version before `startup.hold()` executes so `afterHolds()` (`game-startup.ts:435-437`) skips `warmUpSceneWithCompletion` + `onSubmittedWorkDone()` when no new materials or compute nodes were attached. Tighten `STARTUP_STABLE_FRAMES` (`startup-readiness.ts:104`) from 5 to 2 on non-software GPUs and `STARTUP_HANDOFF_FRAMES` (`game-startup.ts:89`) from 3 to 1 when `rendererWorldPresented` is verified, then benchmark `collectathon` and `minimal`.
-- [ ] Skip `afterHolds()` warm-up when no new materials/compute nodes joined during holds and lower hardware-GPU gate waits (`STARTUP_STABLE_FRAMES` 5 → 2, `STARTUP_HANDOFF_FRAMES` 3 → 1). proof: `pnpm exec vitest run packages/core/__tests__/startup-readiness.spec.ts packages/core/__tests__/game.spec.ts`
+- [x] Skip `afterHolds()` warm-up when no new materials/compute nodes joined during holds and lower hardware-GPU gate waits (`STARTUP_STABLE_FRAMES` 5 → 2, `STARTUP_HANDOFF_FRAMES` 3 → 1). proof: `pnpm exec vitest run packages/core/__tests__/startup-readiness.spec.ts packages/core/__tests__/game.spec.ts` — 345 related core tests passed, including material and compute invalidation and startup readiness.
 - [ ] Qualify cold/repeat load times and visual stability on `collectathon` (benefit) and `minimal` (control) via `pnpm bench:load` and visual judge (AC-1 through AC-4). proof: `pnpm bench:load --kit collectathon --network 20000:40 --runs 5` and `pnpm bench:load --kit minimal --network 20000:40 --runs 5`

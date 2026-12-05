@@ -29,6 +29,7 @@ export type WorkerScope = EventTarget &
 
 interface IWorkerInitMessage {
   type: "tn-worker-init";
+  bootSplash?: boolean;
   canvas: OffscreenCanvas;
   width: number;
   height: number;
@@ -81,6 +82,8 @@ type WorkerOutbound =
   | { type: "tn-worker-ready" }
   | { type: "tn-worker-mirror"; name: string; epoch?: number }
   | { type: "tn-worker-started" }
+  | { type: "tn-worker-progress"; progress: number }
+  | { type: "tn-worker-revealed" }
   | { type: "tn-worker-failed"; message: string }
   | { type: "tn-worker-console-error"; line: string }
   | { type: "tn-worker-gpu-memory-reload"; reason: string }
@@ -387,7 +390,23 @@ export function serveWorkerGame(
           observers.delete(resize);
         };
       };
+      let splashPercent = 0;
+      let splashRevealed = false;
       const platform: IGamePlatformSource = {
+        bootSplash: message.bootSplash
+          ? (progress, revealed) => {
+              if (splashRevealed) return;
+              if (revealed) {
+                splashRevealed = true;
+                post({ type: "tn-worker-revealed" });
+                return;
+              }
+              const percent = Math.min(99, Math.floor(progress * 100));
+              if (percent <= splashPercent) return;
+              splashPercent = percent;
+              post({ progress: percent / 100, type: "tn-worker-progress" });
+            }
+          : undefined,
         input: () => gamepads,
         inputTarget,
         mountCanvas: () => undefined,
@@ -559,6 +578,8 @@ export function startWorkerGame(
   // quality-allow: the page host is read by key for the globals it forwards
   const page = windowHost as unknown as Record<string, unknown>;
 
+  const splash = documentHost.getElementById?.("tn-boot-splash");
+  const splashProgress = splash?.querySelector("progress");
   const canvas = documentHost.createElement("canvas");
   canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
   container.append(canvas);
@@ -847,6 +868,7 @@ export function startWorkerGame(
 
   const sendInit = (): void => {
     const init: IWorkerInitMessage = {
+      bootSplash: splashProgress != null,
       canvas: offscreen,
       dpr: windowHost.devicePixelRatio ?? 1,
       globals: pageGlobals(),
@@ -890,6 +912,12 @@ export function startWorkerGame(
         started = true;
         resolveReady();
         break;
+      case "tn-worker-progress":
+        if (splashProgress != null) splashProgress.value = message.progress;
+        break;
+      case "tn-worker-revealed":
+        splash?.remove();
+        break;
       case "tn-worker-failed":
         stop(new Error(message.message));
         break;
@@ -927,6 +955,7 @@ export function startWorkerGame(
     if (pageLock.pointerLockElement === canvas) pointerLock(false);
     for (const id of capturedPointers) releasePointer(id);
     canvas.remove();
+    if (splash?.isConnected) splash.remove();
     for (const call of pending.values()) call.reject(error);
     pending.clear();
     uiPort.onmessage = null;

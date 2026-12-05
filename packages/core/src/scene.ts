@@ -100,6 +100,8 @@ export interface IStartupTimeline {
 }
 
 export interface IStartupStatus {
+  /** The host page is drawing the boot cover. */
+  readonly domCover?: boolean;
   /** The most recent warm-up accounting, when a warm-up has run. */
   readonly warmup?: {
     readonly attempted?: number;

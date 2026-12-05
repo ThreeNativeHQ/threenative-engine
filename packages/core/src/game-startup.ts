@@ -1,6 +1,6 @@
 import { type Object3D, Scene as ThreeScene, Vector2 } from "three";
 import { installApplicationLifecycle, quitGame } from "./app-lifecycle.js";
-import { createAssetLoader } from "./assets.js";
+import { createAssetLoader, manifestNeedsRawAstc, preloadAssetManifest } from "./assets.js";
 import { AutoBatch } from "./auto-batch.js";
 import { CanvasLayer } from "./canvas-layer.js";
 import { isComputeDriven } from "./compute-driven.js";
@@ -52,7 +52,7 @@ import {
   resolveRendererScaleSetting,
 } from "./renderer-config.js";
 import { rendererFacts } from "./renderer-facts.js";
-import { createRenderer, rendererStartupFailure } from "./renderer.js";
+import { createRenderer, rendererStartupFailure, rendererWorldPresented } from "./renderer.js";
 import type { ICtx, IStartupStatus, IStartupTimeline } from "./scene.js";
 import { Scheduler } from "./schedule.js";
 import {
@@ -64,6 +64,7 @@ import {
 import {
   type IStartupImageState,
   STARTUP_COMPILE_BUDGET_MS,
+  STARTUP_HARDWARE_STABLE_FRAMES,
   STARTUP_STALL_MS,
   type StartupCompile,
   StartupReadiness,
@@ -72,6 +73,7 @@ import { Viewport } from "./viewport.js";
 import {
   type IWarmUpOptions,
   type IWarmUpReport,
+  observeWarmUpInputs,
   prepareSceneEnvironment,
   sceneNeedsEnvironmentPreparation,
   warmUpScene,
@@ -146,6 +148,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     projectionSettled: false,
     renders: 0,
     stateHandOffFrames: 0,
+    stateHandOffFrameLimit: STARTUP_HANDOFF_FRAMES,
     updates: 0,
     warmUpStatus: undefined as IStartupStatus["warmup"] | undefined,
     worldRendered: false,
@@ -156,6 +159,19 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   const SceneType = game.config.scenes[bootSceneName];
   if (SceneType === undefined) throw new Error(`Unknown start scene '${bootSceneName}'.`);
   game.connectUi();
+  const web = getPlatform().runtime === "web";
+  const manifest = web ? preloadAssetManifest(game.config.assets) : undefined;
+  const pageSplash = web ? hostDocument()?.getElementById?.("tn-boot-splash") : undefined;
+  const pageSplashProgress = pageSplash?.querySelector("progress");
+  const bootSplash =
+    game.platform?.bootSplash ??
+    (pageSplashProgress == null
+      ? undefined
+      : (value: number, revealed: boolean) => {
+          if (revealed) pageSplash?.remove();
+          else pageSplashProgress.value = Math.min(0.99, value);
+        });
+  if (pageSplash != null) game.cleanup.push(() => pageSplash.remove());
 
   const renderer = await createRenderer({
     ...game.config.renderer,
@@ -244,11 +260,14 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   });
   const canvasLayer = new CanvasLayer(viewport);
   game.cleanup.push(() => canvasLayer.dispose());
-  // The renderer goes to the asset loader so compiled KTX2 textures detect transcoding
-  // support against the real backend; a target that supports none fails right here.
-  const assets = createAssetLoader({ ...game.config.assets, renderer: renderer.raw });
-  if (assets.compressedTextures !== undefined) await assets.compressedTextures.ready;
+  const lazyKtx2 = web && rendererFacts(renderer).ownedEngine;
+  const assets = createAssetLoader(
+    { ...game.config.assets, renderer: renderer.raw },
+    { lazyKtx2, manifest },
+  );
   game.cleanup.push(() => assets.dispose());
+  if (!lazyKtx2 || (manifest !== undefined && (await manifestNeedsRawAstc(manifest))))
+    await assets.compressedTextures?.ready;
   const entities = new Registry();
   const random = createRandom(game.config.seed);
   const scheduler = new Scheduler();
@@ -412,7 +431,15 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   });
   void projectionReady.catch(() => undefined);
   const startupShadows = new Set<VirtualShadowNode>();
+  const gpuClass = renderer.gpuClass?.class;
+  const hardwareGpu =
+    renderer.softwareAdapter === undefined &&
+    gpuClass !== undefined &&
+    gpuClass !== "software" &&
+    gpuClass !== "unknown";
+  let reusedWarmUp: (() => boolean) | undefined;
   const startupReadiness = new StartupReadiness({
+    stableFrames: hardwareGpu ? STARTUP_HARDWARE_STABLE_FRAMES : undefined,
     // An attached light with no shadow receiver never asks Three to update its maps.
     settled: () =>
       progress.worldRendered &&
@@ -432,8 +459,11 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
      * the readiness gate still joins that original operation within its existing bounded window;
      * work that never started remains lazy.
      */
-    afterHolds: async () => {
-      await warmUp("TN_STARTUP_WARMUP_HELD", Math.round(STARTUP_COMPILE_BUDGET_MS / 3), false);
+    afterHolds: () => {
+      const unchanged = reusedWarmUp;
+      reusedWarmUp = undefined;
+      if (unchanged?.() === true) return;
+      return warmUp("TN_STARTUP_WARMUP_HELD", Math.round(STARTUP_COMPILE_BUDGET_MS / 3), false);
     },
     /**
      * The renderer's own answer, which no timer may stand in for: a world frame whose shadow inputs are
@@ -470,7 +500,9 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   // is held, so a persistent HUD cannot stop the world pass after loading.
   const startupCoverActive = (): boolean =>
     !startupReadiness.ready &&
-    (canvasLayer.opaque || (game.uiReady && game.uiBridge?.hasPeer() === true));
+    (canvasLayer.opaque ||
+      bootSplash !== undefined ||
+      (game.uiReady && game.uiBridge?.hasPeer() === true));
   // A draw the warm-up makes in a timer task is presented by the browser on its own, without the
   // frame loop's overlay: a Wasm engine still baking the environment presents black, and the
   // cover flickers against it. Paint the cover again in the same task.
@@ -592,7 +624,11 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       startupShadows.clear();
       // What a game does on `whenReady()` (lift its cover, show its HUD) reaches the page with the
       // world frame, not before it: see `STARTUP_HANDOFF_FRAMES`.
-      progress.stateHandOffFrames = STARTUP_HANDOFF_FRAMES;
+      progress.stateHandOffFrameLimit =
+        hardwareGpu && rendererWorldPresented(renderer.raw) !== undefined
+          ? 1
+          : STARTUP_HANDOFF_FRAMES;
+      progress.stateHandOffFrames = progress.stateHandOffFrameLimit;
       markProjectionSettled();
       // The reveal is the first moment the network is free and the player is playing: fill the
       // rest of the release at idle priority from here, never before.
@@ -634,6 +670,23 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       reportSettlementFailure("stalled", String(error));
     },
   );
+  const rememberWarmUp = (extraCompute: readonly unknown[] = []) => {
+    if (!startupReadiness.hasHolds) return;
+    const compute = () => [...extraCompute, ...game.computeDriven.warmupNodes];
+    const unchanged = observeWarmUpInputs(threeScene, compute);
+    return (report: IWarmUpReport | undefined): void => {
+      if (
+        report !== undefined &&
+        !report.unsupported &&
+        !report.timedOut &&
+        report.abandoned === 0 &&
+        !report.computeUnsupported &&
+        !report.computeTimedOut &&
+        (report.computeAbandoned ?? 0) === 0
+      )
+        reusedWarmUp = unchanged;
+    };
+  };
   const warmUp = async (marker: string, budgetMs: number, stamp: boolean): Promise<void> => {
     if (game.aborted || game.renderer === undefined) return;
     let report: IWarmUpReport | undefined;
@@ -650,6 +703,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       // rest synchronously -- tens of seconds each on a software adapter, which loses the device.
       game.matrixWorld?.apply(projection.root);
       const options = game.warmUpOptions();
+      const remember = stamp ? rememberWarmUp() : undefined;
       const result = await warmUpSceneWithCompletion(renderer, projection.root, camera, {
         afterCoveredDraw: repaintCover,
         budgetMs,
@@ -659,6 +713,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
         yieldFrame: options.yieldFrame,
       });
       report = result.report;
+      remember?.(report);
       if (!stamp) heldCompletion = result.completion;
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
@@ -815,6 +870,9 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     raycast: (options) => picker.raycast(options),
     raycastAll: (options, target) => picker.raycastAll(options, target),
     startup: {
+      get domCover() {
+        return bootSplash !== undefined && !game.uiRevealed;
+      },
       get warmup() {
         return progress.warmUpStatus;
       },
@@ -914,6 +972,8 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     scheduler,
     startupCompile,
     startupCoverActive,
+    bootSplash,
+    rememberWarmUp,
     startupEnvironment,
     startupReadiness,
     startupShadows,
@@ -1136,11 +1196,13 @@ export async function startScenes<TState extends Record<string, unknown>, TPhysi
       // loop's own matrix pass, and a declined projection left the scene un-walked.
       game.matrixWorld?.apply(projection.root);
       const warmUpOptions: IWarmUpOptions = game.warmUpOptions();
+      const remember = startup.rememberWarmUp(warmUpOptions.computeNodes);
       report = await warmUpScene(game.renderer, projection.root, camera, {
         afterCoveredDraw: repaintCover,
         ...warmUpOptions,
         computeNodes: [...(warmUpOptions.computeNodes ?? []), ...game.computeDriven.warmupNodes],
       });
+      remember?.(report);
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }
