@@ -560,16 +560,19 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
   function stubStreamed(
     images: Readonly<Record<string, Uint8Array>> = {},
     files: { coarse: Buffer; full: Buffer } = { coarse, full },
+    ranges = false,
   ): {
     fetched: string[];
+    imageRanges: (string | null)[];
     release: () => void;
   } {
     const fetched: string[] = [];
+    const imageRanges: (string | null)[] = [];
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : String(input);
       fetched.push(url);
       if (url.includes("assets.manifest.json"))
@@ -580,7 +583,18 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
           status: 200,
         };
       const image = images[url];
-      if (image !== undefined) return new Response(image.slice(), { status: 200 });
+      if (image !== undefined) {
+        const range = new Headers(init?.headers).get("range");
+        imageRanges.push(range);
+        const bounds = /^bytes=(\d+)-(\d+)$/u.exec(range ?? "");
+        if (!ranges || bounds === null) return new Response(image.slice(), { status: 200 });
+        const start = Number(bounds[1]);
+        const end = Math.min(Number(bounds[2]), image.byteLength - 1);
+        return new Response(image.slice(start, end + 1), {
+          status: 206,
+          headers: { "content-range": `bytes ${start}-${end}/${image.byteLength}` },
+        });
+      }
       const glb = url.includes("coarse") ? files.coarse : files.full;
       if (glb === files.full) await gate;
       return {
@@ -590,8 +604,26 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
         status: 200,
       };
     });
-    return { fetched, release: () => release() };
+    return { fetched, imageRanges, release: () => release() };
   }
+
+  it("keeps the full model off the network until reveal, even with cache fill disabled", async () => {
+    const { fetched, release } = stubStreamed();
+    const loader = createAssetLoader({ backgroundFill: false, cache: false });
+    try {
+      await loader.model("ship.glb");
+      expect(fetched).toContain("ship.coarse.glb");
+      expect(fetched).not.toContain("ship.full.glb");
+      void loader.startBackgroundFill();
+      await vi.waitFor(() => expect(fetched).toContain("ship.full.glb"));
+      release();
+      await loader.model("ship.glb", { whole: true });
+      expect(fetched.filter((url) => url === "ship.full.glb")).toHaveLength(1);
+    } finally {
+      release();
+      loader.dispose();
+    }
+  });
 
   it("falls back to the whole model when required coarse KTX2 cannot be decoded", async () => {
     const { fetched, release } = stubStreamed({}, { coarse: coarseGlb({ basis: true }), full });
@@ -619,6 +651,7 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
     const scene = new Scene();
     scene.add(value.scene, copy);
 
+    void loader.startBackgroundFill();
     release();
     await vi.waitFor(() => expect(mesh.geometry.index?.count).toBe(LOD0_TRIANGLES * 3));
     expect(firstMesh(copy).geometry.index?.count).toBe(LOD0_TRIANGLES * 3);
@@ -703,46 +736,59 @@ describe("createAssetLoader with a streamed model (PRD-860 Phase 3)", () => {
     loader.clear();
   }, 120_000);
 
-  // Review of #643, finding 7: a host with no `Range` sends the whole KTX2 to the coarse parse.
-  // The full parse takes those bytes; it does not download the file a second time.
-  it("hands a no-Range host's whole KTX2 to the full model instead of fetching it again", async () => {
-    const texture = wholeKtx2(256, 9, 0);
-    const { fetched, release } = stubStreamed({ "hull.ktx2": texture });
-    // Stock three has no `imageSource`; the owned engine's loader does, and asks it per image.
-    const proto = GLTFLoader.prototype as unknown as {
-      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
-      parse: (...args: unknown[]) => void;
-    };
-    Object.defineProperty(proto, "imageSource", {
-      configurable: true,
-      value: undefined,
-      writable: true,
-    });
-    const served: (Uint8Array | undefined)[] = [];
-    const parse = proto.parse;
-    vi.spyOn(proto, "parse").mockImplementation(function (this: typeof proto, ...args: unknown[]) {
-      void (this.imageSource?.("hull.ktx2") ?? Promise.resolve(undefined)).then((bytes) => {
-        served.push(bytes);
-        parse.apply(this, args);
+  it.each([false, true])(
+    "reuses the coarse parse's KTX2 on full upgrade (Range supported: %s)",
+    async (ranges) => {
+      const texture = wholeKtx2(1024, 11, 0);
+      const { imageRanges, release } = stubStreamed(
+        { "hull.ktx2": texture },
+        { coarse, full },
+        ranges,
+      );
+      // Stock three has no `imageSource`; the owned engine's loader does, and asks it per image.
+      const proto = GLTFLoader.prototype as unknown as {
+        imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+        parse: (...args: unknown[]) => void;
+      };
+      Object.defineProperty(proto, "imageSource", {
+        configurable: true,
+        value: undefined,
+        writable: true,
       });
-    });
-    try {
-      const loader = createAssetLoader({ basePath: "" });
-      const landed = loader.model<{ scene: Object3D }>("ship.glb", { whole: true });
-      await vi.waitFor(() => expect(served).toHaveLength(1));
-      release();
-      const value = await landed;
-      expect(firstMesh(value.scene).geometry.index?.count).toBe(LOD0_TRIANGLES * 3);
-      expect(fetched.filter((url) => url === "hull.ktx2")).toHaveLength(1);
-      expect(served.map((bytes) => bytes?.byteLength)).toEqual([
-        texture.byteLength,
-        texture.byteLength,
-      ]);
-      loader.clear();
-    } finally {
-      Reflect.deleteProperty(proto, "imageSource");
-    }
-  }, 120_000);
+      const served: (Uint8Array | undefined)[] = [];
+      const parse = proto.parse;
+      vi.spyOn(proto, "parse").mockImplementation(function (
+        this: typeof proto,
+        ...args: unknown[]
+      ) {
+        void (this.imageSource?.("hull.ktx2") ?? Promise.resolve(undefined)).then((bytes) => {
+          served.push(bytes);
+          parse.apply(this, args);
+        });
+      });
+      try {
+        const loader = createAssetLoader({ basePath: "" });
+        const landed = loader.model<{ scene: Object3D }>("ship.glb", { whole: true });
+        await vi.waitFor(() => expect(served).toHaveLength(1));
+        release();
+        const value = await landed;
+        expect(firstMesh(value.scene).geometry.index?.count).toBe(LOD0_TRIANGLES * 3);
+        expect(imageRanges.filter((header) => header?.startsWith("bytes=0-"))).toHaveLength(1);
+        expect(imageRanges).toHaveLength(ranges ? 2 : 1);
+        expect(served[1]?.byteLength).toBeGreaterThanOrEqual(texture.byteLength);
+        if (ranges) {
+          expect(served[0]?.byteLength).toBeLessThan(texture.byteLength);
+          expect(imageRanges[1]).toMatch(/^bytes=[1-9]/u);
+        } else {
+          expect(served[0]?.byteLength).toBe(texture.byteLength);
+        }
+        loader.clear();
+      } finally {
+        Reflect.deleteProperty(proto, "imageSource");
+      }
+    },
+    120_000,
+  );
 
   it("loads the whole file at once under assets.streamMeshes: false, and says so", async () => {
     const { fetched, release } = stubStreamed();

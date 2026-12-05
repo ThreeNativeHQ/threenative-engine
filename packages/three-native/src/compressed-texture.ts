@@ -44,7 +44,11 @@ export function defineCompressedTexture(
     const held = sent.get(texture) ?? [];
     for (let level = mipmaps.length - 1; level >= 0; level -= 1) {
       const data = mipmaps[level]?.data;
-      if (data == null || held[level] === data) continue;
+      if (data == null) {
+        held[level] = undefined;
+        continue;
+      }
+      if (held[level] === data) continue;
       runtime.set(
         engineRef(texture) as IEngineRef,
         `mipmaps.${String(level)}.data`,

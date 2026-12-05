@@ -14,6 +14,7 @@ import {
   MeshStandardMaterial,
   MirroredRepeatWrapping,
   NoColorSpace,
+  PerspectiveCamera,
   RGBA_ASTC_4x4_Format,
   RGBA_S3TC_DXT1_Format,
   RepeatWrapping,
@@ -25,9 +26,11 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAssetLoader } from "../src/assets.js";
+import { createAssetLoader, streamedTextureOf } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
+import type { IKtx2Stream } from "../src/texture-streaming.js";
+import { wholeKtx2 } from "./support/ktx2.js";
 
 function testCanvas(): HTMLCanvasElement {
   const canvas = new EventTarget() as EventTarget & Partial<HTMLCanvasElement>;
@@ -1007,7 +1010,9 @@ describe("IAssetLoader compressed textures", () => {
         throw new Error("unexpected transcoder init");
       });
       const detect = vi.spyOn(KTX2Loader.prototype, "detectSupport");
-      const assets = createAssetLoader({ basePath: "/assets", renderer });
+      // This arm mocks `load`: opt out of streaming so the loader contract under test is the one
+      // reached. The streamed path is covered by its own real-parser tests below this block.
+      const assets = createAssetLoader({ basePath: "/assets", renderer, streamTextures: false });
       await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
       const request = assets.texture("raw.png");
       if (format === "astc") {
@@ -1050,12 +1055,354 @@ describe("IAssetLoader compressed textures", () => {
       onLoad?.(texture);
       return undefined;
     });
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      // Mocked `load`: the whole-file branch, which is what this asserts.
+      streamTextures: false,
+    });
     await expect(assets.texture("basis.png")).resolves.toBe(texture);
     expect(disposed).not.toHaveBeenCalled();
     assets.release("texture", "basis.png");
     expect(disposed).toHaveBeenCalledOnce();
   });
+
+  /**
+   * A host serving one compiled `.ktx2`: the whole file with `200` (a static server that ignores
+   * `Range`), or byte slices with `206` and a `content-range` when it honours it. Records the
+   * `range` header of every read of that file.
+   */
+  function ktx2Host(
+    bytes: Uint8Array,
+    options: { readonly ranges?: boolean; readonly output?: string } = {},
+  ) {
+    const ranges: (string | null)[] = [];
+    const output = options.output ?? "rock.a1b2c3d4.ktx2";
+    const read = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).endsWith("assets.manifest.json"))
+        return manifestResponse({ version: 1, entries: { "rock.png": { output } } });
+      const range = new Headers(init?.headers).get("range");
+      ranges.push(range);
+      const bounds = /^bytes=(\d+)-(\d+)$/u.exec(range ?? "");
+      if (options.ranges !== true || bounds === null) return new Response(bytes.slice());
+      const start = Number(bounds[1]);
+      const end = Math.min(Number(bounds[2]), bytes.byteLength - 1);
+      return new Response(bytes.slice(start, end + 1), {
+        status: 206,
+        headers: { "content-range": `bytes ${start}-${end}/${bytes.byteLength}` },
+      });
+    };
+    return { ranges, read };
+  }
+
+  /** The retained stream a standalone texture kept, or a failure naming the missing label. */
+  async function streamOf(texture: Texture): Promise<IKtx2Stream> {
+    const streamed = streamedTextureOf(texture);
+    if (streamed === undefined)
+      throw new Error("the texture kept no stream: it did not resolve on a mip tail");
+    return streamed.stream;
+  }
+
+  // PRD-963 Phase 1: a standalone `texture()` `.ktx2` resolves on the mip tail the first `Range`
+  // read brings, not on the whole file, and the retained stream is where its finer levels come from.
+  it("resolves a standalone .ktx2 on its resident mip tail and keeps the stream", async () => {
+    const bytes = wholeKtx2(2048, 12, 0);
+    const host = ktx2Host(bytes, { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const stream = await streamOf(texture);
+    const resident = stream.residentLevels;
+    // The tail is resident: fewer levels than the file holds, based on the finest one that arrived.
+    expect(stream.ranged).toBe(true);
+    expect(resident).toBeLessThan(12);
+    expect(texture.mipmaps).toHaveLength(resident);
+    expect(texture.image.width).toBe(2048 >> (12 - resident));
+    expect(texture.image.width).toBeLessThan(2048);
+    expect(streamedTextureOf(texture)?.levelCount).toBe(12);
+    expect(streamedTextureOf(texture)?.url).toBe("/assets/rock.a1b2c3d4.ktx2");
+    // One read ever touched byte 0; the finer levels come from the same stream, re-reading nothing.
+    expect(host.ranges.filter((range) => range?.startsWith("bytes=0-"))).toHaveLength(1);
+    expect(await stream.want(12)).toBeInstanceOf(Uint8Array);
+    expect(stream.residentLevels).toBe(12);
+    expect(host.ranges.filter((range) => range?.startsWith("bytes=0-"))).toHaveLength(1);
+    expect(host.ranges).toHaveLength(2);
+    // A configured copy is its own texture to the GPU, so the camera pass has to reach it too.
+    const copy = await assets.texture("rock.png", { repeat: 3, wrap: RepeatWrapping });
+    expect(copy).not.toBe(texture);
+    expect(streamedTextureOf(copy)).toBe(streamedTextureOf(texture));
+    expect(copy.repeat.x).toBe(3);
+    expect(copy.wrapS).toBe(RepeatWrapping);
+    assets.dispose();
+  });
+
+  it("refines visible standalone mips after reveal with the submitted camera", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const initialWidth = texture.image.width;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    const scene = new Group();
+    scene.add(mesh);
+    mesh.position.set(100, 0, -2);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    scene.updateMatrixWorld(true);
+    await assets.startBackgroundFill();
+    assets.updateTextureMips?.(scene, camera, 2048);
+    expect(host.ranges).toHaveLength(1);
+
+    clock = 101;
+    mesh.position.x = 0;
+    scene.updateMatrixWorld(true);
+    assets.updateTextureMips?.(scene, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBe(initialWidth * 2));
+    expect(host.ranges).toHaveLength(2);
+    expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+    assets.dispose();
+  });
+
+  it("keeps the current mip when the next level's staging reservation exceeds 50 MB", async () => {
+    const host = ktx2Host(wholeKtx2(4096, 13, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.z = -2;
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const scan = () => {
+      clock += 101;
+      assets.updateTextureMips?.(mesh, camera, 8192);
+    };
+    for (const size of [256, 512, 1024, 2048]) {
+      scan();
+      await vi.waitFor(() => expect(texture.image.width).toBe(size));
+    }
+    const reads = host.ranges.length;
+    scan();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.ranges).toHaveLength(reads);
+    expect(texture.image.width).toBe(2048);
+    assets.dispose();
+  });
+
+  it("demotes the least recently visible texture before promoting another within the pool", async () => {
+    const file = wholeKtx2(2048, 12, 0);
+    const rock = ktx2Host(file, { ranges: true });
+    const stone = ktx2Host(file, { ranges: true });
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json"))
+        return manifestResponse({
+          version: 1,
+          entries: { "rock.png": { output: "rock.ktx2" }, "stone.png": { output: "stone.ktx2" } },
+        });
+      return (url.endsWith("/stone.ktx2") ? stone : rock).read(input, init);
+    });
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+      texturePoolBytes: 120_000,
+    });
+    const a = (await assets.texture("rock.png")) as CompressedTexture;
+    const b = (await assets.texture("stone.png")) as CompressedTexture;
+    const width = a.image.width;
+    expect(b.image.width).toBe(width);
+    const scene = new Group();
+    const meshes = [a, b].map((map) => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+    scene.add(...meshes);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const show = (visible: number) => {
+      clock += 101;
+      meshes.forEach((mesh, i) => mesh.position.set(i === visible ? 0 : 100, 0, -2));
+      scene.updateMatrixWorld(true);
+      assets.updateTextureMips?.(scene, camera, 2048);
+    };
+    show(0);
+    await vi.waitFor(() => expect(a.image.width).toBe(width * 2));
+    show(1);
+    await vi.waitFor(() => expect(b.image.width).toBe(width * 2));
+    expect(a.image.width).toBe(width);
+    show(0);
+    await vi.waitFor(() => expect(a.image.width).toBe(width * 2));
+    expect(b.image.width).toBe(width);
+    expect(rock.ranges).toHaveLength(2); // demotion keeps the downloaded bytes available
+    assets.dispose();
+  });
+
+  it("refines a glTF model's existing material texture without parsing the model again", async () => {
+    const uri = "/assets/shared/images/atlas.ktx2";
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === uri) return host.read(input, init);
+      if (String(input).endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "ship.glb": {
+            kind: "model",
+            output: "ship.full.glb",
+            streamedLods: [{ bytes: 0, level: "coarsest", output: "ship.coarse.glb" }],
+          },
+        },
+      });
+    });
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    const texture = Object.assign(new Texture(), {
+      __tnGltfImageIndex: 1,
+      __tnPrepareStreamedMips: vi.fn(() => true),
+      __tnResidentMipCount: 0,
+      __tnStreamKtx2Mip: undefined as Uint8Array | undefined,
+    });
+    const initial = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    initial.add(mesh);
+    const full = new Group().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      const coarse = parse.mock.calls.length === 1;
+      void Promise.resolve(this.imageSource?.(uri)).then((bytes) => {
+        if (coarse && bytes !== undefined)
+          texture.__tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
+            40,
+            true,
+          );
+        onLoad({ nativeImageUris: [undefined, uri], scene: coarse ? initial : full });
+      }, onError);
+      return this;
+    } as never);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    initial.updateMatrixWorld(true);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    try {
+      await assets.model("ship.glb");
+      expect(texture.__tnPrepareStreamedMips).toHaveBeenCalledWith(2048, 2048, 12);
+      assets.updateTextureMips?.(initial, camera, 2048);
+      expect(host.ranges).toHaveLength(1);
+
+      await assets.startBackgroundFill();
+      await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2)); // coarse and full geometry
+      expect(host.ranges).toHaveLength(1);
+      assets.updateTextureMips?.(initial, camera, 2048);
+      await vi.waitFor(() => expect(texture.__tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
+      expect(host.ranges).toHaveLength(2);
+      expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+      expect(parse).toHaveBeenCalledTimes(2);
+      expect(mesh.material.map).toBe(texture);
+    } finally {
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
+
+  // The control: a static host ignores `Range`. Its 200 carries the whole file in the one read the
+  // stream asks for, which is decoded whole and owed nothing — and a suffix must not change that.
+  it("keeps a 200 host's single transfer for a standalone .ktx2 with a suffix", async () => {
+    const bytes = wholeKtx2(256, 9, 0);
+    const host = ktx2Host(bytes, { output: "rock.a1b2c3d4.ktx2?v=2" });
+    vi.stubGlobal("fetch", host.read);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    expect(texture.mipmaps).toHaveLength(9);
+    expect(texture.image.width).toBe(256);
+    expect(streamedTextureOf(texture)).toBeUndefined();
+    expect(host.ranges).toEqual(["bytes=0-8191"]);
+    assets.dispose();
+  });
+
+  // The ASTC probe is ours, not the decoder's: raw ASTC 4x4 arrives from the stream like any other
+  // KTX2 and has to be refused by name on a renderer three would happily build the texture for.
+  it.each([true, false])(
+    "probes a streamed standalone raw ASTC texture (supported: %s)",
+    async (astc) => {
+      const bytes = Uint8Array.from(Buffer.from(rawAstcFixtures[0]?.base64 ?? "", "base64"));
+      const host = ktx2Host(bytes, { output: "raw.ktx2" });
+      vi.stubGlobal("fetch", host.read);
+      const assets = createAssetLoader({
+        basePath: "/assets",
+        renderer: astc
+          ? {
+              hasFeature: (name: string) => name === "texture-compression-astc",
+              isWebGPURenderer: true,
+            }
+          : webglRenderer(S3TC),
+      });
+      await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
+
+      const request = assets.texture("rock.png");
+      if (astc) {
+        const texture = (await request) as CompressedTexture;
+        expect(texture.format).toBe(RGBA_ASTC_4x4_Format);
+        expect(streamedTextureOf(texture)).toBeUndefined();
+      } else {
+        await expect(request).rejects.toThrow(/TN_ASSETS_ASTC_UNSUPPORTED:.*raw\.ktx2/u);
+      }
+      expect(host.ranges).toHaveLength(1);
+      assets.dispose();
+    },
+  );
 
   function astcFixture(required: boolean, fallback = true): string {
     return JSON.stringify({
@@ -1456,7 +1803,12 @@ describe("IAssetLoader compressed textures", () => {
       },
     );
     const detectSpy = vi.spyOn(KTX2Loader.prototype, "detectSupport");
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    // Mocked `load`: this counts support detections, not the stream (see the streamed tests above).
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      streamTextures: false,
+    });
 
     // Two distinct textures: both go through the loader, detection must still run once.
     await Promise.all([assets.texture("rock.png"), assets.texture("wall.png")]);
@@ -1542,7 +1894,12 @@ describe("IAssetLoader compressed textures", () => {
             }),
       ),
     );
-    const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer(S3TC) });
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: webglRenderer(S3TC),
+      // Mocked `load`: the shared instance is what this asserts, not the stream.
+      streamTextures: false,
+    });
     const shared = await assets.compressedTextures?.loader;
 
     await Promise.all([assets.texture("rock.png"), assets.model("b.glb")]);

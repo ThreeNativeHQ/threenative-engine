@@ -3,6 +3,7 @@
 // levels, the renderer uploads them, and a mapped plane reads back red. A device created without the feature
 // refuses the same texture by name instead of drawing it blank.
 #include "check.h"
+#include "engine/abi/bindings.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/foundation/buffers.h"
 #include "engine/renderer/pipeline_cache.h"
@@ -199,12 +200,25 @@ void finerLevelWritesInPlace() {
     CHECK(early == "TN_NATIVE_TEXTURE_INVALID: compressed level 0 before level 1: levels arrive coarse first");
     map->writeMipLevel(1, std::vector<uint8_t>(16, 0));
     CHECK(map->compressed() && map->residentLevel() == 1);
+    // Model textures start with a decoded tail; expand it without replacing the shared source.
+    map = std::make_shared<Texture>();
+    map->width = map->height = 4;
+    map->flipY = false;
+    map->allocateMipmaps(kTextureBC7Format, 1);
+    map->writeMipLevel(0, std::vector<uint8_t>(16, 0));
+    const auto alias = std::make_shared<Texture>(*map);
+    CHECK(!alias->prepareStreamedMipLayout(16, 8, 2));
+    CHECK(map->prepareStreamedMipLayout(8, 8, 2));
+    CHECK(alias->prepareStreamedMipLayout(8, 8, 2)); // another material uses the same image
+    CHECK(alias->residentLevel() == 1);
+    const uint32_t beforeVersion = alias->version();
     const auto coarse = drawn(renderer, events, map);
     CHECK(coarse.size() == 8 * 8 * 4);
     if (coarse.size() != 8 * 8 * 4) return;
     const uint64_t before = renderer.textureUploadBytes();
     map->writeMipLevel(0, red->mipmaps[0].data);
     CHECK(map->residentLevel() == 0);
+    CHECK(alias->version() != beforeVersion && alias->residentLevel() == 0);
     const auto fine = drawn(renderer, events, map);
     CHECK(fine.size() == 8 * 8 * 4);
     if (fine.size() != 8 * 8 * 4) return;
@@ -216,6 +230,35 @@ void finerLevelWritesInPlace() {
     CHECK(a[0] < 25);                  // the black coarse level, not the red one
     CHECK(b[0] > 230 && b[1] < 25);    // the finer red level is sampled
     CHECK(uploaded == 2 * 2 * 16);     // level 0 alone: no re-create, no rewrite of level 1
+
+    const uint64_t fullId = map->ident.value();
+    const uint64_t aliasId = alias->ident.value();
+    const uint64_t beforeTrim = renderer.textureUploadBytes();
+    CHECK(map->trimStreamedMipTail(1));
+    CHECK(alias->trimStreamedMipTail(1));
+    CHECK(map->ident.value() != fullId && alias->ident.value() != aliasId);
+    CHECK(map->mipAllocationBase() == 1 && alias->residentLevel() == 1);
+    const auto trimmed = drawn(renderer, events, alias);
+    CHECK(trimmed.size() == fine.size());
+    if (trimmed.size() != fine.size()) return;
+    CHECK(trimmed[(4 * 8 + 4) * 4] < 25);
+    const uint64_t trimmedBytes = renderer.textureUploadBytes() - beforeTrim;
+    CHECK(trimmedBytes == 16);
+    const uint64_t beforeRestore = renderer.textureUploadBytes();
+    map->writeMipLevel(0, red->mipmaps[0].data);
+    const auto restored = drawn(renderer, events, alias);
+    CHECK(restored == fine);
+    std::printf("TN_TEST_TEXTURE_POOL {\"promotedBytes\":%llu,\"trimmedBytes\":%llu,\"restoredBytes\":%llu,\"restoredMatches\":%s}\n",
+                static_cast<unsigned long long>(uploaded), static_cast<unsigned long long>(trimmedBytes),
+                static_cast<unsigned long long>(renderer.textureUploadBytes() - beforeRestore),
+                restored == fine ? "true" : "false");
+
+    Texture tinyTail;
+    tinyTail.width = tinyTail.height = 64;
+    tinyTail.allocateMipmaps(kTextureBC7Format, 7);
+    tinyTail.writeMipLevel(6, std::vector<uint8_t>(16, 0));
+    CHECK(tinyTail.trimStreamedMipTail(1));
+    CHECK(tinyTail.residentLevel() == 6 && tinyTail.mipAllocationBase() == 4);
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.
@@ -270,6 +313,45 @@ void bc7RefusedWithoutFeature() {
     CHECK(error == "TN_NATIVE_TEXTURE_UNSUPPORTED: BC7 needs the device feature texture-compression-bc");
 }
 
+void streamedKtx2UsesResidentFormat() {
+    std::ifstream in(TN_GLTF_KTX2_FIXTURE, std::ios::binary);
+    const std::string glb((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string_view magic{"\xabKTX 20\xbb\r\n\x1a\n", 12};
+    const size_t offset = glb.find(magic);
+    const size_t end = glb.find(magic, offset + magic.size());
+    CHECK(offset != std::string::npos && end != std::string::npos);
+    if (offset == std::string::npos || end == std::string::npos) return;
+    std::string packet(1, '\0');
+    packet.append(glb, offset, end - offset);
+    struct EmptyStore : tn::binding::Store {
+        tn::binding::Object* find(const tn::binding::Value&) override { return nullptr; }
+        tn::binding::Value adopt(std::string, std::shared_ptr<void>) override { return {}; }
+        tn::binding::Value adoptAlias(std::string, void*, void*) override { return {}; }
+        tn::binding::Value share(std::string, std::shared_ptr<void>) override { return {}; }
+        std::vector<double> numbers(const tn::binding::Value&) override { return {}; }
+    } store;
+    tn::binding::Registry registry;
+    tn::binding::registerTextureBindings(registry);
+    const auto& commit = registry.at("Texture").setters.at("__tnStreamKtx2Mip");
+    auto input = tn::binding::Value::list({});
+    input.text = "Uint8Array";
+    input.bytes = packet;
+    for (const uint16_t format : {kTextureBC7Format, kTextureETC2RGBAFormat}) {
+        Texture texture;
+        texture.width = texture.height = 4;
+        texture.allocateMipmaps(format, 1);
+        texture.writeMipLevel(0, std::vector<uint8_t>(16));
+        CHECK(texture.prepareStreamedMipLayout(8, 8, 2));
+        commit(&texture, input, store);
+        CHECK(texture.residentLevel() == 0);
+        CHECK(texture.imageSource->mipmapFormat == format);
+        CHECK(texture.mipmaps[0].data.size() == 64);
+        const auto version = texture.version();
+        commit(&texture, input, store);  // a material alias may submit the same blocks
+        CHECK(texture.version() == version);
+    }
+}
+
 void invalidDescriptorsAreRefusedBeforeGpuUse() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -302,4 +384,5 @@ void invalidDescriptorsAreRefusedBeforeGpuUse() {
 
 TN_TEST_MAIN({"bc7_draws", bc7Draws}, {"bc7_refused_without_feature", bc7RefusedWithoutFeature},
              {"finer_level_writes_in_place", finerLevelWritesInPlace},
+             {"streamed_ktx2_uses_resident_format", streamedKtx2UsesResidentFormat},
              {"invalid_descriptors", invalidDescriptorsAreRefusedBeforeGpuUse})

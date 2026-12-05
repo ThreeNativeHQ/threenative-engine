@@ -556,6 +556,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
           // the cull and the render rather than following the cull.
           renderRoot.matrixWorldAutoUpdate = false;
           game.matrixWorld?.apply(renderRoot);
+          ctx.assets.updateTextureMips?.(renderRoot, camera, drawingBufferHeight);
           // Projected-size cull, per render camera, default on. It writes only `object.visible` —
           // the one per-frame flag the projection's batch key ignores — and restores what it hid
           // immediately after the draw, so the authored scene is untouched between frames. The
@@ -927,6 +928,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         if (startup.stateHandOffFrames === 0) {
           game.uiRevealed = true;
           if (game.uiBridge?.hasPeer()) game.postUiStartup();
+          void ctx.assets.startBackgroundFill();
         }
       }
     },

@@ -61,6 +61,8 @@ class TextureId {
     TextureId& operator=(const TextureId&) { return *this; }
     ~TextureId() { retire(value_); }
     [[nodiscard]] uint64_t value() const { return value_; }
+    /** Drop the allocations for a pooled image, including those held by an offscreen renderer. */
+    void renew() { retire(std::exchange(value_, next())); }
     /**
      * A renderer's subscription to retirements. Every watcher sees every id: a texture can be cached
      * by several renderers (the main one, a sibling pass, the probe capture renderer), and the first
@@ -155,6 +157,8 @@ struct TextureSource {
     uint16_t mipmapFormat = 0;  // kTextureBC7Format or kTextureETC2RGBAFormat; 0 for an RGBA image
     /** Bit n: level n was written by `writeMipLevel`, so a renderer can upload that level alone. */
     uint32_t writtenLevels = 0;
+    uint32_t streamedMipVersion = 0;
+    bool compactMipChain = false;
     uint32_t width = 0, height = 0, depth = 1, version = 0;
     std::shared_ptr<const ExternalImage> external;
     /** three's `source.dataReady`: false when the texels are written on the GPU (copyTextureToTexture), so none are uploaded or held. */
@@ -238,6 +242,29 @@ public:
         needsUpdate();
     }
 
+    /** Expand a decoded glTF tail in place before the renderer first allocates it. */
+    bool prepareStreamedMipLayout(uint32_t fullWidth, uint32_t fullHeight, uint32_t levels) {
+        if (width == fullWidth && height == fullHeight && mipmaps.size() == levels)
+            return compressed() && imageSource->streamedMipVersion != 0;
+        if (!compressed() || fullWidth == 0 || fullHeight == 0 || fullWidth % 4 || fullHeight % 4 || levels > 16 ||
+            mipmaps.empty() || levels <= mipmaps.size() ||
+            (std::max(fullWidth, fullHeight) >> (levels - 1)) == 0)
+            return false;
+        const uint32_t first = levels - uint32_t(mipmaps.size());
+        if (std::max(1u, fullWidth >> first) != width || std::max(1u, fullHeight >> first) != height)
+            return false;
+        std::vector<TextureMipmap> expanded(levels);
+        for (uint32_t level = 0; level < first; ++level)
+            expanded[level] = {{}, std::max(1u, fullWidth >> level), std::max(1u, fullHeight >> level)};
+        std::move(mipmaps.begin(), mipmaps.end(), expanded.begin() + first);
+        mipmaps = std::move(expanded);
+        width = fullWidth;
+        height = fullHeight;
+        imageSource->writtenLevels = ((1u << levels) - 1u) & ~((1u << first) - 1u);
+        ++imageSource->streamedMipVersion;
+        return true;
+    }
+
     /**
      * One level's blocks into a compressed texture that already has its levels (three's
      * `mipmaps[level].data = bytes` then `needsUpdate`). Levels are resident from the smallest up, so a level
@@ -260,8 +287,29 @@ public:
                                         " before level " + std::to_string(level + 1) + ": levels arrive coarse first");
         mip.data = std::move(bytes);
         imageSource->writtenLevels |= 1u << level;
+        if (imageSource->streamedMipVersion != 0) ++imageSource->streamedMipVersion;
         needsUpdate();
     }
+    /** Keep the mip tail and replace the GPU allocation on demand with its smaller extent. */
+    bool trimStreamedMipTail(uint32_t keep) {
+        const uint32_t count = uint32_t(mipmaps.size());
+        if (!compressed() || keep == 0 || keep > count || count - keep < residentLevel()) return false;
+        const uint32_t base = count - keep;
+        for (uint32_t level = 0; level < base; ++level) std::vector<uint8_t>().swap(mipmaps[level].data);
+        imageSource->writtenLevels &= ~((1u << base) - 1u);
+        imageSource->compactMipChain = true;
+        ++imageSource->streamedMipVersion;
+        ident.renew();
+        return true;
+    }
+
+    /** WebGPU's compressed allocation starts at a mip whose extent is block aligned. */
+    [[nodiscard]] uint32_t mipAllocationBase() const {
+        uint32_t base = imageSource->compactMipChain ? residentLevel() : 0;
+        while (base != 0 && (std::max(1u, width >> base) % 4 || std::max(1u, height >> base) % 4)) --base;
+        return base;
+    }
+
     /** The finest level that holds blocks: the base of the sampled view. */
     [[nodiscard]] uint32_t residentLevel() const {
         uint32_t level = uint32_t(imageSource->mipmaps.size());
@@ -278,9 +326,9 @@ public:
         Event event{"dispose"};
         dispatchEvent(event);
     }
-    [[nodiscard]] uint32_t version() const { return version_; }
+    [[nodiscard]] uint32_t version() const { return version_ + imageSource->streamedMipVersion; }
     /** three's `texture.version = n`: a plain counter a game may set; the renderer compares it. */
-    void setVersion(uint32_t version) { version_ = version; }
+    void setVersion(uint32_t version) { version_ = version - imageSource->streamedMipVersion; }
 
     [[nodiscard]] std::string storageFormat() const {
         if (format == kTextureRGBAFormat) {
