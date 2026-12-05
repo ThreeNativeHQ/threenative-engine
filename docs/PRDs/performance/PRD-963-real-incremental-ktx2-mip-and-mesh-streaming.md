@@ -1,0 +1,116 @@
+---
+prd_contract: v1
+---
+
+# PRD-963 — True incremental KTX2 mip streaming, post-reveal upgrades, and HTTP/2 asset cache
+
+**Status:** NOT STARTED
+**Priority:** P1 — resolves AC-1 through AC-4: fixes full KTX2 byte-0 re-downloads during coarse-to-full streaming, defers full-tier upgrades past the loading screen, enables streaming on `ctx.assets.texture()`, and removes CacheStorage boot bottlenecks
+**Complexity:** 8 (HIGH) — ~9 implementation files (+2), camera-driven mip residency scheduler (+2), concurrent Range/CacheStorage/GPU-mip state (+2), TS + C++/Wasm mip-promotion boundary (+2); risk override: none
+**Owner:** João
+**Depends on:** None. Builds on [PRD-860 (first-scene streaming)](../done/assets/PRD-860-the-first-scene-plays-before-the-game-finishes-downloading.md) and the instanced-AutoLOD streaming fix in PRD-951. Coordinates with [PRD-745](../open-world/PRD-745-a-web-game-is-playable-in-ten-seconds-at-twenty-megabits.md).
+
+## Context
+
+[PRD-860](../done/assets/PRD-860-the-first-scene-plays-before-the-game-finishes-downloading.md) introduced `openKtx2Stream()`, coarse `.coarse.<digest>.glb` companions, and `streamedTextureUpgrade()`, while PRD-951 fixed the `TN_ASSETS_STREAM_FAILED` mesh-count mismatch on instanced AutoLOD models. Inspection of the current runtime shows four structural gaps that still waste the majority of streaming bandwidth and delay reveal:
+
+1. **`openKtx2Stream().want()` is dead code — every streamed KTX2 re-downloads from byte 0:**
+   - `packages/core/src/assets.ts:992-1006` (`residentImage`) opens `openKtx2Stream(url)` (`packages/core/src/texture-streaming.ts:245-331`), fetches the initial 64 KiB `Range` header + mip tail, returns `file`, and immediately **discards the `IKtx2Stream` instance**. Neither `assets.ts` nor any other file in `packages/core/src/` ever calls `stream.want()`.
+   - Immediately after `parse(coarse)` settles, `packages/core/src/assets.ts:1732-1742` queues `parse(url, bytes, "soon", { keptOnly: true, ... })` **while the startup cover is still up**. Because `resident.keptOnly` returns `undefined` for ranged KTX2s (`assets.ts:1013`), `packages/three-native/src/addons/gltf-loader-web.ts:276-294,396` calls plain `fetch(url)` and **re-downloads the entire `.ktx2` file from byte 0**, discarding the 64 KiB read, competing with boot assets, and transcoding every mip even for distant models.
+2. **Full-tier upgrades compete with the loading screen and re-parse entire GLBs just for texture mips:** Starting `bytesOf(path)` + `parse(url, ...)` immediately at `assets.ts:1732` steals HTTP connections, main-thread memory, and C++ glTF worker slots before `startBackgroundFill()` marks reveal (`assets.ts:1789-1791`), and forces a second full GLB download/parse even when only finer texture mips are needed.
+3. **Standalone `ctx.assets.texture(path)` never streams mips:** `packages/core/src/assets.ts:1107-1127,1815-1817` (`loadCompiledKtx2`) fetches and transcodes 100% of every standalone `.ktx2` before resolving, even for 2048–4096 px textures used on distant props or terrain layers.
+4. **HTTP/1.1 concurrency cap and per-entry CacheStorage scans in `asset-cache.ts`:**
+   - `packages/core/src/asset-cache.ts:66` caps total `soon`/`idle` downloads at `DEFAULT_CONCURRENCY = 6` (`packages/core/src/streaming.ts:132` uses 6), underutilizing HTTP/2 and HTTP/3 multiplexing for dozens of small coarse GLBs and 64 KiB KTX2 headers.
+   - `pruneAndMeasure()` (`asset-cache.ts:227-240`) runs sequential `await cache.match(request.url)` across every entry on disk right at manifest load, `load()` (`:377`) and `installFetchBridge` (`:557`) call `storage.open(name)` on every request, and `installFetchBridge` (`:558-583`) returns a full `200` `ArrayBuffer` instead of honoring `Range` headers with a `206` slice when a cached entry is queried by byte range.
+
+### Unreal reference (`UE 5.8.3` at `/home/joao/projects/UnrealEngine`)
+
+- **Wanted mips from screen size:** `ceil(1 + log2(max(1, Size)))` clamped to `[MinAllowedMips, MaxAllowedMips]`. `UE 5.8.3: Engine/Source/Runtime/Engine/Private/Streaming/StreamingTexture.cpp:305-312`.
+- **Visible-first priority:** visible views drive `VisibleWantedMips` ahead of hidden primitives (`HiddenWantedMips`). `UE 5.8.3: Engine/Source/Runtime/Engine/Private/Streaming/StreamingTexture.cpp:362-374`.
+- **Pool & temp-memory bounds:** `r.Streaming.PoolSize` (-1 platform default) and `r.Streaming.MaxTempMemoryAllowed` (50 MB cap on in-flight mip staging). `UE 5.8.3: Engine/Source/Runtime/Engine/Private/Streaming/TextureStreamingHelpers.cpp:119-144`.
+
+## Validation Scene & Controls
+
+- **Benefit workloads:**
+  - Multi-KTX2 streaming fixture scene (`packages/core/__tests__/texture-streaming.spec.ts` + new playtest fixture in `examples/` with distant and near KTX2-textured glTFs and standalone KTX2 textures) served over a Range-capable local HTTP server throttled to `20000:40` (20 Mbit/s, 40 ms RTT).
+  - Cooked Midway (`launch.playtest.json` and `fleet.playtest.json` at `20000:40` and `40000:20`).
+- **Control workloads (must not regress):**
+  - Static HTTP server returning `200 OK` (ignoring `Range` headers) to prove single-download fallback without corrupting or re-fetching textures.
+  - `minimal` kit (`pnpm bench:load --kit minimal --network 20000:40 --runs 5`) to verify camera-mip residency and cache handle caching add zero measurable cost when 0 KTX2 streams exist.
+- **Hardware & Pass/Fail Bar:** RTX 2080 (desktop) and Intel Iris Xe (laptop), headed WebGPU (`--browser-recipe webgpu`):
+  - **0** byte-0 KTX2 re-downloads on Range-capable servers (every KTX2 level fetched sequentially via `bytes=<start>-<end>`).
+  - **0** non-`whole` full-tier model/texture upgrade downloads started before `revealedAtMs` (`startBackgroundFill()`).
+  - **≥40%** reduction in pre-reveal KTX2+model wire bytes vs `develop` on the multi-KTX2 streaming scene.
+  - Fresh visual judge returns `NEUTRAL` on settled spawn and close-up inspection frames, with **0** `TN_ASSETS_STREAM_FAILED`.
+
+## Solution
+
+Wire `openKtx2Stream().want()` end-to-end through the existing `writeMipLevel` (`CompressedTexture.mipmaps[level].data` + `needsUpdate`) engine path, gate full-model upgrades past reveal, and upgrade `asset-cache.ts` for Range slicing and HTTP/2 multiplexing.
+
+```mermaid
+sequenceDiagram
+  participant S as Scene / Camera
+  participant A as ctx.assets + MipScheduler
+  participant C as AssetCache (Range + 206)
+  participant E as C++ Engine (writeMipLevel)
+  S->>A: model(path) / texture(path) (now)
+  A->>C: coarse GLB + Range 0..64KB KTX2 tail
+  C-->>E: decode tail mips (64 px) -> reveal
+  Note over A,C: Reveal fires -> unlock full-tier & finer-mip queue
+  loop per camera step (visible first, 50 MB temp cap)
+    S->>A: projectedPx -> wantedMips = ceil(1 + log2(px))
+    A->>C: stream.want(wantedMips) (Range start..end only)
+    C-->>E: transcode new mips -> mipmaps[L].data = blocks
+  end
+```
+
+1. **Reveal-gated upgrades & retained `IKtx2Stream` handles (`Phase 1`):** Hold `assets.ts:1732` background full-model upgrades behind a reveal promise settled by `startBackgroundFill()` (unless `{ whole: true }` was requested). Store active `IKtx2Stream` instances in `assets.ts` keyed by canonical URL so both glTF shared KTX2s and standalone `ctx.assets.texture(path)` (`loadCompiledKtx2`) load their 64 KiB mip tail immediately and fetch finer levels exclusively via `stream.want()`.
+2. **Camera-driven mip residency + C++ mip-append + VRAM pool cap (`Phase 2`):** Add a per-frame camera mip-residency pass (`ceil(1 + log2(max(1, projectedPx)))`, visible-first priority, 50 MB `maxTempMemoryBytes` in-flight limit) that drives `stream.want(levels)` on tracked model/standalone textures. Add a C++ helper (or `CompressedTexture` / `writeMipLevel` update path) that transcodes only the newly arrived levels from a `stream.want()` delta and updates the existing engine `Texture` (`packages/runtime-native/src/engine/renderer/renderer_material.cpp:515-525` already uploads only `fresh = written & ~record.uploadedLevels`), eliminating redundant full-GLB re-parses when only finer texture mips arrive. Add opt-in `assets.texturePoolBytes` LRU demotion back to the resident tail and report stats in `TN_STREAMING_POOL`.
+3. **HTTP/2+ concurrency, cached `CacheLike` handle, 206 Range slicing, and idle pruning (`Phase 3`):** Cache the opened `CacheLike` promise once per cache generation in `asset-cache.ts`, defer `pruneAndMeasure()` until after `startFill()` begins (or read a single metadata index entry), slice cached whole entries to `206 Partial Content` when `installFetchBridge` receives a `Range` request, and raise default HTTP/2+ concurrency (`12` for `now`, configurable override) while preserving strict `now > soon > idle` preemption.
+
+## Non-Goals
+
+- Changing glTF meshopt/cgltf multithreading or `JobPool` concurrency (`PRD-964`).
+- Replacing the HTML/CSS loading splash or `StartupReadiness` timers (`PRD-962`).
+- Changing the cooked `.ktx2` / `.coarse.<digest>.glb` file formats on disk (`@threenative/assets`).
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: On a Range-capable server, streamed model KTX2s and standalone `ctx.assets.texture()` KTX2s perform **0** byte-0 re-downloads (every upgrade uses incremental `Range` bytes via `stream.want()`), and **0** non-`whole` full-tier downloads start before `startBackgroundFill()`. proof: `pnpm exec vitest run packages/core/__tests__/texture-streaming.spec.ts packages/core/__tests__/model-lod-loader.spec.ts` — Evidence: pending.
+- [ ] AC-2 [local]: A camera-driven residency pass promotes streamed KTX2 textures to full resolution as objects approach and enforces `maxTempMemoryBytes` (50 MB) and optional `texturePoolBytes` demotion, updating the existing GPU texture via `writeMipLevel` with zero `TN_ASSETS_STREAM_FAILED` and zero full-GLB re-parses for texture-only upgrades. proof: `pnpm --filter @threenative/core test` plus C++ `writeMipLevel` / mip-promotion conformance test — Evidence: pending.
+- [ ] AC-3 [local]: `asset-cache.ts` caches its `CacheLike` handle, defers pruning past reveal, serves `206 Partial Content` byte slices for cached `Range` hits, preserves single-read fallback on HTTP 200 non-Range hosts, and defaults HTTP/2 concurrency to 12. proof: `pnpm exec vitest run packages/core/__tests__/asset-cache.spec.ts` — Evidence: pending.
+- [ ] AC-4 [local]: On a throttled (`20000:40`) multi-KTX2 playtest fixture / cooked Midway run, pre-reveal KTX2+mesh wire bytes drop ≥40% vs `develop` and a fresh visual judge rates settled spawn and close-up captures `NEUTRAL`. proof: throttled WebGPU playtest (`--browser-recipe webgpu`) + visual judge on spawn and close-up captures — Evidence: pending.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+| --- | --- | --- | --- |
+| Reveal gate & retained `IKtx2Stream` map | `assets.ts:992-1018,1732-1770` + `loadCompiledKtx2` (`:1107`) | Replaces discarded `openKtx2Stream` handle, pre-reveal full parse, and whole-only standalone KTX2 load | AC-1 |
+| Camera mip residency & C++ mip transcode/append | `MipResidencyScheduler` in `game-frame-loop.ts` → `stream.want()` → `CompressedTexture.mipmaps` / `writeMipLevel` (`renderer_material.cpp:515-525`) | Replaces re-fetching/re-parsing whole GLBs solely to upgrade KTX2 mips | AC-2, AC-4 |
+| HTTP/2 concurrency, 206 cache slices & idle prune | `asset-cache.ts:66,227,377,557` | Replaces `open()` per fetch, boot-blocking `pruneAndMeasure()`, and concurrency cap 6 | AC-3 |
+
+## Execution Phases
+
+#### Phase 1: Defer full-tier upgrades until reveal & retain `IKtx2Stream` handles for models and standalone textures
+
+**Status:** NOT STARTED
+**Files:** `packages/core/src/assets.ts`, `packages/core/src/texture-streaming.ts`, `packages/core/src/streamed-textures.ts`, `packages/core/__tests__/texture-streaming.spec.ts`, `packages/core/__tests__/model-lod-loader.spec.ts`, `packages/core/__tests__/assets-late.spec.ts`.
+**Implementation:** Add a reveal barrier in `assets.ts` resolved by `startBackgroundFill()` so non-`whole` `parse(full)` / mip-upgrade tasks never start while the loading cover is up. Persist active `IKtx2Stream` handles in a per-URL `Map` so upgrades call `stream.want(targetLevels)` instead of re-fetching byte 0 through `gltf-loader-web.ts:276`. Route standalone `.ktx2` loads in `loadCompiledKtx2` (`assets.ts:1107`) through `openKtx2Stream` so they also resolve on their resident tail first.
+- [ ] Gate non-`whole` full-tier upgrades in `assets.ts:1732` behind reveal (`startBackgroundFill()`) and retain `IKtx2Stream` handles per URL so upgrades invoke `stream.want()` with zero byte-0 re-downloads. proof: `pnpm exec vitest run packages/core/__tests__/model-lod-loader.spec.ts packages/core/__tests__/texture-streaming.spec.ts`
+- [ ] Wire `openKtx2Stream` into standalone `ctx.assets.texture(path)` (`loadCompiledKtx2`) with non-Range HTTP 200 fallback preserved. proof: `pnpm exec vitest run packages/core/__tests__/assets*.spec.ts`
+
+#### Phase 2: Camera-driven mip residency scheduler, C++ in-place mip promotion, and VRAM pool cap
+
+**Status:** NOT STARTED
+**Files:** `packages/core/src/texture-streaming.ts`, `packages/core/src/streamed-textures.ts`, `packages/core/src/assets.ts`, `packages/core/src/game-frame-loop.ts`, `packages/runtime-native/src/engine/assets/gltf/image_decode.cpp`, `packages/runtime-native/src/engine/abi/bindings_material.cpp`, `packages/three-native/src/browser-abi-types.ts`.
+**Implementation:** Implement the UE `ceil(1 + log2(max(1, projectedPx)))` wanted-mip scheduler (visible primitives prioritized over hidden, 50 MB `maxTempMemoryBytes` in-flight cap) driving `stream.want(wantedLevels)`. Expose a lightweight C++/Wasm mip-transcode seam (`tnw_web_transcode_ktx2_level` or `CompressedTexture` level transcode) feeding `Texture::writeMipLevel` (`renderer_material.cpp:515-525`) so finer mips transcode and upload directly onto the existing `Texture` without re-parsing the GLB. Add optional `assets.texturePoolBytes` LRU demotion back to resident tail and emit residency metrics in `TN_STREAMING_POOL`.
+- [ ] Add camera-driven mip residency scheduler (`ceil(1 + log2(px))`, visible-first, 50 MB temp-memory bound) and `assets.texturePoolBytes` LRU demotion in `core`. proof: `pnpm exec vitest run packages/core/__tests__/texture-streaming.spec.ts`
+- [ ] Transcode and push newly arrived finer KTX2 levels directly to `Texture::writeMipLevel` / `renderer_material.cpp:515` without re-parsing the GLB, and verify native/Wasm parity. proof: `pnpm native:build && pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm --filter @threenative/core test`
+
+#### Phase 3: HTTP/2+ concurrency, cached CacheStorage handle, 206 cache slicing, and idle pruning
+
+**Status:** NOT STARTED
+**Files:** `packages/core/src/asset-cache.ts`, `packages/core/src/streaming.ts`, `packages/core/__tests__/asset-cache.spec.ts`.
+**Implementation:** Memoize the opened `CacheLike` promise once per cache generation in `asset-cache.ts`, defer `pruneAndMeasure()` until after `startFill()` starts (so boot skips sequential `cache.match()` loops), serve `206 Partial Content` slices from cached whole bodies when `installFetchBridge` sees a `Range` header, and raise `DEFAULT_CONCURRENCY` from 6 to 12 while keeping `now > soon > idle` preemption strict.
+- [ ] Cache the `CacheLike` handle, defer `pruneAndMeasure()` off boot, serve `206` byte slices for `Range` requests hitting CacheStorage, and raise default download concurrency to 12. proof: `pnpm exec vitest run packages/core/__tests__/asset-cache.spec.ts`
+- [ ] Run throttled (`20000:40`) multi-KTX2 fixture / Midway playtest and visual judge to confirm ≥40% pre-reveal wire-byte reduction and `NEUTRAL` settled visuals (AC-4). proof: throttled WebGPU playtest (`--browser-recipe webgpu`) + visual judge on spawn and close-up captures
