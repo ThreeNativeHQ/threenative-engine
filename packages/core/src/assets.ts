@@ -2235,6 +2235,9 @@ export function createAssetLoader(
               const { MeshoptDecoder } = await import(
                 "three/addons/libs/meshopt_decoder.module.js"
               );
+              // Two workers take the decode off the main thread, as KTX2 transcoding already is: a
+              // streamed carrier's chain decoded 24 ms mid-flight there. Idempotent per call.
+              if (typeof Worker === "function") MeshoptDecoder.useWorkers(2);
               loader.setMeshoptDecoder(MeshoptDecoder);
             }
             // Draco is an input format only: the compile step re-emits Draco assets as Meshopt,
