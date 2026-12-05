@@ -68,6 +68,7 @@ import {
   STARTUP_STALL_MS,
   type StartupCompile,
   StartupReadiness,
+  revealBootSplash,
 } from "./startup-readiness.js";
 import { Viewport } from "./viewport.js";
 import {
@@ -168,7 +169,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     (pageSplashProgress == null
       ? undefined
       : (value: number, revealed: boolean) => {
-          if (revealed) pageSplash?.remove();
+          if (revealed) revealBootSplash(pageSplash);
           else pageSplashProgress.value = Math.min(0.99, value);
         });
   if (pageSplash != null) game.cleanup.push(() => pageSplash.remove());

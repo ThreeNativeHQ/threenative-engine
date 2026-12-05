@@ -1,5 +1,32 @@
 import { hostDocument } from "./platform.js";
 
+/** Let the inline cover paint early, but keep it up until the game's CSS is ready. */
+export function revealBootSplash(splash: HTMLElement | null | undefined): void {
+  if (splash == null) return;
+  const pending = splash.ownerDocument?.querySelectorAll(
+    'link[data-tn-boot-styles][media="print"]',
+  );
+  if (pending === undefined || pending.length === 0) {
+    splash.remove();
+    return;
+  }
+  void Promise.all(
+    Array.from(
+      pending,
+      (link) =>
+        new Promise<void>((resolve) => {
+          const listeners = new AbortController();
+          const settled = (): void => {
+            listeners.abort();
+            resolve();
+          };
+          link.addEventListener("load", settled, { signal: listeners.signal });
+          link.addEventListener("error", settled, { signal: listeners.signal });
+        }),
+    ),
+  ).then(() => splash.remove());
+}
+
 export type StartupCompile = () => Promise<void> | void;
 
 /**

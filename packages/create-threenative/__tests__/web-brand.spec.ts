@@ -462,6 +462,16 @@ describe("web branding adapter", () => {
     expect(built.indexOf("<style>")).toBeLessThan(built.indexOf("<script"));
   });
 
+  it("loads the built game's stylesheet without holding the inline splash paint", () => {
+    const main = '<link rel="stylesheet" crossorigin href="/assets/index.css">';
+    const print = '<link rel="stylesheet" media="print" href="/print.css">';
+    const page = `<head><script type="module" crossorigin src="/assets/worker-page-C3xY.js"></script>${main}${print}</head><body></body>`;
+    const html = withBootSplash(page, { app: { name: "Game" } }, {});
+    expect(html).toMatch(/index\.css"[^>]*data-tn-boot-styles[^>]*media="print"[^>]*onload=/u);
+    expect(html).toContain(`<noscript>${main}</noscript>`);
+    expect(html).toContain(print);
+  });
+
   it("splashes the actual Vite index chunk and preloads its manifest before the game module", () => {
     const page =
       '<head><script type="module" crossorigin src="/game/assets/index-A1.js"></script></head><body><div id="root"></div></body>';

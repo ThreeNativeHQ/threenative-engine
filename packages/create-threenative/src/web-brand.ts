@@ -329,7 +329,16 @@ export function withBootSplash(
   // `role="status"` names the cover for a screen reader; the progress element carries the value,
   // so the page listener only has to set `value` and let the browser announce it.
   const markup = `<div id="tn-boot-splash" role="status" aria-label="Loading ${htmlAttribute(config.app.name)}"><progress max="1" value="0" aria-label="Loading progress"></progress></div>`;
-  const styled = html.replace(/(<head\b[^>]*>)/iu, (head) => `${head}\n    <style>${css}</style>`);
+  // The generated game stylesheet can download while the inline cover paints.
+  const page =
+    bundle === undefined
+      ? html
+      : html.replace(
+          /<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bcrossorigin\b)(?![^>]*\b(?:media|onload)\s*=)[^>]*>/giu,
+          (link) =>
+            `${link.replace(/\s*\/?>$/u, "")} data-tn-boot-styles media="print" fetchpriority="high" onload="this.media='all'" onerror="this.removeAttribute('data-tn-boot-styles')"><noscript>${link}</noscript>`,
+        );
+  const styled = page.replace(/(<head\b[^>]*>)/iu, (head) => `${head}\n    <style>${css}</style>`);
   return styled.replace(/(<body\b[^>]*>)/iu, (body) => `${body}\n    ${markup}`);
 }
 

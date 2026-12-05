@@ -18,6 +18,7 @@ import {
 import { hostDocument, hostResizeObserver, hostWindow } from "./platform.js";
 import { countDebug, debugRequested } from "./profiling/debug-telemetry.js";
 import { markerLogRequested } from "./quiet-markers.js";
+import { revealBootSplash } from "./startup-readiness.js";
 import { GAME_STATE_MESSAGE } from "./ui-bridge.js";
 import { createRemoteAudioContext, serveRemoteAudio } from "./worker-audio.js";
 
@@ -916,7 +917,7 @@ export function startWorkerGame(
         if (splashProgress != null) splashProgress.value = message.progress;
         break;
       case "tn-worker-revealed":
-        splash?.remove();
+        revealBootSplash(splash);
         break;
       case "tn-worker-failed":
         stop(new Error(message.message));
