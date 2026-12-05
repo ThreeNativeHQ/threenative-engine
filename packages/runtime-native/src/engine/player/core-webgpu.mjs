@@ -162,8 +162,11 @@ export class WebGPURenderer {
   setPixelRatio() {}
   // The player draws at the surface it opened, so the drawing buffer is the CSS size.
   getPixelRatio() { return 1; }
-  // three's `await renderer.init()`: the player owns the GPU and has opened it before any script runs.
-  async init() { return this; }
+  // The startup script can run before the player opens its window or renderer.
+  async init() {
+    await globalThis.tn.waitForRenderer();
+    return this;
+  }
   // WebGPUCapabilities.getMaxAnisotropy: WebGPU samplers clamp maxAnisotropy to 16.
   getMaxAnisotropy() { return 16; }
   setSize(width, height) {

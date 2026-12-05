@@ -311,6 +311,7 @@ class V8Game {
     shader::graph::Node post_;
     Renderer* renderer_ = nullptr;
     bool hasGpu_;
+    v8::Global<v8::Promise::Resolver> rendererReady_;
     // three's renderer settings the game last set (WebGPURenderer's defaults until it does).
     OutputState output_{std::nullopt, 1, true};
     float renderScale_ = 1;
@@ -341,6 +342,7 @@ class V8Game {
     static void loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::MaybeLocal<v8::Object> shareGltf(const gltf::LoadResult& loaded);
 #endif
+    static void waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void requestAdapter(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void stagedDrawFrame(const v8::FunctionCallbackInfo<v8::Value>& info);
@@ -770,6 +772,15 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
     record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
     info.GetReturnValue().Set(record);
+}
+
+void V8Game::waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    if (game.renderer_ || !game.hasGpu_) return;
+    auto* isolate = info.GetIsolate();
+    if (game.rendererReady_.IsEmpty())
+        game.rendererReady_.Reset(isolate, v8::Promise::Resolver::New(isolate->GetCurrentContext()).ToLocalChecked());
+    info.GetReturnValue().Set(game.rendererReady_.Get(isolate)->GetPromise());
 }
 
 // `tn.setRendererState({toneMapping, toneMappingExposure, outputColorSpace, shadowMap: {enabled, type}})`:
@@ -1478,6 +1489,16 @@ void V8Game::initialize(Renderer& renderer) {
     pollCompilations();
     // Texture copies the game's startup queued (prd493's terrain splat stacks its layers in load()).
     for (auto& op : std::exchange(pendingTextureOps_, {})) textureOp(std::move(op));
+    if (!rendererReady_.IsEmpty()) {
+        v8::Isolate::Scope isolateScope(isolate_);
+        v8::HandleScope scope(isolate_);
+        auto context = js_.Get(isolate_);
+        v8::Context::Scope contextScope(context);
+        auto ready = rendererReady_.Get(isolate_);
+        rendererReady_.Reset();
+        ready->Resolve(context, v8::Undefined(isolate_)).Check();
+        isolate_->PerformMicrotaskCheckpoint();
+    }
 }
 
 bool V8Game::observe(const std::string& method, const json::Value* argument, json::Value& result, std::string& error) {
@@ -1786,6 +1807,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "compute"), v8::Function::New(ctx, &compute, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "readStorage"), v8::Function::New(ctx, &readStorage, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "deleteStorage"), v8::Function::New(ctx, &deleteStorage, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "waitForRenderer"), v8::Function::New(ctx, &waitForRenderer, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setRendererState"), v8::Function::New(ctx, &setRendererState, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "requestAdapter"), v8::Function::New(ctx, &requestAdapter, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "stagedDrawFrame"), v8::Function::New(ctx, &stagedDrawFrame, self).ToLocalChecked()).Check();
@@ -1887,6 +1909,7 @@ V8Game::~V8Game() {
         // The adapter and the module-level globals die with the isolate; the engine context keeps
         // its own objects until it is released below.
         compilations_.clear();
+        rendererReady_.Reset();
         update_.Reset();
         js_.Reset();
         mystral::audio::cleanupAudioBindings();
