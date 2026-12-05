@@ -127,7 +127,7 @@ export function parseKtx2LevelIndex(bytes: Uint8Array): IKtx2LevelIndex {
 }
 
 /** The first read of a streamed file: the header, level index and metadata, and usually the tail too. */
-const KTX2_PROBE_BYTES = 64 * 1024;
+const KTX2_PROBE_BYTES = 8 * 1024;
 /** Mips at or below this side stay resident from the first read (Unreal keeps a mip tail, `TextureDerivedData.cpp:2658`). */
 const KTX2_TAIL_MAX_PX = 64;
 /** Level data alignment in a rebuilt file: a multiple of every block size (8, 16) and lcm(texel, 4) (4, 8, 12, 16). */

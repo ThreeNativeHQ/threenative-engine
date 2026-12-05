@@ -172,28 +172,37 @@ function levelBytes(file: Uint8Array, level: number): Uint8Array {
 }
 
 describe("openKtx2Stream", () => {
+  it("keeps the first transfer on a 256 px image at least 40% below the whole file", async () => {
+    const whole = wholeKtx2(256, 9, 0);
+    const { fetchRange } = host(whole, true);
+    const stream = await openKtx2Stream("atlas.ktx2", fetchRange);
+    expect(stream.bytesRead).toBeLessThanOrEqual(whole.byteLength * 0.6);
+    expect(stream.residentLevels).toBe(8);
+    expect(parseKtx2LevelIndex(stream.file()).pixelWidth).toBe(128);
+  });
+
   it("reads the header and the mip tail first, then finer levels by Range, coarse first", async () => {
     // 4096 px, 13 levels: levels 6..12 (64 px and below) are the tail; level 0 alone is 4 MiB. The
-    // 64 KiB first read holds the tail and, here, levels 4 and 5 too: bytes on hand are kept.
+    // 8 KiB first read holds the tail and level 5: bytes on hand are kept.
     const whole = wholeKtx2(4096, 13, 0);
     const { asked, fetchRange } = host(whole, true);
     const stream = await openKtx2Stream("hull.ktx2", fetchRange);
     expect(stream.ranged).toBe(true);
-    expect(stream.residentLevels).toBe(9);
-    expect(asked).toEqual(["bytes=0-65535"]);
+    expect(stream.residentLevels).toBe(8);
+    expect(asked).toEqual(["bytes=0-8191"]);
     expect(stream.bytesRead).toBeLessThan(whole.byteLength / 50);
 
-    // The first upload is a whole KTX2 of those levels: a 256 px base and their own bytes.
+    // The first upload is a whole KTX2 of those levels: a 128 px base and their own bytes.
     const tail = stream.file();
     const tailIndex = parseKtx2LevelIndex(tail);
-    expect(tailIndex).toMatchObject({ pixelWidth: 256, pixelHeight: 256, levelCount: 9 });
-    expect(levelBytes(tail, 0)).toEqual(levelBytes(whole, 4));
-    expect(levelBytes(tail, 8)).toEqual(levelBytes(whole, 12));
+    expect(tailIndex).toMatchObject({ pixelWidth: 128, pixelHeight: 128, levelCount: 8 });
+    expect(levelBytes(tail, 0)).toEqual(levelBytes(whole, 5));
+    expect(levelBytes(tail, 7)).toEqual(levelBytes(whole, 12));
 
     // Ten levels: one Range read past the bytes on hand.
     const sharper = await stream.want(10);
     expect(asked).toHaveLength(2);
-    expect(asked[1]).toMatch(/^bytes=65536-\d+$/u);
+    expect(asked[1]).toMatch(/^bytes=8192-\d+$/u);
     expect(parseKtx2LevelIndex(sharper as Uint8Array)).toMatchObject({
       pixelWidth: 512,
       levelCount: 10,
@@ -243,15 +252,15 @@ describe("openKtx2Stream", () => {
     const whole = wholeKtx2(2048, 12, 1);
     const stream = await openKtx2Stream("flag.ktx2", host(whole, true).fetchRange);
     const tail = parseKtx2LevelIndex(stream.file());
-    expect(tail.levelCount).toBe(9);
+    expect(tail.levelCount).toBe(8);
     const sgd = stream.file().subarray(tail.sgdByteOffset, tail.sgdByteOffset + tail.sgdByteLength);
     const view = new DataView(sgd.buffer, sgd.byteOffset, sgd.byteLength);
-    // Levels 3..11 of the source: their descriptors, in order, then the codebooks untouched.
-    expect(Array.from({ length: 9 }, (_, i) => view.getUint32(20 + 20 * i + 4, true))).toEqual([
-      1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011,
+    // Levels 4..11 of the source: their descriptors, in order, then the codebooks untouched.
+    expect(Array.from({ length: 8 }, (_, i) => view.getUint32(20 + 20 * i + 4, true))).toEqual([
+      1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011,
     ]);
-    expect(sgd.byteLength).toBe(20 + 20 * 9 + 32);
-    expect(sgd.subarray(20 + 20 * 9).every((byte) => byte === 0xcb)).toBe(true);
+    expect(sgd.byteLength).toBe(20 + 20 * 8 + 32);
+    expect(sgd.subarray(20 + 20 * 8).every((byte) => byte === 0xcb)).toBe(true);
   });
 
   it("rebuilds partial files that three's own KTX2 parser reads, metadata and global data intact", async () => {

@@ -1202,7 +1202,7 @@ describe("IAssetLoader compressed textures", () => {
       clock += 101;
       assets.updateTextureMips?.(mesh, camera, 8192);
     };
-    for (const size of [512, 1024, 2048]) {
+    for (const size of [256, 512, 1024, 2048]) {
       scan();
       await vi.waitFor(() => expect(texture.image.width).toBe(size));
     }
@@ -1235,7 +1235,7 @@ describe("IAssetLoader compressed textures", () => {
         hasFeature: (name: string) => name === "texture-compression-bc",
         isWebGPURenderer: true,
       },
-      texturePoolBytes: 450_000,
+      texturePoolBytes: 120_000,
     });
     const a = (await assets.texture("rock.png")) as CompressedTexture;
     const b = (await assets.texture("stone.png")) as CompressedTexture;
@@ -1286,10 +1286,10 @@ describe("IAssetLoader compressed textures", () => {
       imageSource?: (url: string) => Promise<Uint8Array | undefined>;
     };
     const texture = Object.assign(new Texture(), {
-      tnGltfImageIndex: 1,
-      tnPrepareStreamedMips: vi.fn(() => true),
-      tnResidentMipCount: 0,
-      tnStreamKtx2Mip: undefined as Uint8Array | undefined,
+      __tnGltfImageIndex: 1,
+      __tnPrepareStreamedMips: vi.fn(() => true),
+      __tnResidentMipCount: 0,
+      __tnStreamKtx2Mip: undefined as Uint8Array | undefined,
     });
     const initial = new Group();
     const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
@@ -1308,7 +1308,7 @@ describe("IAssetLoader compressed textures", () => {
       const coarse = parse.mock.calls.length === 1;
       void Promise.resolve(this.imageSource?.(uri)).then((bytes) => {
         if (coarse && bytes !== undefined)
-          texture.tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
+          texture.__tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
             40,
             true,
           );
@@ -1330,7 +1330,7 @@ describe("IAssetLoader compressed textures", () => {
     });
     try {
       await assets.model("ship.glb");
-      expect(texture.tnPrepareStreamedMips).toHaveBeenCalledWith(2048, 2048, 12);
+      expect(texture.__tnPrepareStreamedMips).toHaveBeenCalledWith(2048, 2048, 12);
       assets.updateTextureMips?.(initial, camera, 2048);
       expect(host.ranges).toHaveLength(1);
 
@@ -1338,7 +1338,7 @@ describe("IAssetLoader compressed textures", () => {
       await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2)); // coarse and full geometry
       expect(host.ranges).toHaveLength(1);
       assets.updateTextureMips?.(initial, camera, 2048);
-      await vi.waitFor(() => expect(texture.tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
+      await vi.waitFor(() => expect(texture.__tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
       expect(host.ranges).toHaveLength(2);
       expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
       expect(parse).toHaveBeenCalledTimes(2);
@@ -1368,7 +1368,7 @@ describe("IAssetLoader compressed textures", () => {
     expect(texture.mipmaps).toHaveLength(9);
     expect(texture.image.width).toBe(256);
     expect(streamedTextureOf(texture)).toBeUndefined();
-    expect(host.ranges).toEqual(["bytes=0-65535"]);
+    expect(host.ranges).toEqual(["bytes=0-8191"]);
     assets.dispose();
   });
 

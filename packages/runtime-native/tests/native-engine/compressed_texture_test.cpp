@@ -332,7 +332,7 @@ void streamedKtx2UsesResidentFormat() {
     } store;
     tn::binding::Registry registry;
     tn::binding::registerTextureBindings(registry);
-    const auto& commit = registry.at("Texture").setters.at("tnStreamKtx2Mip");
+    const auto& commit = registry.at("Texture").setters.at("__tnStreamKtx2Mip");
     auto input = tn::binding::Value::list({});
     input.text = "Uint8Array";
     input.bytes = packet;

@@ -810,10 +810,10 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
     };
     b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
     b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
-    b.methods["tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
+    b.methods["__tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
         const double keep = optional(args, 0, 0);
         if (!(keep >= 1 && keep <= 32) || std::floor(keep) != keep)
-            throw Unsupported{"tnTrimStreamedMipTail requires a positive mip count"};
+            throw Unsupported{"__tnTrimStreamedMipTail requires a positive mip count"};
         return Value::of(as<Texture>(self)->trimStreamedMipTail(uint32_t(keep)));
     };
     b.getters["name"] = [](void* self) { return string(as<Texture>(self)->name); };
@@ -1072,29 +1072,35 @@ void registerTextureBindings(Registry& classes) {
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
     // The web glTF facade matches the source index to the retained external KTX2 reader.
-#if TN_GLTF_MIP_STREAMING
     ClassBinding& streamed = classes["Texture"];
-    streamed.getters["tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };
-    streamed.getters["tnResidentMipCount"] = [](void* self) {
+    streamed.getters["__tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };
+    streamed.getters["__tnResidentMipCount"] = [](void* self) {
         const auto* texture = as<Texture>(self);
         return Value::of(double(texture->mipmaps.size() - texture->residentLevel()));
     };
-    streamed.methods["tnPrepareStreamedMips"] = [](void* self, const Args& args, Store&) {
-        if (args.size() != 3) throw Unsupported{"tnPrepareStreamedMips needs width, height and level count"};
+    streamed.methods["__tnPrepareStreamedMips"] = [](void* self, const Args& args, Store&) {
+#if TN_GLTF_MIP_STREAMING
+        if (args.size() != 3) throw Unsupported{"__tnPrepareStreamedMips needs width, height and level count"};
         const auto extent = [](const Value& value) {
             const double n = number(value);
             if (!(n >= 1 && n <= 32768) || std::floor(n) != n)
-                throw Unsupported{"tnPrepareStreamedMips requires positive integer dimensions"};
+                throw Unsupported{"__tnPrepareStreamedMips requires positive integer dimensions"};
             return uint32_t(n);
         };
         auto* texture = as<Texture>(self);
         return Value::of(texture->prepareStreamedMipLayout(extent(args[0]), extent(args[1]), extent(args[2])));
+#else
+        (void)self;
+        (void)args;
+        return Value::of(false);
+#endif
     };
-    streamed.setters["tnStreamKtx2Mip"] = [](void* self, const Value& value) {
+    streamed.setters["__tnStreamKtx2Mip"] = [](void* self, const Value& value) {
+#if TN_GLTF_MIP_STREAMING
         auto* texture = as<Texture>(self);
         if (texture->imageSource->streamedMipVersion == 0 || value.kind != Value::Kind::Numbers ||
             value.bytes.size() < 2 || typedArrayElementBytes(value.text) != 1)
-            throw Unsupported{"tnStreamKtx2Mip needs a byte array of the mip index followed by a single-level KTX2"};
+            throw Unsupported{"__tnStreamKtx2Mip needs a byte array of the mip index followed by a single-level KTX2"};
         const uint32_t level = value.bytes.front();
         if (level >= texture->mipmaps.size()) throw Unsupported{"Streamed mip index is out of bounds"};
         if (level >= texture->residentLevel()) return; // A second texture alias already wrote this level.
@@ -1111,9 +1117,13 @@ void registerTextureBindings(Registry& classes) {
         } catch (const std::invalid_argument& refused) {
             throw Unsupported{refused.what()};
         }
-    };
-    streamed.settersTakeBytes.insert("tnStreamKtx2Mip");
+#else
+        (void)self;
+        (void)value;
+        throw Unsupported{"TN_ASSETS_STREAM_FAILED: this engine build has no KTX2 decoder"};
 #endif
+    };
+    streamed.settersTakeBytes.insert("__tnStreamKtx2Mip");
     // three's CompressedTexture (PRD-867): block levels uploaded as they are, BC7 or ETC2 RGBA. The ABI takes
     // (levelCount, width, height, format); three's facade turns its `mipmaps` into those and one
     // `mipmaps.N.data = bytes` per level, which is also how a streamed finer level arrives (writeMipLevel).

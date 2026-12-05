@@ -270,10 +270,10 @@ interface ITrackedTexture extends IStreamedTextureStream {
 }
 
 interface IStreamedModelTexture extends Texture {
-  readonly tnGltfImageIndex: number;
-  readonly tnResidentMipCount: number;
-  tnPrepareStreamedMips(width: number, height: number, levels: number): boolean;
-  tnStreamKtx2Mip: Uint8Array;
+  readonly __tnGltfImageIndex: number;
+  readonly __tnResidentMipCount: number;
+  __tnPrepareStreamedMips(width: number, height: number, levels: number): boolean;
+  __tnStreamKtx2Mip: Uint8Array;
 }
 
 /** The textures still owing finer mips, by the texture the game holds. */
@@ -1295,8 +1295,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       level.data = null as unknown as Uint8Array;
     for (const copy of liveCopies(entry)) {
       if (entry.native) {
-        const native = copy as Texture & { tnTrimStreamedMipTail(levels: number): boolean };
-        if (!native.tnTrimStreamedMipTail(entry.tail))
+        const native = copy as Texture & { __tnTrimStreamedMipTail(levels: number): boolean };
+        if (!native.__tnTrimStreamedMipTail(entry.tail))
           throw new Error("Cannot shrink the streamed texture");
         if (entry.mips !== undefined) copy.needsUpdate = true;
       } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
@@ -1381,13 +1381,13 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     for (const mesh of meshesOf(model)) {
       forEachMaterialTexture(mesh, (texture) => {
         const native = texture as IStreamedModelTexture;
-        const uri = uris[native.tnGltfImageIndex];
+        const uri = uris[native.__tnGltfImageIndex];
         if (uri === undefined) return;
         const key = canonicalUrl(uri);
         const stream = resident.active?.get(key);
         if (stream === undefined) return;
         const index = stream.index;
-        const prepared = native.tnPrepareStreamedMips?.(
+        const prepared = native.__tnPrepareStreamedMips?.(
           index.pixelWidth,
           index.pixelHeight,
           index.levelCount,
@@ -1403,14 +1403,14 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             index,
             levelCount: index.levelCount,
             native: true,
-            resident: native.tnResidentMipCount,
-            tail: native.tnResidentMipCount,
+            resident: native.__tnResidentMipCount,
+            tail: native.__tnResidentMipCount,
             stream: Promise.resolve(stream),
             url: uri,
           };
           entries.set(key, entry);
         }
-        if (entry.resident !== native.tnResidentMipCount) {
+        if (entry.resident !== native.__tnResidentMipCount) {
           rejected.add(key);
           return;
         }
@@ -1511,7 +1511,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
           }
           for (const copy of liveCopies(entry)) {
             if (encoded !== undefined) {
-              (copy as IStreamedModelTexture).tnStreamKtx2Mip = encoded;
+              (copy as IStreamedModelTexture).__tnStreamKtx2Mip = encoded;
             } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
               copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
               if (!entry.native) copy.image = { ...copy.image, height, width };
