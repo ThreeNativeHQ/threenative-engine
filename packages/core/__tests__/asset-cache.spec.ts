@@ -506,7 +506,11 @@ describe("asset cache", () => {
     cache.setManifest([{ bytes: 8, url: "sliced.aaaa.ktx2" }]);
     await cache.fetchBytes("sliced.aaaa.ktx2", "now", 8);
 
+    // A mip read slices the stored body: a multi-MB file is not read whole for each level.
+    const wholeReads = vi.spyOn(Response.prototype, "arrayBuffer");
     const middle = await fetch("sliced.aaaa.ktx2", { headers: { range: "bytes=2-4" } });
+    expect(wholeReads).not.toHaveBeenCalled();
+    wholeReads.mockRestore();
 
     expect(middle.status).toBe(206);
     expect(middle.headers.get("content-range")).toBe("bytes 2-4/8");

@@ -1179,6 +1179,68 @@ describe("IAssetLoader compressed textures", () => {
     assets.dispose();
   });
 
+  it("refines what the spawn camera sees behind the cover once the scene has entered", async () => {
+    // A scrolling ocean normal map on its 64 px tail kept auto exposure from settling, so Midway
+    // waited out the 3 s startup image timeout on every launch.
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const initialWidth = texture.image.width;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    mesh.updateMatrixWorld(true);
+    // Still loading: the network belongs to the scene's own requests.
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    expect(host.ranges).toHaveLength(1);
+    assets.openTextureResidency?.();
+    clock = 101;
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBe(initialWidth * 2));
+    expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+    assets.dispose();
+  });
+
+  it("releases a standalone texture's stream once every level is on the GPU", async () => {
+    const host = ktx2Host(wholeKtx2(512, 10, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    expect(streamedTextureOf(texture)).toBeDefined();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.z = -2;
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    for (const size of [128, 256, 512]) {
+      clock += 101;
+      assets.updateTextureMips?.(mesh, camera, 8192);
+      await vi.waitFor(() => expect(texture.image.width).toBe(size));
+    }
+    // The stream's body is now the whole file: a second copy for the session if it stayed.
+    await vi.waitFor(() => expect(streamedTextureOf(texture)).toBeUndefined());
+    assets.dispose();
+  });
+
   it("keeps the current mip when the next level's staging reservation exceeds 50 MB", async () => {
     const host = ktx2Host(wholeKtx2(4096, 13, 0), { ranges: true });
     vi.stubGlobal("fetch", host.read);
