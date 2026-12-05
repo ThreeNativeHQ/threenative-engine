@@ -5,7 +5,8 @@
  * package surface is unchanged.
  */
 import { BufferAttribute, BufferGeometry, LOD, Mesh, Vector3 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { buildLodMorphTargets } from "../src/world-tile-lod.js";
 import {
   type ILevelGeometry,
   type IResidentTile,
@@ -107,6 +108,24 @@ describe("interpolatedLevelHeight", () => {
       "TerrainTiles LOD geometry has an invalid height.",
     );
   });
+});
+
+it("builds the morph from local packed arrays without calling per-vertex attribute getters", () => {
+  const fine = level(3, [0, 0, 0, 0, 2, 0, 0, 0, 0]);
+  const coarse = level(2, [0, 4, 8, 12]);
+  const coarseNormal = coarse.geometry.getAttribute("normal");
+  for (let index = 0; index < 4; index += 1) coarseNormal.setXYZ(index, 0, 0, 1);
+  const heightReads = vi.spyOn(position(coarse), "getY");
+  const normalReads = vi.spyOn(coarseNormal, "getZ");
+
+  expect(buildLodMorphTargets(fine, [coarse], 1, false).next().done).toBe(true);
+  const morphPosition = fine.geometry.morphAttributes.position?.[0];
+  const morphNormal = fine.geometry.morphAttributes.normal?.[0];
+  expect(morphPosition?.getY(4)).toBe(4);
+  expect([morphNormal?.getX(4), morphNormal?.getY(4), morphNormal?.getZ(4)]).toEqual([0, -1, 1]);
+  expect(morphPosition?.getY(2)).toBe(0);
+  expect(heightReads).not.toHaveBeenCalled();
+  expect(normalReads).not.toHaveBeenCalled();
 });
 
 describe("surfaceDeltaFromSamples", () => {
