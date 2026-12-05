@@ -740,9 +740,13 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         record.viewBase = view.baseMipLevel;
     };
     const bool deferUpload = allowDeferred && textures_->limitUpload;
+    // Only a texture already on screen spreads its upload over frames; it keeps its last view meanwhile.
+    // One with no view yet takes its coarsest level (compressed) or its whole base (RGBA) at once, so no
+    // draw ever samples a missing texture: a placeholder painted wings white and hid transparent hulls.
+    const auto budgeted = [&] { return deferUpload && record.view != nullptr; };
     const auto rowsAllowed = [&](uint32_t wanted, uint32_t rowBytes) {
         constexpr uint64_t byteLimit = 4u * 1024 * 1024;
-        if (!deferUpload) return wanted;
+        if (!budgeted()) return wanted;
         if (textures_->frameUploadTime >= std::chrono::milliseconds(2) ||
             textures_->frameUploadBytes >= byteLimit) return 0u;
         const uint32_t paddedRow = (rowBytes + 255) & ~255u;
@@ -803,7 +807,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                     if (rows == 0) break;
                     bool uploaded = false;
                     account([&] {
-                        uploaded = uploadCompressedRows(record.texture, mip, level, record.uploadRow, rows, deferUpload);
+                        uploaded = uploadCompressedRows(record.texture, mip, level, record.uploadRow, rows, budgeted());
                     });
                     if (!uploaded) break;
                     record.uploadRow += rows;
@@ -865,7 +869,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                     layout.bytesPerRow = rowBytes;
                     layout.rowsPerImage = rows;
                     const WGPUExtent3D extent = {key.width, rows, 1};
-                    uploaded = writeTextureRows(image, layout, extent, pixels, deferUpload);
+                    uploaded = writeTextureRows(image, layout, extent, pixels, budgeted());
                 });
                 if (!uploaded) break;
                 record.uploadRow += rows;
