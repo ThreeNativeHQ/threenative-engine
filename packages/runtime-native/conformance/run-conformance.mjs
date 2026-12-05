@@ -1327,6 +1327,11 @@ export async function bundleOwnedWeb(entry, outfile, wasmEntry = ownedEngineWasm
             builder.onResolve({ filter: /.*/ }, (args) => {
               if (args.kind === "entry-point" || args.path.startsWith(".") || isAbsolute(args.path))
                 return undefined;
+              // Relative core imports in these scenes and workspace package imports share one runtime.
+              if (args.path === "@threenative/core" || args.path === "@threenative/core/world") {
+                const source = args.path.endsWith("/world") ? "world.ts" : "index.ts";
+                return { path: resolve(runtimeRoot, "../core/src", source) };
+              }
               const id = hooks.resolveId(args.path, args.importer);
               if (!id) return undefined;
               return id.startsWith("\0") ? { path: id, namespace: "web-engine" } : { path: id };
@@ -2693,7 +2698,7 @@ export function missingHardwareReferenceBlocker(test, reference, exists = exists
  * The owned engine on web is judged against the upstream-three capture of the same row (`--reference`),
  * the same rule the desktop lane applies to its native capture. Without a reference the row only runs.
  */
-function applyUpstreamReference(test, result, referenceArg) {
+export function applyUpstreamReference(test, result, referenceArg) {
   if (result.status !== "pass" || !referenceArg) return;
   const reference = referencePath(referenceArg, test.id, test);
   if (!existsSync(reference)) {
@@ -2702,11 +2707,17 @@ function applyUpstreamReference(test, result, referenceArg) {
     return;
   }
   result.browser.engine = "threenative";
-  result.metrics = compareCaptures(
-    readFileSync(reference),
-    readFileSync(result.browser.screenshot),
-    test.tolerance.channelRounding,
-  );
+  try {
+    result.metrics = compareCaptures(
+      readFileSync(reference),
+      readFileSync(result.browser.screenshot),
+      test.tolerance.channelRounding,
+    );
+  } catch (error) {
+    result.status = "fail";
+    result.failureReason = error instanceof Error ? error.message : String(error);
+    return;
+  }
   if (
     result.metrics.pixelMismatchRatio > test.tolerance.pixelMismatchRatio ||
     result.metrics.perceptualDeltaE > test.tolerance.perceptualDeltaE

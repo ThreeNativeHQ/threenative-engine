@@ -30,6 +30,7 @@ import {
   resolveParityProject,
 } from "../conformance/project-mode.mjs";
 import {
+  applyUpstreamReference,
   bundle,
   androidDeviceKind,
   androidDeathExcerpt,
@@ -641,6 +642,42 @@ test("the owned web lane refuses to bundle without the Wasm engine", async () =>
   await expect(bundleOwnedWeb("entry.js", "out.js", "/nonexistent/tn-native-engine-web.mjs")).rejects.toThrow(
     /TN_WASM_ENGINE_MISSING/u,
   );
+});
+
+test("owned web bundles workspace core subpaths from the same source as the scene", async () => {
+  const dir = makeTempDirSync("threenative-owned-web-core-");
+  try {
+    for (const name of [
+      "tn-native-engine-web.mjs", "tn-native-engine-web-threads.mjs",
+      "tn-native-engine-web.wasm", "tn-native-engine-web-threads.wasm",
+    ]) writeFileSync(join(dir, name), "");
+    await bundleOwnedWeb(
+      join(root, "conformance/scenes/shared/world-cells-edited-proxy-stream.js"),
+      join(dir, "out.js"),
+      join(dir, "tn-native-engine-web.mjs"),
+    );
+    assert.match(readFileSync(join(dir, "out.js"), "utf8"), /core\/src\/world-load-limiter\.ts/u);
+    assert.doesNotMatch(readFileSync(join(dir, "out.js"), "utf8"), /core\/dist\/world\.js/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a uniform owned web capture fails the row and retains its receipt", () => {
+  const dir = makeTempDirSync("threenative-owned-web-uniform-");
+  try {
+    const image = new PNG({ width: 2, height: 1 });
+    image.data.fill(255);
+    const screenshot = join(dir, "uniform.png");
+    writeFileSync(screenshot, PNG.sync.write(image));
+    const row = { status: "pass", browser: { screenshot } };
+    applyUpstreamReference({ id: "uniform", tolerance: { channelRounding: 0 } }, row, dir);
+    assert.equal(row.status, "fail");
+    assert.match(row.failureReason, /capture is uniform/u);
+    assert.equal(row.browser.screenshot, screenshot);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", () => {
