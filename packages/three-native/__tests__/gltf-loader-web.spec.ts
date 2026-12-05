@@ -1,16 +1,30 @@
+import { LoadingManager } from "three/src/loaders/LoadingManager.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // PRD-617: the web GLTFLoader hands a model to the engine's own loader, which reads no files. A cooked
 // model names its shared images by relative uri, so the page fetches them and passes the bytes along;
 // without them the engine refused the model (TN_NATIVE_GLTF_IMAGE_UNSUPPORTED) and the game never booted.
 const loadGltf = vi.hoisted(() =>
-  vi.fn((_bytes: Uint8Array, _files: ReadonlyMap<string, Uint8Array>) => ({
-    animations: [],
-    scene: { name: "scene" },
-    scenes: [{ name: "scene" }],
-  })),
+  vi.fn(
+    (
+      _bytes: Uint8Array,
+      _files: ReadonlyMap<string, Uint8Array>,
+      _immutableFiles?: ReadonlySet<string>,
+    ) => ({
+      animations: [],
+      scene: { name: "scene" },
+      scenes: [{ name: "scene" }],
+    }),
+  ),
 );
-vi.mock("three", () => ({ __tnLoadGltf: loadGltf }));
+// PRD-964: the engine answers whether it already holds a cooked shared image's decoded bytes.
+const hasDecodedImage = vi.hoisted(() => vi.fn((_uri: string) => false));
+vi.mock("three", async () => ({
+  DefaultLoadingManager: (await import("three/src/loaders/LoadingManager.js"))
+    .DefaultLoadingManager,
+  __tnHasDecodedImage: hasDecodedImage,
+  __tnLoadGltf: loadGltf,
+}));
 
 const { GLTFLoader, externalImageUris } = await import("../src/addons/gltf-loader-web.js");
 
@@ -39,9 +53,15 @@ const MODEL = glb({
   ],
 });
 
+// The asset cook's shared image: content-addressed, so the engine can key it by name (PRD-964).
+const COOKED_URI = "shared/images/0123456789abcdef.uastc.ktx2";
+const COOKED = glb({ asset: { version: "2.0" }, images: [{ uri: COOKED_URI }] });
+
 afterEach(() => {
   vi.unstubAllGlobals();
   loadGltf.mockClear();
+  hasDecodedImage.mockClear();
+  hasDecodedImage.mockReturnValue(false);
 });
 
 describe("the web GLTFLoader's scenes", () => {
@@ -57,6 +77,72 @@ describe("the web GLTFLoader's scenes", () => {
       "fir_lod2",
     ]);
     expect(gltf.scenes).toContain(gltf.scene);
+  });
+});
+
+describe("the web GLTFLoader's loading manager", () => {
+  it("resolves a model URL and tracks the model until decode completes", async () => {
+    const manager = new LoadingManager();
+    const done = vi.fn(() => expect(loadGltf).toHaveBeenCalledOnce());
+    manager.onLoad = done;
+    manager.onStart = vi.fn();
+    manager.setURLModifier((url) => (url.endsWith(".glb") ? "/models/cached.glb" : url));
+    const fetchModel = vi.fn(async (url: string) => {
+      expect(done).not.toHaveBeenCalled();
+      const bytes = url === "/models/cached.glb" ? MODEL : new Uint8Array([1]).buffer;
+      return new Response(bytes);
+    });
+    vi.stubGlobal("fetch", fetchModel);
+
+    await new GLTFLoader(manager).setPath("/assets/").loadAsync("level.glb");
+
+    expect(fetchModel.mock.calls).toEqual([
+      ["/models/cached.glb"],
+      ["/assets/shared/images/a%20b.jpg"],
+    ]);
+    expect(loadGltf).toHaveBeenCalledOnce();
+    expect(manager.onStart).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  it("stages external buffers and images from resolved URLs under their decoded file names", async () => {
+    const manager = new LoadingManager();
+    manager.setURLModifier((url) => url.replace("/models/", "/fixtures/"));
+    const model = glb({
+      asset: { version: "2.0" },
+      buffers: [{ uri: "mesh%20data.bin", byteLength: 3 }],
+      images: [{ uri: "shared/pixel.png" }],
+    });
+    const fetchFile = vi.fn(async (url: string) => {
+      if (url === "/fixtures/model.glb") return new Response(model);
+      if (url === "/fixtures/mesh%20data.bin") return new Response(new Uint8Array([1, 2, 3]));
+      if (url === "/fixtures/shared/pixel.png") return new Response(new Uint8Array([4]));
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchFile);
+
+    await new GLTFLoader(manager).loadAsync("/models/model.glb");
+
+    const files = loadGltf.mock.calls[0]?.[1];
+    expect(files?.get("mesh data.bin")).toEqual(new Uint8Array([1, 2, 3]));
+    expect(files?.get("shared/pixel.png")).toEqual(new Uint8Array([4]));
+    expect(hasDecodedImage).not.toHaveBeenCalled();
+  });
+
+  it("reports a decode failure and completes its tracked item", async () => {
+    const manager = new LoadingManager();
+    const error = new Error("decode failed");
+    manager.onError = vi.fn();
+    manager.onLoad = vi.fn();
+    vi.stubGlobal("fetch", async () => new Response(glb({ asset: { version: "2.0" } })));
+    loadGltf.mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(new GLTFLoader(manager).loadAsync("broken.glb")).rejects.toBe(error);
+
+    expect(manager.onError).toHaveBeenCalledExactlyOnceWith("broken.glb");
+    expect(manager.onLoad).toHaveBeenCalledOnce();
   });
 });
 
@@ -140,6 +226,76 @@ describe("the web GLTFLoader's image files", () => {
     expect(loadGltf).toHaveBeenCalledTimes(3);
     for (const call of loadGltf.mock.calls)
       expect([...(call[1].get("shared/images/a b.jpg") ?? [])]).toEqual([7]);
+  });
+
+  // PRD-964 AC-1: a cooked shared image the engine has already decoded costs no fetch and no Wasm copy.
+  it("fetches a cooked shared image once when the engine does not hold it, and never when it does", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      fetched.push(url);
+      return {
+        arrayBuffer: async () => new Uint8Array([4, 5]).buffer,
+        headers: new Headers({ "content-type": "image/ktx2" }),
+        ok: true,
+        status: 200,
+      };
+    });
+
+    await new GLTFLoader().parseAsync(COOKED, "cooked/miss/");
+    expect(fetched).toEqual([`cooked/miss/${COOKED_URI}`]);
+    expect(hasDecodedImage).toHaveBeenCalledExactlyOnceWith(COOKED_URI);
+    const missed = loadGltf.mock.calls.at(-1);
+    expect([...(missed?.[1].get(COOKED_URI) ?? [])]).toEqual([4, 5]);
+    // The fetched bytes are the cook's whole file, so the engine may keep them as the resident image.
+    expect(missed?.[2]?.has(COOKED_URI)).toBe(true);
+
+    hasDecodedImage.mockReturnValue(true);
+    vi.stubGlobal("fetch", () => {
+      throw new Error("no fetch expected for a resident image");
+    });
+    await new GLTFLoader().parseAsync(COOKED, "cooked/hit/");
+    const hit = loadGltf.mock.calls.at(-1);
+    expect(hit?.[1].get(COOKED_URI)?.byteLength).toBe(0);
+    expect(hit?.[2]?.has(COOKED_URI)).toBe(true);
+  });
+
+  // A host-supplied partial image is not the cook's whole file: the loader never probes for it and must
+  // not tell the engine it is immutable (it would be adopted as the resident cook output).
+  it("takes imageSource bytes for a cooked image without probing and without the immutable marker", async () => {
+    vi.stubGlobal("fetch", () => {
+      throw new Error("no fetch expected");
+    });
+    hasDecodedImage.mockReturnValue(true);
+    const loader = new GLTFLoader();
+    loader.imageSource = async () => new Uint8Array([7, 7]);
+    await loader.parseAsync(COOKED, "supplied/");
+    expect(hasDecodedImage).not.toHaveBeenCalled();
+    const call = loadGltf.mock.calls.at(-1);
+    expect([...(call?.[1].get(COOKED_URI) ?? [])]).toEqual([7, 7]);
+    expect(call?.[2]).toBeUndefined();
+  });
+
+  // The engine can drop a shared image between the probe and its staging; the loader fetches it and retries.
+  it("fetches an evicted image and loads the model again rather than failing", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      fetched.push(url);
+      return {
+        arrayBuffer: async () => new Uint8Array([3]).buffer,
+        headers: new Headers({ "content-type": "image/ktx2" }),
+        ok: true,
+        status: 200,
+      };
+    });
+    hasDecodedImage.mockReturnValue(true);
+    loadGltf.mockRejectedValueOnce(new Error("TN_WASM_GLTF_IMAGE_EVICTED"));
+    const gltf = await new GLTFLoader().parseAsync(COOKED, "evicted/");
+    expect(gltf.scene).toBeDefined();
+    expect(fetched).toEqual([`evicted/${COOKED_URI}`]);
+    expect(loadGltf).toHaveBeenCalledTimes(2);
+    const retried = loadGltf.mock.calls.at(-1);
+    expect([...(retried?.[1].get(COOKED_URI) ?? [])]).toEqual([3]);
+    expect(retried?.[2]?.has(COOKED_URI)).toBe(true);
   });
 
   it("fails by name when an image file is missing, rather than loading the model bare", async () => {

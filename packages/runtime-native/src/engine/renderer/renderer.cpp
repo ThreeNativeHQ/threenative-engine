@@ -472,6 +472,8 @@ Renderer::~Renderer() {
     if (gpuJoints_) gpuJoints_->revoke();
     gpuJointPass_.reset();
     if (mipEncoder_) wgpuCommandEncoderRelease(mipEncoder_);
+    for (const auto& slot : textureUploadsToRemap_)
+        slot->state.store(TextureUploadSlot::State::Unavailable, std::memory_order_release);
     for (WGPUBindGroup group : mipGroups_) wgpuBindGroupRelease(group);
     for (WGPUTextureView view : mipViews_) wgpuTextureViewRelease(view);
     dropBundles();
@@ -912,6 +914,15 @@ Renderer::CpuStageMeter::~CpuStageMeter() {
     total.store(total.load(std::memory_order_relaxed) + meterMs() - started, std::memory_order_relaxed);
 }
 
+uint64_t Renderer::stagedDrawFrame(double scene, double camera, double object) const {
+    if (scene == -1 && camera == -1 && object == -1) return renderId_;
+    const auto& frame = lastFrame();
+    if (scene != double(frame.sceneId) || camera != double(frame.cameraId)) return 0;
+    for (const auto id : frame.zeroRangeDraws)
+        if (double(id) == object) return frame.renderId;
+    return 0;
+}
+
 void Renderer::encodeFrame(FrameJob& job) {
     const CpuStageMeter encodeMeter(cpuStageMs_[CpuEncode], cpuMetered_);
     FrameGpuTimer::Scope timerScope(passTimer_.get());
@@ -1005,22 +1016,22 @@ void Renderer::encodeFrame(FrameJob& job) {
                           (indices.bytes + 3) & ~uint64_t{3});
                 boundIndex = item.indices;
             }
-            const uint32_t count = static_cast<uint32_t>(indices.bytes / (wide ? 4 : 2));
+            const auto [first, count] = elementSpan(item, uint32_t(indices.bytes / (wide ? 4 : 2)));
             // The record's instance count is the GPU's; the tally below stays the CPU upper bound (capacity).
             if (p.gpuIndirect)
                 TN_ENCODE(DrawIndexedIndirect, p.gpuIndirect, p.gpuIndirectOffset);
             else if (item.indirect)
                 TN_ENCODE(DrawIndexedIndirect, geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer), item.indirectOffset);
-            else TN_ENCODE(DrawIndexed, count, item.instanceCount, 0, 0, 0);
+            else TN_ENCODE(DrawIndexed, count, item.instanceCount, first, 0, 0);
             if (tally != Tally::Extra)
                 (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3);  // three's Info.update
         } else {
-            const uint32_t count = static_cast<uint32_t>(geometry_->cache.resolved(*item.positions).bytes / 12);
+            const auto [first, count] = elementSpan(item, uint32_t(geometry_->cache.resolved(*item.positions).bytes / 12));
             if (p.gpuIndirect)
                 TN_ENCODE(DrawIndirect, p.gpuIndirect, p.gpuIndirectOffset);
             else if (item.indirect)
                 TN_ENCODE(DrawIndirect, geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer), item.indirectOffset);
-            else TN_ENCODE(Draw, count, item.instanceCount, 0, 0);
+            else TN_ENCODE(Draw, count, item.instanceCount, first, 0);
             if (tally != Tally::Extra)
                 (counted ? lastFrame_.triangles : lastFrame_.shadowTriangles) += uint64_t{item.instanceCount} * (count / 3);
         }
@@ -1825,6 +1836,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     }
     {
         std::lock_guard lock(frameMailMutex_);
+        lastFrame_.virtualShadowRenderedLevels = uint32_t(shadowCosts.size());
         lastFrame_.keptShadowMaps = job.keptShadowMaps;
         lastFrame_.uniformBytes = job.uniformBytes;
         lastFrame_.paletteWrites = job.paletteWrites;
@@ -1837,6 +1849,10 @@ void Renderer::encodeFrame(FrameJob& job) {
         waste::debugAdd(waste::counters().prepassDraws, lastFrame_.prepassDraws);
         waste::debugAdd(waste::counters().shadowDraws, lastFrame_.shadowDraws);
         waste::debugAdd(waste::counters().auxPasses, lastFrame_.auxPasses);
+        lastFrame_.renderId = job.renderId;
+        lastFrame_.sceneId = job.camera.sceneId;
+        lastFrame_.cameraId = job.camera.cameraId;
+        lastFrame_.zeroRangeDraws.swap(job.zeroRangeDraws);
         frameMail_ = lastFrame_;
     }
 }

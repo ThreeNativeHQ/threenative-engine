@@ -92,6 +92,7 @@ endif()
 get_directory_property(tn_tests_before_gpu TESTS)
 if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "android")
     tn_native_engine_test(tn-native-engine-gpu-resources-test tests/native-engine/gpu_resources_test.cpp
+        native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
         native_engine_gpu_deferred_destroy=deferred_destroy
@@ -150,6 +151,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_camera_turn_records=camera_turn_records
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
+        native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels
         native_engine_renderer_cull_keeps_main_bundle=cull_keeps_main_bundle
         native_engine_renderer_emissive_target=emissive_target
         native_engine_renderer_indirect_target=indirect_target

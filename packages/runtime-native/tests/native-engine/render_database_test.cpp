@@ -11984,6 +11984,8 @@ void virtualShadowPagesDrawFromGpuRows() {
                 legacyPasses, legacyFrame.shadowDraws, gpu.renderer->lastStaticVsmPasses(),
                 gpu.renderer->lastStaticVsmPages(), gpuFrame.shadowDraws, covered, differing, maxChannel,
                 low, high);
+    CHECK(legacyFrame.virtualShadowRenderedLevels == 1);
+    CHECK(gpuFrame.virtualShadowRenderedLevels == 1);
     CHECK(legacyPasses > 1);  // the legacy path planned one pass per drawn page
     CHECK(gpu.renderer->lastStaticVsmPasses() == 1);
     CHECK(gpu.renderer->lastStaticVsmPages() > 1);
@@ -12102,6 +12104,7 @@ void virtualShadowCasterChangesArePushed() {
                     pushed.renderer->lastVsmCasterVisits(), pushed.renderer->lastStaticVsmPasses());
         CHECK(pushed.renderer->lastVsmCasterVisits() == 0);
         CHECK(pushed.renderer->lastStaticVsmPasses() == 0);
+        CHECK(pushed.renderer->lastFrame().virtualShadowRenderedLevels == 0);
     }
     // One caster moves: only that caster is visited, and its old and new pages redraw to the full scan's pixels.
     const std::size_t moved = 27;

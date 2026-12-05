@@ -137,6 +137,10 @@ struct GeometryGroup {
 struct DrawRange {
     double start = 0;
     double count = std::numeric_limits<double>::infinity();
+
+    struct Span { uint32_t first, count; };
+    [[nodiscard]] bool full() const { return start == 0 && count == std::numeric_limits<double>::infinity(); }
+    [[nodiscard]] Span clip(uint32_t total) const;
 };
 
 struct GeometryContentClass;  // engine/renderer/projection/plan.h

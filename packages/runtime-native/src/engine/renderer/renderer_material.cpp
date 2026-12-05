@@ -403,6 +403,7 @@ WGPUTexture Renderer::createMaterialTexture(const MaterialTexture::Key& key) {
 // The one upload both the create path and an in-place update run, so a re-upload of the same extent writes
 // exactly what the first upload wrote.
 void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& texture, const MaterialTexture::Key& key) {
+    if (!textureUploadsToRemap_.empty()) flushMipmaps();
     WGPUImageCopyTexture_Compat image = {};
     image.texture = destination;
     image.aspect = WGPUTextureAspect_All;
@@ -497,7 +498,6 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
     if (texture.width % 4 != 0 || texture.height % 4 != 0)
         throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: a compressed texture's size must be a multiple of 4, not " +
                                  std::to_string(texture.width) + "x" + std::to_string(texture.height));
-    gpu_.sync();  // the upload is queue work: ordered after any submit still on the GPU thread
     for (uint32_t level = mipBase; level < texture.mipmaps.size(); ++level) {
         const TextureMipmap& mip = texture.mipmaps[level];
         if (mip.data.empty() || (level < 32 && (levels & (1u << level)) == 0)) continue;  // not resident, or not asked for
@@ -507,21 +507,154 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
             throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: compressed level " + std::to_string(level) + " is " +
                                      std::to_string(mip.width) + "x" + std::to_string(mip.height) + ", " +
                                      std::to_string(mip.data.size()) + " bytes");
-        WGPUImageCopyTexture_Compat image = {};
-        image.texture = destination;
-        image.aspect = WGPUTextureAspect_All;
-        image.mipLevel = level - mipBase;
-        WGPUTextureDataLayout_Compat layout = {};
-        layout.bytesPerRow = blocksX * 16;
-        layout.rowsPerImage = blocksY;
-        const WGPUExtent3D extent = {blocksX * 4, blocksY * 4, 1};
-        wgpuQueueWriteTexture(queue_, &image, mip.data.data(), mip.data.size(), &layout, &extent);
-        textures_->uploadBytes += mip.data.size();
-        waste::debugAdd(waste::counters().textureUploadBytes, mip.data.size());
+        uploadCompressedRows(destination, mip, level - mipBase, 0, blocksY);
     }
 }
 
-const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture) {
+bool Renderer::uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+                                    uint32_t firstRow, uint32_t rows, bool deferred) {
+    const uint32_t blocksX = (mip.width + 3) / 4;
+    WGPUImageCopyTexture_Compat image = {};
+    image.texture = destination;
+    image.aspect = WGPUTextureAspect_All;
+    image.mipLevel = level;
+    image.origin.y = firstRow * 4;
+    WGPUTextureDataLayout_Compat layout = {};
+    layout.bytesPerRow = blocksX * 16;
+    layout.rowsPerImage = rows;
+    const WGPUExtent3D extent = {blocksX * 4, rows * 4, 1};
+    const uint8_t* pixels = mip.data.data() + size_t(firstRow) * layout.bytesPerRow;
+    return writeTextureRows(image, layout, extent, pixels, deferred);
+}
+
+bool Renderer::writeTextureRows(const WGPUImageCopyTexture_Compat& image,
+                                const WGPUTextureDataLayout_Compat& layout,
+                                const WGPUExtent3D& extent, const uint8_t* pixels, bool deferred) {
+    const size_t bytes = size_t(layout.rowsPerImage) * layout.bytesPerRow;
+    const uint32_t paddedRow = (layout.bytesPerRow + 255) & ~255u;
+    const size_t paddedBytes = size_t(layout.rowsPerImage) * paddedRow;
+    std::shared_ptr<TextureUploadSlot> slot;
+    if (deferred && bytes >= 256 * 1024 && paddedBytes <= kTextureUploadSliceBytes) {
+        // Prefer a remapped buffer before spending time and memory creating a new one.
+        auto& slots = textures_->uploadSlots;
+        for (const auto& existing : slots) {
+            if (existing && existing->state.load(std::memory_order_acquire) == TextureUploadSlot::State::Ready) {
+                slot = existing;
+                break;
+            }
+        }
+        if (!slot) {
+            const auto empty = std::find(slots.begin(), slots.end(), nullptr);
+            if (empty != slots.end()) {
+                // One allocation per frame keeps cold provisioning from spending the whole time budget.
+                if (textures_->allocatedUploadSlot) return false;
+                textures_->allocatedUploadSlot = true;
+                slot = std::make_shared<TextureUploadSlot>();
+                WGPUBufferDescriptor desc = {};
+                desc.size = kTextureUploadSliceBytes;
+                desc.usage = WGPUBufferUsage_MapWrite | WGPUBufferUsage_CopySrc;
+                desc.mappedAtCreation = true;
+                slot->buffer = wgpuDeviceCreateBuffer(device_, &desc);
+                *empty = slot;
+                if (!slot->buffer) {
+                    slot->state = TextureUploadSlot::State::Unavailable;
+                    slot.reset();
+                }
+            } else if (std::none_of(slots.begin(), slots.end(), [](const auto& entry) {
+                           return entry->state.load(std::memory_order_acquire) == TextureUploadSlot::State::Unavailable;
+                       })) {
+                return false;  // all buffers are in flight; the material keeps its previous view
+            }
+        }
+    }
+    if (slot) {
+        if (paddedRow != layout.bytesPerRow) {
+            auto& padding = textures_->uploadRowPadding;
+            padding.resize(paddedBytes);
+            for (uint32_t row = 0; row < layout.rowsPerImage; ++row)
+                std::memcpy(padding.data() + size_t(row) * paddedRow,
+                            pixels + size_t(row) * layout.bytesPerRow, layout.bytesPerRow);
+            pixels = padding.data();
+        }
+#ifdef __EMSCRIPTEN__
+        if (wgpuBufferWriteMappedRange(slot->buffer, 0, pixels, paddedBytes) != WGPUStatus_Success)
+            throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: staging buffer is not writable");
+#else
+        void* mapped = wgpuBufferGetMappedRange(slot->buffer, 0, paddedBytes);
+        if (!mapped) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: staging buffer is not writable");
+        std::memcpy(mapped, pixels, paddedBytes);
+#endif
+        textureUploadsToRemap_.push_back(slot);
+        slot->state = TextureUploadSlot::State::Busy;
+        wgpuBufferUnmap(slot->buffer);
+        if (!mipEncoder_) mipEncoder_ = wgpuDeviceCreateCommandEncoder(device_, nullptr);
+        WGPUImageCopyBuffer_Compat source = {};
+        source.buffer = slot->buffer;
+        source.layout = layout;
+        source.layout.bytesPerRow = paddedRow;
+        wgpuCommandEncoderCopyBufferToTexture(mipEncoder_, &source, &image, &extent);
+    } else {
+        if (!textureUploadsToRemap_.empty()) flushMipmaps();
+        gpu_.sync();
+        wgpuQueueWriteTexture(queue_, &image, pixels, bytes, &layout, &extent);
+    }
+    textures_->uploadBytes += bytes;
+    waste::debugAdd(waste::counters().textureUploadBytes, bytes);
+    return true;
+}
+
+void Renderer::remapTextureUploadBuffers() {
+    if (textureUploadsToRemap_.empty()) return;
+    gpu_.flushSubmits();
+    for (auto& slot : textureUploadsToRemap_) {
+        WGPUBufferMapCallbackInfo info = {};
+        info.mode = WGPUCallbackMode_AllowProcessEvents;
+        const WGPUBuffer buffer = slot->buffer;
+        info.userdata1 = new std::shared_ptr<TextureUploadSlot>(std::move(slot));
+        info.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+            std::unique_ptr<std::shared_ptr<TextureUploadSlot>> owner(
+                static_cast<std::shared_ptr<TextureUploadSlot>*>(data));
+            (*owner)->state.store(status == WGPUMapAsyncStatus_Success ? TextureUploadSlot::State::Ready
+                                                                       : TextureUploadSlot::State::Unavailable,
+                                  std::memory_order_release);
+        };
+        gpu_.post([buffer, info] { wgpuBufferMapAsync(buffer, WGPUMapMode_Write, 0, kTextureUploadSliceBytes, info); });
+    }
+    textureUploadsToRemap_.clear();
+}
+
+const Renderer::MaterialTexture* Renderer::pendingTexturePlaceholder(bool normal) {
+    MaterialTexture& placeholder = textures_->placeholders[normal ? 1 : 0];
+    if (placeholder.view) return &placeholder;
+    MaterialTexture::Key key;
+    key.width = key.height = 1;
+    key.format = WGPUTextureFormat_RGBA8Unorm;
+    key.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    placeholder.texture = createMaterialTexture(key);
+    placeholder.view = wgpuTextureCreateView(placeholder.texture, nullptr);
+    if (!placeholder.view) {
+        placeholder.release();
+        throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: pending texture placeholder allocation failed");
+    }
+    constexpr std::array<uint8_t, 4> white{255, 255, 255, 255}, flatNormal{128, 128, 255, 255};
+    const auto& bytes = normal ? flatNormal : white;
+    WGPUImageCopyTexture_Compat image = {};
+    image.texture = placeholder.texture;
+    image.aspect = WGPUTextureAspect_All;
+    WGPUTextureDataLayout_Compat layout = {};
+    layout.bytesPerRow = 4;
+    layout.rowsPerImage = 1;
+    const WGPUExtent3D extent{1, 1, 1};
+    gpu_.sync();
+    wgpuQueueWriteTexture(queue_, &image, bytes.data(), bytes.size(), &layout, &extent);
+    WGPUSamplerDescriptor sampler = {};
+    sampler.maxAnisotropy = 1;
+    sampler.lodMaxClamp = 32;
+    placeholder.sampler = samplerFor(sampler);
+    return &placeholder;
+}
+
+const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& texture, bool allowDeferred, bool normal) {
     // A render target's texture is that target's last render, borrowed from its own renderer; every other
     // texture answers from its own record below. Ask the weak_ptr which one this is before locking it: a
     // texture that never had a target holds no control block, and that is the shape most draws sample (FM3).
@@ -559,8 +692,10 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     // textures decode before filtering in the GPU, not after filtering in the material/PMREM shader.
     if (!texture.depthTexture && texture.isFloat() && !wgpuDeviceHasFeature(device_, WGPUFeatureName_Float32Filterable))
         throw std::runtime_error("TN_NATIVE_TEXTURE_UNSUPPORTED: FloatType requires float32-filterable");
-    MaterialTexture& record = textures_->records[texture.ident.value()];
-    if (record.view != nullptr && record.version == texture.version()) return &record;
+    const uint64_t id = texture.ident.value();
+    MaterialTexture& record = textures_->records[id];
+    const uint32_t version = texture.compressed() ? texture.imageSource->version : texture.version();
+    if (record.view != nullptr && !record.uploadPending && record.version == version) return &record;
     const MaterialTexture::Key key = materialTextureKey(texture);
     if (texture.imageSource->mipmapFormat != 0) {
         const uint32_t resident = texture.residentLevel();
@@ -589,13 +724,13 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
     // sampler, every bind group that bound them and every recorded bundle stay valid. Releasing the record
     // instead builds a new texture whose view can reuse the old one's address, so every group and bundle made
     // for that address is stale — a fog-of-war texture updated 20 times a second rebuilt all of them.
-    const auto createView = [&] {
+    const auto createView = [&](uint32_t base) {
         WGPUTextureViewDescriptor view = {};
         view.dimension = key.volume ? WGPUTextureViewDimension_3D
                         : key.cube ? WGPUTextureViewDimension_Cube
                         : key.array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         // A compressed texture samples from its finest resident level: streaming writes the finer ones later.
-        view.baseMipLevel = texture.compressed() ? texture.residentLevel() - key.mipBase : 0;
+        view.baseMipLevel = base - key.mipBase;
         view.mipLevelCount = key.levels - view.baseMipLevel;
         view.arrayLayerCount = key.array || key.cube ? key.depth : 1;
         view.format = key.format;
@@ -605,37 +740,164 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         record.view = next;
         record.viewBase = view.baseMipLevel + key.mipBase;
     };
-    if (record.view != nullptr && record.key == key && key.updatesInPlace()) {
+    const bool deferUpload = allowDeferred && textures_->limitUpload;
+    const auto rowsAllowed = [&](uint32_t wanted, uint32_t rowBytes) {
+        constexpr uint64_t byteLimit = 4u * 1024 * 1024;
+        if (!deferUpload) return wanted;
+        if (textures_->frameUploadTime >= std::chrono::milliseconds(2) ||
+            textures_->frameUploadBytes >= byteLimit) return 0u;
+        const uint32_t paddedRow = (rowBytes + 255) & ~255u;
+        return std::min({wanted, kTextureUploadSliceBytes / paddedRow,
+                         uint32_t((byteLimit - textures_->frameUploadBytes) / rowBytes)});
+    };
+    const auto account = [&](auto upload) {
+        const auto started = std::chrono::steady_clock::now();
+        const uint64_t before = textures_->uploadBytes;
+        upload();
+        textures_->frameUploadBytes += textures_->uploadBytes - before;
+        textures_->frameUploadTime += std::chrono::steady_clock::now() - started;
+    };
+    const bool reuse = record.texture != nullptr && record.key == key && key.updatesInPlace();
+    if (!reuse) {
+        if (record.view) texturesChanged();
+        record.release();
+        record.key = key;
+        if (key.kind != MaterialTexture::kNone) {
+            record.texture = createMaterialTexture(key);
+            record.viewBase = key.levels + key.mipBase;
+        }
+    }
+    try {
+        if (record.uploadVersion != version) {
+            record.uploadVersion = version;
+            record.uploadRow = 0;
+            if (record.replacementUploadBase) record.replacementUploadBase = key.levels + key.mipBase;
+        }
         if (texture.compressed()) {
-            // writeMipLevel: only the levels written since the last upload go up; any other needsUpdate writes all.
-            const uint32_t written = texture.imageSource->writtenLevels, fresh = written & ~record.uploadedLevels;
-            uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u, key.mipBase);
-            record.uploadedLevels = written;
-            if (texture.residentLevel() != record.viewBase) {
-                // A finer level is resident: same texture, a view that reaches it. Groups holding the old view drop.
-                texturesChanged();
-                createView();
+            const uint32_t written = texture.imageSource->writtenLevels;
+            const uint32_t resident = texture.residentLevel();
+            const bool rewroteMip = record.mipRewriteVersion != texture.imageSource->mipRewriteVersion;
+            if (deferUpload && record.view && !record.replacementUploadBase &&
+                (rewroteMip || resident == record.viewBase)) {
+                // A sampled mip cannot be overwritten in slices without exposing a partial update.
+                // Its old view retains the old texture until the copy of the new chain is complete.
+                const auto replacement = createMaterialTexture(key);
+                wgpuTextureRelease(record.texture);
+                record.texture = replacement;
+                record.replacementUploadBase = key.levels + key.mipBase;
+                record.uploadRow = 0;
             }
-        } else {
-            uploadMaterialTexture(record.texture, texture, key);
+            uint32_t base = record.replacementUploadBase.value_or(record.viewBase);
+            if (!deferUpload && rewroteMip && !record.replacementUploadBase && record.view) {
+                account([&] { uploadCompressedLevels(record.texture, texture, ~0u, key.mipBase); });
+                if (resident != record.viewBase) {
+                    texturesChanged();
+                    createView(resident);
+                }
+            } else if (resident < base) {
+                while (base > resident) {
+                    const uint32_t level = base - 1;
+                    const auto& mip = texture.mipmaps[level];
+                    const uint32_t rowBytes = ((mip.width + 3) / 4) * 16;
+                    const uint32_t totalRows = (mip.height + 3) / 4;
+                    const uint32_t rows = rowsAllowed(totalRows - record.uploadRow, rowBytes);
+                    if (rows == 0) break;
+                    bool uploaded = false;
+                    account([&] {
+                        uploaded = uploadCompressedRows(record.texture, mip, level - key.mipBase, record.uploadRow, rows, deferUpload);
+                    });
+                    if (!uploaded) break;
+                    record.uploadRow += rows;
+                    if (record.uploadRow == totalRows) {
+                        record.uploadRow = 0;
+                        base = level;
+                        if (record.replacementUploadBase) {
+                            record.replacementUploadBase = level;
+                        } else {
+                            texturesChanged();
+                            createView(level);
+                        }
+                    }
+                }
+            } else {
+                const uint32_t fresh = written & ~record.uploadedLevels;
+                account([&] { uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u, key.mipBase); });
+                record.uploadRow = 0;
+            }
+            if (record.replacementUploadBase && base == resident) {
+                texturesChanged();
+                createView(resident);
+                record.replacementUploadBase.reset();
+            }
+            record.uploadPending = record.replacementUploadBase.has_value() || record.viewBase != resident;
+            if (!record.uploadPending) {
+                record.uploadedLevels = written;
+                record.mipRewriteVersion = texture.imageSource->mipRewriteVersion;
+                record.version = version;
+            }
+        } else if (key.kind == MaterialTexture::kImage && !key.array && texture.dataReady &&
+                   !record.view && (!kCpuMipChain || key.levels == 1) &&
+                   (record.uploadRow != 0 || (allowDeferred && textures_->limitUpload))) {
+            const uint32_t rowBytes = key.width * texture.bytesPerTexel();
+            if (texture.data.size() != uint64_t(rowBytes) * key.height)
+                throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: RGBA image byte count");
+            // A late RGBA texture has no source mip tail. Publish its view once the whole base is live.
+            while (record.uploadRow < key.height) {
+                const uint32_t rows = rowsAllowed(key.height - record.uploadRow, rowBytes);
+                if (rows == 0) break;
+                bool uploaded = false;
+                account([&] {
+                    const size_t bytes = size_t(rows) * rowBytes;
+                    const uint8_t* pixels = texture.data.data() + size_t(record.uploadRow) * rowBytes;
+                    std::vector<uint8_t> flipped;
+                    if (texture.flipY) {
+                        flipped.resize(bytes);
+                        for (uint32_t y = 0; y < rows; ++y)
+                            std::memcpy(flipped.data() + size_t(y) * rowBytes,
+                                        texture.data.data() + size_t(key.height - 1 - record.uploadRow - y) * rowBytes,
+                                        rowBytes);
+                        pixels = flipped.data();
+                    }
+                    WGPUImageCopyTexture_Compat image = {};
+                    image.texture = record.texture;
+                    image.aspect = WGPUTextureAspect_All;
+                    image.origin.y = record.uploadRow;
+                    WGPUTextureDataLayout_Compat layout = {};
+                    layout.bytesPerRow = rowBytes;
+                    layout.rowsPerImage = rows;
+                    const WGPUExtent3D extent = {key.width, rows, 1};
+                    uploaded = writeTextureRows(image, layout, extent, pixels, deferUpload);
+                });
+                if (!uploaded) break;
+                record.uploadRow += rows;
+            }
+            record.uploadPending = record.uploadRow != key.height || (key.levels > 1 && rowsAllowed(1, 1) == 0);
+            if (!record.uploadPending) {
+                if (key.levels > 1)
+                    account([&] { generateMipmaps(record.texture, key.format, key.levels, 1); });
+                texturesChanged();
+                createView(0);
+                record.uploadRow = 0;
+                record.version = texture.version();
+            }
+        } else if (key.kind != MaterialTexture::kNone) {
+            if (key.kind != MaterialTexture::kStorage)
+                account([&] { uploadMaterialTexture(record.texture, texture, key); });
+            if (!reuse) createView(0);
+            record.version = texture.version();
+            record.uploadPending = false;
         }
-        record.version = texture.version();
-        return &record;
+    } catch (...) {
+        if (!reuse) record.release();
+        textures_->pendingUploads.erase(id);
+        throw;
     }
-    if (record.view) texturesChanged();  // its old view's address may be reused by the new one
-    record.release();
-    if (key.kind != MaterialTexture::kNone) {
-        record.texture = createMaterialTexture(key);
-        try {
-            if (key.kind != MaterialTexture::kStorage) uploadMaterialTexture(record.texture, texture, key);
-            record.uploadedLevels = texture.imageSource->writtenLevels;
-            createView();
-        } catch (...) {
-            record.release();
-            throw;
-        }
-    }
-    record.key = key;
+    if (record.uploadPending)
+        textures_->pendingUploads.insert(id);
+    else
+        textures_->pendingUploads.erase(id);
+    if (allowDeferred && record.texture && !record.view) return pendingTexturePlaceholder(normal);
+    if (record.sampler != nullptr) return &record;
     WGPUSamplerDescriptor sampler = {};
     if (key.kind == MaterialTexture::kDepth) {
         sampler.compare = WGPUCompareFunction_LessEqual;
@@ -658,7 +920,6 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                                     : 1;
     }
     record.sampler = samplerFor(sampler);
-    record.version = texture.version();
     return &record;
 }
 
@@ -810,6 +1071,7 @@ WGPUSampler Renderer::samplerFor(const WGPUSamplerDescriptor& descriptor) {
 }
 
 Renderer::MaterialTextureStore::~MaterialTextureStore() {
+    for (auto& placeholder : placeholders) placeholder.release();
     for (auto& [id, record] : records) record.release();
     for (auto& [key, sampler] : samplers)
         if (sampler) wgpuSamplerRelease(sampler);
@@ -827,6 +1089,7 @@ void Renderer::sweepTextures() {
         dropMapGroups();
     };
     for (const uint64_t id : retired) {
+        textures_->pendingUploads.erase(id);
         if (const auto cube = backgroundCubes_.find(id); cube != backgroundCubes_.end()) {
             dropGroups();
             if (cube->second.view) wgpuTextureViewRelease(cube->second.view);

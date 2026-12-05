@@ -34,12 +34,15 @@
 #include <set>
 #if TN_WEB_GLTF
 #include "engine/assets/gltf/loader.h"
+#include "engine/foundation/job_pool.h"
 #endif
 
 #include <emscripten/emscripten.h>
 #include <emscripten/console.h>
 
 #ifdef __EMSCRIPTEN_PTHREADS__
+#include <emscripten/threading.h>
+
 // A thread that grows the heap refreshes only its own JS views. The loader thread grows it while the
 // main thread draws, and the facade reads the main thread's HEAPU8, so the main thread refreshes its
 // views when a load ends and once per frame; one length compare when nothing grew.
@@ -71,7 +74,7 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 13;
+constexpr uint32_t kWebHostAbi = 15;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -1094,14 +1097,24 @@ namespace {
 std::string loadFailure;  // why the last tnw_web_load_gltf refused; never fails the host itself
 // The files a model names by relative uri (shared images the cook writes beside it), put there by the
 // page before the load, since the host reads no files of its own.
-std::map<std::string, std::vector<uint8_t>> modelFiles;
+struct GltfFile {
+    std::vector<uint8_t> bytes;
+    std::shared_ptr<TextureSource> resident;
+    bool immutable = false;
+};
+using GltfFiles = std::map<std::string, GltfFile>;
+GltfFiles modelFiles;
 
 #if TN_WEB_GLTF
-gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const std::map<std::string, std::vector<uint8_t>>& files) {
+gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files) {
     gltf::LoadOptions options;
     options.readUri = [&files](const std::string& uri) -> std::span<const uint8_t> {
         const auto found = files.find(uri);
-        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second);
+        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second.bytes);
+    };
+    options.immutableUri = [&files](const std::string& uri) {
+        const auto found = files.find(uri);
+        return found != files.end() && found->second.immutable;
     };
     try {
         return gltf::load(bytes, options);
@@ -1151,9 +1164,9 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
  */
 struct GltfJob {
     std::vector<uint8_t> bytes;
-    std::map<std::string, std::vector<uint8_t>> files;
+    GltfFiles files;
     gltf::LoadResult result;
-    std::atomic<bool> done{false};
+    std::atomic<uint32_t> done{0};
 };
 std::map<uint32_t, std::shared_ptr<GltfJob>> gltfJobs;  // main thread only
 uint32_t lastGltfJob = 0;
@@ -1162,25 +1175,26 @@ void runGltfJob(GltfJob& job) {
     job.result = loadModel(job.bytes, job.files);
     job.bytes = {};
     job.files = {};
-    job.done.store(true, std::memory_order_release);
+    job.done.store(1, std::memory_order_release);
+#ifdef __EMSCRIPTEN_PTHREADS__
+    emscripten_futex_wake(&job.done, 1);
+#endif
 }
 
 #ifdef __EMSCRIPTEN_PTHREADS__
-// One loader thread, models in order: a model's own image decodes already fan out over the JobPool,
-// and a second loader would only split those workers. Started on the first load, never joined.
-struct GltfLoaderThread {
+// Bounded model jobs. A model can use the shared fork-join pool; another caller runs its items inline.
+struct GltfLoaderPool {
     std::mutex mutex_;
     std::condition_variable work_;  // TN_WORKER_ONLY: the loader parks here; the main thread only notifies
     std::deque<std::shared_ptr<GltfJob>> pending_;
-    bool stopping_ = false;  // never set: the loader lives as long as the page
+    unsigned workers_ = 0;
 
     void run() {
         for (;;) {
             std::shared_ptr<GltfJob> next;
             {
                 std::unique_lock lock(mutex_);
-                work_.wait(lock, [this] { return stopping_ || !pending_.empty(); }); // TN_WORKER_ONLY: the glTF loader thread's own entry; begin only notifies.
-                if (pending_.empty()) return;
+                work_.wait(lock, [this] { return !pending_.empty(); }); // TN_WORKER_ONLY: begin only notifies.
                 next = std::move(pending_.front());
                 pending_.pop_front();
             }
@@ -1190,11 +1204,25 @@ struct GltfLoaderThread {
 };
 
 void queueGltfJob(std::shared_ptr<GltfJob> job) {
-    static GltfLoaderThread* const loader = [] {
-        auto* thread = new GltfLoaderThread();  // never freed: the detached loader outlives every static
-        std::thread([thread] { thread->run(); }).detach();
-        return thread;
+    static GltfLoaderPool* const loader = [] {
+        // Initialize the shared pool on its owner before model threads can ask for it concurrently.
+        (void)JobPool::shared();
+        auto* pool = new GltfLoaderPool();
+        const unsigned count = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+        for (unsigned i = 0; i < count; ++i) {
+            try {
+                std::thread([pool] { pool->run(); }).detach();
+                ++pool->workers_;
+            } catch (const std::system_error&) {
+                break;
+            }
+        }
+        return pool;
     }();
+    if (loader->workers_ == 0) {
+        runGltfJob(*job);
+        return;
+    }
     {
         std::lock_guard lock(loader->mutex_);
         loader->pending_.push_back(std::move(job));
@@ -1209,10 +1237,28 @@ void queueGltfJob(std::shared_ptr<GltfJob> job) { runGltfJob(*job); }
 }
 
 /** Keeps one file for the next tnw_web_load_gltf calls, by the uri the model names it with. */
-extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size) {
+extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size, uint32_t immutable) {
     if (!uri || (!bytes && size)) return 1;
-    modelFiles[uri].assign(bytes, bytes + size);
+    GltfFile file;
+    file.immutable = immutable != 0;
+    if (size != 0) file.bytes.assign(bytes, bytes + size);
+#if TN_WEB_GLTF
+    if (size == 0 && file.immutable) {
+        file.resident = gltf::findCookedImage(uri);
+        if (!file.resident) return 2;
+    }
+#endif
+    modelFiles[uri] = std::move(file);
     return 0;
+}
+
+extern "C" int tnw_web_has_decoded_image(const char* uri) {
+#if TN_WEB_GLTF
+    return uri && gltf::findCookedImage(uri) ? 1 : 0;
+#else
+    (void)uri;
+    return 0;
+#endif
 }
 
 /** Drops every file tnw_web_gltf_file kept. */
@@ -1249,7 +1295,7 @@ static int unknownFrameField = 0;
 
 /**
  * tnw_web_load_gltf off the main thread: copies `bytes`, takes every file tnw_web_gltf_file kept, and
- * returns a ticket (0 on bad arguments or a build without cgltf). Poll tnw_web_load_gltf_done, then
+ * returns a ticket (0 on bad arguments or a build without cgltf). Wait for its completion word, then
  * tnw_web_load_gltf_finish shares the model into a context.
  */
 extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size) {
@@ -1264,6 +1310,18 @@ extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size)
 #else
     (void)bytes; (void)size;
     return 0;
+#endif
+}
+
+/** The facade waits on this word with Atomics.waitAsync. It stays live until finish takes the ticket. */
+extern "C" uint32_t* tnw_web_load_gltf_completion(uint32_t ticket) {
+#if TN_WEB_GLTF
+    static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t));
+    const auto found = gltfJobs.find(ticket);
+    return found == gltfJobs.end() ? nullptr : reinterpret_cast<uint32_t*>(&found->second->done);
+#else
+    (void)ticket;
+    return nullptr;
 #endif
 }
 
@@ -1299,6 +1357,10 @@ extern "C" int tnw_web_load_gltf_finish(tn_context_t* context, uint32_t ticket, 
     loadFailure = "TN_WASM_GLTF_UNAVAILABLE: this web engine was built without cgltf";
     return 1;
 #endif
+}
+
+extern "C" double tnw_web_staged_draw_frame(double scene, double camera, double object) {
+    return renderer ? double(renderer->stagedDrawFrame(scene, camera, object)) : 0;
 }
 
 /**
@@ -1353,6 +1415,8 @@ extern "C" double tnw_web_frame(int field) {
         case TN_WEB_FRAME_GPU_SAMPLES: return double(renderer->gpuSamples());
         case TN_WEB_FRAME_GPU_SOURCE_FRAME: return double(renderer->gpuSourceFrame());
         case TN_WEB_FRAME_GPU_TIMER_AVAILABLE: return renderer->gpuTimerAvailable() ? 1 : 0;
+        case TN_WEB_FRAME_UPLOAD_QUEUE_DEPTH: return double(renderer->uploadQueueDepth());
+        case TN_WEB_FRAME_UPLOAD_BYTES_PER_FRAME: return double(renderer->uploadBytesPerFrame());
         // PRD-867: the renderer's device takes BC7 (texture-compression-bc), so a KTX2 transcodes to it.
         case TN_WEB_FRAME_TEXTURE_COMPRESSION_BC: return compressedTextureTarget().load() == kTextureBC7Format ? 1 : 0;
         case TN_WEB_FRAME_GPU_BUSY:
@@ -1439,6 +1503,7 @@ extern "C" double tnw_web_frame(int field) {
         // PRD-762: the levels the virtual shadows still owe a render after the last one, -1 with none. Core's
         // VirtualShadowNode reads it as `deferred`, so a game waiting for its shadow to cover new terrain sees it settle.
         case TN_WEB_FRAME_VIRTUAL_SHADOW_PENDING_LEVELS: return double(renderer->virtualShadowPendingLevels());
+        case TN_WEB_FRAME_VIRTUAL_SHADOW_RENDERED_LEVELS: return double(renderer->lastFrame().virtualShadowRenderedLevels);
         case TN_WEB_FRAME_CPU_METERS_ACTIVE: return Renderer::cpuMeters() ? 1 : 0;  // the stage meters on (the page lists the totals only while they run)
         // 78: the address of the array above, as a number; the page reads 18 doubles from it after each render.
         case TN_WEB_FRAME_STAGE_TOTALS_ADDRESS: return double(reinterpret_cast<uintptr_t>(stageTotals));
