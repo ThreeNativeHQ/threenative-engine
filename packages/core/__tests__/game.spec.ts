@@ -1692,6 +1692,68 @@ describe("IGame", () => {
     },
   );
 
+  it("lifts the boot splash when the engine reports a startup failure", async () => {
+    // The splash sits above the page; left up, it hides the failure the game reports to the player.
+    const canvas = testCanvas();
+    const bootSplash = vi.fn();
+    let frame: FrameRequestCallback | undefined;
+    const platform: IGamePlatformSource = {
+      bootSplash,
+      input: () => [],
+      mountCanvas: () => undefined,
+      renderer: {
+        createCanvas: () => canvas,
+        hasWebGPU: () => false,
+        observeResize: () => () => undefined,
+        readSize: () => [320, 180],
+      },
+      unmountCanvas: () => undefined,
+      viewport: {
+        observeResize: () => () => undefined,
+        readSize: () => ({ aspect: 16 / 9, height: 180, width: 320 }),
+      },
+    };
+    const base = renderer(canvas);
+    const game = defineGame({
+      platform,
+      renderer: {
+        ...base,
+        webgl2Factory: () => {
+          const raw = base.webgl2Factory();
+          return {
+            ...raw,
+            info: { ...raw.info, engine: { startup: { failure: "TN_TEST_DEVICE_LOST" } } },
+          };
+        },
+      },
+      scenes: {
+        test: class extends Scene {
+          static override readonly initialState = {};
+        },
+      },
+      start: "test",
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await game.start().catch(() => undefined);
+      for (
+        let time = 16;
+        time < 200 && !bootSplash.mock.calls.some(([, revealed]) => revealed);
+        time += 16
+      )
+        frame?.(time);
+      expect(bootSplash).toHaveBeenCalledWith(1, true);
+    } finally {
+      errors.mockRestore();
+      game.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("holds first-use rendering until an explicit warm-up finishes", async () => {
     const canvas = testCanvas();
     const events: string[] = [];

@@ -591,6 +591,8 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     for (const node of startupShadows) node.startupCovered = false;
     startupShadows.clear();
     renderer.setPresentationHeld?.(false);
+    // The splash sits above the page: lift it so the failure the game reports can be seen.
+    bootSplash?.(1, true);
     startupReadiness.fail(error);
     rejectProjection(error);
     reportSettlementFailure("start-failed", error.message);
