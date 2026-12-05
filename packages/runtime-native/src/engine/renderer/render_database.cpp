@@ -1107,7 +1107,11 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
     // A skeleton's bones are matrices for its rigs, not scene draws: Unreal keeps them in the mesh component
     // (UE 5.8.3: Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:524) and the scene walks only primitives.
     if (typeid(object) == typeid(Bone) && bonesOnly(object)) return;
-    if (!object.visible()) {
+    // The startup precache walks what the scene holds, not what the start camera shows: a hidden object and every
+    // LOD level build their programs there instead of in the first frame that shows them (UE 5.8.3:
+    // Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp:5407 precaches with no visibility
+    // test). An AutoBatch source stays skipped, as its merge draws it.
+    if (object.batchHidden() || (!compiling_ && !object.visible())) {
         if (updateChildren)
             for (Object3D* child : object.children)
                 child->updateMatrixWorld(force);

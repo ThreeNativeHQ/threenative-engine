@@ -2309,6 +2309,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             assert(record != nullptr && index < items.size() && drawn == &items[index]);
             return (*record)[index];
         };
+        // PRD-965: a shadow caster whose depth pipeline is still compiling skips this frame's draw, as the main pass does.
+        // A virtual map keeps its static pages, so the skipped caster's bounds invalidate them: they redraw next frame,
+        // with the caster once its pipeline lands. A plain map's signature already hashes the draw list.
+        const auto skipDeferredCaster = [&](const DrawItem* drawn) {
+            if (virtualMap && !compilation) virtualIt->second.atlas.options().control->regions.push_back(casterOf(drawn).bounds);
+        };
         // FG1: Unreal culls a virtual shadow page's instances one by one (UE 5.8.3: Engine/Shaders/Private/
         // VirtualShadowMaps/VirtualShadowMapBuildPerPageDrawCommands.usf:206-215 reads each instance's own bounds, :307
         // turns them into a rect of pages, :350-352 adds the instance to every page of that rect; dispatched by
@@ -2731,7 +2737,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         if (cache && cache->vsmDepthPipeline && cache->vsmDepthTargetKey == depthTargetKey) {
                             pipeline = static_cast<WGPURenderPipeline>(cache->vsmDepthPipeline);
                         } else {
-                            pipeline = pipelines_->get(cachedDepth->vertex, depthFragment, target);
+                            bool deferred = false;
+                            pipeline = deferUncompiled_ ? pipelines_->getOrDefer(cachedDepth->vertex, depthFragment, target, deferred)
+                                                        : pipelines_->get(cachedDepth->vertex, depthFragment, target);
+                            if (deferred) { skipDeferredCaster(drawn); continue; }
                             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
                             if (cache) { cache->vsmDepthTargetKey = depthTargetKey; cache->vsmDepthPipeline = pipeline; }
                         }
@@ -3013,7 +3022,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
                 pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
             } else {
-                pipeline = pipelines_->get(program.vertex, depthFragment, target);
+                bool deferred = false;
+                pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, target, deferred)
+                                            : pipelines_->get(program.vertex, depthFragment, target);
+                if (deferred) { skipDeferredCaster(drawn); continue; }
                 if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
                 if (cache) { cache->depthTargetKey = depthTargetKey; cache->depthPipeline = pipeline; }
             }
@@ -3034,14 +3046,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 batchedTarget.instanceStepMask = instanceStepMask(batched.vertex, item);
                 const uint64_t batchedTargetKey =
                     drawTargetKey(item, batched.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
-                WGPURenderPipeline batchedPipeline = pipelines_->get(batched.vertex, batchedFragment, batchedTarget);
-                if (!batchedPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
-                cache->vsmDepthProgram = &batched;
-                cache->vsmDepthPipeline = batchedPipeline;
-                cache->vsmDepthTargetKey = batchedTargetKey;
-                cache->vsmDepthMasked = masked;
-                cache->vsmDepthStamp = item.variantStamp;
-                cache->vsmDepthKey = rowKey;
+                bool deferred = false;
+                WGPURenderPipeline batchedPipeline = deferUncompiled_
+                    ? pipelines_->getOrDefer(batched.vertex, batchedFragment, batchedTarget, deferred)
+                    : pipelines_->get(batched.vertex, batchedFragment, batchedTarget);
+                if (!deferred) {  // a warm-up: a deferred one is retried next frame, the mover draw above needs none of it
+                    if (!batchedPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
+                    cache->vsmDepthProgram = &batched;
+                    cache->vsmDepthPipeline = batchedPipeline;
+                    cache->vsmDepthTargetKey = batchedTargetKey;
+                    cache->vsmDepthMasked = masked;
+                    cache->vsmDepthStamp = item.variantStamp;
+                    cache->vsmDepthKey = rowKey;
+                }
             }
             // packed below, after the lamp cache decides which passes run
             const DrawItem* rowItem = &item;
