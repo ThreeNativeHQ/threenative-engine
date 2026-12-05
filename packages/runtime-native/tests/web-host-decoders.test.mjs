@@ -311,3 +311,75 @@ isolatedTest(
     }
   },
 );
+
+// A cooked external image stays in the C++ cache while the first model has a scene handle.
+// The second model sends the URI lease without sending the image back through the Wasm heap.
+for (const [variant, run] of [["", hostTest], ["-threads", isolatedTest]]) {
+  run(`the ${variant || "single-thread"} host loads two models sharing one cooked image`,
+    { timeout: 120_000 }, async () => {
+      const { chromium } = createRequire(new URL("../../playtest/package.json", import.meta.url))("playwright");
+      const { origin, close } = await serve(webDirectory, variant ? isolation : {});
+      const browser = await chromium.launch({ headless: true });
+      try {
+        const model = JSON.parse(readFileSync(fixture("image-textures.gltf"), "utf8"));
+        const pixels = Buffer.from(model.images[0].uri.split(",")[1], "base64");
+        const uri = "../shared/images/0123456789abcdef.png.png";
+        model.images[0].uri = uri;
+        model.nodes[0].name = "first shared atlas model";
+        const firstModel = JSON.stringify(model);
+        model.nodes[0].name = "second shared atlas model";
+        const page = await browser.newPage();
+        await page.goto(origin);
+        const receipt = await page.evaluate(async ({ origin, variant, uri, pixels, models }) => {
+          const { default: create } = await globalThis.tnImport(`${origin}/tn-native-engine-web${variant}.mjs`);
+          const host = await create({ locateFile: (file) => `${origin}/${file}` });
+          const put = (bytes) => {
+            const at = host._malloc(bytes.length);
+            host.HEAPU8.set(bytes, at);
+            return at;
+          };
+          const encode = new TextEncoder();
+          const name = put(encode.encode(`${uri}\0`));
+          const version = host._malloc(32);
+          const contextOut = host._malloc(4);
+          host._tn_engine_version(version);
+          const created = host._tn_context_create(contextOut, version, host._malloc(8));
+          const context = host.HEAPU32[contextOut >>> 2];
+          const out = host._malloc(8 * 12);
+          const count = host._malloc(4);
+          const scenes = host._malloc(4);
+          const load = async (source) => {
+            const bytes = encode.encode(source);
+            const ticket = host._tnw_web_load_gltf_begin(put(bytes), bytes.length);
+            if (ticket === 0) throw new Error("GLTF load failed to allocate a ticket");
+            const word = host._tnw_web_load_gltf_completion(ticket) >>> 2;
+            const deadline = performance.now() + 10_000;
+            while (!host._tnw_web_load_gltf_done(ticket)) {
+              if (!word || performance.now() >= deadline) throw new Error("GLTF load did not finish");
+              await Atomics.waitAsync(new Int32Array(host.HEAPU8.buffer), word, 0, 1000).value;
+            }
+            const status = host._tnw_web_load_gltf_finish(context, ticket, out, 8, count, scenes);
+            return { status, error: host.UTF8ToString(host._tnw_web_load_error()) };
+          };
+          const initialHit = host._tnw_web_has_decoded_image(name);
+          const emptyFileBeforeDecode = host._tnw_web_gltf_file(name, 0, 0, 1);
+          const coldStaging = host._tnw_web_gltf_file(name, put(pixels), pixels.length, 1);
+          const cold = await load(models[0]);
+          const residentHit = host._tnw_web_has_decoded_image(name);
+          const warmStaging = host._tnw_web_gltf_file(name, 0, 0, 1);
+          const warm = await load(models[1]);
+          return { created, initialHit, emptyFileBeforeDecode, coldStaging, cold,
+            residentHit, warmStaging, warm, coldImageBytes: pixels.length, warmImageBytes: 0 };
+        }, { origin, variant, uri, pixels: [...pixels], models: [firstModel, JSON.stringify(model)] });
+        assert.deepEqual(receipt, {
+          created: 0, initialHit: 0, emptyFileBeforeDecode: 2, coldStaging: 0,
+          cold: { status: 0, error: "" }, residentHit: 1, warmStaging: 0,
+          warm: { status: 0, error: "" }, coldImageBytes: pixels.length, warmImageBytes: 0,
+        });
+        console.info("TN_WASM_SHARED_IMAGE_RECEIPT", JSON.stringify({ variant: variant || "single-thread", ...receipt }));
+      } finally {
+        await browser.close();
+        close();
+      }
+    });
+}
