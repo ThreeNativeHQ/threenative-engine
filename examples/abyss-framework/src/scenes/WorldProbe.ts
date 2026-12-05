@@ -128,6 +128,7 @@ export class WorldProbe extends Scene<WorldState> {
         : { tileResolution: 65 },
       ...(VIEW_DISTANCE
         ? {
+            shadows: { cast: true, receive: true },
             // A counting body, not a physics one: it proves which tiles the engine asks to collide.
             createCollider: ({ key, tileX, tileZ }) => {
               this.#bodies.set(key, { tileX, tileZ });
@@ -159,6 +160,8 @@ export class WorldProbe extends Scene<WorldState> {
     // The partial proof asks for no delay, so each step redraws on the next frame.
     this.#shadow = new VirtualShadowNode(sun, {
       clipExtents: [24, 96, 320],
+      // The view-distance fixture exercises three authored levels and the one-per-frame schedule.
+      ...(VIEW_DISTANCE ? { maxLevelRatio: 4 } : {}),
       // Keep depth coordinates identical across caster changes so byte comparisons test redraws.
       ...(SHADOW_PARTIAL
         ? { depthRange: 400, followViewFocus: false, invalidationDelay: 0, lightDistance: 200 }
@@ -171,6 +174,7 @@ export class WorldProbe extends Scene<WorldState> {
     if (raw?.shadowMap !== undefined) raw.shadowMap.enabled = true;
     ctx.add(sky);
     ctx.add(sun);
+    if (VIEW_DISTANCE) ctx.add(sun.target);
     const probeCost = probeCostMode();
     if (probeCost !== undefined) this.#probeCost = new ProbeCostProbe(ctx, probeCost, sun, sky);
     if (SHADOW_MOVERS) {
