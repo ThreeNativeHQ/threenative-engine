@@ -52,7 +52,7 @@ describe("IAssetLoader", () => {
 
   it("reads an inlined manifest for its matching URL and fetches an override", async () => {
     const manifest = { version: 1, entries: { "model.glb": {} } };
-    vi.stubGlobal("__THREENATIVE_ASSET_MANIFEST__", JSON.stringify(manifest));
+    vi.stubGlobal("__THREENATIVE_ASSET_MANIFEST__", `\uFEFF${JSON.stringify(manifest)}`);
     vi.stubGlobal(
       "__THREENATIVE_ASSET_MANIFEST_HREF__",
       "https://game.example/assets.manifest.json",

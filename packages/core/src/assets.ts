@@ -504,7 +504,7 @@ async function readManifest(url: string): Promise<IAssetManifest | undefined> {
     if (parsed === undefined) return undefined;
   } else {
     try {
-      parsed = JSON.parse(contents);
+      parsed = JSON.parse(contents.replace(/^\uFEFF/u, ""));
     } catch {
       throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
     }

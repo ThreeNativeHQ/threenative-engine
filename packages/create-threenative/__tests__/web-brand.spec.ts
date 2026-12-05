@@ -490,7 +490,8 @@ describe("web branding adapter", () => {
   });
 
   it("embeds a small cooked manifest before the game module and escapes script markup", () => {
-    const page = '<head><script type="module" src="/game/assets/index-A1.js"></script></head>';
+    const page =
+      '<head><meta charset="UTF-8"><style>#tn-boot-splash { display: grid; }</style><script type="module" src="/game/assets/index-A1.js"></script></head>';
     const bundle = { entry: { fileName: "assets/index-A1.js", type: "chunk" } };
     const manifest = JSON.stringify({ version: 1, entries: { "</script>$&": {} } });
     const html = withEnginePreload(page, bundle, false, manifest);
@@ -502,6 +503,10 @@ describe("web branding adapter", () => {
     expect(html).not.toContain('as="fetch"');
     expect(html.indexOf("__THREENATIVE_ASSET_MANIFEST__")).toBeLessThan(
       html.indexOf('type="module"'),
+    );
+    expect(html.indexOf("</style>")).toBeLessThan(html.indexOf("__THREENATIVE_ASSET_MANIFEST__"));
+    expect(html.indexOf('<meta charset="UTF-8">')).toBeLessThan(
+      html.indexOf("__THREENATIVE_ASSET_MANIFEST__"),
     );
     expect(withEnginePreload(page, bundle, false, "é".repeat(32769))).toContain('as="fetch"');
   });

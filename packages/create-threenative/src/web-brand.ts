@@ -236,7 +236,8 @@ export function withEnginePreload(
   publicManifest: boolean | string = false,
 ): string {
   const files = Object.values(bundle ?? {});
-  const entry = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]*)"/iu.exec(html)?.[1];
+  const moduleEntry = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]*)"/iu.exec(html);
+  const entry = moduleEntry?.[1];
   const entryFile = files.find((file) => entry?.endsWith(file.fileName) === true);
   const base =
     entry === undefined || entryFile === undefined
@@ -252,12 +253,17 @@ export function withEnginePreload(
   const quote = (value: string | undefined) =>
     JSON.stringify(value ?? null).replaceAll("<", "\\u003c");
   let preloaded = html;
-  if (publicManifest !== false || manifestFile !== undefined) {
-    const file = base + manifest;
-    const hint =
-      typeof contents === "string" && Buffer.byteLength(contents) <= INLINE_MANIFEST_BYTES
-        ? `<script>globalThis.__THREENATIVE_ASSET_MANIFEST__=${quote(contents)};globalThis.__THREENATIVE_ASSET_MANIFEST_HREF__=${quote(file)};</script>`
-        : `<link rel="preload" href="${htmlAttribute(file)}" as="fetch" crossorigin>`;
+  const file = base + manifest;
+  if (
+    moduleEntry !== null &&
+    typeof contents === "string" &&
+    Buffer.byteLength(contents) <= INLINE_MANIFEST_BYTES
+  ) {
+    const script = `<script>globalThis.__THREENATIVE_ASSET_MANIFEST__=${quote(contents)};globalThis.__THREENATIVE_ASSET_MANIFEST_HREF__=${quote(file)};</script>`;
+    // Keep the charset declaration and the splash style ahead of the manifest payload.
+    preloaded = `${html.slice(0, moduleEntry.index)}${script}\n    ${html.slice(moduleEntry.index)}`;
+  } else if (publicManifest !== false || manifestFile !== undefined) {
+    const hint = `<link rel="preload" href="${htmlAttribute(file)}" as="fetch" crossorigin>`;
     preloaded = html.replace(/<head\b[^>]*>/iu, (tag) => `${tag}\n    ${hint}`);
   }
   if (entryFile === undefined) return preloaded;
