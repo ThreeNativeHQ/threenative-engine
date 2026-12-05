@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 namespace tn::engine {
@@ -115,6 +116,60 @@ T load(const BufferStore& store, uint64_t element) {
 template <typename T>
 void storeValue(BufferStore& store, uint64_t element, T value) {
     store.write(element * sizeof(T), &value, sizeof(T));
+}
+
+// One item's three elements read and written in place, with the conversions `raw` and `setRaw` make.
+// The element path validated, pulled and recorded a dirty range per element: a quantized (Int16/Int8)
+// attribute's transform cost 10x a Float32 one's, the airframe LOD build on Midway's title screen.
+template <typename T>
+void readThree(const std::byte* at, double out[3]) {
+    T values[3];
+    std::memcpy(values, at, sizeof(values));
+    for (int i = 0; i < 3; ++i) out[i] = static_cast<double>(values[i]);
+}
+
+template <typename T>
+void writeThree(std::byte* at, const double in[3]) {
+    T values[3];
+    for (int i = 0; i < 3; ++i) {
+        if constexpr (std::is_floating_point_v<T>) values[i] = static_cast<T>(in[i]);
+        else values[i] = static_cast<T>(jsToInteger(in[i], int(sizeof(T) * 8), std::is_signed_v<T>));
+    }
+    std::memcpy(at, values, sizeof(values));
+}
+
+void readThree(Scalar scalar, const std::byte* at, double out[3]) {
+    switch (scalar) {
+        case Scalar::F32: return readThree<float>(at, out);
+        case Scalar::F64: return readThree<double>(at, out);
+        case Scalar::I8: return readThree<int8_t>(at, out);
+        case Scalar::U8: return readThree<uint8_t>(at, out);
+        case Scalar::I16: return readThree<int16_t>(at, out);
+        case Scalar::U16: return readThree<uint16_t>(at, out);
+        case Scalar::I32: return readThree<int32_t>(at, out);
+        case Scalar::U32: return readThree<uint32_t>(at, out);
+    }
+}
+
+void writeThree(Scalar scalar, std::byte* at, const double in[3]) {
+    switch (scalar) {
+        case Scalar::F32: return writeThree<float>(at, in);
+        case Scalar::F64: return writeThree<double>(at, in);
+        case Scalar::I8: return writeThree<int8_t>(at, in);
+        case Scalar::U8: return writeThree<uint8_t>(at, in);
+        case Scalar::I16: return writeThree<int16_t>(at, in);
+        case Scalar::U16: return writeThree<uint16_t>(at, in);
+        case Scalar::I32: return writeThree<int32_t>(at, in);
+        case Scalar::U32: return writeThree<uint32_t>(at, in);
+    }
+}
+
+// The byte offset of an in-range item of itemSize >= 3, else npos: past the end keeps the element path's NaN.
+constexpr uint64_t kNoItem = std::numeric_limits<uint64_t>::max();
+uint64_t itemOffset(const BufferStore& store, int itemSize, uint64_t index) {
+    if (itemSize < 3) return kNoItem;
+    const uint64_t stride = static_cast<uint64_t>(itemSize) * scalarSize(store.scalar());
+    return index < store.byteLength() / stride ? index * stride : kNoItem;
 }
 
 }  // namespace
@@ -252,6 +307,11 @@ BufferAttribute& BufferAttribute::setXYZ(uint64_t index, double x, double y, dou
         std::memcpy(at, xyz, sizeof(xyz));
         return *this;
     }
+    if (const uint64_t offset = itemOffset(*store, itemSize, index); offset != kNoItem) {
+        const double xyz[3] = {normalize(x), normalize(y), normalize(z)};
+        writeThree(store->scalar(), store->data() + offset, xyz);
+        return *this;
+    }
     index *= static_cast<uint64_t>(itemSize);
     setRaw(index + 0, normalize(x));
     setRaw(index + 1, normalize(y));
@@ -291,6 +351,14 @@ Vector3& BufferAttribute::getXYZ(uint64_t index, Vector3& target) const {
         target.x = xyz[0];
         target.y = xyz[1];
         target.z = xyz[2];
+        return target;
+    }
+    if (const uint64_t offset = itemOffset(*store, itemSize, index); offset != kNoItem) {
+        double xyz[3];
+        readThree(store->scalar(), std::as_const(*store).data() + offset, xyz);
+        target.x = denormalize(xyz[0]);
+        target.y = denormalize(xyz[1]);
+        target.z = denormalize(xyz[2]);
         return target;
     }
     target.x = getX(index);
