@@ -140,6 +140,17 @@ inline bool displacedByGeometryBox(const DrawItem& item) {
            !(item.material && item.material->maxPositionOffset > 0) && !item.boneMatrices && !item.morphGeometry && !item.gpuJoints;
 }
 
+inline DrawRange::Span elementSpan(const DrawItem& item, uint32_t total) {
+    // An authored indirect record supplies its own count and start, as in Three.js.
+    return item.indirect ? DrawRange::Span{0, total} : item.drawRange.clip(total);
+}
+
+inline DrawRange::Span sourceElementSpan(const DrawItem& item) {
+    const uint64_t total = item.indices ? item.indices->byteLength() / (item.indices->scalar() == Scalar::U32 ? 4 : 2)
+                                        : item.positions->byteLength() / 12;
+    return elementSpan(item, uint32_t(total));
+}
+
 inline WGPUVertexFormat skinIndexFormat(const DrawItem& item) {
     if (!item.skinIndices) return WGPUVertexFormat_Uint16x4;
     switch (item.skinIndices->scalar()) {
@@ -538,7 +549,7 @@ struct Renderer::MainRow {
     WGPUBuffer index = nullptr;
     WGPUIndexFormat indexFormat = WGPUIndexFormat_Undefined;
     uint64_t indexSize = 0;
-    uint32_t count = 0;      // indices, or vertices for a non-indexed draw
+    uint32_t first = 0, count = 0;  // indices, or vertices for a non-indexed draw
     uint32_t instances = 0;  // this frame's; 0 while out of view
     WGPUBuffer indirect = nullptr;  // the geometry's own GPU-filled record (PRD-857), drawn in place of the pass's
     uint64_t indirectOffset = 0;
@@ -669,7 +680,7 @@ struct Renderer::FrameJob {
     std::vector<std::vector<uint64_t>> shadowKeys;
     /** PRD-914 Phase 3: this frame's GPU frustum cull, filled while the main plan resolves the draws it can cull. */
     std::vector<GpuCullDrawDesc> gpuCullDraws;
-    std::vector<uint32_t> gpuCullDrawCounts;  // per draw, in `gpuCullDraws` order: its index or vertex count
+    std::vector<DrawRange::Span> gpuCullDrawRanges;  // in gpuCullDraws order
     std::array<float, 28> gpuCullFrustum{};  // 6 vec4 planes + u32 vec4(totalDraws, totalInstances, 0, 0) via memcpy
     uint32_t gpuCullTotalInstances = 0;
     /** PRD-775 Phase 1: one batched static VSM pass per light, and the compute dispatch that fills its records. */

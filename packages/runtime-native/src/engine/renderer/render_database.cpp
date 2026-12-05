@@ -401,6 +401,7 @@ void RenderDatabase::vertexColorsOf(const BufferGeometry& geometry, const Materi
 // A skinned mesh feeds skinIndex and skinWeight to three's skinning(); on any other mesh they are ordinary
 // attributes a TSL attribute() reads (procedural-animals' DQS skin), so they join the list as float copies.
 void RenderDatabase::geometryInputsOf(const BufferGeometry& geometry, DrawItem& d, bool skinned) {
+    d.drawRange = geometry.drawRange;
     d.geometryBox = geometry.boundingBox ? std::optional<Box3>(*geometry.boundingBox) : std::nullopt;
     d.attributes->clear();
     for (const auto& [name, attribute] : geometry.attributes) {
@@ -516,6 +517,8 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
                         r.materialVersion == materialVersion && r.canonical.get() == drawn;
     auto& diagnostic = Material::diagnostics();
     if (!cached) {
+        // Resetting the record can release the geometry this group or mesh shares its buffers with.
+        auto canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
         Material::DiagnosticTimer rebuildTimer(diagnostic.enabled, diagnostic.recordCpuNs);
         if (diagnostic.enabled) ++diagnostic.recordRebuilds;
         ++rebuilds_;
@@ -544,7 +547,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.lastDirtyLayers = lastDirtyLayers;
         r.meshId = mesh.id();
         r.geometry = mesh.geometry;
-        r.canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
+        r.canonical = std::move(canonical);
         r.geometryRevision = geometryRevision;
         r.material = mesh.material;
         r.materialVersion = materialVersion;
@@ -1197,7 +1200,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced &&
+                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -1604,7 +1607,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         if (virtualShadows_ && d.castShadow) continue;  // a page caster keeps its own row: no verdict to read
         const auto verdict = decision->verdict.find(d.skinnedRig);
         const bool skinned = bool(d.gpuJoints) || (d.boneMatrices && verdict != decision->verdict.end() && verdict->second == "skinned");
-        if (!d.batchable && !skinned)
+        if (!d.drawRange.full() || (!d.batchable && !skinned))
             continue;
         auto same = [&](const std::vector<std::size_t>& g) {
             const DrawItem& o = items[g.front()];
@@ -1766,7 +1769,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     };
     const auto transparentBatchable = [&](const DrawItem& d) {
         // A sprite's vertex stage billboards from the model matrix alone (shader/sprite.cpp), so it never instances.
-        return d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
+        return d.drawRange.full() && d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
                !d.boneMatrices && !d.gpuJoints && !d.skinnedRig && !d.morphGeometry && !d.instanceMatrices &&
                !d.indirect && !d.colors && !d.positionNode &&
                (!d.nodes || (!d.nodes->positionNode && !d.nodes->vertexNode)) &&

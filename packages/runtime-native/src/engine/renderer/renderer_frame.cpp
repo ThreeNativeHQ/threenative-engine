@@ -1455,7 +1455,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.deformationUpserts.clear();
     const uint64_t submitEpoch = compilation ? 0 : deformationEpoch_ + 1;
     job.deformationEpoch = submitEpoch;
-    job.gpuCullDraws.clear(); job.gpuCullDrawCounts.clear(); job.gpuCullTotalInstances = 0;
+    job.gpuCullDraws.clear(); job.gpuCullDrawRanges.clear(); job.gpuCullTotalInstances = 0;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
     std::vector<Planned>& velocityPlan = job.velocityPlan;
@@ -1996,10 +1996,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             desc.meta = {uint32_t(instanceBases.at(&item)), item.instanceCount, place.idBase, place.argsSlot};
             desc.dispatch = {dispatchBase, 0u, 0u, 0u};
             job.gpuCullDraws.push_back(desc);
-            const uint32_t vertOrIdxCount = item.indices
-                ? uint32_t(item.indices->byteLength() / (item.indices->scalar() == Scalar::U32 ? 4 : 2))
-                : uint32_t(item.positions->byteLength() / 12);
-            job.gpuCullDrawCounts.push_back(vertOrIdxCount);
+            job.gpuCullDrawRanges.push_back(sourceElementSpan(item));
             job.gpuCullTotalInstances += item.instanceCount;
             put(frameUniforms_, v, vs[kGpuCullIdBase], std::array<double, 1>{double(place.idBase)});
             gpuCullPlanIndex = plan.size();
@@ -2067,7 +2064,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         std::vector<uint32_t> activeSlots;
         activeSlots.reserve(job.gpuCullDraws.size());
         for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
-            const uint32_t record[5] = {job.gpuCullDrawCounts[k], 0u, 0u, 0u, 0u};
+            const auto [first, count] = job.gpuCullDrawRanges[k];
+            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
             gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
             activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
         }
@@ -2645,7 +2643,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                             if (!reaches) continue;  // no drawn page of this level is reachable: zero GPU cull work
                         }
                         const DrawItem* selected = drawn;
-                        if (level > 0 && atlas.options().shadowLodBias &&
+                        if (level > 0 && atlas.options().shadowLodBias && drawn->drawRange.full() &&
                             (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                             // Same choice as the per-page path: a settled static batch carries its own chain and
                             // merged scale; a plain caster reads its chain by object id.
@@ -2796,10 +2794,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         desc.dispatch[2] = maxRecords;
                         desc.dispatch[3] = flags;
                         vsmDraws.push_back(desc);
-                        const uint32_t indexCount = item.indices
-                            ? uint32_t(item.indices->byteLength() / (item.indices->scalar() == Scalar::U32 ? 4 : 2))
-                            : uint32_t(item.positions->byteLength() / 12);
-                        vsmInitialArgs.insert(vsmInitialArgs.end(), {indexCount, 0u, 0u, 0u, 0u});
+                        const auto [first, count] = sourceElementSpan(item);
+                        vsmInitialArgs.insert(vsmInitialArgs.end(), {count, 0u, first, 0u, 0u});
                         vsmTotalInstances += item.instanceCount;
                         vsmTotalRecords = uint32_t(std::min<uint64_t>(uint64_t(vsmTotalRecords) + maxRecords, UINT32_MAX));
                         ++vsmArgsSlots;
@@ -2893,7 +2889,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 if (trimmed && pageInstances.empty()) continue;
             }
-            if (page && !page->mover && page->level > 0 && virtualIt->second.atlas.options().shadowLodBias &&
+            if (page && !page->mover && page->level > 0 && drawn->drawRange.full() &&
+                virtualIt->second.atlas.options().shadowLodBias &&
                 (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                 // A settled static batch carries its own chain and the largest scale of the meshes it merged, so a
                 // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster still
@@ -3100,7 +3097,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             constexpr std::size_t kMaxGroupsPerPage = 64;
             const auto reproducible = [&](const PageCaster& caster) {
                 const DrawItem& item = *caster.item;
-                if (item.morphGeometry || item.morphInfluences || item.positionNode) return false;
+                if (!item.drawRange.full() || item.morphGeometry || item.morphInfluences || item.positionNode) return false;
                 if (item.nodes->shadowPositionNode() || item.nodes->vertexNode) return false;
                 if (item.instanceMatrices || item.gpuJoints || item.sprite || item.background) return false;
                 if (item.nodeTextures || item.nodeStorages || item.reflectors) return false;
@@ -3264,6 +3261,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     const auto mixItem = [&](const DrawItem& item) {
                         animated |= item.positionNode || item.nodes->shadowPositionNode() || item.boneMatrices || item.morphGeometry || item.gpuJoints;
                         mixDraw(item.key); mixDrawMatrix(item.matrixWorld); mixDraw(item.instanceCount);
+                        mixDraw(std::bit_cast<uint64_t>(item.drawRange.start));
+                        mixDraw(std::bit_cast<uint64_t>(item.drawRange.count));
                         mixDrawStore(item.positions); mixDrawStore(item.indices); mixDrawStore(item.instanceMatrices); mixDrawStore(item.uvs);
                         mixDraw(reinterpret_cast<uintptr_t>(item.map)); mixDraw(item.map ? item.map->version() : 0);
                         mixDraw(std::bit_cast<uint32_t>(item.material->alphaTest)); mixDraw(std::bit_cast<uint32_t>(item.material->opacity));
@@ -4762,7 +4761,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 reinterpret_cast<uintptr_t>(p.mapGroup ? p.mapGroup : p.program->groups[1]),
                 p.vertexOffset, p.fragmentOffset, item.instanceCount,
                 reinterpret_cast<uintptr_t>(p.program->usesViewGroup ? (p.shadowViewSlice ? shadowViewGroup_ : viewGroup_) : nullptr),
-                p.viewOffset});
+                p.viewOffset, std::bit_cast<uint64_t>(item.drawRange.start), std::bit_cast<uint64_t>(item.drawRange.count)});
             const auto appendStore = [&](BufferStore* store) {
                 const Handle handle = store ? geometry_->cache.sync(*store,
                     store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) : Handle{};
@@ -4829,10 +4828,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 if (w != 5 && was[w] != now[w]) return false;  // word 5 is the instance count: the indirect record's
             return true;
         };
-        const auto countOf = [&](const DrawItem& item) {
-            if (!item.indices) return static_cast<uint32_t>(geometry_->cache.resolved(*item.positions).bytes / 12);
+        const auto spanOf = [&](const DrawItem& item) {
+            if (!item.indices) return elementSpan(item, uint32_t(geometry_->cache.resolved(*item.positions).bytes / 12));
             const auto indices = geometry_->cache.resolved(*item.indices);
-            return static_cast<uint32_t>(indices.bytes / (indices.scalar == Scalar::U32 ? 4 : 2));
+            return elementSpan(item, uint32_t(indices.bytes / (indices.scalar == Scalar::U32 ? 4 : 2)));
         };
         const auto fill = [&](MainRow& row, const Planned& p) {
             const DrawItem& item = *p.item;
@@ -4869,10 +4868,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 row.index = geometry_->gpu.buffer(indices.buffer);
                 row.indexFormat = wide ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Uint16;
                 row.indexSize = (indices.bytes + 3) & ~uint64_t{3};
-                row.count = static_cast<uint32_t>(indices.bytes / (wide ? 4 : 2));
-            } else {
-                row.count = static_cast<uint32_t>(geometry_->cache.resolved(*item.positions).bytes / 12);
             }
+            const auto [first, count] = spanOf(item);
+            row.first = first;
+            row.count = count;
         };
         bool changed = false;
         const auto sameDraws = [&] {
@@ -4938,7 +4937,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             const auto own = words(k);
             if (fresh || !same(row->words, own)) {
-                if (tail) row->count = countOf(item);  // its bundle has its own key: only three's Info reads the row
+                if (tail) row->count = spanOf(item).count;  // its bundle has its own key: only three's Info reads the row
                 else fill(*row, p);
                 row->words.assign(own.begin(), own.end());
                 changed |= !tail;
@@ -5036,16 +5035,17 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             out.cause = RecordNone;
         }
         out.rows = retained.ordered;
-        // One indirect record per row: count, instances, then zero first index, base vertex and first instance.
+        // One indirect record per row: count, instances, starting element, then zero base vertex and first instance.
         std::vector<uint32_t>& args = retained.args;
         bool uploaded = args.size() == retained.source.size() * 5;  // the GPU copy already holds these records
         if (!uploaded) args.assign(retained.source.size() * 5, 0);
         for (std::size_t at = 0; at < retained.source.size(); ++at) {
             const uint32_t from = retained.source[at];
             const MainRow& row = from & MainRows::kLoose ? retained.loose[from & ~MainRows::kLoose] : retained.rows[from];
-            uploaded = uploaded && args[at * 5] == row.count && args[at * 5 + 1] == row.instances;
+            uploaded = uploaded && args[at * 5] == row.count && args[at * 5 + 1] == row.instances && args[at * 5 + 2] == row.first;
             args[at * 5] = row.count;
             args[at * 5 + 1] = row.instances;
+            args[at * 5 + 2] = row.first;
         }
         const uint64_t bytes = std::max<uint64_t>(args.size() * 4, 20);
         if (bytes > retained.capacity) {

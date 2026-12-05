@@ -410,6 +410,14 @@ void BufferGeometry::setDrawRange(double start, double count) {
     bumpRevision();
 }
 
+DrawRange::Span DrawRange::clip(uint32_t total) const {
+    if (full()) return {0, total};
+    const double first = std::clamp(start, 0.0, double(total));
+    const double last = std::min(start + count, double(total));
+    if (!(last >= first)) return {0, 0};
+    return {uint32_t(first), uint32_t(last - first)};
+}
+
 Box3& Box3::setFromBufferAttribute(const BufferAttribute& attribute) {
     makeEmpty();
     Vector3 point;
@@ -616,8 +624,9 @@ const std::vector<std::shared_ptr<BufferGeometry>>& BufferGeometry::groupViews()
     const uint64_t total = index ? index->count() : position != attributes.end() ? position->second->count() : 0;
     for (const GeometryGroup& group : groups) {
         // `addGroup(0, Infinity)` runs to the end; a start past it, or a count of nothing, draws nothing.
-        const double first = std::max(group.start, 0.0);
-        const double last = std::min(group.start + group.count, static_cast<double>(total));
+        const double first = std::max({group.start, drawRange.start, 0.0});
+        const double last = std::min({group.start + group.count, drawRange.start + drawRange.count,
+                                      static_cast<double>(total)});
         if (!(last > first)) {
             groupViews_.push_back(nullptr);
             continue;

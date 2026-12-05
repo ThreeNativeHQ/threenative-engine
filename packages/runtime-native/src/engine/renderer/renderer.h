@@ -221,6 +221,7 @@ struct DrawItem {
     BufferStore* colors = nullptr;       // material.vertexColors: the `color` attribute as float32
     uint8_t colorSize = 0;               // its item size, 3 or 4; 0 without vertex colours
     BufferStore* indices = nullptr;      // u16 or u32; null draws non-indexed
+    DrawRange drawRange{};
     Matrix matrixWorld{};
     // A merged draw retains its first member's render-list origin when its model becomes identity.
     std::optional<std::array<double, 3>> sortOrigin;

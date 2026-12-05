@@ -654,6 +654,54 @@ std::vector<uint8_t> read(Renderer& r, EventQueue& events) {
     return out;
 }
 
+void drawRangeUpdatesPixels() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    EventQueue events;
+    for (bool retained : {false, true}) {
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(64, 64);
+        renderer.setStablePasses(retained);
+        renderer.setStableRows(retained);
+        for (int shape : {0, 1, 2}) {
+            Scene scene;
+            PerspectiveCamera camera(50, 1, 0.1, 100);
+            camera.position.set(0, 0, 4);
+            auto geometry = std::make_shared<BufferGeometry>();
+            geometry->setAttribute("position", BufferAttribute::fromFloats({
+                -1.6f, -.6f, 0, -.4f, -.6f, 0, -1, .6f, 0,
+                 .4f, -.6f, 0, 1.6f, -.6f, 0,  1, .6f, 0,
+            }, 3));
+            if (shape != 0) geometry->setIndex(BufferAttribute::fromIndices({0, 1, 2, 3, 4, 5}));
+            auto material = std::make_shared<Material>(MaterialType::Basic);
+            material->color.setHex(0xffffff);
+            Mesh mesh(geometry, material);
+            if (shape == 2) {
+                geometry->addGroup(0, 3, 0);
+                geometry->addGroup(3, 3, 1);
+                mesh.materials = {material, material};
+            }
+            scene.add(mesh);
+            RenderDatabase database;
+            const auto check = [&](double first, double count, bool left, bool right) {
+                geometry->setDrawRange(first, count);
+                CHECK(database.render(renderer, scene, camera, {0, 0, 0, 1}) != 0);
+                const auto pixels = read(renderer, events);
+                CHECK(pixels.size() == 64 * 64 * 4);
+                if (pixels.size() != 64 * 64 * 4) return;
+                CHECK((pixels[(32 * 64 + 15) * 4] > 127) == left);
+                CHECK((pixels[(32 * 64 + 49) * 4] > 127) == right);
+            };
+            check(0, 3, true, false);
+            check(3, 3, false, true);
+            check(0, 0, false, false);
+            check(0, std::numeric_limits<double>::infinity(), true, true);
+        }
+    }
+}
+
 // A constant premultiplied frame must survive TRAA and the shared RenderOutputNode transform.
 void traaAlpha() {
     mystral::webgpu::Context context;
@@ -5345,6 +5393,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"alpha_hash_shadow_coverage", alphaHashShadowCoverage},
              {"mipmaps_share_one_submit", mipmapsShareOneSubmit},
              {"indirect_record", indirectRecord},
+             {"draw_range_updates_pixels", drawRangeUpdatesPixels},
              {"coalesce_dirty_ranges", coalesceDirtyRangesTest},
              {"main_instance_frustum_cull", mainInstanceFrustumCull},
              {"uniform_scan_counters", uniformScanCounters},
