@@ -275,6 +275,9 @@ export function defineWebRenderer(
         graphKeys: 0,
         programs: 0,
         frameGateSkips: 0,
+        textureUploads: undefined as
+          | { uploadQueueDepth: number; uploadBytesPerFrame: number }
+          | undefined,
         // The last frame's draws and triangles with the shadow passes apart from the main pass (web_host.cpp fields 0, 1, 27
         // and 85). `info.render` adds them, as three's does; core's pass recorder reads this to report `main` and `shadow`.
         frameSplit: { mainDraws: 0, mainTriangles: 0, shadowDraws: 0, shadowTriangles: 0 },
@@ -837,6 +840,12 @@ export function defineWebRenderer(
         }
       }
       const engine = this.info.engine;
+      const uploadQueueDepth = frameField(heap, block, WEB_FRAME_FIELD.uploadQueueDepth);
+      const uploadBytesPerFrame = frameField(heap, block, WEB_FRAME_FIELD.uploadBytesPerFrame);
+      engine.textureUploads =
+        Number.isFinite(uploadQueueDepth) && Number.isFinite(uploadBytesPerFrame)
+          ? { uploadQueueDepth, uploadBytesPerFrame }
+          : undefined;
       engine.compiles = frameField(heap, block, WEB_FRAME_FIELD.pipelineCompiles);
       engine.textLookups = frameField(heap, block, WEB_FRAME_FIELD.pipelineLookups);
       engine.bindGroups = frameField(heap, block, WEB_FRAME_FIELD.bindGroupsCreated);

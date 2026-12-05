@@ -788,6 +788,8 @@ public:
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */
     uint64_t textureUploadBytes() const { return textures_->uploadBytes; }
+    uint64_t uploadBytesPerFrame() const { return textures_->frameUploadBytes; }
+    std::size_t uploadQueueDepth() const { return textures_->pendingUploads.size(); }
     /** Upload through the draw path now, including submission of generated mipmaps. */
     void initTexture(const Texture& texture);
     /** three's copyTextureToTexture arguments: the source region (width 0 is the source's image size) and the destination origin. */
@@ -1291,11 +1293,13 @@ private:
         // resident level, which is the base of `view`.
         uint32_t uploadedLevels = 0, viewBase = 0;
         uint32_t uploadRow = 0, uploadVersion = 0;
+        bool uploadPending = false;
         Key key;
         void release();
     };
     friend class GraphCompute;
-    const MaterialTexture* materialTexture(const Texture& texture);
+    const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false);
+    const MaterialTexture* pendingTexturePlaceholder(bool normal);
     /** The key `texture` would be created with, from the descriptor its kind needs. */
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
@@ -1511,6 +1515,8 @@ private:
     struct MaterialTextureStore {
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
+        std::array<MaterialTexture, 2> placeholders;
+        std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;

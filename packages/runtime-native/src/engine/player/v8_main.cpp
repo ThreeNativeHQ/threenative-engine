@@ -321,6 +321,7 @@ class V8Game {
     uint32_t shadowDraws_ = 0;
     uint64_t shadowTriangles_ = 0;
     bool hasFrameStats_ = false;
+    bool presentationHeld_ = false;
     uint64_t pipelineCompiles_ = 0;  // pipelines the renderer has compiled so far, cumulative
     // The newest resolved GPU time, as the Wasm engine reports it (tnw_web_frame 7..9, 19..23). Timing is off until a
     // reader asks (`tn.setGpuTimer`), since a timed frame resolves and reads back a query set every frame.
@@ -340,6 +341,7 @@ class V8Game {
     static void renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void surfaceSize(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::Local<v8::Value> adapterValue();
   public:
@@ -791,6 +793,10 @@ void V8Game::renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "drawCalls"), v8::Number::New(isolate, game.drawCalls_)).Check();
     record->Set(ctx, v8str(isolate, "triangles"), v8::Number::New(isolate, static_cast<double>(game.triangles_))).Check();
     record->Set(ctx, v8str(isolate, "pipelineCompiles"), v8::Number::New(isolate, static_cast<double>(game.pipelineCompiles_))).Check();
+    if (game.renderer_ && game.hasFrameStats_) {
+        record->Set(ctx, v8str(isolate, "uploadQueueDepth"), v8::Number::New(isolate, double(game.renderer_->uploadQueueDepth()))).Check();
+        record->Set(ctx, v8str(isolate, "uploadBytesPerFrame"), v8::Number::New(isolate, double(game.renderer_->uploadBytesPerFrame()))).Check();
+    }
     const Renderer::TemporalStatus temporal = game.renderer_ ? game.renderer_->temporalStatus() : Renderer::TemporalStatus{};
     record->Set(ctx, v8str(isolate, "samples"), v8::Number::New(isolate, game.renderer_ ? game.renderer_->sampleCount() : 1)).Check();
     auto status = v8::Object::New(isolate);
@@ -843,6 +849,12 @@ void V8Game::setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
     game.gpuTimerWanted_ = info.Length() > 0 && info[0]->BooleanValue(info.GetIsolate());
     if (game.renderer_) game.renderer_->setGpuTimer(game.gpuTimerWanted_);
+}
+
+void V8Game::setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    game.presentationHeld_ = info.Length() > 0 && info[0]->IsTrue();
+    if (game.renderer_) game.renderer_->setPresentationRevealed(!game.presentationHeld_);
 }
 
 // `tn.surfaceSize()`: { width, height } of the drawing buffer. The player owns the window, so a game's
@@ -1367,6 +1379,7 @@ void V8Game::setPost(const v8::FunctionCallbackInfo<v8::Value>& info) {
 
 void V8Game::initialize(Renderer& renderer) {
     renderer_ = &renderer;
+    renderer.setPresentationRevealed(!presentationHeld_);
     if (gpuTimerWanted_) renderer.setGpuTimer(true);
     renderer.setOutput(output_);
     outputChanged_ = false;
@@ -1686,6 +1699,8 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "renderInfo"), v8::Function::New(ctx, &renderInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderPassInfo"), v8::Function::New(ctx, &renderPassInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setGpuTimer"), v8::Function::New(ctx, &setGpuTimer, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "setPresentationHeld"),
+              v8::Function::New(ctx, &setPresentationHeld, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "surfaceSize"), v8::Function::New(ctx, &surfaceSize, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "presentMode"), v8str(isolate_, player::presentModeName())).Check();
     v8::Local<v8::Script> script;

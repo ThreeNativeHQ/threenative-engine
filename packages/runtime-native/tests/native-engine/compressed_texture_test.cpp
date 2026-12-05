@@ -233,9 +233,68 @@ void finerLevelWritesInPlace() {
     const uint64_t first = renderer.textureUploadBytes() - start;
     CHECK(first > 0 && first <= 4 * 1024 * 1024);
 
+    // A new full-resolution asset has the same budget. Its first complete coarse mip is drawable.
+    auto arriving = std::make_shared<Texture>();
+    arriving->width = width;
+    arriving->height = height;
+    arriving->flipY = false;
+    arriving->repeat.set(8.0 / width, 8.0 / height);
+    arriving->allocateMipmaps(kTextureBC7Format, 2);
+    std::vector<uint8_t> redFine(fullBytes);
+    for (size_t offset = 0; offset < redFine.size(); offset += 16)
+        std::copy_n(red->mipmaps[0].data.begin(), 16, redFine.begin() + offset);
+    arriving->writeMipLevel(1, std::vector<uint8_t>(fullBytes / 4, 0));
+    arriving->writeMipLevel(0, std::move(redFine));
+    const uint64_t beforeArrival = renderer.textureUploadBytes();
+    bool drewTail = false;
+    for (int frame = 0; frame < 4 && !drewTail; ++frame) {
+        const uint64_t beforeFrame = renderer.textureUploadBytes();
+        const auto earlyArrival = drawn(renderer, events, arriving);
+        CHECK(renderer.textureUploadBytes() - beforeFrame <= 4 * 1024 * 1024);
+        drewTail = earlyArrival.size() == fine.size() && earlyArrival[(4 * 8 + 4) * 4] < 25;
+    }
+    CHECK(drewTail);
+    CHECK(renderer.textureUploadBytes() - beforeArrival < fullBytes + fullBytes / 4);
+
     renderer.setPresentationRevealed(false);
+    const uint64_t beforeOldPromotion = renderer.textureUploadBytes();
     (void)drawn(renderer, events, large);
-    CHECK(renderer.textureUploadBytes() == start + fullBytes);
+    CHECK(renderer.textureUploadBytes() - beforeOldPromotion == fullBytes - first);
+    const uint64_t beforeFinish = renderer.textureUploadBytes();
+    const auto finishedArrival = drawn(renderer, events, arriving);
+    const uint64_t arrived = renderer.textureUploadBytes() - beforeFinish;
+    CHECK(finishedArrival.size() == fine.size() && finishedArrival[(4 * 8 + 4) * 4] > 230 &&
+          finishedArrival[(4 * 8 + 4) * 4 + 1] < 25);
+    CHECK(arrived > 0);
+
+    // A late RGBA texture commits atomically as well, even when its rows have to be flipped.
+    auto rgba = std::make_shared<Texture>();
+    rgba->width = rgba->height = 2048;
+    rgba->generateMipmaps = false;
+    rgba->flipY = true;
+    rgba->repeat.set(8.0 / rgba->width, 8.0 / rgba->height);
+    rgba->data.resize(size_t(rgba->width) * rgba->height * 4, 255);
+    for (size_t pixel = 0; pixel < rgba->data.size(); pixel += 4) {
+        rgba->data[pixel + 1] = 0;
+        rgba->data[pixel + 2] = 0;
+    }
+    rgba->needsUpdate();
+    renderer.setPresentationRevealed(true);
+    const uint64_t beforeRgba = renderer.textureUploadBytes();
+    const auto beforeCommit = drawn(renderer, events, rgba);
+    const uint64_t rgbaFirst = renderer.textureUploadBytes() - beforeRgba;
+    CHECK(rgbaFirst > 0 && rgbaFirst <= 4 * 1024 * 1024);
+    CHECK(renderer.uploadBytesPerFrame() == rgbaFirst && renderer.uploadQueueDepth() == 1);
+    CHECK(beforeCommit.size() == fine.size() && beforeCommit[(4 * 8 + 4) * 4 + 1] > 200);
+    renderer.setPresentationRevealed(false);
+    const auto afterCommit = drawn(renderer, events, rgba);
+    CHECK(afterCommit.size() == fine.size() && afterCommit[(4 * 8 + 4) * 4] > 230 &&
+          afterCommit[(4 * 8 + 4) * 4 + 1] < 25);
+    CHECK(renderer.textureUploadBytes() - beforeRgba == rgba->data.size());
+    CHECK(renderer.uploadBytesPerFrame() == rgba->data.size() - rgbaFirst && renderer.uploadQueueDepth() == 0);
+    std::printf("TN_TEST_LATE_TEXTURE_UPLOAD {\"compressedFirstBytes\":%llu,\"rgbaFirstBytes\":%llu,"
+                "\"rgbaTotalBytes\":%zu}\n",
+                static_cast<unsigned long long>(first), static_cast<unsigned long long>(rgbaFirst), rgba->data.size());
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.

@@ -130,6 +130,24 @@ async function drawn(parameters: Record<string, unknown>) {
   return { samples: renderer.samples, handed: state.mock.calls.at(-1)?.[5] };
 }
 
+it.each([true, false])(
+  "publishes upload telemetry only when the host has it (%s)",
+  async (supported) => {
+    const uploads = { uploadQueueDepth: 3, uploadBytesPerFrame: 1048576 };
+    const { Renderer, canvas, scene, camera } = host((field) => {
+      if (field === WEB_FRAME_FIELD.uploadQueueDepth)
+        return supported ? uploads.uploadQueueDepth : Number.NaN;
+      if (field === WEB_FRAME_FIELD.uploadBytesPerFrame)
+        return supported ? uploads.uploadBytesPerFrame : Number.NaN;
+      return 0;
+    });
+    const renderer = new Renderer({ canvas });
+    await renderer.init();
+    renderer.render(scene, camera);
+    expect(renderer.info.engine.textureUploads).toEqual(supported ? uploads : undefined);
+  },
+);
+
 describe("the owned engine's CPU stage totals (PRD-771)", () => {
   const stageAddress = (field: number) => (field === 78 ? 64 : 0);
 
