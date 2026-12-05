@@ -14,6 +14,7 @@ import {
   MeshStandardMaterial,
   MirroredRepeatWrapping,
   NoColorSpace,
+  PerspectiveCamera,
   RGBA_ASTC_4x4_Format,
   RGBA_S3TC_DXT1_Format,
   RepeatWrapping,
@@ -1140,6 +1141,41 @@ describe("IAssetLoader compressed textures", () => {
     expect(streamedTextureOf(copy)).toBe(streamedTextureOf(texture));
     expect(copy.repeat.x).toBe(3);
     expect(copy.wrapS).toBe(RepeatWrapping);
+    assets.dispose();
+  });
+
+  it("refines visible standalone mips after reveal with the submitted camera", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const initialWidth = texture.image.width;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    const scene = new Group();
+    scene.add(mesh);
+    mesh.position.set(100, 0, -2);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    scene.updateMatrixWorld(true);
+    await assets.startBackgroundFill();
+    assets.updateTextureMips?.(scene, camera, 2048);
+    expect(host.ranges).toHaveLength(1);
+
+    clock = 101;
+    mesh.position.x = 0;
+    scene.updateMatrixWorld(true);
+    assets.updateTextureMips?.(scene, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBe(initialWidth * 2));
+    expect(host.ranges).toHaveLength(2);
+    expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
     assets.dispose();
   });
 

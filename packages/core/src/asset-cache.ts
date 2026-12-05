@@ -35,6 +35,8 @@ export interface IAssetCacheOptions {
   readonly enabled?: boolean;
   /** `assets.backgroundFill: false` — the named override. */
   readonly backgroundFill?: boolean;
+  /** Lets an active Range stream keep its file out of the whole-body background fill. */
+  readonly shouldFill?: (url: string) => boolean;
   /**
    * Downloads running at once. Defaults to twelve, the connection budget an HTTP/2+ host
    * multiplexes; a `now` file still starts ahead of every fill.
@@ -696,7 +698,11 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         // mid-fill stops it at the next file boundary instead of paying for the rest of the
         // release.
         if (cleared || storageFull || saveDataEnabled()) break;
-        await prefetch(entries.slice(index, index + chunk), "idle");
+        const batch = entries.slice(index, index + chunk);
+        await prefetch(
+          batch.filter((entry) => options.shouldFill?.(entry.url) !== false),
+          "idle",
+        );
       }
     } finally {
       filling = false;

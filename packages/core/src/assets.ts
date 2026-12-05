@@ -4,12 +4,17 @@ import {
   type Bone,
   BufferAttribute,
   type BufferGeometry,
+  type Camera,
+  CompressedTexture,
+  Frustum,
   type InstancedMesh,
+  Matrix4,
   Mesh,
   NoColorSpace,
   Object3D,
   RGBA_ASTC_4x4_Format,
   SRGBColorSpace,
+  Sphere,
   Texture,
   type TextureLoader,
   type Wrapping,
@@ -31,12 +36,13 @@ import {
   TN_DISCRETE_LOD,
   baseGeometryOf,
   lodChainOf,
+  lodPixelScale,
   markStreamedGeometry,
   upgradeStreamedGeometry,
 } from "./model-lod.js";
 import { countDebug, debugRequested, measureDebug } from "./profiling/debug-telemetry.js";
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
-import { streamedTextureUpgrade } from "./streamed-textures.js";
+import { forEachMaterialTexture, streamedTextureUpgrade } from "./streamed-textures.js";
 import { type IKtx2Stream, openKtx2Stream } from "./texture-streaming.js";
 
 export interface IAssetLoaderOptions {
@@ -243,21 +249,20 @@ export interface IStreamedTextureStream {
   readonly stream: Promise<IKtx2Stream>;
 }
 
-/** The standalone `.ktx2` textures still owing finer mips, by the texture the game holds. */
-const streamedTextures = new WeakMap<Texture, IStreamedTextureStream>();
+interface ITrackedTexture extends IStreamedTextureStream {
+  readonly index: IKtx2Stream["index"];
+  readonly copies: Set<WeakRef<CompressedTexture>>;
+  readonly mips: CompressedTexture["mipmaps"];
+  readonly native: boolean;
+  readonly decode: (bytes: Uint8Array) => Promise<Texture>;
+  resident: number;
+  pending: boolean;
+}
 
-/**
- * What a standalone `.ktx2` texture still owes, or undefined when it is whole (a host that ignored
- * `Range` sent the whole file, or the game passed `streamTextures: false`). PRD-963 Phase 2's camera
- * mip pass reads this to drive `stream.want()`; a game asks `assets.texture(path)` instead.
- *
- * ponytail: the tail is what draws until that pass lands. A texture already on the GPU cannot take
- * finer levels in place: `KTX2Loader` allocates the levels it was handed, and both engines fix the
- * level count at allocation (the owned engine's `allocateMipmaps`, three's `texStorage2D`). Phase 2
- * closes it by building the chain at the file's full `levelCount` or adding a per-level transcode
- * seam; until then `TN_STREAMING_POOL.deferredBytes` carries the bytes still owed, so no texture
- * loses resolution silently.
- */
+/** The standalone `.ktx2` textures still owing finer mips, by the texture the game holds. */
+const streamedTextures = new WeakMap<Texture, ITrackedTexture>();
+
+/** The retained stream behind a standalone texture that resolved on its mip tail. */
 export function streamedTextureOf(texture: Texture): IStreamedTextureStream | undefined {
   return streamedTextures.get(texture);
 }
@@ -267,7 +272,10 @@ function configuredTexture(texture: Texture, options: ITextureOptions): Texture 
   const copy = texture.clone();
   // A configured copy is its own texture to the GPU, so the camera mip pass has to reach it too.
   const streamed = streamedTextures.get(texture);
-  if (streamed !== undefined) streamedTextures.set(copy, streamed);
+  if (streamed !== undefined) {
+    streamedTextures.set(copy, streamed);
+    streamed.copies.add(new WeakRef(copy as CompressedTexture));
+  }
   copy.colorSpace = options.data === true ? NoColorSpace : SRGBColorSpace;
   if (options.wrap !== undefined) copy.wrapS = copy.wrapT = options.wrap;
   const { repeat } = options;
@@ -288,6 +296,9 @@ export interface IAssetLoader {
    * With no options this is the shared cached instance, exactly as before. With options it is a
    * copy of it: the cached texture is shared by every other caller of that path, and a wrap or a
    * colour-space write on it would silently change how another material draws.
+   *
+   * A compiled `.ktx2` resolves on the resident mip tail a `Range` read brings first (PRD-963), like
+   * a streamed model's textures; `streamedTextureOf` names the stream its finer levels still owe.
    */
   texture(path: string, options?: ITextureOptions): Promise<Texture>;
   audio(path: string): Promise<AudioBuffer>;
@@ -320,6 +331,8 @@ export interface IAssetLoader {
    * A game that never calls it never gets the report.
    */
   startBackgroundFill(): Promise<void>;
+  /** Internal render pass: use the submitted camera to refine visible standalone textures. */
+  updateTextureMips?(root: Object3D, camera: Camera, height: number): void;
   /**
    * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
    * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
@@ -1052,7 +1065,9 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         if (stream.ranged && stream.residentLevels < stream.index.levelCount) {
           pool.files += 1;
           pool.ranged += 1;
-          pool.residentBytes += stream.file().byteLength;
+          pool.residentBytes += stream.index.levels
+            .slice(-stream.residentLevels)
+            .reduce((sum, level) => sum + level.byteLength, 0);
           pool.fullBytes += stream.index.levels.reduce((sum, level) => sum + level.byteLength, 0);
           reportPool();
         }
@@ -1082,6 +1097,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   const assetCache = createAssetCache({
     enabled: options.cache,
     backgroundFill: options.backgroundFill,
+    shouldFill: (url) => !ktx2Streams.has(canonicalUrl(url)),
     // A different manifest url is a different game on the same origin, and must not delete this
     // one's cache at startup. Two urls of the same page (`/` and `/index.html`) read the same one.
     namespace: canonicalUrl(manifestUrl),
@@ -1203,19 +1219,167 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
    * instead of holding the load open for the whole file. A host that ignored `Range` answered 200
    * with the whole file, which is decoded whole and kept: one transfer, nothing fetched twice.
    */
+  const activeMips = new Set<ITrackedTexture>();
   const loadStreamedKtx2 = async (url: string): Promise<Texture> => {
     const shared = await ktx2Decoder(url);
     const opened = textureStream(url);
     const stream = await opened;
-    const texture = await parseKtx2(shared, stream.file());
+    let texture = await parseKtx2(shared, stream.file());
     assertAstcTexture(shared, texture, url);
-    if (stream.ranged && stream.residentLevels < stream.index.levelCount)
-      streamedTextures.set(texture, {
-        levelCount: stream.index.levelCount,
-        stream: opened,
-        url,
-      });
+    if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) return texture;
+    if (!(texture instanceof CompressedTexture)) {
+      texture.dispose();
+      const whole = await parseKtx2(
+        shared,
+        (await stream.want(stream.index.levelCount)) ?? stream.file(),
+      );
+      assertAstcTexture(shared, whole, url);
+      return whole;
+    }
+    const decoded = texture;
+    const { levelCount, pixelWidth, pixelHeight } = stream.index;
+    const first = levelCount - stream.residentLevels;
+    // The owned facade accepts null levels and exposes a read-only image extent.
+    const native =
+      Object.getOwnPropertyDescriptor(CompressedTexture.prototype, "image")?.get != null;
+    const mips = Array.from(
+      { length: levelCount },
+      (_, level) =>
+        decoded.mipmaps[level - first] ?? {
+          data: null as unknown as Uint8Array,
+          height: Math.max(1, pixelHeight >> level),
+          width: Math.max(1, pixelWidth >> level),
+        },
+    );
+    if (native) {
+      const expanded = new CompressedTexture(
+        mips,
+        pixelWidth,
+        pixelHeight,
+        decoded.format,
+        decoded.type,
+      );
+      expanded.colorSpace = decoded.colorSpace;
+      expanded.minFilter = decoded.minFilter;
+      expanded.magFilter = decoded.magFilter;
+      decoded.dispose();
+      texture = expanded;
+    }
+    const entry: ITrackedTexture = {
+      copies: new Set([new WeakRef(texture as CompressedTexture)]),
+      decode: (bytes) => parseKtx2(shared, bytes),
+      index: stream.index,
+      levelCount,
+      mips,
+      native,
+      pending: false,
+      resident: stream.residentLevels,
+      stream: opened,
+      url,
+    };
+    streamedTextures.set(texture, entry);
+    activeMips.add(entry);
     return texture;
+  };
+
+  let nextMipScan = 0;
+  let inFlightMipBytes = 0;
+  const maxTempMemoryBytes = 50_000_000;
+  const mipBounds = new Sphere();
+  const mipFrustum = new Frustum();
+  const mipProjection = new Matrix4();
+  const scanMips = (root: Object3D, camera: Camera, height: number): void => {
+    if (
+      activeMips.size === 0 ||
+      revealedAtMs === undefined ||
+      height <= 0 ||
+      performanceNow() < nextMipScan
+    )
+      return;
+    nextMipScan = performanceNow() + 100;
+    const wanted = new Map<ITrackedTexture, number>();
+    mipProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    mipFrustum.setFromProjectionMatrix(
+      mipProjection,
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    );
+    root.traverseVisible((object) => {
+      if (!(object instanceof Mesh)) return;
+      forEachMaterialTexture(object, (texture) => {
+        const entry = streamedTextures.get(texture);
+        if (entry === undefined || entry.pending || !activeMips.has(entry)) return;
+        if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
+        const bounds = object.geometry.boundingSphere;
+        if (bounds == null) return;
+        mipBounds.copy(bounds).applyMatrix4(object.matrixWorld);
+        if (!mipFrustum.intersectsSphere(mipBounds)) return;
+        const depth = -mipBounds.center.applyMatrix4(camera.matrixWorldInverse).z;
+        if (depth + mipBounds.radius <= 0) return;
+        const pixels =
+          2 *
+          mipBounds.radius *
+          lodPixelScale(camera, height, Math.max(0, depth - mipBounds.radius));
+        const mips = Math.min(entry.levelCount, Math.ceil(1 + Math.log2(Math.max(1, pixels))));
+        wanted.set(entry, Math.max(wanted.get(entry) ?? 0, mips));
+      });
+    });
+    for (const [entry, target] of [...wanted].sort((a, b) => b[1] - a[1])) {
+      if (target <= entry.resident) continue;
+      const index = entry.levelCount - entry.resident - 1;
+      const level = entry.index.levels[index];
+      const mip = entry.mips[index];
+      if (level === undefined || mip === undefined) continue;
+      // Reserve the growing Range buffer, parser input and a worst-case RGBA transcode.
+      const rangeEnd = level.byteOffset + level.byteLength;
+      const reserved = 3 * rangeEnd + 4 * mip.width * mip.height;
+      if (inFlightMipBytes + reserved > maxTempMemoryBytes) continue;
+      entry.pending = true;
+      inFlightMipBytes += reserved;
+      void entry.stream
+        .then((stream) => stream.readMipRange(index, index + 1))
+        .then(entry.decode)
+        .then((texture) => {
+          try {
+            if (
+              loaderDisposed ||
+              !activeMips.has(entry) ||
+              !(texture instanceof CompressedTexture) ||
+              texture.mipmaps[0] === undefined
+            )
+              return;
+            entry.mips[index] = texture.mipmaps[0];
+            entry.resident += 1;
+            for (const ref of entry.copies) {
+              const copy = ref.deref();
+              if (copy === undefined) {
+                entry.copies.delete(ref);
+              } else if (!disposed.textures.has(copy)) {
+                copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
+                if (!entry.native)
+                  copy.image = { ...copy.image, height: mip.height, width: mip.width };
+                copy.needsUpdate = true;
+              }
+            }
+            pool.residentBytes += level.byteLength;
+            if (entry.resident === entry.levelCount) {
+              activeMips.delete(entry);
+              pool.upgraded += 1;
+            }
+            reportPool();
+          } finally {
+            texture.dispose();
+          }
+        })
+        .catch((error: unknown) => {
+          activeMips.delete(entry);
+          console.warn(`TN_ASSETS_STREAM_FAILED ${entry.url}: ${String(error)}`);
+        })
+        .finally(() => {
+          entry.pending = false;
+          inFlightMipBytes -= reserved;
+        });
+    }
   };
 
   const attachCompiledLightmaps = async (logicalPath: string, value: unknown): Promise<void> => {
@@ -1612,6 +1776,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         return loadWith(new Loader() as AudioLoader, url);
       }),
     clear: () => {
+      activeMips.clear();
       const entries = [...cache.values()];
       cache.clear();
       entries.forEach(releaseEntry);
@@ -1620,6 +1785,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       if (loaderDisposed) return;
       loaderDisposed = true;
       ktx2Streams.clear();
+      activeMips.clear();
       assetCache.dispose();
       // Three's KTX2Loader owns the decoder worker pool. Resolving the shared promise can fail
       // when no loader was built; that is not a teardown failure.
@@ -1911,6 +2077,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     memo: createAssetMemo(canonicalUrl(manifestUrl)),
     prefetch: prefetchPaths,
     resolve: async (path) => (await resolveCandidates(path)).urls,
+    updateTextureMips: scanMips,
     startBackgroundFill: () => {
       // The reveal is the first moment the network is free and the player is playing, so it is also
       // where a request stops being a load and starts being a pop-in. See `ASSET_LATE_MARKER`.

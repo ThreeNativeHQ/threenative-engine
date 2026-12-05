@@ -93,7 +93,7 @@ sequenceDiagram
 
 #### Phase 1: Defer full-tier upgrades until reveal & retain `IKtx2Stream` handles for models and standalone textures
 
-**Status:** NOT STARTED
+**Status:** VERIFIED
 **Files:** `packages/core/src/assets.ts`, `packages/core/src/texture-streaming.ts`, `packages/core/src/streamed-textures.ts`, `packages/core/__tests__/texture-streaming.spec.ts`, `packages/core/__tests__/model-lod-loader.spec.ts`, `packages/core/__tests__/assets-late.spec.ts`.
 **Implementation:** Add a reveal barrier in `assets.ts` resolved by `startBackgroundFill()` so non-`whole` `parse(full)` / mip-upgrade tasks never start while the loading cover is up. Persist active `IKtx2Stream` handles in a per-URL `Map` so upgrades call `stream.want(targetLevels)` instead of re-fetching byte 0 through `gltf-loader-web.ts:276`. Route standalone `.ktx2` loads in `loadCompiledKtx2` (`assets.ts:1107`) through `openKtx2Stream` so they also resolve on their resident tail first.
 - [x] Gate non-`whole` full-tier upgrades in `assets.ts:1732` behind reveal (`startBackgroundFill()`) and retain `IKtx2Stream` handles per URL so upgrades invoke `stream.want()` with zero byte-0 re-downloads. proof: `pnpm exec vitest run packages/core/__tests__/model-lod-loader.spec.ts packages/core/__tests__/texture-streaming.spec.ts` — 20 model LOD and 13 texture-stream tests passed, including retained ranges and the pre-reveal upgrade barrier.
@@ -101,15 +101,17 @@ sequenceDiagram
 
 #### Phase 2: Camera-driven mip residency scheduler, C++ in-place mip promotion, and VRAM pool cap
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/core/src/texture-streaming.ts`, `packages/core/src/streamed-textures.ts`, `packages/core/src/assets.ts`, `packages/core/src/game-frame-loop.ts`, `packages/runtime-native/src/engine/assets/gltf/image_decode.cpp`, `packages/runtime-native/src/engine/abi/bindings_material.cpp`, `packages/three-native/src/browser-abi-types.ts`.
 **Implementation:** Implement the UE `ceil(1 + log2(max(1, projectedPx)))` wanted-mip scheduler (visible primitives prioritized over hidden, 50 MB `maxTempMemoryBytes` in-flight cap) driving `stream.want(wantedLevels)`. Expose a lightweight C++/Wasm mip-transcode seam (`tnw_web_transcode_ktx2_level` or `CompressedTexture` level transcode) feeding `Texture::writeMipLevel` (`renderer_material.cpp:515-525`) so finer mips transcode and upload directly onto the existing `Texture` without re-parsing the GLB. Add optional `assets.texturePoolBytes` LRU demotion back to resident tail and emit residency metrics in `TN_STREAMING_POOL`.
 - [ ] Add camera-driven mip residency scheduler (`ceil(1 + log2(px))`, visible-first, 50 MB temp-memory bound) and `assets.texturePoolBytes` LRU demotion in `core`. proof: `pnpm exec vitest run packages/core/__tests__/texture-streaming.spec.ts`
 - [ ] Transcode and push newly arrived finer KTX2 levels directly to `Texture::writeMipLevel` / `renderer_material.cpp:515` without re-parsing the GLB, and verify native/Wasm parity. proof: `pnpm native:build && pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm --filter @threenative/core test`
 
+The standalone path now requests one finer level at a time when a camera sees the mesh and updates the texture held by the material. The camera regression, asset/cache, model LOD, game and streaming suites passed (261 tests total), and core typecheck passed. Model texture residency, GPU pool demotion and native/Wasm parity remain open.
+
 #### Phase 3: HTTP/2+ concurrency, cached CacheStorage handle, 206 cache slicing, and idle pruning
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/core/src/asset-cache.ts`, `packages/core/src/streaming.ts`, `packages/core/__tests__/asset-cache.spec.ts`.
 **Implementation:** Memoize the opened `CacheLike` promise once per cache generation in `asset-cache.ts`, defer `pruneAndMeasure()` until after `startFill()` starts (so boot skips sequential `cache.match()` loops), serve `206 Partial Content` slices from cached whole bodies when `installFetchBridge` sees a `Range` header, and raise `DEFAULT_CONCURRENCY` from 6 to 12 while keeping `now > soon > idle` preemption strict.
 - [x] Cache the `CacheLike` handle, defer `pruneAndMeasure()` off boot, serve `206` byte slices for `Range` requests hitting CacheStorage, and raise default download concurrency to 12. proof: `pnpm exec vitest run packages/core/__tests__/asset-cache.spec.ts` — 39 cache tests passed, 200 tests passed in the combined cache, streaming and startup run.
