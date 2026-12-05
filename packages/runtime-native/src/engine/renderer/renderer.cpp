@@ -885,8 +885,12 @@ std::vector<std::shared_ptr<PipelineCompilation>> Renderer::compileAsync(std::sp
     const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat,
     std::span<const DirtyPrimitive> dirtyPrimitives, bool hasDirtyTracking, uint64_t topologyVersion) {
     std::vector<std::shared_ptr<PipelineCompilation>> compilation;
-    renderPrepared(items, camera, lights, {}, &compilation, outputFormat, false, dirtyPrimitives, hasDirtyTracking,
-                   topologyVersion);
+    precaching_ = true;
+    try {
+        renderPrepared(items, camera, lights, {}, &compilation, outputFormat, false, dirtyPrimitives, hasDirtyTracking,
+                       topologyVersion);
+    } catch (...) { precaching_ = false; throw; }
+    precaching_ = false;
     return compilation;
 }
 
