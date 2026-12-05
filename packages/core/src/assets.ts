@@ -1346,6 +1346,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       { length: levelCount },
       (_, level) =>
         decoded.mipmaps[level - first] ?? {
+          // quality-allow: three types a mip level as data-bearing; the owned facade takes a null level the stream fills later.
           data: null as unknown as Uint8Array,
           height: Math.max(1, pixelHeight >> level),
           width: Math.max(1, pixelWidth >> level),
@@ -2092,6 +2093,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
               }
               if (shared !== undefined) {
                 loader.setKTX2Loader(
+                  // quality-allow: the shared loader is typed by the structural IKTX2LoaderLike, narrower than three's KTX2Loader class.
                   shared as unknown as Parameters<typeof loader.setKTX2Loader>[0],
                 );
               }
