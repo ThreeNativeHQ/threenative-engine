@@ -2071,6 +2071,31 @@ describe("IAssetLoader compressed textures", () => {
   );
 
   it.each([
+    ["a plain quantized attribute", false],
+    ["a meshopt-interleaved quantized attribute", true],
+  ])(
+    "should widen %s from its backing array, not one engine getX per vertex",
+    async (_name, interleaved) => {
+      // On the owned engine each getX is one engine call: per vertex, a streamed Midway carrier
+      // spent ~80 ms of main thread here mid-flight. The values must still be getX's exactly.
+      const expected = quantizedModel(interleaved as boolean).scene.children[0] as Mesh;
+      const want = [0, 1, 2].flatMap((i) => {
+        const p = expected.geometry.getAttribute("position");
+        return [p.getX(i), p.getY(i), p.getZ(i)];
+      });
+      const reads = [
+        vi.spyOn(BufferAttribute.prototype, "getX"),
+        vi.spyOn(InterleavedBufferAttribute.prototype, "getX"),
+      ];
+      const loaded = await loadQuantized(interleaved as boolean);
+      expect(reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+      for (const spy of reads) spy.mockRestore();
+      const position = (loaded.scene.children[0] as Mesh).geometry.getAttribute("position");
+      expect(Array.from(position.array)).toEqual(want);
+    },
+  );
+
+  it.each([
     ["a plain normalized scalar", false],
     ["a meshopt-interleaved normalized scalar", true],
   ])("should widen %s, which WebGPU cannot fetch as a float", async (_name, interleaved) => {

@@ -8,6 +8,7 @@ import {
   CompressedTexture,
   Frustum,
   type InstancedMesh,
+  type InterleavedBufferAttribute,
   Matrix4,
   Mesh,
   NoColorSpace,
@@ -885,6 +886,51 @@ async function prepareCompressedTextures(
   if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await loader;
 }
 
+/** three's `denormalize` divisor and floor for each normalized integer array type. */
+const DENORMALIZE: ReadonlyArray<readonly [new (n: number) => ArrayLike<number>, number, number]> =
+  [
+    [Int8Array, 127, -1],
+    [Uint8Array, 255, 0],
+    [Int16Array, 32_767, -1],
+    [Uint16Array, 65_535, 0],
+    [Int32Array, 2_147_483_647, -1],
+    [Uint32Array, 4_294_967_295, 0],
+  ];
+
+/**
+ * The first `size` components of every vertex as floats, read from the backing array once. On the owned
+ * engine each `getX` is one engine call, and a streamed Midway carrier spent ~80 ms of main thread on them
+ * mid-flight. The values are exactly `getX`'s; an attribute whose array cannot be read falls back to it.
+ */
+function readFloats(
+  attribute: BufferAttribute | InterleavedBufferAttribute,
+  size: number,
+): Float32Array {
+  const values = new Float32Array(attribute.count * size);
+  const interleaved =
+    (attribute as InterleavedBufferAttribute).isInterleavedBufferAttribute === true;
+  const data = interleaved ? (attribute as InterleavedBufferAttribute).data : undefined;
+  const array: ArrayLike<number> | undefined = interleaved
+    ? data?.array
+    : (attribute as BufferAttribute).array;
+  const stride = interleaved ? data?.stride : attribute.itemSize;
+  const offset = interleaved ? (attribute as InterleavedBufferAttribute).offset : 0;
+  const scale =
+    !attribute.normalized || array instanceof Float32Array
+      ? ([undefined, 1, Number.NEGATIVE_INFINITY] as const)
+      : DENORMALIZE.find(([type]) => array instanceof type);
+  const [, divisor, floor] = scale ?? [];
+  for (let i = 0; i < values.length; i += 1) {
+    const index = Math.floor(i / size);
+    const c = i % size;
+    values[i] =
+      array === undefined || stride === undefined || divisor === undefined || floor === undefined
+        ? attribute.getComponent(index, c)
+        : Math.max((array[offset + index * stride + c] as number) / divisor, floor);
+  }
+  return values;
+}
+
 /**
  * Widen every quantized `POSITION` a loaded model carries back to float32.
  *
@@ -915,13 +961,7 @@ function widenQuantizedPositions(root: Object3D): void {
     if (position === undefined) return;
     const plain = position instanceof BufferAttribute;
     if (plain && !position.normalized && position.array instanceof Float32Array) return;
-    const values = new Float32Array(position.count * 3);
-    for (let index = 0; index < position.count; index += 1) {
-      values[index * 3] = position.getX(index);
-      values[index * 3 + 1] = position.getY(index);
-      values[index * 3 + 2] = position.getZ(index);
-    }
-    geometry.setAttribute("position", new BufferAttribute(values, 3));
+    geometry.setAttribute("position", new BufferAttribute(readFloats(position, 3), 3));
     widened.add(geometry);
   });
 }
@@ -942,10 +982,7 @@ function widenNormalizedScalars(root: Object3D): void {
     widened.add(geometry);
     for (const [name, attribute] of Object.entries(geometry.attributes)) {
       if (attribute.itemSize !== 1 || !attribute.normalized) continue;
-      const values = new Float32Array(attribute.count);
-      for (let index = 0; index < attribute.count; index += 1)
-        values[index] = attribute.getX(index);
-      geometry.setAttribute(name, new BufferAttribute(values, 1));
+      geometry.setAttribute(name, new BufferAttribute(readFloats(attribute, 1), 1));
     }
   });
 }
