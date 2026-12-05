@@ -52,6 +52,7 @@ interface IGltfJson {
     sparse?: unknown;
     type?: string;
   }[];
+  buffers?: { uri?: unknown }[];
   bufferViews?: {
     byteLength?: number;
     byteOffset?: number;
@@ -113,16 +114,24 @@ function readGltf(data: ArrayBuffer | string): { json: IGltfJson; bin: Uint8Arra
  * the model), which the engine loader cannot fetch itself. Data URIs and GLB-embedded images are not.
  */
 export function externalImageUris(data: ArrayBuffer | string): string[] {
+  return externalFiles(data).images;
+}
+
+function externalFiles(data: ArrayBuffer | string): { images: string[]; buffers: string[] } {
   let json: IGltfJson;
   try {
     json = readGltf(data).json;
   } catch {
-    return []; // a malformed file is refused by name when the engine loader parses it
+    return { images: [], buffers: [] }; // the engine loader reports malformed models by name
   }
-  const uris = (json.images ?? []).flatMap(({ uri }) =>
-    typeof uri === "string" && !uri.startsWith("data:") ? [uri] : [],
-  );
-  return [...new Set(uris)];
+  const names = (entries: { uri?: unknown }[] = []) => [
+    ...new Set(
+      entries.flatMap(({ uri }) =>
+        typeof uri === "string" && !uri.startsWith("data:") ? [uri] : [],
+      ),
+    ),
+  ];
+  return { images: names(json.images), buffers: names(json.buffers) };
 }
 
 function refuse(what: string): never {
@@ -281,7 +290,7 @@ function hostPlugins(
  * fetch lands. ponytail: a model loaded later fetches again; keep the bytes if that shows in a load.
  */
 const inFlight = new Map<string, Promise<Uint8Array>>();
-function imageBytes(url: string): Promise<Uint8Array> {
+function fileBytes(url: string): Promise<Uint8Array> {
   const key = new URL(url, globalThis.location?.href ?? "http://localhost/").href;
   let pending = inFlight.get(key);
   if (pending === undefined) {
@@ -356,7 +365,7 @@ export class GLTFLoader {
     return this;
   }
 
-  /** `onLoad` or `onError` runs once, as three's does; images named by uri are fetched first. */
+  /** `onLoad` or `onError` runs once, as three's does; external files are fetched first. */
   parse(
     data: ArrayBuffer | string,
     path: string,
@@ -383,7 +392,9 @@ export class GLTFLoader {
           if (!(error instanceof Error) || error.message !== "TN_WASM_GLTF_IMAGE_EVICTED")
             throw error;
           await Promise.all(
-            Array.from(residentUrls, async ([uri, url]) => files.set(uri, await imageBytes(url))),
+            Array.from(residentUrls, async ([uri, url]) =>
+              files.set(uri, await this.#fetchFile(url, url)),
+            ),
           );
           model = await load(bytes, files, immutableFiles);
         }
@@ -407,34 +418,57 @@ export class GLTFLoader {
       }
       onLoad(result);
     };
-    const uris = externalImageUris(data);
-    if (uris.length === 0) {
+    const { images, buffers } = externalFiles(data);
+    if (images.length === 0 && buffers.length === 0) {
       void settle(new Map());
       return;
     }
-    Promise.all(
-      // The engine loader asks for the uri with its percent escapes decoded.
-      uris.map(async (uri) => {
+    (async () => {
+      const filesToStage = new Map(
+        buffers.map((uri) => [decodeURIComponent(uri), { uri, image: false }]),
+      );
+      for (const uri of images) {
         const decoded = decodeURIComponent(uri);
-        const url = path + uri;
-        const supplied = await this.imageSource?.(url);
-        if (supplied !== undefined) return [decoded, supplied] as const;
-        if (COOKED_IMAGE.test(decoded)) {
-          immutableFiles.add(decoded);
-          if (hasDecodedImage?.(decoded)) {
-            residentUrls.set(decoded, url);
-            return [decoded, CACHED_IMAGE] as const;
+        if (!filesToStage.has(decoded)) filesToStage.set(decoded, { uri, image: true });
+      }
+      return Promise.all(
+        Array.from(filesToStage, async ([decoded, { uri, image }]) => {
+          const url = path + uri;
+          if (image) {
+            const supplied = await this.imageSource?.(url);
+            if (supplied !== undefined) return [decoded, supplied] as const;
           }
-        }
-        return [decoded, await imageBytes(url)] as const;
-      }),
-    ).then(
+          const resolved = this.manager.resolveURL(url);
+          if (image && resolved === url && COOKED_IMAGE.test(decoded)) {
+            immutableFiles.add(decoded);
+            if (hasDecodedImage?.(decoded)) {
+              residentUrls.set(decoded, url);
+              return [decoded, CACHED_IMAGE] as const;
+            }
+          }
+          return [decoded, await this.#fetchFile(url, resolved)] as const;
+        }),
+      );
+    })().then(
       (files) => settle(new Map(files)),
       (error: unknown) => {
         if (onError === undefined) throw error;
         onError(error);
       },
     );
+  }
+
+  async #fetchFile(url: string, resolved: string): Promise<Uint8Array> {
+    const manager = this.manager;
+    manager.itemStart(url);
+    try {
+      return await fileBytes(resolved);
+    } catch (error) {
+      manager.itemError(url);
+      throw error;
+    } finally {
+      manager.itemEnd(url);
+    }
   }
 
   parseAsync(data: ArrayBuffer | string, path: string): Promise<IGltfResult> {

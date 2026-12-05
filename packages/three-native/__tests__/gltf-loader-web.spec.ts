@@ -105,6 +105,30 @@ describe("the web GLTFLoader's loading manager", () => {
     expect(done).toHaveBeenCalledOnce();
   });
 
+  it("stages external buffers and images from resolved URLs under their decoded file names", async () => {
+    const manager = new LoadingManager();
+    manager.setURLModifier((url) => url.replace("/models/", "/fixtures/"));
+    const model = glb({
+      asset: { version: "2.0" },
+      buffers: [{ uri: "mesh%20data.bin", byteLength: 3 }],
+      images: [{ uri: "shared/pixel.png" }],
+    });
+    const fetchFile = vi.fn(async (url: string) => {
+      if (url === "/fixtures/model.glb") return new Response(model);
+      if (url === "/fixtures/mesh%20data.bin") return new Response(new Uint8Array([1, 2, 3]));
+      if (url === "/fixtures/shared/pixel.png") return new Response(new Uint8Array([4]));
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchFile);
+
+    await new GLTFLoader(manager).loadAsync("/models/model.glb");
+
+    const files = loadGltf.mock.calls[0]?.[1];
+    expect(files?.get("mesh data.bin")).toEqual(new Uint8Array([1, 2, 3]));
+    expect(files?.get("shared/pixel.png")).toEqual(new Uint8Array([4]));
+    expect(hasDecodedImage).not.toHaveBeenCalled();
+  });
+
   it("reports a decode failure and completes its tracked item", async () => {
     const manager = new LoadingManager();
     const error = new Error("decode failed");

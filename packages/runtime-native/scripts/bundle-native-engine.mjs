@@ -127,7 +127,7 @@ function unboundDiagnostic(specifier, name) {
   if (specifier.startsWith("three/addons/tsl/display/"))
     reason = "live addon-node construction and update scheduling are unbound; the native renderer currently consumes cooked post graphs";
   else if (specifier.includes("GLTFLoader"))
-    reason = "the native cgltf loader has no V8 loader binding and does not decode glTF images or external buffers";
+    reason = "the native cgltf loader is available through packaged model loads but has no V8 GLTFLoader binding";
   else if (/KTX2Loader|DRACOLoader|MeshoptDecoder|meshopt_decoder/.test(specifier))
     reason = "the selected native engine asset path has no bound decoder/transcoder for this loader";
   else if (specifier === "three-mesh-bvh")

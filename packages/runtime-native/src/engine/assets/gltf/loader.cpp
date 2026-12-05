@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -1416,9 +1417,29 @@ LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) 
         result.error = "TN_NATIVE_GLTF_PARSE_FAILED";
         return result;
     }
-    // External files are not read: a GLB's own chunk and data URIs only.
+    const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> parsed(data, cgltf_free);
+    if (hostOptions.readUri) {
+        for (cgltf_size i = 0; i < data->buffers_count; ++i) {
+            auto& buffer = data->buffers[i];
+            if (!buffer.uri || std::strncmp(buffer.uri, "data:", 5) == 0) continue;
+            std::string uri(buffer.uri);
+            uri.resize(cgltf_decode_uri(uri.data()));
+            const auto bytes = hostOptions.readUri(uri);
+            if (bytes.empty() || bytes.size() < buffer.size) {
+                result.error = "TN_NATIVE_GLTF_BUFFER_MISSING an external or unreadable buffer";
+                return result;
+            }
+            // Packaged entries can be unaligned. cgltf validates indices through typed pointers.
+            buffer.data = data->memory.alloc_func(data->memory.user_data, buffer.size);
+            if (!buffer.data) {
+                result.error = "TN_NATIVE_GLTF_BUFFER_MISSING unable to allocate external buffer";
+                return result;
+            }
+            buffer.data_free_method = cgltf_data_free_method_memory_free;
+            std::memcpy(buffer.data, bytes.data(), buffer.size);
+        }
+    }
     if (cgltf_load_buffers(&options, data, nullptr) != cgltf_result_success) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_BUFFER_MISSING an external or unreadable buffer";
         return result;
     }
@@ -1426,25 +1447,20 @@ LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& hostOptions) 
     // fails on such a file too (a typed array cannot start there). Checked before cgltf_validate,
     // whose index-bound pass reads index data through an aligned cast.
     if (!aligned(*data)) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_ACCESSOR_INVALID misaligned accessor";
         return result;
     }
     if (cgltf_validate(data) != cgltf_result_success) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_INVALID";
         return result;
     }
     json::Value json;
     json::Error error;
     if (!json::parse(std::string_view(data->json, data->json_size), json, error)) {
-        cgltf_free(data);
         result.error = "TN_NATIVE_GLTF_PARSE_FAILED json";
         return result;
     }
-    result = Builder(*data, json, hostOptions).run();
-    cgltf_free(data);
-    return result;
+    return Builder(*data, json, hostOptions).run();
 }
 
 } // namespace tn::engine::gltf

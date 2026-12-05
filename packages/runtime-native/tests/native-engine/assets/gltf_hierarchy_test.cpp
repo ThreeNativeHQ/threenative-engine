@@ -214,6 +214,31 @@ int main() {
         return 1;
     }
     int files = 0, differ = 0;
+    {
+        const std::string model = R"({"asset":{"version":"2.0"},
+          "buffers":[{"uri":"mesh%20data.bin","byteLength":36}],
+          "bufferViews":[{"buffer":0,"byteLength":36}],
+          "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]})";
+        const std::span<const uint8_t> jsonBytes(reinterpret_cast<const uint8_t*>(model.data()), model.size());
+        const float vertices[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        const std::span<const uint8_t> buffer(reinterpret_cast<const uint8_t*>(vertices), sizeof(vertices));
+        gltf::LoadOptions options;
+        options.readUri = [&](const std::string& uri) {
+            return uri == "mesh data.bin" ? buffer : std::span<const uint8_t>{};
+        };
+        const auto loaded = gltf::load(jsonBytes, options);
+        const auto* mesh = loaded.scene && !loaded.scene->children.empty()
+            ? dynamic_cast<Mesh*>(loaded.scene->children[0]) : nullptr;
+        if (!mesh || !mesh->geometry->getAttribute("position")) {
+            std::printf("external buffer: geometry missing (%s)\n", loaded.error.c_str()); ++differ;
+        }
+        options.readUri = [&](const std::string&) { return buffer.first(4); };
+        if (!gltf::load(jsonBytes, options).error.starts_with("TN_NATIVE_GLTF_BUFFER_MISSING")) {
+            std::printf("external buffer: accepted a short payload\n"); ++differ;
+        }
+    }
     // The same loader entry point used by a game, without a GPU or recorded reference.
     const std::string featureJson = R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],
       "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","color":[0.2,0.4,0.8],"intensity":3},
