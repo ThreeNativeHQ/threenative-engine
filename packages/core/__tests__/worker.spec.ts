@@ -100,6 +100,30 @@ afterEach(() => {
 });
 
 describe("worker game host (PRD-752)", () => {
+  it("keeps the DOM boot splash through worker start and removes it on world reveal", async () => {
+    const { scope, worker } = link();
+    const { container } = page();
+    const progress = { value: 0 };
+    const splash = { querySelector: () => progress, remove: vi.fn() };
+    Object.assign(document, { getElementById: () => splash });
+    serveWorkerGame({ start: async () => undefined }, scope);
+    const handle = startWorkerGame(
+      worker as unknown as Worker,
+      container as unknown as HTMLElement,
+    );
+    try {
+      await handle.ready;
+      expect(splash.remove).not.toHaveBeenCalled();
+      const platform = scope.__tnGamePlatform as IGamePlatformSource;
+      platform.bootSplash?.(0.7, false);
+      await vi.waitFor(() => expect(progress.value).toBe(0.7));
+      platform.bootSplash?.(1, true);
+      await vi.waitFor(() => expect(splash.remove).toHaveBeenCalledTimes(1));
+    } finally {
+      handle.stop();
+    }
+  });
+
   it("ends the worker, and its GPU device, when the page goes away, not when it enters the back-forward cache", () => {
     // A reload storm stacked one live device per reload until the GPU ran out of memory.
     const { scope, worker } = link();
