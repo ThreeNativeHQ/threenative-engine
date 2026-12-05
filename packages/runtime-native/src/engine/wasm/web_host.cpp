@@ -1194,7 +1194,7 @@ struct GltfLoaderPool {
             std::shared_ptr<GltfJob> next;
             {
                 std::unique_lock lock(mutex_);
-                work_.wait(lock, [this] { return !pending_.empty(); }); // TN_WORKER_ONLY: begin only notifies.
+                work_.wait(lock, [this] { return !pending_.empty(); });  // TN_WORKER_ONLY: a loader thread entry; begin only notifies.
                 next = std::move(pending_.front());
                 pending_.pop_front();
             }

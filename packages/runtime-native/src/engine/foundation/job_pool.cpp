@@ -155,21 +155,23 @@ void JobPool::run(uint32_t count, Call call, void* context) {
     if (job.failure) std::rethrow_exception(job.failure);
 }
 
+JobPool::Job* JobPool::claimable() const {
+    const auto next = std::find_if(pending_.begin(), pending_.end(), [](const Job* pending) {
+        return pending->next.load(std::memory_order_relaxed) < pending->count;
+    });
+    return next == pending_.end() ? nullptr : *next;
+}
+
 void JobPool::work() {
     for (;;) {
         Job* job = nullptr;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [&] {  // TN_WORKER_ONLY: park until at least one item is available
-                if (stopping_) return true;
-                const auto next = std::find_if(pending_.begin(), pending_.end(), [](const Job* pending) {
-                    return pending->next.load(std::memory_order_relaxed) < pending->count;
-                });
-                if (next == pending_.end()) return false;
-                job = *next;
-                return true;
-            });
+            wake_.wait(lock, [this] { return stopping_ || claimable() != nullptr; });  // TN_WORKER_ONLY: a worker entry parks until an item is unclaimed
             if (stopping_) return;
+            // Workers claim items outside the lock: another may take the last one after the predicate saw it.
+            job = claimable();
+            if (job == nullptr) continue;
             job->busy.fetch_add(1, std::memory_order_relaxed);
         }
         inJob_ = true;
