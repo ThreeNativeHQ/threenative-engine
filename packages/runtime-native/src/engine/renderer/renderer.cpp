@@ -472,6 +472,8 @@ Renderer::~Renderer() {
     if (gpuJoints_) gpuJoints_->revoke();
     gpuJointPass_.reset();
     if (mipEncoder_) wgpuCommandEncoderRelease(mipEncoder_);
+    for (const auto& slot : textureUploadsToRemap_)
+        slot->state.store(TextureUploadSlot::State::Unavailable, std::memory_order_release);
     for (WGPUBindGroup group : mipGroups_) wgpuBindGroupRelease(group);
     for (WGPUTextureView view : mipViews_) wgpuTextureViewRelease(view);
     dropBundles();

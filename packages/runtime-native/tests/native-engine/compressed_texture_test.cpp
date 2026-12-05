@@ -226,7 +226,14 @@ void finerLevelWritesInPlace() {
     large->flipY = false;
     large->allocateMipmaps(kTextureBC7Format, 2);
     large->writeMipLevel(1, std::vector<uint8_t>(fullBytes / 4, 0));
-    (void)drawn(renderer, events, large);
+    const uint64_t beforeTail = renderer.textureUploadBytes();
+    for (int frame = 0; frame < 8; ++frame) {
+        (void)drawn(renderer, events, large);
+        CHECK(renderer.uploadBytesPerFrame() <= 4 * 1024 * 1024);
+        if (renderer.uploadQueueDepth() == 0) break;
+    }
+    CHECK(renderer.uploadQueueDepth() == 0);
+    CHECK(renderer.textureUploadBytes() - beforeTail == fullBytes / 4);
     const uint64_t start = renderer.textureUploadBytes();
     large->writeMipLevel(0, std::vector<uint8_t>(fullBytes, 0));
     (void)drawn(renderer, events, large);
@@ -292,6 +299,31 @@ void finerLevelWritesInPlace() {
           afterCommit[(4 * 8 + 4) * 4 + 1] < 25);
     CHECK(renderer.textureUploadBytes() - beforeRgba == rgba->data.size());
     CHECK(renderer.uploadBytesPerFrame() == rgba->data.size() - rgbaFirst && renderer.uploadQueueDepth() == 0);
+
+    // More than four slice buffers are needed. Drain them during play, including a padded row pitch.
+    auto padded = std::make_shared<Texture>();
+    padded->width = 2050;
+    padded->height = 1024;
+    padded->generateMipmaps = false;
+    padded->flipY = false;
+    padded->data.resize(size_t(padded->width) * padded->height * 4, 255);
+    for (size_t byte = 0; byte < padded->data.size(); byte += 4) {
+        padded->data[byte + 1] = 0;
+        padded->data[byte + 2] = 0;
+    }
+    padded->needsUpdate();
+    renderer.setPresentationRevealed(true);
+    const uint64_t beforePadded = renderer.textureUploadBytes();
+    std::vector<uint8_t> paddedFrame;
+    for (int frame = 0; frame < 16; ++frame) {
+        paddedFrame = drawn(renderer, events, padded);
+        CHECK(renderer.uploadBytesPerFrame() <= 4 * 1024 * 1024);
+        if (renderer.uploadQueueDepth() == 0) break;
+    }
+    CHECK(renderer.uploadQueueDepth() == 0);
+    CHECK(renderer.textureUploadBytes() - beforePadded == padded->data.size());
+    CHECK(paddedFrame.size() == fine.size() && paddedFrame[(4 * 8 + 4) * 4] > 230 &&
+          paddedFrame[(4 * 8 + 4) * 4 + 1] < 25);
     std::printf("TN_TEST_LATE_TEXTURE_UPLOAD {\"compressedFirstBytes\":%llu,\"rgbaFirstBytes\":%llu,"
                 "\"rgbaTotalBytes\":%zu}\n",
                 static_cast<unsigned long long>(first), static_cast<unsigned long long>(rgbaFirst), rgba->data.size());

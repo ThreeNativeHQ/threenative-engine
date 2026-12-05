@@ -374,6 +374,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation && ownsPassTimer_) {
         textures_->frameUploadBytes = 0;
         textures_->frameUploadTime = {};
+        textures_->allocatedUploadSlot = false;
         textures_->limitUpload = revealed_;
     }
     // Target draws the post graph does not sample (a sky the world material reads) are recorded ahead of the scene pass.

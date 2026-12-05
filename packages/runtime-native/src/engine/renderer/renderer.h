@@ -1304,8 +1304,11 @@ private:
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
     void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels);
-    void uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
-                              uint32_t firstRow, uint32_t rows);
+    bool uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+                              uint32_t firstRow, uint32_t rows, bool deferred = false);
+    bool writeTextureRows(const WGPUImageCopyTexture_Compat& image, const WGPUTextureDataLayout_Compat& layout,
+                          const WGPUExtent3D& extent, const uint8_t* pixels, bool deferred);
+    void remapTextureUploadBuffers();
     /** Creates a material texture, counting the bytes it allocates as GpuResources counts its own. */
     WGPUTexture createMaterialTexture(const MaterialTexture::Key& key);
     /** Writes `texture`'s pixels into `destination` and regenerates the mip chain it was created with. */
@@ -1512,16 +1515,27 @@ private:
     uint32_t overlayWidth_ = 0, overlayHeight_ = 0;
     uint64_t overlayVersion_ = 0, overlayUploads_ = 0;
     // Map textures, shared with every sibling(), as three's one renderer serves every render target.
+    struct TextureUploadSlot {
+        enum class State { Ready, Busy, Unavailable };
+        WGPUBuffer buffer = nullptr;
+        std::atomic<State> state{State::Ready};
+        ~TextureUploadSlot() { if (buffer) wgpuBufferRelease(buffer); }
+    };
+    static constexpr uint32_t kTextureUploadSliceBytes = 1024 * 1024;
+    std::vector<std::shared_ptr<TextureUploadSlot>> textureUploadsToRemap_;
     struct MaterialTextureStore {
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
         std::array<MaterialTexture, 2> placeholders;
+        std::array<std::shared_ptr<TextureUploadSlot>, 4> uploadSlots;
+        std::vector<uint8_t> uploadRowPadding;
         std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;
         std::chrono::steady_clock::duration frameUploadTime{};
         bool limitUpload = false;
+        bool allocatedUploadSlot = false;
         ExternalImageCopy copyExternal;
         ~MaterialTextureStore();
     };
