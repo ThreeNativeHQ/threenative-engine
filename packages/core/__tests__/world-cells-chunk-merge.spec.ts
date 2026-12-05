@@ -599,6 +599,26 @@ describe("a hand-placed chunk merged by material", () => {
     world.dispose();
   });
 
+  it("merges mapped parts while preserving a shared-material mesh without UVs", async () => {
+    const group = new Group();
+    const material = new MeshBasicMaterial();
+    group.add(new Mesh(new BoxGeometry(), material), new Mesh(new BoxGeometry(), material));
+    const unmapped = new Mesh(new BoxGeometry().deleteAttribute("uv"), material);
+    unmapped.position.x = 3;
+    group.add(unmapped);
+
+    const { chunk, world } = await attached(group, { shadows: { cast: true, receive: true } });
+
+    expect(world.stats().failures).toBe(0);
+    expect(unmapped.parent).toBe(chunk);
+    expect(unmapped.geometry.getAttribute("uv")).toBeUndefined();
+    expect(unmapped.castShadow).toBe(true);
+    const mapped = meshesIn(chunk).filter((mesh) => mesh.geometry.getAttribute("uv") !== undefined);
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0]?.geometry.getAttribute("uv").count).toBe(48);
+    world.dispose();
+  });
+
   it("tags every mesh the main pass draws from the chunk as chunks", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { group } = chunkModel();

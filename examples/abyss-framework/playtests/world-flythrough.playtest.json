@@ -87,8 +87,9 @@
         "component": "residentCells",
         "entity": "world",
         "gte": 1,
-        "changed": true,
-        "allowTrivial": "Residency is already nonzero after warm-up; the load-bearing half is that the count changed as the camera crossed cell boundaries."
+        "lte": 8,
+        "atSteps": [{ "label": "cross-d", "equals": 16 }],
+        "allowTrivial": "Both endpoints are outside the fixture. The route must reach all 16 cells in the middle and evict at least half by the endpoint."
       },
       {
         "component": "maxResidentCells",
