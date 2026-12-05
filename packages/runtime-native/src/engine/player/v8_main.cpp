@@ -707,12 +707,21 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
 #if TN_PLAYER_NATIVE_GLTF
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
             return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: model requires a Scene entry: " + path);
-        // An image the model names by relative uri is another entry of the package, beside the model.
+        // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
+        const std::string modelName = entry->name.starts_with('/') ? entry->name.substr(1) : entry->name;
+        const auto separator = modelName.find_last_of('/');
+        const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
         gltf::LoadOptions options;
         options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
-            const std::string directory = path.substr(0, path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+            if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
+                uri.find('\\') != std::string::npos) return {};
+            const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
+            const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+            const auto utf8 = relative.generic_u8string();
+            const std::string key(utf8.begin(), utf8.end());
             for (const auto& candidate : game.assets_.entries)
-                if (candidate.name == directory + uri || candidate.name == "/" + directory + uri)
+                if (candidate.name == key || candidate.name == "/" + key)
                     return game.assets_.data(candidate);
             return {};
         };

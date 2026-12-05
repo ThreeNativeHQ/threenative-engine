@@ -987,6 +987,11 @@ function emissiveGlb(strength, required = "KHR_materials_emissive_strength") {
 }
 const emissivePackage = resolve(work, "emissive.tnpk");
 const externalGltf = makeExternalGltfFixture();
+const nestedGltf = structuredClone(externalGltf.document);
+nestedGltf.buffers[0].uri = "../fixture.bin";
+nestedGltf.images[0].uri = "../../shared/images/fixture.png";
+const escapingGltf = structuredClone(externalGltf.document);
+escapingGltf.images[0].uri = "../../shared/images/fixture.png";
 await writeFile(emissivePackage, writeNativePackage([
   { name: "emissive.glb", kind: 6, data: emissiveGlb(2), uploadSize: 0 },
   { name: "default.glb", kind: 6, data: emissiveGlb(undefined), uploadSize: 0 },
@@ -995,6 +1000,9 @@ await writeFile(emissivePackage, writeNativePackage([
   { name: "external/model.json", kind: 1, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
   { name: "external/fixture.bin", kind: 1, data: externalGltf.binary, uploadSize: 0 },
   { name: "external/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
+  { name: "external/nested/model.gltf", kind: 6, data: Buffer.from(JSON.stringify(nestedGltf)), uploadSize: 0 },
+  { name: "/external/escaping.gltf", kind: 6, data: Buffer.from(JSON.stringify(escapingGltf)), uploadSize: 0 },
+  { name: "shared/images/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
 ]));
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
@@ -1015,10 +1023,16 @@ try {
   try { globalThis.tn.loadAsset("model", "unknown.glb"); } catch (error) { refused = error.message; }
   if (!refused.includes("TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED UNKNOWN_required_extension"))
     throw Error("unknown required extension did not fail by name: " + refused);
-  const external = globalThis.tn.loadAsset("model", "external/model.gltf").value;
-  const mesh = external.scene.getObjectByName("ExternalGltfMesh");
-  if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
-    throw Error("packaged glTF did not load its external geometry and texture");
+  for (const path of ["external/model.gltf", "external/nested/model.gltf"]) {
+    const external = globalThis.tn.loadAsset("model", path).value;
+    const mesh = external.scene.getObjectByName("ExternalGltfMesh");
+    if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
+      throw Error("packaged glTF did not load its external geometry and texture: " + path);
+  }
+  refused = "";
+  try { globalThis.tn.loadAsset("model", "/external/escaping.gltf"); } catch (error) { refused = error.message; }
+  if (!refused.includes("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED"))
+    throw Error("package traversal beyond the root was not refused: " + refused);
   globalThis.tn.log("PACKAGED_EXTERNAL_GLTF_OK");
   const bytes = new Uint8Array([0, ...new Uint8Array(globalThis.tn.loadAsset("buffer", "external/model.json").value)]).subarray(1);
   const files = new Map(["fixture.bin", "fixture.png"].map(uri =>
