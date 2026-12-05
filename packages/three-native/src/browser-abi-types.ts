@@ -300,6 +300,7 @@ export function gltfOf(
     Record<
       | "_tnw_web_load_gltf"
       | "_tnw_web_load_gltf_begin"
+      | "_tnw_web_load_gltf_completion"
       | "_tnw_web_load_gltf_done"
       | "_tnw_web_load_gltf_finish"
       | "_tnw_web_load_error"
@@ -312,6 +313,7 @@ export function gltfOf(
   const {
     _tnw_web_load_gltf: load,
     _tnw_web_load_gltf_begin: begin,
+    _tnw_web_load_gltf_completion: completion,
     _tnw_web_load_gltf_done: done,
     _tnw_web_load_gltf_finish: finish,
     _tnw_web_load_error: error,
@@ -391,13 +393,25 @@ export function gltfOf(
         clearFiles?.();
       }
     });
-  if (begin === undefined || done === undefined || finish === undefined)
+  const { waitAsync } = Atomics as typeof Atomics & {
+    waitAsync?(
+      words: Int32Array,
+      index: number,
+      expected: number,
+    ): { value: string | Promise<string> };
+  };
+  if (
+    begin === undefined ||
+    completion === undefined ||
+    done === undefined ||
+    finish === undefined ||
+    waitAsync === undefined
+  )
     return { loadGltf, hasDecodedImage };
   return {
     loadGltf,
     hasDecodedImage,
-    // PRD-860: the engine parses on its loader thread, so a model that arrives during play costs the
-    // main thread a poll and the hand-over, not the 100-500 ms parse Midway's late fleet froze on.
+    // A ticket's atomic word wakes the owning browser thread when the engine finishes parsing.
     loadGltfAsync: async (bytes, files, immutableFiles) => {
       const ticket = h.scoped(() => {
         try {
@@ -411,16 +425,18 @@ export function gltfOf(
         }
       });
       if (ticket === 0) throw new Error("TN_WASM_GLTF: the engine refused the load");
-      while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, GLTF_POLL_MS));
+      if (done(ticket) === 0) {
+        const address = completion(ticket);
+        const words = new Int32Array(abi.HEAPU8.buffer);
+        await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
+        if (done(ticket) === 0) throw new Error("TN_WASM_GLTF: premature completion notification");
+      }
       return handles((out, capacity, count, scenes) =>
         finish(context, ticket, out, capacity, count, scenes),
       );
     },
   };
 }
-
-/** How often a pending engine glTF load is polled: a 4 ms timer costs nothing beside a 100 ms parse. */
-const GLTF_POLL_MS = 4;
 
 /** TSL by name over `tn_tsl_call`, when the module exports it (the product web host does). */
 export function tslOf(

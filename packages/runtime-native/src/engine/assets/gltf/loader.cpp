@@ -153,6 +153,7 @@ class Builder {
         LoadResult result;
         if (!checkExtensions()) return fail(result);
         markDefs();
+        predecodeViews();
         predecodeImages();
         const Value* scenes = member(&json_, "scenes");
         for (std::size_t i = 0; i < data_.scenes_count; ++i) {
@@ -683,26 +684,57 @@ class Builder {
         return why.empty();
     }
 
-    /**
-     * The buffer view's bytes: the compressed stream decoded into `decoded`, once per view, when the
-     * view declares a meshopt extension, else the view's own range of its buffer. Null with `error_`
-     * set on a malformed stream, so a damaged file is a refusal and never a crash.
-     */
+    struct DecodedView {
+        std::vector<uint8_t> bytes;
+        std::string refusal;
+    };
+
+    DecodedView loadView(const cgltf_buffer_view& view) {
+        DecodedView decoded;
+        bool found = false;
+        Compressed compressed;
+        if (compressedView(view, compressed, found, decoded.refusal))
+            decoded.refusal = decodeView(compressed, decoded.bytes);
+        return decoded;
+    }
+
+    void predecodeViews() {
+        std::vector<const cgltf_buffer_view*> views;
+        const auto add = [&](const cgltf_buffer_view* view) {
+            if (view && meshoptExtension(*view) && decodedViews_.try_emplace(view).second)
+                views.push_back(view);
+        };
+        for (std::size_t i = 0; i < data_.accessors_count; ++i) {
+            const auto& accessor = data_.accessors[i];
+            add(accessor.buffer_view);
+            if (accessor.is_sparse) {
+                add(accessor.sparse.indices_buffer_view);
+                add(accessor.sparse.values_buffer_view);
+            }
+        }
+        for (std::size_t i = 0; i < data_.images_count; ++i) add(data_.images[i].buffer_view);
+        std::vector<DecodedView> decoded(views.size());
+        if (views.size() == 1) decoded[0] = loadView(*views[0]);
+        else if (!views.empty())
+            JobPool::shared().forEach(static_cast<uint32_t>(views.size()), [&](uint32_t i) {
+                decoded[i] = loadView(*views[i]);
+            });
+        for (std::size_t i = 0; i < views.size(); ++i) decodedViews_.at(views[i]) = std::move(decoded[i]);
+    }
+
+    /** Null with error_ set if the requested meshopt view was refused. */
     const uint8_t* viewBytes(const cgltf_buffer_view* view) {
         if (!view) return nullptr;
-        // A view already decoded answers from the cache; an empty one is a refusal already reported.
-        if (const auto known = decodedViews_.find(view); known != decodedViews_.end())
-            return known->second.empty() ? nullptr : known->second.data();
-        bool found = false;
-        std::string why;
-        Compressed compressed;
-        if (!compressedView(*view, compressed, found, why)) {
-            if (found) refuse(viewError(*view, why));
-            return found ? nullptr : static_cast<const uint8_t*>(cgltf_buffer_view_data(view));
+        auto known = decodedViews_.find(view);
+        if (known == decodedViews_.end()) {
+            if (!meshoptExtension(*view)) return static_cast<const uint8_t*>(cgltf_buffer_view_data(view));
+            known = decodedViews_.emplace(view, loadView(*view)).first;
         }
-        std::vector<uint8_t>& bytes = decodedViews_[view];
-        if (!decodeView(*view, compressed, bytes)) return nullptr;
-        return bytes.data();
+        if (!known->second.refusal.empty()) {
+            refuse(viewError(*view, known->second.refusal));
+            return nullptr;
+        }
+        return known->second.bytes.data();
     }
 
     // Every meshopt refusal: the stable code, the buffer view it names, then why.
@@ -711,25 +743,22 @@ class Builder {
                ": " + why;
     }
 
-    bool decodeView(const cgltf_buffer_view& view, const Compressed& c, std::vector<uint8_t>& out) {
+    std::string decodeView(const Compressed& c, std::vector<uint8_t>& out) {
 #ifndef TN_ENGINE_MESHOPT
         // Unreachable: checkExtensions refuses both extensions without the decoder.
-        refuse(viewError(view, "no meshopt decoder in this build"));
-        return false;
+        return "no meshopt decoder in this build";
 #else
         const uint8_t* buffer = c.buffer->data ? static_cast<const uint8_t*>(c.buffer->data) : nullptr;
-        if (!buffer || c.offset > c.buffer->size || c.size > c.buffer->size - c.offset) {
-            refuse(viewError(view, "the compressed bytes are outside the buffer"));
-            return false;
-        }
+        if (!buffer || c.offset > c.buffer->size || c.size > c.buffer->size - c.offset)
+            return "the compressed bytes are outside the buffer";
         out.resize(c.count * c.stride);  // == view.size, checked in compressedView
         const uint8_t* source = buffer + c.offset;
         const int result = c.mode == 0 ? meshopt_decodeVertexBuffer(out.data(), c.count, c.stride, source, c.size)
                             : c.mode == 1 ? meshopt_decodeIndexBuffer(out.data(), c.count, c.stride, source, c.size)
                                           : meshopt_decodeIndexSequence(out.data(), c.count, c.stride, source, c.size);
         if (result != 0) {
-            refuse(viewError(view, "meshopt decode failed (" + std::to_string(result) + ")"));
-            return false;
+            out = {};
+            return "meshopt decode failed (" + std::to_string(result) + ")";
         }
         switch (c.filter) {
             case 1: meshopt_decodeFilterOct(out.data(), c.count, c.stride); break;
@@ -738,7 +767,7 @@ class Builder {
             case 4: meshopt_decodeFilterColor(out.data(), c.count, c.stride); break;
             default: break;
         }
-        return true;
+        return {};
 #endif
     }
 
@@ -1346,7 +1375,7 @@ class Builder {
     std::map<std::string, std::shared_ptr<Material>> finalMaterials_;
     std::map<std::size_t, std::shared_ptr<Texture>> textures_;
     std::map<int, std::string> imageKeys_;      // sharedImageKey by glTF image index
-    std::map<const cgltf_buffer_view*, std::vector<uint8_t>> decodedViews_;  // meshopt views, decoded once
+    std::map<const cgltf_buffer_view*, DecodedView> decodedViews_;  // meshopt views, decoded once
     std::map<int, TextureSource> predecoded_;  // predecodeImages' pixels by glTF image index, until a texture takes them
 };
 

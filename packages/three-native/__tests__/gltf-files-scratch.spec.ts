@@ -164,10 +164,11 @@ describe("gltfOf scenes", () => {
 // PRD-860: with the loader-thread exports, the load returns at once and hands the model over once the
 // engine reports the ticket done; the main thread never waits inside the parse.
 describe("gltfOf loader thread", () => {
-  it("polls the ticket and shares the model only once the engine is done", async () => {
-    const heap = new Uint8Array(1024);
+  it("wakes on the ticket and shares the model only once the engine is done", async () => {
+    const heap = new Uint8Array(new SharedArrayBuffer(1024));
+    const address = 4;
+    const words = new Int32Array(heap.buffer);
     let next = 8;
-    let finished = false;
     const calls: string[] = [];
     const abi = {
       HEAPU8: heap,
@@ -185,7 +186,8 @@ describe("gltfOf loader thread", () => {
         calls.push(`begin:${String(size)}`);
         return 7;
       },
-      _tnw_web_load_gltf_done: (ticket: number) => (ticket === 7 && finished ? 1 : 0),
+      _tnw_web_load_gltf_completion: () => address,
+      _tnw_web_load_gltf_done: (ticket: number) => (ticket === 7 ? Atomics.load(words, 1) : 0),
       _tnw_web_load_gltf_finish: (
         _c: number,
         ticket: number,
@@ -214,9 +216,9 @@ describe("gltfOf loader thread", () => {
 
     const loading = gltf.loadGltfAsync?.(new Uint8Array(16));
     expect(loading).toBeInstanceOf(Promise);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls).toEqual(["begin:16"]);
-    finished = true;
+    Atomics.store(words, 1, 1);
+    expect(Atomics.notify(words, 1)).toBe(1);
     const model = await loading;
     expect(calls).toEqual(["begin:16", "finish:7"]);
     expect(model?.animations).toHaveLength(1);
