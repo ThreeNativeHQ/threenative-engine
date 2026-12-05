@@ -499,11 +499,11 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   // Keep this predicate tied to an actually attached and rendered web UI. The render path still
   // lets a settled world render behind either kind of cover; only the unresolved first-use work
   // is held, so a persistent HUD cannot stop the world pass after loading.
+  // An inline splash can paint even when a scene opted out of first-use warm-up.
+  let usesDomCover = false;
   const startupCoverActive = (): boolean =>
     !startupReadiness.ready &&
-    (canvasLayer.opaque ||
-      bootSplash !== undefined ||
-      (game.uiReady && game.uiBridge?.hasPeer() === true));
+    (canvasLayer.opaque || usesDomCover || (game.uiReady && game.uiBridge?.hasPeer() === true));
   // A draw the warm-up makes in a timer task is presented by the browser on its own, without the
   // frame loop's overlay: a Wasm engine still baking the environment presents black, and the
   // cover flickers against it. Paint the cover again in the same task.
@@ -871,8 +871,10 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     raycast: (options) => picker.raycast(options),
     raycastAll: (options, target) => picker.raycastAll(options, target),
     startup: {
-      get domCover() {
-        return bootSplash !== undefined && !game.uiRevealed;
+      useDomCover() {
+        if (bootSplash === undefined || game.uiRevealed) return false;
+        usesDomCover = true;
+        return true;
       },
       get warmup() {
         return progress.warmUpStatus;

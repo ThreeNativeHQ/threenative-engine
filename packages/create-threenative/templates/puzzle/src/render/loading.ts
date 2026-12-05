@@ -39,7 +39,7 @@ interface ILoadingHost {
   readonly scene: Scene;
   readonly sceneLoad: { readonly progress: number };
   readonly startup: {
-    readonly domCover?: boolean;
+    useDomCover?(): boolean;
     readonly progress: number;
     readonly warmup?: { readonly status: "complete" | "incomplete" | "unavailable" };
     whenReady(): Promise<void>;
@@ -144,7 +144,8 @@ function statusMesh(
 
 export function createLoadingScreen(host: ILoadingHost): ILoadingController {
   const layer = host.canvasLayer;
-  if (!loading.enabled || (host.startup.domCover && !loading.canvasCover)) return noOp(layer);
+  if (!loading.enabled || (!loading.canvasCover && host.startup.useDomCover?.()))
+    return noOp(layer);
   const camera = layer.camera;
   const backdrop = meshFor(
     layer,

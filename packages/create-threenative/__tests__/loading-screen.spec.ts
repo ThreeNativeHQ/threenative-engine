@@ -105,7 +105,7 @@ function resizeCanvas(camera: OrthographicCamera, width: number, height: number)
 describe("template loading screen", () => {
   it("skips the mesh cover only while the host page covers boot, with a CanvasLayer override", () => {
     const page = host();
-    const pageHost = { ...page, startup: { ...page.startup, domCover: true } };
+    const pageHost = { ...page, startup: { ...page.startup, useDomCover: () => true } };
     createLoadingScreen(pageHost).update();
     expect(page.canvasLayer.opaque).toBe(false);
     expect(page.canvasLayer.scene.children).toHaveLength(0);

@@ -1629,6 +1629,69 @@ describe("IGame", () => {
     }
   });
 
+  it.each([false, true])(
+    "only holds first-use rendering if a scene uses the DOM cover (%s)",
+    async (useCover) => {
+      const canvas = testCanvas();
+      const bootSplash = vi.fn();
+      const compile = vi.fn(() => Promise.resolve());
+      const draw = vi.fn();
+      let frame: FrameRequestCallback | undefined;
+      class TestScene extends Scene {
+        static override readonly initialState = {};
+        override enter(ctx: ICtx): void {
+          if (useCover) ctx.startup.useDomCover?.();
+          ctx.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+        }
+      }
+      const platform: IGamePlatformSource = {
+        bootSplash,
+        input: () => [],
+        mountCanvas: () => undefined,
+        renderer: {
+          createCanvas: () => canvas,
+          hasWebGPU: () => false,
+          observeResize: () => () => undefined,
+          readSize: () => [320, 180],
+        },
+        unmountCanvas: () => undefined,
+        viewport: {
+          observeResize: () => () => undefined,
+          readSize: () => ({ aspect: 16 / 9, height: 180, width: 320 }),
+        },
+      };
+      const game = defineGame({
+        platform,
+        renderer: {
+          ...renderer(canvas),
+          webgl2Factory: () => ({
+            ...renderer(canvas).webgl2Factory(),
+            compileAsync: compile,
+            render: draw,
+          }),
+        },
+        scenes: { test: TestScene },
+        start: "test",
+      });
+      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        frame = callback;
+        return 1;
+      });
+      try {
+        await game.start();
+        expect(frame).toBeDefined();
+        frame?.(16);
+        expect(draw.mock.calls.length > 0).toBe(!useCover);
+        expect(bootSplash).toHaveBeenCalled();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        expect(compile).toHaveBeenCalledTimes(useCover ? 1 : 0);
+      } finally {
+        game.stop();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("holds first-use rendering until an explicit warm-up finishes", async () => {
     const canvas = testCanvas();
     const events: string[] = [];
