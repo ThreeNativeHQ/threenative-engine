@@ -544,6 +544,27 @@ int main() {
         if (!map || !own || !own->hasImage() || own->imageSource == map->imageSource) {
             std::printf("image textures: different bytes under one uri shared another file's pixels\n"); ++differ;
         }
+        const std::string cookedUri = "../shared/images/0123456789abcdef.png.png";
+        std::string cooked = imageBytes;
+        cooked.replace(from, to - from, cookedUri);
+        const auto cookedBytes = std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(cooked.data()), cooked.size());
+        gltf::LoadOptions cookedOptions;
+        cookedOptions.immutableUri = [&](const std::string& uri) { return uri == cookedUri; };
+        cookedOptions.readUri = [&](const std::string&) -> std::span<const uint8_t> { return png; };
+        auto whole = gltf::load(cookedBytes, cookedOptions);
+        const auto lease = gltf::findCookedImage(cookedUri);
+        int reads = 0;
+        cookedOptions.readUri = [&](const std::string&) -> std::span<const uint8_t> { ++reads; return {}; };
+        auto hit = gltf::load(cookedBytes, cookedOptions);
+        const Texture* reused = mapOf(hit);
+        if (!lease || !reused || reused->imageSource != lease || reads != 0 || gltf::findCookedImage("pictures/pixel one.png")) {
+            std::printf("image textures: cooked URI hit missed the resident pixels or read the file again\n"); ++differ;
+        }
+        auto replacement = gltf::load(cookedBytes, otherOptions);
+        const Texture* mutableImage = mapOf(replacement);
+        if (!mutableImage || mutableImage->imageSource == lease || !mutableImage->hasImage()) {
+            std::printf("image textures: a host replacement reused immutable pixels\n"); ++differ;
+        }
         auto unread = gltf::load(bytes);
         auto* bare = unread.scene ? dynamic_cast<Mesh*>(unread.scene->children.empty() ? nullptr : unread.scene->children[0]) : nullptr;
         const Texture* none = bare && bare->material && bare->material->maps.count("map") ? bare->material->maps.at("map").get() : nullptr;

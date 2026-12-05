@@ -71,7 +71,7 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 13;
+constexpr uint32_t kWebHostAbi = 14;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -1094,14 +1094,24 @@ namespace {
 std::string loadFailure;  // why the last tnw_web_load_gltf refused; never fails the host itself
 // The files a model names by relative uri (shared images the cook writes beside it), put there by the
 // page before the load, since the host reads no files of its own.
-std::map<std::string, std::vector<uint8_t>> modelFiles;
+struct GltfFile {
+    std::vector<uint8_t> bytes;
+    std::shared_ptr<TextureSource> resident;
+    bool immutable = false;
+};
+using GltfFiles = std::map<std::string, GltfFile>;
+GltfFiles modelFiles;
 
 #if TN_WEB_GLTF
-gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const std::map<std::string, std::vector<uint8_t>>& files) {
+gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files) {
     gltf::LoadOptions options;
     options.readUri = [&files](const std::string& uri) -> std::span<const uint8_t> {
         const auto found = files.find(uri);
-        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second);
+        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second.bytes);
+    };
+    options.immutableUri = [&files](const std::string& uri) {
+        const auto found = files.find(uri);
+        return found != files.end() && found->second.immutable;
     };
     try {
         return gltf::load(bytes, options);
@@ -1151,7 +1161,7 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
  */
 struct GltfJob {
     std::vector<uint8_t> bytes;
-    std::map<std::string, std::vector<uint8_t>> files;
+    GltfFiles files;
     gltf::LoadResult result;
     std::atomic<bool> done{false};
 };
@@ -1209,10 +1219,28 @@ void queueGltfJob(std::shared_ptr<GltfJob> job) { runGltfJob(*job); }
 }
 
 /** Keeps one file for the next tnw_web_load_gltf calls, by the uri the model names it with. */
-extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size) {
+extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size, uint32_t immutable) {
     if (!uri || (!bytes && size)) return 1;
-    modelFiles[uri].assign(bytes, bytes + size);
+    GltfFile file;
+    file.immutable = immutable != 0;
+    if (size != 0) file.bytes.assign(bytes, bytes + size);
+#if TN_WEB_GLTF
+    if (size == 0 && file.immutable) {
+        file.resident = gltf::findCookedImage(uri);
+        if (!file.resident) return 2;
+    }
+#endif
+    modelFiles[uri] = std::move(file);
     return 0;
+}
+
+extern "C" int tnw_web_has_decoded_image(const char* uri) {
+#if TN_WEB_GLTF
+    return uri && gltf::findCookedImage(uri) ? 1 : 0;
+#else
+    (void)uri;
+    return 0;
+#endif
 }
 
 /** Drops every file tnw_web_gltf_file kept. */

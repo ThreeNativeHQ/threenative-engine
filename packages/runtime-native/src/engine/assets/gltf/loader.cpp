@@ -42,7 +42,7 @@ using animation::TrackType;
  * Images a model names by uri (the cook's shared images), decoded once for every model that names the
  * same bytes: ten spruce files over six 2048 px atlases held ten RGBA copies each and ran the web
  * engine's 4 GB heap out mid-load. Weak, so the pixels go when the last texture over them does.
- * Keyed by uri, size and FNV-1a of the bytes, so two files that reuse one name never share pixels.
+ * Cooked whole files use their content address. Mutable and streamed files use a byte hash.
  */
 std::shared_ptr<TextureSource> decodedUriImage(const std::string& key, std::shared_ptr<TextureSource> store = {}) {
     static std::mutex mutex;
@@ -52,6 +52,21 @@ std::shared_ptr<TextureSource> decodedUriImage(const std::string& key, std::shar
     for (auto it = images.begin(); it != images.end();) it = it->second.expired() ? images.erase(it) : std::next(it);
     const auto found = images.find(key);
     return found == images.end() ? nullptr : found->second.lock();
+}
+
+std::string cookedImageKey(std::string_view uri) {
+    constexpr std::string_view folder = "shared/images/";
+    const auto at = uri.rfind(folder);
+    if (at == uri.npos || (at != 0 && uri[at - 1] != '/')) return {};
+    const auto file = uri.substr(at + folder.size());
+    const auto codecEnd = file.find('.', 17);
+    if (codecEnd == file.npos || codecEnd == 17 || file[16] != '.') return {};
+    if (file.substr(0, 16).find_first_not_of("0123456789abcdef") != file.npos ||
+        file.substr(17, codecEnd - 17).find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz") != file.npos)
+        return {};
+    const auto extension = file.substr(codecEnd + 1);
+    if (extension != "ktx2" && extension != "png" && extension != "jpg" && extension != "webp") return {};
+    return "cook:" + std::string(file);
 }
 
 // FNV-1a over 8-byte words with a fold of the high half, then the tail bytes: every byte still counts,
@@ -1066,6 +1081,9 @@ class Builder {
         std::string uri = image.uri;
         cgltf_decode_uri(uri.data());
         uri.resize(std::strlen(uri.c_str()));
+        if (options_.immutableUri && options_.immutableUri(uri)) {
+            if (auto key = cookedImageKey(uri); !key.empty()) return key;
+        }
         const auto bytes = options_.readUri(uri);
         return bytes.empty() ? std::string{} : uriImageKey(uri, bytes);
     }
@@ -1333,6 +1351,11 @@ class Builder {
 };
 
 } // namespace
+
+std::shared_ptr<TextureSource> findCookedImage(std::string_view uri) {
+    const auto key = cookedImageKey(uri);
+    return key.empty() ? nullptr : decodedUriImage(key);
+}
 
 namespace {
 bool alignedView(const cgltf_buffer_view* view, cgltf_size offset, cgltf_size componentSize) {

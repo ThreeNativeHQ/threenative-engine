@@ -25,10 +25,13 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <string_view>
 
 #include "engine/animation/mixer.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/camera.h"
+
+namespace tn::engine { struct TextureSource; }
 
 namespace tn::engine::gltf {
 
@@ -52,7 +55,12 @@ struct LoadOptions {
      * undecoded, and the player refuses the model by name.
      */
     std::function<std::span<const uint8_t>(const std::string& uri)> readUri;
+    /** Whole cook output. A host-supplied partial or replacement image must leave this false. */
+    std::function<bool(const std::string& uri)> immutableUri;
 };
+
+/** A lease on a resident, whole, content-addressed image, if the cook's URI is known. */
+std::shared_ptr<TextureSource> findCookedImage(std::string_view uri);
 
 /** Loads a GLB (or glTF JSON with embedded buffers) from memory. */
 LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& options = {});

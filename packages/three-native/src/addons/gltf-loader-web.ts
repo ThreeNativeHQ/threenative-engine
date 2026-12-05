@@ -11,7 +11,7 @@
  */
 // quality-allow: the symbol exists only in the web engine module the bundler resolves "three" to, so no declaration can type it.
 // @ts-expect-error -- `__tnLoadGltf` exists only in the web engine module "three" resolves to.
-import { __tnLoadGltf } from "three";
+import { __tnHasDecodedImage, __tnLoadGltf } from "three";
 
 interface IEngineModel {
   readonly scene: object;
@@ -32,8 +32,16 @@ export interface IGltfResult {
 }
 
 const load = __tnLoadGltf as
-  | ((bytes: Uint8Array, files: ReadonlyMap<string, Uint8Array>) => Promise<IEngineModel>)
+  | ((
+      bytes: Uint8Array,
+      files: ReadonlyMap<string, Uint8Array>,
+      immutableFiles?: ReadonlySet<string>,
+    ) => Promise<IEngineModel>)
   | undefined;
+
+const hasDecodedImage = __tnHasDecodedImage as ((uri: string) => boolean) | undefined;
+const COOKED_IMAGE = /(?:^|\/)shared\/images\/[0-9a-f]{16}\.[a-z0-9]+\.(?:ktx2|png|jpg|webp)$/u;
+const CACHED_IMAGE = new Uint8Array();
 
 interface IGltfJson {
   accessors?: {
@@ -353,7 +361,9 @@ export class GLTFLoader {
     onLoad: (gltf: IGltfResult) => void,
     onError?: (error: unknown) => void,
   ): void {
-    const settle = async (files: ReadonlyMap<string, Uint8Array>): Promise<void> => {
+    const immutableFiles = new Set<string>();
+    const residentUrls = new Map<string, string>();
+    const settle = async (files: Map<string, Uint8Array>): Promise<void> => {
       let result: IGltfResult;
       try {
         if (load === undefined)
@@ -361,7 +371,20 @@ export class GLTFLoader {
         const bytes =
           typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
         const hosted = hostPlugins(this.#factories, data, this.#meshopt);
-        const model = await load(bytes, files);
+        let model: IEngineModel;
+        try {
+          model = await (immutableFiles.size > 0
+            ? load(bytes, files, immutableFiles)
+            : load(bytes, files));
+        } catch (error) {
+          // Another model may release the last reference between the JS probe and Wasm staging.
+          if (!(error instanceof Error) || error.message !== "TN_WASM_GLTF_IMAGE_EVICTED")
+            throw error;
+          await Promise.all(
+            Array.from(residentUrls, async ([uri, url]) => files.set(uri, await imageBytes(url))),
+          );
+          model = await load(bytes, files, immutableFiles);
+        }
         result = {
           scene: model.scene,
           scenes: [...model.scenes],
@@ -389,13 +412,20 @@ export class GLTFLoader {
     }
     Promise.all(
       // The engine loader asks for the uri with its percent escapes decoded.
-      uris.map(
-        async (uri) =>
-          [
-            decodeURIComponent(uri),
-            (await this.imageSource?.(path + uri)) ?? (await imageBytes(path + uri)),
-          ] as const,
-      ),
+      uris.map(async (uri) => {
+        const decoded = decodeURIComponent(uri);
+        const url = path + uri;
+        const supplied = await this.imageSource?.(url);
+        if (supplied !== undefined) return [decoded, supplied] as const;
+        if (COOKED_IMAGE.test(decoded)) {
+          immutableFiles.add(decoded);
+          if (hasDecodedImage?.(decoded)) {
+            residentUrls.set(decoded, url);
+            return [decoded, CACHED_IMAGE] as const;
+          }
+        }
+        return [decoded, await imageBytes(url)] as const;
+      }),
     ).then(
       (files) => settle(new Map(files)),
       (error: unknown) => {
