@@ -2146,9 +2146,10 @@
         "options.backgroundFill?: boolean",
         "options.streamMeshes?: boolean",
         "options.streamTextures?: boolean",
-        "options.texturePoolBytes?: number"
+        "options.texturePoolBytes?: number",
+        "startup?: { readonly manifest?: Promise<IAssetManifest | undefined>; readonly lazyKtx2?: boolean; }"
       ],
-      "signature": "export function createAssetLoader(options: IAssetLoaderOptions = { … }",
+      "signature": "export function createAssetLoader( options: IAssetLoaderOptions = { … }",
       "situations": [
         "preload models, textures, or audio before a scene enters",
         "keep downloaded web assets on disk between visits",

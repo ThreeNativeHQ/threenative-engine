@@ -1,9 +1,11 @@
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "three";
 import { PMREMNode } from "three/webgpu";
 import { describe, expect, test, vi } from "vitest";
 
 import { StartupReadiness } from "../src/startup-readiness.js";
 import {
   type IWarmUpProgress,
+  observeWarmUpInputs,
   prepareSceneEnvironment,
   warmUpComputeNodes,
   warmUpScene,
@@ -61,6 +63,30 @@ const fakeRenderer = () => {
 // biome-ignore lint/suspicious/noExplicitAny: the fakes above stand in for three.js structurally.
 const run = (renderer: any, scene: any, options: any = {}) =>
   warmUpScene(renderer, scene, {} as never, { granularity: "object", ...options });
+
+test("retains the warm-up proof through a transform, but invalidates for materials and compute", () => {
+  const scene = new Scene();
+  const original = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+  scene.add(original);
+  const nodes: object[] = [{}];
+  const unchanged = observeWarmUpInputs(scene, () => nodes);
+
+  original.position.x = 3;
+  expect(unchanged()).toBe(true);
+
+  const added = new Mesh(original.geometry, new MeshBasicMaterial());
+  scene.add(added);
+  expect(unchanged()).toBe(false);
+  scene.remove(added);
+  expect(unchanged()).toBe(true);
+
+  nodes.push({});
+  expect(unchanged()).toBe(false);
+  nodes.pop();
+
+  original.material.needsUpdate = true;
+  expect(unchanged()).toBe(false);
+});
 
 describe("scene warm-up", () => {
   test("keeps the original timed-out compile observable to a launch gate", async () => {

@@ -537,7 +537,7 @@ function resolvePath(basePath: string, path: string): string {
  * documented no-manifest case and resolves to `undefined`. Anything that *is* served must be a
  * valid version-1 manifest; anything else throws.
  */
-async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+async function fetchManifest(url: string): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(url);
@@ -546,16 +546,40 @@ async function readManifest(url: string): Promise<IAssetManifest | undefined> {
   }
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`Failed to load asset manifest '${url}': ${response.status}.`);
-  // SPA dev servers commonly return the app shell with status 200 for an unknown asset path.
-  // That response is the same as a missing manifest, not a malformed manifest supplied by the
-  // asset pipeline.
+  // A dev server may answer a missing manifest with the SPA shell.
   if (response.headers.get("content-type")?.toLowerCase().includes("text/html") === true)
     return undefined;
-  let parsed: unknown;
   try {
-    parsed = await response.json();
+    return await response.json();
   } catch {
     throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+  }
+}
+
+function embeddedManifest(url: string): string | undefined {
+  const { __THREENATIVE_ASSET_MANIFEST__: contents, __THREENATIVE_ASSET_MANIFEST_HREF__: href } =
+    globalThis as Record<string, unknown>;
+  if (typeof contents !== "string" || typeof href !== "string") return undefined;
+  try {
+    // The worker's Request also resolves against the page URL.
+    return new Request(url).url === new Request(href).url ? contents : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+  const contents = embeddedManifest(url);
+  let parsed: unknown;
+  if (contents === undefined) {
+    parsed = await fetchManifest(url);
+    if (parsed === undefined) return undefined;
+  } else {
+    try {
+      parsed = JSON.parse(contents.replace(/^\uFEFF/u, ""));
+    } catch {
+      throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+    }
   }
   if (!isRecord(parsed) || parsed.version !== MANIFEST_VERSION || !isRecord(parsed.entries)) {
     throw new Error(
@@ -862,12 +886,12 @@ function astcUnsupported(asset: IManifestAstcAsset): Error {
 
 async function prepareCompressedTextures(
   manifest: IAssetManifest | undefined,
-  loader: Promise<IKTX2LoaderLike | undefined>,
+  load: () => Promise<IKTX2LoaderLike | undefined>,
 ): Promise<void> {
   const astcAsset = firstRawAstcManifestAsset(manifest);
   if (astcAsset !== undefined) {
     try {
-      const shared = await loader;
+      const shared = await load();
       if (!hasAstcSupport(shared)) throw astcUnsupported(astcAsset);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("TN_ASSETS_KTX2_UNSUPPORTED:")) {
@@ -877,7 +901,7 @@ async function prepareCompressedTextures(
     }
     return;
   }
-  if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await loader;
+  if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await load();
 }
 
 /**
@@ -1048,7 +1072,33 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
   return true;
 }
 
-export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoader {
+function assetManifestUrl(options?: IAssetLoaderOptions): string {
+  return resolvePath(options?.basePath ?? "", options?.manifest ?? "assets.manifest.json");
+}
+
+/** @internal Start the same manifest read the asset loader will adopt as soon as its renderer exists. */
+export function preloadAssetManifest(
+  options?: IAssetLoaderOptions,
+): Promise<IAssetManifest | undefined> {
+  const request = readManifest(assetManifestUrl(options));
+  void request.catch(() => undefined);
+  return request;
+}
+
+/** @internal Only raw ASTC needs Three's format probe before a model reaches the owned decoder. */
+export async function manifestNeedsRawAstc(
+  request: Promise<IAssetManifest | undefined>,
+): Promise<boolean> {
+  return firstRawAstcManifestAsset(await request) !== undefined;
+}
+
+export function createAssetLoader(
+  options: IAssetLoaderOptions = {},
+  startup?: {
+    readonly manifest?: Promise<IAssetManifest | undefined>;
+    readonly lazyKtx2?: boolean;
+  },
+): IAssetLoader {
   const debug = debugRequested();
   const basePath = options.basePath ?? "";
   const streamMeshes = options.streamMeshes !== false;
@@ -1132,7 +1182,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   // `assets` is what `@threenative/assets` compiles from unless a project says otherwise, so it is
   // where an unbaked game's files are. A project that moved its sources passes `sourcePath`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/gu, "");
-  const manifestUrl = resolvePath(basePath, options.manifest ?? "assets.manifest.json");
+  const manifestUrl = assetManifestUrl(options);
   const assetCache = createAssetCache({
     enabled: options.cache,
     backgroundFill: options.backgroundFill,
@@ -1173,7 +1223,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   let manifestRequest: Promise<IAssetManifest | undefined> | undefined;
   const manifestOnce = (): Promise<IAssetManifest | undefined> => {
     if (manifestRequest === undefined) {
-      manifestRequest = readManifest(manifestUrl)
+      manifestRequest = (startup?.manifest ?? readManifest(manifestUrl))
         .catch((error: unknown) => {
           // A malformed manifest still has to release the fill gate; otherwise a game that awaits
           // the documented `startBackgroundFill()` promise waits forever.
@@ -1193,21 +1243,28 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     }
     return manifestRequest;
   };
-  // Detection still runs exactly once, but `ready` only makes unsupported compressed textures a
-  // boot error when this build actually published KTX2 output. Native-safe manifests and the
-  // no-manifest fallback must not fail merely because a renderer exposes no compressed format.
+  // The owned glTF loader decodes Basis itself. Share Three's decoder only when a consumer needs it.
+  let ktx2Loader: Promise<IKTX2LoaderLike | undefined> | undefined;
+  let ktx2Ready: Promise<void> | undefined;
   const compressedTextures =
     options.renderer === undefined
       ? undefined
-      : (() => {
-          const loader = createKtx2Loader({ basePath, renderer: options.renderer });
-          const ready = manifestOnce().then((manifest) =>
-            prepareCompressedTextures(manifest, loader),
-          );
-          loader.catch(() => undefined);
-          ready.catch(() => undefined);
-          return { loader, ready };
-        })();
+      : {
+          get loader() {
+            ktx2Loader ??= createKtx2Loader({ basePath, renderer: options.renderer });
+            return ktx2Loader;
+          },
+          get ready() {
+            ktx2Ready ??= manifestOnce().then((manifest) =>
+              prepareCompressedTextures(manifest, () => this.loader),
+            );
+            return ktx2Ready;
+          },
+        };
+  if (compressedTextures !== undefined && startup?.lazyKtx2 !== true) {
+    void compressedTextures.loader.catch(() => undefined);
+    void compressedTextures.ready.catch(() => undefined);
+  }
   const cache = new Map<string, IAssetEntry>();
   /** Logical path → the url that actually served it, and the pipeline that url came from. */
   const resolvedAssets = new Map<string, IResolvedAsset>();
@@ -2010,8 +2067,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       assetCache.dispose();
       // Three's KTX2Loader owns the decoder worker pool. Resolving the shared promise can fail
       // when no loader was built; that is not a teardown failure.
-      void compressedTextures?.loader
-        .then((shared) => {
+      void ktx2Loader
+        ?.then((shared) => {
           (shared as (IKTX2LoaderLike & { dispose?: () => void }) | undefined)?.dispose?.();
         })
         .catch(() => undefined);

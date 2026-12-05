@@ -1,5 +1,10 @@
 // The owned engine consumes verified TNPK entries, never browser loaders or network fallbacks.
 import { audio } from "./core-audio.mjs";
+
+// Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
+export async function preloadAssetManifest() {}
+export async function manifestNeedsRawAstc() { return false; }
+
 export function createAssetLoader(options = {}) {
   if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill"].includes(key)))
     throw new Error("TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED: this player accepts cooked package paths only");

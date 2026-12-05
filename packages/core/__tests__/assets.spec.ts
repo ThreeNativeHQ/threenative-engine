@@ -26,7 +26,7 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAssetLoader, streamedTextureOf } from "../src/assets.js";
+import { createAssetLoader, preloadAssetManifest, streamedTextureOf } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
 import type { IKtx2Stream } from "../src/texture-streaming.js";
@@ -52,6 +52,25 @@ function noManifestFetch(): (url: string) => Promise<Response> {
 
 describe("IAssetLoader", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("reads an inlined manifest for its matching URL and fetches an override", async () => {
+    const manifest = { version: 1, entries: { "model.glb": {} } };
+    vi.stubGlobal("__THREENATIVE_ASSET_MANIFEST__", `\uFEFF${JSON.stringify(manifest)}`);
+    vi.stubGlobal(
+      "__THREENATIVE_ASSET_MANIFEST_HREF__",
+      "https://game.example/assets.manifest.json",
+    );
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(preloadAssetManifest({ basePath: "https://game.example" })).resolves.toEqual(
+      manifest,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    const custom = "https://game.example/custom.json";
+    await expect(preloadAssetManifest({ manifest: custom })).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(custom);
+  });
 
   it("should return the same promise for a repeated model request", async () => {
     const requests: string[] = [];

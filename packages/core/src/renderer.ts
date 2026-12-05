@@ -733,8 +733,7 @@ function wrapRenderer(
   let pendingSize: Parameters<IRendererLike["setSize"]> | undefined;
   let timestampFrame = -1;
   let timestampFramesManaged = false;
-  // The world submission count a held startup started at: only a frame drawn after it is this one.
-  let presentationSince = 0;
+  const presentation = { since: 0 };
   const pyramidQueries: string[][] = [];
   let gpuObservation: GpuFrameObservation | undefined;
   let gpuObservationGeneration = 0;
@@ -1049,11 +1048,13 @@ function wrapRenderer(
       ? {
           setPresentationHeld: (held: boolean): void => {
             // Captured where the hold engages, so a frame drawn before this startup began can never release it.
-            if (held) presentationSince = rendererStartupFrames(raw)?.submissions ?? 0;
+            if (held) presentation.since = rendererStartupFrames(raw)?.submissions ?? 0;
+            if (held) heldWorldPresentations.set(raw, presentation);
+            else heldWorldPresentations.delete(raw);
             (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(held);
           },
           firstWorldFrame: (): IStartupImageState =>
-            rendererFirstWorldFrame(raw, presentationSince),
+            rendererFirstWorldFrame(raw, presentation.since),
         }
       : {}),
     gpuFrameAge: () => {
@@ -1519,6 +1520,7 @@ function wrapRenderer(
         storageBuffers.dispose();
       } finally {
         // A renderer disposed mid-startup takes no hold with it: the next one presents its own first frame.
+        heldWorldPresentations.delete(raw);
         (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(false);
         raw.dispose?.();
       }
@@ -1733,6 +1735,19 @@ export function rendererStartupFrames(
   const submissions = startup?.worldSubmissions;
   if (typeof submissions !== "number" || !Number.isFinite(submissions)) return undefined;
   return { shadowInputsReady: startup?.shadowInputsReady === true, submissions };
+}
+
+const heldWorldPresentations = new WeakMap<object, { readonly since: number }>();
+
+/** The held meter's first exposure must use the world after its shadow inputs have drawn. */
+export function rendererStartupMeterReady(raw: object): boolean {
+  const presentation = heldWorldPresentations.get(raw);
+  if (presentation === undefined) return true;
+  const frames = rendererStartupFrames(raw);
+  return (
+    frames === undefined ||
+    (frames.shadowInputsReady && frames.submissions - presentation.since >= 2)
+  );
 }
 
 /**

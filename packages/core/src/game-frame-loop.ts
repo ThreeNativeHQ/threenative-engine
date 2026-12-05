@@ -9,7 +9,6 @@ import {
   rendererPerformanceMetrics,
   resetRendererPerformanceMetrics,
 } from "./game-renderer-metrics.js";
-import { STARTUP_HANDOFF_FRAMES } from "./game-startup.js";
 import type { IGameStartup } from "./game-startup.js";
 import { GeometryCapture, rendererBackendIdentity } from "./geometry-capture.js";
 import { FixedStepLoop, type IRenderPerformanceMetrics } from "./loop.js";
@@ -91,6 +90,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     scheduler,
     startupCompile,
     startupCoverActive,
+    bootSplash,
     startupEnvironment,
     startupReadiness,
     startupShadows,
@@ -904,6 +904,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
       const declined = skips !== undefined && skips > readinessGateSkips;
       if (skips !== undefined) readinessGateSkips = skips;
       if (!declined) startupReadiness.observe(frameMs);
+      if (!game.uiRevealed) bootSplash?.(ctx.startup.progress, false);
       // Bounded like every other startup wait: a renderer that retires no frame (hosted CI's
       // SwiftShader declined 73 of 73 after readiness) would otherwise keep the HUD covered for
       // the whole session. Past the window the cover lifts anyway, and says why.
@@ -915,8 +916,8 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         if (handOffBounded) {
           console.warn(
             `TN_STARTUP_HANDOFF_BOUNDED:${JSON.stringify({
-              retiredFrames: STARTUP_HANDOFF_FRAMES - startup.stateHandOffFrames,
-              requiredFrames: STARTUP_HANDOFF_FRAMES,
+              retiredFrames: startup.stateHandOffFrameLimit - startup.stateHandOffFrames,
+              requiredFrames: startup.stateHandOffFrameLimit,
               waitedMs: Math.round(handOffWaitedMs),
               reason:
                 "the GPU retired fewer frames than the hand-off needs; the cover lifted at the bound",
@@ -927,6 +928,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         // The frame the held state publishes again is the frame the cover is gone.
         if (startup.stateHandOffFrames === 0) {
           game.uiRevealed = true;
+          bootSplash?.(1, true);
           if (game.uiBridge?.hasPeer()) game.postUiStartup();
           void ctx.assets.startBackgroundFill();
         }
