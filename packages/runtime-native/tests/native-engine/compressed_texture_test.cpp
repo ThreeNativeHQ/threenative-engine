@@ -355,7 +355,8 @@ void finerLevelWritesInPlace() {
         save("committed", rewritten);
     }
 
-    // A late RGBA texture commits atomically as well, even when its rows have to be flipped.
+    // A late RGBA texture has no coarser level to show, so its first frame uploads it whole: it draws its own
+    // pixels at once, never a placeholder, even when its rows have to be flipped.
     auto rgba = std::make_shared<Texture>();
     rgba->width = rgba->height = 2048;
     rgba->generateMipmaps = false;
@@ -371,17 +372,11 @@ void finerLevelWritesInPlace() {
     const uint64_t beforeRgba = renderer.textureUploadBytes();
     const auto beforeCommit = drawn(renderer, events, rgba);
     const uint64_t rgbaFirst = renderer.textureUploadBytes() - beforeRgba;
-    CHECK(rgbaFirst > 0 && rgbaFirst <= 4 * 1024 * 1024);
-    CHECK(renderer.uploadBytesPerFrame() == rgbaFirst && renderer.uploadQueueDepth() == 1);
-    CHECK(beforeCommit.size() == fine.size() && beforeCommit[(4 * 8 + 4) * 4 + 1] > 200);
-    renderer.setPresentationRevealed(false);
-    const auto afterCommit = drawn(renderer, events, rgba);
-    CHECK(afterCommit.size() == fine.size() && afterCommit[(4 * 8 + 4) * 4] > 230 &&
-          afterCommit[(4 * 8 + 4) * 4 + 1] < 25);
-    CHECK(renderer.textureUploadBytes() - beforeRgba == rgba->data.size());
-    CHECK(renderer.uploadBytesPerFrame() == rgba->data.size() - rgbaFirst && renderer.uploadQueueDepth() == 0);
+    CHECK(rgbaFirst == rgba->data.size() && renderer.uploadQueueDepth() == 0);
+    CHECK(beforeCommit.size() == fine.size() && beforeCommit[(4 * 8 + 4) * 4] > 230 &&
+          beforeCommit[(4 * 8 + 4) * 4 + 1] < 25);
 
-    // A pending map of an alpha-tested material samples transparent: a foliage card draws nothing, not a white quad.
+    // An alpha-tested material's first frame draws its own map too: a card never vanishes waiting for it.
     auto masked = std::make_shared<Texture>();
     masked->width = masked->height = 2048;
     masked->generateMipmaps = false;
@@ -389,14 +384,11 @@ void finerLevelWritesInPlace() {
     masked->data.resize(size_t(masked->width) * masked->height * 4, 255);
     masked->needsUpdate();
     renderer.setPresentationRevealed(true);
-    const auto maskedPending = drawn(renderer, events, masked, 0.5f);
-    CHECK(renderer.uploadQueueDepth() == 1);
-    CHECK(maskedPending.size() == fine.size() && maskedPending[(4 * 8 + 4) * 4 + 1] < 25);
-    renderer.setPresentationRevealed(false);
-    (void)drawn(renderer, events, masked, 0.5f);
+    const auto maskedFirst = drawn(renderer, events, masked, 0.5f);
     CHECK(renderer.uploadQueueDepth() == 0);
+    CHECK(maskedFirst.size() == fine.size() && maskedFirst[(4 * 8 + 4) * 4 + 1] > 230);
 
-    // More than four slice buffers are needed. Drain them during play, including a padded row pitch.
+    // A first appearance with a padded row pitch, larger than one frame's budget, still lands whole in its first frame.
     auto padded = std::make_shared<Texture>();
     padded->width = 2050;
     padded->height = 1024;
@@ -411,11 +403,7 @@ void finerLevelWritesInPlace() {
     renderer.setPresentationRevealed(true);
     const uint64_t beforePadded = renderer.textureUploadBytes();
     std::vector<uint8_t> paddedFrame;
-    for (int frame = 0; frame < 16; ++frame) {
-        paddedFrame = drawn(renderer, events, padded);
-        CHECK(renderer.uploadBytesPerFrame() <= 4 * 1024 * 1024);
-        if (renderer.uploadQueueDepth() == 0) break;
-    }
+    paddedFrame = drawn(renderer, events, padded);
     CHECK(renderer.uploadQueueDepth() == 0);
     CHECK(renderer.textureUploadBytes() - beforePadded == padded->data.size());
     CHECK(paddedFrame.size() == fine.size() && paddedFrame[(4 * 8 + 4) * 4] > 230 &&
