@@ -1165,6 +1165,9 @@ export async function startScenes<TState extends Record<string, unknown>, TPhysi
     };
     game.enterScene(scene, ctx);
     timeline.enteredMs ??= now();
+    // The scene's loads are done: what the spawn camera sees refines behind the cover, so a
+    // texture on screen at the reveal is not its mip tail (and exposure meters the real image).
+    ctx.assets.openTextureResidency?.();
     void game.pendingSceneEnter?.catch((error: unknown) => {
       for (const startGate of startGates) startGate.rejectEntered(error);
     });

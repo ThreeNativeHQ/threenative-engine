@@ -155,10 +155,10 @@ const RANGE_HEADER = /^bytes=(\d*)-(\d*)$/u;
  * serve (a list, another unit, a bound past the end). That read goes to the host instead: a server
  * answers it correctly, and a host that ignores `Range` sends the whole file, as it always has.
  */
-function sliceResponse(body: ArrayBuffer, header: string): Response | undefined {
+function sliceResponse(body: ArrayBuffer | Blob, header: string): Response | undefined {
   const match = RANGE_HEADER.exec(header.trim());
   if (match === null) return undefined;
-  const total = body.byteLength;
+  const total = body instanceof Blob ? body.size : body.byteLength;
   const [, first = "", last = ""] = match;
   if (total === 0 || (first === "" && last === "")) return undefined;
   const start = first === "" ? Math.max(0, total - Number(last)) : Number(first);
@@ -631,6 +631,20 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       const pendingWrite = writes.get(key);
       if (pendingWrite !== undefined) await pendingWrite;
       const cache = await openCache();
+      if (cache !== undefined && range !== null) {
+        // A mip read slices the stored body as a Blob: the rest of a multi-MB file stays on disk.
+        try {
+          const hit = await cache.match(url);
+          const blob = await hit?.blob();
+          if (blob !== undefined && blob.size === expected) {
+            touched.add(key);
+            const served = sliceResponse(blob, range);
+            if (served !== undefined) return served;
+          }
+        } catch {
+          // A storage failure falls through to the whole read and then the network.
+        }
+      }
       if (cache !== undefined) {
         try {
           const cached = await readWhole(cache, url, expected, key);
@@ -646,7 +660,8 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       // The bridge normally only reads. When a loader core does not wrap fetches a manifest
       // output the fill has not reached yet, keep it: otherwise the first visit downloads that
       // file twice, once here and once in the fill.
-      if (cache !== undefined && response.ok && !requests.has(key)) {
+      // A 206 is part of the file, never the whole body the cache stores: do not copy it.
+      if (cache !== undefined && response.ok && response.status !== 206 && !requests.has(key)) {
         const copy = response.clone();
         void copy
           .arrayBuffer()

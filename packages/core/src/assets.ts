@@ -351,6 +351,11 @@ export interface IAssetLoader {
   /** Internal render pass: use the submitted camera to refine visible standalone textures. */
   updateTextureMips?(root: Object3D, camera: Camera, height: number): void;
   /**
+   * Internal: the start scene has entered, so the camera pass may refine what the spawn camera sees
+   * behind the cover. A texture on screen at the reveal is then at the detail it is drawn at.
+   */
+  openTextureResidency?(): void;
+  /**
    * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
    * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
    * seeded work that is the same every run, such as placement lists, painted sky pixels or terrain
@@ -1367,12 +1372,18 @@ export function createAssetLoader(
     entry.resident = entry.tail;
   };
   const loadStreamedKtx2 = async (url: string): Promise<Texture> => {
-    const shared = await ktx2Decoder(url);
+    // The decoder's first use imports and probes it: overlap that with the first Range read.
     const opened = textureStream(url);
-    const stream = await opened;
+    const [shared, stream] = await Promise.all([ktx2Decoder(url), opened]);
     let texture = await parseKtx2(shared, stream.file());
     assertAstcTexture(shared, texture, url);
-    if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) return texture;
+    if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) {
+      // Nothing left to read: holding it would keep a second copy of the file for the session.
+      // ponytail: a model image's stream stays until dispose, because the full upgrade reuses it.
+      const key = canonicalUrl(url);
+      if (ktx2Streams.get(key) === opened) ktx2Streams.delete(key);
+      return texture;
+    }
     if (!(texture instanceof CompressedTexture)) {
       texture.dispose();
       const whole = await parseKtx2(
@@ -1582,8 +1593,12 @@ export function createAssetLoader(
             pool.residentBytes += level.byteLength;
             if (entry.resident === entry.levelCount) pool.upgraded += 1;
           }
-          if (texturePoolBytes === undefined && entry.resident === entry.levelCount)
+          if (texturePoolBytes === undefined && entry.resident === entry.levelCount) {
+            // Every level is on the GPU: release the stream, whose body is now the whole file.
             activeMips.delete(entry);
+            for (const copy of liveCopies(entry)) streamedTextures.delete(copy);
+            if (ktx2Streams.get(key) === entry.stream) ktx2Streams.delete(key);
+          }
           reportPool();
         } finally {
           decoded?.dispose();
@@ -1619,7 +1634,7 @@ export function createAssetLoader(
   const scanMips = (root: Object3D, camera: Camera, height: number): void => {
     if (
       activeMips.size === 0 ||
-      revealedAtMs === undefined ||
+      (revealedAtMs === undefined && !residencyOpen) ||
       height <= 0 ||
       performanceNow() < nextMipScan
     )
@@ -1800,6 +1815,7 @@ export function createAssetLoader(
   const warmed = new Set<string>();
   /** When the reveal made the player play; `undefined` until then. */
   let revealedAtMs: number | undefined;
+  let residencyOpen = false;
 
   /**
    * The compiled size of a logical path, or 0 when it is not knowable — no manifest, an external
@@ -2367,6 +2383,9 @@ export function createAssetLoader(
     prefetch: prefetchPaths,
     resolve: async (path) => (await resolveCandidates(path)).urls,
     updateTextureMips: scanMips,
+    openTextureResidency: () => {
+      residencyOpen = true;
+    },
     startBackgroundFill: () => {
       // The reveal is the first moment the network is free and the player is playing, so it is also
       // where a request stops being a load and starts being a pop-in. See `ASSET_LATE_MARKER`.
