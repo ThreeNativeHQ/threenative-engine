@@ -186,6 +186,18 @@ class RenderDatabase {
     void precacheReflections(Renderer& renderer, Object3D& root, Camera& camera, Object3D* targetScene,
                              std::vector<std::shared_ptr<PipelineCompilation>>& compilations);
     std::unordered_map<const void*, ReflectionPass> reflections_;
+    /**
+     * After the reveal, an idle precache of what the scene holds hidden. A game that warms only the subtrees it names
+     * leaves the rest (a floatplane hidden until its launch) to build in the frame that first shows it; Unreal precaches
+     * a primitive when it registers, with no visibility test (UE 5.8.3: Engine/Source/Runtime/Engine/Private/Components/
+     * PrimitiveComponent.cpp:5407). A hidden root compiles once, in a database of its own so the frame's records and
+     * topology stay untouched, and a scan stops at a time budget and resumes the next frame.
+     */
+    void precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera);
+    std::unique_ptr<RenderDatabase> hiddenPrecache_;
+    std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
+    uint64_t hiddenScanVersion_ = ~uint64_t{0};
+    bool hiddenPending_ = false;                    // a budgeted scan left roots for the next frame
     struct ReflectionFilterEntry {
         bool valid = false;
         const void* geometry = nullptr;

@@ -691,6 +691,8 @@ public:
     void deferUncompiledDraws(bool on) { deferUncompiled_ = on; }
     /** Whether the startup cover is gone; a program built behind the cover is precache progress, not late. */
     void setPresentationRevealed(bool on) { revealed_ = on; }
+    /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer (RenderDatabase's idle precache runs then). */
+    bool precachesAfterReveal() const { return deferUncompiled_ && revealed_; }
     /** Pipelines still compiling off the queue: a frame planned while one is pending skipped the draws that need it. */
     size_t pipelinesCompiling() { return pipelines_->pending(); }
     /** The multisampling the game asks for. A traa() effect in the post graph replaces it: see sampleCount(). */
@@ -1440,6 +1442,7 @@ private:
     // see setPresentationRevealed(). Both players announce it when they create the renderer; one nobody announced to
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
+    bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light
