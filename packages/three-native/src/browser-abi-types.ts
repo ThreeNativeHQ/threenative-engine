@@ -400,13 +400,7 @@ export function gltfOf(
       expected: number,
     ): { value: string | Promise<string> };
   };
-  if (
-    begin === undefined ||
-    completion === undefined ||
-    done === undefined ||
-    finish === undefined ||
-    waitAsync === undefined
-  )
+  if (begin === undefined || completion === undefined || done === undefined || finish === undefined)
     return { loadGltf, hasDecodedImage };
   return {
     loadGltf,
@@ -426,10 +420,16 @@ export function gltfOf(
       });
       if (ticket === 0) throw new Error("TN_WASM_GLTF: the engine refused the load");
       if (done(ticket) === 0) {
-        const address = completion(ticket);
-        const words = new Int32Array(abi.HEAPU8.buffer);
-        await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
-        if (done(ticket) === 0) throw new Error("TN_WASM_GLTF: premature completion notification");
+        if (waitAsync === undefined) {
+          // No Atomics.waitAsync (Firefox): poll the ticket; the parse still stays off this thread.
+          while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, 4));
+        } else {
+          const address = completion(ticket);
+          const words = new Int32Array(abi.HEAPU8.buffer);
+          await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
+          if (done(ticket) === 0)
+            throw new Error("TN_WASM_GLTF: premature completion notification");
+        }
       }
       return handles((out, capacity, count, scenes) =>
         finish(context, ticket, out, capacity, count, scenes),
