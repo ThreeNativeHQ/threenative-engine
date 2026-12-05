@@ -1387,17 +1387,17 @@ async function runDesktopOwned(test, bundlePath, result, player, captureRoot) {
   child.stderr?.on("data", (chunk) => { output.stderr += String(chunk); });
   child.on("error", (error) => { output.error = error; });
   try {
-    await waitForNativeMarker(
-      child,
-      output,
-      `TN_CONFORMANCE_READY:${test.id}`,
-      Number(process.env.TN_PARITY_OWNED_READY_MS ?? 120_000),
-      "[ThreeNative conformance] failed:",
-    );
-    // A player with a mailbox holds its loop until the runner's first request, then steps only when
-    // asked, so the settle below drew no frame and the capture was the first one (a post chain whose
-    // passes fill on later frames read as missing). Attach on the wall clock, as a game runs.
-    await attachNativeWallClock(child, mailboxRoot, 30_000);
+    // The mailbox holds the frame loop, including timers a scene can await before reporting ready.
+    await Promise.all([
+      waitForNativeMarker(
+        child,
+        output,
+        `TN_CONFORMANCE_READY:${test.id}`,
+        Number(process.env.TN_PARITY_OWNED_READY_MS ?? 120_000),
+        "[ThreeNative conformance] failed:",
+      ),
+      attachNativeWallClock(child, mailboxRoot, 30_000),
+    ]);
     // A proof marker follows the fixture's actual rendered-frame observation, not startup or elapsed time.
     if (test.completionMarker !== undefined)
       await waitForNativeMarker(child, output, test.completionMarker,
