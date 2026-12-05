@@ -43,7 +43,7 @@ An independent read-only review (Gemini 4 Neon High, 2026-12-05) named both and 
 ## Acceptance Criteria
 
 - [x] AC-1 [local]: A scene with a hidden mesh and a 3-level LOD builds every program during `compileAsync`, and its first real frame after the reveal builds none. proof: C++ renderer test in `packages/runtime-native/tests/` — Evidence: Phase 1 box.
-- [ ] AC-2 [local]: After the reveal, a first-use shadow caster compiles its depth pipeline off the frame (deferred), not in the draw. proof: C++ renderer test — Evidence: pending.
+- [x] AC-2 [local]: After the reveal, a first-use shadow caster compiles its depth pipeline off the frame (deferred), not in the draw. proof: C++ renderer test — Evidence: Phase 2 box.
 - [ ] AC-3 [local]: Midway in Chrome on the RTX 2080 logs 0 `TN_PROGRAM_LATE` (was 10) and fewer post-reveal hitches over 50 ms than the paired control, with at least 2 runs per arm. proof: Midway A/B probe with `?tnDebug=1` — Evidence: pending.
 
 ## Integration Ledger
@@ -61,9 +61,9 @@ An independent read-only review (Gemini 4 Neon High, 2026-12-05) named both and 
 - [x] Hidden and inactive-LOD programs build during `compileAsync`, and the next frame builds none — proof: C++ renderer test, red before the fix — covers AC-1. Result: `tn-native-engine-render-database-test precache_covers_hidden_objects_and_every_lod_level`: red before the fix (2 programs precached, 3 late), green after (5 precached, 0 late), exit 0; 2026-12-05, Linux, RTX 2080 headless Dawn, worktree on d6cb74348 plus this diff. Suites render-database (166 cases), renderer (71) and renderer-caches (19) pass except `skinned_palettes_share_by_bytes` and `main_instance_frustum_cull`, which fail identically without the fix.
 
 #### Phase 2: Shadow depth pipelines defer after the reveal
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/renderer_frame.cpp` (shadow pipeline call sites), a renderer test
-- [ ] A first-use shadow caster after the reveal defers its pipeline — proof: C++ renderer test, red before the fix — covers AC-2.
+- [x] A first-use shadow caster after the reveal defers its pipeline — proof: C++ renderer test, red before the fix — covers AC-2. Result: `tn-native-engine-render-database-test shadow_depth_pipeline_defers_after_reveal`: red before the fix (1 sync pipeline create and 1 shadow draw in the first caster frame; CHECKs `syncCreates == 0`, `firstShadowDraws == 0` fail), green after (0 and 0, and the shadow draw returns once the pipeline lands), 2026-12-05, Linux, headless Dawn, rebased on bb6f5804d (#877). Suites render-database (167 cases), renderer (72) and renderer-caches (19) pass except `skinned_palettes_share_by_bytes` and `main_instance_frustum_cull`, which fail identically without the change. Sites: the per-page and batched shadow depth draws (`renderer_frame.cpp`, was `pipelines_->get`) use `getOrDefer` once `deferUncompiled_` is on; a virtual map invalidates the skipped caster's bounds so its static pages redraw with it. Unreal skips a draw whose PSO is still precaching (UE 5.8.3: Engine/Source/Runtime/Renderer/Private/MeshPassProcessor.cpp:1291). The group-row pipeline lookup keeps `get`: its members resolved the same pipeline first.
 - [ ] Visual judge: Midway title and flight frames before and after show no shadow regression — proof: headed WebGPU captures, 2 runs per arm, fresh judge subagent returns NEUTRAL or IMPROVEMENT.
 
 #### Phase 3: Midway proof
