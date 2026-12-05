@@ -465,7 +465,7 @@ function resolvePath(basePath: string, path: string): string {
  * documented no-manifest case and resolves to `undefined`. Anything that *is* served must be a
  * valid version-1 manifest; anything else throws.
  */
-async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+async function fetchManifest(url: string): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(url);
@@ -474,16 +474,40 @@ async function readManifest(url: string): Promise<IAssetManifest | undefined> {
   }
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`Failed to load asset manifest '${url}': ${response.status}.`);
-  // SPA dev servers commonly return the app shell with status 200 for an unknown asset path.
-  // That response is the same as a missing manifest, not a malformed manifest supplied by the
-  // asset pipeline.
+  // A dev server may answer a missing manifest with the SPA shell.
   if (response.headers.get("content-type")?.toLowerCase().includes("text/html") === true)
     return undefined;
-  let parsed: unknown;
   try {
-    parsed = await response.json();
+    return await response.json();
   } catch {
     throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+  }
+}
+
+function embeddedManifest(url: string): string | undefined {
+  const { __THREENATIVE_ASSET_MANIFEST__: contents, __THREENATIVE_ASSET_MANIFEST_HREF__: href } =
+    globalThis as Record<string, unknown>;
+  if (typeof contents !== "string" || typeof href !== "string") return undefined;
+  try {
+    // The worker's Request also resolves against the page URL.
+    return new Request(url).url === new Request(href).url ? contents : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+  const contents = embeddedManifest(url);
+  let parsed: unknown;
+  if (contents === undefined) {
+    parsed = await fetchManifest(url);
+    if (parsed === undefined) return undefined;
+  } else {
+    try {
+      parsed = JSON.parse(contents);
+    } catch {
+      throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+    }
   }
   if (!isRecord(parsed) || parsed.version !== MANIFEST_VERSION || !isRecord(parsed.entries)) {
     throw new Error(

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
 import { type IWebEnginePlugin, WEB_ENGINE_ID, createWebEnginePlugin } from "./web-engine.js";
@@ -207,6 +207,17 @@ export interface IBundleFile {
   readonly fileName: string;
   readonly type: string;
   readonly moduleIds?: readonly string[];
+  readonly source?: string | Uint8Array;
+}
+
+const INLINE_MANIFEST_BYTES = 64 * 1024;
+
+function readPublicManifest(publicDir: string | false, serve: boolean): boolean | string {
+  if (publicDir === false || process.env.THREENATIVE_NATIVE_BUNDLE !== undefined) return false;
+  const file = path.join(publicDir, "assets.manifest.json");
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (stat?.isFile() !== true) return false;
+  return !serve && stat.size <= INLINE_MANIFEST_BYTES ? readFileSync(file, "utf8") : true;
 }
 
 /**
@@ -222,7 +233,7 @@ export function withEnginePreload(
   html: string,
   bundle: Readonly<Record<string, IBundleFile>> | undefined,
   threaded: boolean,
-  publicManifest = false,
+  publicManifest: boolean | string = false,
 ): string {
   const files = Object.values(bundle ?? {});
   const entry = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]*)"/iu.exec(html)?.[1];
@@ -232,9 +243,21 @@ export function withEnginePreload(
       ? "./"
       : entry.slice(0, entry.length - entryFile.fileName.length);
   const manifest = "assets.manifest.json";
+  const manifestFile = files.find((file) => file.fileName === manifest);
+  const manifestSource = typeof publicManifest === "string" ? publicManifest : manifestFile?.source;
+  const contents =
+    manifestSource instanceof Uint8Array && manifestSource.byteLength <= INLINE_MANIFEST_BYTES
+      ? Buffer.from(manifestSource).toString("utf8")
+      : manifestSource;
+  const quote = (value: string | undefined) =>
+    JSON.stringify(value ?? null).replaceAll("<", "\\u003c");
   let preloaded = html;
-  if (publicManifest || files.some((file) => file.fileName === manifest)) {
-    const hint = `<link rel="preload" href="${htmlAttribute(base + manifest)}" as="fetch" crossorigin>`;
+  if (publicManifest !== false || manifestFile !== undefined) {
+    const file = base + manifest;
+    const hint =
+      typeof contents === "string" && Buffer.byteLength(contents) <= INLINE_MANIFEST_BYTES
+        ? `<script>globalThis.__THREENATIVE_ASSET_MANIFEST__=${quote(contents)};globalThis.__THREENATIVE_ASSET_MANIFEST_HREF__=${quote(file)};</script>`
+        : `<link rel="preload" href="${htmlAttribute(file)}" as="fetch" crossorigin>`;
     preloaded = html.replace(/<head\b[^>]*>/iu, (tag) => `${tag}\n    ${hint}`);
   }
   if (entryFile === undefined) return preloaded;
@@ -253,8 +276,6 @@ export function withEnginePreload(
       file.type === "chunk" &&
       file.moduleIds?.some((id) => id.includes("/@dimforge/rapier3d")) === true,
   );
-  const quote = (value: string | undefined) =>
-    JSON.stringify(value ?? null).replaceAll("<", "\\u003c");
   const script = `<script>(() => {
   if (globalThis.navigator && !("gpu" in globalThis.navigator)) return;
   const link = (rel, href, as) => {
@@ -313,7 +334,9 @@ function relativeLuminance(color: string): number {
 /** Paint before the game module, then let the game or its worker host update the progress. */
 export function withBootSplash(
   html: string,
-  config: Pick<IResolvedThreeNativeConfig, "app" | "bootSplash">,
+  config: Pick<IResolvedThreeNativeConfig, "bootSplash"> & {
+    readonly app: Pick<IResolvedThreeNativeConfig["app"], "name">;
+  },
   bundle?: Readonly<Record<string, IBundleFile>>,
 ): string {
   if (!hasGamePageEntry(html, bundle) || !/<body\b/iu.test(html)) return html;
@@ -525,9 +548,7 @@ export function createWebBrandPlugin(): IWebBrandVitePlugin {
         isolated,
         context?.bundle,
         threaded,
-        process.env.THREENATIVE_NATIVE_BUNDLE === undefined &&
-          publicDir !== false &&
-          existsSync(path.join(publicDir, "assets.manifest.json")),
+        readPublicManifest(publicDir, serve),
       );
     },
     // Every page links the manifest, and only a build emits it: in dev Vite would answer the link

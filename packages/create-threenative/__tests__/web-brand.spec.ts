@@ -489,6 +489,23 @@ describe("web branding adapter", () => {
     expect(linked.indexOf('as="fetch"')).toBeLessThan(linked.indexOf('type="module"'));
   });
 
+  it("embeds a small cooked manifest before the game module and escapes script markup", () => {
+    const page = '<head><script type="module" src="/game/assets/index-A1.js"></script></head>';
+    const bundle = { entry: { fileName: "assets/index-A1.js", type: "chunk" } };
+    const manifest = JSON.stringify({ version: 1, entries: { "</script>$&": {} } });
+    const html = withEnginePreload(page, bundle, false, manifest);
+    const source = html.match(/<script>(.*?)<\/script>/u)?.[1];
+    expect(source).toBeDefined();
+    const parsed = new Function("globalThis", `${source}; return globalThis;`)({});
+    expect(parsed.__THREENATIVE_ASSET_MANIFEST__).toBe(manifest);
+    expect(parsed.__THREENATIVE_ASSET_MANIFEST_HREF__).toBe("/game/assets.manifest.json");
+    expect(html).not.toContain('as="fetch"');
+    expect(html.indexOf("__THREENATIVE_ASSET_MANIFEST__")).toBeLessThan(
+      html.indexOf('type="module"'),
+    );
+    expect(withEnginePreload(page, bundle, false, "é".repeat(32769))).toContain('as="fetch"');
+  });
+
   it("leaves pages without a recognized game entry alone (PRD-962)", () => {
     const brand = { app: { name: "Branded Quest" }, bootSplash: { backgroundColor: "#0d1b2a" } };
     for (const page of [
