@@ -561,7 +561,9 @@ void Renderer::outputPass(WGPUCommandEncoder encoder, WGPUTextureView present, W
 
 namespace {
 uint32_t sceneTexelBytes(WGPUTextureFormat format) {
-    return format == WGPUTextureFormat_RGBA32Float ? 16u
+    return format == WGPUTextureFormat_RGBA8Unorm ? 4u
+         : format == WGPUTextureFormat_RG8Unorm    ? 2u
+         : format == WGPUTextureFormat_RGBA32Float ? 16u
          : format == WGPUTextureFormat_RG32Float  ? 8u
          : format == WGPUTextureFormat_RG16Float  ? 4u : 8u;
 }
