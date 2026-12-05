@@ -17,6 +17,7 @@
 #include <vector>
 #include <thread>
 #include <chrono>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 
@@ -122,6 +123,12 @@ WGPUBool wgpuDevicePoll(WGPUDevice device, WGPUBool wait, WGPUWrappedSubmissionI
 
 namespace mystral {
 namespace webgpu {
+
+namespace {
+std::atomic<uint64_t> uncapturedErrors{0};
+}
+
+uint64_t Context::uncapturedErrorCount() { return uncapturedErrors.load(std::memory_order_relaxed); }
 
 #if defined(MYSTRAL_WEBGPU_WGPU) || defined(MYSTRAL_WEBGPU_DAWN)
 static bool linearSurfaceRequested() {
@@ -272,6 +279,7 @@ static void onDeviceRequestEnded(WGPURequestDeviceStatus status, WGPUDevice devi
 }
 
 static void onDeviceError(WGPUDevice const* device, WGPUErrorType type, WGPUStringView message, void* userdata1, void* userdata2) {
+    if (type != WGPUErrorType_NoError) uncapturedErrors.fetch_add(1, std::memory_order_relaxed);
     const char* typeStr = "Unknown";
     switch (type) {
         case WGPUErrorType_NoError: typeStr = "NoError"; break;
@@ -326,6 +334,7 @@ static void onDeviceRequestEnded(WGPURequestDeviceStatus status, WGPUDevice devi
 }
 
 static void onDeviceError(WGPUErrorType type, char const* message, void* userdata) {
+    if (type != WGPUErrorType_NoError) uncapturedErrors.fetch_add(1, std::memory_order_relaxed);
     const char* typeStr = "Unknown";
     switch (type) {
         case WGPUErrorType_NoError: typeStr = "NoError"; break;

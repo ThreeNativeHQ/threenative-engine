@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "adapters/v8/adapter.h"
+#include "mystral/webgpu/context.h"
 #include "engine/abi/abi_internal.h"
 #include "engine/inspect/endpoint.h"
 #include "engine/player/gamepads.h"
@@ -882,6 +883,7 @@ void V8Game::renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "drawCalls"), v8::Number::New(isolate, game.drawCalls_)).Check();
     record->Set(ctx, v8str(isolate, "triangles"), v8::Number::New(isolate, static_cast<double>(game.triangles_))).Check();
     record->Set(ctx, v8str(isolate, "pipelineCompiles"), v8::Number::New(isolate, static_cast<double>(game.pipelineCompiles_))).Check();
+    record->Set(ctx, v8str(isolate, "gpuDeviceErrors"), v8::Number::New(isolate, double(mystral::webgpu::Context::uncapturedErrorCount()))).Check();
     if (game.renderer_ && game.hasFrameStats_) {
         record->Set(ctx, v8str(isolate, "uploadQueueDepth"), v8::Number::New(isolate, double(game.renderer_->uploadQueueDepth()))).Check();
         record->Set(ctx, v8str(isolate, "uploadBytesPerFrame"), v8::Number::New(isolate, double(game.renderer_->uploadBytesPerFrame()))).Check();

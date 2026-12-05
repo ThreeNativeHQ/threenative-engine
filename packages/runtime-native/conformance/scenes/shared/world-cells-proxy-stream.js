@@ -54,15 +54,51 @@ export function createWorldCellsProxyData() {
   };
 }
 
+function observeFrames(renderer, dimensions) {
+  const host = globalThis.tn;
+  if (globalThis.__TN_CONFORMANCE_TARGET__ === "native" && typeof host?.stagedDrawFrame === "function") {
+    let readbacks = 0;
+    return {
+      async draw(scene, camera) {
+        const before = host.stagedDrawFrame();
+        renderer.render(scene, camera);
+        // V8 publishes the scene during JS and draws it after the callback. Capture only a newer frame.
+        for (let frame = 0; frame < 180 && host.stagedDrawFrame() <= before; frame++)
+          await new Promise(requestAnimationFrame);
+        assertCondition(host.stagedDrawFrame() > before, "native world frame was not drawn");
+        const pixels = await host.readFrame();
+        assertCondition(pixels?.length === dimensions.width * dimensions.height * 4, "native world readback missing");
+        readbacks++;
+      },
+      async finish() {
+        const errors = host.renderInfo().gpuDeviceErrors;
+        assertCondition(readbacks > 0 && errors === 0, `native GPU observation failed: readbacks=${readbacks} errors=${errors}`);
+        console.info(`TN_WORLD_PROXY_GPU readbacks=${readbacks} errors=${errors}`);
+        return null;
+      },
+    };
+  }
+  const device = renderer.raw.backend?.device;
+  assertGpuValidationApi(device);
+  assertCondition(typeof device.queue?.onSubmittedWorkDone === "function", "GPU queue missing");
+  device.pushErrorScope("validation");
+  return {
+    async draw(scene, camera, stage) {
+      renderer.render(scene, camera);
+      const completion = device.queue.onSubmittedWorkDone();
+      assertSubmittedWorkPromise(completion, stage);
+      await completion;
+    },
+    finish: () => device.popErrorScope(),
+  };
+}
+
 export async function startScene(canvas, dimensions, editedData) {
   const renderer = await createRenderer({
     canvas, antialias: false, preferWebGPU: true, pixelRatio: 1, pipelineCensus: false,
   });
   renderer.setSize(dimensions.width, dimensions.height, false);
-  const device = renderer.raw.backend?.device;
-  assertGpuValidationApi(device);
-  assertCondition(typeof device.queue?.onSubmittedWorkDone === "function", "GPU queue missing");
-  device.pushErrorScope("validation");
+  const gpu = observeFrames(renderer, dimensions);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x18202f);
@@ -95,10 +131,7 @@ export async function startScene(canvas, dimensions, editedData) {
     for (let frame = 0; frame < 180; frame++) {
       camera.updateMatrixWorld(true);
       world.update(renderer, camera);
-      renderer.render(scene, camera);
-      const completion = device.queue.onSubmittedWorkDone();
-      assertSubmittedWorkPromise(completion, "world-cell-render");
-      await completion;
+      await gpu.draw(scene, camera, "world-cell-render");
       const stats = world.stats();
       if (stats.residentKeys.includes(`${(x - 8) / 32}:0`) && stats.instances > 0 &&
         (editedData && x === 8 ? stats.loadedCells > 0 : stats.hlod.active > 0)) {
@@ -113,10 +146,7 @@ export async function startScene(canvas, dimensions, editedData) {
     camera.updateMatrixWorld(true);
     world.update(renderer, camera);
     assertCondition(world.stats().hlod.active === 0, "near detail did not replace proxy");
-    renderer.render(scene, camera);
-    const completion = device.queue.onSubmittedWorkDone();
-    assertSubmittedWorkPromise(completion, "near-detail-render");
-    await completion;
+    await gpu.draw(scene, camera, "near-detail-render");
     if (editedData) {
       const positions = [];
       world.updateMatrixWorld(true);
@@ -132,7 +162,7 @@ export async function startScene(canvas, dimensions, editedData) {
       observations[visit].positions = positions;
     }
   }
-  const validationError = await device.popErrorScope();
+  const validationError = await gpu.finish();
   if (!editedData) assertWorldCellsProxyProof(observations, validationError);
   function frame() {
     renderer.render(scene, camera);
