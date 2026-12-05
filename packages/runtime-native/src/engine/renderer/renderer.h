@@ -1437,7 +1437,9 @@ private:
     // compiled for one layout serves them all only if the layout handles are the same too.
     std::shared_ptr<PipelineCache> pipelines_;
     bool deferUncompiled_ = false;  // see deferUncompiledDraws(); a sibling() keeps three's draw-time compile
-    bool revealed_ = true;  // see setPresentationRevealed(); hosts that never hold start revealed
+    // see setPresentationRevealed(). Both players announce it when they create the renderer; one nobody announced to
+    // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
+    bool revealed_ = false;
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light

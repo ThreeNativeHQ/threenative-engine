@@ -219,6 +219,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         tn_native_engine_test(tn-native-engine-compressed-texture-test tests/native-engine/compressed_texture_test.cpp
             native_engine_compressed_texture_bc7=bc7_draws
             native_engine_compressed_texture_refused=bc7_refused_without_feature
+            native_engine_compressed_texture_unannounced_uploads_whole=unannounced_renderer_uploads_whole
             native_engine_compressed_texture_finer_level=finer_level_writes_in_place
             native_engine_compressed_texture_invalid_descriptors=invalid_descriptors)
         # Native pipeline workers can return an error handle and report validation separately.
