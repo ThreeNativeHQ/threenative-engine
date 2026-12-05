@@ -232,11 +232,12 @@ export function withEnginePreload(
       ? "./"
       : entry.slice(0, entry.length - entryFile.fileName.length);
   const manifest = "assets.manifest.json";
+  let preloaded = html;
   if (publicManifest || files.some((file) => file.fileName === manifest)) {
     const hint = `<link rel="preload" href="${htmlAttribute(base + manifest)}" as="fetch" crossorigin>`;
-    html = html.replace(/<head\b[^>]*>/iu, (tag) => `${tag}\n    ${hint}`);
+    preloaded = html.replace(/<head\b[^>]*>/iu, (tag) => `${tag}\n    ${hint}`);
   }
-  if (entryFile === undefined) return html;
+  if (entryFile === undefined) return preloaded;
   const href = (test: (file: IBundleFile) => boolean): string | undefined => {
     const found = files.find(test);
     return found === undefined ? undefined : base + found.fileName;
@@ -246,7 +247,7 @@ export function withEnginePreload(
     /tn-native-engine-web-(?!threads-)[^/]*\.wasm$/u.test(file.fileName),
   );
   const wasm = threaded ? threads : plain;
-  if (wasm === undefined) return html;
+  if (wasm === undefined) return preloaded;
   const rapier = href(
     (file) =>
       file.type === "chunk" &&
@@ -272,7 +273,7 @@ export function withEnginePreload(
     if (rapier !== null) link("modulepreload", rapier);
   };
 })();</script>`;
-  return html.replace(/<script/iu, `${script}\n    <script`);
+  return preloaded.replace(/<script/iu, `${script}\n    <script`);
 }
 
 /** Vite's output chunk is named after the HTML, so also check the source modules it bundled. */

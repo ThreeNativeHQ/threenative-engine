@@ -242,7 +242,7 @@
         "@threenative/core#ClusteredMesh": "export class ClusteredMesh extends Mesh { … }",
         "@threenative/core#ComputeDrivenRegistry": "export class ComputeDrivenRegistry { … }",
         "@threenative/core#counterDeviceOf": "export function counterDeviceOf(raw: unknown): unknown { … }",
-        "@threenative/core#createAssetLoader": "export function createAssetLoader(options: IAssetLoaderOptions = { … }",
+        "@threenative/core#createAssetLoader": "export function createAssetLoader( options: IAssetLoaderOptions = { … }",
         "@threenative/core#createPipelineCensus": "export function createPipelineCensus(options: IPipelineCensusOptions): PipelineCensus { … }",
         "@threenative/core#createRandom": "export function createRandom(seed?: number): IRandom { … }",
         "@threenative/core#createReplayDriver": "export function createReplayDriver( recording: Recording, target: EventTarget, pointerTarget = target, ) { … }",
