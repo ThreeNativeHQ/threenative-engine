@@ -10888,6 +10888,100 @@ void shadowDepthPipelineDefersAfterReveal() {
     CHECK(renderer.diagnostics().empty());
 }
 
+// PRD-965: a virtual shadow map keeps its static pages, so a caster whose depth pipeline is still compiling would
+// stay missing from them after the pipeline lands. The skipped draw invalidates the caster's bounds, so the pages
+// redraw with it. The box's double-sided depth pipeline is new, the floor's front-sided one is not.
+void virtualShadowCasterReturnsAfterItsPipelineLands() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(96, 96);
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    OrthographicCamera camera(-2, 2, 2, -2, 0.1, 20);
+    camera.position.set(0, 10, 0.001);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 3};
+    sun.position.set(3, 3, 0);
+    sun.setCastShadow(true);
+    sun.shadow.camera->setLayerMask(double((1 << 0) | (1 << 2)));
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8}; atlas.mapSize = 512; atlas.pageTexels = 128;
+    atlas.lightDistance = 20; atlas.depthRange = 40;
+    sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    scene.add(sun);
+    Mesh floor{makeBoxGeometry(6, 0.2, 6), std::make_shared<Material>(MaterialType::Standard)};
+    floor.position.y = -0.1;
+    floor.setCastShadow(true);
+    floor.setReceiveShadow(true);
+    scene.add(floor);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    const bool debugWasEnabled = waste::debugEnabled();
+    waste::setDebugEnabled(true);
+    const auto frame = [&] {
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera);
+        renderer.poll();
+        events.drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    // Frames until a frame defers nothing: every pipeline the scene needs has landed.
+    const auto settle = [&] {
+        for (int i = 0; i < 400; ++i) {
+            const uint64_t deferred = waste::counters().pipelineDeferredDraws.load();
+            frame();
+            if (i > 0 && waste::counters().pipelineDeferredDraws.load() == deferred) return;
+        }
+        CHECK(false);
+    };
+    const auto litness = [&] {
+        for (int i = 0; i < 3; ++i) frame();
+        std::vector<uint8_t> pixels;
+        bool read = false;
+        renderer.readPixels([&](GpuStatus status, std::vector<uint8_t> px) {
+            if (status == GpuStatus::Ok) pixels = std::move(px);
+            read = true;
+        });
+        for (int i = 0; i < 5000 && !read; ++i) {
+            renderer.poll();
+            events.drain();
+            if (!read) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(pixels.size() == size_t{96} * 96 * 4);
+        double sum = 0;
+        int count = 0;
+        for (int y = 40; y < 56; ++y)  // the floor at x -0.5 .. 0.3, z -0.3 .. 0.3, where the box's shadow falls
+            for (int x = 36; x < 55; ++x, ++count) sum += pixels[(size_t(y) * 96 + size_t(x)) * 4];
+        return pixels.size() == size_t{96} * 96 * 4 ? sum / count : 0.0;
+    };
+    settle();
+    const double open = litness();
+    // The box is on layer 2, out of the camera's view: only its shadow reaches the pixels.
+    auto material = std::make_shared<Material>(MaterialType::Standard);
+    material->side = Side::Double;
+    Mesh box{makeBoxGeometry(1, 2, 1), material};
+    box.position.set(1.5, 1, 0);
+    box.setCastShadow(true);
+    box.setLayer(2);
+    scene.add(box);
+    const uint64_t deferredBefore = waste::counters().pipelineDeferredDraws.load();
+    frame();
+    const uint64_t deferredDraws = waste::counters().pipelineDeferredDraws.load() - deferredBefore;
+    settle();
+    const double shadowed = litness();
+    waste::setDebugEnabled(debugWasEnabled);
+    std::printf("virtual shadow defer: %llu deferred draw(s) in the caster's first frame; floor %.1f lit, %.1f with the caster\n",
+                (unsigned long long)deferredDraws, open, shadowed);
+    CHECK(open > 32);
+    CHECK(deferredDraws > 0);          // the caster's depth pipeline was deferred
+    CHECK(shadowed < open * 0.6);      // and its static pages redrew with it once the pipeline landed
+    CHECK(renderer.diagnostics().empty());
+}
+
 // FM1 review: the material half of a draw is held while its signature and geometry revision hold, so two
 // writes that move neither must still reach the pixels. (1) A normalized byte colour attribute reaches the
 // draw as a converted float copy, and `setNeedsUpdate` replaces that copy without a geometry revision.
@@ -12288,7 +12382,7 @@ TN_TEST_MAIN({"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parit
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
+             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
 
 
 
