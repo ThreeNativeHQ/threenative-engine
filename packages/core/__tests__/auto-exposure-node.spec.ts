@@ -147,7 +147,7 @@ describe("GPU exposure lifecycle", () => {
     }) as unknown as HTMLCanvasElement;
     const startup = { worldSubmissions: 12, shadowInputsReady: true };
     Object.assign(renderer, { domElement: canvas, setSize: vi.fn(), setPresentationHeld: vi.fn() });
-    Object.assign(renderer.info.engine ?? {}, { startup });
+    Object.assign((renderer.info as { engine?: object }).engine ?? {}, { startup });
     const wrapped = await createRenderer({
       canvas,
       preferWebGPU: false,

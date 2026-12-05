@@ -1722,7 +1722,10 @@ describe("IGame", () => {
           const raw = base.webgl2Factory();
           return {
             ...raw,
-            info: { ...raw.info, engine: { startup: { failure: "TN_TEST_DEVICE_LOST" } } },
+            info: {
+              ...(raw as { info?: object }).info,
+              engine: { startup: { failure: "TN_TEST_DEVICE_LOST" } },
+            },
           };
         },
       },
