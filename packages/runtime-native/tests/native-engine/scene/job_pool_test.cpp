@@ -62,8 +62,7 @@ void forEachOnce() {
             }
         }
     }
-    // Two callers at once: the second runs its items inline, and each item still runs once. A build
-    // without threads has no second caller to start.
+    // Two callers can share workers without dropping or duplicating any item.
     if constexpr (kThreaded) {
         JobPool pool(3);
         std::atomic<uint32_t> first{0}, second{0};
@@ -74,6 +73,28 @@ void forEachOnce() {
         other.join();
         CHECK(first.load() == 200u * 256u);
         CHECK(second.load() == 200u * 256u);
+
+        std::atomic<bool> firstStarted{false}, secondFinished{false}, secondFailed{false};
+        const uint64_t runsBefore = JobPool::runs();
+        std::thread overlapping([&] {
+            while (!firstStarted.load()) std::this_thread::yield();
+            try {
+                pool.forEach(8, [](uint32_t index) {
+                    if (index == 1) throw std::runtime_error("second job");
+                });
+            } catch (const std::runtime_error& error) {
+                secondFailed.store(std::string_view(error.what()) == "second job");
+            }
+            secondFinished.store(true);
+        });
+        pool.forEach(8, [&](uint32_t index) {
+            if (index != 0) return;
+            firstStarted.store(true);
+            while (!secondFinished.load()) std::this_thread::yield();
+        });
+        overlapping.join();
+        CHECK(JobPool::runs() - runsBefore == 2);
+        CHECK(secondFailed.load());
     }
     std::printf("job pool: every item ran once at 0, 1, 8 and 16 workers, 500 rounds; two callers at once\n");
 }
