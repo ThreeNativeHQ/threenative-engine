@@ -82,6 +82,7 @@ export const WEB_FRAME_FIELD = {
   prepassDraws: 90,
   uploadQueueDepth: 91,
   uploadBytesPerFrame: 92,
+  virtualShadowRenderedLevels: 93,
 } as const;
 
 export type WebFrameField = (typeof WEB_FRAME_FIELD)[keyof typeof WEB_FRAME_FIELD];

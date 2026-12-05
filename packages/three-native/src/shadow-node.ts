@@ -54,17 +54,20 @@ function walkStillCurrent(node: ShadowBaseNode, root: IShadowObject): boolean {
 }
 /**
  * Core's VirtualShadowNode counts frames in updateBefore, which the engine never runs, so the engine reports each world
- * render here: `pending` (web frame field 88, from the frame snapshot) is the levels its clipmaps still owe a render (`deferred`), -1 when there is no virtual shadow.
+ * render here with the number of static levels it rendered and the levels still owed (`deferred`).
  * ponytail: one total for every node, exact for the one sun a game has; per light when a game has two.
  */
-export function reportVirtualShadowFrame(pending: number): void {
+export function reportVirtualShadowFrame(pending: number, rendered: number): void {
   if (installed.size === 0 || pending < 0) return;
   for (const node of installed) {
-    const stats = (node as { stats?: { frame: number; held: number; deferred: number } }).stats;
+    const stats = (
+      node as { stats?: { frame: number; held: number; deferred: number; rendered: number } }
+    ).stats;
     if (node.disposed || stats === undefined) continue;
     stats.frame += 1;
     stats.held = 0;
     stats.deferred = pending;
+    if (Number.isFinite(rendered)) stats.rendered = rendered;
     (node as IBridgeSlots)[settledKey] = pending === 0;
   }
 }

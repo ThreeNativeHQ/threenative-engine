@@ -141,7 +141,11 @@ it.each([true, false])(
         return supported ? uploads.uploadBytesPerFrame : Number.NaN;
       return 0;
     });
-    const renderer = new Renderer({ canvas });
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      info: { engine: { textureUploads?: typeof uploads } };
+    };
     await renderer.init();
     renderer.render(scene, camera);
     expect(renderer.info.engine.textureUploads).toEqual(supported ? uploads : undefined);

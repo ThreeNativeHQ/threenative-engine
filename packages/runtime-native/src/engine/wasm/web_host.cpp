@@ -1499,6 +1499,7 @@ extern "C" double tnw_web_frame(int field) {
         // PRD-762: the levels the virtual shadows still owe a render after the last one, -1 with none. Core's
         // VirtualShadowNode reads it as `deferred`, so a game waiting for its shadow to cover new terrain sees it settle.
         case TN_WEB_FRAME_VIRTUAL_SHADOW_PENDING_LEVELS: return double(renderer->virtualShadowPendingLevels());
+        case TN_WEB_FRAME_VIRTUAL_SHADOW_RENDERED_LEVELS: return double(renderer->lastFrame().virtualShadowRenderedLevels);
         case TN_WEB_FRAME_CPU_METERS_ACTIVE: return Renderer::cpuMeters() ? 1 : 0;  // the stage meters on (the page lists the totals only while they run)
         // 78: the address of the array above, as a number; the page reads 18 doubles from it after each render.
         case TN_WEB_FRAME_STAGE_TOTALS_ADDRESS: return double(reinterpret_cast<uintptr_t>(stageTotals));

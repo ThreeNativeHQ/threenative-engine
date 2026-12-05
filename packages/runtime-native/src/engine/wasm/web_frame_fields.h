@@ -84,6 +84,7 @@ enum TnWebFrameField : int {
     TN_WEB_FRAME_PREPASS_DRAWS = 90,
     TN_WEB_FRAME_UPLOAD_QUEUE_DEPTH = 91,
     TN_WEB_FRAME_UPLOAD_BYTES_PER_FRAME = 92,
+    TN_WEB_FRAME_VIRTUAL_SHADOW_RENDERED_LEVELS = 93,
 };
 
 /// Whether `field` is one this table answers. The host asks before it touches the renderer, so an
@@ -169,6 +170,7 @@ constexpr bool tn_is_web_frame_field(int field) {
         case TN_WEB_FRAME_PREPASS_DRAWS: return true;
         case TN_WEB_FRAME_UPLOAD_QUEUE_DEPTH: return true;
         case TN_WEB_FRAME_UPLOAD_BYTES_PER_FRAME: return true;
+        case TN_WEB_FRAME_VIRTUAL_SHADOW_RENDERED_LEVELS: return true;
         default: return false;
     }
 }

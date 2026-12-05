@@ -751,6 +751,7 @@ export function defineWebRenderer(
       if (!this.#overlay)
         reportVirtualShadowFrame(
           frameField(heap, block, WEB_FRAME_FIELD.virtualShadowPendingLevels),
+          frameField(heap, block, WEB_FRAME_FIELD.virtualShadowRenderedLevels),
         );
       if (
         this.#bakingEnvironment !== undefined &&

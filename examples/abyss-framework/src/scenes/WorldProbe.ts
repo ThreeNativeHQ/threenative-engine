@@ -277,7 +277,8 @@ export class WorldProbe extends Scene<WorldState> {
     this.#maxResident = Math.max(this.#maxResident, stats.residentCells);
     // Cumulative, because the per-frame counter reads zero on any frame the node had nothing to do.
     const shadow = this.#shadow?.stats;
-    if (shadow === undefined) return;
+    if (shadow === undefined || shadow.frame === this.#lastShadowFrame) return;
+    this.#lastShadowFrame = shadow.frame;
     if (shadow.deferred > 0) this.#shadowDeferrals += 1;
     this.#shadowRenders += shadow.rendered;
     if (shadow.autoMovers > 0 && this.#rendersAtFirstMover < 0) {
@@ -286,6 +287,7 @@ export class WorldProbe extends Scene<WorldState> {
     this.#peakAutoMovers = Math.max(this.#peakAutoMovers, shadow.autoMovers);
   }
 
+  #lastShadowFrame = 0;
   #shadowDeferrals = 0;
   #shadowRenders = 0;
   #peakAutoMovers = 0;

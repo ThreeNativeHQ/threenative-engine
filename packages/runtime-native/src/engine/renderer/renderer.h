@@ -881,6 +881,8 @@ public:
         uint32_t draws = 0;
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
+        /** Distinct static virtual shadow levels rendered, including depth clears. */
+        uint32_t virtualShadowRenderedLevels = 0;
         /** The triangles those shadow draws submitted; three's Info counts them with the main pass's. */
         uint64_t shadowTriangles = 0;
         /** Of the shadow draws, the spot and point light maps' (PRD-650): maps redrawn, and their draws. */

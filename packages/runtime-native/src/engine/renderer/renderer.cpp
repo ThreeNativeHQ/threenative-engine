@@ -1827,6 +1827,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     }
     {
         std::lock_guard lock(frameMailMutex_);
+        lastFrame_.virtualShadowRenderedLevels = uint32_t(shadowCosts.size());
         lastFrame_.keptShadowMaps = job.keptShadowMaps;
         lastFrame_.uniformBytes = job.uniformBytes;
         lastFrame_.paletteWrites = job.paletteWrites;
