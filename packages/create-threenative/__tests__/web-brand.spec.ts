@@ -457,6 +457,7 @@ describe("web branding adapter", () => {
     // element that starts empty, and a live status the screen reader can announce.
     expect(html).toContain(
       '<div id="tn-boot-splash" role="status" aria-label="Loading Branded Quest">' +
+        '<span aria-hidden="true">Loading…</span>' +
         '<progress max="1" value="0" aria-label="Loading progress"></progress></div>',
     );
     // Authored before the app's container, so the splash is what the first frame paints.

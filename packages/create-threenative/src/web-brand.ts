@@ -364,6 +364,7 @@ export function withBootSplash(
   const light = relativeLuminance(background) > 0.179;
   const css = [
     `#tn-boot-splash{--tn-boot-bar:${light ? "#111111" : "#ffffff"};--tn-boot-track:${light ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.22)"};position:fixed;inset:0;z-index:999;display:grid;place-items:center;background:${background}}`,
+    "#tn-boot-splash span{position:absolute;bottom:calc(50% + 16px);color:var(--tn-boot-bar);font:14px system-ui}",
     "#tn-boot-splash progress{appearance:none;width:min(62vw,75rem);height:6px;border:0;border-radius:999px;overflow:hidden;background:var(--tn-boot-track)}",
     "#tn-boot-splash progress::-webkit-progress-bar{background:var(--tn-boot-track)}",
     "#tn-boot-splash progress::-webkit-progress-value{background:var(--tn-boot-bar);border-radius:999px}",
@@ -371,7 +372,7 @@ export function withBootSplash(
   ].join("\n");
   // `role="status"` names the cover for a screen reader; the progress element carries the value,
   // so the page listener only has to set `value` and let the browser announce it.
-  const markup = `<div id="tn-boot-splash" role="status" aria-label="Loading ${htmlAttribute(config.app.name)}"><progress max="1" value="0" aria-label="Loading progress"></progress></div>`;
+  const markup = `<div id="tn-boot-splash" role="status" aria-label="Loading ${htmlAttribute(config.app.name)}"><span aria-hidden="true">Loading…</span><progress max="1" value="0" aria-label="Loading progress"></progress></div>`;
   // The generated game stylesheet can download while the inline cover paints.
   const page =
     bundle === undefined
