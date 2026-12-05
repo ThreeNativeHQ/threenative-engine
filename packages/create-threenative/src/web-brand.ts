@@ -277,6 +277,19 @@ export function withEnginePreload(
   );
   const wasm = threaded ? threads : plain;
   if (wasm === undefined) return preloaded;
+  // These JavaScript downloads otherwise wait for the adapter probe and engine instantiation.
+  const glueModule = threaded ? "/tn-native-engine-web-threads.mjs" : "/tn-native-engine-web.mjs";
+  const bootModules = files
+    .filter(
+      (file) =>
+        file.type === "chunk" &&
+        file !== entryFile &&
+        file.moduleIds?.some(
+          (id) => id.endsWith(glueModule) || id.endsWith("/web-engine-post-effects.js"),
+        ),
+    )
+    .map((file) => quote(base + file.fileName))
+    .join(", ");
   const rapier = href(
     (file) =>
       file.type === "chunk" &&
@@ -290,6 +303,7 @@ export function withEnginePreload(
     return document.head.appendChild(tag);
   };
   if (${threaded} && !globalThis.crossOriginIsolated) return;
+  for (const moduleHref of [${bootModules}]) link("modulepreload", moduleHref);
   const href = ${quote(wasm)};
   const store = (use) => { try { return use(localStorage); } catch { return null; } };
   if (store((s) => s.getItem("tnEngineWasm")) === href) return;

@@ -336,6 +336,16 @@ describe("web branding adapter", () => {
         fileName: "assets/tn-native-engine-web-P1.wasm",
         type: "asset",
       },
+      "assets/threads-G1.js": {
+        fileName: "assets/threads-G1.js",
+        type: "chunk",
+        moduleIds: ["/n/runtime-native/build/web/tn-native-engine-web-threads.mjs"],
+      },
+      "assets/post-G2.js": {
+        fileName: "assets/post-G2.js",
+        type: "chunk",
+        moduleIds: ["/n/create-threenative/dist/web-engine-post-effects.js"],
+      },
       "assets/rapier-R1.js": {
         fileName: "assets/rapier-R1.js",
         type: "chunk",
@@ -377,10 +387,17 @@ describe("web branding adapter", () => {
     };
     const stored: Record<string, string> = {};
     const first = run(true, stored);
-    expect(first.map((tag) => tag.rel)).toEqual(["preload"]);
-    first[0]?.onload?.();
-    expect(first.map((tag) => tag.rel)).toEqual(["preload", "modulepreload"]);
-    expect(run(true, stored)).toEqual([]);
+    expect(first.map(({ rel, href }) => [rel, href])).toEqual([
+      ["modulepreload", "/game/assets/threads-G1.js"],
+      ["modulepreload", "/game/assets/post-G2.js"],
+      ["preload", "/game/assets/tn-native-engine-web-threads-T1.wasm"],
+    ]);
+    first.find((tag) => tag.rel === "preload")?.onload?.();
+    expect(first.at(-1)?.href).toBe("/game/assets/rapier-R1.js");
+    expect(run(true, stored).map(({ href }) => href)).toEqual([
+      "/game/assets/threads-G1.js",
+      "/game/assets/post-G2.js",
+    ]);
     expect(run(false, {})).toEqual([]);
     const plain = withEnginePreload(html, bundle, false);
     expect(plain).toContain('"/game/assets/tn-native-engine-web-P1.wasm"');
