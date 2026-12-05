@@ -75,11 +75,16 @@ export function forEachMaterialTexture(mesh: Mesh, visit: (texture: Texture) => 
  */
 export function streamedTextureUpgrade(
   coarse: readonly Mesh[],
-): (full: readonly Mesh[], swap: boolean, processed?: WeakSet<object>) => number {
+): (
+  full: readonly Mesh[],
+  swap: boolean,
+  processed?: WeakSet<object>,
+  shouldSwap?: (texture: Texture) => boolean,
+) => number {
   const loaded = coarse.map((mesh) =>
     materialsOf(mesh).map((material) => TEXTURE_SLOTS.map((name) => material[name])),
   );
-  return (full, swap, processed) => {
+  return (full, swap, processed, shouldSwap) => {
     const whole = new Map<Releasable, Releasable>();
     const unused = new Set<Releasable>();
     full.forEach((mesh, index) =>
@@ -88,7 +93,8 @@ export function streamedTextureUpgrade(
           const next = material[name] as Releasable | null | undefined;
           const resident = loaded[index]?.[slot]?.[at] as Releasable | null | undefined;
           if (!next || next === resident) return;
-          if (swap && resident) whole.set(resident, next);
+          if (swap && resident && (shouldSwap === undefined || shouldSwap(resident as Texture)))
+            whole.set(resident, next);
           else unused.add(next);
         }),
       ),

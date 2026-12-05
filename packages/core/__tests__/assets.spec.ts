@@ -1179,6 +1179,90 @@ describe("IAssetLoader compressed textures", () => {
     assets.dispose();
   });
 
+  it("refines a glTF model's existing material texture without parsing the model again", async () => {
+    const uri = "/assets/shared/images/atlas.ktx2";
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === uri) return host.read(input, init);
+      if (String(input).endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "ship.glb": {
+            kind: "model",
+            output: "ship.full.glb",
+            streamedLods: [{ bytes: 0, level: "coarsest", output: "ship.coarse.glb" }],
+          },
+        },
+      });
+    });
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    const texture = Object.assign(new Texture(), {
+      tnGltfImageIndex: 1,
+      tnPrepareStreamedMips: vi.fn(() => true),
+      tnResidentMipCount: 0,
+      tnStreamKtx2Mip: undefined as Uint8Array | undefined,
+    });
+    const initial = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    initial.add(mesh);
+    const full = new Group().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      const coarse = parse.mock.calls.length === 1;
+      void Promise.resolve(this.imageSource?.(uri)).then((bytes) => {
+        if (coarse && bytes !== undefined)
+          texture.tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
+            40,
+            true,
+          );
+        onLoad({ nativeImageUris: [undefined, uri], scene: coarse ? initial : full });
+      }, onError);
+      return this;
+    } as never);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    initial.updateMatrixWorld(true);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    try {
+      await assets.model("ship.glb");
+      expect(texture.tnPrepareStreamedMips).toHaveBeenCalledWith(2048, 2048, 12);
+      assets.updateTextureMips?.(initial, camera, 2048);
+      expect(host.ranges).toHaveLength(1);
+
+      await assets.startBackgroundFill();
+      await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2)); // coarse and full geometry
+      expect(host.ranges).toHaveLength(1);
+      assets.updateTextureMips?.(initial, camera, 2048);
+      await vi.waitFor(() => expect(texture.tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
+      expect(host.ranges).toHaveLength(2);
+      expect(host.ranges[1]).not.toMatch(/^bytes=0-/u);
+      expect(parse).toHaveBeenCalledTimes(2);
+      expect(mesh.material.map).toBe(texture);
+    } finally {
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
+
   // The control: a static host ignores `Range`. Its 200 carries the whole file in the one read the
   // stream asks for, which is decoded whole and owed nothing — and a suffix must not change that.
   it("keeps a 200 host's single transfer for a standalone .ktx2 with a suffix", async () => {

@@ -107,7 +107,7 @@ sequenceDiagram
 - [ ] Add camera-driven mip residency scheduler (`ceil(1 + log2(px))`, visible-first, 50 MB temp-memory bound) and `assets.texturePoolBytes` LRU demotion in `core`. proof: `pnpm exec vitest run packages/core/__tests__/texture-streaming.spec.ts`
 - [ ] Transcode and push newly arrived finer KTX2 levels directly to `Texture::writeMipLevel` / `renderer_material.cpp:515` without re-parsing the GLB, and verify native/Wasm parity. proof: `pnpm native:build && pnpm --filter @threenative/runtime-native native:test:cpp` and `pnpm --filter @threenative/core test`
 
-The standalone path now requests one finer level at a time when a camera sees the mesh and updates the texture held by the material. The camera regression, asset/cache, model LOD, game and streaming suites passed (261 tests total), and core typecheck passed. Model texture residency, GPU pool demotion and native/Wasm parity remain open.
+The camera pass requests one finer level at a time for standalone textures and for external KTX2 images on streamed models. A mesh upgrade can still parse the full geometry once. A later texture-only promotion keeps the material texture and transcodes the new KTX2 level directly to its native BC7 or ETC2 format. It reaches the GPU through `Texture::writeMipLevel`. The two new model regression cases failed against the prior commit. All 273 focused tests, both TypeScript typechecks, both Wasm builds, and all five native compressed texture tests passed. The native tests include both transcode targets and a rendered BC7 promotion that uploads only the new level. GPU pool demotion and paired runtime qualification remain open.
 
 #### Phase 3: HTTP/2+ concurrency, cached CacheStorage handle, 206 cache slicing, and idle pruning
 
