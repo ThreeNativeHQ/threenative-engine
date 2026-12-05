@@ -61,13 +61,24 @@ export function reportVirtualShadowFrame(pending: number, rendered: number): voi
   if (installed.size === 0 || pending < 0) return;
   for (const node of installed) {
     const stats = (
-      node as { stats?: { frame: number; held: number; deferred: number; rendered: number } }
+      node as {
+        stats?: {
+          frame: number;
+          held: number;
+          deferred: number;
+          rendered: number;
+          rendersTotal: number;
+        };
+      }
     ).stats;
     if (node.disposed || stats === undefined) continue;
     stats.frame += 1;
     stats.held = 0;
     stats.deferred = pending;
-    if (Number.isFinite(rendered)) stats.rendered = rendered;
+    if (Number.isFinite(rendered)) {
+      stats.rendered = rendered;
+      stats.rendersTotal += rendered;
+    }
     (node as IBridgeSlots)[settledKey] = pending === 0;
   }
 }

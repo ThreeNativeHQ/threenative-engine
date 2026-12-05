@@ -135,15 +135,27 @@ it("constructs core's automatic-depth node and installs through the facade sette
   ]);
   // The engine counts rendered levels and gives the startup gate the remaining level count.
   reportVirtualShadowFrame(2, 1);
-  expect(node.stats).toMatchObject({ frame: 1, held: 0, deferred: 2, rendered: 1 });
+  expect(node.stats).toMatchObject({
+    frame: 1,
+    held: 0,
+    deferred: 2,
+    rendered: 1,
+    rendersTotal: 1,
+  });
   expect(node.settled).toBe(false);
   reportVirtualShadowFrame(0, 2);
-  expect(node.stats).toMatchObject({ frame: 2, held: 0, deferred: 0, rendered: 2 });
+  expect(node.stats).toMatchObject({
+    frame: 2,
+    held: 0,
+    deferred: 0,
+    rendered: 2,
+    rendersTotal: 3,
+  });
   expect(node.settled).toBe(true);
   reportVirtualShadowFrame(0, 0);
-  expect(node.stats).toMatchObject({ frame: 3, rendered: 0 });
+  expect(node.stats).toMatchObject({ frame: 3, rendered: 0, rendersTotal: 3 });
   reportVirtualShadowFrame(-1, 1);
-  expect(node.stats).toMatchObject({ frame: 3, rendered: 0 });
+  expect(node.stats).toMatchObject({ frame: 3, rendered: 0, rendersTotal: 3 });
   node.invalidateAll();
   expect(writes.at(-1)).toEqual([expect.any(Object), "shadowNode", { command: "invalidateAll" }]);
   node.invalidateRegion({ min: { x: -1, y: 0, z: -1 }, max: { x: 1, y: 2, z: 1 } });
