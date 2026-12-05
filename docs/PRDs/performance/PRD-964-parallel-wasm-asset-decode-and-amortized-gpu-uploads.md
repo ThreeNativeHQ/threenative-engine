@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — resolves AC-1 through AC-4: stops JS from fetching and copying already-cached shared atlases across Wasm, parallelizes C++ glTF loading/meshopt decode with event-driven wakeup, and budgets per-frame GPU texture uploads to prevent streaming hitches
 **Complexity:** 8 (HIGH) — ~8 implementation files (+2), concurrent C++ glTF job pool & per-ticket error state (+2), C++/Wasm ABI v14 completion wake (+2), renderer-side budgeted GPU texture upload queue (+2); risk override: none
 **Owner:** João
-**Depends on:** Coordinates with [PRD-459](../open-world/PRD-459-smooth-streaming-one-admission-budget-per-frame.md) (shared admission budget) and [PRD-368](../assets/PRD-368-compiled-pipelines-survive-a-relaunch.md) (persistent native `WGPUPipelineCache`), and complements [PRD-963](./PRD-963-real-incremental-ktx2-mip-and-mesh-streaming.md).
+**Depends on:** Coordinates with [PRD-459](../open-world/PRD-459-smooth-streaming-one-admission-budget-per-frame.md) (shared admission budget) and [PRD-368](../assets/PRD-368-compiled-pipelines-survive-a-relaunch.md) (persistent native `WGPUPipelineCache`), and complements PRD-963.
 
 ## Context
 
