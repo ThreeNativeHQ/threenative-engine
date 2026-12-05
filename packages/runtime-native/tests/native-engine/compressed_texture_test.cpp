@@ -188,6 +188,7 @@ void finerLevelWritesInPlace() {
     }
     EventQueue events;
     Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setPresentationRevealed(true);  // a revealed game: uploads keep to the per-frame budget
     const auto red = loadedMap();
     CHECK(red && red->compressed());
     if (!red || !red->compressed()) return;
@@ -425,6 +426,29 @@ void finerLevelWritesInPlace() {
 }
 
 // A device created without texture-compression-bc: the same BC7 texture is refused by name.
+// A renderer no host announced a presentation to (a test, an offline capture) uploads a map whole on the frame that
+// first draws it: the per-frame upload budget is the revealed game's, so its first frame never depends on CPU load.
+void unannouncedRendererUploadsWhole() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (!rendersPixels(context)) {
+        std::fprintf(stderr, "TN_BC7_REQUIRES_RENDERING_BACKEND\n");
+        CHECK(false);
+        return;
+    }
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    auto map = std::make_shared<Texture>();
+    map->width = map->height = 2048;  // 16 MiB: past the revealed game's 4 MiB a frame
+    map->generateMipmaps = false;
+    map->repeat.set(8.0 / map->width, 8.0 / map->height);
+    map->data.resize(size_t(map->width) * map->height * 4, 255);
+    map->needsUpdate();
+    const auto pixels = drawn(renderer, events, map);
+    CHECK(renderer.uploadQueueDepth() == 0);
+    CHECK(pixels.size() == 8 * 8 * 4 && pixels[(4 * 8 + 4) * 4 + 1] > 200);
+}
+
 void bc7RefusedWithoutFeature() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -548,4 +572,5 @@ void invalidDescriptorsAreRefusedBeforeGpuUse() {
 TN_TEST_MAIN({"bc7_draws", bc7Draws}, {"bc7_refused_without_feature", bc7RefusedWithoutFeature},
              {"finer_level_writes_in_place", finerLevelWritesInPlace},
              {"streamed_ktx2_uses_resident_format", streamedKtx2UsesResidentFormat},
-             {"invalid_descriptors", invalidDescriptorsAreRefusedBeforeGpuUse})
+             {"invalid_descriptors", invalidDescriptorsAreRefusedBeforeGpuUse},
+             {"unannounced_renderer_uploads_whole", unannouncedRendererUploadsWhole})

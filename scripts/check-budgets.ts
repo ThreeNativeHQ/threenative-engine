@@ -34,7 +34,9 @@ const LIMITS = {
   // PR #717 took the single-thread engine to 4,400,217 bytes (+0.65%): workgroup memory and barriers in the
   // shader IR and the TSL accessors the hair-card material reads, for a one-dispatch cape (CPU submission 0.65-0.73
   // to 0.11-0.15 ms) and one-dispatch hair strands (about 5 to 0.4 ms of GPU for 2,000 guides).
-  webEngineBytes: 4_456_448,
+  // PR #877 (PRD-964) took the threaded engine to 4,513,215 bytes (+1.3%): glTF loader threads, the parallel texture
+  // decode and the per-frame upload budget with pending placeholders, so glTF parse and decode leave the main thread.
+  webEngineBytes: 4_521_984,
   proceduralPackedBytes: 6_000_000,
   proceduralUnpackedBytes: 10_000_000,
 } as const;

@@ -24,6 +24,7 @@ const engine = vi.hoisted(() => ({
 vi.mock("three", async (original) => ({
   ...(await original<object>()),
   __tnLoadGltf: (bytes: Uint8Array) => (engine.load as NonNullable<typeof engine.load>)(bytes),
+  __tnHasDecodedImage: () => false,
 }));
 vi.mock(
   "three/addons/loaders/GLTFLoader.js",

@@ -452,15 +452,17 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
     | undefined;
   const Vec4 = classes.Vector4 as (new () => IVec4Scratch) | undefined;
 
+  // Static defaults live on the constructor, which three types without an index signature.
+  const statics = (type: unknown) => type as Record<string, unknown>;
   if (typeof classes.Object3D === "function" && Vec3 !== undefined) {
-    const object3D = classes.Object3D as unknown as Record<string, unknown>;
+    const object3D = statics(classes.Object3D);
     object3D.DEFAULT_UP ??= new Vec3(0, 1, 0);
     object3D.DEFAULT_MATRIX_AUTO_UPDATE ??= true;
     object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE ??= true;
   }
 
   if (typeof classes.AnimationClip === "function") {
-    const clip = classes.AnimationClip as unknown as Record<string, unknown>;
+    const clip = statics(classes.AnimationClip);
     clip.findByName ??= (
       objectOrClipArray:
         | readonly { name?: string }[]
@@ -485,12 +487,12 @@ export function defineClassStatics(classes: Readonly<Record<string, unknown>>): 
   }
 
   if (typeof classes.Texture === "function") {
-    const texture = classes.Texture as unknown as Record<string, unknown>;
+    const texture = statics(classes.Texture);
     if (!("DEFAULT_IMAGE" in texture)) texture.DEFAULT_IMAGE = null;
     texture.DEFAULT_MAPPING ??= 300; // UVMapping
     texture.DEFAULT_ANISOTROPY ??= 1;
   }
 
   if (typeof classes.Triangle === "function" && Vec3 !== undefined)
-    defineTriangleStatics(classes.Triangle as unknown as Record<string, unknown>, Vec3, Vec4);
+    defineTriangleStatics(statics(classes.Triangle), Vec3, Vec4);
 }
