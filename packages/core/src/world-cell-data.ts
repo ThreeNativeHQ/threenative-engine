@@ -616,6 +616,9 @@ export interface ICellProxyState {
   model?: Object3D;
   prepared?: IPreparedCellProxy;
   readonly observed: Set<Mesh>;
+  observedAfter?: number;
+  observationCamera?: Camera;
+  observationScene?: Object3D;
   readonly hidden: Map<Mesh, boolean>;
   readonly mainMasks: Map<Mesh, number>;
 }

@@ -687,7 +687,12 @@ void drawRangeUpdatesPixels() {
             RenderDatabase database;
             const auto check = [&](double first, double count, bool left, bool right) {
                 geometry->setDrawRange(first, count);
-                CHECK(database.render(renderer, scene, camera, {0, 0, 0, 1}) != 0);
+                const uint64_t frame = database.render(renderer, scene, camera, {0, 0, 0, 1});
+                CHECK(frame != 0);
+                CHECK(renderer.stagedDrawFrame(-1, -1, -1) == frame);
+                CHECK(renderer.stagedDrawFrame(scene.id(), camera.id(), mesh.id()) == (count == 0 && shape != 2 ? frame : 0));
+                CHECK(renderer.stagedDrawFrame(scene.id(), mesh.id(), mesh.id()) == 0);
+                CHECK(renderer.stagedDrawFrame(camera.id(), camera.id(), mesh.id()) == 0);
                 const auto pixels = read(renderer, events);
                 CHECK(pixels.size() == 64 * 64 * 4);
                 if (pixels.size() != 64 * 64 * 4) return;
@@ -698,6 +703,18 @@ void drawRangeUpdatesPixels() {
             check(3, 3, false, true);
             check(0, 0, false, false);
             check(0, std::numeric_limits<double>::infinity(), true, true);
+            if (shape == 0) {
+                auto decoyGeometry = std::make_shared<BufferGeometry>();
+                decoyGeometry->setAttribute("position", geometry->getAttribute("position"));
+                Mesh decoy(decoyGeometry, material);
+                scene.add(decoy);
+                geometry->setDrawRange(0, 0);
+                mesh.position.set(100, 0, 0);
+                CHECK(database.render(renderer, scene, camera, {0, 0, 0, 1}) != 0);
+                CHECK(renderer.lastFrame().draws > 0);
+                CHECK(renderer.stagedDrawFrame(scene.id(), camera.id(), mesh.id()) == 0);
+                CHECK(renderer.stagedDrawFrame(scene.id(), camera.id(), decoy.id()) == 0);
+            }
         }
     }
 }

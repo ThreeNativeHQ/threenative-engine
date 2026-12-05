@@ -914,6 +914,15 @@ Renderer::CpuStageMeter::~CpuStageMeter() {
     total.store(total.load(std::memory_order_relaxed) + meterMs() - started, std::memory_order_relaxed);
 }
 
+uint64_t Renderer::stagedDrawFrame(double scene, double camera, double object) const {
+    if (scene == -1 && camera == -1 && object == -1) return renderId_;
+    const auto& frame = lastFrame();
+    if (scene != double(frame.sceneId) || camera != double(frame.cameraId)) return 0;
+    for (const auto id : frame.zeroRangeDraws)
+        if (double(id) == object) return frame.renderId;
+    return 0;
+}
+
 void Renderer::encodeFrame(FrameJob& job) {
     const CpuStageMeter encodeMeter(cpuStageMs_[CpuEncode], cpuMetered_);
     FrameGpuTimer::Scope timerScope(passTimer_.get());
@@ -1840,6 +1849,10 @@ void Renderer::encodeFrame(FrameJob& job) {
         waste::debugAdd(waste::counters().prepassDraws, lastFrame_.prepassDraws);
         waste::debugAdd(waste::counters().shadowDraws, lastFrame_.shadowDraws);
         waste::debugAdd(waste::counters().auxPasses, lastFrame_.auxPasses);
+        lastFrame_.renderId = job.renderId;
+        lastFrame_.sceneId = job.camera.sceneId;
+        lastFrame_.cameraId = job.camera.cameraId;
+        lastFrame_.zeroRangeDraws.swap(job.zeroRangeDraws);
         frameMail_ = lastFrame_;
     }
 }

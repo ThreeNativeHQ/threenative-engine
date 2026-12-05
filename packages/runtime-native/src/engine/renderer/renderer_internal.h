@@ -621,6 +621,8 @@ struct Renderer::ShadowPass {
 constexpr std::array<const char*, 2> kPreviousStorages{"boneMatrices", "instances"};
 
 struct Renderer::FrameJob {
+    uint64_t renderId = 0;
+    std::vector<uint64_t> zeroRangeDraws;
     uint64_t groupEpoch = 0;  // the group epoch the plan's bind groups were chosen under
     // Skinned and instanced velocity: the bytes of each kPreviousStorages entry copied to its traaPrevious_ twin after the
     // velocity pass (zero copies nothing), and whether a seeded frame copies them before it too.

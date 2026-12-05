@@ -200,6 +200,10 @@ export class WebGPURenderer {
     syncUniforms();
     globalThis.tn.renderOverlay(scene, camera, this.__worldFrame === this.info.frame);
   }
+  stagedDrawFrame(scene, camera, mesh) {
+    return globalThis.tn.stagedDrawFrame(scene?.id ?? -1, camera?.id ?? -1, mesh?.id ?? -1);
+  }
+
   compileAsync(root, camera, scene) {
     syncUniforms();
     this.library.apply(this.toneMapping);

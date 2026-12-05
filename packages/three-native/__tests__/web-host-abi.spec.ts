@@ -36,6 +36,8 @@ const PINNED: Record<number, string> = {
   13: "ce02034f812ee60e",
   // 14 = the cooked image probe, immutable staging and glTF completion word (PRD-964).
   14: "b58e604212cf12dd",
+  // 15 = staged main pass draw receipt.
+  15: "a5a5ff8afa8a0dd1",
 };
 
 function signatures(): string[] {

@@ -352,6 +352,7 @@ struct CameraState {
     Matrix projectionMatrix{};
     /** The camera's near and far planes (TSL's cameraNear / cameraFar). */
     double near = 0.1, far = 2000;
+    uint64_t sceneId = 0, cameraId = 0;
 };
 
 /** One direct light, world space and linear colour with its intensity folded in. */
@@ -879,6 +880,8 @@ public:
 
     /** What the last render() submitted, as three's renderer.info.render counts it. */
     struct FrameStats {
+        uint64_t renderId = 0, sceneId = 0, cameraId = 0;
+        std::vector<uint64_t> zeroRangeDraws;
         uint32_t draws = 0;
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
@@ -942,6 +945,7 @@ public:
                                    bool hashes = true);  // RenderFeatures::recordCauseHashes
     /** With a render thread the frame's stats arrive from `encodePending` and `collectFrame` publishes them, one frame late. */
     const FrameStats& lastFrame() const { return publishes_ ? published_ : lastFrame_; }
+    uint64_t stagedDrawFrame(double scene, double camera, double object) const;
     /** One draw of the last planned frame's shadow passes, as the plan selected it: a test comparing two plans
      *  (the page-wide caster selection runs serially or on the job pool) reads these rather than a count. */
     struct ShadowPlanRow {

@@ -1447,6 +1447,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation && !job_) job_ = std::make_unique<FrameJob>();
     FrameJob& job = compilation ? compileJob : *job_;
     job.plan.clear(); job.velocityPlan.clear(); job.auxPlan.clear(); job.translucentPlan.clear();
+    job.zeroRangeDraws.clear();
     job.shadowPasses.clear(); job.shadowLodItems.clear();
     job.vsmDrawItems.clear();
     job.shadowGroupItems.clear(); job.shadowGroups.clear();
@@ -2002,6 +2003,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             gpuCullPlanIndex = plan.size();
         }
         plan.push_back({&item, &program, pipeline, static_cast<uint32_t>(v), static_cast<uint32_t>(f)});
+        if (item.drawRange.count == 0 && item.instanceCount == 1 && !item.indirect)
+            job.zeroRangeDraws.push_back(item.id);
         plan.back().slot = slotKey;
         plan.back().viewOffset = viewSliceIdx;
         plan.back().prepass = prepassPipeline;
@@ -5146,6 +5149,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.timed = timed;
     job.debugTimestampRequested = debugTimestampRequested_;
     job.source = sourceFrame_;
+    job.renderId = id;
     job.groupEpoch = groupsChosenAt;
     job.auxMask = unifiedAux ? 0 : auxMask;
     job.translucentActive = translucentPass;

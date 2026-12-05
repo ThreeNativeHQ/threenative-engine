@@ -342,6 +342,7 @@ class V8Game {
 #endif
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void requestAdapter(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void stagedDrawFrame(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
@@ -859,6 +860,12 @@ v8::Local<v8::Value> V8Game::adapterValue() {
     adapter->Set(ctx, v8str(isolate_, "info"), info).Check();
     adapter->Set(ctx, v8str(isolate_, "limits"), v8::Object::New(isolate_)).Check();
     return adapter;
+}
+
+void V8Game::stagedDrawFrame(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    const auto id = [&](int i) { return info[i]->IsNumber() ? info[i].As<v8::Number>()->Value() : -1; };
+    info.GetReturnValue().Set(game.renderer_ ? double(game.renderer_->stagedDrawFrame(id(0), id(1), id(2))) : 0);
 }
 
 // `tn.renderInfo()`: { drawCalls, triangles } of the last frame the player drew, and the renderer's
@@ -1779,6 +1786,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "deleteStorage"), v8::Function::New(ctx, &deleteStorage, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setRendererState"), v8::Function::New(ctx, &setRendererState, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "requestAdapter"), v8::Function::New(ctx, &requestAdapter, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "stagedDrawFrame"), v8::Function::New(ctx, &stagedDrawFrame, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderInfo"), v8::Function::New(ctx, &renderInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderPassInfo"), v8::Function::New(ctx, &renderPassInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setGpuTimer"), v8::Function::New(ctx, &setGpuTimer, self).ToLocalChecked()).Check();

@@ -2671,6 +2671,8 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     if (profiling) renderPhaseMs_ = {std::chrono::duration<double, std::milli>(jointsDone - start).count(),
                                     std::chrono::duration<double, std::milli>(preparedScene - jointsDone).count(),
                                     std::chrono::duration<double, std::milli>(Clock::now() - preparedScene).count()};
+    cameraState_.sceneId = scene.id();
+    cameraState_.cameraId = camera.id();
     cameraState_.matrixWorld = toArray(camera.matrixWorld);
     cameraState_.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     cameraState_.projectionMatrix = toArray(camera.projectionMatrix);

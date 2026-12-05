@@ -49,6 +49,7 @@ type HostCall =
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
   | "_tnw_web_frame"
+  | "_tnw_web_staged_draw_frame"
   | "_tnw_web_render_target"
   | "_tnw_web_clear_target"
   | "_tnw_web_read_target"
@@ -75,7 +76,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 14;
+export const WEB_HOST_ABI = 15;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -1074,6 +1075,14 @@ export function defineWebRenderer(
     /** WebGPUCapabilities.getMaxAnisotropy, as on the V8 player: WebGPU samplers clamp to 16. */
     getMaxAnisotropy(): number {
       return 16;
+    }
+
+    stagedDrawFrame(
+      scene?: { id: number },
+      camera?: { id: number },
+      mesh?: { id: number },
+    ): number {
+      return module._tnw_web_staged_draw_frame(scene?.id ?? -1, camera?.id ?? -1, mesh?.id ?? -1);
     }
 
     /**

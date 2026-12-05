@@ -74,7 +74,7 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 14;
+constexpr uint32_t kWebHostAbi = 15;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -1357,6 +1357,10 @@ extern "C" int tnw_web_load_gltf_finish(tn_context_t* context, uint32_t ticket, 
     loadFailure = "TN_WASM_GLTF_UNAVAILABLE: this web engine was built without cgltf";
     return 1;
 #endif
+}
+
+extern "C" double tnw_web_staged_draw_frame(double scene, double camera, double object) {
+    return renderer ? double(renderer->stagedDrawFrame(scene, camera, object)) : 0;
 }
 
 /**

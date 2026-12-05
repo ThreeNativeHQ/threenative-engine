@@ -202,6 +202,8 @@ export interface IRendererLike {
    * and a game that cannot warm up without a cast will not warm up.
    */
   compileAsync(scene: Object3D, camera: Camera, targetScene?: Object3D): Promise<void>;
+  /** @internal A zero-range main draw's submitted frame, or the last planned frame with no arguments. */
+  readonly stagedDrawFrame?: (scene?: Object3D, camera?: Camera, mesh?: Object3D) => number;
   /** A warm-up may outlive its caller's timeout; its render targets must remain alive. */
   readonly compiling?: boolean;
   /** Compilation starts, including work that settles entirely between rendered frames. */
@@ -561,6 +563,7 @@ type RendererInstance = IStorageBufferSource & {
   domElement: HTMLCanvasElement;
   init?: () => Promise<void>;
   compileAsync?: (scene: Object3D, camera: Camera, targetScene?: Object3D) => Promise<void>;
+  stagedDrawFrame?: IRendererLike["stagedDrawFrame"];
   compute?: (node: unknown) => void;
   getArrayBufferAsync?: (
     attribute: unknown,
@@ -899,6 +902,9 @@ function wrapRenderer(
     mainReadings.note(ms, frame);
   };
   const wrapped: IRendererLike = {
+    ...(typeof raw.stagedDrawFrame === "function"
+      ? { stagedDrawFrame: raw.stagedDrawFrame.bind(raw) }
+      : {}),
     get compileCount() {
       return compileCount;
     },
