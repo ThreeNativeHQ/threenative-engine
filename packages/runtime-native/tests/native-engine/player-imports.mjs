@@ -992,6 +992,7 @@ await writeFile(emissivePackage, writeNativePackage([
   { name: "default.glb", kind: 6, data: emissiveGlb(undefined), uploadSize: 0 },
   { name: "unknown.glb", kind: 6, data: emissiveGlb(2, "UNKNOWN_required_extension"), uploadSize: 0 },
   { name: "external/model.gltf", kind: 6, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
+  { name: "external/model.json", kind: 1, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
   { name: "external/fixture.bin", kind: 1, data: externalGltf.binary, uploadSize: 0 },
   { name: "external/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
 ]));
@@ -1019,6 +1020,16 @@ try {
   if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
     throw Error("packaged glTF did not load its external geometry and texture");
   globalThis.tn.log("PACKAGED_EXTERNAL_GLTF_OK");
+  const bytes = new Uint8Array([0, ...new Uint8Array(globalThis.tn.loadAsset("buffer", "external/model.json").value)]).subarray(1);
+  const files = new Map(["fixture.bin", "fixture.png"].map(uri =>
+    [uri, new Uint8Array(globalThis.tn.loadAsset("buffer", "external/" + uri).value)]));
+  try { globalThis.tn.loadGltf(new Uint8Array(new SharedArrayBuffer(16)), files); }
+  catch (error) { refused = error.message; }
+  if (!refused.includes("non-shared Uint8Array")) throw Error("shared glTF bytes were not refused: " + refused);
+  const raw = globalThis.tn.loadGltf(bytes, files);
+  if (raw.scene !== raw.scenes[0] || !raw.scene.getObjectByName("ExternalGltfMesh")?.material.map?.isTexture)
+    throw Error("raw glTF lost its default scene identity or its staged texture");
+  globalThis.tn.log("RAW_EXTERNAL_GLTF_OK");
   globalThis.tn.log("EMISSIVE_STRENGTH_OK");
 } catch (error) {
   if (${process.argv.includes("--imports-only")} && /TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message))
@@ -1034,6 +1045,7 @@ assert.equal(emissiveRun.status, 0, `${emissiveRun.stdout}\n${emissiveRun.stderr
 assert.match(emissiveRun.stdout, /EMISSIVE_STRENGTH_(OK|UNAVAILABLE)/);
 if (emissiveRun.stdout.includes("EMISSIVE_STRENGTH_OK")) {
   assert.match(emissiveRun.stdout, /PACKAGED_EXTERNAL_GLTF_OK/);
+  assert.match(emissiveRun.stdout, /RAW_EXTERNAL_GLTF_OK/);
   console.log("PACKAGED_EXTERNAL_GLTF_OK");
 }
 console.log(emissiveRun.stdout.match(/EMISSIVE_STRENGTH_[^\n]*/)[0]);
@@ -1296,8 +1308,8 @@ await writeFile(entry, `import { Scene } from ${JSON.stringify(createRequire(res
 await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UPSTREAM/);
 assert.equal(await readFile(outfile, "utf8"), accepted);
 await assert.rejects(bundleNativeEngine({ entry, outfile: entry, boot: false }), /TN_NATIVE_ENGINE_OUTPUT/);
-await writeFile(entry, 'globalThis.tn.onUpdate(async () => { const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"); globalThis.tn.scene = new GLTFLoader(); });');
-await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UNBOUND: three\/addons\/loaders\/GLTFLoader.js:GLTFLoader/);
+await writeFile(entry, 'globalThis.tn.onUpdate(async () => { const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js"); globalThis.tn.scene = new DRACOLoader(); });');
+await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UNBOUND: three\/addons\/loaders\/DRACOLoader.js:DRACOLoader/);
 assert.equal(await readFile(outfile, "utf8"), accepted);
 await writeFile(resolve(work, "bad.js"), 'globalThis.tn.__startupError = "deliberate startup failure";');
 const bad = spawnSync(resolve(executable), ["--check-game", resolve(work, "bad.js")], { encoding: "utf8" });
