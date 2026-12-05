@@ -78,7 +78,13 @@ describe("the web GLTFLoader's image files", () => {
         status: 200,
       };
     });
-    await new GLTFLoader().parseAsync(MODEL, "assets/");
+    const gltf = await new GLTFLoader().parseAsync(MODEL, "assets/");
+    expect(gltf.nativeImageUris).toEqual([
+      "assets/shared/images/a%20b.jpg",
+      undefined,
+      undefined,
+      "assets/shared/images/a%20b.jpg",
+    ]);
     expect(fetched).toEqual(["assets/shared/images/a%20b.jpg"]);
     expect(loadGltf).toHaveBeenCalledTimes(1);
     const files = loadGltf.mock.calls[0]?.[1];

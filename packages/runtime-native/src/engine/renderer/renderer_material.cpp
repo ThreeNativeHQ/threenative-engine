@@ -346,7 +346,10 @@ Renderer::MaterialTexture::Key Renderer::materialTextureKey(const Texture& textu
     } else if (texture.compressed()) {
         // three's CompressedTexture: its levels are uploaded as they are, never generated or rendered to.
         key.kind = MaterialTexture::kImage;
-        key.levels = static_cast<uint32_t>(texture.mipmaps.size());
+        key.mipBase = texture.mipAllocationBase();
+        key.width >>= key.mipBase;
+        key.height >>= key.mipBase;
+        key.levels = static_cast<uint32_t>(texture.mipmaps.size()) - key.mipBase;
         key.format = textureFormat(texture);
         key.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
     } else if (texture.hasImage()) {
@@ -412,7 +415,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
         waste::debugAdd(waste::counters().textureUploadBytes, texture.data.size());
     };
     if (texture.compressed()) {
-        uploadCompressedLevels(destination, texture, ~0u);
+        uploadCompressedLevels(destination, texture, ~0u, key.mipBase);
         return;
     }
     if (key.kind == MaterialTexture::kVolume) {
@@ -485,7 +488,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
 
 // A compressed texture's levels [first, end): 4x4 blocks of 16 bytes, each level written at its block-rounded
 // size, as WebGPU's copy rules ask. three uploads a CompressedTexture unflipped, and so does this.
-void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels) {
+void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels, uint32_t mipBase) {
     const bool bc7 = texture.imageSource->mipmapFormat == kTextureBC7Format;
     const WGPUFeatureName feature = bc7 ? WGPUFeatureName_TextureCompressionBC : WGPUFeatureName_TextureCompressionETC2;
     if (!wgpuDeviceHasFeature(device_, feature))
@@ -495,7 +498,7 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
         throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: a compressed texture's size must be a multiple of 4, not " +
                                  std::to_string(texture.width) + "x" + std::to_string(texture.height));
     gpu_.sync();  // the upload is queue work: ordered after any submit still on the GPU thread
-    for (uint32_t level = 0; level < texture.mipmaps.size(); ++level) {
+    for (uint32_t level = mipBase; level < texture.mipmaps.size(); ++level) {
         const TextureMipmap& mip = texture.mipmaps[level];
         if (mip.data.empty() || (level < 32 && (levels & (1u << level)) == 0)) continue;  // not resident, or not asked for
         const uint32_t blocksX = (mip.width + 3) / 4, blocksY = (mip.height + 3) / 4;
@@ -507,7 +510,7 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
         WGPUImageCopyTexture_Compat image = {};
         image.texture = destination;
         image.aspect = WGPUTextureAspect_All;
-        image.mipLevel = level;
+        image.mipLevel = level - mipBase;
         WGPUTextureDataLayout_Compat layout = {};
         layout.bytesPerRow = blocksX * 16;
         layout.rowsPerImage = blocksY;
@@ -572,9 +575,9 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             if (!wgpuDeviceHasFeature(device_, bc7 ? WGPUFeatureName_TextureCompressionBC : WGPUFeatureName_TextureCompressionETC2))
                 throw std::runtime_error(std::string("TN_NATIVE_TEXTURE_UNSUPPORTED: ") + (bc7 ? "BC7" : "ETC2") +
                                          " needs the device feature " + (bc7 ? "texture-compression-bc" : "texture-compression-etc2"));
-            for (uint32_t i = resident; i < key.levels; ++i) {
+            for (uint32_t i = resident; i < mips.size(); ++i) {
                 const auto& mip = mips[i];
-                const uint32_t width = std::max(1u, key.width >> i), height = std::max(1u, key.height >> i);
+                const uint32_t width = std::max(1u, texture.width >> i), height = std::max(1u, texture.height >> i);
                 const uint64_t bytes = ((uint64_t(width) + 3) / 4) * ((uint64_t(height) + 3) / 4) * 16;
                 if (mip.width != width || mip.height != height || mip.data.size() != bytes)
                     throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: invalid compressed payload at level " +
@@ -592,7 +595,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                         : key.cube ? WGPUTextureViewDimension_Cube
                         : key.array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         // A compressed texture samples from its finest resident level: streaming writes the finer ones later.
-        view.baseMipLevel = texture.compressed() ? texture.residentLevel() : 0;
+        view.baseMipLevel = texture.compressed() ? texture.residentLevel() - key.mipBase : 0;
         view.mipLevelCount = key.levels - view.baseMipLevel;
         view.arrayLayerCount = key.array || key.cube ? key.depth : 1;
         view.format = key.format;
@@ -600,13 +603,13 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
         if (!next) throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: texture view allocation returned no handle");
         if (record.view) wgpuTextureViewRelease(record.view);
         record.view = next;
-        record.viewBase = view.baseMipLevel;
+        record.viewBase = view.baseMipLevel + key.mipBase;
     };
     if (record.view != nullptr && record.key == key && key.updatesInPlace()) {
         if (texture.compressed()) {
             // writeMipLevel: only the levels written since the last upload go up; any other needsUpdate writes all.
             const uint32_t written = texture.imageSource->writtenLevels, fresh = written & ~record.uploadedLevels;
-            uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u);
+            uploadCompressedLevels(record.texture, texture, fresh != 0 ? fresh : ~0u, key.mipBase);
             record.uploadedLevels = written;
             if (texture.residentLevel() != record.viewBase) {
                 // A finer level is resident: same texture, a view that reaches it. Groups holding the old view drop.

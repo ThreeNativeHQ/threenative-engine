@@ -28,6 +28,8 @@ export interface IGltfResult {
   readonly cameras: readonly object[];
   readonly asset: { readonly version: string };
   readonly parser: undefined;
+  /** Indexed by the glTF image index, including embedded images with no URL. */
+  readonly nativeImageUris?: readonly (string | undefined)[];
   readonly userData: Record<string, unknown>;
 }
 
@@ -104,17 +106,20 @@ function readGltf(data: ArrayBuffer | string): { json: IGltfJson; bin: Uint8Arra
  * The files a glTF names by relative uri for its images (the asset cook writes shared images beside
  * the model), which the engine loader cannot fetch itself. Data URIs and GLB-embedded images are not.
  */
-export function externalImageUris(data: ArrayBuffer | string): string[] {
+function relativeImageUris(data: ArrayBuffer | string): (string | undefined)[] {
   let json: IGltfJson;
   try {
     json = readGltf(data).json;
   } catch {
     return []; // a malformed file is refused by name when the engine loader parses it
   }
-  const uris = (json.images ?? []).flatMap(({ uri }) =>
-    typeof uri === "string" && !uri.startsWith("data:") ? [uri] : [],
+  return (json.images ?? []).map(({ uri }) =>
+    typeof uri === "string" && !uri.startsWith("data:") ? uri : undefined,
   );
-  return [...new Set(uris)];
+}
+
+export function externalImageUris(data: ArrayBuffer | string): string[] {
+  return [...new Set(relativeImageUris(data).filter((uri) => uri !== undefined))];
 }
 
 function refuse(what: string): never {
@@ -369,6 +374,7 @@ export class GLTFLoader {
           cameras: [],
           asset: { version: "2.0" },
           parser: undefined,
+          nativeImageUris: indexedImages.map((uri) => (uri === undefined ? undefined : path + uri)),
           userData: {},
         };
         if (hosted !== undefined) {
@@ -382,7 +388,8 @@ export class GLTFLoader {
       }
       onLoad(result);
     };
-    const uris = externalImageUris(data);
+    const indexedImages = relativeImageUris(data);
+    const uris = [...new Set(indexedImages.filter((uri) => uri !== undefined))];
     if (uris.length === 0) {
       void settle(new Map());
       return;

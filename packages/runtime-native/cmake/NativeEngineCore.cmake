@@ -951,6 +951,10 @@ add_library(tn_engine_bindings STATIC src/engine/abi/bindings_math.cpp src/engin
 tn_native_engine_target(tn_engine_bindings)
 target_link_libraries(tn_engine_bindings PUBLIC tn_engine_vsm)
 target_link_libraries(tn_engine_bindings PUBLIC tn_engine_foundation tn_engine_scene tn_engine_animation tn_engine_lod)
+if(TARGET tn_engine_gltf AND TARGET tn_engine_basisu)
+    target_link_libraries(tn_engine_bindings PRIVATE tn_engine_gltf)
+    target_compile_definitions(tn_engine_bindings PRIVATE TN_GLTF_MIP_STREAMING=1)
+endif()
 if(EMSCRIPTEN)
     # Bindings and graph lowering report refusals by exception; the ABI/host catches them.
     # Both sides need Wasm exception handling.

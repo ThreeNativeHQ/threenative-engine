@@ -283,7 +283,7 @@ function keepSmallerSource(textures: IModelTexturesOptions | undefined): string 
     : "universal-containers";
 }
 /** Moves when the coarse companion (PRD-860) changes, so a warm entry from before it re-cooks. */
-export const MODEL_COARSE_COMPANION_VERSION = 1;
+export const MODEL_COARSE_COMPANION_VERSION = 2;
 
 /** Relative bounding-box tolerance of the self-verify check (PRD: 0.1%). */
 const BBOX_TOLERANCE = 0.001;
