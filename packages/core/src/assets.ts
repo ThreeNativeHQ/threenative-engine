@@ -37,7 +37,7 @@ import {
 import { countDebug, debugRequested, measureDebug } from "./profiling/debug-telemetry.js";
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
 import { streamedTextureUpgrade } from "./streamed-textures.js";
-import { openKtx2Stream } from "./texture-streaming.js";
+import { type IKtx2Stream, openKtx2Stream } from "./texture-streaming.js";
 
 export interface IAssetLoaderOptions {
   readonly basePath?: string;
@@ -95,14 +95,11 @@ export interface IAssetLoaderOptions {
   readonly streamTextures?: boolean;
 }
 
-/**
- * A streamed model's images for one parse: whether any drew from its resident mips only (`used`),
- * and the KTX2 files a host with no `Range` sent whole, handed on to the full parse (`keptOnly`).
- */
+/** Tracks which external images the coarse parse already opened. */
 interface IResidentImages {
   used: boolean;
-  readonly whole: Map<string, Uint8Array>;
-  readonly keptOnly?: boolean;
+  readonly urls: Set<string>;
+  readonly upgrade?: boolean;
 }
 
 /** What one request is worth relative to the rest of the loader's queue. */
@@ -991,33 +988,37 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       );
     }, 2000);
   };
-  /** One KTX2 image as its resident mips only; any other image, or a host with no `Range`, loads whole. */
-  const residentImage = async (
-    url: string,
-  ): Promise<{ readonly file: Uint8Array; readonly partial: boolean } | undefined> => {
-    if (!/\.ktx2(?:$|\?)/iu.test(url)) return undefined;
-    const stream = await openKtx2Stream(url);
-    // A host with no Range support sent the whole file already: hand it on, not fetched again.
-    if (!stream.ranged) return { file: stream.file(), partial: false };
-    const file = stream.file();
-    pool.files += 1;
-    pool.ranged += 1;
-    pool.residentBytes += file.byteLength;
-    pool.fullBytes += stream.index.levels.reduce((sum, level) => sum + level.byteLength, 0);
-    reportPool();
-    return { file, partial: true };
+  const ktx2Streams = new Map<string, Promise<IKtx2Stream>>();
+  const textureStream = (url: string): Promise<IKtx2Stream> => {
+    const key = canonicalUrl(url);
+    let opened = ktx2Streams.get(key);
+    if (opened === undefined) {
+      opened = openKtx2Stream(url).then((stream) => {
+        if (stream.ranged && stream.residentLevels < stream.index.levelCount) {
+          pool.files += 1;
+          pool.ranged += 1;
+          pool.residentBytes += stream.file().byteLength;
+          pool.fullBytes += stream.index.levels.reduce((sum, level) => sum + level.byteLength, 0);
+          reportPool();
+        }
+        return stream;
+      });
+      ktx2Streams.set(key, opened);
+      void opened.catch(() => ktx2Streams.delete(key));
+    }
+    return opened;
   };
-  /** The engine loader's `imageSource` for one parse of a streamed model. */
   const imageSourceFor =
     (resident: IResidentImages) =>
-    async (imageUrl: string): Promise<Uint8Array | undefined> => {
-      // A host with no Range already sent this file whole to the coarse parse.
-      const kept = resident.whole.get(imageUrl);
-      if (kept !== undefined || resident.keptOnly === true) return kept;
-      const served = await residentImage(imageUrl);
-      if (served?.partial === true) resident.used = true;
-      else if (served !== undefined) resident.whole.set(imageUrl, served.file);
-      return served?.file;
+    async (url: string): Promise<Uint8Array | undefined> => {
+      if (!/\.ktx2(?:$|[?#])/iu.test(url)) return undefined;
+      const key = canonicalUrl(url);
+      if (resident.upgrade && !resident.urls.has(key)) return undefined;
+      const stream = await textureStream(url);
+      resident.urls.add(key);
+      if (resident.upgrade) return (await stream.want(stream.index.levelCount)) ?? stream.file();
+      resident.used ||= stream.residentLevels < stream.index.levelCount;
+      return stream.file();
     };
   // `assets` is what `@threenative/assets` compiles from unless a project says otherwise, so it is
   // where an unbaked game's files are. A project that moved its sources passes `sourcePath`.
@@ -1258,11 +1259,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   /** Logical paths asked for and not yet settled, in request order — what a loading view names. */
   const pending = new Set<string>();
   /** A streamed model's full-file upgrade, settled when it landed or failed (`whole: true` waits on it). */
-  const wholeOf = new WeakMap<object, Promise<void>>();
+  const wholeOf = new WeakMap<object, () => Promise<void>>();
   const wholeWhen = <T>(wait: boolean, loading: Promise<T>): Promise<T> =>
     wait
       ? loading.then(async (value) => {
-          if (typeof value === "object" && value !== null) await wholeOf.get(value);
+          if (typeof value === "object" && value !== null) await wholeOf.get(value)?.();
           return value;
         })
       : loading;
@@ -1392,6 +1393,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       const record = resolvedAssets.get(path);
       if (record !== undefined) resolvedAssets.set(path, { ...record, kind: kind as AssetKind });
       if (entry.released) disposeEntry(entry, disposed);
+      else if (revealedAtMs !== undefined && typeof value === "object" && value !== null)
+        void wholeOf.get(value)?.();
       return value;
     });
     entry.promise.catch(() => {
@@ -1528,6 +1531,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     dispose: () => {
       if (loaderDisposed) return;
       loaderDisposed = true;
+      ktx2Streams.clear();
       assetCache.dispose();
       // Three's KTX2Loader owns the decoder worker pool. Resolving the shared promise can fail
       // when no loader was built; that is not a teardown failure.
@@ -1723,7 +1727,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
           const coarse = warmed.has(path) ? undefined : await coarseOf(path);
           let value: T | undefined;
           const residentState: IResidentImages | undefined = streamTextures
-            ? { used: false, whole: new Map() }
+            ? { used: false, urls: new Set() }
             : undefined;
           if (coarse !== undefined) {
             try {
@@ -1747,57 +1751,60 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
             const gone = (): boolean =>
               loaderDisposed ||
               coarseGeometries.some((geometry) => disposed.geometries.has(geometry));
-            const landed = bytesOf(path)
-              .then((bytes) =>
-                gone()
-                  ? undefined
-                  : parse(
-                      url,
-                      bytes,
-                      "soon",
-                      residentState && { keptOnly: true, used: false, whole: residentState.whole },
-                      true,
-                    ),
-              )
-              .then(async (full) => {
-                residentState?.whole.clear();
-                if (full === undefined) return;
-                const retained = new WeakSet<object>();
-                try {
-                  const policy = await discretePolicy(path);
-                  if (gone()) return;
-                  const fullMeshes = meshesOf(full);
-                  if (fullMeshes.length !== coarseMeshes.length)
-                    throw new Error(
-                      `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+            let landed: Promise<void> | undefined;
+            const upgrade = (): Promise<void> => {
+              landed ??= (gone() ? Promise.resolve(undefined) : bytesOf(path))
+                .then((bytes) =>
+                  bytes === undefined || gone()
+                    ? undefined
+                    : parse(
+                        url,
+                        bytes,
+                        "soon",
+                        residentState && { upgrade: true, used: false, urls: residentState.urls },
+                        true,
+                      ),
+                )
+                .then(async (full) => {
+                  if (full === undefined) return;
+                  const retained = new WeakSet<object>();
+                  try {
+                    const policy = await discretePolicy(path);
+                    if (gone()) return;
+                    const fullMeshes = meshesOf(full);
+                    if (fullMeshes.length !== coarseMeshes.length)
+                      throw new Error(
+                        `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+                      );
+                    const attach = (mesh: InstancedMesh): void =>
+                      attachInstancedLod(mesh, { autoLod: policy });
+                    // Keep cached templates cloneable until a scene first draws them.
+                    coarseGeometries.forEach((geometry, index) => {
+                      const base = baseGeometryOf(fullMeshes[index] as Mesh);
+                      for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
+                      upgradeStreamedGeometry(geometry, base, attach);
+                    });
+                    const swapped = upgradeTextures(
+                      fullMeshes,
+                      residentState?.used === true,
+                      retained,
                     );
-                  const attach = (mesh: InstancedMesh): void =>
-                    attachInstancedLod(mesh, { autoLod: policy });
-                  // Keep cached templates cloneable until a scene first draws them.
-                  coarseGeometries.forEach((geometry, index) => {
-                    const base = baseGeometryOf(fullMeshes[index] as Mesh);
-                    for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
-                    upgradeStreamedGeometry(geometry, base, attach);
-                  });
-                  const swapped = upgradeTextures(
-                    fullMeshes,
-                    residentState?.used === true,
-                    retained,
-                  );
-                  if (residentState?.used === true) {
-                    pool.upgraded += swapped;
-                    reportPool();
+                    if (residentState?.used === true) {
+                      pool.upgraded += swapped;
+                      reportPool();
+                    }
+                  } finally {
+                    disposeModel(full, disposed, retained);
                   }
-                } finally {
-                  disposeModel(full, disposed, retained);
-                }
-              })
-              .catch((error: unknown) =>
-                console.warn(
-                  `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
-                ),
-              );
-            if (typeof value === "object" && value !== null) wholeOf.set(value, landed);
+                })
+                .catch((error: unknown) =>
+                  console.warn(
+                    `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
+                  ),
+                );
+              return landed;
+            };
+            if (typeof value === "object" && value !== null) wholeOf.set(value, upgrade);
           }
           stampAssetProvenance(value, path);
           await attachCompiledLightmaps(path, value);
@@ -1819,7 +1826,14 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     startBackgroundFill: () => {
       // The reveal is the first moment the network is free and the player is playing, so it is also
       // where a request stops being a load and starts being a pop-in. See `ASSET_LATE_MARKER`.
-      revealedAtMs ??= performanceNow();
+      if (revealedAtMs === undefined) {
+        revealedAtMs = performanceNow();
+        for (const entry of cache.values()) {
+          const value = entry.value;
+          if (entry.kind === "model" && typeof value === "object" && value !== null)
+            void wholeOf.get(value)?.();
+        }
+      }
       // The fill needs the manifest even when the scene loaded nothing through this loader yet;
       // a failed read is the documented no-manifest case and simply leaves the fill empty.
       void manifestOnce().catch(() => undefined);

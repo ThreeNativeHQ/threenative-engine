@@ -440,7 +440,7 @@ describe("loadAll", () => {
     expect(results).toEqual([0, 1, 2]);
   });
 
-  test("the default concurrency is 6", async () => {
+  test("the default concurrency is 12", async () => {
     let peak = 0;
     let inFlight = 0;
     await loadAll(
@@ -455,7 +455,7 @@ describe("loadAll", () => {
       { marker: false, yieldFrame: () => Promise.resolve() },
     );
 
-    expect(peak).toBe(6);
+    expect(peak).toBe(12);
   });
 
   test("progress counts settled loads and reports the total up front", async () => {

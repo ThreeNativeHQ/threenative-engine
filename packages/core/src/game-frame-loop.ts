@@ -927,6 +927,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         if (startup.stateHandOffFrames === 0) {
           game.uiRevealed = true;
           if (game.uiBridge?.hasPeer()) game.postUiStartup();
+          void ctx.assets.startBackgroundFill();
         }
       }
     },

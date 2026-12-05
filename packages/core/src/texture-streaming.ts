@@ -309,6 +309,7 @@ export async function openKtx2Stream(
       ? have
       : trimmedKtx2(have, index, levels.length - count);
   };
+  let reading = Promise.resolve();
   return {
     index,
     get residentLevels() {
@@ -321,11 +322,18 @@ export async function openKtx2Stream(
       return bytesRead;
     },
     file,
-    want: async (count) => {
-      const target = Math.min(levels.length, Math.max(1, Math.trunc(count)));
-      if (target <= resident()) return undefined;
-      await readTo(levelEnd(levels.length - target));
-      return file();
+    want: (count) => {
+      const wanted = reading.then(async () => {
+        const target = Math.min(levels.length, Math.max(1, Math.trunc(count)));
+        if (target <= resident()) return undefined;
+        await readTo(levelEnd(levels.length - target));
+        return file();
+      });
+      reading = wanted.then(
+        () => undefined,
+        () => undefined,
+      );
+      return wanted;
     },
   };
 }
