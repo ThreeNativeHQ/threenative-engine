@@ -81,6 +81,14 @@ interface IMeshoptDecoder {
     mode: string,
     filter?: string,
   ): void;
+  /** three's worker decode: off the main thread once `useWorkers` ran, in a promise otherwise. */
+  decodeGltfBufferAsync?(
+    count: number,
+    size: number,
+    source: Uint8Array,
+    mode: string,
+    filter?: string,
+  ): Promise<Uint8Array>;
 }
 
 /** The JSON and, for a GLB, the binary chunk. Throws on a file that is neither. */
@@ -167,15 +175,11 @@ async function viewBytes(
       `TN_WASM_GLTF_LOD_ACCESSOR: accessor ${String(index)} is meshopt-compressed ${decoder === undefined ? "and no meshopt decoder was set" : "outside the binary chunk"}`,
     );
   await decoder.ready;
+  const source = bin.subarray(byteOffset, byteOffset + byteLength);
+  if (decoder.decodeGltfBufferAsync !== undefined)
+    return decoder.decodeGltfBufferAsync(count, byteStride, source, mode, meshopt.filter);
   const decoded = new Uint8Array(count * byteStride);
-  decoder.decodeGltfBuffer(
-    decoded,
-    count,
-    byteStride,
-    bin.subarray(byteOffset, byteOffset + byteLength),
-    mode,
-    meshopt.filter,
-  );
+  decoder.decodeGltfBuffer(decoded, count, byteStride, source, mode, meshopt.filter);
   return decoded;
 }
 
