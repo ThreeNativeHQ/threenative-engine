@@ -184,12 +184,15 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     // A UI component imports its stylesheet; the native-css backend reads the extracted sheets from the
     // ui dir, so in the JS realm the import is only a side effect (the desktop path is Vite's CSS split).
     loader: { ".css": "empty" },
-    // A script entry that imports core's loader by relative path (the load test's Fox) would inline the
-    // browser loader and its GLTFLoader; it reads the cooked package like core's own imports do.
+    // Relative imports from fixtures inline core's source in this first pass. Route the browser-only
+    // modules here too, before their imports reach native binding validation.
     plugins: [packageImports, { name: "native-assets", setup(builder) {
-      builder.onResolve({ filter: /(?:^|\/)assets\.js$/ }, (args) => {
-        if (resolve(args.resolveDir, args.path) === resolve(core, "src/assets.js"))
+      builder.onResolve({ filter: /(?:^|\/)(?:assets|compressed-texture-preparation)\.js$/ }, (args) => {
+        const source = resolve(args.resolveDir, args.path);
+        if (source === resolve(core, "src/assets.js"))
           return { path: resolve(player, "core-assets.mjs"), external: true };
+        if (source === resolve(core, "src/compressed-texture-preparation.js"))
+          return { path: resolve(player, "core-compressed-texture-preparation.mjs"), external: true };
       });
     } }],
   });
