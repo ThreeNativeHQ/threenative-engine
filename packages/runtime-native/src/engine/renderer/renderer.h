@@ -71,6 +71,7 @@ class PostEffects;
 struct TraaOptions;
 class Fog;
 class Texture;  // the material's diffuse `map` (engine/scene/texture.h)
+struct TextureMipmap;
 class RetiredTextures;  // this renderer's subscription to texture retirements
 
 /** Which program a draw uses; each kind reads the StandardMaterial fields it needs. */
@@ -220,6 +221,7 @@ struct DrawItem {
     BufferStore* colors = nullptr;       // material.vertexColors: the `color` attribute as float32
     uint8_t colorSize = 0;               // its item size, 3 or 4; 0 without vertex colours
     BufferStore* indices = nullptr;      // u16 or u32; null draws non-indexed
+    DrawRange drawRange{};
     Matrix matrixWorld{};
     // A merged draw retains its first member's render-list origin when its model becomes identity.
     std::optional<std::array<double, 3>> sortOrigin;
@@ -350,6 +352,7 @@ struct CameraState {
     Matrix projectionMatrix{};
     /** The camera's near and far planes (TSL's cameraNear / cameraFar). */
     double near = 0.1, far = 2000;
+    uint64_t sceneId = 0, cameraId = 0;
 };
 
 /** One direct light, world space and linear colour with its intensity folded in. */
@@ -688,6 +691,8 @@ public:
     void deferUncompiledDraws(bool on) { deferUncompiled_ = on; }
     /** Whether the startup cover is gone; a program built behind the cover is precache progress, not late. */
     void setPresentationRevealed(bool on) { revealed_ = on; }
+    /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer (RenderDatabase's idle precache runs then). */
+    bool precachesAfterReveal() const { return deferUncompiled_ && revealed_; }
     /** Pipelines still compiling off the queue: a frame planned while one is pending skipped the draws that need it. */
     size_t pipelinesCompiling() { return pipelines_->pending(); }
     /** The multisampling the game asks for. A traa() effect in the post graph replaces it: see sampleCount(). */
@@ -787,6 +792,8 @@ public:
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */
     uint64_t textureUploadBytes() const { return textures_->uploadBytes; }
+    uint64_t uploadBytesPerFrame() const { return textures_->frameUploadBytes; }
+    std::size_t uploadQueueDepth() const { return textures_->pendingUploads.size(); }
     /** Upload through the draw path now, including submission of generated mipmaps. */
     void initTexture(const Texture& texture);
     /** three's copyTextureToTexture arguments: the source region (width 0 is the source's image size) and the destination origin. */
@@ -875,9 +882,13 @@ public:
 
     /** What the last render() submitted, as three's renderer.info.render counts it. */
     struct FrameStats {
+        uint64_t renderId = 0, sceneId = 0, cameraId = 0;
+        std::vector<uint64_t> zeroRangeDraws;
         uint32_t draws = 0;
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
+        /** Distinct static virtual shadow levels rendered, including depth clears. */
+        uint32_t virtualShadowRenderedLevels = 0;
         /** The triangles those shadow draws submitted; three's Info counts them with the main pass's. */
         uint64_t shadowTriangles = 0;
         /** Of the shadow draws, the spot and point light maps' (PRD-650): maps redrawn, and their draws. */
@@ -936,6 +947,7 @@ public:
                                    bool hashes = true);  // RenderFeatures::recordCauseHashes
     /** With a render thread the frame's stats arrive from `encodePending` and `collectFrame` publishes them, one frame late. */
     const FrameStats& lastFrame() const { return publishes_ ? published_ : lastFrame_; }
+    uint64_t stagedDrawFrame(double scene, double camera, double object) const;
     /** One draw of the last planned frame's shadow passes, as the plan selected it: a test comparing two plans
      *  (the page-wide caster selection runs serially or on the job pool) reads these rather than a count. */
     struct ShadowPlanRow {
@@ -1258,7 +1270,7 @@ private:
          *  mean the view and its sampler stay valid, so no bind group and no recorded bundle has to change. */
         struct Key {
             uint32_t width = 0, height = 0, depth = 1;
-            uint32_t levels = 1;
+            uint32_t levels = 1, mipBase = 0;
             uint32_t texelBytes = 4;  // of `format`: what the create path allocates
             WGPUTextureFormat format = WGPUTextureFormat_Undefined;
             WGPUTextureUsage usage = WGPUTextureUsage_None;
@@ -1273,7 +1285,7 @@ private:
             double anisotropy = 0;
             [[nodiscard]] bool operator==(const Key& other) const {
                 return kind == other.kind && width == other.width && height == other.height && depth == other.depth &&
-                       levels == other.levels && format == other.format && usage == other.usage && array == other.array &&
+                       levels == other.levels && mipBase == other.mipBase && format == other.format && usage == other.usage && array == other.array &&
                        cube == other.cube && volume == other.volume &&
                        wrapS == other.wrapS && wrapT == other.wrapT && wrapR == other.wrapR &&
                        magFilter == other.magFilter && minFilter == other.minFilter && anisotropy == other.anisotropy;
@@ -1289,15 +1301,27 @@ private:
         // A compressed texture: the levels `writeMipLevel` had written at its last upload, and the finest
         // resident level, which is the base of `view`.
         uint32_t uploadedLevels = 0, viewBase = 0;
+        uint32_t mipRewriteVersion = 0;
+        std::optional<uint32_t> replacementUploadBase;
+        uint32_t uploadRow = 0, uploadVersion = 0;
+        bool uploadPending = false;
         Key key;
         void release();
     };
     friend class GraphCompute;
-    const MaterialTexture* materialTexture(const Texture& texture);
+    /** `clear`: a pending map of an alpha-tested or blended material samples transparent, so it draws nothing. */
+    const MaterialTexture* materialTexture(const Texture& texture, bool allowDeferred = false, bool normal = false,
+                                           bool clear = false);
+    const MaterialTexture* pendingTexturePlaceholder(bool normal, bool clear);
     /** The key `texture` would be created with, from the descriptor its kind needs. */
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
-    void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels);
+    void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels, uint32_t mipBase);
+    bool uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+                              uint32_t firstRow, uint32_t rows, bool deferred = false);
+    bool writeTextureRows(const WGPUImageCopyTexture_Compat& image, const WGPUTextureDataLayout_Compat& layout,
+                          const WGPUExtent3D& extent, const uint8_t* pixels, bool deferred);
+    void remapTextureUploadBuffers();
     /** Creates a material texture, counting the bytes it allocates as GpuResources counts its own. */
     WGPUTexture createMaterialTexture(const MaterialTexture::Key& key);
     /** Writes `texture`'s pixels into `destination` and regenerates the mip chain it was created with. */
@@ -1415,7 +1439,10 @@ private:
     // compiled for one layout serves them all only if the layout handles are the same too.
     std::shared_ptr<PipelineCache> pipelines_;
     bool deferUncompiled_ = false;  // see deferUncompiledDraws(); a sibling() keeps three's draw-time compile
-    bool revealed_ = true;  // see setPresentationRevealed(); hosts that never hold start revealed
+    // see setPresentationRevealed(). Both players announce it when they create the renderer; one nobody announced to
+    // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
+    bool revealed_ = false;
+    bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light
@@ -1504,11 +1531,27 @@ private:
     uint32_t overlayWidth_ = 0, overlayHeight_ = 0;
     uint64_t overlayVersion_ = 0, overlayUploads_ = 0;
     // Map textures, shared with every sibling(), as three's one renderer serves every render target.
+    struct TextureUploadSlot {
+        enum class State { Ready, Busy, Unavailable };
+        WGPUBuffer buffer = nullptr;
+        std::atomic<State> state{State::Ready};
+        ~TextureUploadSlot() { if (buffer) wgpuBufferRelease(buffer); }
+    };
+    static constexpr uint32_t kTextureUploadSliceBytes = 1024 * 1024;
+    std::vector<std::shared_ptr<TextureUploadSlot>> textureUploadsToRemap_;
     struct MaterialTextureStore {
         std::unordered_map<uint64_t, MaterialTexture> records;  // by Texture::ident, never an address
         std::map<std::string, WGPUSampler> samplers;  // deduplicated by full descriptor, shared with siblings
+        std::array<MaterialTexture, 3> placeholders;  // white, flat normal, transparent
+        std::array<std::shared_ptr<TextureUploadSlot>, 4> uploadSlots;
+        std::vector<uint8_t> uploadRowPadding;
+        std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
         uint64_t uploadBytes = 0;
+        uint64_t frameUploadBytes = 0;
+        std::chrono::steady_clock::duration frameUploadTime{};
+        bool limitUpload = false;
+        bool allocatedUploadSlot = false;
         ExternalImageCopy copyExternal;
         ~MaterialTextureStore();
     };

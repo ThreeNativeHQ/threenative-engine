@@ -109,12 +109,8 @@ export interface ILoadAllProgress {
 
 export interface ILoadAllOptions {
   /**
-   * Loads in flight at once. Default 6.
-   *
-   * Bounded rather than unbounded, because a full-width fan-out coalesces its completion callbacks
-   * into 100-200 ms tasks and freezes the loading screen it is filling — which reads as the hang
-   * the concurrency was added to remove. Six is also the per-host connection limit a browser
-   * applies to HTTP/1.1, so a larger number frequently buys queueing rather than parallelism.
+   * Loads in flight at once. Defaults to 12 for multiplexed HTTP/2 or HTTP/3;
+   * set 6 for an HTTP/1.1 host. The cap limits completion bursts that can stall a frame.
    */
   readonly concurrency?: number;
   /** Called after each load settles. */
@@ -129,7 +125,7 @@ export interface ILoadAllOptions {
 }
 
 const DEFAULT_SLICE_BUDGET_MS = 8;
-export const DEFAULT_CONCURRENCY = 6;
+export const DEFAULT_CONCURRENCY = 12;
 
 const now = (): number => globalThis.performance?.now() ?? Date.now();
 
@@ -171,6 +167,12 @@ export function noteSliceFrame(frameMs: number, targetFps: number, visible: bool
           Math.max(MIN_SLICE_BUDGET_MS, 1_000 / targetFps - frameMs - SLICE_FRAME_MARGIN_MS),
         )
       : DEFAULT_SLICE_BUDGET_MS;
+  // Once the world is on screen, advance at most one slice waiter per presented frame so concurrent
+  // streaming tasks share a frame's headroom instead of multiplying work inside one frame.
+  if (visible) {
+    loopFrames.waiters.shift()?.();
+    return;
+  }
   for (const resolve of loopFrames.waiters.splice(0)) resolve();
 }
 

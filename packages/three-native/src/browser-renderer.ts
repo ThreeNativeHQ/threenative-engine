@@ -49,6 +49,7 @@ type HostCall =
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
   | "_tnw_web_frame"
+  | "_tnw_web_staged_draw_frame"
   | "_tnw_web_render_target"
   | "_tnw_web_clear_target"
   | "_tnw_web_read_target"
@@ -75,7 +76,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 13;
+export const WEB_HOST_ABI = 15;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -158,11 +159,19 @@ const GPU_MEMORY_EXHAUSTED = /vkAllocateMemory|OUT_OF_DEVICE_MEMORY|out of (?:de
 
 type GpuRequest = (...args: unknown[]) => Promise<unknown>;
 
+interface ICapturedGpuDevice {
+  destroy(): void;
+  pushErrorScope(filter: string): void;
+  popErrorScope(): Promise<unknown>;
+  createBuffer(descriptor: unknown): unknown;
+  readonly queue: { onSubmittedWorkDone(): Promise<void> };
+}
+
 /**
  * Hands `onDevice` the GPUDevice the next `navigator.gpu.requestAdapter` leads to, then returns the
  * restore. Dawn's bindings create the device in JS, and its handle is the only way JS can free it.
  */
-function captureDevice(onDevice: (device: { destroy(): void }) => void): () => void {
+function captureDevice(onDevice: (device: ICapturedGpuDevice) => void): () => void {
   const gpu = (globalThis.navigator as { gpu?: { requestAdapter?: GpuRequest } } | undefined)?.gpu;
   const requestAdapter = gpu?.requestAdapter;
   if (gpu === undefined || typeof requestAdapter !== "function") return () => undefined;
@@ -174,7 +183,7 @@ function captureDevice(onDevice: (device: { destroy(): void }) => void): () => v
     const requestDevice = adapter?.requestDevice;
     if (adapter !== null && typeof requestDevice === "function") {
       adapter.requestDevice = async (...options) => {
-        const device = (await requestDevice.apply(adapter, options)) as { destroy(): void };
+        const device = (await requestDevice.apply(adapter, options)) as ICapturedGpuDevice;
         onDevice(device);
         return device;
       };
@@ -210,7 +219,7 @@ export function defineWebRenderer(
   // The engine's device, as Dawn's bindings received it. A reload left it to the browser to free once
   // it got to the old document; a reload storm stacked them until the GPU ran out of memory. `pagehide`
   // destroys it at once. A page kept in the back-forward cache (`persisted`) keeps it.
-  let gpuDevice: { destroy(): void } | undefined;
+  let gpuDevice: ICapturedGpuDevice | undefined;
   const string = (text: string): number => {
     const bytes = module.lengthBytesUTF8(text) + 1;
     const pointer = module._malloc(bytes) >>> 0;
@@ -275,6 +284,9 @@ export function defineWebRenderer(
         graphKeys: 0,
         programs: 0,
         frameGateSkips: 0,
+        textureUploads: undefined as
+          | { uploadQueueDepth: number; uploadBytesPerFrame: number }
+          | undefined,
         // The last frame's draws and triangles with the shadow passes apart from the main pass (web_host.cpp fields 0, 1, 27
         // and 85). `info.render` adds them, as three's does; core's pass recorder reads this to report `main` and `shadow`.
         frameSplit: { mainDraws: 0, mainTriangles: 0, shadowDraws: 0, shadowTriangles: 0 },
@@ -405,7 +417,7 @@ export function defineWebRenderer(
        */
       hasFeature(name: string): boolean;
       /** Resolves as three's GPUDevice.lost does once the host loses its device; core reports it (TN_DEVICE_LOST). */
-      readonly device: {
+      readonly device: Partial<Omit<ICapturedGpuDevice, "destroy">> & {
         readonly lost: Promise<{ reason: string; message: string }>;
         /** three's GPUDevice.limits: the pair the colour-attachment proofs check, read from the device once. */
         readonly limits: {
@@ -487,6 +499,18 @@ export function defineWebRenderer(
           return feature !== undefined && module._tnw_web_device_feature(feature) === 1;
         },
         device: {
+          get pushErrorScope() {
+            return gpuDevice?.pushErrorScope?.bind(gpuDevice);
+          },
+          get popErrorScope() {
+            return gpuDevice?.popErrorScope?.bind(gpuDevice);
+          },
+          get createBuffer() {
+            return gpuDevice?.createBuffer?.bind(gpuDevice);
+          },
+          get queue() {
+            return gpuDevice?.queue;
+          },
           lost: new Promise((resolve) => {
             this.#deviceLost = resolve;
           }),
@@ -748,6 +772,7 @@ export function defineWebRenderer(
       if (!this.#overlay)
         reportVirtualShadowFrame(
           frameField(heap, block, WEB_FRAME_FIELD.virtualShadowPendingLevels),
+          frameField(heap, block, WEB_FRAME_FIELD.virtualShadowRenderedLevels),
         );
       if (
         this.#bakingEnvironment !== undefined &&
@@ -837,6 +862,12 @@ export function defineWebRenderer(
         }
       }
       const engine = this.info.engine;
+      const uploadQueueDepth = frameField(heap, block, WEB_FRAME_FIELD.uploadQueueDepth);
+      const uploadBytesPerFrame = frameField(heap, block, WEB_FRAME_FIELD.uploadBytesPerFrame);
+      engine.textureUploads =
+        Number.isFinite(uploadQueueDepth) && Number.isFinite(uploadBytesPerFrame)
+          ? { uploadQueueDepth, uploadBytesPerFrame }
+          : undefined;
       engine.compiles = frameField(heap, block, WEB_FRAME_FIELD.pipelineCompiles);
       engine.textLookups = frameField(heap, block, WEB_FRAME_FIELD.pipelineLookups);
       engine.bindGroups = frameField(heap, block, WEB_FRAME_FIELD.bindGroupsCreated);
@@ -1044,6 +1075,14 @@ export function defineWebRenderer(
     /** WebGPUCapabilities.getMaxAnisotropy, as on the V8 player: WebGPU samplers clamp to 16. */
     getMaxAnisotropy(): number {
       return 16;
+    }
+
+    stagedDrawFrame(
+      scene?: { id: number },
+      camera?: { id: number },
+      mesh?: { id: number },
+    ): number {
+      return module._tnw_web_staged_draw_frame(scene?.id ?? -1, camera?.id ?? -1, mesh?.id ?? -1);
     }
 
     /**

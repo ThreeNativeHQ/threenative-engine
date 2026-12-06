@@ -163,6 +163,7 @@ export interface IGamePluginRuntime {
 }
 
 export interface IGamePlatformSource {
+  readonly bootSplash?: (progress: number, revealed: boolean) => void;
   readonly devToolsHost?: Record<string, unknown>;
   readonly input: NonNullable<ConstructorParameters<typeof InputMap>[3]>;
   readonly inputTarget?: EventTarget;

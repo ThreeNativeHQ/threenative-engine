@@ -127,7 +127,7 @@ export function parseKtx2LevelIndex(bytes: Uint8Array): IKtx2LevelIndex {
 }
 
 /** The first read of a streamed file: the header, level index and metadata, and usually the tail too. */
-const KTX2_PROBE_BYTES = 64 * 1024;
+const KTX2_PROBE_BYTES = 8 * 1024;
 /** Mips at or below this side stay resident from the first read (Unreal keeps a mip tail, `TextureDerivedData.cpp:2658`). */
 const KTX2_TAIL_MAX_PX = 64;
 /** Level data alignment in a rebuilt file: a multiple of every block size (8, 16) and lcm(texel, 4) (4, 8, 12, 16). */
@@ -149,6 +149,8 @@ export interface IKtx2Stream {
   file(): Uint8Array;
   /** Reads levels until `levels` are resident. The new file, or undefined when nothing was missing. */
   want(levels: number): Promise<Uint8Array | undefined>;
+  /** Reads [first, end) by file mip index, for a decoder that already holds the coarser levels. */
+  readMipRange(first: number, end: number): Promise<Uint8Array>;
 }
 
 /** The fetch a stream reads through; `globalThis.fetch` by default. */
@@ -159,22 +161,32 @@ function alignUp(value: number, alignment: number): number {
 }
 
 /** The BasisLZ global data for the levels from `first` on: one image descriptor per kept image. */
-function trimBasisLzGlobalData(sgd: Uint8Array, index: IKtx2LevelIndex, first: number): Uint8Array {
+function trimBasisLzGlobalData(
+  sgd: Uint8Array,
+  index: IKtx2LevelIndex,
+  first: number,
+  end: number,
+): Uint8Array {
   const images = (level: number) =>
     Math.max(1, index.layerCount) * index.faceCount * Math.max(1, index.pixelDepth >> level);
   let dropped = 0;
   for (let level = 0; level < first; level += 1) dropped += images(level);
-  let total = dropped;
-  for (let level = first; level < index.levelCount; level += 1) total += images(level);
+  let kept = 0;
+  for (let level = first; level < end; level += 1) kept += images(level);
+  let total = kept + dropped;
+  for (let level = end; level < index.levelCount; level += 1) total += images(level);
   const descs = BASISLZ_SGD_HEADER_BYTES;
   const rest = descs + total * BASISLZ_IMAGE_DESC_BYTES;
   if (sgd.byteLength < rest)
     throw headerFailure(
       `BasisLZ global data is ${String(sgd.byteLength)} bytes, ${String(rest)} needed`,
     );
-  const out = new Uint8Array(sgd.byteLength - dropped * BASISLZ_IMAGE_DESC_BYTES);
+  const out = new Uint8Array(sgd.byteLength - (total - kept) * BASISLZ_IMAGE_DESC_BYTES);
+  const keptAt = descs + dropped * BASISLZ_IMAGE_DESC_BYTES;
+  const keptLength = kept * BASISLZ_IMAGE_DESC_BYTES;
   out.set(sgd.subarray(0, descs));
-  out.set(sgd.subarray(descs + dropped * BASISLZ_IMAGE_DESC_BYTES), descs);
+  out.set(sgd.subarray(keptAt, keptAt + keptLength), descs);
+  out.set(sgd.subarray(rest), descs + keptLength);
   return out;
 }
 
@@ -183,7 +195,12 @@ function trimBasisLzGlobalData(sgd: Uint8Array, index: IKtx2LevelIndex, first: n
  * up to them: the header names the smaller base size, the level index the moved data, and the
  * descriptor, key/value and BasisLZ global data come along.
  */
-function trimmedKtx2(src: Uint8Array, index: IKtx2LevelIndex, first: number): Uint8Array {
+function trimmedKtx2(
+  src: Uint8Array,
+  index: IKtx2LevelIndex,
+  first: number,
+  last = index.levelCount,
+): Uint8Array {
   const view = new DataView(src.buffer, src.byteOffset, src.byteLength);
   // A section past the bytes on hand is a broken file or a short read, never a shorter section.
   const slice = (offset: number, length: number) => {
@@ -197,8 +214,8 @@ function trimmedKtx2(src: Uint8Array, index: IKtx2LevelIndex, first: number): Ui
   const kvd = slice(view.getUint32(56, true), view.getUint32(60, true));
   let sgd = slice(index.sgdByteOffset, index.sgdByteLength);
   if (index.supercompressionScheme === BASISLZ && sgd.byteLength > 0)
-    sgd = trimBasisLzGlobalData(sgd, index, first);
-  const kept = index.levels.slice(first);
+    sgd = trimBasisLzGlobalData(sgd, index, first, last);
+  const kept = index.levels.slice(first, last);
   const dfdAt = ktx2HeaderBytes(kept.length);
   const kvdAt = dfdAt + dfd.byteLength;
   const sgdAt = alignUp(kvdAt + kvd.byteLength, 8);
@@ -309,6 +326,15 @@ export async function openKtx2Stream(
       ? have
       : trimmedKtx2(have, index, levels.length - count);
   };
+  let reading = Promise.resolve();
+  const queue = <T>(read: () => Promise<T>): Promise<T> => {
+    const queued = reading.then(read);
+    reading = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queued;
+  };
   return {
     index,
     get residentLevels() {
@@ -321,11 +347,33 @@ export async function openKtx2Stream(
       return bytesRead;
     },
     file,
-    want: async (count) => {
-      const target = Math.min(levels.length, Math.max(1, Math.trunc(count)));
-      if (target <= resident()) return undefined;
-      await readTo(levelEnd(levels.length - target));
-      return file();
-    },
+    want: (count) =>
+      queue(async () => {
+        const target = Math.min(levels.length, Math.max(1, Math.trunc(count)));
+        if (target <= resident()) return undefined;
+        await readTo(levelEnd(levels.length - target));
+        return file();
+      }),
+    readMipRange: (first, end) =>
+      queue(async () => {
+        if (
+          !Number.isInteger(first) ||
+          !Number.isInteger(end) ||
+          first < 0 ||
+          end <= first ||
+          end > levels.length
+        )
+          throw headerFailure(
+            `invalid mip range ${String(first)}–${String(end)} of ${String(levels.length)}`,
+          );
+        await readTo(
+          ordered
+            ? levelEnd(first)
+            : Math.max(
+                ...levels.slice(first, end).map((level) => level.byteOffset + level.byteLength),
+              ),
+        );
+        return trimmedKtx2(have, index, first, end);
+      }),
   };
 }

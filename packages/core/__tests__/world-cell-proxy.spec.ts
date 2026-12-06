@@ -361,6 +361,8 @@ describe("cell proxy preserves authored texture storage and static colors", () =
         mesh.material.onBeforeCompile = () => undefined;
         expect(cellProxySourceSafe(mesh)).toBe(false);
         mesh.material.onBeforeCompile = originalHook;
+        geometry.morphAttributes = { position: [], normal: [] };
+        expect(cellProxySourceSafe(mesh)).toBe(true);
         geometry.morphAttributes.position = [geometry.getAttribute("position")];
         expect(cellProxySourceSafe(mesh)).toBe(false);
         geometry.morphAttributes = {};

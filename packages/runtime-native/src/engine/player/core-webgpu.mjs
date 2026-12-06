@@ -81,6 +81,7 @@ function drawSecondaryPasses(renderer) {
 }
 
 export class WebGPURenderer {
+  setPresentationHeld(held) { globalThis.tn.setPresentationHeld?.(held); }
   // The native scene pass draws to the player-owned surface, not a retained frame target.
   supportsRetainedTargetSubrect = false;
   renderScale = 1;
@@ -114,6 +115,10 @@ export class WebGPURenderer {
       get samples() { return globalThis.tn.renderInfo().samples; },
       get temporal() { return globalThis.tn.renderInfo().temporal; },
       get frameSplit() { return globalThis.tn.renderPassInfo?.(); },
+      get textureUploads() {
+        const { uploadQueueDepth, uploadBytesPerFrame } = globalThis.tn.renderInfo();
+        return uploadQueueDepth === undefined ? undefined : { uploadQueueDepth, uploadBytesPerFrame };
+      },
       // The GPU ms by named stage (gpu-stages.ts) of that sample; a stage that drew no pass is absent. Segments 0..3 are
       // the shadow, scene, other and output passes, so the named stages follow them in `GPU_STAGES` order.
       get gpuStages() {
@@ -157,8 +162,11 @@ export class WebGPURenderer {
   setPixelRatio() {}
   // The player draws at the surface it opened, so the drawing buffer is the CSS size.
   getPixelRatio() { return 1; }
-  // three's `await renderer.init()`: the player owns the GPU and has opened it before any script runs.
-  async init() { return this; }
+  // The startup script can run before the player opens its window or renderer.
+  async init() {
+    await globalThis.tn.waitForRenderer();
+    return this;
+  }
   // WebGPUCapabilities.getMaxAnisotropy: WebGPU samplers clamp maxAnisotropy to 16.
   getMaxAnisotropy() { return 16; }
   setSize(width, height) {
@@ -195,6 +203,10 @@ export class WebGPURenderer {
     syncUniforms();
     globalThis.tn.renderOverlay(scene, camera, this.__worldFrame === this.info.frame);
   }
+  stagedDrawFrame(scene, camera, mesh) {
+    return globalThis.tn.stagedDrawFrame(scene?.id ?? -1, camera?.id ?? -1, mesh?.id ?? -1);
+  }
+
   compileAsync(root, camera, scene) {
     syncUniforms();
     this.library.apply(this.toneMapping);

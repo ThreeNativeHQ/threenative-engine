@@ -20,7 +20,7 @@ import path from "node:path";
 import { chromium } from "@playwright/test";
 import { WEBGPU_BROWSER_ARGS } from "../packages/playtest/src/runner/browser.js";
 
-const READY = "globalThis.__TN_STARTUP_READY__ === true";
+const READY = "globalThis.__TN_STARTUP_READY__ === true && performance.now()";
 const STAGE_MARKERS = ["TN_STATIC_COLLIDERS", "TN_STARTUP_WARMUP", "TN_AUTO_EXPOSURE"] as const;
 
 export interface ILoadRun {
@@ -229,7 +229,12 @@ async function visit(
     }
     started = Date.now();
     await page.goto(url, { waitUntil: "commit" });
-    await page.waitForFunction(READY, null, { polling: 16, timeout: 180_000 });
+    const ready = await page.waitForFunction<number>(READY, null, {
+      polling: 16,
+      timeout: 180_000,
+    });
+    const traffic = { requests, wireBytes };
+    const readyMs = Math.round(await ready.jsonValue());
     // TN_LOAD_BENCH_SHOTS=<dir>: the ready frame of every visit, for a visual judge (PRD-860 AC-4).
     if (marksFile !== undefined && process.env.TN_LOAD_BENCH_SHOTS)
       await page.screenshot({
@@ -265,7 +270,6 @@ async function visit(
       }
     }
     if (marksFile !== undefined) await writeFile(marksFile, `${marks.join("\n")}\n`);
-    const readyMs = await page.evaluate(() => Math.round(performance.now()));
     const adapter = await page.evaluate(async () => {
       const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
       const found = (await gpu?.requestAdapter()) as
@@ -275,7 +279,7 @@ async function visit(
       if (found === null || found === undefined) return "none";
       return `${found.info?.vendor ?? "?"}/${found.info?.architecture ?? "?"}${found.isFallbackAdapter === true ? "/fallback" : ""}`;
     });
-    return { adapter, arm, readyMs, requests, stages, wireBytes };
+    return { adapter, arm, readyMs, stages, ...traffic };
   } finally {
     await context.close();
   }

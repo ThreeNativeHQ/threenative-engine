@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoExposureNode, applyExposure } from "../src/look/auto-exposure.js";
 import { exposureSettings } from "../src/look/exposure-settings.js";
+import { createRenderer } from "../src/renderer.js";
 
 function harness(enabled = true) {
   const settings = { ...exposureSettings, enabled };
@@ -135,6 +136,45 @@ describe("GPU exposure lifecycle", () => {
     });
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining('"applied":false'));
     node.dispose();
+  });
+
+  it("seeds a held view after two world submissions with shadow inputs ready", async () => {
+    const { node, frame, renderer, targets } = harness();
+    const canvas = Object.assign(new EventTarget(), {
+      clientWidth: 32,
+      clientHeight: 32,
+      parentElement: null,
+    }) as unknown as HTMLCanvasElement;
+    const startup = { worldSubmissions: 12, shadowInputsReady: true };
+    Object.assign(renderer, { domElement: canvas, setSize: vi.fn(), setPresentationHeld: vi.fn() });
+    Object.assign((renderer.info as { engine?: object }).engine ?? {}, { startup });
+    const wrapped = await createRenderer({
+      canvas,
+      preferWebGPU: false,
+      webgl2Factory: () => renderer as never,
+    });
+    try {
+      wrapped.setPresentationHeld?.(true);
+      node.updateBefore(frame);
+      expect(targets).toHaveLength(0);
+      startup.worldSubmissions = 13;
+      node.updateBefore(frame);
+      expect(targets).toHaveLength(0);
+      startup.worldSubmissions = 14;
+      startup.shadowInputsReady = false;
+      node.updateBefore(frame);
+      expect(targets).toHaveLength(0);
+      startup.shadowInputsReady = true;
+      node.updateBefore(frame);
+      expect(targets).toHaveLength(5);
+      wrapped.setPresentationHeld?.(false);
+      startup.shadowInputsReady = false;
+      node.updateBefore(frame);
+      expect(targets).toHaveLength(10);
+    } finally {
+      node.dispose();
+      wrapped.dispose();
+    }
   });
 
   it("reports GPU history rather than a CPU adaptation estimate", async () => {
