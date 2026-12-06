@@ -1,3 +1,9 @@
+export { DefaultLoadingManager, LoadingManager } from "three/src/loaders/LoadingManager.js";
+
+const loadGltf = globalThis.tn.loadGltf;
+export const __tnLoadGltf = loadGltf && (async (bytes, files) => loadGltf(bytes, files));
+export const __tnHasDecodedImage = undefined;
+
 import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import {
   Material,

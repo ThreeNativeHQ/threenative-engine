@@ -8,6 +8,11 @@ namespace tn::engine {
 
 namespace {
 
+/** A map whose alpha the material reads: a pending upload samples transparent there, never an opaque quad. */
+bool maskedMap(const DrawItem& item) {
+    return item.transparent || (item.material != nullptr && (item.material->alphaTest > 0 || item.material->alphaHash));
+}
+
 bool extractInstanceLocalSphere(const DrawItem& drawn, Vector3& center, double& radius) {
     if (drawn.geometryBox && !drawn.geometryBox->isEmpty()) {
         drawn.geometryBox->getCenter(center);
@@ -371,6 +376,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // One frame in flight per renderer: the game thread may not plan while the encode half is pending or running.
     if (!compilation && (pendingEncode_ || encoding_))
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
+    if (!compilation && ownsPassTimer_) {
+        textures_->frameUploadBytes = 0;
+        textures_->frameUploadTime = {};
+        textures_->allocatedUploadSlot = false;
+        textures_->limitUpload = revealed_;
+    }
     // Target draws the post graph does not sample (a sky the world material reads) are recorded ahead of the scene pass.
     if (!compilation) recordDeferred(false);
     const uint64_t id = compilation ? renderId_ : ++renderId_;
@@ -1441,6 +1452,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (!compilation && !job_) job_ = std::make_unique<FrameJob>();
     FrameJob& job = compilation ? compileJob : *job_;
     job.plan.clear(); job.velocityPlan.clear(); job.auxPlan.clear(); job.translucentPlan.clear();
+    job.zeroRangeDraws.clear();
     job.shadowPasses.clear(); job.shadowLodItems.clear();
     job.vsmDrawItems.clear();
     job.shadowGroupItems.clear(); job.shadowGroups.clear();
@@ -1449,7 +1461,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.deformationUpserts.clear();
     const uint64_t submitEpoch = compilation ? 0 : deformationEpoch_ + 1;
     job.deformationEpoch = submitEpoch;
-    job.gpuCullDraws.clear(); job.gpuCullDrawCounts.clear(); job.gpuCullTotalInstances = 0;
+    job.gpuCullDraws.clear(); job.gpuCullDrawRanges.clear(); job.gpuCullTotalInstances = 0;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
     std::vector<Planned>& velocityPlan = job.velocityPlan;
@@ -1990,15 +2002,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             desc.meta = {uint32_t(instanceBases.at(&item)), item.instanceCount, place.idBase, place.argsSlot};
             desc.dispatch = {dispatchBase, 0u, 0u, 0u};
             job.gpuCullDraws.push_back(desc);
-            const uint32_t vertOrIdxCount = item.indices
-                ? uint32_t(item.indices->byteLength() / (item.indices->scalar() == Scalar::U32 ? 4 : 2))
-                : uint32_t(item.positions->byteLength() / 12);
-            job.gpuCullDrawCounts.push_back(vertOrIdxCount);
+            job.gpuCullDrawRanges.push_back(sourceElementSpan(item));
             job.gpuCullTotalInstances += item.instanceCount;
             put(frameUniforms_, v, vs[kGpuCullIdBase], std::array<double, 1>{double(place.idBase)});
             gpuCullPlanIndex = plan.size();
         }
         plan.push_back({&item, &program, pipeline, static_cast<uint32_t>(v), static_cast<uint32_t>(f)});
+        if (item.drawRange.count == 0 && item.instanceCount == 1 && !item.indirect)
+            job.zeroRangeDraws.push_back(item.id);
         plan.back().slot = slotKey;
         plan.back().viewOffset = viewSliceIdx;
         plan.back().prepass = prepassPipeline;
@@ -2061,7 +2072,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         std::vector<uint32_t> activeSlots;
         activeSlots.reserve(job.gpuCullDraws.size());
         for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
-            const uint32_t record[5] = {job.gpuCullDrawCounts[k], 0u, 0u, 0u, 0u};
+            const auto [first, count] = job.gpuCullDrawRanges[k];
+            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
             gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
             activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
         }
@@ -2296,6 +2308,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             const std::size_t index = std::size_t(drawn - items.data());
             assert(record != nullptr && index < items.size() && drawn == &items[index]);
             return (*record)[index];
+        };
+        // PRD-965: a shadow caster whose depth pipeline is still compiling skips this frame's draw, as the main pass does.
+        // A virtual map keeps its static pages, so the skipped caster's bounds invalidate them: they redraw next frame,
+        // with the caster once its pipeline lands. A plain map's signature already hashes the draw list.
+        const auto skipDeferredCaster = [&](const DrawItem* drawn) {
+            if (virtualMap && !compilation) virtualIt->second.atlas.options().control->regions.push_back(casterOf(drawn).bounds);
         };
         // FG1: Unreal culls a virtual shadow page's instances one by one (UE 5.8.3: Engine/Shaders/Private/
         // VirtualShadowMaps/VirtualShadowMapBuildPerPageDrawCommands.usf:206-215 reads each instance's own bounds, :307
@@ -2639,7 +2657,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                             if (!reaches) continue;  // no drawn page of this level is reachable: zero GPU cull work
                         }
                         const DrawItem* selected = drawn;
-                        if (level > 0 && atlas.options().shadowLodBias &&
+                        if (level > 0 && atlas.options().shadowLodBias && drawn->drawRange.full() &&
                             (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                             // Same choice as the per-page path: a settled static batch carries its own chain and
                             // merged scale; a plain caster reads its chain by object id.
@@ -2719,7 +2737,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         if (cache && cache->vsmDepthPipeline && cache->vsmDepthTargetKey == depthTargetKey) {
                             pipeline = static_cast<WGPURenderPipeline>(cache->vsmDepthPipeline);
                         } else {
-                            pipeline = pipelines_->get(cachedDepth->vertex, depthFragment, target);
+                            bool deferred = false;
+                            pipeline = deferUncompiled_ ? pipelines_->getOrDefer(cachedDepth->vertex, depthFragment, target, deferred)
+                                                        : pipelines_->get(cachedDepth->vertex, depthFragment, target);
+                            if (deferred) { skipDeferredCaster(drawn); continue; }
                             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
                             if (cache) { cache->vsmDepthTargetKey = depthTargetKey; cache->vsmDepthPipeline = pipeline; }
                         }
@@ -2790,10 +2811,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         desc.dispatch[2] = maxRecords;
                         desc.dispatch[3] = flags;
                         vsmDraws.push_back(desc);
-                        const uint32_t indexCount = item.indices
-                            ? uint32_t(item.indices->byteLength() / (item.indices->scalar() == Scalar::U32 ? 4 : 2))
-                            : uint32_t(item.positions->byteLength() / 12);
-                        vsmInitialArgs.insert(vsmInitialArgs.end(), {indexCount, 0u, 0u, 0u, 0u});
+                        const auto [first, count] = sourceElementSpan(item);
+                        vsmInitialArgs.insert(vsmInitialArgs.end(), {count, 0u, first, 0u, 0u});
                         vsmTotalInstances += item.instanceCount;
                         vsmTotalRecords = uint32_t(std::min<uint64_t>(uint64_t(vsmTotalRecords) + maxRecords, UINT32_MAX));
                         ++vsmArgsSlots;
@@ -2887,7 +2906,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 if (trimmed && pageInstances.empty()) continue;
             }
-            if (page && !page->mover && page->level > 0 && virtualIt->second.atlas.options().shadowLodBias &&
+            if (page && !page->mover && page->level > 0 && drawn->drawRange.full() &&
+                virtualIt->second.atlas.options().shadowLodBias &&
                 (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                 // A settled static batch carries its own chain and the largest scale of the meshes it merged, so a
                 // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster still
@@ -3002,7 +3022,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
                 pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
             } else {
-                pipeline = pipelines_->get(program.vertex, depthFragment, target);
+                bool deferred = false;
+                pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, target, deferred)
+                                            : pipelines_->get(program.vertex, depthFragment, target);
+                if (deferred) { skipDeferredCaster(drawn); continue; }
                 if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
                 if (cache) { cache->depthTargetKey = depthTargetKey; cache->depthPipeline = pipeline; }
             }
@@ -3023,14 +3046,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 batchedTarget.instanceStepMask = instanceStepMask(batched.vertex, item);
                 const uint64_t batchedTargetKey =
                     drawTargetKey(item, batched.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
-                WGPURenderPipeline batchedPipeline = pipelines_->get(batched.vertex, batchedFragment, batchedTarget);
-                if (!batchedPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
-                cache->vsmDepthProgram = &batched;
-                cache->vsmDepthPipeline = batchedPipeline;
-                cache->vsmDepthTargetKey = batchedTargetKey;
-                cache->vsmDepthMasked = masked;
-                cache->vsmDepthStamp = item.variantStamp;
-                cache->vsmDepthKey = rowKey;
+                bool deferred = false;
+                WGPURenderPipeline batchedPipeline = deferUncompiled_
+                    ? pipelines_->getOrDefer(batched.vertex, batchedFragment, batchedTarget, deferred)
+                    : pipelines_->get(batched.vertex, batchedFragment, batchedTarget);
+                if (!deferred) {  // a warm-up: a deferred one is retried next frame, the mover draw above needs none of it
+                    if (!batchedPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
+                    cache->vsmDepthProgram = &batched;
+                    cache->vsmDepthPipeline = batchedPipeline;
+                    cache->vsmDepthTargetKey = batchedTargetKey;
+                    cache->vsmDepthMasked = masked;
+                    cache->vsmDepthStamp = item.variantStamp;
+                    cache->vsmDepthKey = rowKey;
+                }
             }
             // packed below, after the lamp cache decides which passes run
             const DrawItem* rowItem = &item;
@@ -3094,7 +3122,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             constexpr std::size_t kMaxGroupsPerPage = 64;
             const auto reproducible = [&](const PageCaster& caster) {
                 const DrawItem& item = *caster.item;
-                if (item.morphGeometry || item.morphInfluences || item.positionNode) return false;
+                if (!item.drawRange.full() || item.morphGeometry || item.morphInfluences || item.positionNode) return false;
                 if (item.nodes->shadowPositionNode() || item.nodes->vertexNode) return false;
                 if (item.instanceMatrices || item.gpuJoints || item.sprite || item.background) return false;
                 if (item.nodeTextures || item.nodeStorages || item.reflectors) return false;
@@ -3258,6 +3286,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     const auto mixItem = [&](const DrawItem& item) {
                         animated |= item.positionNode || item.nodes->shadowPositionNode() || item.boneMatrices || item.morphGeometry || item.gpuJoints;
                         mixDraw(item.key); mixDrawMatrix(item.matrixWorld); mixDraw(item.instanceCount);
+                        mixDraw(std::bit_cast<uint64_t>(item.drawRange.start));
+                        mixDraw(std::bit_cast<uint64_t>(item.drawRange.count));
                         mixDrawStore(item.positions); mixDrawStore(item.indices); mixDrawStore(item.instanceMatrices); mixDrawStore(item.uvs);
                         mixDraw(reinterpret_cast<uintptr_t>(item.map)); mixDraw(item.map ? item.map->version() : 0);
                         mixDraw(std::bit_cast<uint32_t>(item.material->alphaTest)); mixDraw(std::bit_cast<uint32_t>(item.material->opacity));
@@ -4562,11 +4592,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
 
     // Refresh every view before selecting groups: a later upload invalidates groups of earlier draws.
     for (const Planned& p : plan) {
-        if (p.item->normalMap) materialTexture(*p.item->normalMap);
-        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture);
+        if (p.item->normalMap) materialTexture(*p.item->normalMap, !compilation, true);
+        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture, !compilation);
         if (p.item->map) {
             if (p.item->background) backgroundCube(*p.item->map);
-            else materialTexture(*p.item->map);
+            else materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item));
         }
         if (p.item->envMap) environment(*p.item->envMap);
         if (p.item->pmremMap) environment(*p.item->pmremMap);
@@ -4583,13 +4613,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (const auto& texture : postTextures_) materialTexture(*texture.second);
     for (const ShadowPass& pass : shadowPasses)
         for (const Planned& draw : pass.draws)
-            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map);
+            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map, !compilation);
     for (Planned& draw : velocityPlan) draw.vertexGroup = vertexGroupOf(draw);
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
             draw.vertexGroup = vertexGroupOf(draw);
             if (!draw.item->material->alphaHash || !draw.item->map) continue;
-            const MaterialTexture* map = materialTexture(*draw.item->map);
+            const MaterialTexture* map = materialTexture(*draw.item->map, !compilation);
             // Keyed by the views it binds, not by a string built from their addresses: a page redraws its casters
             // every frame, and three concatenations per draw per frame bought nothing the pointers do not.
             const DepthMapGroupKey key{draw.program, map->view, map->sampler, true};
@@ -4623,11 +4653,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (viewport)
             graphKey += "|viewport," + std::to_string(reinterpret_cast<uintptr_t>(viewportColorView_)) + "," +
                         std::to_string(reinterpret_cast<uintptr_t>(viewportDepthView_));
-        const MaterialTexture* normal = p.item->normalMap ? materialTexture(*p.item->normalMap) : nullptr;
+        const MaterialTexture* normal = p.item->normalMap ? materialTexture(*p.item->normalMap, !compilation, true) : nullptr;
         std::array<const MaterialTexture*, shader::kPbrMapCount> pbrTextures{};
         for (int k = 0; k < shader::kPbrMapCount; ++k)
-            if (p.item->pbrMaps[k]) pbrTextures[k] = materialTexture(*p.item->pbrMaps[k]);
-        const MaterialTexture* map = p.item->map && !p.item->background ? materialTexture(*p.item->map) : nullptr;
+            if (p.item->pbrMaps[k]) pbrTextures[k] = materialTexture(*p.item->pbrMaps[k], !compilation);
+        const MaterialTexture* map =
+            p.item->map && !p.item->background ? materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item)) : nullptr;
         const BackgroundCube* cube = p.item->background && p.item->map ? &backgroundCube(*p.item->map) : nullptr;
         const EnvironmentGpu* env = p.item->envMap ? &environment(*p.item->envMap) : nullptr;
         const EnvironmentGpu* pmrem = p.item->pmremMap ? &environment(*p.item->pmremMap) : nullptr;
@@ -4666,7 +4697,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
             if ((!draw.item->map && !draw.item->nodeTextures) || !probesOf(*draw.program).fragmentPerDraw) continue;
-            const MaterialTexture* map = draw.item->map ? materialTexture(*draw.item->map) : nullptr;
+            const MaterialTexture* map = draw.item->map ? materialTexture(*draw.item->map, !compilation) : nullptr;
             const WGPUTextureView mapView = map ? map->view : nullptr;
             const WGPUSampler mapSampler = map ? map->sampler : nullptr;
             if (!draw.item->nodeTextures || draw.item->nodeTextures->empty()) {
@@ -4756,7 +4787,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 reinterpret_cast<uintptr_t>(p.mapGroup ? p.mapGroup : p.program->groups[1]),
                 p.vertexOffset, p.fragmentOffset, item.instanceCount,
                 reinterpret_cast<uintptr_t>(p.program->usesViewGroup ? (p.shadowViewSlice ? shadowViewGroup_ : viewGroup_) : nullptr),
-                p.viewOffset});
+                p.viewOffset, std::bit_cast<uint64_t>(item.drawRange.start), std::bit_cast<uint64_t>(item.drawRange.count)});
             const auto appendStore = [&](BufferStore* store) {
                 const Handle handle = store ? geometry_->cache.sync(*store,
                     store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) : Handle{};
@@ -4823,10 +4854,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 if (w != 5 && was[w] != now[w]) return false;  // word 5 is the instance count: the indirect record's
             return true;
         };
-        const auto countOf = [&](const DrawItem& item) {
-            if (!item.indices) return static_cast<uint32_t>(geometry_->cache.resolved(*item.positions).bytes / 12);
+        const auto spanOf = [&](const DrawItem& item) {
+            if (!item.indices) return elementSpan(item, uint32_t(geometry_->cache.resolved(*item.positions).bytes / 12));
             const auto indices = geometry_->cache.resolved(*item.indices);
-            return static_cast<uint32_t>(indices.bytes / (indices.scalar == Scalar::U32 ? 4 : 2));
+            return elementSpan(item, uint32_t(indices.bytes / (indices.scalar == Scalar::U32 ? 4 : 2)));
         };
         const auto fill = [&](MainRow& row, const Planned& p) {
             const DrawItem& item = *p.item;
@@ -4863,10 +4894,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 row.index = geometry_->gpu.buffer(indices.buffer);
                 row.indexFormat = wide ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Uint16;
                 row.indexSize = (indices.bytes + 3) & ~uint64_t{3};
-                row.count = static_cast<uint32_t>(indices.bytes / (wide ? 4 : 2));
-            } else {
-                row.count = static_cast<uint32_t>(geometry_->cache.resolved(*item.positions).bytes / 12);
             }
+            const auto [first, count] = spanOf(item);
+            row.first = first;
+            row.count = count;
         };
         bool changed = false;
         const auto sameDraws = [&] {
@@ -4932,7 +4963,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             const auto own = words(k);
             if (fresh || !same(row->words, own)) {
-                if (tail) row->count = countOf(item);  // its bundle has its own key: only three's Info reads the row
+                if (tail) row->count = spanOf(item).count;  // its bundle has its own key: only three's Info reads the row
                 else fill(*row, p);
                 row->words.assign(own.begin(), own.end());
                 changed |= !tail;
@@ -5030,16 +5061,17 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             out.cause = RecordNone;
         }
         out.rows = retained.ordered;
-        // One indirect record per row: count, instances, then zero first index, base vertex and first instance.
+        // One indirect record per row: count, instances, starting element, then zero base vertex and first instance.
         std::vector<uint32_t>& args = retained.args;
         bool uploaded = args.size() == retained.source.size() * 5;  // the GPU copy already holds these records
         if (!uploaded) args.assign(retained.source.size() * 5, 0);
         for (std::size_t at = 0; at < retained.source.size(); ++at) {
             const uint32_t from = retained.source[at];
             const MainRow& row = from & MainRows::kLoose ? retained.loose[from & ~MainRows::kLoose] : retained.rows[from];
-            uploaded = uploaded && args[at * 5] == row.count && args[at * 5 + 1] == row.instances;
+            uploaded = uploaded && args[at * 5] == row.count && args[at * 5 + 1] == row.instances && args[at * 5 + 2] == row.first;
             args[at * 5] = row.count;
             args[at * 5 + 1] = row.instances;
+            args[at * 5 + 2] = row.first;
         }
         const uint64_t bytes = std::max<uint64_t>(args.size() * 4, 20);
         if (bytes > retained.capacity) {
@@ -5140,6 +5172,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.timed = timed;
     job.debugTimestampRequested = debugTimestampRequested_;
     job.source = sourceFrame_;
+    job.renderId = id;
     job.groupEpoch = groupsChosenAt;
     job.auxMask = unifiedAux ? 0 : auxMask;
     job.translucentActive = translucentPass;

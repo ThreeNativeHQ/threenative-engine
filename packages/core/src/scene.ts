@@ -100,6 +100,8 @@ export interface IStartupTimeline {
 }
 
 export interface IStartupStatus {
+  /** Use the host page’s boot cover in place of the scene’s authored loading cover. */
+  useDomCover?(): boolean;
   /** The most recent warm-up accounting, when a warm-up has run. */
   readonly warmup?: {
     readonly attempted?: number;

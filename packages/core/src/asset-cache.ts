@@ -35,7 +35,12 @@ export interface IAssetCacheOptions {
   readonly enabled?: boolean;
   /** `assets.backgroundFill: false` — the named override. */
   readonly backgroundFill?: boolean;
-  /** Requests running at once. Defaults to six, the same as the streaming loader. */
+  /** Lets an active Range stream keep its file out of the whole-body background fill. */
+  readonly shouldFill?: (url: string) => boolean;
+  /**
+   * Downloads running at once. Defaults to twelve, the connection budget an HTTP/2+ host
+   * multiplexes; a `now` file still starts ahead of every fill.
+   */
   readonly concurrency?: number;
   /** Retry delays in milliseconds. Defaults to 500, 1000 and 2000. */
   readonly retryDelaysMs?: readonly number[];
@@ -54,16 +59,22 @@ export interface IAssetCache {
   prefetch(entries: readonly IAssetCacheEntry[]): Promise<void>;
   /** Name the release and the files it publishes. Called once, when the manifest lands. */
   setManifest(entries: readonly IAssetCacheEntry[]): void;
-  /** Start the post-reveal fill of everything not on disk yet. Idempotent. */
+  /**
+   * Prune a previous build's files, measure the cache, then start the post-reveal fill of
+   * everything not on disk yet. Idempotent. The prune and the measurement run even when
+   * `backgroundFill` is false, since that game still reads and writes the same disk.
+   */
   startFill(): Promise<void>;
   /** Delete the whole cache. */
   clear(): Promise<void>;
+  /** Hold or release new `soon` and `idle` starts while keeping `now` requests unblocked. */
+  setBackgroundHeld(held: boolean): void;
   /** Remove the disk-first fetch bridge. Idempotent. */
   dispose(): void;
 }
 
 const CACHE_NAME = "threenative-assets";
-const DEFAULT_CONCURRENCY = 6;
+const DEFAULT_CONCURRENCY = 12;
 const DEFAULT_RETRY_DELAYS_MS = [500, 1000, 2000] as const;
 const BYTES_HEADER = "x-tn-bytes";
 const ACCESS_HEADER = "x-tn-access";
@@ -136,6 +147,44 @@ export function canonicalUrl(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** One `bytes=` range: `A-B`, `A-` or `-N`. Anything else is not a range this bridge serves. */
+const RANGE_HEADER = /^bytes=(\d*)-(\d*)$/u;
+
+/**
+ * The `206` a whole body answers a `Range` read with, or undefined for a range this bridge does not
+ * serve (a list, another unit, a bound past the end). That read goes to the host instead: a server
+ * answers it correctly, and a host that ignores `Range` sends the whole file, as it always has.
+ */
+function sliceResponse(body: ArrayBuffer | Blob, header: string): Response | undefined {
+  const match = RANGE_HEADER.exec(header.trim());
+  if (match === null) return undefined;
+  const total = body instanceof Blob ? body.size : body.byteLength;
+  const [, first = "", last = ""] = match;
+  if (total === 0 || (first === "" && last === "")) return undefined;
+  const start = first === "" ? Math.max(0, total - Number(last)) : Number(first);
+  const end = first === "" || last === "" ? total - 1 : Math.min(Number(last), total - 1);
+  if (!Number.isSafeInteger(Number(first)) || !Number.isSafeInteger(Number(last))) return undefined;
+  if (start < 0 || start > end || start >= total) return undefined;
+  return new Response(body.slice(start, end + 1), {
+    headers: {
+      "accept-ranges": "bytes",
+      "content-length": String(end - start + 1),
+      "content-range": `bytes ${String(start)}-${String(end)}/${String(total)}`,
+    },
+    status: 206,
+  });
+}
+
+/** A request header: `init` wins over the input, as it does for `fetch` itself. */
+function requestHeader(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  name: string,
+): string | null {
+  if (init?.headers !== undefined) return new Headers(init.headers).get(name);
+  return input instanceof Request ? input.headers.get(name) : null;
 }
 
 function errorMessage(error: unknown): string {
@@ -217,14 +266,41 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
   const queues: Record<AssetPriority, IJob[]> = { now: [], soon: [], idle: [] };
   let active = 0;
   let activeNow = 0;
+  let backgroundHeld = false;
 
-  const openCache = async (): Promise<CacheLike | undefined> => {
-    if (!enabled || cacheName === undefined || storage === undefined) return undefined;
-    return storage.open(cacheName);
+  /**
+   * The open cache for this generation, opened once and shared by every read and write.
+   *
+   * A browser answers `caches.open` with the same `Cache` for the same name, so opening per read
+   * only pays a promise and a lookup on the frame's path. A refused open is not remembered: the
+   * next read asks the browser again, since a storage block can be lifted. A retired generation
+   * (after `clear`) reopens, so no write lands in the cache the player just freed.
+   */
+  let opened: { generation: number; promise: Promise<CacheLike> } | undefined;
+  const openCache = (): Promise<CacheLike | undefined> => {
+    if (!enabled || cacheName === undefined || storage === undefined) {
+      return Promise.resolve(undefined);
+    }
+    if (opened === undefined || opened.generation !== cacheGeneration) {
+      const promise = storage.open(cacheName);
+      opened = { generation: cacheGeneration, promise };
+      void promise.catch(() => {
+        if (opened?.promise === promise) opened = undefined;
+      });
+    }
+    return opened.promise.catch(() => undefined);
   };
 
+  const stamped = (buffer: ArrayBuffer): Response =>
+    new Response(buffer, {
+      headers: {
+        [ACCESS_HEADER]: String(Date.now()),
+        [BYTES_HEADER]: String(buffer.byteLength),
+      },
+    });
+
   /** Delete the files this release no longer lists and sum the ones it keeps. */
-  const pruneAndMeasure = async (cache: CacheLike): Promise<void> => {
+  const pruneAndMeasure = async (cache: CacheLike, generation: number): Promise<void> => {
     let total = 0;
     for (const request of await cache.keys()) {
       if (!known.has(canonicalUrl(request.url))) {
@@ -235,8 +311,41 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       const size = Number(response?.headers.get(BYTES_HEADER) ?? "0");
       if (Number.isFinite(size) && size > 0) total += size;
     }
-    bytesOnDisk = total;
-    measured = true;
+    if (generation === cacheGeneration) {
+      bytesOnDisk = total;
+      measured = true;
+    }
+  };
+
+  /**
+   * One whole cached body, or undefined on a miss. A truncated entry is dropped, not served: one
+   * bad write must not leave a game permanently broken on that file.
+   */
+  const readWhole = async (
+    cache: CacheLike,
+    url: string,
+    expected: number | undefined,
+    key: string,
+  ): Promise<ArrayBuffer | undefined> => {
+    const hit = await cache.match(url);
+    if (hit === undefined) return undefined;
+    const access = Number(hit.headers.get(ACCESS_HEADER) ?? "0");
+    const cached = await hit.arrayBuffer();
+    if (expected === undefined || cached.byteLength === expected) {
+      touched.add(key);
+      // One write per hour at most keeps the eviction order honest without paying for a metadata
+      // write on every asset the game reads.
+      if (Date.now() - access > ACCESS_REFRESH_MS) {
+        void cache.put(url, stamped(cached)).catch(() => undefined);
+      }
+      return cached;
+    }
+    console.warn(
+      `TN_ASSETS_CACHE_TRUNCATED '${url}': stored ${String(cached.byteLength)} of ${String(expected)} bytes; fetching again.`,
+    );
+    bytesOnDisk = Math.max(0, bytesOnDisk - cached.byteLength);
+    await cache.delete(url).catch(() => undefined);
+    return undefined;
   };
 
   const askToPersist = async (): Promise<void> => {
@@ -281,16 +390,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
     generation: number,
   ): Promise<void> => {
     if (generation !== cacheGeneration) return;
-    const put = (): Promise<void> =>
-      cache.put(
-        url,
-        new Response(buffer, {
-          headers: {
-            [ACCESS_HEADER]: String(Date.now()),
-            [BYTES_HEADER]: String(buffer.byteLength),
-          },
-        }),
-      );
+    const put = (): Promise<void> => cache.put(url, stamped(buffer));
     try {
       await put();
       if (measured) bytesOnDisk += buffer.byteLength;
@@ -374,40 +474,13 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
     // otherwise: a `now` request must reach the queue in the tick it was made.
     const pendingWrite = writes.get(key);
     if (pendingWrite !== undefined) await pendingWrite;
-    let cache = expectedBytes === undefined ? undefined : await openCache().catch(() => undefined);
+    let cache = expectedBytes === undefined ? undefined : await openCache();
     if (cache !== undefined) {
       try {
-        const hit = await cache.match(url);
-        if (hit !== undefined) {
-          const access = Number(hit.headers.get(ACCESS_HEADER) ?? "0");
-          const cached = await hit.arrayBuffer();
-          // A truncated entry is not a hit: drop it and download the file again, so one bad write
-          // cannot leave a game permanently broken on that file.
-          if (expectedBytes === undefined || cached.byteLength === expectedBytes) {
-            hits += 1;
-            touched.add(canonicalUrl(url));
-            // One write per hour at most keeps the eviction order honest without paying for a
-            // metadata write on every asset the game reads.
-            if (Date.now() - access > ACCESS_REFRESH_MS) {
-              void cache
-                .put(
-                  url,
-                  new Response(cached, {
-                    headers: {
-                      [ACCESS_HEADER]: String(Date.now()),
-                      [BYTES_HEADER]: String(cached.byteLength),
-                    },
-                  }),
-                )
-                .catch(() => undefined);
-            }
-            return cached;
-          }
-          console.warn(
-            `TN_ASSETS_CACHE_TRUNCATED '${url}': stored ${String(cached.byteLength)} of ${String(expectedBytes)} bytes; fetching again.`,
-          );
-          bytesOnDisk = Math.max(0, bytesOnDisk - cached.byteLength);
-          await cache.delete(url);
+        const cached = await readWhole(cache, url, expectedBytes, key);
+        if (cached !== undefined) {
+          hits += 1;
+          return cached;
         }
       } catch {
         // A storage read that fails is a cache miss, never a failed asset: the network can serve
@@ -441,7 +514,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
   const take = (): IJob | undefined => {
     if (queues.now.length > 0) return queues.now.shift();
     // A `now` starts at once and holds every new `soon` and `idle` start until it settles.
-    if (activeNow > 0) return undefined;
+    if (activeNow > 0 || backgroundHeld) return undefined;
     if (queues.soon.length > 0) return queues.soon.shift();
     return queues.idle.shift();
   };
@@ -531,7 +604,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
    * Only a manifest output with a recorded size is ever on disk, so every other request goes
    * straight to the original fetch without a storage lookup. Web-only, like the cache itself.
    */
-  const installFetchBridge = (name: string): void => {
+  const installFetchBridge = (): void => {
     if (typeof globalThis.fetch !== "function" || storage === undefined) return;
     const original = globalThis.fetch;
     nativeFetch = original.bind(globalThis);
@@ -541,74 +614,78 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       const key = canonicalUrl(url);
       const expected = known.get(key);
       if (method.toUpperCase() !== "GET" || expected === undefined) return original(input, init);
+      const generation = cacheGeneration;
+      const range = requestHeader(input, init, "range");
+      // A whole body this bridge holds answers a `Range` read with a `206` slice, so a mip stream
+      // reads its next levels off the disk instead of re-fetching the file. A range the body cannot
+      // answer goes to the host, whose response the caller already knows how to take.
+      const serve = (buffer: ArrayBuffer): Response | undefined =>
+        range === null
+          ? new Response(buffer, { headers: { [BYTES_HEADER]: String(buffer.byteLength) } })
+          : sliceResponse(buffer, range);
       // A core download for the same url is already in flight: wait for it instead of fetching
       // the same bytes a second time. The loader asking is on the frame's path, so a queued
       // `soon` or `idle` download is raised to `now` rather than left behind the queue.
       if (requests.has(key)) {
-        const buffer = await fetchBytes(url, "now", expected);
-        return new Response(buffer, {
-          headers: { [BYTES_HEADER]: String(buffer.byteLength) },
-        });
+        const served = serve(await fetchBytes(url, "now", expected));
+        if (served !== undefined) return served;
       }
       // A download that settled before its disk write landed: the read after the write is a hit.
       const pendingWrite = writes.get(key);
       if (pendingWrite !== undefined) await pendingWrite;
-      try {
-        const cache = await storage.open(name);
-        const hit = await cache.match(url);
-        if (hit !== undefined) {
-          const access = Number(hit.headers.get(ACCESS_HEADER) ?? "0");
-          const cached = await hit.arrayBuffer();
-          if (cached.byteLength === expected) {
+      const cache = await openCache();
+      if (cache !== undefined && range !== null) {
+        // A mip read slices the stored body as a Blob: the rest of a multi-MB file stays on disk.
+        try {
+          const hit = await cache.match(url);
+          const blob = await hit?.blob();
+          if (blob !== undefined && blob.size === expected) {
             touched.add(key);
-            if (Date.now() - access > ACCESS_REFRESH_MS) {
-              void cache
-                .put(
-                  url,
-                  new Response(cached, {
-                    headers: {
-                      [ACCESS_HEADER]: String(Date.now()),
-                      [BYTES_HEADER]: String(cached.byteLength),
-                    },
-                  }),
-                )
-                .catch(() => undefined);
-            }
-            return new Response(cached, {
-              headers: {
-                [ACCESS_HEADER]: String(Date.now()),
-                [BYTES_HEADER]: String(cached.byteLength),
-              },
-            });
+            const served = sliceResponse(blob, range);
+            if (served !== undefined) return served;
           }
-          console.warn(
-            `TN_ASSETS_CACHE_TRUNCATED '${url}': stored ${String(cached.byteLength)} of ${String(expected)} bytes; fetching again.`,
-          );
-          await cache.delete(url).catch(() => undefined);
+        } catch {
+          // A storage failure falls through to the whole read and then the network.
         }
-      } catch {
-        // A storage failure falls through to the network; the game still loads.
       }
-      const response = await original(input, init);
+      if (cache !== undefined) {
+        try {
+          const cached = await readWhole(cache, url, expected, key);
+          if (cached !== undefined) {
+            const served = serve(cached);
+            if (served !== undefined) return served;
+          }
+        } catch {
+          // A storage failure falls through to the network; the game still loads.
+        }
+      }
+      let response: Response;
+      if (range !== null) {
+        activeNow += 1;
+        try {
+          response = await original(input, init);
+        } finally {
+          activeNow -= 1;
+          pump();
+        }
+      } else {
+        response = await original(input, init);
+      }
       // The bridge normally only reads. When a loader core does not wrap fetches a manifest
       // output the fill has not reached yet, keep it: otherwise the first visit downloads that
       // file twice, once here and once in the fill.
-      if (response.ok && !requests.has(key)) {
-        try {
-          const cache = await storage.open(name);
-          const copy = response.clone();
-          void copy
-            .arrayBuffer()
-            .then((buffer) => {
-              if (buffer.byteLength !== expected) return undefined;
-              // This session read it, so a later quota eviction must not take it.
-              touched.add(key);
-              return store(cache, url, buffer, cacheGeneration);
-            })
-            .catch(() => undefined);
-        } catch {
-          // The clone is an optimisation; the caller's response is already on its way.
-        }
+      // A 206 is part of the file, never the whole body the cache stores: do not copy it.
+      if (cache !== undefined && response.ok && response.status !== 206 && !requests.has(key)) {
+        const copy = response.clone();
+        void copy
+          .arrayBuffer()
+          .then((buffer) => {
+            if (buffer.byteLength !== expected || generation !== cacheGeneration) return undefined;
+            // This session read it, so a later quota eviction must not take it.
+            touched.add(key);
+            return store(cache, url, buffer, generation);
+          })
+          .catch(() => undefined);
       }
       return response;
     };
@@ -618,9 +695,30 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
     };
   };
 
+  /**
+   * Drop a previous build's files and sum the ones it keeps. Run at the reveal, never at boot: a
+   * scan of the whole cache is a handful of sequential `cache.match` calls no frame should pay for.
+   * Nothing goes stale in between: a file this build still lists is content-addressed under the
+   * same url, and one it dropped is never read.
+   */
+  const pruneCache = async (): Promise<void> => {
+    const generation = cacheGeneration;
+    const cache = await openCache();
+    if (cache === undefined) return;
+    try {
+      await pruneAndMeasure(cache, generation);
+    } catch {
+      // A storage failure must not stop a game from starting, and the fill still has the network.
+    }
+  };
+
   const runFill = async (): Promise<void> => {
     await manifestReady;
-    if (!enabled || !backgroundFill || entries.length === 0) return;
+    if (!enabled || entries.length === 0) return;
+    // It runs even when the game opted out of the fill: that game still reads and writes this disk,
+    // and its size is still what `report` states, so it still gets the prune and the measurement.
+    await pruneCache();
+    if (!backgroundFill) return;
     filling = true;
     try {
       const chunk = Math.max(1, concurrency);
@@ -629,7 +727,11 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         // mid-fill stops it at the next file boundary instead of paying for the rest of the
         // release.
         if (cleared || storageFull || saveDataEnabled()) break;
-        await prefetch(entries.slice(index, index + chunk), "idle");
+        const batch = entries.slice(index, index + chunk);
+        await prefetch(
+          batch.filter((entry) => options.shouldFill?.(entry.url) !== false),
+          "idle",
+        );
       }
     } finally {
       filling = false;
@@ -680,18 +782,8 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         return;
       }
       cacheName = gameCacheName;
-      installFetchBridge(gameCacheName);
-      // Without the prune every build adds its changed files to the player's disk and nothing
-      // ever removes the old ones.
-      void (async () => {
-        try {
-          const cache = await openCache();
-          if (cache !== undefined) await pruneAndMeasure(cache);
-        } catch {
-          // A storage failure must not stop a game from starting.
-        }
-        resolveManifest?.();
-      })();
+      installFetchBridge();
+      resolveManifest?.();
     },
     startFill: () => {
       if (fillStarted || cleared) return Promise.resolve();
@@ -710,6 +802,10 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       await storage.delete(cacheName);
       bytesOnDisk = 0;
       touched.clear();
+    },
+    setBackgroundHeld: (held) => {
+      backgroundHeld = held;
+      if (!held) pump();
     },
     dispose: () => {
       restoreFetch?.();

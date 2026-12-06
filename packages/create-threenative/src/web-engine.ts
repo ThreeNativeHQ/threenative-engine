@@ -407,6 +407,7 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "SkeletonUtils",
         "__tnTsl",
         "__tnLoadGltf",
+        "__tnHasDecodedImage",
       ];
       const single = wasmModule(projectRoot(), options.wasm);
       const threads = path.join(path.dirname(single), path.basename(WASM_THREADS_ENTRY));

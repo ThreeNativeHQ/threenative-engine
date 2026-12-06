@@ -1388,6 +1388,7 @@
     "CanvasTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -1716,6 +1717,7 @@
     "CompressedTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -1889,6 +1891,7 @@
     "CubeTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -2149,6 +2152,7 @@
     "Data3DTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -2215,6 +2219,7 @@
     "DataArrayTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -2279,6 +2284,7 @@
     "DataTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -2343,6 +2349,7 @@
     "DepthTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -11032,6 +11039,7 @@
     "Storage3DTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -11102,6 +11110,7 @@
     "StorageTexture": {
       "constructor": true,
       "methods": [
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -11263,6 +11272,8 @@
     "Texture": {
       "constructor": true,
       "methods": [
+        "__tnPrepareStreamedMips",
+        "__tnTrimStreamedMipTail",
         "addEventListener",
         "clone",
         "dispatchEvent",
@@ -11271,6 +11282,8 @@
         "removeEventListener"
       ],
       "getters": [
+        "__tnGltfImageIndex",
+        "__tnResidentMipCount",
         "anisotropy",
         "center.x",
         "center.y",
@@ -11295,6 +11308,7 @@
         "wrapT"
       ],
       "setters": [
+        "__tnStreamKtx2Mip",
         "anisotropy",
         "center.x",
         "center.y",

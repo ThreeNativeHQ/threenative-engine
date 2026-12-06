@@ -401,6 +401,7 @@ void RenderDatabase::vertexColorsOf(const BufferGeometry& geometry, const Materi
 // A skinned mesh feeds skinIndex and skinWeight to three's skinning(); on any other mesh they are ordinary
 // attributes a TSL attribute() reads (procedural-animals' DQS skin), so they join the list as float copies.
 void RenderDatabase::geometryInputsOf(const BufferGeometry& geometry, DrawItem& d, bool skinned) {
+    d.drawRange = geometry.drawRange;
     d.geometryBox = geometry.boundingBox ? std::optional<Box3>(*geometry.boundingBox) : std::nullopt;
     d.attributes->clear();
     for (const auto& [name, attribute] : geometry.attributes) {
@@ -516,6 +517,8 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
                         r.materialVersion == materialVersion && r.canonical.get() == drawn;
     auto& diagnostic = Material::diagnostics();
     if (!cached) {
+        // Resetting the record can release the geometry this group or mesh shares its buffers with.
+        auto canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
         Material::DiagnosticTimer rebuildTimer(diagnostic.enabled, diagnostic.recordCpuNs);
         if (diagnostic.enabled) ++diagnostic.recordRebuilds;
         ++rebuilds_;
@@ -544,7 +547,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.lastDirtyLayers = lastDirtyLayers;
         r.meshId = mesh.id();
         r.geometry = mesh.geometry;
-        r.canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
+        r.canonical = std::move(canonical);
         r.geometryRevision = geometryRevision;
         r.material = mesh.material;
         r.materialVersion = materialVersion;
@@ -1104,7 +1107,11 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
     // A skeleton's bones are matrices for its rigs, not scene draws: Unreal keeps them in the mesh component
     // (UE 5.8.3: Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:524) and the scene walks only primitives.
     if (typeid(object) == typeid(Bone) && bonesOnly(object)) return;
-    if (!object.visible()) {
+    // The startup precache walks what the scene holds, not what the start camera shows: a hidden object and every
+    // LOD level build their programs there instead of in the first frame that shows them (UE 5.8.3:
+    // Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp:5407 precaches with no visibility
+    // test). An AutoBatch source stays skipped, as its merge draws it.
+    if (object.batchHidden() || (!compiling_ && !object.visible())) {
         if (updateChildren)
             for (Object3D* child : object.children)
                 child->updateMatrixWorld(force);
@@ -1197,7 +1204,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced &&
+                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -1604,7 +1611,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         if (virtualShadows_ && d.castShadow) continue;  // a page caster keeps its own row: no verdict to read
         const auto verdict = decision->verdict.find(d.skinnedRig);
         const bool skinned = bool(d.gpuJoints) || (d.boneMatrices && verdict != decision->verdict.end() && verdict->second == "skinned");
-        if (!d.batchable && !skinned)
+        if (!d.drawRange.full() || (!d.batchable && !skinned))
             continue;
         auto same = [&](const std::vector<std::size_t>& g) {
             const DrawItem& o = items[g.front()];
@@ -1766,7 +1773,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     };
     const auto transparentBatchable = [&](const DrawItem& d) {
         // A sprite's vertex stage billboards from the model matrix alone (shader/sprite.cpp), so it never instances.
-        return d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
+        return d.drawRange.full() && d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
                !d.boneMatrices && !d.gpuJoints && !d.skinnedRig && !d.morphGeometry && !d.instanceMatrices &&
                !d.indirect && !d.colors && !d.positionNode &&
                (!d.nodes || (!d.nodes->positionNode && !d.nodes->vertexNode)) &&
@@ -2618,10 +2625,66 @@ bool RenderDatabase::prepareEnvironments(Renderer& renderer, Object3D& scene, Ca
     return renderer.prepareEnvironments(items_);
 }
 
+namespace {
+/** Nodes under `node`, counted up to `cap + 1`: a unit of precache work is at most `cap` of them. */
+std::size_t nodeCount(const Object3D& node, std::size_t cap) {
+    std::size_t count = 1;
+    for (const Object3D* child : node.children) {
+        if (count > cap) break;
+        count += nodeCount(*child, cap - std::min(cap, count));
+    }
+    return count;
+}
+
+/**
+ * The hidden subtrees not compiled yet. A hidden group too big for one frame's budget gives its children instead, so
+ * no unit is a whole ship; a mesh stays one unit with its children. An AutoBatch source is skipped, as its merge draws it.
+ */
+void hiddenRoots(Object3D& node, bool hidden, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+    if (node.batchHidden()) return;
+    hidden = hidden || !node.visible();
+    if (hidden) {
+        if (done.contains(node.id())) return;
+        constexpr std::size_t kUnitNodes = 48;
+        const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D);
+        if (!group || nodeCount(node, kUnitNodes) <= kUnitNodes) {
+            out.push_back(&node);
+            return;
+        }
+    }
+    for (Object3D* child : node.children) hiddenRoots(*child, hidden, done, out);
+}
+}  // namespace
+
+void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
+    const uint64_t version = Object3D::hierarchyVersion();
+    if (!hiddenPending_ && version == hiddenScanVersion_) return;
+    hiddenScanVersion_ = version;
+    std::vector<Object3D*> roots;
+    hiddenRoots(scene, false, hiddenPrecached_, roots);
+    hiddenPending_ = false;
+    if (roots.empty()) return;
+    if (!hiddenPrecache_) hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
+    hiddenPrecache_->batching = batching;
+    hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    for (std::size_t i = 0; i < roots.size(); ++i) {
+        // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
+        if (i > 0 && std::chrono::duration<double, std::milli>(Clock::now() - start).count() > 2.0) {
+            hiddenPending_ = true;
+            return;
+        }
+        hiddenPrecached_.insert(roots[i]->id());
+        hiddenPrecache_->compileAsync(renderer, *roots[i], camera, &scene);
+    }
+}
+
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
+    if (!reflecting_ && renderer.precachesAfterReveal()) precacheHidden(renderer, scene, camera);
     using Clock = std::chrono::steady_clock;
     const auto start = (cpuMs || profiling) ? Clock::now() : Clock::time_point{};
     const bool metered = renderer.metered();
@@ -2668,6 +2731,8 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     if (profiling) renderPhaseMs_ = {std::chrono::duration<double, std::milli>(jointsDone - start).count(),
                                     std::chrono::duration<double, std::milli>(preparedScene - jointsDone).count(),
                                     std::chrono::duration<double, std::milli>(Clock::now() - preparedScene).count()};
+    cameraState_.sceneId = scene.id();
+    cameraState_.cameraId = camera.id();
     cameraState_.matrixWorld = toArray(camera.matrixWorld);
     cameraState_.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     cameraState_.projectionMatrix = toArray(camera.projectionMatrix);

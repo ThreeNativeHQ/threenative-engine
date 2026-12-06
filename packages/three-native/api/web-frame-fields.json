@@ -78,6 +78,9 @@
     { "name": "textureCompressionBc", "id": 87 },
     { "name": "virtualShadowPendingLevels", "id": 88 },
     { "name": "frameSnapshot", "id": 89 },
-    { "name": "prepassDraws", "id": 90 }
+    { "name": "prepassDraws", "id": 90 },
+    { "name": "uploadQueueDepth", "id": 91 },
+    { "name": "uploadBytesPerFrame", "id": 92 },
+    { "name": "virtualShadowRenderedLevels", "id": 93 }
   ]
 }

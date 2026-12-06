@@ -21,6 +21,7 @@
 #include "engine/shader/graph/post_effects.h"
 #include "engine/player/skinned_crowd.h"
 #include "engine/scene/geometries.h"
+#include "engine/scene/raycaster.h"
 #include "mystral/webgpu/context.h"
 #include "mystral/webgpu_compat.h"
 
@@ -10768,6 +10769,281 @@ void lateProgramBuildsOnlyAfterReveal() {
     CHECK(renderer.lateProgramBuilds() == 1);    // the post-reveal build is the one late program
 }
 
+// PRD-965: the startup precache builds what the scene holds, not only what the start camera sees. A hidden mesh
+// (shown later by the game) and every LOD level the start camera does not select build their programs inside
+// compileAsync, so showing the mesh or moving the camera after the reveal builds none in the frame (Midway: 10
+// TN_PROGRAM_LATE and 117-167 ms hitches). Unreal precaches a primitive's PSOs with no visibility test
+// (UE 5.8.3: Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp:5407).
+void precacheCoversHiddenObjectsAndEveryLodLevel() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(false);
+    OrthographicCamera camera(-4, 4, 4, -4, 0.1, 100);
+    camera.position.z = 5;
+    camera.updateMatrixWorld();
+    Scene scene;
+    const auto mesh = [](MaterialType type) {
+        return std::make_shared<Mesh>(makePlaneGeometry(1, 1), std::make_shared<Material>(type));
+    };
+    auto shown = mesh(MaterialType::Basic);
+    shown->position.x = -2;
+    scene.add(*shown);
+    auto hidden = mesh(MaterialType::Lambert);
+    hidden->setVisible(false);
+    scene.add(*hidden);
+    LOD lod;
+    lod.position.x = 2;
+    auto near = mesh(MaterialType::Phong), middle = mesh(MaterialType::Standard), far = mesh(MaterialType::Physical);
+    lod.addLevel(*near, 0).addLevel(*middle, 20).addLevel(*far, 40);
+    scene.add(lod);
+    scene.updateMatrixWorld(true);
+    RenderDatabase database;
+    CHECK(!database.compileAsync(renderer, scene, camera).empty());
+    const auto precached = renderer.programCount();
+    std::printf("precache: %zu program(s) before the reveal\n", static_cast<std::size_t>(precached));
+    CHECK(hidden->visible() == false);  // the precache walked it without showing it
+    renderer.setPresentationRevealed(true);
+    // The game shows the hidden mesh, then the camera backs off through both coarser LOD levels.
+    hidden->setVisible(true);
+    for (const double z : {5.0, 30.0, 60.0}) {
+        camera.position.z = z;
+        camera.updateMatrixWorld();
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera, {0, 0, 0, 1});
+    }
+    CHECK(far->visible());  // the last frame drew the coarsest level, so every level reached a draw
+    std::printf("precache: %llu late program(s) after the reveal\n",
+                static_cast<unsigned long long>(renderer.lateProgramBuilds()));
+    CHECK(renderer.lateProgramBuilds() == 0);
+    CHECK(renderer.diagnostics().empty());
+}
+
+// PRD-965: after the reveal a first-use shadow caster compiles its depth pipeline off the frame. The main pass already
+// defers an uncompiled pipeline (PipelineCache::getOrDefer); the shadow depth path called the blocking get, so the
+// frame that showed a new caster paid the compile. Unreal skips a draw whose PSO is still precaching, in every mesh pass
+// (UE 5.8.3: Engine/Source/Runtime/Renderer/Private/MeshPassProcessor.cpp:1291).
+void shadowDepthPipelineDefersAfterReveal() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(96, 96);
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    OrthographicCamera camera(-4, 4, 4, -4, 0.1, 20);
+    camera.position.set(0, 10, 0.001);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 2};
+    sun.position.set(2, 8, 1);
+    sun.setCastShadow(true);
+    scene.add(sun);
+    auto white = std::make_shared<Material>(MaterialType::Standard);
+    Mesh floor{makeBoxGeometry(8, 0.2, 8), white};
+    floor.position.y = -0.1;
+    floor.setReceiveShadow(true);
+    scene.add(floor);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    const bool debugWasEnabled = waste::debugEnabled();
+    waste::setDebugEnabled(true);
+    const auto frame = [&] {
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera);
+        renderer.poll();
+        events.drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    // The floor's main pipeline lands behind deferral; no shadow pipeline exists yet, as nothing casts.
+    for (int i = 0; i < 400; ++i) {
+        const uint64_t deferred = waste::counters().pipelineDeferredDraws.load();
+        frame();
+        if (i > 0 && waste::counters().pipelineDeferredDraws.load() == deferred) break;
+    }
+    // A caster that shares the floor's material (so its main pipeline is cached) appears after the reveal.
+    Mesh box{makeBoxGeometry(0.6, 0.6, 0.6), white};
+    box.position.set(0, 1, 0);
+    box.setCastShadow(true);
+    scene.add(box);
+    const uint64_t syncBefore = waste::counters().pipelineSyncCreates.load();
+    frame();
+    const uint64_t syncCreates = waste::counters().pipelineSyncCreates.load() - syncBefore;
+    const uint64_t firstShadowDraws = renderer.lastFrame().shadowDraws;
+    std::printf("shadow defer: first caster frame %llu sync pipeline create(s), %llu shadow draw(s)\n",
+                (unsigned long long)syncCreates, (unsigned long long)firstShadowDraws);
+    CHECK(syncCreates == 0);       // the depth pipeline compiles off the frame
+    CHECK(firstShadowDraws == 0);  // and the caster skips its one shadow draw until it lands
+    uint64_t landed = 0;
+    for (int i = 0; i < 400 && landed == 0; ++i) {
+        frame();
+        landed = renderer.lastFrame().shadowDraws;
+    }
+    waste::setDebugEnabled(debugWasEnabled);
+    CHECK(landed > 0);  // the shadow draw returns once the pipeline is ready (the cached map redrew)
+    CHECK(renderer.diagnostics().empty());
+}
+
+// PRD-965: a virtual shadow map keeps its static pages, so a caster whose depth pipeline is still compiling would
+// stay missing from them after the pipeline lands. The skipped draw invalidates the caster's bounds, so the pages
+// redraw with it. The box's double-sided depth pipeline is new, the floor's front-sided one is not.
+void virtualShadowCasterReturnsAfterItsPipelineLands() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(96, 96);
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    OrthographicCamera camera(-2, 2, 2, -2, 0.1, 20);
+    camera.position.set(0, 10, 0.001);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 3};
+    sun.position.set(3, 3, 0);
+    sun.setCastShadow(true);
+    sun.shadow.camera->setLayerMask(double((1 << 0) | (1 << 2)));
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8}; atlas.mapSize = 512; atlas.pageTexels = 128;
+    atlas.lightDistance = 20; atlas.depthRange = 40;
+    sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    scene.add(sun);
+    Mesh floor{makeBoxGeometry(6, 0.2, 6), std::make_shared<Material>(MaterialType::Standard)};
+    floor.position.y = -0.1;
+    floor.setCastShadow(true);
+    floor.setReceiveShadow(true);
+    scene.add(floor);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    const bool debugWasEnabled = waste::debugEnabled();
+    waste::setDebugEnabled(true);
+    const auto frame = [&] {
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera);
+        renderer.poll();
+        events.drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    // Frames until a frame defers nothing: every pipeline the scene needs has landed.
+    const auto settle = [&] {
+        for (int i = 0; i < 400; ++i) {
+            const uint64_t deferred = waste::counters().pipelineDeferredDraws.load();
+            frame();
+            if (i > 0 && waste::counters().pipelineDeferredDraws.load() == deferred) return;
+        }
+        CHECK(false);
+    };
+    const auto litness = [&] {
+        for (int i = 0; i < 3; ++i) frame();
+        std::vector<uint8_t> pixels;
+        bool read = false;
+        renderer.readPixels([&](GpuStatus status, std::vector<uint8_t> px) {
+            if (status == GpuStatus::Ok) pixels = std::move(px);
+            read = true;
+        });
+        for (int i = 0; i < 5000 && !read; ++i) {
+            renderer.poll();
+            events.drain();
+            if (!read) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(pixels.size() == size_t{96} * 96 * 4);
+        double sum = 0;
+        int count = 0;
+        for (int y = 40; y < 56; ++y)  // the floor at x -0.5 .. 0.3, z -0.3 .. 0.3, where the box's shadow falls
+            for (int x = 36; x < 55; ++x, ++count) sum += pixels[(size_t(y) * 96 + size_t(x)) * 4];
+        return pixels.size() == size_t{96} * 96 * 4 ? sum / count : 0.0;
+    };
+    settle();
+    const double open = litness();
+    // The box is on layer 2, out of the camera's view: only its shadow reaches the pixels.
+    auto material = std::make_shared<Material>(MaterialType::Standard);
+    material->side = Side::Double;
+    Mesh box{makeBoxGeometry(1, 2, 1), material};
+    box.position.set(1.5, 1, 0);
+    box.setCastShadow(true);
+    box.setLayer(2);
+    scene.add(box);
+    const uint64_t deferredBefore = waste::counters().pipelineDeferredDraws.load();
+    frame();
+    const uint64_t deferredDraws = waste::counters().pipelineDeferredDraws.load() - deferredBefore;
+    settle();
+    const double shadowed = litness();
+    waste::setDebugEnabled(debugWasEnabled);
+    std::printf("virtual shadow defer: %llu deferred draw(s) in the caster's first frame; floor %.1f lit, %.1f with the caster\n",
+                (unsigned long long)deferredDraws, open, shadowed);
+    CHECK(open > 32);
+    CHECK(deferredDraws > 0);          // the caster's depth pipeline was deferred
+    CHECK(shadowed < open * 0.6);      // and its static pages redrew with it once the pipeline landed
+    CHECK(renderer.diagnostics().empty());
+}
+
+// PRD-965: after the reveal the engine precaches what the scene holds hidden, so a game that warms only the subtrees it
+// names (Midway: the floatplane scouts, in the scene from load and hidden until their launch) builds no program in the
+// frame that first shows them. Midway logged 9 TN_PROGRAM_LATE 2.7 to 4.2 s after play began. Unreal precaches a primitive
+// when it registers, with no visibility test (UE 5.8.3: Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp:5407).
+void idlePrecacheCoversHiddenObjects() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    OrthographicCamera camera(-4, 4, 4, -4, 0.1, 100);
+    camera.position.z = 5;
+    camera.updateMatrixWorld();
+    Scene scene;
+    const auto mesh = [](MaterialType type, Side side = Side::Front) {
+        auto material = std::make_shared<Material>(type);
+        material->side = side;
+        return std::make_shared<Mesh>(makePlaneGeometry(1, 1), material);
+    };
+    auto shown = mesh(MaterialType::Basic);
+    shown->position.x = -2;
+    scene.add(*shown);
+    auto hidden = mesh(MaterialType::Phong);
+    hidden->setVisible(false);
+    scene.add(*hidden);
+    Group squadron;  // a hidden group: its meshes are one unit (or, past the unit size, several)
+    squadron.setVisible(false);
+    auto lamb = mesh(MaterialType::Lambert, Side::Double), standard = mesh(MaterialType::Standard, Side::Back);
+    squadron.add(*lamb);
+    squadron.add(*standard);
+    scene.add(squadron);
+    scene.updateMatrixWorld(true);
+    RenderDatabase database;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            scene.updateMatrixWorld(true);
+            database.render(renderer, scene, camera, {0, 0, 0, 1});
+            renderer.poll();
+            events.drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    };
+    frames(30);
+    // An object that joins after the reveal, hidden, is covered as well.
+    auto joined = mesh(MaterialType::Physical);
+    joined->setVisible(false);
+    scene.add(*joined);
+    frames(30);
+    const auto lateBefore = renderer.lateProgramBuilds();
+    CHECK(hidden->visible() == false && squadron.visible() == false && joined->visible() == false);  // precache shows nothing
+    hidden->setVisible(true);
+    squadron.setVisible(true);
+    joined->setVisible(true);
+    frames(10);
+    std::printf("idle precache: %llu late program(s) when the hidden objects show\n",
+                static_cast<unsigned long long>(renderer.lateProgramBuilds() - lateBefore));
+    CHECK(renderer.lateProgramBuilds() == lateBefore);
+    CHECK(renderer.diagnostics().empty());
+}
+
 // FM1 review: the material half of a draw is held while its signature and geometry revision hold, so two
 // writes that move neither must still reach the pixels. (1) A normalized byte colour attribute reaches the
 // draw as a converted float copy, and `setNeedsUpdate` replaces that copy without a geometry revision.
@@ -11984,6 +12260,8 @@ void virtualShadowPagesDrawFromGpuRows() {
                 legacyPasses, legacyFrame.shadowDraws, gpu.renderer->lastStaticVsmPasses(),
                 gpu.renderer->lastStaticVsmPages(), gpuFrame.shadowDraws, covered, differing, maxChannel,
                 low, high);
+    CHECK(legacyFrame.virtualShadowRenderedLevels == 1);
+    CHECK(gpuFrame.virtualShadowRenderedLevels == 1);
     CHECK(legacyPasses > 1);  // the legacy path planned one pass per drawn page
     CHECK(gpu.renderer->lastStaticVsmPasses() == 1);
     CHECK(gpu.renderer->lastStaticVsmPages() > 1);
@@ -12102,6 +12380,7 @@ void virtualShadowCasterChangesArePushed() {
                     pushed.renderer->lastVsmCasterVisits(), pushed.renderer->lastStaticVsmPasses());
         CHECK(pushed.renderer->lastVsmCasterVisits() == 0);
         CHECK(pushed.renderer->lastStaticVsmPasses() == 0);
+        CHECK(pushed.renderer->lastFrame().virtualShadowRenderedLevels == 0);
     }
     // One caster moves: only that caster is visited, and its old and new pages redraw to the full scan's pixels.
     const std::size_t moved = 27;
@@ -12165,7 +12444,7 @@ TN_TEST_MAIN({"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parit
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
+             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
 
 
 

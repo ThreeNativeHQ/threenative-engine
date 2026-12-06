@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "adapters/v8/adapter.h"
+#include "mystral/webgpu/context.h"
 #include "engine/abi/abi_internal.h"
 #include "engine/inspect/endpoint.h"
 #include "engine/player/gamepads.h"
@@ -112,10 +113,10 @@ v8::Local<v8::String> v8str(v8::Isolate* isolate, const std::string& s) {
 // sweep: skinned-crowd, procedural-animals). Scripts that need host natives the player lacks stay out:
 // storage, image-bitmap and scheduler-yield. tests/player-host-globals.test.mjs runs this list.
 constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup"};
-// fetch-polyfill's fetch calls __httpRequestAsync, which the player has no binding for: a fetch would only
-// reject, and core's asset cache would wrap it. The player keeps no fetch, as before (the declaration is
-// not deletable, so it is cleared). `self` is the global.
+// Keep the shim's local blob/data handling for the packaged fetch facade. Do not install its
+// network fetch as the default: the player has no __httpRequestAsync binding.
 constexpr const char* kPlayerRuntimeTail = R"JS(
+globalThis.__tnFetchEmbedded = globalThis.fetch;
 globalThis.fetch = undefined;
 globalThis.self = globalThis;
 )JS";
@@ -310,6 +311,7 @@ class V8Game {
     shader::graph::Node post_;
     Renderer* renderer_ = nullptr;
     bool hasGpu_;
+    v8::Global<v8::Promise::Resolver> rendererReady_;
     // three's renderer settings the game last set (WebGPURenderer's defaults until it does).
     OutputState output_{std::nullopt, 1, true};
     float renderScale_ = 1;
@@ -321,6 +323,7 @@ class V8Game {
     uint32_t shadowDraws_ = 0;
     uint64_t shadowTriangles_ = 0;
     bool hasFrameStats_ = false;
+    bool presentationHeld_ = false;
     uint64_t pipelineCompiles_ = 0;  // pipelines the renderer has compiled so far, cumulative
     // The newest resolved GPU time, as the Wasm engine reports it (tnw_web_frame 7..9, 19..23). Timing is off until a
     // reader asks (`tn.setGpuTimer`), since a timed frame resolves and reads back a query set every frame.
@@ -335,11 +338,18 @@ class V8Game {
     std::array<double, 4> clear_{0, 0, 0, 1};  // three's WebGPURenderer clear colour: black, opaque
     bool outputChanged_ = true;
     static void loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info);
+#if TN_PLAYER_NATIVE_GLTF
+    static void loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info);
+    v8::MaybeLocal<v8::Object> shareGltf(const gltf::LoadResult& loaded);
+#endif
+    static void waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void requestAdapter(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void stagedDrawFrame(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void surfaceSize(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::Local<v8::Value> adapterValue();
   public:
@@ -571,6 +581,91 @@ void V8Game::installDocument(v8::Local<v8::Context> ctx) {
         std::cerr << "TN_PLAYER_DOCUMENT: the document shim failed to install\n";
 }
 
+#if TN_PLAYER_NATIVE_GLTF
+v8::MaybeLocal<v8::Object> V8Game::shareGltf(const gltf::LoadResult& loaded) {
+    const auto ctx = isolate_->GetCurrentContext();
+    const auto refuse = [&](const std::string& reason) -> v8::MaybeLocal<v8::Object> {
+        isolate_->ThrowException(v8::Exception::Error(v8str(isolate_, reason)));
+        return {};
+    };
+    if (!loaded.error.empty()) return refuse(loaded.error);
+    if (!loaded.scene) return refuse("TN_NATIVE_GLTF: the file has no scene");
+    bool undecoded = false;
+    loaded.scene->traverse([](Object3D& object, void* result) {
+        auto* mesh = dynamic_cast<Mesh*>(&object);
+        if (!mesh || !mesh->material) return;
+        for (const auto& [slot, map] : mesh->material->maps)
+            if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
+    }, &undecoded);
+    if (undecoded) return refuse("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED: the model has undecoded images");
+    const auto wrap = [this](const char* name, const auto& object) {
+        return adapter_->wrap(tn::abi::shareObject(context_, name, object));
+    };
+    auto scenes = v8::Array::New(isolate_, static_cast<int>(loaded.scenes.size()));
+    v8::Local<v8::Value> scene;
+    for (uint32_t i = 0; i < loaded.scenes.size(); ++i) {
+        auto object = wrap("Group", loaded.scenes[i]);
+        scenes->Set(ctx, i, object).Check();
+        if (loaded.scenes[i] == loaded.scene) scene = object;
+    }
+    if (scene.IsEmpty()) scene = wrap("Group", loaded.scene);
+    auto clips = v8::Array::New(isolate_, static_cast<int>(loaded.animations.size()));
+    for (uint32_t i = 0; i < loaded.animations.size(); ++i)
+        clips->Set(ctx, i, wrap("AnimationClip", loaded.animations[i])).Check();
+    auto model = v8::Object::New(isolate_);
+    model->Set(ctx, v8str(isolate_, "scene"), scene).Check();
+    model->Set(ctx, v8str(isolate_, "scenes"), scenes).Check();
+    model->Set(ctx, v8str(isolate_, "animations"), clips).Check();
+    return model;
+}
+
+void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    auto* isolate = info.GetIsolate();
+    const auto ctx = isolate->GetCurrentContext();
+    const auto refuse = [&] {
+        isolate->ThrowException(v8::Exception::TypeError(v8str(isolate,
+            "TN_NATIVE_GLTF: expected non-shared Uint8Array bytes and a Map of URI strings to non-shared Uint8Array files")));
+    };
+    const auto isLocalBytes = [](v8::Local<v8::Value> value) {
+        return value->IsUint8Array() && !value.As<v8::Uint8Array>()->Buffer()->GetBackingStore()->IsShared();
+    };
+    if (info.Length() != 2 || !isLocalBytes(info[0]) || !info[1]->IsMap()) return refuse();
+    // Hold the backing stores through the synchronous decode, including views with a nonzero offset.
+    struct Bytes {
+        std::shared_ptr<v8::BackingStore> backing;
+        std::span<const uint8_t> view;
+    };
+    const auto read = [](v8::Local<v8::Value> value) -> Bytes {
+        const auto array = value.As<v8::Uint8Array>();
+        auto backing = array->Buffer()->GetBackingStore();
+        if (!array->ByteLength()) return {std::move(backing), {}};
+        return {backing, {static_cast<const uint8_t*>(backing->Data()) + array->ByteOffset(), array->ByteLength()}};
+    };
+    std::map<std::string, Bytes> files;
+    const auto entries = info[1].As<v8::Map>()->AsArray();
+    for (uint32_t i = 0; i < entries->Length(); i += 2) {
+        const auto name = entries->Get(ctx, i).ToLocalChecked();
+        const auto value = entries->Get(ctx, i + 1).ToLocalChecked();
+        if (!name->IsString() || !isLocalBytes(value)) return refuse();
+        v8::String::Utf8Value uri(isolate, name);
+        files.emplace(std::string(*uri, uri.length()), read(value));
+    }
+    gltf::LoadOptions options;
+    options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
+        const auto found = files.find(uri);
+        return found == files.end() ? std::span<const uint8_t>{} : found->second.view;
+    };
+    try {
+        v8::Local<v8::Object> model;
+        if (game.shareGltf(gltf::load(read(info[0]).view, options)).ToLocal(&model))
+            info.GetReturnValue().Set(model);
+    } catch (const std::exception& error) {
+        isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
+    }
+}
+#endif
+
 void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
     auto* isolate = info.GetIsolate();
@@ -616,33 +711,26 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
 #if TN_PLAYER_NATIVE_GLTF
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
             return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: model requires a Scene entry: " + path);
-        // An image the model names by relative uri is another entry of the package, beside the model.
+        // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
+        const std::string modelName = entry->name.starts_with('/') ? entry->name.substr(1) : entry->name;
+        const auto separator = modelName.find_last_of('/');
+        const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
         gltf::LoadOptions options;
         options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
-            const std::string directory = path.substr(0, path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+            if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
+                uri.find('\\') != std::string::npos) return {};
+            const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
+            const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+            const auto utf8 = relative.generic_u8string();
+            const std::string key(utf8.begin(), utf8.end());
             for (const auto& candidate : game.assets_.entries)
-                if (candidate.name == directory + uri || candidate.name == "/" + directory + uri)
+                if (candidate.name == key || candidate.name == "/" + key)
                     return game.assets_.data(candidate);
             return {};
         };
-        auto loaded = gltf::load(data, options);
-        if (!loaded.error.empty()) return refuse(loaded.error);
-        bool undecoded = false;
-        loaded.scene->traverse([](Object3D& object, void* result) {
-            auto* mesh = dynamic_cast<Mesh*>(&object);
-            if (!mesh || !mesh->material) return;
-            for (const auto& [slot, map] : mesh->material->maps)
-                if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
-        }, &undecoded);
-        if (undecoded) return refuse("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED: model has undecoded images: " + path);
-        auto model = v8::Object::New(isolate);
-        model->Set(ctx, v8str(isolate, "scene"), game.adapter_->wrap(
-            tn::abi::shareObject(game.context_, "Group", loaded.scene))).Check();
-        auto clips = v8::Array::New(isolate, static_cast<int>(loaded.animations.size()));
-        for (uint32_t i = 0; i < loaded.animations.size(); ++i)
-            clips->Set(ctx, i, game.adapter_->wrap(tn::abi::shareObject(
-                game.context_, "AnimationClip", loaded.animations[i]))).Check();
-        model->Set(ctx, v8str(isolate, "animations"), clips).Check();
+        v8::Local<v8::Object> model;
+        if (!game.shareGltf(gltf::load(data, options)).ToLocal(&model)) return;
         value = model;
 #else
         return refuse("TN_NATIVE_GLTF_UNAVAILABLE: this player was built without cgltf");
@@ -684,6 +772,15 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
     record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
     info.GetReturnValue().Set(record);
+}
+
+void V8Game::waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    if (game.renderer_ || !game.hasGpu_) return;
+    auto* isolate = info.GetIsolate();
+    if (game.rendererReady_.IsEmpty())
+        game.rendererReady_.Reset(isolate, v8::Promise::Resolver::New(isolate->GetCurrentContext()).ToLocalChecked());
+    info.GetReturnValue().Set(game.rendererReady_.Get(isolate)->GetPromise());
 }
 
 // `tn.setRendererState({toneMapping, toneMappingExposure, outputColorSpace, shadowMap: {enabled, type}})`:
@@ -777,6 +874,12 @@ v8::Local<v8::Value> V8Game::adapterValue() {
     return adapter;
 }
 
+void V8Game::stagedDrawFrame(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    const auto id = [&](int i) { return info[i]->IsNumber() ? info[i].As<v8::Number>()->Value() : -1; };
+    info.GetReturnValue().Set(game.renderer_ ? double(game.renderer_->stagedDrawFrame(id(0), id(1), id(2))) : 0);
+}
+
 // `tn.renderInfo()`: { drawCalls, triangles } of the last frame the player drew, and the renderer's
 // cumulative pipelineCompiles (a window's compiles are the difference between two reads), the samples the scene draws
 // with, and the temporal pass as the last planned frame left it: { active, frame, historyValid, jitter: [x, y], rejected,
@@ -791,6 +894,11 @@ void V8Game::renderInfo(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "drawCalls"), v8::Number::New(isolate, game.drawCalls_)).Check();
     record->Set(ctx, v8str(isolate, "triangles"), v8::Number::New(isolate, static_cast<double>(game.triangles_))).Check();
     record->Set(ctx, v8str(isolate, "pipelineCompiles"), v8::Number::New(isolate, static_cast<double>(game.pipelineCompiles_))).Check();
+    record->Set(ctx, v8str(isolate, "gpuDeviceErrors"), v8::Number::New(isolate, double(mystral::webgpu::Context::uncapturedErrorCount()))).Check();
+    if (game.renderer_ && game.hasFrameStats_) {
+        record->Set(ctx, v8str(isolate, "uploadQueueDepth"), v8::Number::New(isolate, double(game.renderer_->uploadQueueDepth()))).Check();
+        record->Set(ctx, v8str(isolate, "uploadBytesPerFrame"), v8::Number::New(isolate, double(game.renderer_->uploadBytesPerFrame()))).Check();
+    }
     const Renderer::TemporalStatus temporal = game.renderer_ ? game.renderer_->temporalStatus() : Renderer::TemporalStatus{};
     record->Set(ctx, v8str(isolate, "samples"), v8::Number::New(isolate, game.renderer_ ? game.renderer_->sampleCount() : 1)).Check();
     auto status = v8::Object::New(isolate);
@@ -843,6 +951,12 @@ void V8Game::setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
     game.gpuTimerWanted_ = info.Length() > 0 && info[0]->BooleanValue(info.GetIsolate());
     if (game.renderer_) game.renderer_->setGpuTimer(game.gpuTimerWanted_);
+}
+
+void V8Game::setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    game.presentationHeld_ = info.Length() > 0 && info[0]->IsTrue();
+    if (game.renderer_) game.renderer_->setPresentationRevealed(!game.presentationHeld_);
 }
 
 // `tn.surfaceSize()`: { width, height } of the drawing buffer. The player owns the window, so a game's
@@ -1367,6 +1481,7 @@ void V8Game::setPost(const v8::FunctionCallbackInfo<v8::Value>& info) {
 
 void V8Game::initialize(Renderer& renderer) {
     renderer_ = &renderer;
+    renderer.setPresentationRevealed(!presentationHeld_);
     if (gpuTimerWanted_) renderer.setGpuTimer(true);
     renderer.setOutput(output_);
     outputChanged_ = false;
@@ -1374,6 +1489,16 @@ void V8Game::initialize(Renderer& renderer) {
     pollCompilations();
     // Texture copies the game's startup queued (prd493's terrain splat stacks its layers in load()).
     for (auto& op : std::exchange(pendingTextureOps_, {})) textureOp(std::move(op));
+    if (!rendererReady_.IsEmpty()) {
+        v8::Isolate::Scope isolateScope(isolate_);
+        v8::HandleScope scope(isolate_);
+        auto context = js_.Get(isolate_);
+        v8::Context::Scope contextScope(context);
+        auto ready = rendererReady_.Get(isolate_);
+        rendererReady_.Reset();
+        ready->Resolve(context, v8::Undefined(isolate_)).Check();
+        isolate_->PerformMicrotaskCheckpoint();
+    }
 }
 
 bool V8Game::observe(const std::string& method, const json::Value* argument, json::Value& result, std::string& error) {
@@ -1665,6 +1790,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
 #if TN_PLAYER_NATIVE_GLTF
     // Only a player with the decoder answers createImageBitmap; without it the facade installs none.
     host->Set(ctx, v8str(isolate_, "decodeImage"), v8::Function::New(ctx, &decodeImage, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "loadGltf"), v8::Function::New(ctx, &loadGltf, self).ToLocalChecked()).Check();
 #endif
     host->Set(ctx, v8str(isolate_, "setPostGraph"), v8::Function::New(ctx, &setPost, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderTarget"), v8::Function::New(ctx, &renderTarget, self).ToLocalChecked()).Check();
@@ -1681,11 +1807,15 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "compute"), v8::Function::New(ctx, &compute, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "readStorage"), v8::Function::New(ctx, &readStorage, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "deleteStorage"), v8::Function::New(ctx, &deleteStorage, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "waitForRenderer"), v8::Function::New(ctx, &waitForRenderer, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setRendererState"), v8::Function::New(ctx, &setRendererState, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "requestAdapter"), v8::Function::New(ctx, &requestAdapter, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "stagedDrawFrame"), v8::Function::New(ctx, &stagedDrawFrame, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderInfo"), v8::Function::New(ctx, &renderInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderPassInfo"), v8::Function::New(ctx, &renderPassInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setGpuTimer"), v8::Function::New(ctx, &setGpuTimer, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "setPresentationHeld"),
+              v8::Function::New(ctx, &setPresentationHeld, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "surfaceSize"), v8::Function::New(ctx, &surfaceSize, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "presentMode"), v8str(isolate_, player::presentModeName())).Check();
     v8::Local<v8::Script> script;
@@ -1779,6 +1909,7 @@ V8Game::~V8Game() {
         // The adapter and the module-level globals die with the isolate; the engine context keeps
         // its own objects until it is released below.
         compilations_.clear();
+        rendererReady_.Reset();
         update_.Reset();
         js_.Reset();
         mystral::audio::cleanupAudioBindings();

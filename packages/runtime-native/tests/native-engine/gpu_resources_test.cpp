@@ -59,6 +59,25 @@ bool pump(GpuResources& gpu, EventQueue& events, Done done) {
     return done();
 }
 
+void uncapturedValidation() {
+    using mystral::webgpu::Context;
+    Device device;
+    CHECK(device.ok);
+    if (!device.ok) return;
+    GpuResources gpu(device.context.getInstance(), device.context.getDevice(), device.context.getQueue(), device.events, 1);
+    const auto before = Context::uncapturedErrorCount();
+    std::thread worker([&] {
+        WGPUBufferDescriptor invalid = {};
+        invalid.size = 16;
+        // A buffer with no usage reports a validation error through the device's uncaptured callback.
+        if (auto result = wgpuDeviceCreateBuffer(device.context.getDevice(), &invalid))
+            wgpuBufferRelease(result);
+    });
+    worker.join();
+    CHECK(pump(gpu, device.events, [&] { return Context::uncapturedErrorCount() > before; }));
+    CHECK(Context::uncapturedErrorCount() == before + 1);
+}
+
 void debugCounters() {
     namespace waste = tn::engine::waste;
     Device device;
@@ -494,6 +513,6 @@ void readbackReusesStaging() {
     CHECK(lateCalls == 0);
 }
 
-TN_TEST_MAIN({"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
+TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
              {"lifetime_deferred_gpu", lifetimeDeferredGpu}, {"batched_submits", batchedSubmits},
              {"readback_reuses_staging", readbackReusesStaging})

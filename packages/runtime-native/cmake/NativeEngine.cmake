@@ -92,6 +92,7 @@ endif()
 get_directory_property(tn_tests_before_gpu TESTS)
 if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "android")
     tn_native_engine_test(tn-native-engine-gpu-resources-test tests/native-engine/gpu_resources_test.cpp
+        native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
         native_engine_gpu_deferred_destroy=deferred_destroy
@@ -150,6 +151,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_camera_turn_records=camera_turn_records
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
+        native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels
         native_engine_renderer_cull_keeps_main_bundle=cull_keeps_main_bundle
         native_engine_renderer_emissive_target=emissive_target
         native_engine_renderer_indirect_target=indirect_target
@@ -217,12 +219,14 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         tn_native_engine_test(tn-native-engine-compressed-texture-test tests/native-engine/compressed_texture_test.cpp
             native_engine_compressed_texture_bc7=bc7_draws
             native_engine_compressed_texture_refused=bc7_refused_without_feature
+            native_engine_compressed_texture_unannounced_uploads_whole=unannounced_renderer_uploads_whole
             native_engine_compressed_texture_finer_level=finer_level_writes_in_place
+            native_engine_compressed_texture_streamed_ktx2=streamed_ktx2_uses_resident_format
             native_engine_compressed_texture_invalid_descriptors=invalid_descriptors)
         # Native pipeline workers can return an error handle and report validation separately.
         set_tests_properties(native_engine_compressed_texture_bc7 native_engine_compressed_texture_invalid_descriptors PROPERTIES
             FAIL_REGULAR_EXPRESSION "Device error")
-        target_link_libraries(tn-native-engine-compressed-texture-test PRIVATE tn_engine_renderer tn_engine_gltf tn_host_services)
+        target_link_libraries(tn-native-engine-compressed-texture-test PRIVATE tn_engine_renderer tn_engine_gltf tn_engine_bindings tn_host_services)
         target_compile_definitions(tn-native-engine-compressed-texture-test PRIVATE
             TN_GLTF_KTX2_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/assets/ktx2-textured.glb")
     endif()

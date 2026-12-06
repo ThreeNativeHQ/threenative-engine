@@ -561,7 +561,9 @@ void Renderer::outputPass(WGPUCommandEncoder encoder, WGPUTextureView present, W
 
 namespace {
 uint32_t sceneTexelBytes(WGPUTextureFormat format) {
-    return format == WGPUTextureFormat_RGBA32Float ? 16u
+    return format == WGPUTextureFormat_RGBA8Unorm ? 4u
+         : format == WGPUTextureFormat_RG8Unorm    ? 2u
+         : format == WGPUTextureFormat_RGBA32Float ? 16u
          : format == WGPUTextureFormat_RG32Float  ? 8u
          : format == WGPUTextureFormat_RG16Float  ? 4u : 8u;
 }
@@ -748,7 +750,7 @@ void Renderer::generateMipmaps(WGPUTexture texture, WGPUTextureFormat format, ui
     for (WGPUTextureView view : views) mipViews_.push_back(view);
 }
 
-// One submit for every chain recorded since the last flush: a submit costs a queue call and a
+// One submit for the staged texture copies and mip chains: a submit costs a queue call and a
 // work-done callback each, and a scene load uploads hundreds of mipmapped textures.
 void Renderer::flushMipmaps() {
     if (!mipEncoder_) return;
@@ -756,6 +758,7 @@ void Renderer::flushMipmaps() {
     gpu_.submit(wgpuCommandEncoderFinish(mipEncoder_, &commandDesc));
     wgpuCommandEncoderRelease(mipEncoder_);
     mipEncoder_ = nullptr;
+    remapTextureUploadBuffers();
     for (WGPUBindGroup group : mipGroups_) wgpuBindGroupRelease(group);
     for (WGPUTextureView view : mipViews_) wgpuTextureViewRelease(view);
     mipGroups_.clear();

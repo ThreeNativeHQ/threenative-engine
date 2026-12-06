@@ -2,7 +2,12 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
-import { createWebBrandPlugin, withBuildId, withEnginePreload } from "../src/web-brand.js";
+import {
+  createWebBrandPlugin,
+  withBootSplash,
+  withBuildId,
+  withEnginePreload,
+} from "../src/web-brand.js";
 
 const roots: string[] = [];
 
@@ -331,6 +336,16 @@ describe("web branding adapter", () => {
         fileName: "assets/tn-native-engine-web-P1.wasm",
         type: "asset",
       },
+      "assets/threads-G1.js": {
+        fileName: "assets/threads-G1.js",
+        type: "chunk",
+        moduleIds: ["/n/runtime-native/build/web/tn-native-engine-web-threads.mjs"],
+      },
+      "assets/post-G2.js": {
+        fileName: "assets/post-G2.js",
+        type: "chunk",
+        moduleIds: ["/n/create-threenative/dist/web-engine-post-effects.js"],
+      },
       "assets/rapier-R1.js": {
         fileName: "assets/rapier-R1.js",
         type: "chunk",
@@ -372,10 +387,17 @@ describe("web branding adapter", () => {
     };
     const stored: Record<string, string> = {};
     const first = run(true, stored);
-    expect(first.map((tag) => tag.rel)).toEqual(["preload"]);
-    first[0]?.onload?.();
-    expect(first.map((tag) => tag.rel)).toEqual(["preload", "modulepreload"]);
-    expect(run(true, stored)).toEqual([]);
+    expect(first.map(({ rel, href }) => [rel, href])).toEqual([
+      ["modulepreload", "/game/assets/threads-G1.js"],
+      ["modulepreload", "/game/assets/post-G2.js"],
+      ["preload", "/game/assets/tn-native-engine-web-threads-T1.wasm"],
+    ]);
+    first.find((tag) => tag.rel === "preload")?.onload?.();
+    expect(first.at(-1)?.href).toBe("/game/assets/rapier-R1.js");
+    expect(run(true, stored).map(({ href }) => href)).toEqual([
+      "/game/assets/threads-G1.js",
+      "/game/assets/post-G2.js",
+    ]);
     expect(run(false, {})).toEqual([]);
     const plain = withEnginePreload(html, bundle, false);
     expect(plain).toContain('"/game/assets/tn-native-engine-web-P1.wasm"');
@@ -422,5 +444,179 @@ describe("web branding adapter", () => {
       "https://example.test/assets/worker.js?tnWebglFallback=1",
       "blob:https://example.test/abc",
     ]);
+  });
+
+  it("paints the worker page's splash from its own head, before any script runs (PRD-962)", () => {
+    const splash = (html: string): string => /<style>([\s\S]*?)<\/style>/u.exec(html)?.[1] ?? "";
+    const brand = { app: { name: "Branded Quest" }, bootSplash: { backgroundColor: "#0d1b2a" } };
+    const html = withBootSplash(
+      '<!doctype html><html><head>\n    <title>Game</title>\n    <script type="module" src="/src/worker-page.ts"></script>\n  </head><body>\n    <div id="root"></div>\n  </body></html>',
+      brand,
+    );
+    // The contract the page listener and the 3D cover read: the wrapper id, a native progress
+    // element that starts empty, and a live status the screen reader can announce.
+    expect(html).toContain(
+      '<div id="tn-boot-splash" role="status" aria-label="Loading Branded Quest">' +
+        '<span aria-hidden="true">Loading…</span>' +
+        '<progress max="1" value="0" aria-label="Loading progress"></progress></div>',
+    );
+    // Authored before the app's container, so the splash is what the first frame paints.
+    expect(html.indexOf('id="tn-boot-splash"')).toBeLessThan(html.indexOf('id="root"'));
+    // Zero JavaScript and zero network in the critical path: the style is inline, in the head,
+    // ahead of every script, so the browser paints it without waiting for a module or a request.
+    expect(splash(html)).toContain("background:#0d1b2a");
+    expect(splash(html)).not.toContain("url(");
+    expect(splash(html)).not.toContain("<script");
+    expect(html.indexOf("<style>")).toBeLessThan(html.indexOf("<script"));
+    // Under the boot-failure surface (z-index 1000): a failed boot must not be hidden by a splash
+    // the page listener never gets to lift.
+    expect(Number(/#tn-boot-splash\{[^}]*z-index:\s*(\d+)/u.exec(html)?.[1])).toBeLessThan(1000);
+    // A build's worker entry is a hashed asset; the same page gets the same splash.
+    const built = withBootSplash(
+      '<head><script type="module" crossorigin src="/game/assets/worker-page-C3xY.js"></script></head><body><div id="root"></div></body>',
+      brand,
+    );
+    expect(built).toContain('id="tn-boot-splash"');
+    expect(built.indexOf("<style>")).toBeLessThan(built.indexOf("<script"));
+  });
+
+  it("loads the built game's stylesheet without holding the inline splash paint", () => {
+    const main = '<link rel="stylesheet" crossorigin href="/assets/index.css">';
+    const print = '<link rel="stylesheet" media="print" href="/print.css">';
+    const page = `<head><script type="module" crossorigin src="/assets/worker-page-C3xY.js"></script>${main}${print}</head><body></body>`;
+    const html = withBootSplash(page, { app: { name: "Game" } }, {});
+    expect(html).toMatch(/index\.css"[^>]*data-tn-boot-styles[^>]*media="print"[^>]*onload=/u);
+    expect(html).toContain(`<noscript>${main}</noscript>`);
+    expect(html).toContain(print);
+  });
+
+  it("splashes the actual Vite index chunk and preloads its manifest before the game module", () => {
+    const page =
+      '<head><script type="module" crossorigin src="/game/assets/index-A1.js"></script></head><body><div id="root"></div></body>';
+    const bundle = {
+      "assets/index-A1.js": {
+        fileName: "assets/index-A1.js",
+        type: "chunk",
+        moduleIds: ["/tmp/game/src/main.ts"],
+      },
+    };
+    const brand = { app: { name: "Collectathon" }, bootSplash: { backgroundColor: "#0d1b2a" } };
+    expect(withBootSplash(page, brand, bundle)).toContain('id="tn-boot-splash"');
+    const linked = withEnginePreload(page, bundle, false, true);
+    expect(linked).toContain('rel="preload" href="/game/assets.manifest.json" as="fetch"');
+    expect(linked.indexOf('as="fetch"')).toBeLessThan(linked.indexOf('type="module"'));
+  });
+
+  it("embeds a small cooked manifest before the game module and escapes script markup", () => {
+    const page =
+      '<head><meta charset="UTF-8"><style>#tn-boot-splash { display: grid; }</style><script type="module" src="/game/assets/index-A1.js"></script></head>';
+    const bundle = { entry: { fileName: "assets/index-A1.js", type: "chunk" } };
+    const manifest = JSON.stringify({ version: 1, entries: { "</script>$&": {} } });
+    const html = withEnginePreload(page, bundle, false, manifest);
+    const source = html.match(/<script>(.*?)<\/script>/u)?.[1];
+    expect(source).toBeDefined();
+    const parsed = new Function("globalThis", `${source}; return globalThis;`)({});
+    expect(parsed.__THREENATIVE_ASSET_MANIFEST__).toBe(manifest);
+    expect(parsed.__THREENATIVE_ASSET_MANIFEST_HREF__).toBe("/game/assets.manifest.json");
+    expect(html).not.toContain('as="fetch"');
+    expect(html.indexOf("__THREENATIVE_ASSET_MANIFEST__")).toBeLessThan(
+      html.indexOf('type="module"'),
+    );
+    expect(html.indexOf("</style>")).toBeLessThan(html.indexOf("__THREENATIVE_ASSET_MANIFEST__"));
+    expect(html.indexOf('<meta charset="UTF-8">')).toBeLessThan(
+      html.indexOf("__THREENATIVE_ASSET_MANIFEST__"),
+    );
+    expect(withEnginePreload(page, bundle, false, "é".repeat(32769))).toContain('as="fetch"');
+  });
+
+  it("leaves pages without a recognized game entry alone (PRD-962)", () => {
+    const brand = { app: { name: "Branded Quest" }, bootSplash: { backgroundColor: "#0d1b2a" } };
+    for (const page of [
+      '<head><script type="module" src="/src/worker-game-entry.ts"></script></head><body><div id="root"></div></body>',
+      '<head><link rel="icon" href="data:," /></head><body></body>',
+    ])
+      expect(withBootSplash(page, brand)).toBe(page);
+    // Not the worker's own module script either: the worker has no DOM to paint into.
+    const workerOnly =
+      '<head></head><body><script type="module" src="/src/worker.ts"></script></body>';
+    expect(withBootSplash(workerOnly, brand)).toBe(workerOnly);
+  });
+
+  it("keeps the bar legible on any brand colour and restyleable from the game's CSS (PRD-962)", () => {
+    const css = (html: string): string => /<style>([\s\S]*?)<\/style>/u.exec(html)?.[1] ?? "";
+    const page =
+      '<head><script type="module" src="/src/worker-page.ts"></script></head><body></body>';
+    const bar = (background: string): string | undefined =>
+      /--tn-boot-bar:\s*(#[0-9a-f]{6})/iu.exec(
+        css(
+          withBootSplash(page, {
+            app: { name: "Bar" },
+            bootSplash: { backgroundColor: background },
+          }),
+        ),
+      )?.[1];
+    // Dark brand colour: a white bar. Light one: a dark bar. Both read at a glance.
+    expect(bar("#0d1b2a")).toBe("#ffffff");
+    expect(bar("#6aaaea")).toBe("#111111");
+    // No `bootSplash`: the same black the manifest and theme-color already fall back to.
+    const plain = css(withBootSplash(page, { app: { name: "Bar" } }));
+    expect(plain).toContain("background:#000000");
+    expect(plain).toContain("--tn-boot-bar:#ffffff");
+    // A named override on the same element, like every default this project ships: a game's own
+    // stylesheet loads after this one and wins.
+    expect(plain).toContain("var(--tn-boot-bar)");
+    expect(plain).toContain("var(--tn-boot-track)");
+  });
+
+  it("leaves a native host's page splashless: it has no page DOM, and keeps the 3D cover (PRD-962)", async () => {
+    const root = await makeTempDir("threenative-web-brand-native-splash-");
+    roots.push(root);
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "native-hud", type: "module" }),
+    );
+    await writeFile(
+      path.join(root, "threenative.config.ts"),
+      'export default { app: { name: "Native HUD" }, bootSplash: { backgroundColor: "#0d1b2a" } };\n',
+    );
+    const plugin = createWebBrandPlugin();
+    await plugin.configResolved({ root, command: "serve" });
+    const page =
+      '<head><script type="module" src="/src/worker-page.ts"></script></head><body></body>';
+    expect(plugin.transformIndexHtml(page)).toContain('id="tn-boot-splash"');
+    // The native HUD build runs this hook on a web view inside the host, whose game runs natively
+    // behind it: the host paints the 3D cover, and nothing would lift a DOM splash there.
+    process.env.THREENATIVE_NATIVE_BUNDLE = "ui";
+    try {
+      expect(plugin.transformIndexHtml(page)).not.toContain("tn-boot-splash");
+    } finally {
+      // biome-ignore lint/performance/noDelete: an unset variable is absent, not the string "undefined".
+      delete process.env.THREENATIVE_NATIVE_BUNDLE;
+    }
+  });
+
+  it("preserves author-defined HTML loading screens and stylesheets without injecting #tn-boot-splash", () => {
+    const brand = { app: { name: "Midway" }, bootSplash: { backgroundColor: "#102a37" } };
+    const cssLink = '<link rel="stylesheet" crossorigin href="/assets/index.css">';
+    const bundle = {
+      "assets/index-A1.js": {
+        fileName: "assets/index-A1.js",
+        type: "chunk",
+        moduleIds: ["/tmp/game/src/main.ts"],
+      },
+    };
+    const customLoading = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="loading">MIDWAY</div></body>`;
+    const customSplash = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="tn-boot-splash">CUSTOM</div></body>`;
+    const optedOut = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body data-tn-boot-splash="off"><div id="root"></div></body>`;
+
+    for (const page of [customLoading, customSplash, optedOut]) {
+      const result = withBootSplash(page, brand, bundle);
+      expect(result).toBe(page);
+      expect(result).not.toContain("data-tn-boot-styles");
+    }
+    expect(customLoading).not.toContain('id="tn-boot-splash"');
+
+    const standard = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="root"></div></body>`;
+    expect(withBootSplash(standard, brand, bundle)).toContain('id="tn-boot-splash"');
   });
 });

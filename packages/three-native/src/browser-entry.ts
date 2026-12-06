@@ -314,12 +314,17 @@ export async function bindWebEngine(
     );
   // A GLB through the engine's own glTF loader, for the web GLTFLoader (addons/gltf-loader-web.ts).
   // Off the main thread when the engine has a loader thread (PRD-860), else in the call.
-  const { loadGltf, loadGltfAsync } = runtime;
+  const { loadGltf, loadGltfAsync, hasDecodedImage } = runtime;
+  bound.__tnHasDecodedImage = hasDecodedImage;
   if (loadGltf !== undefined)
-    bound.__tnLoadGltf = async (bytes: Uint8Array, files?: ReadonlyMap<string, Uint8Array>) => {
+    bound.__tnLoadGltf = async (
+      bytes: Uint8Array,
+      files?: ReadonlyMap<string, Uint8Array>,
+      immutableFiles?: ReadonlySet<string>,
+    ) => {
       const loaded = await (loadGltfAsync !== undefined
-        ? loadGltfAsync.call(runtime, bytes, files)
-        : loadGltf.call(runtime, bytes, files));
+        ? loadGltfAsync.call(runtime, bytes, files, immutableFiles)
+        : loadGltf.call(runtime, bytes, files, immutableFiles));
       return {
         scene: wrap(loaded.scene),
         scenes: loaded.scenes.map(wrap),

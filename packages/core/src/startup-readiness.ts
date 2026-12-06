@@ -1,5 +1,32 @@
 import { hostDocument } from "./platform.js";
 
+/** Let the inline cover paint early, but keep it up until the game's CSS is ready. */
+export function revealBootSplash(splash: HTMLElement | null | undefined): void {
+  if (splash == null) return;
+  const pending = splash.ownerDocument?.querySelectorAll(
+    'link[data-tn-boot-styles][media="print"]',
+  );
+  if (pending === undefined || pending.length === 0) {
+    splash.remove();
+    return;
+  }
+  void Promise.all(
+    Array.from(
+      pending,
+      (link) =>
+        new Promise<void>((resolve) => {
+          const listeners = new AbortController();
+          const settled = (): void => {
+            listeners.abort();
+            resolve();
+          };
+          link.addEventListener("load", settled, { signal: listeners.signal });
+          link.addEventListener("error", settled, { signal: listeners.signal });
+        }),
+    ),
+  ).then(() => splash.remove());
+}
+
 export type StartupCompile = () => Promise<void> | void;
 
 /**
@@ -104,6 +131,7 @@ export const STARTUP_COMPILE_BUDGET_MS = 15_000;
 export const STARTUP_STALL_MS = 45_000;
 export const STARTUP_FRAME_BUDGET_MS = 50;
 export const STARTUP_STABLE_FRAMES = 5;
+export const STARTUP_HARDWARE_STABLE_FRAMES = 2;
 /**
  * How long the sustained-frame window may wait past compile settlement before resolving anyway.
  * Above every observed healthy startup (five sub-50 ms frames inside one second) but short enough
@@ -208,6 +236,10 @@ export class StartupReadiness {
     this.#frameworkReadyPromise = new Promise<void>((resolve) => {
       this.#resolveFrameworkReady = resolve;
     });
+  }
+
+  get hasHolds(): boolean {
+    return this.#holds.size > 0;
   }
 
   /** Stop observing a discarded launch without publishing readiness or failure. */
@@ -606,6 +638,12 @@ export class StartupReadiness {
     let afterHoldsWork: Promise<void> | void;
     try {
       afterHoldsWork = afterHolds();
+      if (afterHoldsWork === undefined) {
+        clearTimeout(this.#windowTimer);
+        this.#windowTimer = undefined;
+        finish();
+        return;
+      }
     } catch (error) {
       afterHoldsWork = Promise.reject(error);
     }

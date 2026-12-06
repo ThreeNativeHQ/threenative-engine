@@ -1,4 +1,4 @@
-import type { Mesh } from "three";
+import { type Mesh, Texture } from "three";
 
 /** The material texture slots a model's images reach (glTF's own, plus the physical extensions). */
 const TEXTURE_SLOTS = [
@@ -53,6 +53,15 @@ function carry(from: Record<string, unknown>, next: Record<string, unknown>): vo
 const materialsOf = (mesh: Mesh | undefined): SlottedMaterial[] =>
   ([] as unknown[]).concat(mesh?.material).filter(Boolean) as SlottedMaterial[];
 
+/** Visits each sampled texture of a mesh without rebuilding its material slots. */
+export function forEachMaterialTexture(mesh: Mesh, visit: (texture: Texture) => void): void {
+  for (const material of materialsOf(mesh))
+    for (const slot of TEXTURE_SLOTS) {
+      const texture = material[slot];
+      if (texture instanceof Texture) visit(texture);
+    }
+}
+
 /**
  * PRD-860 Phase 2: the coarse model drew with each texture's resident mips; the full model parses
  * with the whole files. Call this at the coarse load: it records the textures the coarse model
@@ -66,11 +75,16 @@ const materialsOf = (mesh: Mesh | undefined): SlottedMaterial[] =>
  */
 export function streamedTextureUpgrade(
   coarse: readonly Mesh[],
-): (full: readonly Mesh[], swap: boolean, processed?: WeakSet<object>) => number {
+): (
+  full: readonly Mesh[],
+  swap: boolean,
+  processed?: WeakSet<object>,
+  shouldSwap?: (texture: Texture) => boolean,
+) => number {
   const loaded = coarse.map((mesh) =>
     materialsOf(mesh).map((material) => TEXTURE_SLOTS.map((name) => material[name])),
   );
-  return (full, swap, processed) => {
+  return (full, swap, processed, shouldSwap) => {
     const whole = new Map<Releasable, Releasable>();
     const unused = new Set<Releasable>();
     full.forEach((mesh, index) =>
@@ -79,7 +93,8 @@ export function streamedTextureUpgrade(
           const next = material[name] as Releasable | null | undefined;
           const resident = loaded[index]?.[slot]?.[at] as Releasable | null | undefined;
           if (!next || next === resident) return;
-          if (swap && resident) whole.set(resident, next);
+          if (swap && resident && (shouldSwap === undefined || shouldSwap(resident as Texture)))
+            whole.set(resident, next);
           else unused.add(next);
         }),
       ),

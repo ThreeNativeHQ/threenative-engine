@@ -4,12 +4,18 @@ import {
   type Bone,
   BufferAttribute,
   type BufferGeometry,
+  type Camera,
+  CompressedTexture,
+  Frustum,
   type InstancedMesh,
+  type InterleavedBufferAttribute,
+  Matrix4,
   Mesh,
   NoColorSpace,
   Object3D,
   RGBA_ASTC_4x4_Format,
   SRGBColorSpace,
+  Sphere,
   Texture,
   type TextureLoader,
   type Wrapping,
@@ -31,13 +37,14 @@ import {
   TN_DISCRETE_LOD,
   baseGeometryOf,
   lodChainOf,
+  lodPixelScale,
   markStreamedGeometry,
   upgradeStreamedGeometry,
 } from "./model-lod.js";
 import { countDebug, debugRequested, measureDebug } from "./profiling/debug-telemetry.js";
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
-import { streamedTextureUpgrade } from "./streamed-textures.js";
-import { openKtx2Stream } from "./texture-streaming.js";
+import { forEachMaterialTexture, streamedTextureUpgrade } from "./streamed-textures.js";
+import { type IKtx2Stream, openKtx2Stream } from "./texture-streaming.js";
 
 export interface IAssetLoaderOptions {
   readonly basePath?: string;
@@ -88,21 +95,27 @@ export interface IAssetLoaderOptions {
   readonly streamMeshes?: boolean;
   /**
    * Draw a streamed model's KTX2 textures with their resident mips first, and the whole files when
-   * they land (PRD-860). On by default; `false` is the named override, reported once as
-   * `TN_ASSETS_STREAM_TEXTURES_OFF`. It rides on `streamMeshes`: the coarse parse is where the
-   * resident mips draw.
+   * they land (PRD-860), and read a standalone `texture()` `.ktx2` through the same `Range` stream
+   * (PRD-963). On by default; `false` is the named override, reported once as
+   * `TN_ASSETS_STREAM_TEXTURES_OFF`, and then every texture — a model's and a standalone one's —
+   * loads whole. Inside a model it rides on `streamMeshes`: the coarse parse is where the resident
+   * mips draw.
    */
   readonly streamTextures?: boolean;
+  /**
+   * Byte budget for camera-driven compressed mip allocations. Coarse tails stay resident and
+   * explicit whole-file loads can exceed the budget. Absent keeps the in-place allocation path.
+   */
+  readonly texturePoolBytes?: number;
 }
 
-/**
- * A streamed model's images for one parse: whether any drew from its resident mips only (`used`),
- * and the KTX2 files a host with no `Range` sent whole, handed on to the full parse (`keptOnly`).
- */
+/** Tracks which external images the coarse parse already opened. */
 interface IResidentImages {
+  readonly active?: Map<string, IKtx2Stream>;
+  readonly inPlace?: Set<string>;
   used: boolean;
-  readonly whole: Map<string, Uint8Array>;
-  readonly keptOnly?: boolean;
+  readonly urls: Set<string>;
+  readonly upgrade?: boolean;
 }
 
 /** What one request is worth relative to the rest of the loader's queue. */
@@ -156,6 +169,15 @@ export interface IKTX2LoaderLike {
     url: string,
     onLoad: (texture: Texture) => void,
     onProgress?: (event: ProgressEvent<EventTarget>) => void,
+    onError?: (error: unknown) => void,
+  ): unknown;
+  /**
+   * Decodes KTX2 bytes already on hand. `load` would fetch the file again, so a stream that read its
+   * own `Range` bytes decodes here and never re-downloads byte 0.
+   */
+  parse(
+    buffer: ArrayBuffer,
+    onLoad: (texture: Texture) => void,
     onError?: (error: unknown) => void,
   ): unknown;
   setTranscoderPath(path: string): unknown;
@@ -223,9 +245,58 @@ export interface ITextureOptions {
   readonly anisotropy?: number;
 }
 
+/**
+ * A standalone `.ktx2` that resolved on its resident mip tail, waiting for a camera mip pass: the
+ * retained stream the finer levels still live in, and the level count the file declares. `want` on
+ * that stream reads only the levels still missing, never byte 0 again.
+ */
+export interface IStreamedTextureStream {
+  readonly url: string;
+  readonly levelCount: number;
+  /** The retained `Range` stream behind the tail; the one reader of the levels still missing. */
+  readonly stream: Promise<IKtx2Stream>;
+}
+
+interface ITrackedTexture extends IStreamedTextureStream {
+  readonly index: IKtx2Stream["index"];
+  readonly copies: Set<WeakRef<Texture>>;
+  readonly mips?: CompressedTexture["mipmaps"];
+  readonly native: boolean;
+  readonly decode?: (bytes: Uint8Array) => Promise<Texture>;
+  readonly tail: number;
+  resident: number;
+  lastVisible?: number;
+  pendingPoolBytes?: number;
+  pending?: Promise<void>;
+}
+
+interface IStreamedModelTexture extends Texture {
+  readonly __tnGltfImageIndex: number;
+  readonly __tnResidentMipCount: number;
+  __tnPrepareStreamedMips(width: number, height: number, levels: number): boolean;
+  __tnStreamKtx2Mip: Uint8Array;
+}
+
+/** The textures still owing finer mips, by the texture the game holds. */
+const streamedTextures = new WeakMap<Texture, ITrackedTexture>();
+/** Model textures whose mips stream into the resident texture in place, even after completing. */
+const inPlaceStreamedTextures = new WeakSet<Texture>();
+
+/** The retained stream behind a standalone texture that resolved on its mip tail. */
+export function streamedTextureOf(texture: Texture): IStreamedTextureStream | undefined {
+  return streamedTextures.get(texture);
+}
+
 /** What `texture(path, options)` hands back: the cached instance untouched, or a configured copy. */
 function configuredTexture(texture: Texture, options: ITextureOptions): Texture {
   const copy = texture.clone();
+  // A configured copy is its own texture to the GPU, so the camera mip pass has to reach it too.
+  const streamed = streamedTextures.get(texture);
+  if (streamed !== undefined) {
+    streamedTextures.set(copy, streamed);
+    streamed.copies.add(new WeakRef(copy));
+  }
+  if (inPlaceStreamedTextures.has(texture)) inPlaceStreamedTextures.add(copy);
   copy.colorSpace = options.data === true ? NoColorSpace : SRGBColorSpace;
   if (options.wrap !== undefined) copy.wrapS = copy.wrapT = options.wrap;
   const { repeat } = options;
@@ -246,6 +317,9 @@ export interface IAssetLoader {
    * With no options this is the shared cached instance, exactly as before. With options it is a
    * copy of it: the cached texture is shared by every other caller of that path, and a wrap or a
    * colour-space write on it would silently change how another material draws.
+   *
+   * A compiled `.ktx2` resolves on the resident mip tail a `Range` read brings first (PRD-963), like
+   * a streamed model's textures; `streamedTextureOf` names the stream its finer levels still owe.
    */
   texture(path: string, options?: ITextureOptions): Promise<Texture>;
   audio(path: string): Promise<AudioBuffer>;
@@ -278,6 +352,13 @@ export interface IAssetLoader {
    * A game that never calls it never gets the report.
    */
   startBackgroundFill(): Promise<void>;
+  /** Internal render pass: use the submitted camera to refine visible standalone textures. */
+  updateTextureMips?(root: Object3D, camera: Camera, height: number): void;
+  /**
+   * Internal: the start scene has entered, so the camera pass may refine what the spawn camera sees
+   * behind the cover. A texture on screen at the reveal is then at the detail it is drawn at.
+   */
+  openTextureResidency?(): void;
   /**
    * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
    * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
@@ -465,7 +546,7 @@ function resolvePath(basePath: string, path: string): string {
  * documented no-manifest case and resolves to `undefined`. Anything that *is* served must be a
  * valid version-1 manifest; anything else throws.
  */
-async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+async function fetchManifest(url: string): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(url);
@@ -474,16 +555,40 @@ async function readManifest(url: string): Promise<IAssetManifest | undefined> {
   }
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`Failed to load asset manifest '${url}': ${response.status}.`);
-  // SPA dev servers commonly return the app shell with status 200 for an unknown asset path.
-  // That response is the same as a missing manifest, not a malformed manifest supplied by the
-  // asset pipeline.
+  // A dev server may answer a missing manifest with the SPA shell.
   if (response.headers.get("content-type")?.toLowerCase().includes("text/html") === true)
     return undefined;
-  let parsed: unknown;
   try {
-    parsed = await response.json();
+    return await response.json();
   } catch {
     throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+  }
+}
+
+function embeddedManifest(url: string): string | undefined {
+  const { __THREENATIVE_ASSET_MANIFEST__: contents, __THREENATIVE_ASSET_MANIFEST_HREF__: href } =
+    globalThis as Record<string, unknown>;
+  if (typeof contents !== "string" || typeof href !== "string") return undefined;
+  try {
+    // The worker's Request also resolves against the page URL.
+    return new Request(url).url === new Request(href).url ? contents : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readManifest(url: string): Promise<IAssetManifest | undefined> {
+  const contents = embeddedManifest(url);
+  let parsed: unknown;
+  if (contents === undefined) {
+    parsed = await fetchManifest(url);
+    if (parsed === undefined) return undefined;
+  } else {
+    try {
+      parsed = JSON.parse(contents.replace(/^\uFEFF/u, ""));
+    } catch {
+      throw new Error(`Asset manifest '${url}' does not contain valid JSON.`);
+    }
   }
   if (!isRecord(parsed) || parsed.version !== MANIFEST_VERSION || !isRecord(parsed.entries)) {
     throw new Error(
@@ -538,6 +643,16 @@ interface IResourceDisposalSets {
 
 function loadWith<T>(loader: LoaderLike<T>, url: string): Promise<T> {
   return new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+}
+
+/** Decodes KTX2 bytes a stream already read, through the shared loader's own parser. */
+function parseKtx2(loader: IKTX2LoaderLike, bytes: Uint8Array): Promise<Texture> {
+  // A tight copy: `parse` reads a whole buffer, and the stream's view may sit inside a larger one.
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  return new Promise<Texture>((resolve, reject) => loader.parse(buffer, resolve, reject));
 }
 
 /**
@@ -780,12 +895,12 @@ function astcUnsupported(asset: IManifestAstcAsset): Error {
 
 async function prepareCompressedTextures(
   manifest: IAssetManifest | undefined,
-  loader: Promise<IKTX2LoaderLike | undefined>,
+  load: () => Promise<IKTX2LoaderLike | undefined>,
 ): Promise<void> {
   const astcAsset = firstRawAstcManifestAsset(manifest);
   if (astcAsset !== undefined) {
     try {
-      const shared = await loader;
+      const shared = await load();
       if (!hasAstcSupport(shared)) throw astcUnsupported(astcAsset);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("TN_ASSETS_KTX2_UNSUPPORTED:")) {
@@ -795,7 +910,52 @@ async function prepareCompressedTextures(
     }
     return;
   }
-  if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await loader;
+  if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await load();
+}
+
+/** three's `denormalize` divisor and floor for each normalized integer array type. */
+const DENORMALIZE: ReadonlyArray<readonly [new (n: number) => ArrayLike<number>, number, number]> =
+  [
+    [Int8Array, 127, -1],
+    [Uint8Array, 255, 0],
+    [Int16Array, 32_767, -1],
+    [Uint16Array, 65_535, 0],
+    [Int32Array, 2_147_483_647, -1],
+    [Uint32Array, 4_294_967_295, 0],
+  ];
+
+/**
+ * The first `size` components of every vertex as floats, read from the backing array once. On the owned
+ * engine each `getX` is one engine call, and a streamed Midway carrier spent ~80 ms of main thread on them
+ * mid-flight. The values are exactly `getX`'s; an attribute whose array cannot be read falls back to it.
+ */
+function readFloats(
+  attribute: BufferAttribute | InterleavedBufferAttribute,
+  size: number,
+): Float32Array {
+  const values = new Float32Array(attribute.count * size);
+  const interleaved =
+    (attribute as InterleavedBufferAttribute).isInterleavedBufferAttribute === true;
+  const data = interleaved ? (attribute as InterleavedBufferAttribute).data : undefined;
+  const array: ArrayLike<number> | undefined = interleaved
+    ? data?.array
+    : (attribute as BufferAttribute).array;
+  const stride = interleaved ? data?.stride : attribute.itemSize;
+  const offset = interleaved ? (attribute as InterleavedBufferAttribute).offset : 0;
+  const scale =
+    !attribute.normalized || array instanceof Float32Array
+      ? ([undefined, 1, Number.NEGATIVE_INFINITY] as const)
+      : DENORMALIZE.find(([type]) => array instanceof type);
+  const [, divisor, floor] = scale ?? [];
+  for (let i = 0; i < values.length; i += 1) {
+    const index = Math.floor(i / size);
+    const c = i % size;
+    values[i] =
+      array === undefined || stride === undefined || divisor === undefined || floor === undefined
+        ? attribute.getComponent(index, c)
+        : Math.max((array[offset + index * stride + c] as number) / divisor, floor);
+  }
+  return values;
 }
 
 /**
@@ -828,13 +988,7 @@ function widenQuantizedPositions(root: Object3D): void {
     if (position === undefined) return;
     const plain = position instanceof BufferAttribute;
     if (plain && !position.normalized && position.array instanceof Float32Array) return;
-    const values = new Float32Array(position.count * 3);
-    for (let index = 0; index < position.count; index += 1) {
-      values[index * 3] = position.getX(index);
-      values[index * 3 + 1] = position.getY(index);
-      values[index * 3 + 2] = position.getZ(index);
-    }
-    geometry.setAttribute("position", new BufferAttribute(values, 3));
+    geometry.setAttribute("position", new BufferAttribute(readFloats(position, 3), 3));
     widened.add(geometry);
   });
 }
@@ -855,10 +1009,7 @@ function widenNormalizedScalars(root: Object3D): void {
     widened.add(geometry);
     for (const [name, attribute] of Object.entries(geometry.attributes)) {
       if (attribute.itemSize !== 1 || !attribute.normalized) continue;
-      const values = new Float32Array(attribute.count);
-      for (let index = 0; index < attribute.count; index += 1)
-        values[index] = attribute.getX(index);
-      geometry.setAttribute(name, new BufferAttribute(values, 1));
+      geometry.setAttribute(name, new BufferAttribute(readFloats(attribute, 1), 1));
     }
   });
 }
@@ -966,7 +1117,33 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
   return true;
 }
 
-export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoader {
+function assetManifestUrl(options?: IAssetLoaderOptions): string {
+  return resolvePath(options?.basePath ?? "", options?.manifest ?? "assets.manifest.json");
+}
+
+/** @internal Start the same manifest read the asset loader will adopt as soon as its renderer exists. */
+export function preloadAssetManifest(
+  options?: IAssetLoaderOptions,
+): Promise<IAssetManifest | undefined> {
+  const request = readManifest(assetManifestUrl(options));
+  void request.catch(() => undefined);
+  return request;
+}
+
+/** @internal Only raw ASTC needs Three's format probe before a model reaches the owned decoder. */
+export async function manifestNeedsRawAstc(
+  request: Promise<IAssetManifest | undefined>,
+): Promise<boolean> {
+  return firstRawAstcManifestAsset(await request) !== undefined;
+}
+
+export function createAssetLoader(
+  options: IAssetLoaderOptions = {},
+  startup?: {
+    readonly manifest?: Promise<IAssetManifest | undefined>;
+    readonly lazyKtx2?: boolean;
+  },
+): IAssetLoader {
   const debug = debugRequested();
   const basePath = options.basePath ?? "";
   const streamMeshes = options.streamMeshes !== false;
@@ -975,61 +1152,104 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       "TN_ASSETS_STREAM_MESHES_OFF: assets.streamMeshes is false; every model loads whole.",
     );
   const streamTextures = options.streamTextures !== false;
+  const texturePoolBytes = options.texturePoolBytes;
+  if (
+    texturePoolBytes !== undefined &&
+    (!Number.isSafeInteger(texturePoolBytes) || texturePoolBytes < 0)
+  )
+    throw new RangeError("assets.texturePoolBytes must be a nonnegative safe integer");
   if (!streamTextures)
     console.info(
-      "TN_ASSETS_STREAM_TEXTURES_OFF: assets.streamTextures is false; every model texture loads whole.",
+      "TN_ASSETS_STREAM_TEXTURES_OFF: assets.streamTextures is false; every KTX2 texture loads whole, a model's and a standalone texture()'s.",
     );
   // What the texture streaming kept off the first-play path, read from the console as TN_STREAMING_POOL.
-  const pool = { files: 0, fullBytes: 0, ranged: 0, residentBytes: 0, upgraded: 0 };
+  const pool = { files: 0, fullBytes: 0, ranged: 0, residentBytes: 0, upgraded: 0, demoted: 0 };
   let poolTimer: ReturnType<typeof setTimeout> | undefined;
   const reportPool = (): void => {
     clearTimeout(poolTimer);
     poolTimer = setTimeout(() => {
       poolTimer = undefined;
+      const budget =
+        texturePoolBytes === undefined
+          ? {}
+          : {
+              texturePoolBytes,
+              allocatedMipBytes: [...activeMips].reduce(
+                (sum, entry) => sum + mipBytes(entry, entry.resident),
+                0,
+              ),
+            };
       console.info(
-        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, deferredBytes: pool.fullBytes - pool.residentBytes })}`,
+        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, ...budget, deferredBytes: pool.fullBytes - pool.residentBytes })}`,
       );
     }, 2000);
   };
-  /** One KTX2 image as its resident mips only; any other image, or a host with no `Range`, loads whole. */
-  const residentImage = async (
-    url: string,
-  ): Promise<{ readonly file: Uint8Array; readonly partial: boolean } | undefined> => {
-    if (!/\.ktx2(?:$|\?)/iu.test(url)) return undefined;
-    const stream = await openKtx2Stream(url);
-    // A host with no Range support sent the whole file already: hand it on, not fetched again.
-    if (!stream.ranged) return { file: stream.file(), partial: false };
-    const file = stream.file();
-    pool.files += 1;
-    pool.ranged += 1;
-    pool.residentBytes += file.byteLength;
-    pool.fullBytes += stream.index.levels.reduce((sum, level) => sum + level.byteLength, 0);
-    reportPool();
-    return { file, partial: true };
+  const ktx2Streams = new Map<string, Promise<IKtx2Stream>>();
+  const measuredMipLevels = new Map<string, number>();
+  const textureStream = (url: string): Promise<IKtx2Stream> => {
+    const key = canonicalUrl(url);
+    let opened = ktx2Streams.get(key);
+    if (opened === undefined) {
+      opened = openKtx2Stream(url).then((stream) => {
+        if (stream.ranged && stream.residentLevels < stream.index.levelCount) {
+          pool.files += 1;
+          pool.ranged += 1;
+          measuredMipLevels.set(key, stream.residentLevels);
+          pool.residentBytes += stream.index.levels
+            .slice(-stream.residentLevels)
+            .reduce((sum, level) => sum + level.byteLength, 0);
+          pool.fullBytes += stream.index.levels.reduce((sum, level) => sum + level.byteLength, 0);
+          reportPool();
+        }
+        return stream;
+      });
+      ktx2Streams.set(key, opened);
+      void opened.catch(() => ktx2Streams.delete(key));
+    }
+    return opened;
   };
-  /** The engine loader's `imageSource` for one parse of a streamed model. */
   const imageSourceFor =
     (resident: IResidentImages) =>
-    async (imageUrl: string): Promise<Uint8Array | undefined> => {
-      // A host with no Range already sent this file whole to the coarse parse.
-      const kept = resident.whole.get(imageUrl);
-      if (kept !== undefined || resident.keptOnly === true) return kept;
-      const served = await residentImage(imageUrl);
-      if (served?.partial === true) resident.used = true;
-      else if (served !== undefined) resident.whole.set(imageUrl, served.file);
-      return served?.file;
+    async (url: string): Promise<Uint8Array | undefined> => {
+      if (!/\.ktx2(?:$|[?#])/iu.test(url)) return undefined;
+      const key = canonicalUrl(url);
+      if (resident.upgrade && !resident.urls.has(key)) return undefined;
+      const stream = await textureStream(url);
+      resident.urls.add(key);
+      if (resident.upgrade && !resident.inPlace?.has(key))
+        return (await stream.want(stream.index.levelCount)) ?? stream.file();
+      if (!resident.upgrade && stream.residentLevels < stream.index.levelCount) {
+        resident.used = true;
+        resident.active?.set(key, stream);
+      }
+      return stream.file();
     };
   // `assets` is what `@threenative/assets` compiles from unless a project says otherwise, so it is
   // where an unbaked game's files are. A project that moved its sources passes `sourcePath`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/gu, "");
-  const manifestUrl = resolvePath(basePath, options.manifest ?? "assets.manifest.json");
+  const manifestUrl = assetManifestUrl(options);
   const assetCache = createAssetCache({
     enabled: options.cache,
     backgroundFill: options.backgroundFill,
+    shouldFill: (url) => !ktx2Streams.has(canonicalUrl(url)),
     // A different manifest url is a different game on the same origin, and must not delete this
     // one's cache at startup. Two urls of the same page (`/` and `/index.html`) read the same one.
     namespace: canonicalUrl(manifestUrl),
   });
+  let backgroundHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  const releaseBackgroundHold = (): void => {
+    if (backgroundHoldTimer !== undefined) {
+      clearTimeout(backgroundHoldTimer);
+      backgroundHoldTimer = undefined;
+    }
+    assetCache.setBackgroundHeld(false);
+  };
+  const holdBackgroundForMips = (): void => {
+    assetCache.setBackgroundHeld(true);
+    if (backgroundHoldTimer !== undefined) clearTimeout(backgroundHoldTimer);
+    backgroundHoldTimer = setTimeout(releaseBackgroundHold, 250);
+    (backgroundHoldTimer as { unref?: () => void }).unref?.();
+  };
   /** The urls the background fill warms, in manifest order, with the sizes the manifest records. */
   const fillEntries = (manifest: IAssetManifest): readonly { bytes?: number; url: string }[] => {
     const byUrl = new Map<string, { bytes?: number; url: string }>();
@@ -1062,7 +1282,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   let manifestRequest: Promise<IAssetManifest | undefined> | undefined;
   const manifestOnce = (): Promise<IAssetManifest | undefined> => {
     if (manifestRequest === undefined) {
-      manifestRequest = readManifest(manifestUrl)
+      manifestRequest = (startup?.manifest ?? readManifest(manifestUrl))
         .catch((error: unknown) => {
           // A malformed manifest still has to release the fill gate; otherwise a game that awaits
           // the documented `startBackgroundFill()` promise waits forever.
@@ -1082,21 +1302,28 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     }
     return manifestRequest;
   };
-  // Detection still runs exactly once, but `ready` only makes unsupported compressed textures a
-  // boot error when this build actually published KTX2 output. Native-safe manifests and the
-  // no-manifest fallback must not fail merely because a renderer exposes no compressed format.
+  // The owned glTF loader decodes Basis itself. Share Three's decoder only when a consumer needs it.
+  let ktx2Loader: Promise<IKTX2LoaderLike | undefined> | undefined;
+  let ktx2Ready: Promise<void> | undefined;
   const compressedTextures =
     options.renderer === undefined
       ? undefined
-      : (() => {
-          const loader = createKtx2Loader({ basePath, renderer: options.renderer });
-          const ready = manifestOnce().then((manifest) =>
-            prepareCompressedTextures(manifest, loader),
-          );
-          loader.catch(() => undefined);
-          ready.catch(() => undefined);
-          return { loader, ready };
-        })();
+      : {
+          get loader() {
+            ktx2Loader ??= createKtx2Loader({ basePath, renderer: options.renderer });
+            return ktx2Loader;
+          },
+          get ready() {
+            ktx2Ready ??= manifestOnce().then((manifest) =>
+              prepareCompressedTextures(manifest, () => this.loader),
+            );
+            return ktx2Ready;
+          },
+        };
+  if (compressedTextures !== undefined && startup?.lazyKtx2 !== true) {
+    void compressedTextures.loader.catch(() => undefined);
+    void compressedTextures.ready.catch(() => undefined);
+  }
   const cache = new Map<string, IAssetEntry>();
   /** Logical path → the url that actually served it, and the pipeline that url came from. */
   const resolvedAssets = new Map<string, IResolvedAsset>();
@@ -1107,7 +1334,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   };
   let loaderDisposed = false;
 
-  const loadCompiledKtx2 = async (url: string): Promise<Texture> => {
+  /** The shared decoder, or the named error saying why this build cannot decode compiled output. */
+  const ktx2Decoder = async (url: string): Promise<IKTX2LoaderLike> => {
     if (compressedTextures === undefined) {
       throw new Error(
         `TN_ASSETS_KTX2_NO_RENDERER: '${url}' is compiled compressed output; construct the asset loader with { renderer } so KTX2 support can be detected.`,
@@ -1119,14 +1347,401 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         `TN_ASSETS_KTX2_UNPROBED: '${url}' is compiled compressed output but the provided renderer exposes no support-detection surface (neither WebGPU features nor WebGL extensions).`,
       );
     }
-    const texture = await loadWith(shared, url);
+    return shared;
+  };
+
+  /** Raw ASTC 4x4 is refused by name, whichever way the bytes arrived. */
+  const assertAstcTexture = (shared: IKTX2LoaderLike, texture: Texture, url: string): void => {
     if (texture.format === RGBA_ASTC_4x4_Format && !hasAstcSupport(shared)) {
       texture.dispose();
       throw new Error(
         `TN_ASSETS_ASTC_UNSUPPORTED: '${url}' contains raw ASTC 4x4 but the renderer lacks ASTC texture-compression support.`,
       );
     }
+  };
+
+  /** One compiled `.ktx2` file, whole: what a lightmap and `streamTextures: false` take. */
+  const loadCompiledKtx2 = async (url: string): Promise<Texture> => {
+    const shared = await ktx2Decoder(url);
+    const texture = await loadWith(shared, url);
+    assertAstcTexture(shared, texture, url);
     return texture;
+  };
+
+  /**
+   * PRD-963: the same file resolved on its resident mip tail. The retained stream reads the header,
+   * metadata and tail by `Range` and the parser decodes those bytes, so a 4096 px texture draws now
+   * instead of holding the load open for the whole file. A host that ignored `Range` answered 200
+   * with the whole file, which is decoded whole and kept: one transfer, nothing fetched twice.
+   */
+  const activeMips = new Set<ITrackedTexture>();
+  const liveCopies = (entry: ITrackedTexture): Texture[] => {
+    const copies: Texture[] = [];
+    for (const ref of entry.copies) {
+      const copy = ref.deref();
+      if (copy === undefined || disposed.textures.has(copy)) entry.copies.delete(ref);
+      else copies.push(copy);
+    }
+    return copies;
+  };
+  const mipBytes = (entry: ITrackedTexture, count: number): number => {
+    const { pixelWidth, pixelHeight } = entry.index;
+    let base = entry.levelCount - count;
+    // WebGPU requires a block-aligned base extent on the owned compressed path.
+    while (
+      entry.native &&
+      base > 0 &&
+      ((pixelWidth >> base) % 4 ||
+        (pixelHeight >> base) % 4 ||
+        pixelWidth >> base < 4 ||
+        pixelHeight >> base < 4)
+    )
+      base -= 1;
+    let bytes = 0;
+    for (let level = base; level < entry.levelCount; level += 1) {
+      const w = Math.max(1, pixelWidth >> level);
+      const h = Math.max(1, pixelHeight >> level);
+      bytes += Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+    }
+    return bytes * liveCopies(entry).length;
+  };
+  const resizeMipTail = (entry: ITrackedTexture): void => {
+    const base = entry.levelCount - entry.tail;
+    for (const level of entry.mips?.slice(0, base) ?? [])
+      level.data = null as unknown as Uint8Array;
+    for (const copy of liveCopies(entry)) {
+      if (entry.native) {
+        const native = copy as Texture & { __tnTrimStreamedMipTail(levels: number): boolean };
+        if (!native.__tnTrimStreamedMipTail(entry.tail))
+          throw new Error("Cannot shrink the streamed texture");
+        if (entry.mips !== undefined) copy.needsUpdate = true;
+      } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
+        const mipmaps = entry.mips.slice(base);
+        copy.dispose();
+        copy.mipmaps = mipmaps;
+        copy.image = { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width };
+        copy.needsUpdate = true;
+      }
+    }
+    entry.resident = entry.tail;
+  };
+  const loadStreamedKtx2 = async (url: string): Promise<Texture> => {
+    // The decoder's first use imports and probes it: overlap that with the first Range read.
+    const opened = textureStream(url);
+    const [shared, stream] = await Promise.all([ktx2Decoder(url), opened]);
+    let texture = await parseKtx2(shared, stream.file());
+    assertAstcTexture(shared, texture, url);
+    if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) {
+      // Nothing left to read: holding it would keep a second copy of the file for the session.
+      // ponytail: a model image's stream stays until dispose, because the full upgrade reuses it.
+      const key = canonicalUrl(url);
+      if (ktx2Streams.get(key) === opened) ktx2Streams.delete(key);
+      return texture;
+    }
+    if (!(texture instanceof CompressedTexture)) {
+      texture.dispose();
+      const whole = await parseKtx2(
+        shared,
+        (await stream.want(stream.index.levelCount)) ?? stream.file(),
+      );
+      assertAstcTexture(shared, whole, url);
+      return whole;
+    }
+    const decoded = texture;
+    const { levelCount, pixelWidth, pixelHeight } = stream.index;
+    const first = levelCount - stream.residentLevels;
+    // The owned facade accepts null levels and exposes a read-only image extent.
+    const native =
+      Object.getOwnPropertyDescriptor(CompressedTexture.prototype, "image")?.get != null;
+    const mips = Array.from(
+      { length: levelCount },
+      (_, level) =>
+        decoded.mipmaps[level - first] ?? {
+          // quality-allow: three types a mip level as data-bearing; the owned facade takes a null level the stream fills later.
+          data: null as unknown as Uint8Array,
+          height: Math.max(1, pixelHeight >> level),
+          width: Math.max(1, pixelWidth >> level),
+        },
+    );
+    if (native) {
+      const expanded = new CompressedTexture(
+        mips,
+        pixelWidth,
+        pixelHeight,
+        decoded.format,
+        decoded.type,
+      );
+      expanded.colorSpace = decoded.colorSpace;
+      expanded.minFilter = decoded.minFilter;
+      expanded.magFilter = decoded.magFilter;
+      decoded.dispose();
+      texture = expanded;
+    }
+    const entry: ITrackedTexture = {
+      copies: new Set([new WeakRef(texture)]),
+      decode: (bytes) => parseKtx2(shared, bytes),
+      index: stream.index,
+      levelCount,
+      mips,
+      native,
+      resident: stream.residentLevels,
+      tail: stream.residentLevels,
+      stream: opened,
+      url,
+    };
+    if (texturePoolBytes !== undefined && native) resizeMipTail(entry);
+    streamedTextures.set(texture, entry);
+    activeMips.add(entry);
+    return texture;
+  };
+
+  const attachModelMips = (model: unknown, resident: IResidentImages): ITrackedTexture[] => {
+    const uris = (model as { nativeImageUris?: readonly (string | undefined)[] }).nativeImageUris;
+    if (uris === undefined || !resident.active?.size) return [];
+    const entries = new Map<string, ITrackedTexture>();
+    const rejected = new Set<string>();
+    const seen = new WeakSet<Texture>();
+    for (const mesh of meshesOf(model)) {
+      forEachMaterialTexture(mesh, (texture) => {
+        const native = texture as IStreamedModelTexture;
+        const uri = uris[native.__tnGltfImageIndex];
+        if (uri === undefined) return;
+        const key = canonicalUrl(uri);
+        const stream = resident.active?.get(key);
+        if (stream === undefined) return;
+        const index = stream.index;
+        const prepared = native.__tnPrepareStreamedMips?.(
+          index.pixelWidth,
+          index.pixelHeight,
+          index.levelCount,
+        );
+        if (!prepared) {
+          rejected.add(key);
+          return;
+        }
+        let entry = entries.get(key);
+        if (entry === undefined) {
+          entry = {
+            copies: new Set(),
+            index,
+            levelCount: index.levelCount,
+            native: true,
+            resident: native.__tnResidentMipCount,
+            tail: native.__tnResidentMipCount,
+            stream: Promise.resolve(stream),
+            url: uri,
+          };
+          entries.set(key, entry);
+        }
+        if (entry.resident !== native.__tnResidentMipCount) {
+          rejected.add(key);
+          return;
+        }
+        if (!streamedTextures.has(texture) && !seen.has(texture)) {
+          entry.copies.add(new WeakRef(texture));
+          seen.add(texture);
+        }
+      });
+    }
+    const attached: ITrackedTexture[] = [];
+    for (const [key, entry] of entries) {
+      if (rejected.has(key) || entry.copies.size === 0 || entry.resident >= entry.levelCount)
+        continue;
+      resident.inPlace?.add(key);
+      attached.push(entry);
+      if (texturePoolBytes !== undefined) resizeMipTail(entry);
+      activeMips.add(entry);
+      for (const ref of entry.copies) {
+        const texture = ref.deref();
+        if (texture !== undefined) {
+          streamedTextures.set(texture, entry);
+          inPlaceStreamedTextures.add(texture);
+        }
+      }
+    }
+    return attached;
+  };
+
+  let nextMipScan = 0;
+  let inFlightMipBytes = 0;
+  const maxTempMemoryBytes = 50_000_000;
+  const mipBounds = new Sphere();
+  const mipFrustum = new Frustum();
+  const mipProjection = new Matrix4();
+  const reservePool = (
+    entry: ITrackedTexture,
+    visible: ReadonlyMap<ITrackedTexture, number>,
+  ): boolean => {
+    if (texturePoolBytes === undefined) return true;
+    const growth = mipBytes(entry, entry.resident + 1) - mipBytes(entry, entry.resident);
+    if (growth === 0) return true;
+    let bytes = growth;
+    const evictable: ITrackedTexture[] = [];
+    for (const tracked of activeMips) {
+      bytes += mipBytes(tracked, tracked.resident) + (tracked.pendingPoolBytes ?? 0);
+      if (
+        tracked !== entry &&
+        !visible.has(tracked) &&
+        !tracked.pending &&
+        tracked.resident > tracked.tail
+      )
+        evictable.push(tracked);
+    }
+    evictable.sort((a, b) => (a.lastVisible ?? 0) - (b.lastVisible ?? 0));
+    const victims: ITrackedTexture[] = [];
+    for (const tracked of evictable) {
+      if (bytes <= texturePoolBytes) break;
+      bytes -= mipBytes(tracked, tracked.resident) - mipBytes(tracked, tracked.tail);
+      victims.push(tracked);
+    }
+    if (bytes > texturePoolBytes) return false;
+    for (const tracked of victims) {
+      resizeMipTail(tracked);
+      pool.demoted += 1;
+    }
+    entry.pendingPoolBytes = growth;
+    return true;
+  };
+  const promoteMip = (
+    entry: ITrackedTexture,
+    visible?: ReadonlyMap<ITrackedTexture, number>,
+  ): Promise<void> | undefined => {
+    if (entry.pending !== undefined) return entry.pending;
+    if (!activeMips.has(entry)) return;
+    const index = entry.levelCount - entry.resident - 1;
+    const level = entry.index.levels[index];
+    if (level === undefined) return;
+    const width = Math.max(1, entry.index.pixelWidth >> index);
+    const height = Math.max(1, entry.index.pixelHeight >> index);
+    // Reserve the growing Range buffer, parser input and a worst-case RGBA transcode.
+    const rangeEnd = level.byteOffset + level.byteLength;
+    const reserved = 3 * rangeEnd + 4 * width * height;
+    if (inFlightMipBytes + reserved > maxTempMemoryBytes) return;
+    if (visible !== undefined && !reservePool(entry, visible)) return;
+    inFlightMipBytes += reserved;
+    entry.pending = entry.stream
+      .then((stream) => stream.readMipRange(index, index + 1))
+      .then(async (bytes) => {
+        if (loaderDisposed || !activeMips.has(entry)) return;
+        const decoded = await entry.decode?.(bytes);
+        try {
+          if (loaderDisposed || !activeMips.has(entry)) return;
+          const finer = decoded instanceof CompressedTexture ? decoded.mipmaps[0] : undefined;
+          if (entry.decode !== undefined && finer === undefined)
+            throw new Error("The finer KTX2 mip did not decode as a compressed texture");
+          if (entry.mips !== undefined && finer !== undefined) entry.mips[index] = finer;
+          const encoded = finer === undefined ? new Uint8Array(bytes.byteLength + 1) : undefined;
+          if (encoded !== undefined) {
+            encoded[0] = index;
+            encoded.set(bytes, 1);
+          }
+          for (const copy of liveCopies(entry)) {
+            if (encoded !== undefined) {
+              (copy as IStreamedModelTexture).__tnStreamKtx2Mip = encoded;
+            } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
+              copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
+              if (!entry.native) copy.image = { ...copy.image, height, width };
+              copy.needsUpdate = true;
+            }
+          }
+          entry.resident += 1;
+          const key = canonicalUrl(entry.url);
+          if (entry.resident > (measuredMipLevels.get(key) ?? 0)) {
+            measuredMipLevels.set(key, entry.resident);
+            pool.residentBytes += level.byteLength;
+            if (entry.resident === entry.levelCount) pool.upgraded += 1;
+          }
+          if (texturePoolBytes === undefined && entry.resident === entry.levelCount) {
+            // Every level is on the GPU: release the stream, whose body is now the whole file.
+            activeMips.delete(entry);
+            for (const copy of liveCopies(entry)) streamedTextures.delete(copy);
+            if (ktx2Streams.get(key) === entry.stream) ktx2Streams.delete(key);
+            if (activeMips.size === 0) releaseBackgroundHold();
+          }
+          reportPool();
+        } finally {
+          decoded?.dispose();
+        }
+      })
+      .catch((error: unknown) => {
+        activeMips.delete(entry);
+        console.warn(`TN_ASSETS_STREAM_FAILED ${entry.url}: ${String(error)}`);
+      })
+      .finally(() => {
+        entry.pending = undefined;
+        entry.pendingPoolBytes = undefined;
+        inFlightMipBytes -= reserved;
+        if (activeMips.size === 0) releaseBackgroundHold();
+      });
+    return entry.pending;
+  };
+  const finishMips = async (entry: ITrackedTexture): Promise<void> => {
+    while (entry.resident < entry.levelCount && activeMips.has(entry)) {
+      const previous = entry.resident;
+      const pending = promoteMip(entry);
+      if (pending === undefined) {
+        const inFlight = [...activeMips].flatMap(({ pending }) =>
+          pending === undefined ? [] : [pending],
+        );
+        if (inFlight.length === 0) return;
+        await Promise.race(inFlight);
+        continue;
+      }
+      await pending;
+      if (entry.resident === previous) return;
+    }
+  };
+  const scanMips = (root: Object3D, camera: Camera, height: number): void => {
+    if (
+      activeMips.size === 0 ||
+      (revealedAtMs === undefined && !residencyOpen) ||
+      height <= 0 ||
+      performanceNow() < nextMipScan
+    )
+      return;
+    nextMipScan = performanceNow() + 100;
+    const wanted = new Map<ITrackedTexture, number>();
+    mipProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    mipFrustum.setFromProjectionMatrix(
+      mipProjection,
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    );
+    root.traverseVisible((object) => {
+      if (!(object instanceof Mesh)) return;
+      forEachMaterialTexture(object, (texture) => {
+        const entry = streamedTextures.get(texture);
+        if (entry === undefined || !activeMips.has(entry)) return;
+        if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
+        const bounds = object.geometry.boundingSphere;
+        if (bounds == null) return;
+        mipBounds.copy(bounds).applyMatrix4(object.matrixWorld);
+        if (!mipFrustum.intersectsSphere(mipBounds)) return;
+        const depth = -mipBounds.center.applyMatrix4(camera.matrixWorldInverse).z;
+        if (depth + mipBounds.radius <= 0) return;
+        const pixels =
+          2 *
+          mipBounds.radius *
+          lodPixelScale(camera, height, Math.max(0, depth - mipBounds.radius));
+        const mips = Math.min(entry.levelCount, Math.ceil(1 + Math.log2(Math.max(1, pixels))));
+        wanted.set(entry, Math.max(wanted.get(entry) ?? 0, mips));
+      });
+    });
+    const nextLevelBytes = (entry: ITrackedTexture): number =>
+      entry.index.levels[entry.levelCount - entry.resident - 1]?.byteLength ??
+      Number.POSITIVE_INFINITY;
+    const ordered = [...wanted].sort((a, b) => {
+      const deficit = b[1] - b[0].resident - (a[1] - a[0].resident);
+      return deficit !== 0 ? deficit : nextLevelBytes(a[0]) - nextLevelBytes(b[0]);
+    });
+    let promotingVisible = false;
+    for (const [entry, target] of ordered) {
+      entry.lastVisible = nextMipScan;
+      if (target <= entry.resident) continue;
+      if (promoteMip(entry, wanted) !== undefined) promotingVisible = true;
+    }
+    if (promotingVisible) holdBackgroundForMips();
+    else releaseBackgroundHold();
   };
 
   const attachCompiledLightmaps = async (logicalPath: string, value: unknown): Promise<void> => {
@@ -1258,11 +1873,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   /** Logical paths asked for and not yet settled, in request order — what a loading view names. */
   const pending = new Set<string>();
   /** A streamed model's full-file upgrade, settled when it landed or failed (`whole: true` waits on it). */
-  const wholeOf = new WeakMap<object, Promise<void>>();
+  const wholeOf = new WeakMap<object, (explicit?: boolean) => Promise<void>>();
   const wholeWhen = <T>(wait: boolean, loading: Promise<T>): Promise<T> =>
     wait
       ? loading.then(async (value) => {
-          if (typeof value === "object" && value !== null) await wholeOf.get(value);
+          if (typeof value === "object" && value !== null) await wholeOf.get(value)?.(true);
           return value;
         })
       : loading;
@@ -1270,6 +1885,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
   const warmed = new Set<string>();
   /** When the reveal made the player play; `undefined` until then. */
   let revealedAtMs: number | undefined;
+  let residencyOpen = false;
 
   /**
    * The compiled size of a logical path, or 0 when it is not knowable — no manifest, an external
@@ -1284,6 +1900,9 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   };
 
+  const MAX_COARSE_BYTE_RATIO = 0.75;
+  const MIN_COARSE_RATIO_BYTES = 65_536;
+
   /** A model's coarse companion (PRD-860 Phase 3), when the cook wrote one and streaming is on. */
   const coarseOf = async (path: string): Promise<{ bytes: number; url: string } | undefined> => {
     if (!streamMeshes || isExternalAssetPath(path)) return undefined;
@@ -1292,7 +1911,30 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       isRecord(entry) && Array.isArray(entry.streamedLods) ? entry.streamedLods[0] : undefined;
     if (!isRecord(coarse) || typeof coarse.output !== "string" || typeof coarse.bytes !== "number")
       return undefined;
+    const fullBytes =
+      isRecord(entry) && typeof entry.bytes === "number" && Number.isFinite(entry.bytes)
+        ? entry.bytes
+        : 0;
+    if (
+      fullBytes >= MIN_COARSE_RATIO_BYTES &&
+      coarse.bytes > 0 &&
+      coarse.bytes >= fullBytes * MAX_COARSE_BYTE_RATIO
+    )
+      return undefined;
     return { bytes: coarse.bytes, url: resolvePath(basePath, coarse.output) };
+  };
+
+  /** True when the manifest records at least one compressed KTX2 shared image for a model. */
+  const hasKtx2SharedImages = async (path: string): Promise<boolean> => {
+    if (isExternalAssetPath(path)) return false;
+    const entry = (await manifestOnce())?.entries[path];
+    if (!isRecord(entry) || !Array.isArray(entry.sharedImages)) return false;
+    return entry.sharedImages.some(
+      (image) =>
+        isRecord(image) &&
+        ((typeof image.output === "string" && /\.ktx2(?:$|[?#])/iu.test(image.output)) ||
+          (typeof image.codec === "string" && image.codec !== "none")),
+    );
   };
 
   /** What a request waits for: a streamed model's coarse companion, else the file itself. */
@@ -1392,6 +2034,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
       const record = resolvedAssets.get(path);
       if (record !== undefined) resolvedAssets.set(path, { ...record, kind: kind as AssetKind });
       if (entry.released) disposeEntry(entry, disposed);
+      else if (revealedAtMs !== undefined && typeof value === "object" && value !== null)
+        void wholeOf.get(value)?.();
       return value;
     });
     entry.promise.catch(() => {
@@ -1521,6 +2165,8 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
         return loadWith(new Loader() as AudioLoader, url);
       }),
     clear: () => {
+      activeMips.clear();
+      releaseBackgroundHold();
       const entries = [...cache.values()];
       cache.clear();
       entries.forEach(releaseEntry);
@@ -1528,11 +2174,15 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     dispose: () => {
       if (loaderDisposed) return;
       loaderDisposed = true;
+      releaseBackgroundHold();
+      ktx2Streams.clear();
+      measuredMipLevels.clear();
+      activeMips.clear();
       assetCache.dispose();
       // Three's KTX2Loader owns the decoder worker pool. Resolving the shared promise can fail
       // when no loader was built; that is not a teardown failure.
-      void compressedTextures?.loader
-        .then((shared) => {
+      void ktx2Loader
+        ?.then((shared) => {
           (shared as (IKTX2LoaderLike & { dispose?: () => void }) | undefined)?.dispose?.();
         })
         .catch(() => undefined);
@@ -1597,6 +2247,7 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
               }
               if (shared !== undefined) {
                 loader.setKTX2Loader(
+                  // quality-allow: the shared loader is typed by the structural IKTX2LoaderLike, narrower than three's KTX2Loader class.
                   shared as unknown as Parameters<typeof loader.setKTX2Loader>[0],
                 );
               }
@@ -1644,6 +2295,9 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
               const { MeshoptDecoder } = await import(
                 "three/addons/libs/meshopt_decoder.module.js"
               );
+              // Two workers take the decode off the main thread, as KTX2 transcoding already is: a
+              // streamed carrier's chain decoded 24 ms mid-flight there. Idempotent per call.
+              if (typeof Worker === "function") MeshoptDecoder.useWorkers(2);
               loader.setMeshoptDecoder(MeshoptDecoder);
             }
             // Draco is an input format only: the compile step re-emits Draco assets as Meshopt,
@@ -1723,81 +2377,150 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
           const coarse = warmed.has(path) ? undefined : await coarseOf(path);
           let value: T | undefined;
           const residentState: IResidentImages | undefined = streamTextures
-            ? { used: false, whole: new Map() }
+            ? { active: new Map(), inPlace: new Set(), used: false, urls: new Set() }
             : undefined;
+          let usedCoarse = false;
+          let coarseFailed = false;
           if (coarse !== undefined) {
             try {
               value = await parse(coarse.url, coarse.bytes, priority, residentState);
+              usedCoarse = true;
             } catch (error) {
+              coarseFailed = true;
               console.warn(
                 `TN_ASSETS_STREAM_FAILED ${path}: the coarse model did not load, so the whole file does; ${error instanceof Error ? error.message : String(error)}`,
               );
             }
           }
-          if (value === undefined) value = await parse(url, await bytesOf(path), priority);
-          else {
-            const coarseMeshes = meshesOf(value);
-            // What the coarse model brought, recorded now: the game may set a geometry, material
-            // or texture of its own before the full model lands, and the upgrade leaves that alone.
-            const coarseGeometries = coarseMeshes.map((mesh) => mesh.geometry);
-            const upgradeTextures = streamedTextureUpgrade(coarseMeshes);
-            for (const geometry of coarseGeometries) markStreamedGeometry(geometry);
-            // Released, cleared or the loader disposed while the full file was on its way: the
-            // coarse model is gone, so the full one is not parsed, or is released unused.
-            const gone = (): boolean =>
-              loaderDisposed ||
-              coarseGeometries.some((geometry) => disposed.geometries.has(geometry));
-            const landed = bytesOf(path)
-              .then((bytes) =>
-                gone()
-                  ? undefined
-                  : parse(
-                      url,
-                      bytes,
-                      "soon",
-                      residentState && { keptOnly: true, used: false, whole: residentState.whole },
-                      true,
-                    ),
-              )
-              .then(async (full) => {
-                residentState?.whole.clear();
-                if (full === undefined) return;
-                const retained = new WeakSet<object>();
-                try {
-                  const policy = await discretePolicy(path);
-                  if (gone()) return;
-                  const fullMeshes = meshesOf(full);
-                  if (fullMeshes.length !== coarseMeshes.length)
-                    throw new Error(
-                      `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
-                    );
-                  const attach = (mesh: InstancedMesh): void =>
-                    attachInstancedLod(mesh, { autoLod: policy });
-                  // Keep cached templates cloneable until a scene first draws them.
-                  coarseGeometries.forEach((geometry, index) => {
-                    const base = baseGeometryOf(fullMeshes[index] as Mesh);
-                    for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
-                    upgradeStreamedGeometry(geometry, base, attach);
-                  });
-                  const swapped = upgradeTextures(
-                    fullMeshes,
-                    residentState?.used === true,
-                    retained,
-                  );
-                  if (residentState?.used === true) {
-                    pool.upgraded += swapped;
-                    reportPool();
+          if (value === undefined) {
+            const streamDirectKtx2 =
+              !coarseFailed &&
+              !warmed.has(path) &&
+              residentState !== undefined &&
+              (await hasKtx2SharedImages(path));
+            value = await parse(
+              url,
+              await bytesOf(path),
+              priority,
+              streamDirectKtx2 ? residentState : undefined,
+            );
+          }
+          if (
+            usedCoarse ||
+            (residentState !== undefined && (residentState.active?.size ?? 0) > 0)
+          ) {
+            const modelMips =
+              residentState === undefined ? [] : attachModelMips(value, residentState);
+            const allInPlace =
+              !usedCoarse &&
+              (residentState?.inPlace?.size ?? 0) >= (residentState?.active?.size ?? 0);
+            if (allInPlace) {
+              if (typeof value === "object" && value !== null && modelMips.length > 0) {
+                wholeOf.set(value, async (explicit?: boolean): Promise<void> => {
+                  if (explicit === true) {
+                    for (const entry of modelMips) await finishMips(entry);
                   }
-                } finally {
-                  disposeModel(full, disposed, retained);
+                });
+              }
+            } else {
+              const coarseMeshes = meshesOf(value);
+              const alreadyWholeTextures = new WeakSet<Texture>();
+              const coarseUris = (value as { nativeImageUris?: unknown }).nativeImageUris;
+              if (Array.isArray(coarseUris)) {
+                for (const mesh of coarseMeshes) {
+                  forEachMaterialTexture(mesh, (texture) => {
+                    const index = (texture as { __tnGltfImageIndex?: unknown }).__tnGltfImageIndex;
+                    if (typeof index !== "number") return;
+                    const imageUri = coarseUris[index];
+                    if (
+                      typeof imageUri !== "string" ||
+                      !residentState?.active?.has(canonicalUrl(imageUri))
+                    )
+                      alreadyWholeTextures.add(texture);
+                  });
                 }
-              })
-              .catch((error: unknown) =>
-                console.warn(
-                  `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
-                ),
-              );
-            if (typeof value === "object" && value !== null) wholeOf.set(value, landed);
+              }
+              // What the coarse model brought, recorded now: the game may set a geometry, material
+              // or texture of its own before the full model lands, and the upgrade leaves that alone.
+              const coarseGeometries = coarseMeshes.map((mesh) => mesh.geometry);
+              const upgradeTextures = streamedTextureUpgrade(coarseMeshes);
+              if (usedCoarse) {
+                for (const geometry of coarseGeometries) markStreamedGeometry(geometry);
+              }
+              // Released, cleared or the loader disposed while the full file was on its way: the
+              // coarse model is gone, so the full one is not parsed, or is released unused.
+              const gone = (): boolean =>
+                loaderDisposed ||
+                coarseGeometries.some((geometry) => disposed.geometries.has(geometry));
+              let landed: Promise<void> | undefined;
+              const upgrade = async (explicit?: boolean): Promise<void> => {
+                landed ??= (gone() ? Promise.resolve(undefined) : bytesOf(path))
+                  .then((bytes) =>
+                    bytes === undefined || gone()
+                      ? undefined
+                      : parse(
+                          url,
+                          bytes,
+                          "soon",
+                          residentState && {
+                            upgrade: true,
+                            used: false,
+                            urls: residentState.urls,
+                            inPlace: residentState.inPlace,
+                          },
+                          true,
+                        ),
+                  )
+                  .then(async (full) => {
+                    if (full === undefined) return;
+                    const retained = new WeakSet<object>();
+                    try {
+                      const policy = await discretePolicy(path);
+                      if (gone()) return;
+                      const fullMeshes = meshesOf(full);
+                      if (fullMeshes.length !== coarseMeshes.length)
+                        throw new Error(
+                          `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+                        );
+                      if (usedCoarse) {
+                        const attach = (mesh: InstancedMesh): void =>
+                          attachInstancedLod(mesh, { autoLod: policy });
+                        // Keep cached templates cloneable until a scene first draws them.
+                        coarseGeometries.forEach((geometry, index) => {
+                          const base = baseGeometryOf(fullMeshes[index] as Mesh);
+                          for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
+                          upgradeStreamedGeometry(geometry, base, attach);
+                        });
+                      }
+                      const swapped = upgradeTextures(
+                        fullMeshes,
+                        residentState?.used === true,
+                        retained,
+                        (texture) =>
+                          !streamedTextures.has(texture) &&
+                          !inPlaceStreamedTextures.has(texture) &&
+                          !alreadyWholeTextures.has(texture),
+                      );
+                      if (residentState?.used === true) {
+                        pool.upgraded += swapped;
+                        reportPool();
+                      }
+                    } finally {
+                      disposeModel(full, disposed, retained);
+                    }
+                  })
+                  .catch((error: unknown) =>
+                    console.warn(
+                      `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
+                    ),
+                  );
+                if (explicit === true) {
+                  await landed;
+                  for (const entry of modelMips) await finishMips(entry);
+                } else await landed;
+              };
+              if (typeof value === "object" && value !== null) wholeOf.set(value, upgrade);
+            }
           }
           stampAssetProvenance(value, path);
           await attachCompiledLightmaps(path, value);
@@ -1816,10 +2539,21 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     memo: createAssetMemo(canonicalUrl(manifestUrl)),
     prefetch: prefetchPaths,
     resolve: async (path) => (await resolveCandidates(path)).urls,
+    updateTextureMips: scanMips,
+    openTextureResidency: () => {
+      residencyOpen = true;
+    },
     startBackgroundFill: () => {
       // The reveal is the first moment the network is free and the player is playing, so it is also
       // where a request stops being a load and starts being a pop-in. See `ASSET_LATE_MARKER`.
-      revealedAtMs ??= performanceNow();
+      if (revealedAtMs === undefined) {
+        revealedAtMs = performanceNow();
+        for (const entry of cache.values()) {
+          const value = entry.value;
+          if (entry.kind === "model" && typeof value === "object" && value !== null)
+            void wholeOf.get(value)?.();
+        }
+      }
       // The fill needs the manifest even when the scene loaded nothing through this loader yet;
       // a failed read is the documented no-manifest case and simply leaves the fill empty.
       void manifestOnce().catch(() => undefined);
@@ -1841,10 +2575,11 @@ export function createAssetLoader(options: IAssetLoaderOptions = {}): IAssetLoad
     texture: async (path, textureOptions) => {
       const texture = await cached("texture", path, async (url, priority) => {
         if (options.texture !== undefined) return options.texture(url);
-        // Compiled output carries the content-addressed extension: anything ending in .ktx2
-        // goes through the shared KTX2 loader, everything else stays on TextureLoader.
-        if (/\.ktx2$/iu.test(url)) {
-          return loadCompiledKtx2(url);
+        // Compiled output carries the content-addressed extension: anything ending in .ktx2 (a query
+        // or hash suffix included) goes through the shared KTX2 loader, everything else stays on
+        // TextureLoader.
+        if (/\.ktx2(?:$|[?#])/iu.test(url)) {
+          return streamTextures ? loadStreamedKtx2(url) : loadCompiledKtx2(url);
         }
         if (typeof createImageBitmap === "function") {
           const expected = await bytesOf(path);

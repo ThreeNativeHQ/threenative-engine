@@ -24,6 +24,7 @@ const engine = vi.hoisted(() => ({
 vi.mock("three", async (original) => ({
   ...(await original<object>()),
   __tnLoadGltf: (bytes: Uint8Array) => (engine.load as NonNullable<typeof engine.load>)(bytes),
+  __tnHasDecodedImage: () => false,
 }));
 vi.mock(
   "three/addons/loaders/GLTFLoader.js",
@@ -258,6 +259,28 @@ describe("a TN_discrete_lod model on the Wasm engine's glTF loader", () => {
     root.add(scene);
     updateModelLods(root, camera, 1080);
     expect(Array.from(chained.geometry.index?.array ?? [])).toEqual(Array.from(level));
+  });
+
+  it("decodes a compressed chain through the async decoder, so a browser decodes it off the main thread", async () => {
+    // A carrier's chain streamed in mid-flight decoded 24 ms on Midway's main thread through the sync call.
+    const { MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js");
+    const sync = vi.spyOn(MeshoptDecoder, "decodeGltfBuffer");
+    const async = vi.spyOn(MeshoptDecoder, "decodeGltfBufferAsync");
+    await MeshoptEncoder.ready;
+    const level = gridIndices(COARSE_TRIANGLES);
+    const stream = MeshoptEncoder.encodeGltfBuffer(
+      new Uint8Array(level.buffer),
+      level.length,
+      4,
+      "ATTRIBUTES",
+    );
+    const { meshes, scene } = engineScene();
+    await load(cookedGlb({}, [], stream), scene);
+    expect(sync).not.toHaveBeenCalled();
+    expect(async).toHaveBeenCalledTimes(1);
+    expect(Array.from(baseGeometryOf(meshes[1] as Mesh).index?.array ?? []).length).toBeGreaterThan(
+      0,
+    );
   });
 
   it("loads a file whose cluster bake is optional, drawing the chain the engine hosts", async () => {

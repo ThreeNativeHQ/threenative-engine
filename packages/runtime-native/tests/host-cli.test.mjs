@@ -5,9 +5,9 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "vitest";
+import { afterAll, test } from "vitest";
 
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import { desktopBuildDirectory, nativeTestExecutable } from "../scripts/native-test-lane.mjs";
@@ -18,7 +18,10 @@ const required =
   process.env.npm_lifecycle_event === "native:verify:desktop";
 if (required) assert.ok(existsSync(mystral), `the desktop verify lane needs ${mystral} (run pnpm native:build)`);
 const hostTest = existsSync(mystral) ? test : test.skip;
-const scratch = makeTempDirSync("tn-host-cli-");
+const scratch = existsSync(mystral) ? makeTempDirSync("tn-host-cli-") : "";
+afterAll(() => {
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+});
 
 function runGame(source, env = {}, extraArgs = []) {
   const script = join(scratch, `game-${Math.random().toString(36).slice(2)}.js`);

@@ -35,10 +35,16 @@ export function insideDirectory(file, directory, path = nodePath) {
   return file.startsWith(`${directory}${path.sep}`);
 }
 const threeNative = dirname(require.resolve("@threenative/three-native/package.json"));
+const requireThree = createRequire(resolve(threeNative, "package.json"));
 const assetsEntry = resolve(dirname(require.resolve("@threenative/assets/package.json")), "dist/index.js");
 
 // Player facades share source with sibling packages; installed packages need their resolved roots.
 const packageImports = { name: "native-player-packages", setup(builder) {
+  // LoadingManager tracks requests in JS and has no renderer or engine-class dependency.
+  builder.onResolve({ filter: /^three\/src\/loaders\/LoadingManager\.js$/ }, (args) => {
+    if (args.importer === resolve(player, "core-three.mjs"))
+      return { path: requireThree.resolve(args.path) };
+  });
   builder.onResolve({ filter: /^\.\.\/\.\.\/\.\.\/\.\.\/(?:three-native|core)\/src\// }, (args) => {
     if (!insideDirectory(args.importer, player)) return;
     const [, name, source] = /^\.\.\/\.\.\/\.\.\/\.\.\/(three-native|core)\/(.+)$/.exec(args.path);
@@ -65,7 +71,10 @@ export function coreSourcePath(specifier, root = core) {
   return resolve(root, "src", target.replace(/^\.\/dist\//u, "").replace(/\.js$/u, ".ts"));
 }
 
-function rejectUpstream(metafile) {  const upstream = Object.keys(metafile.inputs).filter((file) => /(?:^|\/)node_modules\/three\//.test(file));
+function rejectUpstream(metafile) {
+  const upstream = Object.keys(metafile.inputs).filter((file) =>
+    /(?:^|\/)node_modules\/three\//.test(file) &&
+    !file.endsWith("/three/src/loaders/LoadingManager.js"));
   if (upstream.length) throw new Error(`TN_NATIVE_ENGINE_UPSTREAM: ${upstream.join(", ")}`);
 }
 
@@ -126,8 +135,6 @@ function unboundDiagnostic(specifier, name) {
   let reason = "the native engine profile has no binding for this import";
   if (specifier.startsWith("three/addons/tsl/display/"))
     reason = "live addon-node construction and update scheduling are unbound; the native renderer currently consumes cooked post graphs";
-  else if (specifier.includes("GLTFLoader"))
-    reason = "the native cgltf loader has no V8 loader binding and does not decode glTF images or external buffers";
   else if (/KTX2Loader|DRACOLoader|MeshoptDecoder|meshopt_decoder/.test(specifier))
     reason = "the selected native engine asset path has no bound decoder/transcoder for this loader";
   else if (specifier === "three-mesh-bvh")
@@ -177,12 +184,15 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     // A UI component imports its stylesheet; the native-css backend reads the extracted sheets from the
     // ui dir, so in the JS realm the import is only a side effect (the desktop path is Vite's CSS split).
     loader: { ".css": "empty" },
-    // A script entry that imports core's loader by relative path (the load test's Fox) would inline the
-    // browser loader and its GLTFLoader; it reads the cooked package like core's own imports do.
+    // Relative imports from fixtures inline core's source in this first pass. Route the browser-only
+    // modules here too, before their imports reach native binding validation.
     plugins: [packageImports, { name: "native-assets", setup(builder) {
-      builder.onResolve({ filter: /(?:^|\/)assets\.js$/ }, (args) => {
-        if (resolve(args.resolveDir, args.path) === resolve(core, "src/assets.js"))
+      builder.onResolve({ filter: /(?:^|\/)(?:assets|compressed-texture-preparation)\.js$/ }, (args) => {
+        const source = resolve(args.resolveDir, args.path);
+        if (source === resolve(core, "src/assets.js"))
           return { path: resolve(player, "core-assets.mjs"), external: true };
+        if (source === resolve(core, "src/compressed-texture-preparation.js"))
+          return { path: resolve(player, "core-compressed-texture-preparation.mjs"), external: true };
       });
     } }],
   });
@@ -231,6 +241,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     "three/addons/tsl/display/SharpenNode.js": resolve(player, "core-addons.mjs"),
     "three/addons/loaders/LUTCubeLoader.js": resolve(player, "core-lut.mjs"),
     "three/addons/loaders/HDRLoader.js": resolve(player, "core-hdr.mjs"),
+    "three/addons/loaders/GLTFLoader.js": resolve(threeNative, "src/addons/gltf-loader-web.ts"),
     "three-mesh-bvh": resolve(threeNative, "src/addons/mesh-bvh.ts"),
     "three-mesh-bvh/webgpu": resolve(player, "core-unused.mjs"),
     "three/addons/utils/BufferGeometryUtils.js": resolve(threeNative, "src/addons/buffer-geometry-utils.ts"),

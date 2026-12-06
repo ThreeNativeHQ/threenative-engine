@@ -383,6 +383,46 @@ describe("addInSlices once the world is on screen", () => {
       clock.restore();
     }
   });
+
+  test("wakes at most one queued slice waiter per presented frame once visible", async () => {
+    const clock = fakeClock();
+    try {
+      noteSliceFrame(4, 60, true);
+      let firstAdded = 0;
+      let secondAdded = 0;
+      const first = addInSlices(
+        [1, 2],
+        () => {
+          firstAdded += 1;
+          clock.advance(10);
+        },
+        { marker: false },
+      );
+      const second = addInSlices(
+        [1, 2],
+        () => {
+          secondAdded += 1;
+          clock.advance(10);
+        },
+        { marker: false },
+      );
+      await settleHost();
+      expect(firstAdded).toBe(1);
+      expect(secondAdded).toBe(1);
+
+      noteSliceFrame(4, 60, true);
+      await settleHost();
+      expect(firstAdded).toBe(2);
+      expect(secondAdded).toBe(1);
+
+      noteSliceFrame(4, 60, true);
+      await Promise.all([first, second]);
+      expect(secondAdded).toBe(2);
+    } finally {
+      endSliceFrames();
+      clock.restore();
+    }
+  });
 });
 
 describe("loadAll", () => {
@@ -440,7 +480,7 @@ describe("loadAll", () => {
     expect(results).toEqual([0, 1, 2]);
   });
 
-  test("the default concurrency is 6", async () => {
+  test("the default concurrency is 12", async () => {
     let peak = 0;
     let inFlight = 0;
     await loadAll(
@@ -455,7 +495,7 @@ describe("loadAll", () => {
       { marker: false, yieldFrame: () => Promise.resolve() },
     );
 
-    expect(peak).toBe(6);
+    expect(peak).toBe(12);
   });
 
   test("progress counts settled loads and reports the total up front", async () => {
