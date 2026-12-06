@@ -1233,6 +1233,20 @@ export function createAssetLoader(
     // one's cache at startup. Two urls of the same page (`/` and `/index.html`) read the same one.
     namespace: canonicalUrl(manifestUrl),
   });
+  let backgroundHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  const releaseBackgroundHold = (): void => {
+    if (backgroundHoldTimer !== undefined) {
+      clearTimeout(backgroundHoldTimer);
+      backgroundHoldTimer = undefined;
+    }
+    assetCache.setBackgroundHeld(false);
+  };
+  const holdBackgroundForMips = (): void => {
+    assetCache.setBackgroundHeld(true);
+    if (backgroundHoldTimer !== undefined) clearTimeout(backgroundHoldTimer);
+    backgroundHoldTimer = setTimeout(releaseBackgroundHold, 250);
+    (backgroundHoldTimer as { unref?: () => void }).unref?.();
+  };
   /** The urls the background fill warms, in manifest order, with the sizes the manifest records. */
   const fillEntries = (manifest: IAssetManifest): readonly { bytes?: number; url: string }[] => {
     const byUrl = new Map<string, { bytes?: number; url: string }>();
@@ -1636,6 +1650,7 @@ export function createAssetLoader(
             activeMips.delete(entry);
             for (const copy of liveCopies(entry)) streamedTextures.delete(copy);
             if (ktx2Streams.get(key) === entry.stream) ktx2Streams.delete(key);
+            if (activeMips.size === 0) releaseBackgroundHold();
           }
           reportPool();
         } finally {
@@ -1650,6 +1665,7 @@ export function createAssetLoader(
         entry.pending = undefined;
         entry.pendingPoolBytes = undefined;
         inFlightMipBytes -= reserved;
+        if (activeMips.size === 0) releaseBackgroundHold();
       });
     return entry.pending;
   };
@@ -1705,11 +1721,21 @@ export function createAssetLoader(
         wanted.set(entry, Math.max(wanted.get(entry) ?? 0, mips));
       });
     });
-    for (const [entry, target] of [...wanted].sort((a, b) => b[1] - a[1])) {
+    const nextLevelBytes = (entry: ITrackedTexture): number =>
+      entry.index.levels[entry.levelCount - entry.resident - 1]?.byteLength ??
+      Number.POSITIVE_INFINITY;
+    const ordered = [...wanted].sort((a, b) => {
+      const deficit = b[1] - b[0].resident - (a[1] - a[0].resident);
+      return deficit !== 0 ? deficit : nextLevelBytes(a[0]) - nextLevelBytes(b[0]);
+    });
+    let promotingVisible = false;
+    for (const [entry, target] of ordered) {
       entry.lastVisible = nextMipScan;
       if (target <= entry.resident) continue;
-      void promoteMip(entry, wanted);
+      if (promoteMip(entry, wanted) !== undefined) promotingVisible = true;
     }
+    if (promotingVisible) holdBackgroundForMips();
+    else releaseBackgroundHold();
   };
 
   const attachCompiledLightmaps = async (logicalPath: string, value: unknown): Promise<void> => {
@@ -2108,6 +2134,7 @@ export function createAssetLoader(
       }),
     clear: () => {
       activeMips.clear();
+      releaseBackgroundHold();
       const entries = [...cache.values()];
       cache.clear();
       entries.forEach(releaseEntry);
@@ -2115,6 +2142,7 @@ export function createAssetLoader(
     dispose: () => {
       if (loaderDisposed) return;
       loaderDisposed = true;
+      releaseBackgroundHold();
       ktx2Streams.clear();
       measuredMipLevels.clear();
       activeMips.clear();

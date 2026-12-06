@@ -30,6 +30,7 @@ import { createAssetLoader, preloadAssetManifest, streamedTextureOf } from "../s
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
 import type { IKtx2Stream } from "../src/texture-streaming.js";
+import { FakeCacheStorage } from "./fixtures/fake-cache.js";
 import { wholeKtx2 } from "./support/ktx2.js";
 
 function testCanvas(): HTMLCanvasElement {
@@ -1343,6 +1344,134 @@ describe("IAssetLoader compressed textures", () => {
     await vi.waitFor(() => expect(a.image.width).toBe(width * 2));
     expect(b.image.width).toBe(width);
     expect(rock.ranges).toHaveLength(2); // demotion keeps the downloaded bytes available
+    assets.dispose();
+  });
+
+  it("holds background fill downloads while visible streamed textures are promoting mips", async () => {
+    vi.stubGlobal("caches", new FakeCacheStorage());
+    vi.stubGlobal("navigator", {
+      connection: { saveData: false },
+      storage: { persist: async () => true },
+    });
+    const bytes = wholeKtx2(256, 9, 0);
+    const host = ktx2Host(bytes, { ranges: true });
+    let releaseFineMip: (() => void) | undefined;
+    let fineStarted = false;
+    let bgStarts = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json"))
+        return manifestResponse({
+          version: 1,
+          entries: {
+            "bg.bin": { bytes: 4, kind: "texture", output: "bg.11223344.bin" },
+            "rock.png": { bytes: bytes.byteLength, kind: "texture", output: "rock.a1b2c3d4.ktx2" },
+          },
+        });
+      if (url.includes("bg.11223344.bin")) {
+        bgStarts += 1;
+        return new Response(new Uint8Array(4));
+      }
+      const range =
+        init?.headers !== undefined
+          ? new Headers(init.headers).get("range")
+          : input instanceof Request
+            ? input.headers.get("range")
+            : null;
+      if (range !== null && !range.startsWith("bytes=0-")) {
+        fineStarted = true;
+        await new Promise<void>((resolve) => {
+          releaseFineMip = resolve;
+        });
+      }
+      return host.read(input, init);
+    });
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    expect(texture.image.width).toBe(128);
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+
+    assets.openTextureResidency?.();
+    clock = 101;
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    await vi.waitFor(() => expect(fineStarted).toBe(true));
+
+    const fill = assets.startBackgroundFill();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(bgStarts).toBe(0);
+
+    releaseFineMip?.();
+    await vi.waitFor(() => expect(texture.image.width).toBe(256));
+    await fill;
+    expect(bgStarts).toBe(1);
+    assets.dispose();
+  });
+
+  it("prioritizes smaller next-mip reads ahead of larger textures when mip deficit ties", async () => {
+    const file = wholeKtx2(1024, 11, 0);
+    const big = ktx2Host(file, { ranges: true });
+    const small = ktx2Host(file, { ranges: true });
+    const order: string[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json"))
+        return manifestResponse({
+          version: 1,
+          entries: { "big.png": { output: "big.ktx2" }, "small.png": { output: "small.ktx2" } },
+        });
+      const range = new Headers(init?.headers).get("range") ?? "";
+      if (!range.startsWith("bytes=0-") && url.endsWith(".ktx2")) order.push(url);
+      return (url.endsWith("/small.ktx2") ? small : big).read(input, init);
+    });
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const bigTex = (await assets.texture("big.png")) as CompressedTexture;
+    const smallTex = (await assets.texture("small.png")) as CompressedTexture;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+
+    // Advance `bigTex` from 128 px to 256 px (resident = 9), so its next mip is 512 px (64 KB)
+    // while `smallTex` stays at 128 px (resident = 8) with next mip 256 px (16 KB).
+    const bigMesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: bigTex }));
+    const smallMesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: smallTex }));
+    const scene = new Group().add(bigMesh, smallMesh);
+    bigMesh.position.set(0, 0, -2);
+    smallMesh.position.set(100, 0, -3);
+    scene.updateMatrixWorld(true);
+    assets.openTextureResidency?.();
+    clock = 101;
+    assets.updateTextureMips?.(scene, camera, 256);
+    await vi.waitFor(() => expect(bigTex.image.width).toBe(256));
+    order.length = 0;
+
+    // Both visible at height 256: `bigMesh` at z = -2 wants 512 px (target 10, deficit 1);
+    // `smallMesh` at z = -3 wants 256 px (target 9, deficit 1). `small` must promote first.
+    bigMesh.position.set(0, 0, -2);
+    smallMesh.position.set(0, 0, -3);
+    scene.updateMatrixWorld(true);
+    clock = 202;
+    assets.updateTextureMips?.(scene, camera, 256);
+    await vi.waitFor(() => expect(order).toHaveLength(2));
+    expect(order).toEqual(["/assets/small.ktx2", "/assets/big.ktx2"]);
     assets.dispose();
   });
 

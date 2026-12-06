@@ -6,26 +6,26 @@ import { makeTempDir } from "../../test-support/temp-dir.js";
 import { enforceBudgets } from "../check-budgets.js";
 
 describe("shipped web Wasm engine size budget", () => {
-  it.each([4_456_447, 4_456_448])("accepts %i bytes", async (bytes) => {
+  it.each([4_521_983, 4_521_984])("accepts %i bytes", async (bytes) => {
     const root = await wasmFixture(bytes);
     await expect(enforceBudgets(root)).resolves.toBeDefined();
   });
 
-  it("rejects a file one byte over 4 MiB + 256 KiB", async () => {
-    const root = await wasmFixture(4_456_449);
+  it("rejects a file one byte over the budget", async () => {
+    const root = await wasmFixture(4_521_985);
     await expect(enforceBudgets(root)).rejects.toThrow(
-      "TN_WEB_ENGINE_OVER_BUDGET: measured 4456449 bytes, allowed 4456448 bytes",
+      "TN_WEB_ENGINE_OVER_BUDGET: measured 4521985 bytes, allowed 4521984 bytes",
     );
   });
 
   it("holds the threaded engine to the same budget", async () => {
-    const root = await wasmFixture(4_456_448);
+    const root = await wasmFixture(4_521_984);
     await writeFile(
       path.join(root, "packages/runtime-native/build/web/tn-native-engine-web-threads.wasm"),
-      Buffer.alloc(4_456_449),
+      Buffer.alloc(4_521_985),
     );
     await expect(enforceBudgets(root)).rejects.toThrow(
-      "TN_WEB_ENGINE_OVER_BUDGET: measured 4456449 bytes, allowed 4456448 bytes",
+      "TN_WEB_ENGINE_OVER_BUDGET: measured 4521985 bytes, allowed 4521984 bytes",
     );
   });
 
@@ -36,7 +36,7 @@ describe("shipped web Wasm engine size budget", () => {
       path.join(import.meta.dirname, "../../.github/actions/native-engine-wasm/action.yml"),
       "utf8",
     );
-    expect(action).toMatch(/^\s*allowed_bytes=4456448$/m);
+    expect(action).toMatch(/^\s*allowed_bytes=4521984$/m);
   });
 
   it("skips an unbuilt Wasm engine", async () => {

@@ -67,6 +67,8 @@ export interface IAssetCache {
   startFill(): Promise<void>;
   /** Delete the whole cache. */
   clear(): Promise<void>;
+  /** Hold or release new `soon` and `idle` starts while keeping `now` requests unblocked. */
+  setBackgroundHeld(held: boolean): void;
   /** Remove the disk-first fetch bridge. Idempotent. */
   dispose(): void;
 }
@@ -264,6 +266,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
   const queues: Record<AssetPriority, IJob[]> = { now: [], soon: [], idle: [] };
   let active = 0;
   let activeNow = 0;
+  let backgroundHeld = false;
 
   /**
    * The open cache for this generation, opened once and shared by every read and write.
@@ -511,7 +514,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
   const take = (): IJob | undefined => {
     if (queues.now.length > 0) return queues.now.shift();
     // A `now` starts at once and holds every new `soon` and `idle` start until it settles.
-    if (activeNow > 0) return undefined;
+    if (activeNow > 0 || backgroundHeld) return undefined;
     if (queues.soon.length > 0) return queues.soon.shift();
     return queues.idle.shift();
   };
@@ -656,7 +659,18 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
           // A storage failure falls through to the network; the game still loads.
         }
       }
-      const response = await original(input, init);
+      let response: Response;
+      if (range !== null) {
+        activeNow += 1;
+        try {
+          response = await original(input, init);
+        } finally {
+          activeNow -= 1;
+          pump();
+        }
+      } else {
+        response = await original(input, init);
+      }
       // The bridge normally only reads. When a loader core does not wrap fetches a manifest
       // output the fill has not reached yet, keep it: otherwise the first visit downloads that
       // file twice, once here and once in the fill.
@@ -788,6 +802,10 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       await storage.delete(cacheName);
       bytesOnDisk = 0;
       touched.clear();
+    },
+    setBackgroundHeld: (held) => {
+      backgroundHeld = held;
+      if (!held) pump();
     },
     dispose: () => {
       restoreFetch?.();

@@ -640,6 +640,99 @@ describe("asset cache", () => {
     cache.dispose();
   });
 
+  it("should hold soon and idle starts while a network Range fetch is in flight", async () => {
+    stubStorage();
+    let releaseRange = (): void => undefined;
+    const rangeStarted: string[] = [];
+    const started: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const range =
+        init?.headers !== undefined
+          ? new Headers(init.headers).get("range")
+          : input instanceof Request
+            ? input.headers.get("range")
+            : null;
+      if (range !== null) {
+        rangeStarted.push(url);
+        await new Promise<void>((resolve) => {
+          releaseRange = resolve;
+        });
+        return new Response(new Uint8Array([1, 2]), {
+          headers: { "content-range": "bytes 0-1/8" },
+          status: 206,
+        });
+      }
+      started.push(url);
+      return new Response(new Uint8Array(4));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const cache = createAssetCache({ backgroundFill: false, retryDelaysMs: [0] });
+    cache.setManifest([
+      { bytes: 8, url: "streamed.aaaa.ktx2" },
+      { bytes: 4, url: "fill-soon.aaaa.bin" },
+      { bytes: 4, url: "fill-idle.aaaa.bin" },
+      { bytes: 4, url: "urgent.aaaa.bin" },
+    ]);
+
+    const ranged = fetch("streamed.aaaa.ktx2", { headers: { range: "bytes=0-1" } });
+    await vi.waitFor(() => expect(rangeStarted).toEqual(["streamed.aaaa.ktx2"]));
+
+    const soon = cache.fetchBytes("fill-soon.aaaa.bin", "soon", 4);
+    const idle = cache.fetchBytes("fill-idle.aaaa.bin", "idle", 4);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(started).toEqual([]);
+
+    const urgent = cache.fetchBytes("urgent.aaaa.bin", "now", 4);
+    await urgent;
+    expect(started).toEqual(["urgent.aaaa.bin"]);
+
+    releaseRange();
+    await ranged;
+    await Promise.all([soon, idle]);
+    expect(started).toEqual(["urgent.aaaa.bin", "fill-soon.aaaa.bin", "fill-idle.aaaa.bin"]);
+    cache.dispose();
+  });
+
+  it("should hold soon and idle starts while backgroundHeld is true", async () => {
+    stubStorage();
+    const started: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      started.push(url);
+      return new Response(new Uint8Array(4));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const cache = createAssetCache({ backgroundFill: false, retryDelaysMs: [0] });
+    cache.setManifest([
+      { bytes: 4, url: "bg-soon.bin" },
+      { bytes: 4, url: "bg-idle.bin" },
+      { bytes: 4, url: "urgent.bin" },
+    ]);
+
+    (
+      cache as typeof cache & {
+        setBackgroundHeld(held: boolean): void;
+      }
+    ).setBackgroundHeld(true);
+    const soon = cache.fetchBytes("bg-soon.bin", "soon", 4);
+    const idle = cache.fetchBytes("bg-idle.bin", "idle", 4);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(started).toEqual([]);
+
+    await cache.fetchBytes("urgent.bin", "now", 4);
+    expect(started).toEqual(["urgent.bin"]);
+
+    (
+      cache as typeof cache & {
+        setBackgroundHeld(held: boolean): void;
+      }
+    ).setBackgroundHeld(false);
+    await Promise.all([soon, idle]);
+    expect(started).toEqual(["urgent.bin", "bg-soon.bin", "bg-idle.bin"]);
+    cache.dispose();
+  });
+
   it("should drop a write the page cancelled with clear()", async () => {
     const storage = stubStorage();
     let release = (): void => undefined;
