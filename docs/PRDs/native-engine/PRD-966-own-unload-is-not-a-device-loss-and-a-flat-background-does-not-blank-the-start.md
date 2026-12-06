@@ -1,6 +1,6 @@
 # PRD-966 — The engine's own unload is not a device loss, and a flat background does not blank the start
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — AC-1 removes a false error from every closed tab, and AC-2/AC-3 let a valid three.js scene start. Neither one blocks a release.
 **Complexity:** 1 (LOW)
 **Owner:** unassigned
@@ -56,9 +56,9 @@ without an `import`, so this is a game fault.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: When the page's own `pagehide` destroys the device, the Wasm host does not go Failed, and `tnw_web_error` holds no `TN_WASM_DEVICE_LOST`. proof: a new last step in `tests/fixtures/web-host-refusal-probe.mjs` destroys the captured device and pumps events, then `pnpm wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --filter @threenative/runtime-native exec vitest run tests/web-host-refusal.test.mjs`. The step must fail on the base source. Evidence: pending.
-- [ ] AC-2 [local]: `RenderDatabase::prepare` with a `UVMapping` background does not throw. Its `diagnostics()` names `scene.background.mapping is 300` and `303`, and the prepared draw list has no background item. proof: the updated `background_refusal` case in `tests/native-engine/render_database_test.cpp`, run with `ctest --test-dir build/tn-engine-render -R native_engine_background_refusal`. Red on the base source. Evidence: pending.
-- [ ] AC-3 [local]: In the real Wasm host, preparing and rendering a scene with a `UVMapping` background succeeds. The host stays Ready, and the refusal is named once in `tnw_web_error`. proof: the PRD-894 assertions in `tests/web-host-refusal.test.mjs` change from "refused" to "skipped and named", with the same command as AC-1. Evidence: pending.
+- [x] AC-1 [local]: When the page's own `pagehide` destroys the device, the Wasm host does not go Failed, and `tnw_web_error` holds no `TN_WASM_DEVICE_LOST`. proof: a new last step in `tests/fixtures/web-host-refusal-probe.mjs` destroys the captured device and pumps events, then `pnpm wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --filter @threenative/runtime-native exec vitest run tests/web-host-refusal.test.mjs`. The step must fail on the base source. Evidence (2026-12-06, local, Chromium WebGPU under Xvfb): fixed build `Tests 1 passed (1)`. Base Wasm, same probe: `stateAfterDestroy: 2` (Failed), `destroyError: "TN_WASM_DEVICE_LOST: Device was destroyed."`, the telemetry message.
+- [x] AC-2 [local]: `RenderDatabase::prepare` with a `UVMapping` background does not throw. Its `diagnostics()` names `scene.background.mapping is 300` and `303`, and the prepared draw list has no background item. proof: the updated `background_refusal` case in `tests/native-engine/render_database_test.cpp`, run with `ctest --test-dir build/tn-engine-render -R native_engine_background_refusal`. Red on the base source. Evidence (2026-12-06, `cmake --preset tn-linux -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF`): fixed `100% tests passed out of 1`. Base: `render_database_test.cpp:912: CHECK failed: refusal().empty()`, `0% tests passed`.
+- [x] AC-3 [local]: In the real Wasm host, preparing and rendering a scene with a `UVMapping` background succeeds. The host stays Ready, and the refusal is named once in `tnw_web_error`. proof: the PRD-894 assertions in `tests/web-host-refusal.test.mjs` change from "refused" to "skipped and named", with the same command as AC-1. Evidence (2026-12-06): fixed `Tests 1 passed (1)` (`prepared` 1, `rendered` 0, both named `TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.background.mapping is 300;`, host Ready). Base: `AssertionError: a UVMapping background is skipped, and the bake goes on` (`prepared` -1, `rendered` 1).
 - [ ] AC-4 [local]: A game with `scene.background = <flat texture>` launches on the wasm backend with no `TN_START_FAILED`, and its meshes draw. A fresh visual judge rates the frame against the base (blank) as IMPROVEMENT (engine `CLAUDE.md` visual-judge rule). proof: `examples/csg-doorway` with a flat background patched in, `pnpm playtest:web` (`--browser-recipe webgpu`, `adapter.info` checked), 2 runs per arm. Evidence: pending.
 
 ## Blocked on
@@ -80,23 +80,23 @@ without an `import`, so this is a game fault.
 
 #### Phase 1: The engine's own unload is not a device loss
 
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/runtime-native/src/engine/wasm/web_host.cpp` (filter the reason),
 `packages/runtime-native/tests/fixtures/web-host-refusal-probe.mjs` (destroy-device step).
 **Implementation:** Name the `WGPUDeviceLostReason` parameter, and return before `events.post` when the reason is
 `Destroyed`. Add a comment that cites `context.cpp:299`.
 
-- [ ] Destroying the device on `pagehide` leaves the host not Failed, with no `TN_WASM_DEVICE_LOST`. proof: the AC-1 command. Covers AC-1.
+- [x] Destroying the device on `pagehide` leaves the host not Failed, with no `TN_WASM_DEVICE_LOST`. proof: the AC-1 command. Covers AC-1. Result: green fixed, red base (see AC-1).
 
 #### Phase 2: A flat background is skipped and named, and the start continues
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/render_database.cpp` (diagnostic and skip),
 `packages/runtime-native/tests/native-engine/render_database_test.cpp`,
 `packages/runtime-native/tests/web-host-refusal.test.mjs` and its probe.
 **Implementation:** Where `mapping != 303`, push the existing message to `diagnostics_`, and skip the
 `backgroundTexture` arm of the sky draw. The `backgroundBlurriness` throw stays.
 
-- [ ] The render database skips a flat background and names it once. proof: the AC-2 command. Covers AC-2.
-- [ ] The real Wasm host prepares and draws a scene with a flat background and stays Ready. proof: the AC-3 command. Covers AC-3.
+- [x] The render database skips a flat background and names it once. proof: the AC-2 command. Covers AC-2. Result: green fixed, red base (see AC-2).
+- [x] The real Wasm host prepares and draws a scene with a flat background and stays Ready. proof: the AC-3 command. Covers AC-3. Result: green fixed, red base (see AC-3).
 - [ ] A game with a flat background launches, and a visual judge rates it IMPROVEMENT over the blank base. proof: the AC-4 playtest and the judge verdict, with images on the PR. Covers AC-4.

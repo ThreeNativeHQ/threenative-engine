@@ -906,8 +906,15 @@ void backgroundRefusal() {
     CHECK(blurred.find("scene.backgroundBlurriness is 0.4") != std::string::npos);
     CHECK(blurred.find("set it to 0") != std::string::npos);
     scene.backgroundBlurriness = 0;
+    // PRD-966: a flat UVMapping image is skipped and named, as a refused mesh is (PRD-895), not thrown: a throw
+    // failed the whole start and the game showed nothing. The frame clears to the clear colour.
     sky->mapping = 300;  // UVMapping
-    const std::string unwrapped = refusal();
+    CHECK(refusal().empty());
+    RenderDatabase flat;
+    const auto& draws = flat.prepare(scene, camera, lights);
+    CHECK(std::none_of(draws.begin(), draws.end(), [](const DrawItem& item) { return item.background; }));
+    CHECK(flat.diagnostics().size() == 1);
+    const std::string unwrapped = flat.diagnostics().empty() ? std::string{} : flat.diagnostics().front();
     CHECK(unwrapped.rfind("TN_NATIVE_BACKGROUND_UNSUPPORTED", 0) == 0);
     CHECK(unwrapped.find("scene.background.mapping is 300") != std::string::npos);
     CHECK(unwrapped.find("303") != std::string::npos);

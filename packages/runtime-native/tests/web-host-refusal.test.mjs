@@ -51,19 +51,19 @@ hostTest("a frame pass that writes no MRT slot refuses its read and the host kee
   assert.equal(host.stateAfterRead, ready, "one refused read must not fail the host");
   assert.equal(host.stateAfterSecondRead, ready);
 
-  // PRD-894: a scene the engine refuses is refused for that call and for no other. The refusal names
-  // the property and the value, the host stays Ready, and once the game fixes the scene the same host
-  // prepares it — a start after a refusal answers for itself instead of replaying a dead message.
+  // PRD-966: a flat (UVMapping) background is skipped and named, as PRD-895 skips a refused mesh. The
+  // bake and the frame go on — the frame clears to the clear colour — and the host stays Ready, so a
+  // start after the refusal answers for itself.
   assert.equal(host.created, 0, "the probe could not create a context");
   assert.equal(host.background, 0, "the probe could not set the scene background");
-  assert.equal(host.prepared, -1, "a UVMapping background must be refused");
+  assert.equal(host.prepared, 1, "a UVMapping background is skipped, and the bake goes on");
   assert.match(
     host.prepareError,
-    /^TN_WASM_PREPARE: TN_NATIVE_BACKGROUND_UNSUPPORTED: scene\.background\.mapping is 300;/u,
+    /^TN_NATIVE_BACKGROUND_UNSUPPORTED: scene\.background\.mapping is 300;/u,
     `the refusal must name the property and its value: ${host.prepareError}`,
   );
   assert.equal(host.stateAfterPrepare, ready, "a refused scene must not fail the host");
-  assert.equal(host.rendered, 1, "a UVMapping background must be refused by an ordinary frame too");
+  assert.equal(host.rendered, 0, "a frame with a UVMapping background draws the rest of the scene");
   assert.match(
     host.renderError,
     /^TN_NATIVE_BACKGROUND_UNSUPPORTED: scene\.background\.mapping is 300;/u,
@@ -180,4 +180,9 @@ hostTest("a frame pass that writes no MRT slot refuses its read and the host kee
   assert.equal(host.disposedReadId, 0, "a new read from the disposed target fails immediately");
   assert.equal(host.disposedReadError, "TN_WASM_READ_TARGET: GpuStatus::InvalidHandle");
   assert.equal(host.stateAfterTargetReads, ready);
+  // PRD-966: the page's own pagehide destroys the device (browser-renderer.ts). That is not a device loss: the host
+  // stays Ready and names no TN_WASM_DEVICE_LOST, as the desktop host already rules (webgpu/context.cpp).
+  assert.equal(host.deviceCaptured, true, "the probe could not capture the host's device");
+  assert.equal(host.stateAfterDestroy, ready, `destroying the device must not fail the host: ${host.destroyError}`);
+  assert.doesNotMatch(host.destroyError, /TN_WASM_DEVICE_LOST/u);
 });

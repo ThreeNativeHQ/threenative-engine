@@ -2,7 +2,8 @@
 // colour attachment that nothing wrote, then asks it to prepare a scene whose background it refuses,
 // and prints what the host answered as one JSON line:
 //   { readId, error, stateAfterRead, stateAfterSecondRead, prepared, prepareError, stateAfterPrepare,
-//     rendered, renderError, stateAfterRender, recovered, drawn }
+//     rendered, renderError, stateAfterRender, recovered, drawn, deviceCaptured, stateAfterDestroy,
+//     destroyError }
 // Run under a display: `sh scripts/xvfb.sh node tests/fixtures/web-host-refusal-probe.mjs`.
 
 import { createServer } from "node:http";
@@ -68,7 +69,27 @@ try {
       };
       // Every read of the heap is fresh: a `_malloc` may have grown it.
       const view = () => new DataView(module.HEAPU8.buffer);
+      // The page's own pagehide destroys its device (browser-renderer.ts). Capture the host's device to
+      // do the same here, the way captureDevice() in packages/three-native/src/browser-renderer.ts does.
+      let device;
+      const gpu = navigator.gpu;
+      const requestAdapter = gpu.requestAdapter;
+      const ownAdapter = Object.hasOwn(gpu, "requestAdapter");
+      gpu.requestAdapter = async (...args) => {
+        const adapter = await requestAdapter.apply(gpu, args);
+        const requestDevice = adapter?.requestDevice;
+        if (adapter !== null && typeof requestDevice === "function") {
+          adapter.requestDevice = async (...options) => {
+            const createdDevice = await requestDevice.apply(adapter, options);
+            device = createdDevice;
+            return createdDevice;
+          };
+        }
+        return adapter;
+      };
       const initialised = withString("#c", (selector) => module._tnw_web_init(selector, 64, 64, module._tnw_web_host_abi()));
+      if (ownAdapter) gpu.requestAdapter = requestAdapter;
+      else Reflect.deleteProperty(gpu, "requestAdapter");
       let state = module._tnw_web_poll();
       for (let i = 0; i < 600 && state === 0; i++) {
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -227,6 +248,16 @@ try {
       const disposedReadId = startTargetRead();
       const disposedReadError = text(module._tnw_web_error());
       const stateAfterTargetReads = module._tnw_web_poll();
+      const stateAfterSecondRead = module._tnw_web_poll();
+      // PRD-966: the page's own pagehide destroys the device (browser-renderer.ts). That is not a device
+      // loss: the host stays Ready and names no TN_WASM_DEVICE_LOST, as the desktop host already rules.
+      device?.destroy();
+      for (let i = 0; i < 50; i++) {
+        module._tnw_web_poll();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const stateAfterDestroy = module._tnw_web_poll();
+      const destroyError = text(module._tnw_web_error());
 
       return {
         targetBuilt: target.status,
@@ -279,7 +310,10 @@ try {
         cleared,
         drawn,
         drawnError,
-        stateAfterSecondRead: module._tnw_web_poll(),
+        stateAfterSecondRead,
+        deviceCaptured: device !== undefined,
+        stateAfterDestroy,
+        destroyError,
       };
     },
     { origin: `http://127.0.0.1:${port}` },
