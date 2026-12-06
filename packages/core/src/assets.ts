@@ -279,6 +279,8 @@ interface IStreamedModelTexture extends Texture {
 
 /** The textures still owing finer mips, by the texture the game holds. */
 const streamedTextures = new WeakMap<Texture, ITrackedTexture>();
+/** Model textures whose mips stream into the resident texture in place, even after completing. */
+const inPlaceStreamedTextures = new WeakSet<Texture>();
 
 /** The retained stream behind a standalone texture that resolved on its mip tail. */
 export function streamedTextureOf(texture: Texture): IStreamedTextureStream | undefined {
@@ -294,6 +296,7 @@ function configuredTexture(texture: Texture, options: ITextureOptions): Texture 
     streamedTextures.set(copy, streamed);
     streamed.copies.add(new WeakRef(copy));
   }
+  if (inPlaceStreamedTextures.has(texture)) inPlaceStreamedTextures.add(copy);
   copy.colorSpace = options.data === true ? NoColorSpace : SRGBColorSpace;
   if (options.wrap !== undefined) copy.wrapS = copy.wrapT = options.wrap;
   const { repeat } = options;
@@ -1550,7 +1553,10 @@ export function createAssetLoader(
       activeMips.add(entry);
       for (const ref of entry.copies) {
         const texture = ref.deref();
-        if (texture !== undefined) streamedTextures.set(texture, entry);
+        if (texture !== undefined) {
+          streamedTextures.set(texture, entry);
+          inPlaceStreamedTextures.add(texture);
+        }
       }
     }
     return attached;
@@ -1894,6 +1900,9 @@ export function createAssetLoader(
     return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   };
 
+  const MAX_COARSE_BYTE_RATIO = 0.75;
+  const MIN_COARSE_RATIO_BYTES = 65_536;
+
   /** A model's coarse companion (PRD-860 Phase 3), when the cook wrote one and streaming is on. */
   const coarseOf = async (path: string): Promise<{ bytes: number; url: string } | undefined> => {
     if (!streamMeshes || isExternalAssetPath(path)) return undefined;
@@ -1902,7 +1911,30 @@ export function createAssetLoader(
       isRecord(entry) && Array.isArray(entry.streamedLods) ? entry.streamedLods[0] : undefined;
     if (!isRecord(coarse) || typeof coarse.output !== "string" || typeof coarse.bytes !== "number")
       return undefined;
+    const fullBytes =
+      isRecord(entry) && typeof entry.bytes === "number" && Number.isFinite(entry.bytes)
+        ? entry.bytes
+        : 0;
+    if (
+      fullBytes >= MIN_COARSE_RATIO_BYTES &&
+      coarse.bytes > 0 &&
+      coarse.bytes >= fullBytes * MAX_COARSE_BYTE_RATIO
+    )
+      return undefined;
     return { bytes: coarse.bytes, url: resolvePath(basePath, coarse.output) };
+  };
+
+  /** True when the manifest records at least one compressed KTX2 shared image for a model. */
+  const hasKtx2SharedImages = async (path: string): Promise<boolean> => {
+    if (isExternalAssetPath(path)) return false;
+    const entry = (await manifestOnce())?.entries[path];
+    if (!isRecord(entry) || !Array.isArray(entry.sharedImages)) return false;
+    return entry.sharedImages.some(
+      (image) =>
+        isRecord(image) &&
+        ((typeof image.output === "string" && /\.ktx2(?:$|[?#])/iu.test(image.output)) ||
+          (typeof image.codec === "string" && image.codec !== "none")),
+    );
   };
 
   /** What a request waits for: a streamed model's coarse companion, else the file itself. */
@@ -2347,93 +2379,148 @@ export function createAssetLoader(
           const residentState: IResidentImages | undefined = streamTextures
             ? { active: new Map(), inPlace: new Set(), used: false, urls: new Set() }
             : undefined;
+          let usedCoarse = false;
+          let coarseFailed = false;
           if (coarse !== undefined) {
             try {
               value = await parse(coarse.url, coarse.bytes, priority, residentState);
+              usedCoarse = true;
             } catch (error) {
+              coarseFailed = true;
               console.warn(
                 `TN_ASSETS_STREAM_FAILED ${path}: the coarse model did not load, so the whole file does; ${error instanceof Error ? error.message : String(error)}`,
               );
             }
           }
-          if (value === undefined) value = await parse(url, await bytesOf(path), priority);
-          else {
+          if (value === undefined) {
+            const streamDirectKtx2 =
+              !coarseFailed &&
+              !warmed.has(path) &&
+              residentState !== undefined &&
+              (await hasKtx2SharedImages(path));
+            value = await parse(
+              url,
+              await bytesOf(path),
+              priority,
+              streamDirectKtx2 ? residentState : undefined,
+            );
+          }
+          if (
+            usedCoarse ||
+            (residentState !== undefined && (residentState.active?.size ?? 0) > 0)
+          ) {
             const modelMips =
               residentState === undefined ? [] : attachModelMips(value, residentState);
-            const coarseMeshes = meshesOf(value);
-            // What the coarse model brought, recorded now: the game may set a geometry, material
-            // or texture of its own before the full model lands, and the upgrade leaves that alone.
-            const coarseGeometries = coarseMeshes.map((mesh) => mesh.geometry);
-            const upgradeTextures = streamedTextureUpgrade(coarseMeshes);
-            for (const geometry of coarseGeometries) markStreamedGeometry(geometry);
-            // Released, cleared or the loader disposed while the full file was on its way: the
-            // coarse model is gone, so the full one is not parsed, or is released unused.
-            const gone = (): boolean =>
-              loaderDisposed ||
-              coarseGeometries.some((geometry) => disposed.geometries.has(geometry));
-            let landed: Promise<void> | undefined;
-            const upgrade = async (explicit?: boolean): Promise<void> => {
-              landed ??= (gone() ? Promise.resolve(undefined) : bytesOf(path))
-                .then((bytes) =>
-                  bytes === undefined || gone()
-                    ? undefined
-                    : parse(
-                        url,
-                        bytes,
-                        "soon",
-                        residentState && {
-                          upgrade: true,
-                          used: false,
-                          urls: residentState.urls,
-                          inPlace: residentState.inPlace,
-                        },
-                        true,
-                      ),
-                )
-                .then(async (full) => {
-                  if (full === undefined) return;
-                  const retained = new WeakSet<object>();
-                  try {
-                    const policy = await discretePolicy(path);
-                    if (gone()) return;
-                    const fullMeshes = meshesOf(full);
-                    if (fullMeshes.length !== coarseMeshes.length)
-                      throw new Error(
-                        `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
-                      );
-                    const attach = (mesh: InstancedMesh): void =>
-                      attachInstancedLod(mesh, { autoLod: policy });
-                    // Keep cached templates cloneable until a scene first draws them.
-                    coarseGeometries.forEach((geometry, index) => {
-                      const base = baseGeometryOf(fullMeshes[index] as Mesh);
-                      for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
-                      upgradeStreamedGeometry(geometry, base, attach);
-                    });
-                    const swapped = upgradeTextures(
-                      fullMeshes,
-                      residentState?.used === true,
-                      retained,
-                      (texture) => !streamedTextures.has(texture),
-                    );
-                    if (residentState?.used === true) {
-                      pool.upgraded += swapped;
-                      reportPool();
-                    }
-                  } finally {
-                    disposeModel(full, disposed, retained);
+            const allInPlace =
+              !usedCoarse &&
+              (residentState?.inPlace?.size ?? 0) >= (residentState?.active?.size ?? 0);
+            if (allInPlace) {
+              if (typeof value === "object" && value !== null && modelMips.length > 0) {
+                wholeOf.set(value, async (explicit?: boolean): Promise<void> => {
+                  if (explicit === true) {
+                    for (const entry of modelMips) await finishMips(entry);
                   }
-                })
-                .catch((error: unknown) =>
-                  console.warn(
-                    `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
-                  ),
-                );
-              if (explicit === true) {
-                await landed;
-                for (const entry of modelMips) await finishMips(entry);
-              } else await landed;
-            };
-            if (typeof value === "object" && value !== null) wholeOf.set(value, upgrade);
+                });
+              }
+            } else {
+              const coarseMeshes = meshesOf(value);
+              const alreadyWholeTextures = new WeakSet<Texture>();
+              const coarseUris = (value as { nativeImageUris?: unknown }).nativeImageUris;
+              if (Array.isArray(coarseUris)) {
+                for (const mesh of coarseMeshes) {
+                  forEachMaterialTexture(mesh, (texture) => {
+                    const index = (texture as { __tnGltfImageIndex?: unknown }).__tnGltfImageIndex;
+                    if (typeof index !== "number") return;
+                    const imageUri = coarseUris[index];
+                    if (
+                      typeof imageUri !== "string" ||
+                      !residentState?.active?.has(canonicalUrl(imageUri))
+                    )
+                      alreadyWholeTextures.add(texture);
+                  });
+                }
+              }
+              // What the coarse model brought, recorded now: the game may set a geometry, material
+              // or texture of its own before the full model lands, and the upgrade leaves that alone.
+              const coarseGeometries = coarseMeshes.map((mesh) => mesh.geometry);
+              const upgradeTextures = streamedTextureUpgrade(coarseMeshes);
+              if (usedCoarse) {
+                for (const geometry of coarseGeometries) markStreamedGeometry(geometry);
+              }
+              // Released, cleared or the loader disposed while the full file was on its way: the
+              // coarse model is gone, so the full one is not parsed, or is released unused.
+              const gone = (): boolean =>
+                loaderDisposed ||
+                coarseGeometries.some((geometry) => disposed.geometries.has(geometry));
+              let landed: Promise<void> | undefined;
+              const upgrade = async (explicit?: boolean): Promise<void> => {
+                landed ??= (gone() ? Promise.resolve(undefined) : bytesOf(path))
+                  .then((bytes) =>
+                    bytes === undefined || gone()
+                      ? undefined
+                      : parse(
+                          url,
+                          bytes,
+                          "soon",
+                          residentState && {
+                            upgrade: true,
+                            used: false,
+                            urls: residentState.urls,
+                            inPlace: residentState.inPlace,
+                          },
+                          true,
+                        ),
+                  )
+                  .then(async (full) => {
+                    if (full === undefined) return;
+                    const retained = new WeakSet<object>();
+                    try {
+                      const policy = await discretePolicy(path);
+                      if (gone()) return;
+                      const fullMeshes = meshesOf(full);
+                      if (fullMeshes.length !== coarseMeshes.length)
+                        throw new Error(
+                          `the full model has ${String(fullMeshes.length)} mesh(es), the coarse ${String(coarseMeshes.length)}`,
+                        );
+                      if (usedCoarse) {
+                        const attach = (mesh: InstancedMesh): void =>
+                          attachInstancedLod(mesh, { autoLod: policy });
+                        // Keep cached templates cloneable until a scene first draws them.
+                        coarseGeometries.forEach((geometry, index) => {
+                          const base = baseGeometryOf(fullMeshes[index] as Mesh);
+                          for (const level of lodChainOf(base)?.levels ?? []) retained.add(level);
+                          upgradeStreamedGeometry(geometry, base, attach);
+                        });
+                      }
+                      const swapped = upgradeTextures(
+                        fullMeshes,
+                        residentState?.used === true,
+                        retained,
+                        (texture) =>
+                          !streamedTextures.has(texture) &&
+                          !inPlaceStreamedTextures.has(texture) &&
+                          !alreadyWholeTextures.has(texture),
+                      );
+                      if (residentState?.used === true) {
+                        pool.upgraded += swapped;
+                        reportPool();
+                      }
+                    } finally {
+                      disposeModel(full, disposed, retained);
+                    }
+                  })
+                  .catch((error: unknown) =>
+                    console.warn(
+                      `TN_ASSETS_STREAM_FAILED ${path}: the coarse model stays; ${error instanceof Error ? error.message : String(error)}`,
+                    ),
+                  );
+                if (explicit === true) {
+                  await landed;
+                  for (const entry of modelMips) await finishMips(entry);
+                } else await landed;
+              };
+              if (typeof value === "object" && value !== null) wholeOf.set(value, upgrade);
+            }
           }
           stampAssetProvenance(value, path);
           await attachCompiledLightmaps(path, value);

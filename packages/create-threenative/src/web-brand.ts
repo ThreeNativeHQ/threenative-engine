@@ -360,6 +360,14 @@ export function withBootSplash(
   bundle?: Readonly<Record<string, IBundleFile>>,
 ): string {
   if (!hasGamePageEntry(html, bundle) || !/<body\b/iu.test(html)) return html;
+  // Games that already author their own HTML loading cover (e.g. `#loading` or `#tn-boot-splash`,
+  // or explicit `data-tn-boot-splash="off"`) own first paint and must not be buried under a
+  // generic z-index:999 cover or have their stylesheet deferred.
+  if (
+    /\bid\s*=\s*(["'])(?:loading|tn-boot-splash)\1/iu.test(html) ||
+    /\bdata-tn-boot-splash\s*=\s*(["'])off\1/iu.test(html)
+  )
+    return html;
   const background = brandColor(config.bootSplash?.backgroundColor);
   const light = relativeLuminance(background) > 0.179;
   const css = [

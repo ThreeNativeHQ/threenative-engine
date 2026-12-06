@@ -25,9 +25,9 @@ const have = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status === 
 const linux = process.platform === "linux";
 const available = linux && existsSync(player) && ["Xvfb", "xdotool", "xwininfo"].every(have);
 const playerTest = available ? test : test.skip;
-const scratch = makeTempDirSync("tn-player-visibility-");
 
 playerTest("the player's page hears the window hide and show, and process.exit sets the run's code", () => {
+  const scratch = makeTempDirSync("tn-player-visibility-");
   // A game with no imports: the player's own document, its own console (`[log]` lines), and no
   // scene, so the loop runs its loader frames while the window is unmapped and mapped again. The
   // update callback is what the player requires of a bundle before it starts the loop.

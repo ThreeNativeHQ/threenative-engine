@@ -1559,7 +1559,337 @@ describe("IAssetLoader compressed textures", () => {
     }
   });
 
-  // The control: a static host ignores `Range`. Its 200 carries the whole file in the one read the
+  it("keeps a completed in-place streamed KTX2 texture when the full glTF upgrade lands", async () => {
+    const uri = "/assets/shared/images/atlas.ktx2";
+    const host = ktx2Host(wholeKtx2(256, 9, 0), { ranges: true });
+    let releaseFull: (() => void) | undefined;
+    const fullPending = new Promise<void>((resolve) => {
+      releaseFull = resolve;
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === uri) return host.read(input, init);
+      if (url.endsWith("ship.full.glb")) {
+        await fullPending;
+        return new Response('{"asset":{"version":"2.0"}}');
+      }
+      if (url.endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "ship.glb": {
+            kind: "model",
+            output: "ship.full.glb",
+            streamedLods: [{ bytes: 0, level: "coarsest", output: "ship.coarse.glb" }],
+          },
+        },
+      });
+    });
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    const texture = Object.assign(new Texture(), {
+      __tnGltfImageIndex: 1,
+      __tnPrepareStreamedMips: vi.fn(() => true),
+      __tnResidentMipCount: 0,
+      __tnStreamKtx2Mip: undefined as Uint8Array | undefined,
+    });
+    const fullTexture = Object.assign(new Texture(), { __tnGltfImageIndex: 1 });
+    const textureDispose = vi.spyOn(texture, "dispose");
+    const fullTextureDispose = vi.spyOn(fullTexture, "dispose");
+    const poolMessages: Array<{ upgraded?: number }> = [];
+    vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+      const line = String(args[0] ?? "");
+      if (line.startsWith("TN_STREAMING_POOL "))
+        poolMessages.push(JSON.parse(line.slice("TN_STREAMING_POOL ".length)));
+    });
+    const initial = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    initial.add(mesh);
+    const full = new Group().add(
+      new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: fullTexture })),
+    );
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      const coarse = parse.mock.calls.length === 1;
+      void Promise.resolve(this.imageSource?.(uri)).then((bytes) => {
+        if (coarse && bytes !== undefined)
+          texture.__tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
+            40,
+            true,
+          );
+        onLoad({ nativeImageUris: [undefined, uri], scene: coarse ? initial : full });
+      }, onError);
+      return this;
+    } as never);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    initial.updateMatrixWorld(true);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    try {
+      await assets.model("ship.glb");
+      assets.openTextureResidency?.();
+      assets.updateTextureMips?.(initial, camera, 256);
+      await vi.waitFor(() => expect(texture.__tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
+      await vi.waitFor(() => expect(streamedTextureOf(texture)).toBeUndefined());
+
+      releaseFull?.();
+      await assets.startBackgroundFill();
+      await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(fullTextureDispose).toHaveBeenCalledTimes(1));
+
+      expect(mesh.material.map).toBe(texture);
+      expect(textureDispose).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(poolMessages.at(-1)?.upgraded).toBe(1), { timeout: 4000 });
+    } finally {
+      releaseFull?.();
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
+
+  it("keeps already-whole textures on coarse glTF models while swapping unstreamable partial ones", async () => {
+    const wholeUri = "/assets/hull.png";
+    const partialUri = "/assets/shared/images/part.ktx2";
+    const host = ktx2Host(wholeKtx2(256, 9, 0), { ranges: true });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === partialUri) return host.read(input, init);
+      if (url.endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "ship.glb": {
+            kind: "model",
+            output: "ship.full.glb",
+            streamedLods: [{ bytes: 0, level: "coarsest", output: "ship.coarse.glb" }],
+          },
+        },
+      });
+    });
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    const wholeTex = Object.assign(new Texture(), { __tnGltfImageIndex: 0 });
+    const fallbackTex = Object.assign(new Texture(), {
+      __tnGltfImageIndex: 1,
+      __tnPrepareStreamedMips: vi.fn(() => false),
+      __tnResidentMipCount: 0,
+    });
+    const fullWholeTex = Object.assign(new Texture(), { __tnGltfImageIndex: 0 });
+    const fullFallbackTex = Object.assign(new Texture(), { __tnGltfImageIndex: 1 });
+    const wholeDispose = vi.spyOn(wholeTex, "dispose");
+    const fullWholeDispose = vi.spyOn(fullWholeTex, "dispose");
+    const fallbackDispose = vi.spyOn(fallbackTex, "dispose");
+    const fullFallbackDispose = vi.spyOn(fullFallbackTex, "dispose");
+    const wholeMesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: wholeTex }));
+    const fallbackMesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: fallbackTex }));
+    const initial = new Group().add(wholeMesh, fallbackMesh);
+    const full = new Group().add(
+      new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: fullWholeTex })),
+      new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: fullFallbackTex })),
+    );
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      const coarse = parse.mock.calls.length === 1;
+      void Promise.all([this.imageSource?.(wholeUri), this.imageSource?.(partialUri)]).then(
+        ([, bytes]) => {
+          if (coarse && bytes !== undefined)
+            fallbackTex.__tnResidentMipCount = new DataView(
+              bytes.buffer,
+              bytes.byteOffset,
+            ).getUint32(40, true);
+          onLoad({ nativeImageUris: [wholeUri, partialUri], scene: coarse ? initial : full });
+        },
+        onError,
+      );
+      return this;
+    } as never);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    try {
+      await assets.model("ship.glb");
+      await assets.startBackgroundFill();
+      await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(fallbackMesh.material.map).toBe(fullFallbackTex));
+
+      expect(wholeMesh.material.map).toBe(wholeTex);
+      expect(wholeDispose).not.toHaveBeenCalled();
+      expect(fullWholeDispose).toHaveBeenCalledTimes(1);
+      expect(fallbackDispose).toHaveBeenCalledTimes(1);
+      expect(fullFallbackDispose).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
+
+  it("skips a coarse glTF companion whose byte size is at least 75% of the full model and has no KTX2 images", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "hornet.glb": {
+            bytes: 100_000,
+            kind: "model",
+            output: "hornet.full.glb",
+            sharedImages: [{ codec: "none", output: "shared/images/hull.jpg" }],
+            streamedLods: [{ bytes: 86_500, level: "coarsest", output: "hornet.coarse.glb" }],
+          },
+        },
+      });
+    });
+    const prototype = GLTFLoader.prototype;
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(((
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+    ) => {
+      onLoad({
+        scene: new Group().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial())),
+      });
+      return undefined;
+    }) as never);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+    });
+    try {
+      await assets.model("hornet.glb");
+      await assets.startBackgroundFill();
+      await Promise.resolve();
+
+      expect(requestedUrls.filter((u) => u.endsWith(".coarse.glb"))).toHaveLength(0);
+      expect(requestedUrls.filter((u) => u.endsWith("hornet.full.glb"))).toHaveLength(1);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      assets.dispose();
+    }
+  });
+
+  it("keeps in-place KTX2 Range streaming when a >=75% coarse glTF companion is skipped", async () => {
+    const uri = "/assets/shared/images/atlas.ktx2";
+    const host = ktx2Host(wholeKtx2(256, 9, 0), { ranges: true });
+    const glbUrls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === uri) return host.read(input, init);
+      if (url.endsWith(".glb")) {
+        glbUrls.push(url);
+        return new Response('{"asset":{"version":"2.0"}}');
+      }
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "sbd.glb": {
+            bytes: 100_000,
+            kind: "model",
+            output: "sbd.full.glb",
+            sharedImages: [{ codec: "uastc", output: "shared/images/atlas.ktx2" }],
+            streamedLods: [{ bytes: 97_300, level: "coarsest", output: "sbd.coarse.glb" }],
+          },
+        },
+      });
+    });
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    const texture = Object.assign(new Texture(), {
+      __tnGltfImageIndex: 0,
+      __tnPrepareStreamedMips: vi.fn(() => true),
+      __tnResidentMipCount: 0,
+      __tnStreamKtx2Mip: undefined as Uint8Array | undefined,
+    });
+    const initial = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    initial.add(mesh);
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    const parse = vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      void Promise.resolve(this.imageSource?.(uri)).then((bytes) => {
+        if (bytes !== undefined)
+          texture.__tnResidentMipCount = new DataView(bytes.buffer, bytes.byteOffset).getUint32(
+            40,
+            true,
+          );
+        onLoad({ nativeImageUris: [uri], scene: initial });
+      }, onError);
+      return this;
+    } as never);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    initial.updateMatrixWorld(true);
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    try {
+      await assets.model("sbd.glb");
+      expect(glbUrls).toEqual(["/assets/sbd.full.glb"]);
+      expect(host.ranges.length).toBeGreaterThanOrEqual(1);
+      expect(streamedTextureOf(texture)).toBeDefined();
+
+      assets.openTextureResidency?.();
+      assets.updateTextureMips?.(initial, camera, 256);
+      await vi.waitFor(() => expect(texture.__tnStreamKtx2Mip).toBeInstanceOf(Uint8Array));
+      await vi.waitFor(() => expect(streamedTextureOf(texture)).toBeUndefined());
+
+      await assets.startBackgroundFill();
+      await Promise.resolve();
+      expect(glbUrls).toEqual(["/assets/sbd.full.glb"]);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
   // stream asks for, which is decoded whole and owed nothing — and a suffix must not change that.
   it("keeps a 200 host's single transfer for a standalone .ktx2 with a suffix", async () => {
     const bytes = wholeKtx2(256, 9, 0);

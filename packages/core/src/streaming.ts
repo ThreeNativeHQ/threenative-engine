@@ -167,6 +167,12 @@ export function noteSliceFrame(frameMs: number, targetFps: number, visible: bool
           Math.max(MIN_SLICE_BUDGET_MS, 1_000 / targetFps - frameMs - SLICE_FRAME_MARGIN_MS),
         )
       : DEFAULT_SLICE_BUDGET_MS;
+  // Once the world is on screen, advance at most one slice waiter per presented frame so concurrent
+  // streaming tasks share a frame's headroom instead of multiplying work inside one frame.
+  if (visible) {
+    loopFrames.waiters.shift()?.();
+    return;
+  }
   for (const resolve of loopFrames.waiters.splice(0)) resolve();
 }
 

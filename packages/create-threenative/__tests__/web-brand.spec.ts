@@ -594,4 +594,29 @@ describe("web branding adapter", () => {
       delete process.env.THREENATIVE_NATIVE_BUNDLE;
     }
   });
+
+  it("preserves author-defined HTML loading screens and stylesheets without injecting #tn-boot-splash", () => {
+    const brand = { app: { name: "Midway" }, bootSplash: { backgroundColor: "#102a37" } };
+    const cssLink = '<link rel="stylesheet" crossorigin href="/assets/index.css">';
+    const bundle = {
+      "assets/index-A1.js": {
+        fileName: "assets/index-A1.js",
+        type: "chunk",
+        moduleIds: ["/tmp/game/src/main.ts"],
+      },
+    };
+    const customLoading = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="loading">MIDWAY</div></body>`;
+    const customSplash = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="tn-boot-splash">CUSTOM</div></body>`;
+    const optedOut = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body data-tn-boot-splash="off"><div id="root"></div></body>`;
+
+    for (const page of [customLoading, customSplash, optedOut]) {
+      const result = withBootSplash(page, brand, bundle);
+      expect(result).toBe(page);
+      expect(result).not.toContain("data-tn-boot-styles");
+    }
+    expect(customLoading).not.toContain('id="tn-boot-splash"');
+
+    const standard = `<head>${cssLink}<script type="module" crossorigin src="/assets/index-A1.js"></script></head><body><div id="root"></div></body>`;
+    expect(withBootSplash(standard, brand, bundle)).toContain('id="tn-boot-splash"');
+  });
 });
