@@ -33,17 +33,19 @@ const MIT = (who: string) =>
   `MIT License\r\n\r\nCopyright (c) ${who}\r\n\r\nPermission is hereby granted...\r\n`;
 
 describe("bundledThirdParty (from the build's input graph)", () => {
-  const root = tree({
-    "node_modules/.pnpm/zed@2.0.0/node_modules/zed": {
-      pkg: { name: "zed", version: "2.0.0", license: "MIT" },
-      files: { LICENSE: MIT("Zed") },
-    },
-    "node_modules/@scope/lib": {
-      pkg: { name: "@scope/lib", version: "1.0.0", license: "MIT" },
-      files: { "LICENSE.md": MIT("Scope") },
-    },
-    "packages/first-party": { pkg: { name: "first", version: "0.0.1" }, files: {} },
-  });
+  // Built inside each test, so the test's own cleanup removes it.
+  const fixture = () =>
+    tree({
+      "node_modules/.pnpm/zed@2.0.0/node_modules/zed": {
+        pkg: { name: "zed", version: "2.0.0", license: "MIT" },
+        files: { LICENSE: MIT("Zed") },
+      },
+      "node_modules/@scope/lib": {
+        pkg: { name: "@scope/lib", version: "1.0.0", license: "MIT" },
+        files: { "LICENSE.md": MIT("Scope") },
+      },
+      "packages/first-party": { pkg: { name: "first", version: "0.0.1" }, files: {} },
+    });
   const inputs = {
     "node_modules/.pnpm/zed@2.0.0/node_modules/zed/index.js": {},
     "node_modules/.pnpm/zed@2.0.0/node_modules/zed/lib/a.js": {},
@@ -52,7 +54,7 @@ describe("bundledThirdParty (from the build's input graph)", () => {
   };
 
   it("lists each bundled package once, sorted, with its full license text and no first-party code", () => {
-    const found = bundledThirdParty(inputs, root);
+    const found = bundledThirdParty(inputs, fixture());
     expect(found.map((item) => `${item.name}@${item.version}`)).toEqual([
       "@scope/lib@1.0.0",
       "zed@2.0.0",
@@ -72,13 +74,13 @@ describe("bundledThirdParty (from the build's input graph)", () => {
         /TN_ZERO_BUILD_NOTICE_MISSING: bare@1.0.0/u,
       );
     }
-    expect(() => bundledThirdParty({ "node_modules/ghost/index.js": {} }, root)).toThrow(
+    expect(() => bundledThirdParty({ "node_modules/ghost/index.js": {} }, fixture())).toThrow(
       /TN_ZERO_BUILD_NOTICE_MISSING: node_modules\/ghost/u,
     );
   });
 
   it("renders the same notices for the same graph", () => {
-    const found = bundledThirdParty(inputs, root);
+    const found = bundledThirdParty(inputs, fixture());
     expect(renderNotices("1.2.3", found)).toBe(
       renderNotices("1.2.3", [...found].reverse().reverse()),
     );
