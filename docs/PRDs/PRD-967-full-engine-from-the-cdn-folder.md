@@ -36,12 +36,21 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
 
 ### Phase 1: build the CDN folder in the package
 
-- [ ] `packages/threenative` builds `dist/engine/` with the engine's own web-engine Vite plugin
+- [~] `packages/threenative` builds `dist/engine/` with the engine's own web-engine Vite plugin
   (`strict: false`, single-thread loader). It has one entry per bare name the minimal template
   imports: `three`, `three/webgpu`, `three/tsl`, `three/examples/jsm/geometries/RoundedBoxGeometry.js`,
   `@threenative/core`, `@threenative/core/render/environment`, `@threenative/physics` and
   `@threenative/ui`.
-- [ ] The threads `.wasm` and loader are left out of the folder.
+  - 2026-12-07 checkpoint: `vite build -c vite.engine.config.mjs` in `packages/threenative` exits 0 with
+    10 entries (`engine-src/*.js`) and writes 65 files, 21 MB (about 6.8 MB gzip). The page from that folder
+    passed the minimal template's 7 scenarios 7/7 (camera-wall, checkpoint-smoke, jump, sky, stands-still,
+    survives, touch-controls), with the folder served from a second origin. The console shows TN_WEB_THREADS_OFF,
+    physics `path: engine` with 15 objects, and TN_FIRST_FRAME, so the run was on the Wasm engine.
+    Evidence: `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anywhere/prd967-evidence/`. It is not
+    yet in `pnpm build`: the folder needs `pnpm wasm:build` first, and the files and manifest are not wired.
+- [ ] The threads `.wasm` and loader are left out of the folder. Today the threads `.wasm` is written
+  twice (`a/` and `assets/`, 4.3 MB each), which is 8.6 MB of the 21 MB. This needs a single-thread
+  option in `createWebEnginePlugin`.
 - [ ] `dist/engine/importmap.json` maps each bare name to its entry file.
 - [ ] `dist/manifest.json` lists every engine file with its bytes and sha256. The publish check
   refuses a tarball whose files differ from the manifest.

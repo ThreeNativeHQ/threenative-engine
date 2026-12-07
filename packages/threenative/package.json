@@ -45,7 +45,11 @@
   },
   "devDependencies": {
     "@threenative/core": "workspace:*",
-    "publint": "0.3.22"
+    "publint": "0.3.22",
+    "@threenative/physics": "workspace:*",
+    "@threenative/ui": "workspace:*",
+    "three": "catalog:",
+    "vite": "catalog:"
   },
   "publishConfig": {
     "access": "public"
