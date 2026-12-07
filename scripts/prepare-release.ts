@@ -294,7 +294,8 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
     // (`scripts/__tests__/agent-guides.spec.ts`).
     [
       path.join(repo, "docs/guides/no-build.md"),
-      /(@threenative\/core@)\d[^/\s"`]*/gu,
+      // The URL form `@threenative/core@x/` and the prose form "`@threenative/core` x".
+      /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
       `$1${coreVersion}`,
     ],
     [

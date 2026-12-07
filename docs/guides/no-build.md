@@ -67,8 +67,9 @@ and tested with.
           box.castShadow = true;
           ctx.entities.add("box", box);
           // Runs once per fixed step. `dt` is in seconds.
-          return (frame, dt) => {
-            const move = frame.input.vector("move"); // WASD and the arrow keys; up is +y
+          // The callback receives the same `ctx` again.
+          return (ctx, dt) => {
+            const move = ctx.input.vector("move"); // WASD and the arrow keys; up is +y
             box.position.x += move.x * 4 * dt;
             box.position.z -= move.y * 4 * dt;
           };

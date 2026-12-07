@@ -58,7 +58,8 @@ The same server answers in three setups. Each command below was run on 2026-12-0
 started in the project folder has every server. Some hosts defer MCP tools: load them by exact name,
 for example `select:mcp__threenative-engine__engine_search_capabilities`.
 
-A session started outside the project folder calls one tool at a time:
+A session whose host did not load the project's MCP config (for example, one started in another
+folder) runs one tool call at a time from the project folder:
 
 ```sh
 node node_modules/@threenative/core/mcp/call.mjs threenative-engine engine_search_capabilities '{"situation":"triple jump"}'
@@ -117,7 +118,11 @@ flags. With nothing installed, each one starts from npm at the version the engin
 | `threenative-sculpt` | `threenative-sculpt-mcp` | `npx -y threenative-sculpt-mcp@0.2.4` |
 | `threenative-animation` | `threenative-animation-mcp` | `npx -y threenative-animation-mcp@0.1.33` |
 | `threenative-terrain` | `@threenative/terrain` | `npx -y -p @threenative/terrain@0.1.32 terrain` |
-| `threenative-devtools` | `chrome-devtools-mcp` | `npx -y chrome-devtools-mcp@1.11.0 --isolated --no-usage-statistics --no-performance-crux` |
+| `threenative-devtools` | `chrome-devtools-mcp` | `npx -y chrome-devtools-mcp@1.11.0 --isolated --no-usage-statistics --no-performance-crux --chromeArg=--ozone-platform=x11 --chromeArg=--enable-unsafe-webgpu --chromeArg=--disable-gpu-sandbox --chromeArg=--ignore-gpu-blocklist --chromeArg=--enable-features=Vulkan` |
+
+The launcher in a generated project also sets `ASSET_DOWNLOAD_DIR=./public/assets` and
+`AUDIO_DOWNLOAD_DIR=./public/audio` for `threenative-assets`. Set them yourself when you start it with
+`npx`. The `--chromeArg` flags make a DevTools trace profile the real GPU adapter, not a software one.
 
 The [MCP servers page](https://threenative.com/docs/mcp-servers/) lists every tool and its input
 schema. [MCP security](security.md) covers what each server may read, write and fetch.

@@ -107,7 +107,8 @@ describe("release preparation", () => {
     const noBuild = fs.readFileSync(path.join(repo, "docs/guides/no-build.md"), "utf8");
     const agents = fs.readFileSync(path.join(repo, "docs/guides/agents.md"), "utf8");
     expect(noBuild).toContain("@threenative/core@9.9.9/dist/index.js");
-    expect(noBuild).not.toMatch(/@threenative\/core@(?!9\.9\.9)\d/u);
+    expect(noBuild).toContain("`@threenative/core` 9.9.9");
+    expect(noBuild).not.toMatch(/@threenative\/core(?:@|` )(?!9\.9\.9)\d/u);
     expect(agents).toContain("@threenative/core@9.9.9/capabilities.json");
     expect(agents).toContain("npx -y threenative-engine-mcp@9.9.9");
     expect(agents).toContain("@threenative/terrain@9.9.9 terrain");

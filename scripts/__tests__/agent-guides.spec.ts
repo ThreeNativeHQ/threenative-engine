@@ -119,7 +119,7 @@ describe("the agent guide", () => {
 
   it("passes the DevTools server the flags the engine launches it with", () => {
     const devtools = MCP_PACKAGES.devtools;
-    const flags = (devtools?.args ?? []).filter((arg) => !arg.startsWith("--chromeArg"));
+    const flags = devtools?.args ?? [];
     expect(flags.length).toBeGreaterThan(0);
     expect(agents).toContain(`npx -y chrome-devtools-mcp@${devtools?.version} ${flags.join(" ")}`);
   });
