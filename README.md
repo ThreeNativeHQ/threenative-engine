@@ -323,6 +323,7 @@ Every number here links to the run that produced it: [current numbers](docs/veri
 | `threenative-animation-mcp` | Inspects, attaches, edits and verifies character animation through one MCP, as build-time edits of one GLB |
 | `@threenative/blender-bridge` | Drives an installed Blender headlessly so a downloaded `.fbx` becomes a loadable GLB. Ships no Blender |
 | `threenative-engine-mcp` | Offline MCP capability discovery for authoring agents |
+| `threenative` | The engine and Three.js as one browser module for a game in one HTML file with no build step ([Zero Build](docs/guides/zero-build.md)) |
 
 </details>
 

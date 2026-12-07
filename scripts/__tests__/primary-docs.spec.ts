@@ -108,10 +108,12 @@ function packageTokens(rawDoc: string): Set<string> {
   // A Markdown link destination names a file path, not a surface (`PRD-084-threenative-studio.md`
   // is history, not a shipped package), so only labels and prose are scanned.
   const doc = rawDoc.replace(/\]\([^)]*\)/gu, "]()");
+  // The unscoped Zero Build package is also the product's name, so only its code form
+  // (`threenative`) names the package; prose such as "pnpm create threenative" does not.
   return new Set(
     [
       ...doc.matchAll(
-        /@threenative\/[a-z0-9-]+|\b(?:create-threenative|threenative-[a-z][a-z-]*)\b/gu,
+        /@threenative\/[a-z0-9-]+|\b(?:create-threenative|threenative-[a-z][a-z-]*)\b|(?<=`)threenative(?=`)/gu,
       ),
     ].map((match) => match[0]),
   );
