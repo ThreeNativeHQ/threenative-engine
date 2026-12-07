@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { run } from "./lib/exec.js";
 import {
   assertWebEngineBuilt,
+  isPackedArchiveOf,
   packageArchivePrefix,
   workspaceBuildOrder,
   workspacePackageSourceFlag,
@@ -615,7 +616,7 @@ export function makeSandbox(options: SandboxOptions): SandboxResult {
       prefix: packageArchivePrefix(name),
     }));
     for (const file of fs.readdirSync(staging)) {
-      const owner = archivePrefixes.find(({ prefix }) => file.startsWith(prefix));
+      const owner = archivePrefixes.find(({ prefix }) => isPackedArchiveOf(prefix, file));
       if (owner !== undefined) {
         const tarball = path.join(staging, file);
         assertPackedManifestResolved(tarball);

@@ -14,7 +14,7 @@ import {
 import { PlaywrightTransport } from "../packages/playtest/src/runner/bridgeClient.js";
 import { waitForServer } from "./lib/dev-server.js";
 import { packageLocalFramework } from "./visual-gate.js";
-import { workspacePackageArchives } from "./workspace-packages.js";
+import { isPackedArchiveOf, workspacePackageArchives } from "./workspace-packages.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PORT = 5310;
@@ -155,7 +155,7 @@ async function packageSourcesFrom(directory: string): Promise<Record<string, str
   const packages = workspacePackageArchives(path.join(REPO_ROOT, "packages"));
   return Object.fromEntries(
     packages.map(([name, prefix]) => {
-      const archive = files.find((file) => file.startsWith(prefix));
+      const archive = files.find((file) => isPackedArchiveOf(prefix, file));
       if (archive === undefined) throw new Error(`Packed package is missing: ${name}`);
       return [name, path.join(directory, archive)];
     }),

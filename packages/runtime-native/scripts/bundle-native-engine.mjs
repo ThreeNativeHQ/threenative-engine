@@ -166,7 +166,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     // Installed packages can sit inside somebody else's repository, or have no git at all.
     if (realpathSync(git(["rev-parse", "--show-toplevel"])) === realpathSync(repo)
-      && JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8")).name === "threenative"
+      && JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8")).name === "threenative-engine-workspace"
       && !git(["status", "--porcelain", "--untracked-files=normal", "--", "packages", "scripts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ":(exclude,glob)packages/**/__tests__/**", ":(exclude,glob)packages/runtime-native/tests/**", ":(exclude,glob)scripts/__tests__/**"]))
       engineCommit = git(["rev-parse", "HEAD"]);
   } catch { /* Ordinary bundling does not require source provenance. */ }

@@ -11,7 +11,7 @@ targets could not be built and are named below.
 | `src/audio/` | 1467 | 1300 | 88.62% |
 | `src/canvas/` | 1335 | 1113 | 83.37% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 52706 | 43611 | 82.74% |
+| `src/engine/` | 52708 | 43613 | 82.74% |
 | `src/fs/` | 235 | 189 | 80.43% |
 | `src/http/` | 410 | 377 | 91.95% |
 | `src/js/` | 2838 | 2230 | 78.58% |
@@ -25,9 +25,9 @@ targets could not be built and are named below.
 | `src/webgpu/` | 10057 | 7725 | 76.81% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **78178** | **63530** | **81.26%** |
+| **TOTAL** | **78180** | **63532** | **81.26%** |
 
-Source digest: `sha256:463d4ae46fe0d583b369cb37cd0a7b435e37d3cf27a5ff7efa40b2522a2167df`
+Source digest: `sha256:436ee02f9dc2b23e5c3e03895c9df0a8964dcac400bbe7a3d70d0a8440946e2b`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation

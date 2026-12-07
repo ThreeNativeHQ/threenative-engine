@@ -288,7 +288,10 @@ void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringV
         events.post([message = text(message)] { fail("TN_WASM_DEVICE_ERROR: " + message); });
     };
     desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
-    desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView message, void*, void*) {
+    desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
+        // The page's own pagehide destroys the device (browser-renderer.ts): that is not a loss, as the
+        // desktop host already rules (webgpu/context.cpp). Any other reason still fails the host (PRD-966).
+        if (reason == WGPUDeviceLostReason_Destroyed) return;
         events.post([message = text(message)] { fail("TN_WASM_DEVICE_LOST: " + message); });
     };
     wgpuAdapterRequestDevice(adapter, &desc, callback);

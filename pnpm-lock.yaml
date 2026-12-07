@@ -1710,6 +1710,15 @@ importers:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
 
+  packages/threenative:
+    devDependencies:
+      '@threenative/core':
+        specifier: workspace:*
+        version: link:../core
+      publint:
+        specifier: 0.3.22
+        version: 0.3.22
+
   packages/ueformat:
     dependencies:
       fflate:

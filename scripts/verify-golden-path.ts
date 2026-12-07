@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { discoverKitManifests, templateRoot } from "../packages/create-threenative/src/index.js";
 import { waitForServer } from "./lib/dev-server.js";
 import { startMcpServer } from "./lib/mcp-client.js";
-import { workspacePackageSourceFlag } from "./workspace-packages.js";
+import { isPackedArchiveOf, workspacePackageSourceFlag } from "./workspace-packages.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_FILE = "package.json";
@@ -772,7 +772,7 @@ export async function adoptPackedWorkspace(archives: string): Promise<PackageSou
   const claimed = new Set<string>();
   for (const workspacePackage of packages) {
     const prefix = packedArchivePrefix(workspacePackage.manifest.name);
-    const matches = entries.filter((file) => file.startsWith(prefix)).sort();
+    const matches = entries.filter((file) => isPackedArchiveOf(prefix, file)).sort();
     const tarball = matches.at(-1);
     if (tarball === undefined) {
       throw new Error(

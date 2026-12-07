@@ -52,6 +52,8 @@ export function bumpExternalPins(repo: string, lookup: RegistryLookup): readonly
   const files = [
     path.join(repo, "packages", "core", "package.json"),
     path.join(repo, "packages", "core", "mcp", "servers.mjs"),
+    // The no-install `npx -y <name>@<version>` commands (`scripts/__tests__/agent-guides.spec.ts`).
+    path.join(repo, "docs", "guides", "agents.md"),
   ];
   for (const file of files) {
     if (!fs.existsSync(file)) continue;
@@ -61,7 +63,8 @@ export function bumpExternalPins(repo: string, lookup: RegistryLookup): readonly
         new RegExp(`(${prefix.replaceAll(".", "\\.")})"${pinned.replaceAll(".", "\\.")}"`, "u");
       text = text
         .replace(at(`"${name}"\\s*:\\s*`), `$1"${latest}"`)
-        .replace(at(`name: "${name}", version: `), `$1"${latest}"`);
+        .replace(at(`name: "${name}", version: `), `$1"${latest}"`)
+        .replaceAll(`${name}@${pinned}`, `${name}@${latest}`);
     }
     fs.writeFileSync(file, text);
   }

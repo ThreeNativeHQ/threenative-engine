@@ -802,6 +802,10 @@
         "src/inspect.ts#threenative inspect": "threenative inspect <file.glb> | --manifest [--project <dir>] | --frame <image.png> [--sample role:u,v ...] [--json]"
       }
     },
+    "threenative": {
+      "exports": [".", "./manifest.json", "./package.json"],
+      "symbols": {}
+    },
     "threenative-animation-mcp": {
       "exports": [".", "./package.json", "./pose-lab"],
       "symbols": {}

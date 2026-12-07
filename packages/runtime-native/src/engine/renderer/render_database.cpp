@@ -2506,14 +2506,18 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     }
     // The engine draws a sharp equirectangular sky and nothing else. Two rules, two messages: a
     // blurred background and an unwrapped one are different fixes, and each names the property, the
-    // value it got and the value it accepts (PRD-894).
+    // value it got and the value it accepts (PRD-894). An unwrapped one (a flat UVMapping image) is
+    // skipped and named, as a refused mesh is (PRD-895): the frame clears to the clear colour and the
+    // start goes on, where a throw failed the start and the game showed nothing (PRD-966).
+    bool flatBackground = false;
     if (world && !world->backgroundNode && world->backgroundTexture) {
-        if (world->backgroundTexture->mapping != 303)
-            throw std::runtime_error("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.background.mapping is " +
+        if (world->backgroundTexture->mapping != 303) {
+            flatBackground = true;
+            diagnostics_.push_back("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.background.mapping is " +
                 std::to_string(world->backgroundTexture->mapping) +
                 "; the engine draws an equirectangular background only, set it to "
                 "EquirectangularReflectionMapping (303)");
-        if (world->backgroundBlurriness != 0) {
+        } else if (world->backgroundBlurriness != 0) {
             char blurriness[32];
             std::snprintf(blurriness, sizeof blurriness, "%g", world->backgroundBlurriness);
             throw std::runtime_error("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.backgroundBlurriness is " +
@@ -2522,7 +2526,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         }
     }
     // A background whose image has not arrived draws next frame, as an environment does (above).
-    if (world && (world->backgroundNode || (world->backgroundTexture && world->backgroundTexture->hasImage()))) {
+    if (world && !flatBackground && (world->backgroundNode || (world->backgroundTexture && world->backgroundTexture->hasImage()))) {
         if (!backgroundGeometry_) backgroundGeometry_ = makeSphereGeometry(1, 32, 32);
         DrawItem sky;
         sky.background = true;

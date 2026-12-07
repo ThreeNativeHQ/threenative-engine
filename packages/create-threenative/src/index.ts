@@ -55,13 +55,14 @@ const PACKAGE_SOURCE_FLAGS = {
 } as const;
 
 /** The unscoped workspace packages, keyed by their flag suffix. Scoped packages derive their flag
- * from the package name; these two cannot, so the alias and the name live in one table rather
+ * from the package name; these cannot, so the alias and the name live in one table rather
  * than in a chain of equality checks that a third unscoped package would have to be added to in
  * two places. */
 const UNSCOPED_PACKAGE_FLAG_ALIASES: Readonly<Record<string, string>> = {
   "animation-mcp": "threenative-animation-mcp",
   cli: "create-threenative",
   "engine-mcp": "threenative-engine-mcp",
+  "zero-build": "threenative",
 };
 
 type PackageSourceName = keyof typeof PACKAGE_SOURCE_FLAGS;

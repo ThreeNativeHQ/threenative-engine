@@ -1,0 +1,337 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
+import { makeTempDirSync } from "../../test-support/temp-dir.js";
+import { type IPublishPackage, zeroBuildPackFindings } from "../check-publish-state.js";
+import { packedZeroBuild, qualifyZeroBuild, validateZeroBuild } from "../release.js";
+import { arm, report } from "./fixtures/zero-build-report.js";
+
+/**
+ * The npm release protects the Zero Build: the built and the packed artifact must be the bytes
+ * their manifest claims for this cohort, and a full four-arm browser report for those bytes must
+ * pass before any publish. Agy review 1 found the release path checking none of it.
+ */
+const BODY = "export const _tnPmremSwaps = 1;\n";
+const ARTIFACT: IPublishPackage = {
+  directory: "/nowhere",
+  manifest: "/nowhere/package.json",
+  name: "threenative",
+  version: "0.3.37",
+};
+const CORE: IPublishPackage = { ...ARTIFACT, name: "@threenative/core" };
+
+const THREE_LICENSE = "The MIT License\n\nCopyright © 2010-2026 three.js authors";
+const NOTICES = renderNotices("0.3.37", [
+  { name: "three", version: "0.187.0", license: "MIT", text: THREE_LICENSE },
+]);
+
+function manifest(body = BODY, extra: Record<string, unknown> = {}, notices = NOTICES): string {
+  return JSON.stringify({
+    name: "threenative-zero-build",
+    version: "0.3.37",
+    entry: "threenative.mjs",
+    three: "0.187.0",
+    threePatched: true,
+    files: [
+      {
+        path: "THIRD-PARTY-NOTICES.txt",
+        bytes: Buffer.byteLength(notices),
+        sha256: sha256Of(notices),
+      },
+      { path: "threenative.mjs", bytes: Buffer.byteLength(body), sha256: sha256Of(body) },
+    ],
+    thirdParty: [
+      {
+        name: "three",
+        version: "0.187.0",
+        license: "MIT",
+        licenseFiles: ["LICENSE"],
+        sha256: sha256Of(THREE_LICENSE),
+      },
+    ],
+    ...extra,
+  });
+}
+
+/** A `threenative` package folder, optionally packed the way `pnpm pack` lays a tarball out. */
+function corePackage(files: Record<string, string>): { directory: string; tarball: string } {
+  const root = makeTempDirSync("tn-release-zero-build-");
+  const directory = path.join(root, "package");
+  for (const [name, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
+    fs.writeFileSync(path.join(directory, name), body);
+  }
+  const tarball = path.join(root, "threenative.tgz");
+  execFileSync("tar", ["-czf", tarball, "-C", root, "package"]);
+  return { directory, tarball };
+}
+
+const BUILT = {
+  "package.json": "{}",
+  "dist/index.js": "export {};\n",
+  "dist/threenative.mjs": BODY,
+  "dist/manifest.json": manifest(),
+  "dist/THIRD-PARTY-NOTICES.txt": NOTICES,
+};
+const verifiedReport = (sha256: string, overrides: Record<string, unknown> = {}) => {
+  const base = report({ version: "0.3.37", expected: { sha256 } });
+  return {
+    ...base,
+    artifact: { ...base.artifact, sha256 },
+    arms: base.arms.map((item) => ({
+      ...item,
+      modules: [{ url: "u", sha256, bytes: 1, stub: false }],
+    })),
+    ...overrides,
+  };
+};
+
+describe("validateZeroBuild (after the release build)", () => {
+  it("accepts the built bytes its manifest claims for this version", () => {
+    const { directory } = corePackage(BUILT);
+    expect(validateZeroBuild(directory, "0.3.37", "0.187.0").sha256).toBe(sha256Of(BODY));
+  });
+
+  it.each([
+    ["a missing artifact", { "dist/threenative.mjs": undefined }, /is missing/u],
+    [
+      "an empty artifact",
+      { "dist/threenative.mjs": "", "dist/manifest.json": manifest("") },
+      /empty/u,
+    ],
+    ["changed bytes", { "dist/threenative.mjs": `${BODY}//\n` }, /on disk/u],
+    [
+      "a stale version",
+      { "dist/manifest.json": manifest(BODY, { version: "0.3.36" }) },
+      /expected 0.3.37/u,
+    ],
+    ["no patch", { "dist/threenative.mjs": "x", "dist/manifest.json": manifest("x") }, /patch/u],
+    // The bundled third-party license notices ship whole, or the release stops.
+    ["missing notices", { "dist/THIRD-PARTY-NOTICES.txt": undefined }, /missing or empty/u],
+    [
+      "empty notices",
+      { "dist/THIRD-PARTY-NOTICES.txt": "", "dist/manifest.json": manifest(BODY, {}, "") },
+      /missing or empty/u,
+    ],
+    [
+      "notices that differ from the manifest's",
+      { "dist/THIRD-PARTY-NOTICES.txt": NOTICES.replace("three.js authors", "nobody") },
+      /not the file the manifest lists/u,
+    ],
+    [
+      "a corrupted license text the manifest also claims",
+      (() => {
+        const bad = NOTICES.replace("three.js authors", "nobody");
+        return {
+          "dist/THIRD-PARTY-NOTICES.txt": bad,
+          "dist/manifest.json": manifest(BODY, {}, bad),
+        };
+      })(),
+      /changed the license text of three/u,
+    ],
+    [
+      "a manifest without its third-party list",
+      { "dist/manifest.json": manifest(BODY, { thirdParty: undefined }) },
+      /lists no bundled third-party package/u,
+    ],
+  ])("refuses %s", (_name, change, problem) => {
+    const files = Object.fromEntries(
+      Object.entries({ ...BUILT, ...change }).filter(([, body]) => body !== undefined),
+    ) as Record<string, string>;
+    const { directory } = corePackage(files);
+    expect(() => validateZeroBuild(directory, "0.3.37", "0.187.0")).toThrow(
+      /TN_RELEASE_ZERO_BUILD/u,
+    );
+    expect(() => validateZeroBuild(directory, "0.3.37", "0.187.0")).toThrow(problem);
+  });
+});
+
+describe("packedZeroBuild (the threenative tarball npm will serve)", () => {
+  it("extracts and verifies the packed artifact", () => {
+    const { tarball } = corePackage(BUILT);
+    const destination = makeTempDirSync("tn-release-zero-build-x-");
+    const packed = packedZeroBuild(tarball, "0.3.37", destination, "0.187.0");
+    expect(packed.verified.sha256).toBe(sha256Of(BODY));
+    expect(fs.readFileSync(path.join(packed.directory, "threenative.mjs"), "utf8")).toBe(BODY);
+  });
+
+  it("refuses a tarball without the artifact, its manifest or its notices", () => {
+    for (const missing of [
+      "dist/threenative.mjs",
+      "dist/manifest.json",
+      "dist/THIRD-PARTY-NOTICES.txt",
+    ]) {
+      const { tarball } = corePackage(
+        Object.fromEntries(Object.entries(BUILT).filter(([name]) => name !== missing)),
+      );
+      expect(() =>
+        packedZeroBuild(tarball, "0.3.37", makeTempDirSync("tn-release-zero-build-x-"), "0.187.0"),
+      ).toThrow(/TN_RELEASE_ZERO_BUILD_NOT_PACKED/u);
+    }
+  });
+});
+
+describe("qualifyZeroBuild (browser gate before publish)", () => {
+  const verified = {
+    sha256: sha256Of(BODY),
+    bytes: BODY.length,
+    version: "0.3.37",
+    three: "0.187.0",
+  };
+  const receipt = (body: unknown) => {
+    const file = path.join(makeTempDirSync("tn-release-zero-build-r-"), "report.json");
+    fs.writeFileSync(file, JSON.stringify(body));
+    return file;
+  };
+
+  it("accepts a complete four-arm report for these bytes, run locally or as a receipt", () => {
+    const good = verifiedReport(verified.sha256);
+    expect(() => qualifyZeroBuild("d", verified, { env: {}, runGate: () => good })).not.toThrow();
+    expect(() =>
+      qualifyZeroBuild("d", verified, {
+        env: { GITHUB_ACTIONS: "true", TN_ZERO_BUILD_GATE_REPORT: receipt(good) },
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["no report", undefined],
+    [
+      "a software-only diagnostic",
+      verifiedReport(sha256Of(BODY), { qualification: "diagnostic", arms: [arm("webgl2")] }),
+    ],
+    ["another artifact", verifiedReport("b".repeat(64))],
+    ["a tampered pass", verifiedReport(sha256Of(BODY), { arms: [], pass: true })],
+  ])("refuses %s", (_name, candidate) => {
+    expect(() => qualifyZeroBuild("d", verified, { env: {}, runGate: () => candidate })).toThrow(
+      /TN_RELEASE_ZERO_BUILD_GATE_RED/u,
+    );
+  });
+
+  it("makes a hosted runner bring a hardware receipt instead of passing without one", () => {
+    expect(() =>
+      qualifyZeroBuild("d", verified, {
+        env: { GITHUB_ACTIONS: "true" },
+        runGate: () => verifiedReport(verified.sha256),
+      }),
+    ).toThrow(/TN_RELEASE_ZERO_BUILD_RECEIPT_REQUIRED/u);
+    expect(() =>
+      qualifyZeroBuild("d", verified, {
+        env: { TN_ZERO_BUILD_GATE_REPORT: "/nonexistent/report.json" },
+      }),
+    ).toThrow(/TN_RELEASE_ZERO_BUILD_RECEIPT/u);
+  });
+});
+
+describe("zeroBuildPackFindings (pnpm publish:check)", () => {
+  const contents = (files: Record<string, string>) => ({
+    entries: Object.keys(files).sort(),
+    text: new Map(Object.entries(files)),
+  });
+
+  it("passes a threenative tarball that holds the verified artifact and manifest", () => {
+    expect(zeroBuildPackFindings(ARTIFACT, contents(BUILT))).toEqual([]);
+    expect(zeroBuildPackFindings({ ...ARTIFACT, name: "@threenative/ui" }, contents({}))).toEqual(
+      [],
+    );
+  });
+
+  // The core tarball is every scaffold's download and has a 4 MB budget: the artifact ships once.
+  it("passes a lean core tarball and fails one that still carries the artifact", () => {
+    expect(zeroBuildPackFindings(CORE, contents({ "dist/index.js": "" }))).toEqual([]);
+    const findings = zeroBuildPackFindings(
+      CORE,
+      contents({
+        "dist/index.js": "",
+        "dist/zero-build/threenative.mjs": BODY,
+        "dist/zero-build/manifest.json": manifest(),
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ package: "@threenative/core", severity: "fail" });
+    expect(findings[0]?.detail).toMatch(/ships in the threenative package only/u);
+  });
+
+  it.each([
+    [
+      "no artifact",
+      { "dist/threenative.mjs": undefined },
+      /threenative.mjs is not in the tarball/u,
+    ],
+    ["no manifest", { "dist/manifest.json": undefined }, /manifest.json is not in the tarball/u],
+    ["changed bytes", { "dist/threenative.mjs": `${BODY}//` }, /the packed manifest says \d+ B/u],
+    [
+      "another version",
+      { "dist/manifest.json": manifest(BODY, { version: "0.3.36" }) },
+      /says 0.3.36/u,
+    ],
+    ["no patch", { "dist/manifest.json": manifest(BODY, { threePatched: false }) }, /patch/u],
+    ["no notices", { "dist/THIRD-PARTY-NOTICES.txt": undefined }, /missing or empty/u],
+    [
+      "corrupted notices",
+      { "dist/THIRD-PARTY-NOTICES.txt": NOTICES.replace("three.js authors", "nobody") },
+      /not the file the packed manifest lists/u,
+    ],
+    [
+      "no third-party list",
+      { "dist/manifest.json": manifest(BODY, { thirdParty: [] }) },
+      /lists no bundled third-party package/u,
+    ],
+  ])("fails a threenative tarball with %s", (_name, change, problem) => {
+    const files = Object.fromEntries(
+      Object.entries({ ...BUILT, ...change }).filter(([, body]) => body !== undefined),
+    ) as Record<string, string>;
+    const findings = zeroBuildPackFindings(ARTIFACT, contents(files));
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.every((finding) => finding.severity === "fail")).toBe(true);
+    expect(findings.map((finding) => finding.detail).join("\n")).toMatch(problem);
+  });
+});
+
+describe("the release order", () => {
+  // `main` is not callable without a registry and a publish token, so the contract is its order:
+  // verify after the build, then pack, verify the packed bytes and qualify them, before the
+  // upgrade proof and the first publish.
+  const source = fs.readFileSync(path.join(import.meta.dirname, "..", "release.ts"), "utf8");
+  const main = source.slice(source.indexOf("async function main("));
+  const at = (needle: string) => {
+    const index = main.indexOf(needle);
+    expect(index, needle).toBeGreaterThan(-1);
+    return index;
+  };
+
+  it("verifies and browser-qualifies the packed Zero Build before anything is published", () => {
+    expect(at('run("pnpm", ["build"]')).toBeLessThan(
+      at("validateZeroBuild(artifactPackage.directory, core.version)"),
+    );
+    expect(at("TN_RELEASE_ZERO_BUILD_NOT_PACKED")).toBeLessThan(
+      at("validateZeroBuild(artifactPackage"),
+    );
+    expect(at("TN_RELEASE_ZERO_BUILD_VERSION_SKEW")).toBeLessThan(
+      at("validateZeroBuild(artifactPackage"),
+    );
+    expect(at("packReleaseSet(packages, packed)")).toBeLessThan(
+      at("packedZeroBuild(artifactTarball, core.version"),
+    );
+    expect(at("const artifactTarball = tarballs.threenative;")).toBeLessThan(
+      at("packedZeroBuild(artifactTarball"),
+    );
+    expect(at("packedZeroBuild(artifactTarball")).toBeLessThan(
+      at("qualifyZeroBuild(zeroBuild.directory"),
+    );
+    expect(at("qualifyZeroBuild(zeroBuild.directory")).toBeLessThan(
+      at("proveUpgradeFromLatest(packages, tarballs)"),
+    );
+    expect(at("qualifyZeroBuild(zeroBuild.directory")).toBeLessThan(at("await publishCohort("));
+  });
+
+  it("checks the Zero Build tarballs in publish:check", () => {
+    const check = fs.readFileSync(
+      path.join(import.meta.dirname, "..", "check-publish-state.ts"),
+      "utf8",
+    );
+    expect(check).toMatch(/findings\.push\(\.\.\.zeroBuildPackFindings\(item, contents\)\)/u);
+  });
+});
