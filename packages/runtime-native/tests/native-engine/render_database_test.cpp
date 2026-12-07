@@ -906,8 +906,15 @@ void backgroundRefusal() {
     CHECK(blurred.find("scene.backgroundBlurriness is 0.4") != std::string::npos);
     CHECK(blurred.find("set it to 0") != std::string::npos);
     scene.backgroundBlurriness = 0;
+    // PRD-966: a flat UVMapping image is skipped and named, as a refused mesh is (PRD-895), not thrown: a throw
+    // failed the whole start and the game showed nothing. The frame clears to the clear colour.
     sky->mapping = 300;  // UVMapping
-    const std::string unwrapped = refusal();
+    CHECK(refusal().empty());
+    RenderDatabase flat;
+    const auto& draws = flat.prepare(scene, camera, lights);
+    CHECK(std::none_of(draws.begin(), draws.end(), [](const DrawItem& item) { return item.background; }));
+    CHECK(flat.diagnostics().size() == 1);
+    const std::string unwrapped = flat.diagnostics().empty() ? std::string{} : flat.diagnostics().front();
     CHECK(unwrapped.rfind("TN_NATIVE_BACKGROUND_UNSUPPORTED", 0) == 0);
     CHECK(unwrapped.find("scene.background.mapping is 300") != std::string::npos);
     CHECK(unwrapped.find("303") != std::string::npos);
@@ -1108,9 +1115,11 @@ void presentDirect() {
     const Handle stale = renderer.gpu().createTexture(160, 120, WGPUTextureFormat_RGBA8Unorm,
                                                       WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
     WGPUTextureView staleView = wgpuTextureCreateView(renderer.gpu().texture(stale), nullptr);
+    // prepare() still refuses a blurred background (a flat one is skipped since PRD-966, so it no longer fails a frame).
     auto sky = std::make_shared<DataTexture>();
-    sky->mapping = 300;  // prepare() refuses anything but equirectangular reflection mapping
+    sky->mapping = 303;
     s.scene.backgroundTexture = sky;
+    s.scene.backgroundBlurriness = 0.4;
     bool threw = false;
     try {
         Renderer::PresentScope armed(renderer, staleView, WGPUTextureFormat_RGBA8Unorm);
@@ -1120,6 +1129,7 @@ void presentDirect() {
     }
     CHECK(threw);
     s.scene.backgroundTexture.reset();
+    s.scene.backgroundBlurriness = 0;
     database.render(renderer, s.scene, s.camera, {0.05, 0.06, 0.08, 1});
     const std::vector<uint8_t> untouched = readTexture(renderer, events, stale);
     CHECK(untouched.size() == 160 * 120 * 4 &&
