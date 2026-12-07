@@ -128,7 +128,7 @@ export class Lab extends Scene {
     if (globalThis.location?.search.includes("pool") === true)
       for (let s = 0; s < BURST_COUNT; s += 1) {
         const spark = new Mesh(sparkGeometry, sparkMaterial);
-        spark.visible = false;
+        spark.visible = false; // engine-override: pooled spark hidden until a burst shows it (not prewarm)
         spark.userData.batch = "off";
         ctx.scene.add(spark);
         pool.push(spark);
@@ -173,7 +173,7 @@ export class Lab extends Scene {
         if (age >= BURST_LIFE) {
           for (const spark of burst)
             if (pool.length === 0) spark.removeFromParent();
-            else spark.visible = false;
+            else spark.visible = false; // engine-override: return pooled spark to hidden state after burst ends (not prewarm)
           burst = [];
         }
       }
