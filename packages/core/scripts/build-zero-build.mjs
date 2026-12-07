@@ -119,6 +119,14 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
       "utf8",
     ),
   );
+  // The guide promises the engine's Three.js patch; pnpm's patchedDependencies applies it in the
+  // workspace, so an unpatched copy means a broken install, not a choice.
+  if (!readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8").includes("_tnPmremSwaps")) {
+    rmSync(outdir, { recursive: true, force: true });
+    throw new Error(
+      "TN_ZERO_BUILD_THREE_UNPATCHED: the bundled three lacks the engine patch; reinstall with pnpm.",
+    );
+  }
   const files = listFiles(outdir)
     .sort()
     .map((file) => ({
@@ -131,9 +139,7 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     version: pkg.version,
     entry: ZERO_BUILD_ENTRY,
     three: threePkg.version,
-    threePatched: readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8").includes(
-      "_tnPmremSwaps",
-    ),
+    threePatched: true,
     files,
   };
   writeFileSync(path.join(outdir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
