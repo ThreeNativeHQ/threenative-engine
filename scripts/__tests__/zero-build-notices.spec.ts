@@ -64,7 +64,7 @@ describe("bundledThirdParty (from the build's input graph)", () => {
   });
 
   it("stops the build when a bundled package ships no license file, or an empty one", () => {
-    for (const files of [{}, { LICENSE: "  \n" }]) {
+    for (const files of [{}, { LICENSE: "  \n" }] as Record<string, string>[]) {
       const bare = tree({
         "node_modules/bare": { pkg: { name: "bare", version: "1.0.0" }, files },
       });
