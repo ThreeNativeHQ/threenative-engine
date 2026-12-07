@@ -695,6 +695,23 @@ export function qualifyZeroBuild(
   );
 }
 
+/**
+ * PRD-967: the engine folder exactly as npm will serve it, extracted from the packed `threenative`
+ * tarball into `destination`. A tarball without `dist/engine/` refuses the release.
+ */
+export function packedEngineFolder(tarball: string, destination: string): string {
+  try {
+    execFileSync("tar", ["-xzf", tarball, "-C", destination, "package/dist/engine"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    throw new Error(
+      `TN_RELEASE_ENGINE_NOT_PACKED: ${tarball} does not hold package/dist/engine. Nothing was published.`,
+    );
+  }
+  return path.join(destination, "package", "dist", "engine");
+}
+
 /** What keeps an engine page gate report from qualifying this folder; empty means it does. */
 export function enginePageReportProblems(report: unknown, folder: string): string[] {
   const manifest = fs.readFileSync(path.join(folder, "manifest.json"));
@@ -1027,7 +1044,7 @@ async function main(args: readonly string[]): Promise<void> {
         );
       else {
         qualifyZeroBuild(zeroBuild.directory, zeroBuild.verified);
-        qualifyEnginePage(path.join(zeroBuild.directory, "engine"));
+        qualifyEnginePage(packedEngineFolder(artifactTarball, packed));
       }
     }
     // `--dry-run` stops at the pack: the upgrade proof needs the registry `latest` and a browser
