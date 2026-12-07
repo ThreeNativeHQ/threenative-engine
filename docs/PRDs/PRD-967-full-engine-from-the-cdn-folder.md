@@ -91,8 +91,11 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
 - [ ] (original wording) `zero-build:gate --engine` serves the packed folder from a second origin. It runs the minimal
   template's scenarios on the single file and on the generated project, and fails unless both pass
   the same set. It also covers `file://` and an iframe.
-- [ ] RED/GREEN: the gate fails on a folder without the engine `.wasm`, and on a page whose import
-  map points at a missing entry.
+- [x] RED/GREEN: the gate fails (exit 1) on a folder without the engine `.wasm` (page: `RuntimeError:
+  Aborted`) and on an import map entry that points at a missing file (the script load fails); the
+  built folder passes 8/8. Evidence `prd967-evidence/red-nowasm/`, `red-map/`, `gate-1/`.
+- [ ] Honest failure on the generated page: those broken pages show nothing to a player. The page
+  writer should add the Zero Build guide's status line (done-when 3) before phase 3 publishes it.
 
 ### Phase 3: release and docs
 
