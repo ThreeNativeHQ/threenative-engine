@@ -57,8 +57,15 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
   It is generated from `engine-src/*.js` at build time, so it cannot drift from the entries.
 - [ ] `dist/manifest.json` lists every engine file with its bytes and sha256. The publish check
   refuses a tarball whose files differ from the manifest.
+- [ ] Third-party notices for the folder, before anything is packed (the 0.3.37 review rejected a
+  tarball over missing upstream notices). The folder bundles Three.js and its Draco and Basis
+  decoders, zustand, three-mesh-bvh and the Wasm engine. The Wasm statically links the C/C++ and
+  Rust dependencies pinned in `packages/runtime-native/native-deps.lock.json`. Generate
+  `dist/engine/THIRD-PARTY-NOTICES.txt` from the real graph: the Vite bundle's module ids for the
+  JavaScript, and `scripts/generate-native-sbom.mjs`'s license inventory for the Wasm. Add a
+  fail-closed check like `noticeProblems`, with a RED/GREEN test.
 - [ ] Budget: a `threenative` tarball budget in `scripts/check-budgets.ts`, sized from the measured
-  folder. Core's 4 MB budget is unchanged.
+  folder (about 3.6 MB gzip today). Core's 4 MB budget is unchanged.
 
 ### Phase 2: the page and the gate
 
