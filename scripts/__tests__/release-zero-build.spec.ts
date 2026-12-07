@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
+import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import { type IPublishPackage, zeroBuildPackFindings } from "../check-publish-state.js";
 import { packedZeroBuild, qualifyZeroBuild, validateZeroBuild } from "../release.js";
@@ -22,14 +22,35 @@ const ARTIFACT: IPublishPackage = {
 };
 const CORE: IPublishPackage = { ...ARTIFACT, name: "@threenative/core" };
 
-function manifest(body = BODY, extra: Record<string, unknown> = {}): string {
+const THREE_LICENSE = "The MIT License\n\nCopyright © 2010-2026 three.js authors";
+const NOTICES = renderNotices("0.3.37", [
+  { name: "three", version: "0.187.0", license: "MIT", text: THREE_LICENSE },
+]);
+
+function manifest(body = BODY, extra: Record<string, unknown> = {}, notices = NOTICES): string {
   return JSON.stringify({
     name: "threenative-zero-build",
     version: "0.3.37",
     entry: "threenative.mjs",
     three: "0.187.0",
     threePatched: true,
-    files: [{ path: "threenative.mjs", bytes: Buffer.byteLength(body), sha256: sha256Of(body) }],
+    files: [
+      {
+        path: "THIRD-PARTY-NOTICES.txt",
+        bytes: Buffer.byteLength(notices),
+        sha256: sha256Of(notices),
+      },
+      { path: "threenative.mjs", bytes: Buffer.byteLength(body), sha256: sha256Of(body) },
+    ],
+    thirdParty: [
+      {
+        name: "three",
+        version: "0.187.0",
+        license: "MIT",
+        licenseFiles: ["LICENSE"],
+        sha256: sha256Of(THREE_LICENSE),
+      },
+    ],
     ...extra,
   });
 }
@@ -52,6 +73,7 @@ const BUILT = {
   "dist/index.js": "export {};\n",
   "dist/threenative.mjs": BODY,
   "dist/manifest.json": manifest(),
+  "dist/THIRD-PARTY-NOTICES.txt": NOTICES,
 };
 const verifiedReport = (sha256: string, overrides: Record<string, unknown> = {}) => {
   const base = report({ version: "0.3.37", expected: { sha256 } });
@@ -86,6 +108,34 @@ describe("validateZeroBuild (after the release build)", () => {
       /expected 0.3.37/u,
     ],
     ["no patch", { "dist/threenative.mjs": "x", "dist/manifest.json": manifest("x") }, /patch/u],
+    // The bundled third-party license notices ship whole, or the release stops.
+    ["missing notices", { "dist/THIRD-PARTY-NOTICES.txt": undefined }, /missing or empty/u],
+    [
+      "empty notices",
+      { "dist/THIRD-PARTY-NOTICES.txt": "", "dist/manifest.json": manifest(BODY, {}, "") },
+      /missing or empty/u,
+    ],
+    [
+      "notices that differ from the manifest's",
+      { "dist/THIRD-PARTY-NOTICES.txt": NOTICES.replace("three.js authors", "nobody") },
+      /not the file the manifest lists/u,
+    ],
+    [
+      "a corrupted license text the manifest also claims",
+      (() => {
+        const bad = NOTICES.replace("three.js authors", "nobody");
+        return {
+          "dist/THIRD-PARTY-NOTICES.txt": bad,
+          "dist/manifest.json": manifest(BODY, {}, bad),
+        };
+      })(),
+      /changed the license text of three/u,
+    ],
+    [
+      "a manifest without its third-party list",
+      { "dist/manifest.json": manifest(BODY, { thirdParty: undefined }) },
+      /lists no bundled third-party package/u,
+    ],
   ])("refuses %s", (_name, change, problem) => {
     const files = Object.fromEntries(
       Object.entries({ ...BUILT, ...change }).filter(([, body]) => body !== undefined),
@@ -107,8 +157,12 @@ describe("packedZeroBuild (the threenative tarball npm will serve)", () => {
     expect(fs.readFileSync(path.join(packed.directory, "threenative.mjs"), "utf8")).toBe(BODY);
   });
 
-  it("refuses a tarball without the artifact or its manifest", () => {
-    for (const missing of ["dist/threenative.mjs", "dist/manifest.json"]) {
+  it("refuses a tarball without the artifact, its manifest or its notices", () => {
+    for (const missing of [
+      "dist/threenative.mjs",
+      "dist/manifest.json",
+      "dist/THIRD-PARTY-NOTICES.txt",
+    ]) {
       const { tarball } = corePackage(
         Object.fromEntries(Object.entries(BUILT).filter(([name]) => name !== missing)),
       );
@@ -214,6 +268,17 @@ describe("zeroBuildPackFindings (pnpm publish:check)", () => {
       /says 0.3.36/u,
     ],
     ["no patch", { "dist/manifest.json": manifest(BODY, { threePatched: false }) }, /patch/u],
+    ["no notices", { "dist/THIRD-PARTY-NOTICES.txt": undefined }, /missing or empty/u],
+    [
+      "corrupted notices",
+      { "dist/THIRD-PARTY-NOTICES.txt": NOTICES.replace("three.js authors", "nobody") },
+      /not the file the packed manifest lists/u,
+    ],
+    [
+      "no third-party list",
+      { "dist/manifest.json": manifest(BODY, { thirdParty: [] }) },
+      /lists no bundled third-party package/u,
+    ],
   ])("fails a threenative tarball with %s", (_name, change, problem) => {
     const files = Object.fromEntries(
       Object.entries({ ...BUILT, ...change }).filter(([, body]) => body !== undefined),

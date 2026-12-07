@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
+import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
 import {
   ALL_MODES,
   FAILURE_PROBES,
@@ -325,7 +325,12 @@ function artifactDir(
   manifest: Record<string, unknown> = {},
 ) {
   const dir = temp();
+  const license = "MIT License\n\nCopyright © 2010-2026 three.js authors";
+  const notices = renderNotices("0.3.37", [
+    { name: "three", version: "0.187.0", license: "MIT", text: license },
+  ]);
   writeFileSync(path.join(dir, "threenative.mjs"), body);
+  writeFileSync(path.join(dir, "THIRD-PARTY-NOTICES.txt"), notices);
   writeFileSync(
     path.join(dir, "manifest.json"),
     JSON.stringify({
@@ -334,7 +339,23 @@ function artifactDir(
       entry: "threenative.mjs",
       three: "0.187.0",
       threePatched: true,
-      files: [{ path: "threenative.mjs", bytes: Buffer.byteLength(body), sha256: sha256Of(body) }],
+      files: [
+        {
+          path: "THIRD-PARTY-NOTICES.txt",
+          bytes: Buffer.byteLength(notices),
+          sha256: sha256Of(notices),
+        },
+        { path: "threenative.mjs", bytes: Buffer.byteLength(body), sha256: sha256Of(body) },
+      ],
+      thirdParty: [
+        {
+          name: "three",
+          version: "0.187.0",
+          license: "MIT",
+          licenseFiles: ["LICENSE"],
+          sha256: sha256Of(license),
+        },
+      ],
       ...manifest,
     }),
   );
@@ -358,11 +379,12 @@ describe("Zero Build staging", () => {
     expect(plan.map((object) => [object.key, object.immutable])).toEqual([
       ["0.3.37/threenative.mjs", true],
       ["0.3.37/manifest.json", true],
+      ["0.3.37/THIRD-PARTY-NOTICES.txt", true],
       ["latest/threenative.mjs", false],
       ["latest/version.json", false],
     ]);
     expect(plan[0]?.sha256).toBe(verified.sha256);
-    expect(readFileSync(plan[2]?.file ?? "", "utf8")).toBe(
+    expect(readFileSync(plan[3]?.file ?? "", "utf8")).toBe(
       'export * from "../0.3.37/threenative.mjs";\n',
     );
   });

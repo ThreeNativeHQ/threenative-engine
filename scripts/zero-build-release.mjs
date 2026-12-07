@@ -41,6 +41,7 @@ import {
   ZERO_BUILD_DIR,
   ZERO_BUILD_ENTRY,
   ZERO_BUILD_MANIFEST,
+  ZERO_BUILD_NOTICES,
   artifactVersion,
   installedThreeVersion,
   sha256Of,
@@ -104,6 +105,7 @@ export function releasePlan(version, stageDir = STAGE_DIR) {
   return [
     object(`${version}/${ZERO_BUILD_ENTRY}`, JS, true),
     object(`${version}/${ZERO_BUILD_MANIFEST}`, JSON_TYPE, true),
+    object(`${version}/${ZERO_BUILD_NOTICES}`, "text/plain; charset=utf-8", true),
     object(`latest/${ZERO_BUILD_ENTRY}`, JS, false),
     object("latest/version.json", JSON_TYPE, false),
   ];
@@ -124,7 +126,7 @@ export function stage({
   rmSync(stageDir, { recursive: true, force: true });
   mkdirSync(path.join(stageDir, version), { recursive: true });
   mkdirSync(path.join(stageDir, "latest"), { recursive: true });
-  for (const name of [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST])
+  for (const name of [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST, ZERO_BUILD_NOTICES])
     copyFileSync(path.join(artifactDir, name), path.join(stageDir, version, name));
   // A re-export keeps one module instance per version: a page that imports `latest` and one that
   // imports the version it resolves to share the same `THREE`.

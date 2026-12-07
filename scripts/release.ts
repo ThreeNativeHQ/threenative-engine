@@ -31,6 +31,7 @@ import {
   type IVerifiedZeroBuild,
   ZERO_BUILD_ENTRY,
   ZERO_BUILD_MANIFEST,
+  ZERO_BUILD_NOTICES,
   installedThreeVersion,
   verifyZeroBuildArtifact,
 } from "../packages/core/scripts/build-zero-build.mjs";
@@ -602,8 +603,8 @@ export function validateZeroBuild(
 
 /**
  * The Zero Build exactly as npm will serve it: extracts `dist/` from the packed `threenative`
- * tarball into `destination` and verifies those bytes. A tarball without the artifact or its
- * manifest refuses the release.
+ * tarball into `destination` and verifies those bytes. A tarball without the artifact, its
+ * manifest or its third-party notices refuses the release.
  */
 export function packedZeroBuild(
   tarball: string,
@@ -611,7 +612,9 @@ export function packedZeroBuild(
   destination: string,
   three: string = installedThreeVersion(),
 ): { readonly directory: string; readonly verified: IVerifiedZeroBuild } {
-  const members = [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST].map((name) => `package/dist/${name}`);
+  const members = [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST, ZERO_BUILD_NOTICES].map(
+    (name) => `package/dist/${name}`,
+  );
   try {
     execFileSync("tar", ["-xzf", tarball, "-C", destination, ...members], {
       stdio: ["ignore", "pipe", "pipe"],

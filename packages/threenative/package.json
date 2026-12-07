@@ -24,7 +24,13 @@
     "directory": "packages/threenative"
   },
   "type": "module",
-  "files": ["dist/threenative.mjs", "dist/manifest.json", "README.md", "LICENSE"],
+  "files": [
+    "dist/threenative.mjs",
+    "dist/manifest.json",
+    "dist/THIRD-PARTY-NOTICES.txt",
+    "README.md",
+    "LICENSE"
+  ],
   "module": "./dist/threenative.mjs",
   "jsdelivr": "./dist/threenative.mjs",
   "unpkg": "./dist/threenative.mjs",

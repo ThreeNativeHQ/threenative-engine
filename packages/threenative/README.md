@@ -67,4 +67,8 @@ engine, core subpaths such as `@threenative/core/playtest`, or the MCP servers. 
   [threenative.com/llms.txt](https://threenative.com/llms.txt).
 - [Agent instructions](https://threenative.com/docs/agents/) has the rules and the server commands.
 
-MIT license.
+## License
+
+MIT. The module also bundles third-party packages, Three.js among them. Their names, versions and
+full license texts are in [`dist/THIRD-PARTY-NOTICES.txt`](./dist/THIRD-PARTY-NOTICES.txt), which ships
+in this package beside `threenative.mjs`.

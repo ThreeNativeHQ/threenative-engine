@@ -19,7 +19,9 @@
 //
 // The build fails closed: a Node-only input (an MCP server, a `node:` module), a second copy of the
 // Three.js core or a missing export stops it. `manifest.json` records every file with its size and
-// sha256 for the release staging step (`scripts/zero-build-release.mjs`).
+// sha256 for the release staging step (`scripts/zero-build-release.mjs`). `THIRD-PARTY-NOTICES.txt`
+// holds the name, version and full license text of every third-party package the build's own input
+// graph bundles; a bundled package without a license file stops the build.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
@@ -34,6 +36,8 @@ export const ARTIFACT_PACKAGE_NAME = "threenative";
 export const ZERO_BUILD_DIR = path.join(ARTIFACT_PACKAGE_ROOT, "dist");
 export const ZERO_BUILD_ENTRY = "threenative.mjs";
 export const ZERO_BUILD_MANIFEST = "manifest.json";
+/** The bundled third-party packages' names, versions and full license texts, packed beside the artifact. */
+export const ZERO_BUILD_NOTICES = "THIRD-PARTY-NOTICES.txt";
 /** A string the engine's Three.js patch adds; its absence means stock three was bundled. */
 export const THREE_PATCH_MARKER = "_tnPmremSwaps";
 const THREE_CORE = /node_modules\/three\/build\/three\.core(\.min)?\.js$/u;
@@ -73,6 +77,126 @@ export function graphViolations(inputs) {
 }
 
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+const LICENSE_FILE = /^(?:licen[cs]e|copying)(?:[.-][a-z0-9.-]+)?$/iu;
+const NOTICE_RULE = "=".repeat(72);
+const normalizeLicense = (text) => text.replace(/\r\n?/gu, "\n").trimEnd();
+
+/**
+ * The third-party packages one build bundles, from its own input graph (`metafile.inputs`): every
+ * input under a `node_modules/<name>` folder names that package. Each one's `package.json` and the
+ * license file it ships are read from disk; a package without a readable, non-empty license file
+ * stops the build, so a new bundled dependency cannot ship unattributed. `cwd` is the folder the
+ * input paths are relative to (esbuild's working directory). Sorted by name, then version.
+ */
+export function bundledThirdParty(inputs, cwd = process.cwd()) {
+  const roots = new Set();
+  for (const input of Object.keys(inputs)) {
+    const at = input.lastIndexOf("node_modules/");
+    if (at < 0) continue;
+    const [scope, name] = input.slice(at + "node_modules/".length).split("/");
+    roots.add(
+      input.slice(
+        0,
+        at + "node_modules/".length + (scope.startsWith("@") ? `${scope}/${name}` : scope).length,
+      ),
+    );
+  }
+  const packages = new Map();
+  for (const root of roots) {
+    const dir = path.resolve(cwd, root);
+    let pkg;
+    try {
+      pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+    } catch {
+      throw new Error(
+        `TN_ZERO_BUILD_NOTICE_MISSING: ${root} is bundled but has no readable package.json.`,
+      );
+    }
+    const files = readdirSync(dir)
+      .filter((name) => LICENSE_FILE.test(name))
+      .sort();
+    const text = files
+      .map((name) => normalizeLicense(readFileSync(path.join(dir, name), "utf8")))
+      .filter((body) => body.trim().length > 0)
+      .join("\n\n");
+    if (text.length === 0)
+      throw new Error(
+        `TN_ZERO_BUILD_NOTICE_MISSING: ${pkg.name}@${pkg.version} is bundled into ${ZERO_BUILD_ENTRY} but ships no non-empty license file in ${dir}.`,
+      );
+    const license = typeof pkg.license === "string" ? pkg.license : "UNKNOWN";
+    packages.set(`${pkg.name}@${pkg.version}`, {
+      name: pkg.name,
+      version: pkg.version,
+      license,
+      licenseFiles: files,
+      text,
+    });
+  }
+  return [...packages.values()].sort((a, b) =>
+    a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name),
+  );
+}
+
+const noticeHeading = (item) => `${item.name}@${item.version} (${item.license})`;
+
+/** The notices file for `version`: deterministic for the same graph and installed license files. */
+export function renderNotices(version, packages) {
+  const sections = packages.map((item) =>
+    [NOTICE_RULE, noticeHeading(item), NOTICE_RULE, "", item.text, ""].join("\n"),
+  );
+  return [
+    `Third-party notices for threenative ${version}`,
+    "",
+    `${ZERO_BUILD_ENTRY} bundles the packages below. Each section gives the package name, its version`,
+    "and the full text of the license file that the installed package ships. Legal comments from the",
+    `bundled sources are also kept at the end of ${ZERO_BUILD_ENTRY}.`,
+    "",
+    ...sections,
+  ].join("\n");
+}
+
+/** Sections of a notices file, as heading -> license text. */
+function parseNotices(text) {
+  const sections = new Map();
+  const parts = text.split(`${NOTICE_RULE}\n`);
+  for (let i = 1; i + 1 < parts.length; i += 2)
+    sections.set(parts[i].trimEnd(), parts[i + 1].replace(/^\n/u, "").trimEnd());
+  return sections;
+}
+
+/**
+ * What is wrong with a notices file against its manifest, as messages; empty means it is whole.
+ * The manifest's `thirdParty` must list the bundled Three.js (the artifact exports it as `THREE`),
+ * and the file must hold exactly the listed sections, each non-empty with the recorded sha256.
+ */
+export function noticeProblems(manifest, noticesText) {
+  const problems = [];
+  const listed = Array.isArray(manifest?.thirdParty) ? manifest.thirdParty : undefined;
+  if (listed === undefined || listed.length === 0)
+    return ["the manifest lists no bundled third-party package (thirdParty)"];
+  if (noticesText === undefined || noticesText.trim().length === 0)
+    return [`${ZERO_BUILD_NOTICES} is missing or empty`];
+  if (!listed.some((item) => item?.name === "three" && item?.version === manifest.three))
+    problems.push(`the manifest's thirdParty omits the bundled three@${manifest.three}`);
+  const sections = parseNotices(noticesText);
+  const expected = new Set(listed.map((item) => noticeHeading(item)));
+  for (const item of listed) {
+    const body = sections.get(noticeHeading(item));
+    if (body === undefined)
+      problems.push(`${ZERO_BUILD_NOTICES} has no section for ${noticeHeading(item)}`);
+    else if (body.trim().length === 0)
+      problems.push(`${ZERO_BUILD_NOTICES} has an empty license for ${item.name}`);
+    else if (sha256Of(body) !== item.sha256)
+      problems.push(
+        `${ZERO_BUILD_NOTICES} changed the license text of ${item.name} (sha256 ${sha256Of(body)}, manifest ${item.sha256})`,
+      );
+  }
+  for (const heading of sections.keys())
+    if (!expected.has(heading))
+      problems.push(`${ZERO_BUILD_NOTICES} has a section the manifest does not list: ${heading}`);
+  return problems;
+}
 const sha256 = (file) => sha256Of(readFileSync(file));
 
 /** The version of the `three` this package resolves: the copy the artifact bundles. */
@@ -143,6 +267,14 @@ export function verifyZeroBuildArtifact(dir, expected = {}) {
   if (!bytes.includes(THREE_PATCH_MARKER)) problems.push("the artifact lacks the Three.js patch");
   if (expected.sha256 !== undefined && sha256 !== expected.sha256)
     problems.push(`sha256 ${sha256}, expected ${expected.sha256}`);
+  const noticesFile = path.join(dir, ZERO_BUILD_NOTICES);
+  const notices = existsSync(noticesFile) ? readFileSync(noticesFile) : undefined;
+  const noticesEntry = Array.isArray(manifest.files)
+    ? manifest.files.find((file) => file?.path === ZERO_BUILD_NOTICES)
+    : undefined;
+  if (notices !== undefined && noticesEntry?.sha256 !== sha256Of(notices))
+    problems.push(`${ZERO_BUILD_NOTICES} on disk is not the file the manifest lists`);
+  problems.push(...noticeProblems(manifest, notices?.toString("utf8")));
   if (problems.length > 0) throw new Error(`TN_ZERO_BUILD_VERIFY: ${problems.join("; ")}`);
   return { sha256, bytes: bytes.length, version: manifest.version, three: manifest.three };
 }
@@ -209,6 +341,8 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
       "TN_ZERO_BUILD_THREE_UNPATCHED: the bundled three lacks the engine patch; reinstall with pnpm.",
     );
   }
+  const thirdParty = bundledThirdParty(result.metafile.inputs);
+  writeFileSync(path.join(outdir, ZERO_BUILD_NOTICES), renderNotices(version, thirdParty));
   const files = listFiles(outdir)
     .sort()
     .map((file) => ({
@@ -223,6 +357,13 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     three: threePkg.version,
     threePatched: true,
     files,
+    thirdParty: thirdParty.map(({ name, version: v, license, licenseFiles, text }) => ({
+      name,
+      version: v,
+      license,
+      licenseFiles,
+      sha256: sha256Of(text),
+    })),
   };
   writeFileSync(path.join(outdir, ZERO_BUILD_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   verifyZeroBuildArtifact(outdir, { version, three: threePkg.version });

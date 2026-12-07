@@ -32,6 +32,11 @@ const { platformKey, releaseManifestUrl } = (await import(
   readonly platformKey: (platform?: string, arch?: string) => string;
   readonly releaseManifestUrl: (version?: string) => string;
 };
+import {
+  noticeProblems,
+  sha256Of,
+  ZERO_BUILD_NOTICES,
+} from "../packages/core/scripts/build-zero-build.mjs";
 import { rangeFloor } from "./version-range.js";
 import { publicWorkspacePackages, workspacePackages } from "./workspace-packages.js";
 
@@ -818,6 +823,12 @@ export function zeroBuildPackFindings(
       problems.push(
         `the packed artifact is ${bytes.length} B sha256 ${sha256}, the packed manifest says ${String(entry?.bytes)} B ${String(entry?.sha256)}`,
       );
+    // The artifact bundles third-party code, so its license notices must ship with it, whole.
+    const notices = contents.text.get(`dist/${ZERO_BUILD_NOTICES}`);
+    const noticesEntry = manifest.files?.find((file) => file.path === ZERO_BUILD_NOTICES);
+    if (notices !== undefined && noticesEntry?.sha256 !== sha256Of(notices))
+      problems.push(`dist/${ZERO_BUILD_NOTICES} is not the file the packed manifest lists`);
+    problems.push(...noticeProblems(manifest, notices));
   }
   return problems.map((problem) => ({
     detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter threenative build\` before packing.`,

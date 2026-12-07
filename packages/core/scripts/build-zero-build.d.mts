@@ -9,7 +9,25 @@ export interface IZeroBuildManifest {
   three: string;
   threePatched: boolean;
   files: { path: string; bytes: number; sha256: string }[];
+  thirdParty: IZeroBuildThirdParty[];
 }
+export interface IZeroBuildThirdParty {
+  name: string;
+  version: string;
+  license: string;
+  licenseFiles: string[];
+  sha256: string;
+}
+export declare const ZERO_BUILD_NOTICES: string;
+export declare function bundledThirdParty(
+  inputs: Record<string, unknown>,
+  cwd?: string,
+): (Omit<IZeroBuildThirdParty, "sha256"> & { text: string })[];
+export declare function renderNotices(
+  version: string,
+  packages: readonly { name: string; version: string; license: string; text: string }[],
+): string;
+export declare function noticeProblems(manifest: unknown, noticesText: string | undefined): string[];
 export declare function buildZeroBuild(options?: { outdir?: string }): Promise<IZeroBuildManifest>;
 export declare const ZERO_BUILD_MANIFEST: string;
 export declare const THREE_PATCH_MARKER: string;
