@@ -111,6 +111,17 @@ export class Lab extends Scene {
     const sparkMaterial = new MeshStandardMaterial({ color: 0xffd27a, roughness: 0.4 });
     let burst: Mesh[] = [];
     let burstBorn = 0;
+    // `?pool`: the fix the hitch bound asks for. The sparks are built once, hidden, opted out of
+    // batching (they move), and a burst shows them instead of creating meshes mid-game.
+    const pool: Mesh[] = [];
+    if (globalThis.location?.search.includes("pool") === true)
+      for (let s = 0; s < BURST_COUNT; s += 1) {
+        const spark = new Mesh(sparkGeometry, sparkMaterial);
+        spark.visible = false;
+        spark.userData.batch = "off";
+        ctx.scene.add(spark);
+        pool.push(spark);
+      }
     let tick = 0;
     const lab = (globalThis as { __hitchLab?: { tick: number } }).__hitchLab;
 
@@ -130,9 +141,10 @@ export class Lab extends Scene {
         burstBorn = tick;
         for (let s = 0; s < BURST_COUNT; s += 1) {
           // A careless game: a new Mesh per spark, shared geometry and material.
-          const spark = new Mesh(sparkGeometry, sparkMaterial);
+          const spark = pool[s] ?? new Mesh(sparkGeometry, sparkMaterial);
           spark.position.set(Math.cos(s) * 2, 1, 10 + Math.sin(s) * 2);
-          ctx.scene.add(spark);
+          if (pool.length === 0) ctx.scene.add(spark);
+          else spark.visible = true;
           burst.push(spark);
         }
       }
@@ -144,7 +156,9 @@ export class Lab extends Scene {
           spark.position.y = 1 + age * 0.12 - age * age * 0.002;
         }
         if (age >= BURST_LIFE) {
-          for (const spark of burst) spark.removeFromParent();
+          for (const spark of burst)
+            if (pool.length === 0) spark.removeFromParent();
+            else spark.visible = false;
           burst = [];
         }
       }

@@ -784,7 +784,7 @@ describe("AutoBatch state changes stay cheap", () => {
     return { limbs, meshes, root };
   }
 
-  it("gives a character back whole, once, when its first limb moves, and keeps the town merged", () => {
+  it("marks a character dynamic when its first limb moves, and hands it back a few meshes a frame", () => {
     const scene = new Scene();
     const level = new Group();
     scene.add(level);
@@ -794,25 +794,37 @@ describe("AutoBatch state changes stay cheap", () => {
     const batch = new AutoBatch(scene, { report: (line) => lines.push(line), settleFrames: 3 });
     run(batch, 8);
     expect(batch.census.meshes).toBe(80 + kid.meshes.length);
-    // Limbs start one by one, as an idle pose blends into a walk.
+    const back = () => kid.meshes.filter((mesh) => drawn(mesh) && !isAutoBatchSource(mesh)).length;
+    // Limbs start one by one, as an idle pose blends into a walk. The moved limb is back that frame.
     rotateFrameEvents(true);
     (kid.limbs[0] as Group).rotation.x = 0.3;
     batch.update();
-    expect(kid.meshes.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    const limb0 = kid.meshes.filter((mesh) => mesh.parent === kid.limbs[0]);
+    expect(limb0.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    expect(back()).toBe(9);
     // The frame's hitch line can name it: the cause, and how many meshes came back.
     rotateFrameEvents(true);
     const noted = previousFrameEvents();
     expect(noted.causes.slice(0, noted.count)).toEqual(["autoBatch.giveBack"]);
-    expect(noted.objects[0]).toBe(kid.meshes.length);
-    (kid.limbs[1] as Group).rotation.x = 0.3;
+    expect(noted.objects[0]).toBe(9);
+    // The still rest follows at most eight a frame; a limb that moves meanwhile is back at once.
     batch.update();
+    expect(back()).toBe(17);
+    (kid.limbs[3] as Group).rotation.x = 0.3;
+    batch.update();
+    const limb3 = kid.meshes.filter((mesh) => mesh.parent === kid.limbs[3]);
+    expect(limb3.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    run(batch, 4);
+    expect(back()).toBe(kid.meshes.length);
     kid.root.position.z = 2;
     run(batch, 20);
-    const restored = lines.filter((line) => line.includes('"event":"restored"'));
-    expect(restored).toHaveLength(1);
-    expect(JSON.parse(String(restored[0]).slice(AUTO_BATCH_MARKER.length + 1)).given).toBe(
-      kid.meshes.length,
-    );
+    const given = lines
+      .filter((line) => line.includes('"event":"restored"'))
+      .map((line) => JSON.parse(line.slice(AUTO_BATCH_MARKER.length + 1)).given as number);
+    // Every mesh came back exactly once, in a handful of frames, and none was merged in between.
+    expect(given.reduce((sum, count) => sum + count, 0)).toBe(kid.meshes.length);
+    expect(given.length).toBeLessThanOrEqual(6);
+    expect(Math.max(...given)).toBeLessThanOrEqual(9 + 9);
     expect(houses.every((house) => isAutoBatchSource(house))).toBe(true);
     // Never merged again, however long it then stands still.
     run(batch, 40);

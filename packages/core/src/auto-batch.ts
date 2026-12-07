@@ -61,14 +61,19 @@ const SETTLE_FRAMES = 3;
 /**
  * Most merged meshes one object may hold and still go back to the game whole. When a group inside an
  * object moves (a limb, a wheel, the object's own root), the highest ancestor holding at most this
- * many merged meshes comes back at once and never merges again: six characters whose limbs started
- * one by one came back in 26 slices over 26 frames, each paying the give-back's fixed cost. A bigger
- * ancestor is a level container, and only the moved group comes back. A single mesh that moves comes
- * back alone, so one prop moving in a merged town does not unmerge its neighbours.
+ * many merged meshes is marked dynamic and never merges again: the moved group comes back that frame
+ * and the rest of the object follows {@link STAGED_PER_FRAME} meshes a frame (sooner if it moves).
+ * Six characters whose limbs started one by one were given back and re-merged in 26 slices; handing
+ * a whole character back in one frame instead drew 38 meshes for the first time at once, a 100 ms
+ * present on WebGPU. A bigger ancestor is a level container, and only the moved group comes back. A
+ * single mesh that moves comes back alone, so one prop moving in a merged town keeps its neighbours.
  * ponytail: a size cap, not knowledge of what moves together; BatchedMesh per-member matrices remove
  * the guess once the owned engine draws a BatchedMesh without rebuilding it on every setMatrixAt.
  */
 const UNIT_MAX_MESHES = 64;
+
+/** Still meshes of a dynamic object handed back per frame: the first-draw cost spread, not stacked. */
+const STAGED_PER_FRAME = 8;
 
 /**
  * Milliseconds a frame may spend checking merged sources for changes, in the default `"spread"`
@@ -469,6 +474,8 @@ export class AutoBatch {
   #lastTick: number | undefined;
   /** Sources given back this frame whose merged triangles still need collapsing, per group. */
   readonly #collapsing = new Map<IGroup, IRecord[]>();
+  /** Still sources of objects marked dynamic, handed back {@link STAGED_PER_FRAME} a frame. */
+  #staged: IRecord[] = [];
   #known = Number.NaN;
   #seen = 0;
   #frames = 0;
@@ -612,6 +619,7 @@ export class AutoBatch {
     for (const record of this.#records) if (!record.out) this.#giveBack(record);
     // Every group lost its last source and was disposed: nothing is left to collapse.
     this.#collapsing.clear();
+    this.#staged = [];
     this.#records = [];
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;
@@ -845,7 +853,8 @@ export class AutoBatch {
   #verify(): void {
     if (this.#records.length === 0) return;
     const started = performance.now();
-    let given = this.#checkAncestors();
+    let given = this.#drainStaged();
+    given += this.#checkAncestors();
     given += this.#checkSources(started);
     this.#guardMs += performance.now() - started;
     this.#guardFrames += 1;
@@ -883,9 +892,31 @@ export class AutoBatch {
     return unit;
   }
 
-  /** An ancestor moved: its whole unit goes back to the game, once, and never merges again. */
+  /**
+   * An ancestor moved: it comes back now, and its unit is marked dynamic. The unit never merges
+   * again, and its still meshes are staged, so the next frames hand them back a few at a time.
+   */
   #giveBackUnit(node: Object3D): number {
-    return this.#giveBackUnder(this.#unitOf(node));
+    const unit = this.#unitOf(node);
+    const given = this.#giveBackUnder(node);
+    const entry = unit === node ? undefined : this.#ancestors.get(unit);
+    if (entry !== undefined && !this.#excluded.has(unit)) {
+      this.#excluded.add(unit);
+      for (const record of entry.records) if (!record.out) this.#staged.push(record);
+    }
+    return given;
+  }
+
+  /** Hands back the next {@link STAGED_PER_FRAME} staged sources the guard has not already returned. */
+  #drainStaged(): number {
+    let given = 0;
+    while (given < STAGED_PER_FRAME && this.#staged.length > 0) {
+      const record = this.#staged.shift() as IRecord;
+      if (record.out) continue;
+      this.#giveBack(record);
+      given += 1;
+    }
+    return given;
   }
 
   /** Every frame, because there are few ancestors and one moved parent changes thousands of sources. */

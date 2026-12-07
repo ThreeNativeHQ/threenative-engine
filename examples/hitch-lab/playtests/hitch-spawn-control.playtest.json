@@ -1,0 +1,28 @@
+{
+  "name": "hitch-spawn-control",
+  "schemaVersion": 1,
+  "subject": "negative control, expected to FAIL: each burst creates 240 meshes mid-game, and maxFrameSpikeRatio must name the spawn frame; the pooled scenario is the passing twin",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 60,
+  "artifacts": {
+    "screenshots": false,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "gameplay",
+      "waitTicks": 900,
+      "release": true
+    }
+  ],
+  "assert": {
+    "performance": {
+      "maxFrameSpikeRatio": 2.5
+    }
+  }
+}
