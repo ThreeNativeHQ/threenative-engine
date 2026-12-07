@@ -22,6 +22,7 @@ import {
 import { Registry } from "../src/entities.js";
 import { markStreamedGeometry, upgradeStreamedGeometry } from "../src/model-lod.js";
 import { ScenePicker } from "../src/picking.js";
+import { previousFrameEvents, rotateFrameEvents } from "../src/profiling/frame-events.js";
 import { type IViewportSize, Viewport } from "../src/viewport.js";
 import { warmUpScene } from "../src/warmup.js";
 import { TerrainTiles } from "../src/world-tiles.js";
@@ -754,5 +755,172 @@ describe("AutoBatch scans what arrived, not the scene", () => {
     }
 
     expect(matrixReads).toBe(baselineReads);
+  });
+});
+
+describe("AutoBatch state changes stay cheap", () => {
+  /** A rigid character: torso under a root, four limb groups of `parts` meshes each, town materials. */
+  function character(
+    parent: Object3D,
+    parts: number,
+  ): { root: Group; limbs: Group[]; meshes: Mesh[] } {
+    const root = new Group();
+    const meshes: Mesh[] = [new Mesh(new BoxGeometry(1, 2, 1), grey)];
+    root.add(meshes[0] as Mesh);
+    const limbs: Group[] = [];
+    for (let limb = 0; limb < 4; limb += 1) {
+      const group = new Group();
+      group.position.x = limb - 1.5;
+      for (let part = 0; part < parts; part += 1) {
+        const mesh = new Mesh(new BoxGeometry(0.2, 0.2, 0.2), part % 2 === 0 ? grey : red);
+        mesh.position.y = -part * 0.2;
+        group.add(mesh);
+        meshes.push(mesh);
+      }
+      root.add(group);
+      limbs.push(group);
+    }
+    parent.add(root);
+    return { limbs, meshes, root };
+  }
+
+  it("marks a character dynamic when its first limb moves, and hands it back a few meshes a frame", () => {
+    const scene = new Scene();
+    const level = new Group();
+    scene.add(level);
+    const houses = town(80, level);
+    const kid = character(scene, 9);
+    const lines: string[] = [];
+    const batch = new AutoBatch(scene, { report: (line) => lines.push(line), settleFrames: 3 });
+    run(batch, 8);
+    expect(batch.census.meshes).toBe(80 + kid.meshes.length);
+    const back = () => kid.meshes.filter((mesh) => drawn(mesh) && !isAutoBatchSource(mesh)).length;
+    // Limbs start one by one, as an idle pose blends into a walk. The moved limb is back that frame.
+    rotateFrameEvents(true);
+    (kid.limbs[0] as Group).rotation.x = 0.3;
+    batch.update();
+    const limb0 = kid.meshes.filter((mesh) => mesh.parent === kid.limbs[0]);
+    expect(limb0.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    expect(back()).toBe(9);
+    // The frame's hitch line can name it: the cause, and how many meshes came back.
+    rotateFrameEvents(true);
+    const noted = previousFrameEvents();
+    expect(noted.causes.slice(0, noted.count)).toEqual(["autoBatch.giveBack"]);
+    expect(noted.objects[0]).toBe(9);
+    // The still rest follows at most eight a frame; a limb that moves meanwhile is back at once.
+    batch.update();
+    expect(back()).toBe(17);
+    (kid.limbs[3] as Group).rotation.x = 0.3;
+    batch.update();
+    const limb3 = kid.meshes.filter((mesh) => mesh.parent === kid.limbs[3]);
+    expect(limb3.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    run(batch, 4);
+    expect(back()).toBe(kid.meshes.length);
+    kid.root.position.z = 2;
+    run(batch, 20);
+    const given = lines
+      .filter((line) => line.includes('"event":"restored"'))
+      .map((line) => JSON.parse(line.slice(AUTO_BATCH_MARKER.length + 1)).given as number);
+    // Every mesh came back exactly once, in a handful of frames, and none was merged in between.
+    expect(given.reduce((sum, count) => sum + count, 0)).toBe(kid.meshes.length);
+    expect(given.length).toBeLessThanOrEqual(6);
+    expect(Math.max(...given)).toBeLessThanOrEqual(9 + 9);
+    expect(houses.every((house) => isAutoBatchSource(house))).toBe(true);
+    // Never merged again, however long it then stands still.
+    run(batch, 40);
+    expect(kid.meshes.some((mesh) => isAutoBatchSource(mesh))).toBe(false);
+  });
+
+  it("hands a character back whole the frame its root moves mid-hand-back, and drops a removed mesh", () => {
+    const scene = new Scene();
+    const level = new Group();
+    scene.add(level);
+    town(40, level);
+    const kid = character(scene, 9);
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    run(batch, 8);
+    const back = () => kid.meshes.filter((mesh) => drawn(mesh) && !isAutoBatchSource(mesh)).length;
+    (kid.limbs[0] as Group).rotation.x = 0.3;
+    batch.update();
+    expect(back()).toBe(9);
+    // The game removes a still, staged mesh before its turn: it leaves the merge, drawn nowhere.
+    const removed = kid.meshes.find((mesh) => mesh.parent === kid.limbs[2]) as Mesh;
+    removed.removeFromParent();
+    // The root walks off while most of the body is still staged: no mesh may stay drawn by the
+    // merge at the old place, so the whole body is the game's again in this same frame.
+    kid.root.position.x = 3;
+    batch.update();
+    const kept = kid.meshes.filter((mesh) => mesh !== removed);
+    expect(kept.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    expect(isAutoBatchSource(removed)).toBe(false);
+    expect(batch.census.meshes).toBe(40);
+    // A scene change mid-hand-back drops the queue; nothing is handed back twice or left hidden.
+    (kid.limbs[1] as Group).rotation.x = 0.2;
+    batch.reset();
+    expect(() => run(batch, 4)).not.toThrow();
+  });
+
+  it("gives back only the moved part of a level larger than one object", () => {
+    const scene = new Scene();
+    const level = new Group();
+    scene.add(level);
+    town(100, level);
+    const door = new Group();
+    level.add(door);
+    const leaves = town(4, door);
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    run(batch, 8);
+    door.rotation.y = 1;
+    batch.update();
+    expect(leaves.every((leaf) => !isAutoBatchSource(leaf))).toBe(true);
+    expect(batch.census.meshes).toBe(100);
+  });
+
+  it("collapses every source a group lost in one frame with one ranged upload", () => {
+    const scene = new Scene();
+    const kid = character(scene, 9);
+    // A second character shares the groups, so the first one's sources are collapsed, not disposed.
+    const other = character(scene, 9);
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    run(batch, 8);
+    expect([...kid.meshes, ...other.meshes].every((mesh) => isAutoBatchSource(mesh))).toBe(true);
+    const groups = scene.children.filter((child) => isAutoBatchMerged(child)) as Mesh[];
+    type Ranged = { version: number; updateRanges: Array<{ start: number; count: number }> };
+    const attribute = (mesh: Mesh) => mesh.geometry.getAttribute("position") as unknown as Ranged;
+    const before = groups.map((mesh) => attribute(mesh).version);
+    kid.root.position.x = 3;
+    batch.update();
+    // One upload flag per group, and only the collapsed sources' vertices queued, not the buffer.
+    groups.forEach((mesh, at) => expect(attribute(mesh).version).toBe((before[at] ?? 0) + 1));
+    const ranges = groups.flatMap((mesh) => attribute(mesh).updateRanges);
+    expect(ranges).toHaveLength(kid.meshes.length);
+    const queued = ranges.reduce((sum, range) => sum + range.count, 0);
+    const whole = groups.reduce(
+      (sum, mesh) => sum + mesh.geometry.getAttribute("position").array.length,
+      0,
+    );
+    expect(queued).toBeLessThan(whole);
+    expect(other.meshes.every((mesh) => isAutoBatchSource(mesh))).toBe(true);
+  });
+
+  it("counts the settle window in simulation ticks, so a frame drawn between updates proves nothing", () => {
+    const scene = new Scene();
+    const sparks = town(12, scene);
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    let tick = 0;
+    for (let step = 0; step < 30; step += 1) {
+      // Eight drawn frames per game update: nothing moves between them, everything moves each update.
+      for (let frame = 0; frame < 8; frame += 1) batch.update(tick);
+      tick += 1;
+      for (const spark of sparks) spark.position.y += 0.1;
+    }
+    // Never merged, so never given back: a merge here costs a merge and a give-back per burst.
+    expect(batch.census).toMatchObject({ meshes: 0, restored: 0 });
+    // The control: the same town standing still for three ticks merges.
+    const still = new Scene();
+    town(12, still);
+    const settled = new AutoBatch(still, { settleFrames: 3 });
+    for (let at = 0; at < 6; at += 1) settled.update(at);
+    expect(settled.census.meshes).toBe(12);
   });
 });

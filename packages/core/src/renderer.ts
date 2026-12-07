@@ -50,6 +50,7 @@ import {
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
 import { type IResolutionSubrect, ResolutionSubrect } from "./render/resolution-subrect.js";
 
+import { FrameGate } from "./frame-gate.js";
 import { GPU_STALE_FRAME_LIMIT, GpuReadings } from "./gpu-readings.js";
 import type { IStartupImageState } from "./startup-readiness.js";
 import {
@@ -827,6 +828,25 @@ function wrapRenderer(
         ? undefined
         : stockFramebufferCopy.apply(copyingBackend, args);
   let temporalUpscaleActive = false;
+  // three's WebGPU device has no frame gate of its own (the owned engine reports `frameGateSkips`), so core
+  // runs the same one in front of it. Decided at the first draw that finds a device; WebGL has none.
+  let threeGate: FrameGate | null | undefined;
+  const frameGate = (): FrameGate | null => {
+    if (threeGate !== undefined) return threeGate;
+    if (rendererFrameGateSkips(raw) !== undefined) {
+      threeGate = null;
+      return null;
+    }
+    const queue = (
+      raw as { backend?: { device?: { queue?: { onSubmittedWorkDone?: () => Promise<unknown> } } } }
+    ).backend?.device?.queue;
+    if (typeof queue?.onSubmittedWorkDone !== "function") return null;
+    threeGate = new FrameGate(() => queue.onSubmittedWorkDone?.() ?? Promise.resolve());
+    threeFrameGates.set(raw, threeGate);
+    return threeGate;
+  };
+  // A declined world frame draws no overlay either: an overlay alone would present on a cleared canvas.
+  let worldDeclined = false;
   const renderFrame = (scene: Object3D, camera: Camera): void => {
     const temporal = wrapped.temporalUpscale?.() === true;
     if (temporal !== temporalUpscaleActive) {
@@ -1532,6 +1552,9 @@ function wrapRenderer(
       }
     },
     render: (scene, camera) => {
+      const gate = frameGate();
+      worldDeclined = gate?.decline(performance.now()) === true;
+      if (worldDeclined) return;
       // Standalone render callers retain one frame per draw unless they supply beginFrame().
       if (!timestampFramesManaged) setTimestampTracking();
       renderingFrame += 1;
@@ -1540,8 +1563,13 @@ function wrapRenderer(
       } finally {
         renderingFrame -= 1;
       }
+      gate?.submitted(performance.now());
     },
     renderOverlay: (scene, camera) => {
+      if (worldDeclined) {
+        worldDeclined = false;
+        return;
+      }
       renderingFrame += 1;
       try {
         renderOverlayFrame(scene, camera);
@@ -1676,8 +1704,12 @@ const FRAME_GATE_WAIT_MS = 5000;
 export function rendererFrameGateSkips(raw: unknown): number | undefined {
   const info = (raw as { info?: { engine?: { frameGateSkips?: unknown } } } | null)?.info;
   const skips = info?.engine?.frameGateSkips;
-  return typeof skips === "number" && Number.isFinite(skips) ? skips : undefined;
+  if (typeof skips === "number" && Number.isFinite(skips)) return skips;
+  return typeof raw === "object" && raw !== null ? threeFrameGates.get(raw)?.skips : undefined;
 }
+
+/** Core's frame gate in front of three's WebGPU device, per renderer, so the skip count reads like the engine's. */
+const threeFrameGates = new WeakMap<object, FrameGate>();
 
 /**
  * Whether the first world frame drawn after the hold came off has finished on the GPU, so the display shows it.
