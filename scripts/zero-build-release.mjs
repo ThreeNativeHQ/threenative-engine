@@ -41,7 +41,7 @@ import {
   ZERO_BUILD_DIR,
   ZERO_BUILD_ENTRY,
   ZERO_BUILD_MANIFEST,
-  coreVersion,
+  artifactVersion,
   installedThreeVersion,
   sha256Of,
   verifyZeroBuildArtifact,
@@ -117,7 +117,7 @@ export function releasePlan(version, stageDir = STAGE_DIR) {
 export function stage({
   artifactDir = ZERO_BUILD_DIR,
   stageDir = STAGE_DIR,
-  version = coreVersion(),
+  version = artifactVersion(),
   three = installedThreeVersion(),
 } = {}) {
   const verified = verifyZeroBuildArtifact(artifactDir, { version, three });

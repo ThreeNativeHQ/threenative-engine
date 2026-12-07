@@ -31,11 +31,11 @@ import {
 const roots: string[] = [];
 
 /** A tarball that ships nothing but a clean manifest, so the fixture's other gates stay in view. */
-/** The core tarball also carries a verified Zero Build (`zeroBuildPackFindings`). */
+/** The threenative tarball carries a verified Zero Build (`zeroBuildPackFindings`). */
 const ZERO_BUILD = "export const _tnPmremSwaps = 1;\n";
 const zeroBuildFiles = (version: string): Record<string, string> => ({
-  "dist/zero-build/threenative.mjs": ZERO_BUILD,
-  "dist/zero-build/manifest.json": JSON.stringify({
+  "dist/threenative.mjs": ZERO_BUILD,
+  "dist/manifest.json": JSON.stringify({
     version,
     threePatched: true,
     files: [
@@ -50,7 +50,7 @@ const zeroBuildFiles = (version: string): Record<string, string> => ({
 const cleanTarballs: TarballReader = (item) =>
   tarball({
     "package.json": JSON.stringify({ name: item.name, version: item.version }),
-    ...(item.name === "@threenative/core" ? zeroBuildFiles(item.version) : {}),
+    ...(item.name === "threenative" ? zeroBuildFiles(item.version) : {}),
   });
 
 function tarball(files: Record<string, string>): ITarballContents {

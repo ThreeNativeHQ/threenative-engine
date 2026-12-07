@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Browser gate for the Zero Build artifact (`packages/core/dist/zero-build/threenative.mjs`).
+// Browser gate for the Zero Build artifact (`packages/threenative/dist/threenative.mjs`, npm `threenative`).
 //
 //   pnpm zero-build:gate                                   release qualification: the four arms
 //   pnpm zero-build:gate --artifact-dir <dir>              the same, for another built or packed copy
@@ -40,7 +40,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ZERO_BUILD_DIR,
   ZERO_BUILD_ENTRY,
-  coreVersion,
+  artifactVersion,
   installedThreeVersion,
   verifyZeroBuildArtifact,
 } from "../packages/core/scripts/build-zero-build.mjs";
@@ -48,7 +48,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE = path.join(ROOT, "docs/guides/zero-build.md");
 const DOCS_IMPORT =
-  /https:\/\/cdn\.jsdelivr\.net\/npm\/@threenative\/core@[^/"]+\/dist\/zero-build\/threenative\.mjs/u;
+  /https:\/\/cdn\.jsdelivr\.net\/npm\/threenative@[^/"]+\/dist\/threenative\.mjs/u;
 export const ALL_MODES = Object.freeze(["webgl2", "webgpu", "iframe", "file"]);
 export const REPORT_SCHEMA = "threenative-zero-build-gate/2";
 export const FAILURE_PROBES = Object.freeze(["adapter-denied", "no-graphics", "module-blocked"]);
@@ -667,7 +667,7 @@ export async function runGate(options) {
     // Read the bytes once: the hash, the served body and the browser's module are the same bytes.
     served = readFileSync(path.join(options.artifactDir, ZERO_BUILD_ENTRY));
     const verified = verifyZeroBuildArtifact(options.artifactDir, {
-      version: coreVersion(),
+      version: artifactVersion(),
       three,
       sha256: sha256Of(served),
     });
@@ -747,7 +747,7 @@ async function main() {
   const options = parseGateArgs(process.argv.slice(2));
   if (!options.url && !existsSync(path.join(options.artifactDir, ZERO_BUILD_ENTRY)))
     throw new Error(
-      `TN_ZERO_BUILD_GATE_NO_ARTIFACT: ${options.artifactDir} has no ${ZERO_BUILD_ENTRY}; run \`pnpm --filter @threenative/core build\` first.`,
+      `TN_ZERO_BUILD_GATE_NO_ARTIFACT: ${options.artifactDir} has no ${ZERO_BUILD_ENTRY}; run \`pnpm --filter threenative build\` first.`,
     );
   const report = await runGate(options);
   for (const problem of report.problems) process.stdout.write(`  - ${problem}\n`);

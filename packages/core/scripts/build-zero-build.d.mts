@@ -15,7 +15,9 @@ export declare const ZERO_BUILD_MANIFEST: string;
 export declare const THREE_PATCH_MARKER: string;
 export declare function sha256Of(bytes: Uint8Array | string): string;
 export declare function installedThreeVersion(): string;
-export declare function coreVersion(): string;
+export declare function artifactVersion(): string;
+export declare const ARTIFACT_PACKAGE_ROOT: string;
+export declare const ARTIFACT_PACKAGE_NAME: string;
 export interface IVerifiedZeroBuild {
   sha256: string;
   bytes: number;

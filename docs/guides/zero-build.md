@@ -3,8 +3,9 @@
 Import ThreeNative and Three.js from one URL, and run a game from one HTML file. You need no npm,
 no bundler, no import map and no repository clone.
 
-`threenative.mjs` is one browser module. It holds the engine's main entry, Three.js and the other
-browser dependencies. It exports Three.js as `THREE`: the engine and your game use the same copy,
+`threenative.mjs` is one browser module, published on npm as the package
+[`threenative`](https://www.npmjs.com/package/threenative). It holds the engine's main entry,
+Three.js and the other browser dependencies. It exports Three.js as `THREE`: the engine and your game use the same copy,
 so a `THREE.Mesh` that you make is a mesh the engine knows.
 
 ## The whole game in one file
@@ -31,7 +32,7 @@ Space, a click or a tap makes it jump.
     <div id="game"></div>
     <p id="status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach cdn.jsdelivr.net.</p>
     <script type="module">
-      const url = "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.37/dist/zero-build/threenative.mjs";
+      const url = "https://cdn.jsdelivr.net/npm/threenative@0.3.37/dist/threenative.mjs";
       const status = document.getElementById("status");
       // Say which stage failed, on the page, instead of leaving it blank.
       const fail = (stage, error) => {
@@ -103,10 +104,10 @@ Space, a click or a tap makes it jump.
 </html>
 ```
 
-The URL pins `@threenative/core` 0.3.37 A pinned URL never changes, so the browser and the CDN
-cache it. `@threenative/core/dist/zero-build/threenative.mjs` without a version loads the newest
-release, but jsDelivr tells the browser to keep that copy for 7 days, so a visitor can run an older
-release for up to a week.
+The URL pins `threenative` 0.3.37. A pinned URL never changes, so the browser and the CDN cache
+it. The `threenative` version is always the `@threenative/core` version that it holds. A URL
+without a version (`threenative/dist/threenative.mjs`) loads the newest release, but jsDelivr tells
+the browser to keep that copy for 7 days, so a visitor can run an older release for up to a week.
 
 ## Open it
 

@@ -1720,7 +1720,7 @@ describe("measurement defect regressions", () => {
     const root = await makeTempDir("midway-source-scope-");
     try {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
-      await writeFile(path.join(root, "package.json"), '{"name":"threenative"}');
+      await writeFile(path.join(root, "package.json"), '{"name":"threenative-engine-workspace"}');
       await writeFile(path.join(root, file), "committed");
       execFileSync("git", ["init", "--quiet", root]);
       execFileSync("git", ["add", "."], { cwd: root });
@@ -1800,7 +1800,7 @@ describe("measurement defect regressions", () => {
           path.resolve("scripts/midway-bench/install.sh"),
           path.join(root, "scripts/midway-bench/install.sh"),
         );
-        await writeFile(path.join(root, "package.json"), '{"name":"threenative"}');
+        await writeFile(path.join(root, "package.json"), '{"name":"threenative-engine-workspace"}');
         await writeFile(path.join(root, "packages/engine.cpp"), "committed");
         execFileSync("git", ["init", "--quiet", root]);
         execFileSync("git", ["add", "."], { cwd: root });
@@ -1868,7 +1868,7 @@ describe("measurement defect regressions", () => {
         path.resolve("scripts/midway-bench/install.sh"),
         path.join(root, "scripts/midway-bench/install.sh"),
       );
-      await writeFile(path.join(root, "package.json"), '{"name":"threenative"}');
+      await writeFile(path.join(root, "package.json"), '{"name":"threenative-engine-workspace"}');
       await writeFile(path.join(root, ".gitignore"), "node_modules/\nbuild/\n");
       await writeFile(
         path.join(root, "packages/core/package.json"),

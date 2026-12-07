@@ -764,18 +764,31 @@ export function missingPackedFiles(
 }
 
 /**
- * `@threenative/core` ships the Zero Build (`dist/zero-build/threenative.mjs` and its manifest), and
- * jsDelivr serves it from the tarball. The `dist` entry alone passes `missingPackedFiles` without
- * it, so the core tarball must hold both files, and the packed artifact must be the bytes its
- * packed manifest claims, for this version, with the Three.js patch.
+ * The `threenative` package ships the Zero Build (`dist/threenative.mjs` and its manifest), and
+ * jsDelivr serves it from the tarball. Its tarball must hold both files, and the packed artifact
+ * must be the bytes its packed manifest claims, for this version, with the Three.js patch. The
+ * core tarball must not carry a copy: every `pnpm create threenative` downloads core, and its size
+ * budget (`scripts/check-budgets.ts`) has no room for a second engine.
  */
 export function zeroBuildPackFindings(
   item: IPublishPackage,
   contents: ITarballContents,
 ): readonly IPublishFinding[] {
-  if (item.name !== "@threenative/core") return [];
-  const artifactPath = "dist/zero-build/threenative.mjs";
-  const manifestPath = "dist/zero-build/manifest.json";
+  if (item.name === "@threenative/core") {
+    const stray = contents.entries.filter((file) => file.startsWith("dist/zero-build/"));
+    return stray.length === 0
+      ? []
+      : [
+          {
+            detail: `${item.name} packs the Zero Build (${stray.join(", ")}). It ships in the threenative package only. Delete packages/core/dist/zero-build and rebuild core.`,
+            package: item.name,
+            severity: "fail" as const,
+          },
+        ];
+  }
+  if (item.name !== "threenative") return [];
+  const artifactPath = "dist/threenative.mjs";
+  const manifestPath = "dist/manifest.json";
   const problems: string[] = [];
   const artifact = contents.text.get(artifactPath);
   const manifestText = contents.text.get(manifestPath);
@@ -807,7 +820,7 @@ export function zeroBuildPackFindings(
       );
   }
   return problems.map((problem) => ({
-    detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter @threenative/core build\` before packing.`,
+    detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter threenative build\` before packing.`,
     package: item.name,
     severity: "fail" as const,
   }));

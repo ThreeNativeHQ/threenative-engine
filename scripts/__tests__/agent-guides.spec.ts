@@ -18,6 +18,15 @@ const json = <T>(file: string) => JSON.parse(read(file)) as T;
 const noBuild = read("docs/guides/no-build.md");
 const agents = read("docs/guides/agents.md");
 const coreVersion = json<{ version: string }>("packages/core/package.json").version;
+const artifact = json<{
+  name: string;
+  version: string;
+  files: string[];
+  exports: Record<string, string>;
+  jsdelivr: string;
+  unpkg: string;
+}>("packages/threenative/package.json");
+const artifactUrl = `https://cdn.jsdelivr.net/npm/threenative@${artifact.version}/dist/threenative.mjs`;
 
 function catalogVersion(name: string): string {
   const line = new RegExp(`^ {2}"?${name.replaceAll(".", "\\.")}"?: (\\S+)$`, "mu").exec(
@@ -171,13 +180,58 @@ describe("the Zero Build guide", () => {
     const html = guideExample();
     // The one import is `import(url)`, so the page can say when the module did not load.
     const urls = [...html.matchAll(/https?:\/\/[^"\s`]+/gu)].map(([url]) => url);
-    expect(urls).toEqual([
-      `https://cdn.jsdelivr.net/npm/@threenative/core@${coreVersion}/dist/zero-build/threenative.mjs`,
-    ]);
+    expect(urls).toEqual([artifactUrl]);
     expect(html).not.toMatch(/\bfrom "/u);
     expect(html.match(/\bimport\(/gu)).toEqual(["import("]);
     expect(html).not.toContain("importmap");
-    expect(read("docs/guides/zero-build.md")).toContain(`\`@threenative/core\` ${coreVersion}`);
+    expect(read("docs/guides/zero-build.md")).toContain(`\`threenative\` ${artifact.version}.`);
+  });
+
+  // The artifact is its own npm package so core, every scaffold's download, stays lean. It is the
+  // core release it bundles, so the two versions are one number.
+  it("ships from the threenative package, in lockstep with core, at the URL the docs pin", () => {
+    expect(artifact.name).toBe("threenative");
+    expect(artifact.version).toBe(coreVersion);
+    expect(artifact.files).toEqual(
+      expect.arrayContaining(["dist/threenative.mjs", "dist/manifest.json"]),
+    );
+    expect(artifact.exports["."]).toBe("./dist/threenative.mjs");
+    expect([artifact.jsdelivr, artifact.unpkg]).toEqual([
+      "./dist/threenative.mjs",
+      "./dist/threenative.mjs",
+    ]);
+    const core = json<{ files: string[]; scripts: { build: string } }>(
+      "packages/core/package.json",
+    );
+    expect(core.scripts.build).not.toContain("build-zero-build");
+    for (const doc of ["docs/guides/agents.md", "packages/threenative/README.md"]) {
+      const pinned = [
+        ...read(doc).matchAll(/https:\/\/cdn\.jsdelivr\.net\/npm\/threenative@[^\s"`)]+/gu),
+      ];
+      expect(
+        pinned.map(([url]) => url),
+        doc,
+      ).toEqual([artifactUrl]);
+    }
+    expect(agents).not.toMatch(/dist\/zero-build/u);
+  });
+
+  // The npm page is what an agent reads first: it names the one boot call and the discovery files.
+  it("gives the npm README the exact import, the boot call and the engine search", () => {
+    const readme = read("packages/threenative/README.md");
+    expect(readme).toContain("const { THREE, defineGame, Scene, onLaunchFailure } = await import(");
+    expect(readme).toContain("await game.start();");
+    expect(readme).toContain(
+      "`defineGame({ container, scenes, start }).start()` is the only boot call",
+    );
+    expect(readme).toContain(
+      `https://cdn.jsdelivr.net/npm/@threenative/core@${coreVersion}/capabilities.json`,
+    );
+    expect(readme).toContain("engine_search_capabilities");
+    expect(readme).toContain("not a\n  hosted endpoint");
+    expect(readme).toContain("https://threenative.com/llms.txt");
+    expect(readme).toContain("https://threenative.com/docs/zero-build/");
+    expect(readme).not.toMatch(/\bfrom "|importmap/u);
   });
 
   it("keeps Node-only packages and a second Three.js out of the browser graph", () => {

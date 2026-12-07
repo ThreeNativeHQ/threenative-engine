@@ -136,6 +136,9 @@ reads, so an agent or a page can fetch them:
   its import path, signature, example and constraints. The engine search reads this file.
 - `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.37/mcp/servers.mjs`: the server table and the
   pinned package of each server.
+- `https://cdn.jsdelivr.net/npm/threenative@0.3.37/dist/threenative.mjs`: the engine and Three.js
+  as one browser module (the npm package `threenative`), for a game page with no build step. See
+  [Zero Build](zero-build.md). It runs a game. It does not run an MCP server.
 - `https://threenative.com/llms.txt`, and every docs page as Markdown when you add `.md` to its URL.
 
 A CDN does not run a server. An MCP server is a process: loading its JavaScript file in a browser

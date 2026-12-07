@@ -581,14 +581,17 @@ export function packReleaseSet(
   return tarballs;
 }
 
-/** The Zero Build in a built core package, checked against its real bytes and this cohort. */
+/**
+ * The Zero Build in a built `threenative` package, checked against its real bytes and this cohort.
+ * `version` is core's: the artifact is that core release, so the two packages move in lockstep.
+ */
 export function validateZeroBuild(
-  coreDirectory: string,
+  packageDirectory: string,
   version: string,
   three: string = installedThreeVersion(),
 ): IVerifiedZeroBuild {
   try {
-    return verifyZeroBuildArtifact(path.join(coreDirectory, "dist", "zero-build"), {
+    return verifyZeroBuildArtifact(path.join(packageDirectory, "dist"), {
       version,
       three,
     });
@@ -598,7 +601,7 @@ export function validateZeroBuild(
 }
 
 /**
- * The Zero Build exactly as npm will serve it: extracts `dist/zero-build/` from the packed core
+ * The Zero Build exactly as npm will serve it: extracts `dist/` from the packed `threenative`
  * tarball into `destination` and verifies those bytes. A tarball without the artifact or its
  * manifest refuses the release.
  */
@@ -608,9 +611,7 @@ export function packedZeroBuild(
   destination: string,
   three: string = installedThreeVersion(),
 ): { readonly directory: string; readonly verified: IVerifiedZeroBuild } {
-  const members = [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST].map(
-    (name) => `package/dist/zero-build/${name}`,
-  );
+  const members = [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST].map((name) => `package/dist/${name}`);
   try {
     execFileSync("tar", ["-xzf", tarball, "-C", destination, ...members], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -620,10 +621,10 @@ export function packedZeroBuild(
       `TN_RELEASE_ZERO_BUILD_NOT_PACKED: ${tarball} does not hold ${members.join(" and ")}. Nothing was published.`,
     );
   }
-  const directory = path.join(destination, "package", "dist", "zero-build");
+  const directory = path.join(destination, "package", "dist");
   return {
     directory,
-    verified: validateZeroBuild(path.dirname(path.dirname(directory)), version, three),
+    verified: validateZeroBuild(path.dirname(directory), version, three),
   };
 }
 
@@ -874,9 +875,21 @@ async function main(args: readonly string[]): Promise<void> {
       label: "pnpm build",
     });
 
-  // The built Zero Build must be the bytes its manifest claims, for this cohort's version.
+  // The built Zero Build (in the `threenative` package) must be the bytes its manifest claims, for
+  // this cohort's core version.
   const core = packages.find((item) => item.name === "@threenative/core");
-  if (core !== undefined) validateZeroBuild(core.directory, core.version);
+  const artifactPackage = packages.find((item) => item.name === "threenative");
+  if (core !== undefined) {
+    if (artifactPackage === undefined)
+      throw new Error(
+        "TN_RELEASE_ZERO_BUILD_NOT_PACKED: the cohort ships @threenative/core without the threenative package. Nothing was published.",
+      );
+    if (artifactPackage.version !== core.version)
+      throw new Error(
+        `TN_RELEASE_ZERO_BUILD_VERSION_SKEW: threenative is ${artifactPackage.version} and @threenative/core is ${core.version}; they release in lockstep. Nothing was published.`,
+      );
+    validateZeroBuild(artifactPackage.directory, core.version);
+  }
 
   // Assemble the native payload before any npm publish: a declared key with no staged binary must
   // refuse the whole release while nothing irreversible has happened, not after the cohort is up.
@@ -931,11 +944,12 @@ async function main(args: readonly string[]): Promise<void> {
   const packed = await mkdtemp(path.join(os.tmpdir(), "threenative-release-pack-"));
   try {
     const tarballs = packReleaseSet(packages, packed);
-    // The Zero Build that npm will serve: in the core tarball, verified, and browser-qualified
-    // before the upgrade proof and any publish. A dry run checks the packed bytes only.
-    const coreTarball = tarballs["@threenative/core"];
-    if (core !== undefined && coreTarball !== undefined) {
-      const zeroBuild = packedZeroBuild(coreTarball, core.version, packed);
+    // The Zero Build that npm will serve: in the `threenative` tarball, verified as this core
+    // release, and browser-qualified before the upgrade proof and any publish. A dry run checks
+    // the packed bytes only. A cohort that ships core ships the artifact too.
+    const artifactTarball = tarballs.threenative;
+    if (core !== undefined && artifactTarball !== undefined) {
+      const zeroBuild = packedZeroBuild(artifactTarball, core.version, packed);
       if (dryRun)
         process.stdout.write(
           `\nZero Build packed: sha256 ${zeroBuild.verified.sha256}. A dry run skips its browser gate.\n`,

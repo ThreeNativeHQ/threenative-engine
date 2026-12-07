@@ -251,6 +251,15 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
   if (coreVersion === undefined || engineVersion === undefined)
     throw new Error("TN_RELEASE_COHORT_INCOMPLETE: required release package is missing.");
   const terrainVersion = requiredVersion(versions, "@threenative/terrain");
+  // The Zero Build package: its URL is the one every one-file page and agent copies.
+  const artifactVersion = requiredVersion(versions, "threenative");
+  // An exact version only, so the sentence's full stop after a prose pin survives the rewrite.
+  const exactVersion = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?<!\.)`;
+  const artifactPin = new RegExp(
+    String.raw`((?:npm\/|\x60)threenative(?:@|\x60 ))${exactVersion}`,
+    "gu",
+  );
+  const corePin = new RegExp(String.raw`(@threenative\/core(?:@|\x60 ))${exactVersion}`, "gu");
   // The animation server ships bundled in core and as its own package; both report one version.
   const animationVersion = versions.get("threenative-animation-mcp");
 
@@ -298,16 +307,15 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
       /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
       `$1${coreVersion}`,
     ],
-    [
-      path.join(repo, "docs/guides/zero-build.md"),
-      /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
-      `$1${coreVersion}`,
-    ],
+    [path.join(repo, "docs/guides/zero-build.md"), artifactPin, `$1${artifactVersion}`],
+    [path.join(repo, "packages/threenative/README.md"), artifactPin, `$1${artifactVersion}`],
+    [path.join(repo, "packages/threenative/README.md"), corePin, `$1${coreVersion}`],
     [
       path.join(repo, "docs/guides/agents.md"),
       /(@threenative\/core@)\d[^/\s"`]*/gu,
       `$1${coreVersion}`,
     ],
+    [path.join(repo, "docs/guides/agents.md"), artifactPin, `$1${artifactVersion}`],
     [
       path.join(repo, "docs/guides/agents.md"),
       /(threenative-engine-mcp@)\d[^/\s"`]*/gu,
