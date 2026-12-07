@@ -53,7 +53,8 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
   `web-engine.spec.ts` 30/30). The folder went from 21 MB (6.8 MB gzip) to 12 MB (3.6 MB gzip), with 61
   files and no threads file. The minimal page still passes 7/7 on the Wasm engine
   (`prd967-evidence/page-playtest-single-thread.log`).
-- [ ] `dist/engine/importmap.json` maps each bare name to its entry file.
+- [x] `dist/engine/importmap.json` maps each bare name to its entry file, with paths relative to the folder.
+  It is generated from `engine-src/*.js` at build time, so it cannot drift from the entries.
 - [ ] `dist/manifest.json` lists every engine file with its bytes and sha256. The publish check
   refuses a tarball whose files differ from the manifest.
 - [ ] Budget: a `threenative` tarball budget in `scripts/check-budgets.ts`, sized from the measured
