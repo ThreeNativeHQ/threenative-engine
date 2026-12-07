@@ -2566,3 +2566,70 @@ describe("ProjectionMirror CPU guards", () => {
     expect(mirror.projectedObjects).toBe(16);
   });
 });
+
+describe("SceneRenderProjection holds a worthwhile mirror through a dip", () => {
+  /** 120 static meshes plus a burst of 120 sparks: the floor is crossed when the burst comes and goes. */
+  function burstScene() {
+    const scene = new Scene();
+    const material = new MeshStandardMaterial();
+    fill(scene, material, 120);
+    const sparks = fill(scene, material, 120);
+    return { scene, sparks };
+  }
+
+  it("keeps the mirror while the count dips below the floor, then releases it after the hold", () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { scene, sparks } = burstScene();
+      const projection = new SceneRenderProjection(scene, { minMeshes: 200 });
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      const mirror = projection.root;
+      // The burst ends: 120 meshes, under the 200 floor. One second later the mirror is still up.
+      for (const spark of sparks) spark.removeFromParent();
+      now = 1_000;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      expect(projection.root).toBe(mirror);
+      expect(projection.report).toMatchObject({ held: true, projecting: true });
+      // The authored scene is still what the mirror draws: the sparks left it too.
+      expect(drawCandidates(scene).length).toBe(120);
+      // The next burst inside the hold reuses the same mirror, judged worthwhile again.
+      for (const spark of sparks) scene.add(spark);
+      now = 2_000;
+      projection.reconcile();
+      expect(projection.root).toBe(mirror);
+      expect(projection.report.held).toBeUndefined();
+      // Then the burst ends for good: still held at 4.9 s, released once the hold has run out.
+      for (const spark of sparks) spark.removeFromParent();
+      now = 4_900;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      now = 5_100;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(true);
+      expect(projection.report.reasonCode).toBe("belowMeshFloor");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("never holds through a correctness decline", () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { scene, sparks } = burstScene();
+      const projection = new SceneRenderProjection(scene, { minMeshes: 200 });
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      (sparks[0] as Mesh).onBeforeRender = () => undefined;
+      now = 100;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(true);
+      expect(projection.report.reasonCode).toBe("renderHook");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});

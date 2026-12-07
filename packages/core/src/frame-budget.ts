@@ -24,6 +24,8 @@
 import { CONSOLE_MARKER } from "./generated/console-markers.js";
 import type { IFrameCounters } from "./profiling/FrameCounters.js";
 import { type IFrameStageSample, RENDER_STAGES, STAGE_PARTS } from "./profiling/FrameStages.js";
+import { type IHitchCause, hitchCause } from "./profiling/hitch-cause.js";
+import { rotateFrameEvents } from "./profiling/frame-events.js";
 import {
   countDebug,
   debugHotCalls,
@@ -786,6 +788,9 @@ export class FrameBudget {
   #firstFrameStart: number | undefined;
   #firstFrameReported = false;
   #firstTaskFrameStart: number | undefined;
+  /** The last closed frame's callback and phases, for the hitch the next frame may open on. */
+  #prevFrameMs: number | undefined;
+  readonly #prevPhases = { overlay: 0, render: 0, residual: 0, ui: 0, update: 0 };
 
   constructor(options: IFrameBudgetOptions = {}) {
     this.#simulation = options.simulation;
@@ -901,6 +906,7 @@ export class FrameBudget {
     if (this.#open)
       throw new Error("FrameBudget.beginFrame called before the previous frame ended.");
     this.#open = true;
+    rotateFrameEvents(true);
     if (this.#framesInWindow === 0) this.#windowCovered = this.#covered;
     this.#windowStartTick ??= this.#simulation?.tick();
     this.#frameStart = nowMs;
@@ -1146,6 +1152,7 @@ export class FrameBudget {
   endFrame(nowMs: number, wantSample = true): IFramePhaseSample | undefined {
     if (!this.#open) throw new Error("FrameBudget.endFrame called outside a frame.");
     this.#open = false;
+    rotateFrameEvents(false);
     this.#lastRenderMs = undefined;
     const simulationEnd = this.#simulationEnd ?? this.#frameStart;
     const frameMs = Math.max(0, nowMs - this.#frameStart);
@@ -1188,6 +1195,16 @@ export class FrameBudget {
       : undefined;
 
     const isHitch = this.#presentedDelta >= this.hitchMs;
+    // The gap opened after the previous callback; that frame's split is what can explain it.
+    const cause: IHitchCause | undefined = isHitch
+      ? hitchCause(this.#presentedDelta, this.#prevFrameMs, this.#prevPhases)
+      : undefined;
+    this.#prevFrameMs = frameMs;
+    this.#prevPhases.update = update;
+    this.#prevPhases.render = this.#renderMs;
+    this.#prevPhases.overlay = this.#overlayMs;
+    this.#prevPhases.ui = this.#uiMs;
+    this.#prevPhases.residual = residual;
     if (isHitch) {
       // The gap is excluded, so the next drawn interval must not start before it.
       if (!drawn) this.#lastDrawnTimestamp = undefined;
@@ -1199,6 +1216,7 @@ export class FrameBudget {
           gapMs: round(this.#presentedDelta),
           uptimeMs: round(nowMs),
           wallClock: this.#wallClock(),
+          ...cause,
         })}`,
       );
       this.#maybeReport();

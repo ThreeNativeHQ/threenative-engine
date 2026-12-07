@@ -357,8 +357,10 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
       // the player will see. A scene that has not entered has nothing built to settle.
       if (game.sceneEntered) {
         if (debug)
-          measureDebug("autoBatch", "renderer", "AutoBatch.update", () => autoBatch.update());
-        else autoBatch.update();
+          measureDebug("autoBatch", "renderer", "AutoBatch.update", () =>
+            autoBatch.update(gameLoop.tick()),
+          );
+        else autoBatch.update(gameLoop.tick());
       }
       if (!startup.projectionSettled) {
         for (const node of startupShadows) node.startupCovered = false;
