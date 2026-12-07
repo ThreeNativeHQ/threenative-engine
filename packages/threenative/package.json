@@ -28,6 +28,7 @@
     "dist/threenative.mjs",
     "dist/manifest.json",
     "dist/THIRD-PARTY-NOTICES.txt",
+    "dist/engine",
     "README.md",
     "LICENSE"
   ],
@@ -40,7 +41,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node ../core/scripts/build-zero-build.mjs",
+    "build": "node ../core/scripts/build-zero-build.mjs && node scripts/build-engine.mjs",
     "test": "publint --strict"
   },
   "devDependencies": {

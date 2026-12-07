@@ -777,6 +777,54 @@ export function missingPackedFiles(
  * core tarball must not carry a copy: every `pnpm create threenative` downloads core, and its size
  * budget (`scripts/check-budgets.ts`) has no room for a second engine.
  */
+/**
+ * The full-engine folder (PRD-967) in the threenative tarball: every file its manifest lists is
+ * packed, no unlisted file is, each readable file matches its sha256 (a binary .wasm is checked for
+ * presence; its sha256 was taken at build time), and the notices cover the manifest's third party.
+ */
+export function engineFolderPackFindings(
+  item: IPublishPackage,
+  contents: ITarballContents,
+): readonly IPublishFinding[] {
+  if (item.name !== "threenative") return [];
+  const base = "dist/engine/";
+  const manifestPath = `${base}manifest.json`;
+  const problems: string[] = [];
+  const manifestText = contents.text.get(manifestPath);
+  if (manifestText === undefined) problems.push(`${manifestPath} is not in the tarball`);
+  else {
+    let manifest: { version?: unknown; files?: { path?: unknown; sha256?: unknown }[] } = {};
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch {
+      problems.push(`${manifestPath} is not JSON`);
+    }
+    if (manifest.version !== item.version)
+      problems.push(
+        `the engine manifest says ${String(manifest.version)}, the package ${item.version}`,
+      );
+    const listed = new Set<string>();
+    for (const file of manifest.files ?? []) {
+      const packed = `${base}${String(file.path)}`;
+      listed.add(packed);
+      const body = contents.text.get(packed);
+      if (!contents.entries.includes(packed))
+        problems.push(`${file.path} is listed but not packed`);
+      else if (body !== undefined && sha256Of(body) !== file.sha256)
+        problems.push(`${file.path} is not the file the manifest lists`);
+    }
+    for (const entry of contents.entries)
+      if (entry.startsWith(base) && entry !== manifestPath && !listed.has(entry))
+        problems.push(`${entry.slice(base.length)} is packed but not listed`);
+    problems.push(...noticeProblems(manifest, contents.text.get(`${base}${ZERO_BUILD_NOTICES}`)));
+  }
+  return problems.map((problem) => ({
+    detail: `${item.name} engine folder: ${problem}. Run \`pnpm --filter threenative build\` (after \`pnpm wasm:build\`) before packing.`,
+    package: item.name,
+    severity: "fail" as const,
+  }));
+}
+
 export function zeroBuildPackFindings(
   item: IPublishPackage,
   contents: ITarballContents,
@@ -1002,6 +1050,7 @@ export async function checkPublishState(
     findings.push(...(await unresolvableTarballImports(item, contents)));
     findings.push(...missingPackedFiles(item, contents));
     findings.push(...zeroBuildPackFindings(item, contents));
+    findings.push(...engineFolderPackFindings(item, contents));
   }
   const blocked = findings.some((finding) => finding.severity === "blocked");
   return {
