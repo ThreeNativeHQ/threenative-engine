@@ -83,12 +83,14 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
 - [x] `packages/threenative/scripts/single-page.mjs` writes the page: the import map from
   `importmap.json` made absolute against the folder URL, `<base>` at the folder's `game/` assets,
   inline CSS and the inline game module (unit test 3/3).
-- [~] `scripts/engine-page-gate.ts` (2026-12-07, first run PASS): it scaffolds the minimal template
+- [x] `scripts/engine-page-gate.ts` (2026-12-07, first run PASS): it scaffolds the minimal template
   from the local packages, runs all 8 scenarios on the project, builds the game as one module with the
   engine names external, serves the folder from a second origin and runs the same 8 on the page.
   Both sides 8/8, page 101 KB, page console: TN_WEB_THREADS_OFF, physics `path: engine`, TN_FIRST_FRAME.
-  Evidence `prd967-evidence/gate-1/`. `file://` is covered by the status check below; an iframe host is still open.
-- [ ] (original wording) `zero-build:gate --engine` serves the packed folder from a second origin. It runs the minimal
+  Evidence `prd967-evidence/gate-1/`. `file://` and a cross-origin iframe (host on localhost, page on 127.0.0.1) are covered by the
+  status check below: green shows no status on both; no Wasm names the abort on both
+  (`prd967-evidence/run5-green/`, `run5-nowasm/`).
+- [x] (original wording, met by the gate above) `zero-build:gate --engine` serves the packed folder from a second origin. It runs the minimal
   template's scenarios on the single file and on the generated project, and fails unless both pass
   the same set. It also covers `file://` and an iframe.
 - [x] RED/GREEN: the gate fails (exit 1) on a folder without the engine `.wasm` (page: `RuntimeError:

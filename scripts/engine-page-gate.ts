@@ -117,7 +117,7 @@ function playtest(cwd: string, serverCommand: string, log: string): Promise<stri
 }
 
 /** The page's status line text after it loads from file://, or null once the game removed it. */
-async function statusFromFile(page: string): Promise<string | null> {
+async function hostStatuses(page: string): Promise<Record<"file" | "iframe", string | null>> {
   const { chromium } = createRequire(path.join(REPO, "packages/playtest/package.json"))(
     "playwright",
   ) as typeof import("playwright");
@@ -129,21 +129,41 @@ async function statusFromFile(page: string): Promise<string | null> {
     args: [...WEBGPU_BROWSER_ARGS],
     env: display.env as Record<string, string>,
   });
-  try {
-    const tab = await browser.newPage();
-    await tab.goto(`file://${page}`);
-    await tab
+  // The page on 127.0.0.1, embedded by a host on localhost: a cross-origin iframe.
+  const pageServer = await serveFolder(path.dirname(page));
+  const host = createServer((_request, response) => {
+    const at = pageServer.address();
+    const port = at !== null && typeof at !== "string" ? at.port : 0;
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(
+      `<!doctype html><title>host</title><iframe src="http://127.0.0.1:${port}/${path.basename(page)}" style="width:640px;height:480px;border:0"></iframe>`,
+    );
+  });
+  await new Promise<void>((resolve) => host.listen(0, "localhost", () => resolve()));
+  const statusOf = async (frame: import("playwright").Frame): Promise<string | null> => {
+    await frame
       .waitForFunction(
         () => document.getElementById("tn-status")?.textContent?.startsWith("Starting") !== true,
         null,
-        {
-          timeout: 60_000,
-        },
+        { timeout: 60_000 },
       )
       .catch(() => undefined);
-    return await tab.evaluate(() => document.getElementById("tn-status")?.textContent ?? null);
+    return await frame.evaluate(() => document.getElementById("tn-status")?.textContent ?? null);
+  };
+  try {
+    const fileTab = await browser.newPage();
+    await fileTab.goto(`file://${page}`);
+    const file = await statusOf(fileTab.mainFrame());
+    const hostTab = await browser.newPage();
+    const at = host.address();
+    await hostTab.goto(`http://localhost:${at !== null && typeof at !== "string" ? at.port : 0}/`);
+    const frame = await (await hostTab.waitForSelector("iframe")).contentFrame();
+    const iframe = frame === null ? "the iframe did not load" : await statusOf(frame);
+    return { file, iframe };
   } finally {
     await browser.close();
+    host.close();
+    pageServer.close();
     await display.release();
   }
 }
@@ -238,13 +258,15 @@ createServer((request, response) => {
     );
     const projectResults = scenarioResults(projectOutput);
     const problems = parityProblems(projectResults, scenarioResults(pageOutput));
-    // The page from file://: the status line goes away once the engine loaded, or says what failed.
-    const fileStatus = await statusFromFile(path.join(pageDir, "index.html"));
-    if (fileStatus !== null) problems.push(`from file:// the page says: ${fileStatus}`);
+    // The page from file:// and in a cross-origin iframe: the status line goes away once the
+    // engine loaded, or says what failed.
+    const hosts = await hostStatuses(path.join(pageDir, "index.html"));
+    for (const [where, status] of Object.entries(hosts))
+      if (status !== null) problems.push(`from ${where} the page says: ${status}`);
     const report = {
       pass: problems.length === 0,
       scenarios: [...projectResults.keys()],
-      fileStatus,
+      hosts,
       problems,
       out,
     };
