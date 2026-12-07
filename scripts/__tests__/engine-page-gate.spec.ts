@@ -54,6 +54,13 @@ describe("engine page gate", () => {
       '<base href="https://cdn.example/npm/threenative@1.0.0/dist/engine/game/">',
     );
     expect(html).toContain('const s = "<\\/script>";');
-    expect(html.match(/<\/script>/gu)).toHaveLength(2);
+    expect(html.match(/<\/script>/gu)).toHaveLength(3);
+    // A load failure says which stage failed instead of a blank page (done-when 3).
+    expect(html).toContain('<p id="tn-status" role="status">Starting ThreeNative.');
+    expect(html).toContain("ThreeNative did not load from https://cdn.example/");
+    expect(html).toContain('"The game did not start: " + event.message');
+    expect(html.indexOf('document.getElementById("tn-status")?.remove();')).toBeLessThan(
+      html.indexOf("import * as THREE"),
+    );
   });
 });

@@ -9,10 +9,13 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { type Server, createServer } from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProject } from "../packages/create-threenative/src/index.js";
+import { WEBGPU_BROWSER_ARGS } from "../packages/playtest/src/runner/browser.js";
+import { provideDisplay } from "../packages/playtest/src/runner/captureEnvironment.js";
 import { singlePageHtml } from "../packages/threenative/scripts/single-page.mjs";
 import { runAsync } from "./lib/exec.js";
 import { packageLocalFramework } from "./visual-gate.js";
@@ -113,6 +116,38 @@ function playtest(cwd: string, serverCommand: string, log: string): Promise<stri
   });
 }
 
+/** The page's status line text after it loads from file://, or null once the game removed it. */
+async function statusFromFile(page: string): Promise<string | null> {
+  const { chromium } = createRequire(path.join(REPO, "packages/playtest/package.json"))(
+    "playwright",
+  ) as typeof import("playwright");
+  // The playtests' own WebGPU launch on a private display: headless Chromium has no adapter here,
+  // so it would take the Three.js fallback and never load the engine Wasm this probe is about.
+  const display = await provideDisplay();
+  const browser = await chromium.launch({
+    headless: false,
+    args: [...WEBGPU_BROWSER_ARGS],
+    env: display.env as Record<string, string>,
+  });
+  try {
+    const tab = await browser.newPage();
+    await tab.goto(`file://${page}`);
+    await tab
+      .waitForFunction(
+        () => document.getElementById("tn-status")?.textContent?.startsWith("Starting") !== true,
+        null,
+        {
+          timeout: 60_000,
+        },
+      )
+      .catch(() => undefined);
+    return await tab.evaluate(() => document.getElementById("tn-status")?.textContent ?? null);
+  } finally {
+    await browser.close();
+    await display.release();
+  }
+}
+
 async function main(): Promise<void> {
   // --engine <dir>: another folder (the RED runs use a broken copy). --project <dir>: reuse a
   // finished project run from an earlier --out, so a page-only rerun takes minutes.
@@ -203,9 +238,13 @@ createServer((request, response) => {
     );
     const projectResults = scenarioResults(projectOutput);
     const problems = parityProblems(projectResults, scenarioResults(pageOutput));
+    // The page from file://: the status line goes away once the engine loaded, or says what failed.
+    const fileStatus = await statusFromFile(path.join(pageDir, "index.html"));
+    if (fileStatus !== null) problems.push(`from file:// the page says: ${fileStatus}`);
     const report = {
       pass: problems.length === 0,
       scenarios: [...projectResults.keys()],
+      fileStatus,
       problems,
       out,
     };

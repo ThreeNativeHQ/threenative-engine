@@ -30,12 +30,30 @@ export function singlePageHtml({ folderUrl, importMap, css, js, title = "ThreeNa
 <base href="${new URL("game/", folderUrl).href}">
 <link rel="icon" href="favicon.svg">
 <style>${css.replaceAll("</style", "<\\/style")}</style>
+<style>#tn-status{position:fixed;top:1rem;left:1rem;right:1rem;margin:0;color:#f2f2f2;font:15px/1.4 system-ui,sans-serif;white-space:pre-wrap;z-index:1}</style>
 <script type="importmap">${inline(map)}</script>
 </head>
 <body>
 <main id="app"></main>
+<p id="tn-status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach ${folderUrl}.</p>
 <script type="module">
+document.getElementById("tn-status")?.remove();
 ${inline(js)}
+</script>
+<script>
+// Say which stage failed, on the page, instead of leaving it blank. This classic script runs
+// while the page parses, before the deferred module above runs: a file of the engine folder
+// that did not download fails the module above (its error event); an engine that stopped while
+// it loaded throws before the game's first line. The game's own first line removes this status.
+(() => {
+  const status = document.getElementById("tn-status");
+  const show = (text) => { if (status.isConnected) status.textContent = text; };
+  document.currentScript.previousElementSibling.addEventListener("error", () =>
+    show("ThreeNative did not load from ${folderUrl}: a file did not download (network, content security policy or host)."));
+  addEventListener("error", (event) => show("The game did not start: " + event.message));
+  addEventListener("unhandledrejection", (event) =>
+    show("The game did not start: " + (event.reason?.message ?? event.reason)));
+})();
 </script>
 </body>
 </html>

@@ -87,15 +87,23 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
   from the local packages, runs all 8 scenarios on the project, builds the game as one module with the
   engine names external, serves the folder from a second origin and runs the same 8 on the page.
   Both sides 8/8, page 101 KB, page console: TN_WEB_THREADS_OFF, physics `path: engine`, TN_FIRST_FRAME.
-  Evidence `prd967-evidence/gate-1/`. Still open: `file://` and iframe hosts in the gate.
+  Evidence `prd967-evidence/gate-1/`. `file://` is covered by the status check below; an iframe host is still open.
 - [ ] (original wording) `zero-build:gate --engine` serves the packed folder from a second origin. It runs the minimal
   template's scenarios on the single file and on the generated project, and fails unless both pass
   the same set. It also covers `file://` and an iframe.
 - [x] RED/GREEN: the gate fails (exit 1) on a folder without the engine `.wasm` (page: `RuntimeError:
   Aborted`) and on an import map entry that points at a missing file (the script load fails); the
   built folder passes 8/8. Evidence `prd967-evidence/red-nowasm/`, `red-map/`, `gate-1/`.
-- [ ] Honest failure on the generated page: those broken pages show nothing to a player. The page
-  writer should add the Zero Build guide's status line (done-when 3) before phase 3 publishes it.
+- [x] Honest failure on the generated page (done-when 3): the page writer adds the Zero Build guide's
+  status line. The game's first line removes it; a failed download or an engine that stops while it
+  loads replaces it with the cause. The gate opens each page from `file://` in the playtests' WebGPU
+  Chromium on a private display and fails unless the line is gone. Results (2026-12-07):
+  green 8/8 and no status; no Wasm: "The game did not start: Uncaught RuntimeError: Aborted(both
+  async and sync fetching of the wasm failed)..."; broken import map: "ThreeNative did not load from
+  <folder>: a file did not download (network, content security policy or host)." Evidence
+  `prd967-evidence/run4-green/`, `run4-nowasm/`, `run3-map/`. A first try put the status script
+  before the module script, where it ran before the module existed and broke every scenario
+  (`null.addEventListener`); it now follows the module.
 
 ### Phase 3: release and docs
 
