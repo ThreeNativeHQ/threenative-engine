@@ -63,8 +63,17 @@ export class Lab extends Scene {
     const random = lcg(1337);
     const colors = [0xb86b4b, 0x6b8fb8, 0x8fb86b, 0xd8c27a, 0x9a7ab8];
     const materials = colors.map((color) => new MeshStandardMaterial({ color, roughness: 0.8 }));
-    const box = (w: number, h: number, d: number, material: number): Mesh =>
-      new Mesh(new BoxGeometry(w, h, d), materials[material % materials.length]);
+    // `?shared`: the well-authored twin. One unit box, sized by scale, so nothing is unique
+    // geometry; the default builds a geometry per box, the careless shape the A/B measures.
+    const unit = globalThis.location?.search.includes("shared") === true ? new BoxGeometry() : null;
+    const box = (w: number, h: number, d: number, material: number): Mesh => {
+      const mesh = new Mesh(
+        unit ?? new BoxGeometry(w, h, d),
+        materials[material % materials.length],
+      );
+      if (unit !== null) mesh.scale.set(w, h, d);
+      return mesh;
+    };
 
     const town = new Group();
     town.name = "town";

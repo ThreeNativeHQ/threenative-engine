@@ -1,7 +1,8 @@
 {
   "name": "hitch-spawn-control",
   "schemaVersion": 1,
-  "subject": "negative control, expected to FAIL: each burst creates 240 meshes mid-game, and maxFrameSpikeRatio must name the spawn frame; the pooled scenario is the passing twin",
+  "clock": "wall-clock",
+  "subject": "negative control, expected to FAIL only maxFrameSpikeRatio: run with --url <server>/?shared, so the boxes share one geometry but each burst creates 240 meshes mid-game, and the bound must name the spawn frame; the pooled scenario is the passing twin",
   "target": "web",
   "viewport": {
     "width": 1280,

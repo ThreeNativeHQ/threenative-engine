@@ -831,6 +831,35 @@ describe("AutoBatch state changes stay cheap", () => {
     expect(kid.meshes.some((mesh) => isAutoBatchSource(mesh))).toBe(false);
   });
 
+  it("hands a character back whole the frame its root moves mid-hand-back, and drops a removed mesh", () => {
+    const scene = new Scene();
+    const level = new Group();
+    scene.add(level);
+    town(40, level);
+    const kid = character(scene, 9);
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    run(batch, 8);
+    const back = () => kid.meshes.filter((mesh) => drawn(mesh) && !isAutoBatchSource(mesh)).length;
+    (kid.limbs[0] as Group).rotation.x = 0.3;
+    batch.update();
+    expect(back()).toBe(9);
+    // The game removes a still, staged mesh before its turn: it leaves the merge, drawn nowhere.
+    const removed = kid.meshes.find((mesh) => mesh.parent === kid.limbs[2]) as Mesh;
+    removed.removeFromParent();
+    // The root walks off while most of the body is still staged: no mesh may stay drawn by the
+    // merge at the old place, so the whole body is the game's again in this same frame.
+    kid.root.position.x = 3;
+    batch.update();
+    const kept = kid.meshes.filter((mesh) => mesh !== removed);
+    expect(kept.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
+    expect(isAutoBatchSource(removed)).toBe(false);
+    expect(batch.census.meshes).toBe(40);
+    // A scene change mid-hand-back drops the queue; nothing is handed back twice or left hidden.
+    (kid.limbs[1] as Group).rotation.x = 0.2;
+    batch.reset();
+    expect(() => run(batch, 4)).not.toThrow();
+  });
+
   it("gives back only the moved part of a level larger than one object", () => {
     const scene = new Scene();
     const level = new Group();
