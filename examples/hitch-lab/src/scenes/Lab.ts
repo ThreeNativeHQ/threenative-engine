@@ -43,6 +43,8 @@ interface IKid {
   readonly start: number;
 }
 
+const STALL_MS = Number(new URLSearchParams(globalThis.location?.search).get("stall") ?? 0);
+
 export class Lab extends Scene {
   static override readonly initialState = {};
 
@@ -148,6 +150,10 @@ export class Lab extends Scene {
       }
       if (tick >= BURST_START && (tick - BURST_START) % BURST_EVERY === 0) {
         burstBorn = tick;
+        // `?stall=<ms>`: the negative control's injected hitch, a busy wait in the spawn tick, so the
+        // spike bound has one known frame to fail on and name.
+        const until = performance.now() + STALL_MS;
+        while (performance.now() < until);
         for (let s = 0; s < BURST_COUNT; s += 1) {
           // A careless game: a new Mesh per spark, shared geometry and material.
           const spark = pool[s] ?? new Mesh(sparkGeometry, sparkMaterial);
