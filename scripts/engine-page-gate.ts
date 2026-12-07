@@ -6,6 +6,7 @@
 // game as one module with the engine names external, writes the page, serves the folder from a second
 // origin, runs the same scenarios on the page, and fails unless both runs pass every scenario.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { type Server, createServer } from "node:http";
@@ -177,11 +178,25 @@ async function main(): Promise<void> {
     ? path.resolve(flag("--out") as string)
     : await mkdtemp(path.join(os.tmpdir(), "tn-engine-page-gate-"));
   await mkdir(out, { recursive: true });
-  if (!existsSync(path.join(ENGINE, "importmap.json")))
+  // --folder-url <url>: the published folder (jsDelivr) instead of a local one; only the game's
+  // own assets are then served from here.
+  const folderUrlFlag = flag("--folder-url");
+  const published =
+    folderUrlFlag === undefined ? undefined : new URL(folderUrlFlag.replace(/\/?$/u, "/")).href;
+  const read = async (file: string): Promise<Buffer> => {
+    if (published === undefined) return await readFile(path.join(ENGINE, file));
+    const response = await fetch(new URL(file, published));
+    if (!response.ok)
+      throw new Error(
+        `TN_ENGINE_PAGE_GATE: ${new URL(file, published).href} answered ${response.status}.`,
+      );
+    return Buffer.from(await response.arrayBuffer());
+  };
+  if (published === undefined && !existsSync(path.join(ENGINE, "importmap.json")))
     throw new Error(
       `TN_ENGINE_PAGE_GATE: ${ENGINE} is not built. Run \`pnpm wasm:build\`, then \`pnpm --filter threenative build\`.`,
     );
-  const importMap = JSON.parse(await readFile(path.join(ENGINE, "importmap.json"), "utf8"));
+  const importMap = JSON.parse((await read("importmap.json")).toString("utf8"));
 
   // The project, from the local packages, exactly as `pnpm create threenative` makes it.
   const project = path.join(reuse ? path.resolve(reuse) : out, "minimal");
@@ -218,7 +233,7 @@ export default defineConfig({
 
   // The folder as a CDN serves it: the engine, plus the game's cooked assets under game/.
   const cdn = path.join(out, "cdn");
-  await cp(ENGINE, cdn, { recursive: true });
+  if (published === undefined) await cp(ENGINE, cdn, { recursive: true });
   const dist = path.join(project, "dist");
   await mkdir(path.join(cdn, "game"), { recursive: true });
   for (const entry of await readdir(dist, { withFileTypes: true }))
@@ -232,7 +247,8 @@ export default defineConfig({
   await writeFile(
     path.join(pageDir, "index.html"),
     singlePageHtml({
-      folderUrl: `http://127.0.0.1:${address.port}/`,
+      folderUrl: published ?? `http://127.0.0.1:${address.port}/`,
+      assetsUrl: `http://127.0.0.1:${address.port}/game/`,
       importMap,
       css: cssFile ? await readFile(path.join(single, cssFile), "utf8") : "",
       js: await readFile(path.join(single, "game.mjs"), "utf8"),
@@ -263,7 +279,14 @@ createServer((request, response) => {
     const hosts = await hostStatuses(path.join(pageDir, "index.html"));
     for (const [where, status] of Object.entries(hosts))
       if (status !== null) problems.push(`from ${where} the page says: ${status}`);
+    // Which folder this report qualifies: the release re-checks it against the packed manifest.
+    const engineManifest = await read("manifest.json");
     const report = {
+      engine: {
+        url: published ?? null,
+        version: (JSON.parse(engineManifest.toString("utf8")) as { version?: string }).version,
+        manifestSha256: createHash("sha256").update(engineManifest).digest("hex"),
+      },
       pass: problems.length === 0,
       scenarios: [...projectResults.keys()],
       hosts,

@@ -109,10 +109,21 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
 
 ### Phase 3: release and docs
 
-- [ ] The release packs the folder, qualifies it with the gate before publishing, and runs the
-  published-URL gate after publishing.
-- [ ] The Zero Build guide gains "The full engine" section with the import-map page. Use it only
-  with the published version pin.
+- [x] The release qualifies the packed folder before publishing: `qualifyEnginePage` in
+  `scripts/release.ts` runs the engine page gate on `<packed>/dist/engine` (or takes a GPU receipt,
+  `TN_ENGINE_PAGE_GATE_REPORT`, which a hosted runner must bring). It refuses a failing report, no
+  scenario, listed problems, or a report for another folder manifest sha256 (RED 6/6 before the
+  function existed, GREEN; release specs 134/134; root typecheck clean).
+- [x] The gate has a published mode: `--folder-url <url>` loads the engine from that URL and serves
+  only the game's assets locally. Proven against a local stand-in for jsDelivr: 8/8, both hosts clear
+  (`prd967-evidence/run6-url/`).
+- [ ] After the first release that ships the folder: run `--folder-url
+  https://cdn.jsdelivr.net/npm/threenative@<version>/dist/engine/` and record it. Automating that
+  post-publish run is milestone 4.
+- [x] The Zero Build guide has "The full engine": the folder URL, the import map rule, the status
+  line, the asset base and the limits. Its pins use `npm/threenative@<version>`, so `release:prepare`
+  moves them with the cohort. Until that release ships, the folder URL does not exist; do not deploy
+  the site docs before it does (the deploy guard refuses a pin that answers 404).
 
 ## Blocked on
 

@@ -182,6 +182,48 @@ only the code that your game imports.
 Models, textures and sounds stay your own files. Load them with a URL relative to the page, or with
 an absolute URL from a server that sends CORS headers.
 
+## The full engine
+
+`threenative.mjs` draws with the Three.js renderer. The same package also ships the full engine as
+a folder: the Wasm engine, its physics, and one entry file per package name that a generated project
+imports. The folder is `https://cdn.jsdelivr.net/npm/threenative@0.3.37/dist/engine/`.
+
+A page uses it through an import map, so the game code is the same code as in a generated project:
+`import { defineGame, Scene } from "@threenative/core"` and `import * as THREE from "three"`.
+
+1. Copy the names from the folder's `importmap.json`, and make each path absolute against the folder
+   URL. Use every name: the engine entries share code.
+2. Put the import map before the game's `<script type="module">`.
+3. Keep a status line that the game's first line removes, as in the example above. A file that does
+   not download, or an engine that stops while it loads, then shows its cause on the page.
+4. Load your models and textures with absolute URLs, or set `<base href>` to the folder that holds
+   them. The engine reads `assets.manifest.json` relative to the page's base.
+
+The content of `<script type="importmap">`, with two of its names:
+
+```json
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/threenative@0.3.37/dist/engine/three.mjs",
+    "@threenative/core": "https://cdn.jsdelivr.net/npm/threenative@0.3.37/dist/engine/core.mjs"
+  }
+}
+```
+
+The real map has every name in `importmap.json`.
+
+Each release proves the folder before it publishes. The minimal template's game is built as one page
+on the packed folder, and its playtest scenarios must pass on the page and on a generated project.
+The page must also start from `file://` and from a cross-origin iframe.
+
+Limits:
+
+- The page cannot send the headers that worker threads need, so the engine runs on one thread and a
+  frame costs more than in a generated project.
+- The folder is about 12 MB, and about 3.6 MB compressed. The browser caches it.
+- The engine starts with WebGPU. Without WebGPU, the game draws with the Three.js WebGL2 renderer.
+- Not tested yet: Safari, Firefox and phones.
+
 ## Use it from a chat assistant
 
 A chat assistant that previews HTML can run this file. Give it these rules:
