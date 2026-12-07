@@ -141,25 +141,28 @@ export function bundledThirdParty(inputs, cwd = process.cwd()) {
 const noticeHeading = (item) => `${item.name}@${item.version} (${item.license})`;
 
 /** The notices file for `version`: deterministic for the same graph and installed license files. */
-export function renderNotices(version, packages) {
-  const sections = packages.map((item) =>
-    [NOTICE_RULE, noticeHeading(item), NOTICE_RULE, "", item.text, ""].join("\n"),
-  );
-  return [
-    `Third-party notices for threenative ${version}`,
-    "",
+export function renderNotices(
+  version,
+  packages,
+  intro = [
     `${ZERO_BUILD_ENTRY} bundles the packages below. Each section gives the package name, its version`,
     "and the full text of the license file that the installed package ships. Legal comments from the",
     `bundled sources are also kept at the end of ${ZERO_BUILD_ENTRY}.`,
-    "",
-    ...sections,
-  ].join("\n");
+  ],
+) {
+  const sections = packages.map((item) =>
+    [NOTICE_RULE, noticeHeading(item), NOTICE_RULE, "", item.text, ""].join("\n"),
+  );
+  return [`Third-party notices for threenative ${version}`, "", ...intro, "", ...sections].join(
+    "\n",
+  );
 }
 
 /** Sections of a notices file, as heading -> license text. */
 function parseNotices(text) {
   const sections = new Map();
-  const parts = text.split(`${NOTICE_RULE}\n`);
+  // A section rule is a whole line: a longer run of "=" inside a license text (LLVM) is not one.
+  const parts = text.split(new RegExp(`^${NOTICE_RULE}\n`, "mu"));
   for (let i = 1; i + 1 < parts.length; i += 2)
     sections.set(parts[i].trimEnd(), parts[i + 1].replace(/^\n/u, "").trimEnd());
   return sections;

@@ -26,6 +26,7 @@ export declare function bundledThirdParty(
 export declare function renderNotices(
   version: string,
   packages: readonly { name: string; version: string; license: string; text: string }[],
+  intro?: readonly string[],
 ): string;
 export declare function noticeProblems(
   manifest: unknown,

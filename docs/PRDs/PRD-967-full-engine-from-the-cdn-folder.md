@@ -55,15 +55,22 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
   (`prd967-evidence/page-playtest-single-thread.log`).
 - [x] `dist/engine/importmap.json` maps each bare name to its entry file, with paths relative to the folder.
   It is generated from `engine-src/*.js` at build time, so it cannot drift from the entries.
-- [ ] `dist/manifest.json` lists every engine file with its bytes and sha256. The publish check
-  refuses a tarball whose files differ from the manifest.
-- [ ] Third-party notices for the folder, before anything is packed (the 0.3.37 review rejected a
-  tarball over missing upstream notices). The folder bundles Three.js and its Draco and Basis
-  decoders, zustand, three-mesh-bvh and the Wasm engine. The Wasm statically links the C/C++ and
-  Rust dependencies pinned in `packages/runtime-native/native-deps.lock.json`. Generate
-  `dist/engine/THIRD-PARTY-NOTICES.txt` from the real graph: the Vite bundle's module ids for the
-  JavaScript, and `scripts/generate-native-sbom.mjs`'s license inventory for the Wasm. Add a
-  fail-closed check like `noticeProblems`, with a RED/GREEN test.
+- [~] `dist/engine/manifest.json` lists every folder file with its bytes and sha256, plus the
+  third-party list with each text's sha256 (done, 63 files, 12.7 MB). Still open: the publish check
+  that refuses a tarball whose files differ from the manifest.
+- [x] Third-party notices, generated from the real graph and fail-closed (2026-12-07):
+  `packages/threenative/scripts/engine-notices.mjs` writes `dist/engine/THIRD-PARTY-NOTICES.txt` with
+  83 sections. Sources: npm module ids from the Vite graph (three, zustand, react, vite); the
+  emitted assets mapped by `licenses/index.json` to stb, cgltf, meshoptimizer, basis_universal, zstd,
+  libwebp, Emscripten, musl and the LLVM runtimes, and to Three's Draco and Basis decoders; and the
+  physics Wasm's 64 linked crates from `cargo metadata --offline --locked`. Two crates ship no license
+  file (rstar, profiling); both offer Apache-2.0, so they are taken under it. Any other asset or crate
+  without a text stops the build (seen on real runs before the rules existed: rstar, the terrain
+  worker). `noticeProblems` then checks the file against the manifest. It found a parser bug: an
+  LLVM rule line of 78 `=` split a section. Fixed in core's `parseNotices` (whole-line rule only),
+  RED/GREEN in `zero-build-notices.spec.ts` (13/13). New `engine-notices.spec.ts` 3/3.
+  The C/C++ and Emscripten texts in `licenses/` were taken once from the linked sources and the
+  Emscripten 6.0.11 SDK; a Wasm built with another Emscripten needs them refreshed.
 - [ ] Budget: a `threenative` tarball budget in `scripts/check-budgets.ts`, sized from the measured
   folder (about 3.6 MB gzip today). Core's 4 MB budget is unchanged.
 
