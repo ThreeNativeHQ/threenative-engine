@@ -1746,9 +1746,21 @@ importers:
       '@threenative/core':
         specifier: workspace:*
         version: link:../core
+      '@threenative/physics':
+        specifier: workspace:*
+        version: link:../physics
+      '@threenative/ui':
+        specifier: workspace:*
+        version: link:../ui
       publint:
         specifier: 0.3.22
         version: 0.3.22
+      three:
+        specifier: 0.187.0
+        version: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
+      vite:
+        specifier: 'catalog:'
+        version: 8.2.0(patch_hash=c99095f3002ba7f0997f348d6c1bcf5952587ed5dee18c058269c0d634d146c1)(@types/node@20.19.43)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.5)(yaml@2.9.1)
 
   packages/ueformat:
     dependencies:

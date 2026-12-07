@@ -17,6 +17,7 @@ import {
   measureNativeCensusAreas,
   nativeCensusDrift,
   terrainTarballErrors,
+  threenativeTarballErrors,
 } from "../check-budgets";
 
 const temporaryRoots: string[] = [];
@@ -773,7 +774,7 @@ it("caps the compressed terrain tarball at 2 MB and requires a build", async () 
   ]);
 });
 
-it("caps the create-threenative tarball at 15 MB and the core tarball at 4 MB", async () => {
+it("caps the create-threenative tarball at 15 MB, core at 4 MB and threenative at 5.5 MB", async () => {
   const root = await fixtureRoot();
   // Both ceilings ride the same helper, so one fixture per package proves the name, the size and
   // the limit in the message that a future 18 MB asset would have to fail (PRD-942). An unbuilt
@@ -792,6 +793,13 @@ it("caps the create-threenative tarball at 15 MB and the core tarball at 4 MB", 
       entry: "dist/index.js",
       limit: 4_000_000,
       name: "@threenative/core",
+    },
+    {
+      check: threenativeTarballErrors,
+      directory: "packages/threenative",
+      entry: "dist/threenative.mjs",
+      limit: 5_500_000,
+      name: "threenative",
     },
   ];
   for (const { check, directory, entry, limit, name } of cases) {

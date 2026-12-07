@@ -22,6 +22,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -694,6 +695,73 @@ export function qualifyZeroBuild(
   );
 }
 
+/** What keeps an engine page gate report from qualifying this folder; empty means it does. */
+export function enginePageReportProblems(report: unknown, folder: string): string[] {
+  const manifest = fs.readFileSync(path.join(folder, "manifest.json"));
+  const version = (JSON.parse(manifest.toString("utf8")) as { version?: unknown }).version;
+  const sha256 = createHash("sha256").update(manifest).digest("hex");
+  if (typeof report !== "object" || report === null) return ["no engine page gate report"];
+  const r = report as {
+    pass?: unknown;
+    scenarios?: unknown;
+    problems?: unknown;
+    engine?: { version?: unknown; manifestSha256?: unknown };
+  };
+  const problems: string[] = [];
+  if (r.pass !== true) problems.push("the report did not pass");
+  if (!Array.isArray(r.scenarios) || r.scenarios.length === 0) problems.push("no scenario ran");
+  if (!Array.isArray(r.problems) || r.problems.length > 0)
+    problems.push(`the report lists problems: ${JSON.stringify(r.problems)}`);
+  if (r.engine?.manifestSha256 !== sha256 || r.engine?.version !== version)
+    problems.push(
+      `the report is for engine ${String(r.engine?.version)} manifest ${String(r.engine?.manifestSha256)}, not ${String(version)} ${sha256}`,
+    );
+  return problems;
+}
+
+function runEnginePageGate(folder: string): unknown {
+  const out = path.join(path.dirname(folder), "engine-page-gate");
+  // Its exit status is not the verdict: the report is, re-validated by the caller.
+  spawnSync(
+    "pnpm",
+    ["exec", "tsx", "scripts/engine-page-gate.ts", "--engine", folder, "--out", out],
+    { cwd: REPO, stdio: "inherit" },
+  );
+  const report = path.join(out, "engine-page-gate.json");
+  return fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, "utf8")) : undefined;
+}
+
+/**
+ * PRD-967: the packed full-engine folder, before any publish: the minimal template's scenarios pass
+ * on the generated project and on one HTML page that loads this folder, and the page clears its
+ * status line from file:// and a cross-origin iframe. `TN_ENGINE_PAGE_GATE_REPORT` names a report
+ * made on a GPU machine for the same folder manifest; a hosted runner must bring one.
+ */
+export function qualifyEnginePage(folder: string, options: IZeroBuildQualification = {}): void {
+  const env = options.env ?? process.env;
+  const receipt = env.TN_ENGINE_PAGE_GATE_REPORT;
+  let report: unknown;
+  if (receipt !== undefined && receipt !== "") {
+    if (!fs.existsSync(receipt))
+      throw new Error(
+        `TN_RELEASE_ENGINE_PAGE_RECEIPT: ${receipt} does not exist. Nothing was published.`,
+      );
+    report = JSON.parse(fs.readFileSync(receipt, "utf8"));
+  } else if (env.GITHUB_ACTIONS === "true")
+    throw new Error(
+      "TN_RELEASE_ENGINE_PAGE_RECEIPT_REQUIRED: a hosted runner has no GPU for the engine page gate. Run `pnpm exec tsx scripts/engine-page-gate.ts --engine <packed dist/engine>` on a GPU machine for this commit and pass its engine-page-gate.json as TN_ENGINE_PAGE_GATE_REPORT. Nothing was published.",
+    );
+  else report = (options.runGate ?? runEnginePageGate)(folder);
+  const problems = enginePageReportProblems(report, folder);
+  if (problems.length > 0)
+    throw new Error(
+      `TN_RELEASE_ENGINE_PAGE_GATE_RED: ${problems.slice(0, 8).join(" | ")}. Nothing was published.`,
+    );
+  process.stdout.write(
+    "\nEngine folder qualified: the minimal template passes as a project and as one page.\n",
+  );
+}
+
 /**
  * PRD-446 phase 3: prove a game written against the previous registry `latest` still upgrades onto
  * this packed candidate and still plays, before any cohort moves `latest`.
@@ -957,7 +1025,10 @@ async function main(args: readonly string[]): Promise<void> {
         process.stdout.write(
           `\nZero Build packed: sha256 ${zeroBuild.verified.sha256}. A dry run skips its browser gate.\n`,
         );
-      else qualifyZeroBuild(zeroBuild.directory, zeroBuild.verified);
+      else {
+        qualifyZeroBuild(zeroBuild.directory, zeroBuild.verified);
+        qualifyEnginePage(path.join(zeroBuild.directory, "engine"));
+      }
     }
     // `--dry-run` stops at the pack: the upgrade proof needs the registry `latest` and a browser
     // lane, which the real release carries.
