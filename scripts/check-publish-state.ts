@@ -33,9 +33,9 @@ const { platformKey, releaseManifestUrl } = (await import(
   readonly releaseManifestUrl: (version?: string) => string;
 };
 import {
+  ZERO_BUILD_NOTICES,
   noticeProblems,
   sha256Of,
-  ZERO_BUILD_NOTICES,
 } from "../packages/core/scripts/build-zero-build.mjs";
 import { rangeFloor } from "./version-range.js";
 import { publicWorkspacePackages, workspacePackages } from "./workspace-packages.js";

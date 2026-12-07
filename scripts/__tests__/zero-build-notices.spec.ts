@@ -2,13 +2,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  bundledThirdParty,
+  ZERO_BUILD_ENTRY,
+  ZERO_BUILD_NOTICES,
   buildZeroBuild,
+  bundledThirdParty,
   noticeProblems,
   renderNotices,
   sha256Of,
-  ZERO_BUILD_ENTRY,
-  ZERO_BUILD_NOTICES,
 } from "../../packages/core/scripts/build-zero-build.mjs";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 
@@ -123,7 +123,7 @@ describe("noticeProblems (built and packed notices against the manifest)", () =>
     [
       "an omitted section",
       manifest,
-      renderNotices("0.3.37", [items[0]!]),
+      renderNotices("0.3.37", items.slice(0, 1)),
       /no section for zustand@5.0.14/u,
     ],
     [
@@ -135,7 +135,7 @@ describe("noticeProblems (built and packed notices against the manifest)", () =>
     [
       "an unlisted Three.js",
       { ...manifest, thirdParty: manifest.thirdParty.slice(1) },
-      renderNotices("0.3.37", [items[1]!]),
+      renderNotices("0.3.37", items.slice(1)),
       /omits the bundled three@0.187.0/u,
     ],
   ])("refuses %s", (_name, claimed, text, problem) => {
@@ -159,7 +159,7 @@ describe.skipIf(!existsSync(CORE_DIST))("the real Zero Build", () => {
     const coreRequire = path.resolve(import.meta.dirname, "../../packages/core/node_modules");
     for (const item of manifest.thirdParty) {
       const installed = readFileSync(
-        path.join(coreRequire, item.name, item.licenseFiles[0]!),
+        path.join(coreRequire, item.name, item.licenseFiles[0] ?? "LICENSE"),
         "utf8",
       )
         .replace(/\r\n?/gu, "\n")
