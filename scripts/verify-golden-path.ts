@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { discoverKitManifests, templateRoot } from "../packages/create-threenative/src/index.js";
 import { waitForServer } from "./lib/dev-server.js";
 import { startMcpServer } from "./lib/mcp-client.js";
-import { workspacePackageSourceFlag } from "./workspace-packages.js";
+import { isPackedArchiveOf, workspacePackageSourceFlag } from "./workspace-packages.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_FILE = "package.json";
@@ -758,12 +758,6 @@ export function packedArchivePrefix(packageName: string): string {
  * over: every workspace package must resolve to exactly one archive, and an archive naming a
  * package the workspace no longer has is drift rather than a spare file.
  */
-/** Whether `file` is the tarball `pnpm pack` writes for the package whose prefix is `prefix`. */
-export function isPackedArchiveOf(prefix: string, file: string): boolean {
-  if (!file.startsWith(prefix) || !file.endsWith(".tgz")) return false;
-  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(file.slice(prefix.length, -".tgz".length));
-}
-
 export async function adoptPackedWorkspace(archives: string): Promise<PackageSources> {
   let entries: string[];
   try {
@@ -778,8 +772,6 @@ export async function adoptPackedWorkspace(archives: string): Promise<PackageSou
   const claimed = new Set<string>();
   for (const workspacePackage of packages) {
     const prefix = packedArchivePrefix(workspacePackage.manifest.name);
-    // `<prefix><version>.tgz` only: the unscoped `threenative` package's prefix, `threenative-`, is
-    // also the start of every scoped `@threenative/*` tarball name.
     const matches = entries.filter((file) => isPackedArchiveOf(prefix, file)).sort();
     const tarball = matches.at(-1);
     if (tarball === undefined) {

@@ -5,7 +5,9 @@ import { makeTempDir } from "../../test-support/temp-dir.js";
 import {
   assertWebEngineBuilt,
   findLiteralPackageEnumerationViolations,
+  isPackedArchiveOf,
   packWorkspacePackages,
+  packageArchivePrefix,
   workspacePackageArchives,
   workspacePackageSourceFlag,
   workspacePackages,
@@ -335,6 +337,22 @@ describe("workspace package derivation", () => {
     },
     SCAN_TIMEOUT_MS,
   );
+});
+
+// The unscoped `threenative` package's prefix, `threenative-`, starts every `@threenative/*`
+// tarball name, so a prefix test gave it the core tarball (clean-consumer on #882:
+// TN_PACKED_COHORT_MISSING: threenative: 17 archives).
+describe("isPackedArchiveOf", () => {
+  it("claims only <prefix><version>.tgz for each package", () => {
+    const threenative = packageArchivePrefix("threenative");
+    const core = packageArchivePrefix("@threenative/core");
+    expect(isPackedArchiveOf(threenative, "threenative-0.3.37.tgz")).toBe(true);
+    expect(isPackedArchiveOf(threenative, "threenative-0.3.37-rc.1.tgz")).toBe(true);
+    expect(isPackedArchiveOf(threenative, "threenative-core-0.3.37.tgz")).toBe(false);
+    expect(isPackedArchiveOf(threenative, "threenative-engine-mcp-0.2.37.tgz")).toBe(false);
+    expect(isPackedArchiveOf(core, "threenative-core-0.3.37.tgz")).toBe(true);
+    expect(isPackedArchiveOf(core, "threenative-core-0.3.37.tar")).toBe(false);
+  });
 });
 
 describe("assertWebEngineBuilt", () => {

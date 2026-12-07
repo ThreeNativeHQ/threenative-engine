@@ -183,6 +183,16 @@ export function packageArchivePrefix(name: string): string {
   return `${name.replace(/^@/u, "").replace("/", "-")}-`;
 }
 
+/**
+ * Whether `file` is the tarball `pnpm pack` writes for the package whose archive prefix is
+ * `prefix`: `<prefix><semver>.tgz`. A bare prefix test is ambiguous, because the unscoped
+ * `threenative` package's prefix, `threenative-`, starts every `@threenative/*` tarball name.
+ */
+export function isPackedArchiveOf(prefix: string, file: string): boolean {
+  if (!file.startsWith(prefix) || !file.endsWith(".tgz")) return false;
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(file.slice(prefix.length, -".tgz".length));
+}
+
 export function localPackageEntries(
   repo = REPO,
 ): readonly (readonly [name: string, prefix: string])[] {
