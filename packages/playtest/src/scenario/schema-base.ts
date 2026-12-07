@@ -518,6 +518,15 @@ export interface IPlaytestPerformanceAssertion {
   maxPassDrawCalls?: Readonly<Partial<Record<PlaytestFramePassKind, number>>>;
   /** Per-pass triangle ceilings, keyed by pass kind: main, shadow, reflection, nested. */
   maxPassTriangles?: Readonly<Partial<Record<PlaytestFramePassKind, number>>>;
+  /**
+   * Hitch bound: the costliest sampled frame may cost at most this many times the median frame.
+   * Cost is the engine's own callback (update, render, overlay, ui, residual), not the present
+   * interval, so a virtual display's compositor cannot pace it. The window is the frames after the
+   * baseline observation, so warm-up is out. Every frame counts: the stall is never trimmed as an
+   * outlier. The median is floored at 4 ms, so a 10 ms frame is never a hitch on a 1 ms median.
+   * Fewer than 60 frames, or a frame without its phase split, fails closed.
+   */
+  maxFrameSpikeRatio?: number;
 }
 
 /** The stage expectations a render-chain assertion can hold, without its own per-adapter branches. */

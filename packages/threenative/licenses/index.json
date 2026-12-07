@@ -1,0 +1,120 @@
+{
+  "about": "License texts for the non-npm code in the full-engine folder (PRD-967). The C/C++ texts were taken from the linked sources in packages/runtime-native/third_party at the versions in native-deps.lock.json, and the Emscripten and LLVM texts from the Emscripten SDK that built the engine. Each asset pattern lists every component inside that file.",
+  "components": {
+    "stb": {
+      "lock": "stb",
+      "license": "MIT OR Unlicense",
+      "files": ["stb.txt"]
+    },
+    "cgltf": {
+      "lock": "cgltf",
+      "license": "MIT",
+      "files": ["cgltf.txt"]
+    },
+    "meshoptimizer": {
+      "lock": "meshopt",
+      "license": "MIT",
+      "files": ["meshoptimizer.txt"]
+    },
+    "basis_universal": {
+      "lock": "basisu",
+      "license": "Apache-2.0",
+      "files": ["basis_universal-notice.txt", "Apache-2.0.txt"]
+    },
+    "zstd": {
+      "lock": "basisu",
+      "note": "decoder bundled in basis_universal",
+      "license": "BSD-3-Clause",
+      "files": ["zstd.txt"]
+    },
+    "libwebp": {
+      "lock": "webp-source",
+      "license": "BSD-3-Clause",
+      "files": ["libwebp.txt"]
+    },
+    "emscripten": {
+      "version": "6.0.11",
+      "license": "MIT OR NCSA",
+      "files": ["emscripten.txt"]
+    },
+    "musl": {
+      "version": "emscripten 6.0.11",
+      "license": "MIT",
+      "files": ["musl.txt"]
+    },
+    "libc++": {
+      "version": "emscripten 6.0.11",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "files": ["libcxx.txt"]
+    },
+    "libc++abi": {
+      "version": "emscripten 6.0.11",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "files": ["libcxxabi.txt"]
+    },
+    "compiler-rt": {
+      "version": "emscripten 6.0.11",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "files": ["compiler-rt.txt"]
+    },
+    "libunwind": {
+      "version": "emscripten 6.0.11",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "files": ["libunwind.txt"]
+    },
+    "draco-decoder": {
+      "three": true,
+      "note": "google/draco, shipped by three in examples/jsm/libs/draco",
+      "license": "Apache-2.0",
+      "files": ["Apache-2.0.txt"]
+    },
+    "basis-transcoder": {
+      "three": true,
+      "note": "BinomialLLC/basis_universal, shipped by three in examples/jsm/libs/basis",
+      "license": "Apache-2.0",
+      "files": ["Apache-2.0.txt"]
+    },
+    "rust-std": {
+      "version": "rustc 1.96.0",
+      "license": "MIT OR Apache-2.0",
+      "files": ["rust-std-MIT.txt", "Apache-2.0.txt"]
+    }
+  },
+  "assets": [
+    {
+      "match": "^tn-native-engine-web-",
+      "components": [
+        "stb",
+        "cgltf",
+        "meshoptimizer",
+        "basis_universal",
+        "zstd",
+        "libwebp",
+        "emscripten",
+        "musl",
+        "libc++",
+        "libc++abi",
+        "compiler-rt",
+        "libunwind"
+      ]
+    },
+    {
+      "match": "^draco_(decoder|wasm_wrapper)-",
+      "components": ["draco-decoder", "emscripten"]
+    },
+    {
+      "match": "^basis_transcoder-",
+      "components": ["basis-transcoder", "emscripten"]
+    },
+    {
+      "match": "^threenative_native_physics-",
+      "components": ["rust-std"],
+      "cargo": "../runtime-native/native/physics"
+    },
+    {
+      "match": "^terrain-jobs-worker-",
+      "components": [],
+      "note": "ThreeNative's own terrain worker from @threenative/core (MIT, see LICENSE); it bundles no third-party code"
+    }
+  ]
+}

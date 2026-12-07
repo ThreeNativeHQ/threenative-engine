@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { renderNotices } from "../../packages/core/scripts/build-zero-build.mjs";
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import {
   type IPublishPackage,
@@ -13,6 +14,7 @@ import {
   type RegistryLookup,
   type TarballReader,
   checkPublishState,
+  engineFolderPackFindings,
   gitSourceCommits,
   missingPackageReadmes,
   missingPackedFiles,
@@ -910,4 +912,74 @@ describe("readPackageTree", () => {
       expect(zeroBuildPackFindings(item, readPackageTree(root))).toEqual([]);
     },
   );
+});
+
+// PRD-967: the threenative tarball also carries the full-engine folder, whole and attributed.
+describe("engineFolderPackFindings", () => {
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const three = { name: "three", version: "0.187.0", license: "MIT", licenseFiles: ["LICENSE"] };
+  const threeText = "Copyright © three.js authors\nMIT";
+  const notices = renderNotices("0.3.38", [{ ...three, text: threeText }], ["engine folder"]);
+  const text: Record<string, string> = {
+    "dist/engine/three.mjs": "export const REVISION = '187';\n",
+    "dist/engine/importmap.json": JSON.stringify({ imports: { three: "./three.mjs" } }),
+    "dist/engine/THIRD-PARTY-NOTICES.txt": notices,
+  };
+  const folder = (version = "0.3.38") => {
+    const files = [
+      ...Object.entries(text).map(([file, body]) => ({
+        path: file.slice("dist/engine/".length),
+        bytes: Buffer.byteLength(body),
+        sha256: sha(body),
+      })),
+      { path: "a/engine-x.wasm", bytes: 10, sha256: "0".repeat(64) },
+    ];
+    return {
+      ...text,
+      "dist/engine/a/engine-x.wasm": "<binary>",
+      "dist/engine/manifest.json": JSON.stringify({
+        version,
+        three: three.version,
+        files,
+        thirdParty: [{ ...three, sha256: sha(threeText) }],
+      }),
+    };
+  };
+  const item = { ...PACKED, name: "threenative", version: "0.3.38" };
+  const contents = (files: Record<string, string>): ITarballContents => ({
+    entries: Object.keys(files).sort(),
+    text: new Map(Object.entries(files).filter(([file]) => !file.endsWith(".wasm"))),
+  });
+  const details = (files: Record<string, string>) =>
+    engineFolderPackFindings(item, contents(files))
+      .map((finding) => finding.detail)
+      .join("\n");
+
+  it("accepts a whole, attributed folder", () =>
+    expect(engineFolderPackFindings(item, contents(folder()))).toEqual([]));
+
+  it.each([
+    ["no folder", {}, /dist\/engine\/manifest.json is not in the tarball/u],
+    ["a stale manifest", folder("0.3.37"), /manifest says 0.3.37, the package 0.3.38/u],
+    [
+      "a missing Wasm",
+      (({ "dist/engine/a/engine-x.wasm": _, ...rest }) => rest)(folder()),
+      /a\/engine-x.wasm is listed but not packed/u,
+    ],
+    [
+      "a changed entry",
+      { ...folder(), "dist/engine/three.mjs": "export const REVISION = '999';\n" },
+      /three.mjs is not the file the manifest lists/u,
+    ],
+    [
+      "an unlisted file",
+      { ...folder(), "dist/engine/a/stray.wasm": "<binary>" },
+      /a\/stray.wasm is packed but not listed/u,
+    ],
+    [
+      "notices without three",
+      { ...folder(), "dist/engine/THIRD-PARTY-NOTICES.txt": "Third-party notices\n" },
+      /THIRD-PARTY-NOTICES/u,
+    ],
+  ])("refuses %s", (_name, files, problem) => expect(details(files)).toMatch(problem));
 });

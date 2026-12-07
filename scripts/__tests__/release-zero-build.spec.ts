@@ -5,7 +5,12 @@ import { describe, expect, it } from "vitest";
 import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import { type IPublishPackage, zeroBuildPackFindings } from "../check-publish-state.js";
-import { packedZeroBuild, qualifyZeroBuild, validateZeroBuild } from "../release.js";
+import {
+  packedZeroBuild,
+  qualifyEnginePage,
+  qualifyZeroBuild,
+  validateZeroBuild,
+} from "../release.js";
 import { arm, report } from "./fixtures/zero-build-report.js";
 
 /**
@@ -333,5 +338,61 @@ describe("the release order", () => {
       "utf8",
     );
     expect(check).toMatch(/findings\.push\(\.\.\.zeroBuildPackFindings\(item, contents\)\)/u);
+  });
+});
+
+// PRD-967: the full-engine folder is qualified the same way: the engine page gate (the minimal
+// template on the project and as one page) must pass on these exact folder bytes before publish.
+describe("qualifyEnginePage (engine page gate before publish)", () => {
+  const folder = () => {
+    const dir = makeTempDirSync("tn-release-engine-");
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ version: "0.3.38" }));
+    return dir;
+  };
+  const gate = (dir: string, overrides: Record<string, unknown> = {}) => ({
+    pass: true,
+    scenarios: ["jump", "sky"],
+    problems: [],
+    hosts: { file: null, iframe: null },
+    engine: {
+      version: "0.3.38",
+      manifestSha256: sha256Of(fs.readFileSync(path.join(dir, "manifest.json"))),
+    },
+    ...overrides,
+  });
+
+  it("accepts a passing report for this folder, run locally or as a receipt", () => {
+    const dir = folder();
+    expect(() => qualifyEnginePage(dir, { env: {}, runGate: () => gate(dir) })).not.toThrow();
+    const file = path.join(makeTempDirSync("tn-release-engine-r-"), "engine-page-gate.json");
+    fs.writeFileSync(file, JSON.stringify(gate(dir)));
+    expect(() =>
+      qualifyEnginePage(dir, { env: { GITHUB_ACTIONS: "true", TN_ENGINE_PAGE_GATE_REPORT: file } }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["no report", () => undefined],
+    ["a failing report", (dir: string) => gate(dir, { pass: false, problems: ["sky fails"] })],
+    ["a report with no scenario", (dir: string) => gate(dir, { scenarios: [] })],
+    [
+      "another folder",
+      (dir: string) => gate(dir, { engine: { version: "0.3.38", manifestSha256: "c".repeat(64) } }),
+    ],
+    [
+      "a pass that hides problems",
+      (dir: string) => gate(dir, { problems: ["from iframe the page says: x"] }),
+    ],
+  ])("refuses %s", (_name, make) => {
+    const dir = folder();
+    expect(() => qualifyEnginePage(dir, { env: {}, runGate: () => make(dir) })).toThrow(
+      /TN_RELEASE_ENGINE_PAGE_GATE_RED/u,
+    );
+  });
+
+  it("makes a hosted runner bring a receipt", () => {
+    expect(() => qualifyEnginePage(folder(), { env: { GITHUB_ACTIONS: "true" } })).toThrow(
+      /TN_RELEASE_ENGINE_PAGE_RECEIPT_REQUIRED/u,
+    );
   });
 });

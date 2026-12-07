@@ -1,6 +1,6 @@
 {
   "name": "threenative",
-  "version": "0.3.37",
+  "version": "0.3.38",
   "license": "MIT",
   "description": "ThreeNative in one browser module: the engine and Three.js from one import URL, for a game in one HTML file with no npm, bundler or build step.",
   "keywords": [
@@ -28,6 +28,7 @@
     "dist/threenative.mjs",
     "dist/manifest.json",
     "dist/THIRD-PARTY-NOTICES.txt",
+    "dist/engine",
     "README.md",
     "LICENSE"
   ],
@@ -40,12 +41,16 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node ../core/scripts/build-zero-build.mjs",
+    "build": "node ../core/scripts/build-zero-build.mjs && node scripts/build-engine.mjs",
     "test": "publint --strict"
   },
   "devDependencies": {
     "@threenative/core": "workspace:*",
-    "publint": "0.3.22"
+    "publint": "0.3.22",
+    "@threenative/physics": "workspace:*",
+    "@threenative/ui": "workspace:*",
+    "three": "catalog:",
+    "vite": "catalog:"
   },
   "publishConfig": {
     "access": "public"

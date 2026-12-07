@@ -112,6 +112,22 @@ describe("noticeProblems (built and packed notices against the manifest)", () =>
 
   it("accepts whole notices", () => expect(noticeProblems(manifest, notices)).toEqual([]));
 
+  it("keeps a license text whose own rule lines are longer than the section rule (LLVM)", () => {
+    const llvm = {
+      name: "compiler-rt",
+      version: "emscripten 6.0.11",
+      license: "Apache-2.0 WITH LLVM-exception",
+      licenseFiles: ["compiler-rt.txt"],
+      text: `${"=".repeat(78)}\nThe LLVM Project is under the Apache License v2.0\n${"=".repeat(78)}\nbody`,
+    };
+    const all = [...items, llvm];
+    const claimed = {
+      three: "0.187.0",
+      thirdParty: all.map(({ text, ...rest }) => ({ ...rest, sha256: sha256Of(text) })),
+    };
+    expect(noticeProblems(claimed, renderNotices("0.3.37", all))).toEqual([]);
+  });
+
   it.each([
     ["missing notices", manifest, undefined, /missing or empty/u],
     ["empty notices", manifest, "", /missing or empty/u],

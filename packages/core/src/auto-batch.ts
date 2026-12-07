@@ -1,9 +1,17 @@
-import { type BufferGeometry, type Layers, type Material, type Mesh, Object3D } from "three";
+import {
+  type BufferAttribute,
+  type BufferGeometry,
+  type Layers,
+  type Material,
+  type Mesh,
+  Object3D,
+} from "three";
 
 import { isEngineRenderHook } from "./engine-render-hook.js";
 import type { Registry } from "./entities.js";
 import { mergeByMaterial } from "./merge-parts.js";
 import { isStreamedGeometry } from "./model-lod.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
 import { displacesVertices, hasMorphAttributes } from "./projection-plan.js";
 import { unbilled } from "./startup-offscreen-bytes.js";
 
@@ -41,12 +49,31 @@ import { unbilled } from "./startup-offscreen-bytes.js";
 export const AUTO_BATCH_MARKER = "TN_AUTO_BATCH";
 
 /**
- * Frames the scene must hold still before it merges. Any motion at all, however small, differs
- * bit for bit between two frames, so three are enough for anything that moves on its own, and the
- * pass finishes inside the startup cover, where one expensive frame is not a hitch the player sees.
+ * Simulation ticks the scene must hold still before it merges. Any motion at all, however small,
+ * differs bit for bit between two ticks, so three are enough for anything that moves on its own, and
+ * the pass finishes inside the startup cover, where one expensive frame is not a hitch the player
+ * sees. Ticks, not drawn frames: at 144 Hz, or with no frame cap, three frames can fall between two
+ * game updates, and a burst of moving sparks read as still and was merged and given back each burst.
  * A mesh that only moves on an event is the guard's job, not this window's.
  */
 const SETTLE_FRAMES = 3;
+
+/**
+ * Most merged meshes one object may hold and still go back to the game whole. When a group inside an
+ * object moves (a limb, a wheel, the object's own root), the highest ancestor holding at most this
+ * many merged meshes is marked dynamic and never merges again: the moved group comes back that frame
+ * and the rest of the object follows {@link STAGED_PER_FRAME} meshes a frame (sooner if it moves).
+ * Six characters whose limbs started one by one were given back and re-merged in 26 slices; handing
+ * a whole character back in one frame instead drew 38 meshes for the first time at once, a 100 ms
+ * present on WebGPU. A bigger ancestor is a level container, and only the moved group comes back. A
+ * single mesh that moves comes back alone, so one prop moving in a merged town keeps its neighbours.
+ * ponytail: a size cap, not knowledge of what moves together; BatchedMesh per-member matrices remove
+ * the guess once the owned engine draws a BatchedMesh without rebuilding it on every setMatrixAt.
+ */
+const UNIT_MAX_MESHES = 64;
+
+/** Still meshes of a dynamic object handed back per frame: the first-draw cost spread, not stacked. */
+const STAGED_PER_FRAME = 8;
 
 /**
  * Milliseconds a frame may spend checking merged sources for changes, in the default `"spread"`
@@ -444,6 +471,11 @@ export class AutoBatch {
   #watchedAncestors: Object3D[] = [];
   #watched = new Map<Mesh, Float64Array>();
   #state: State = "idle";
+  #lastTick: number | undefined;
+  /** Sources given back this frame whose merged triangles still need collapsing, per group. */
+  readonly #collapsing = new Map<IGroup, IRecord[]>();
+  /** Still sources of objects marked dynamic, handed back {@link STAGED_PER_FRAME} a frame. */
+  #staged: IRecord[] = [];
   #known = Number.NaN;
   #seen = 0;
   #frames = 0;
@@ -519,8 +551,12 @@ export class AutoBatch {
     };
   }
 
-  /** Once per frame, before the scene is walked for drawing. */
-  update(): void {
+  /**
+   * Once per frame, before the scene is walked for drawing. `tick` is the simulation's tick: the
+   * settle window counts ticks in which the game ran, so a frame drawn between two updates proves
+   * nothing is still. Without it each call counts as one tick.
+   */
+  update(tick?: number): void {
     if (!this.#enabled) {
       if (!this.#announcedOff) {
         this.#announcedOff = true;
@@ -545,7 +581,8 @@ export class AutoBatch {
       this.#frames = 0;
       return;
     }
-    this.#frames += 1;
+    if (tick === undefined || tick !== this.#lastTick) this.#frames += 1;
+    this.#lastTick = tick;
     if (this.#state === "quiet" && this.#frames >= QUIET_FRAMES) {
       this.#watched = this.#snapshot();
       this.#state = "watching";
@@ -568,8 +605,9 @@ export class AutoBatch {
    */
   settleNow(): void {
     if (!this.#enabled) return;
+    const started = performance.now();
     const meshes = this.#snapshot();
-    if (meshes.size >= 2) this.#merge([...meshes.keys()]);
+    if (meshes.size >= 2) this.#merge([...meshes.keys()], started);
     this.#finish(meshes);
     this.#watchEngine();
     this.#known = this.#shape();
@@ -579,6 +617,10 @@ export class AutoBatch {
   /** Gives every source back and forgets the scene; the game is leaving it. */
   reset(): void {
     for (const record of this.#records) if (!record.out) this.#giveBack(record);
+    // Every group lost its last source and was disposed: nothing is left to collapse.
+    this.#collapsing.clear();
+    this.#staged = [];
+    this.#lastTick = undefined;
     this.#records = [];
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;
@@ -694,6 +736,7 @@ export class AutoBatch {
   }
 
   #settle(): void {
+    const started = performance.now();
     const before = this.#watched;
     const stable = new Map<Mesh, Float64Array>();
     const now = this.#snapshot();
@@ -706,14 +749,14 @@ export class AutoBatch {
     }
     this.#unsettled = moved;
     this.#watched = new Map();
-    this.#merge([...stable.keys()]);
+    this.#merge([...stable.keys()], started);
     this.#finish(now);
     this.#watchEngine();
     this.#known = this.#shape();
     this.#state = "idle";
   }
 
-  #merge(meshes: Mesh[]): void {
+  #merge(meshes: Mesh[], started: number): void {
     const kinds = new Map<string, Map<Material, Mesh[]>>();
     for (const mesh of meshes) {
       const key = flagKey(mesh);
@@ -732,6 +775,7 @@ export class AutoBatch {
       if (members.size > 0) this.#mergeKind(members);
     }
     if (this.#draws === before && this.#refused === 0) return;
+    noteFrameEvent("autoBatch.merge", performance.now() - started, meshes.length);
     this.#report(`${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "merged", ...this.census })}`);
   }
 
@@ -810,7 +854,8 @@ export class AutoBatch {
   #verify(): void {
     if (this.#records.length === 0) return;
     const started = performance.now();
-    let given = this.#checkAncestors();
+    let given = this.#drainStaged();
+    given += this.#checkAncestors();
     given += this.#checkSources(started);
     this.#guardMs += performance.now() - started;
     this.#guardFrames += 1;
@@ -820,12 +865,60 @@ export class AutoBatch {
       );
     }
     if (given === 0) return;
+    this.#flushCollapses();
     this.#records = this.#records.filter((record) => !record.out);
+    for (const [node, entry] of this.#ancestors)
+      if (entry.records.every((record) => record.out)) this.#ancestors.delete(node);
     this.#cursor = 0;
     this.#watchEngine();
+    const ms = performance.now() - started;
+    noteFrameEvent("autoBatch.giveBack", ms, given);
     this.#report(
-      `${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "restored", given, ...this.census })}`,
+      `${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "restored", given, ms: Math.round(ms * 1000) / 1000, ...this.census })}`,
     );
+  }
+
+  /**
+   * The object the moved ancestor `node` belongs to: the highest ancestor-or-self holding at most
+   * {@link UNIT_MAX_MESHES} merged meshes. An ancestor over the limit is its own unit.
+   */
+  #unitOf(node: Object3D): Object3D {
+    const own = this.#ancestors.get(node);
+    if (own === undefined || own.records.length > UNIT_MAX_MESHES) return node;
+    let unit = node;
+    for (let up = node.parent; up !== null && up !== this.#scene; up = up.parent) {
+      const entry = this.#ancestors.get(up);
+      if (entry === undefined || entry.records.length > UNIT_MAX_MESHES) break;
+      unit = up;
+    }
+    return unit;
+  }
+
+  /**
+   * An ancestor moved: it comes back now, and its unit is marked dynamic. The unit never merges
+   * again, and its still meshes are staged, so the next frames hand them back a few at a time.
+   */
+  #giveBackUnit(node: Object3D): number {
+    const unit = this.#unitOf(node);
+    const given = this.#giveBackUnder(node);
+    const entry = unit === node ? undefined : this.#ancestors.get(unit);
+    if (entry !== undefined && !this.#excluded.has(unit)) {
+      this.#excluded.add(unit);
+      for (const record of entry.records) if (!record.out) this.#staged.push(record);
+    }
+    return given;
+  }
+
+  /** Hands back the next {@link STAGED_PER_FRAME} staged sources the guard has not already returned. */
+  #drainStaged(): number {
+    let given = 0;
+    while (given < STAGED_PER_FRAME && this.#staged.length > 0) {
+      const record = this.#staged.shift() as IRecord;
+      if (record.out) continue;
+      this.#giveBack(record);
+      given += 1;
+    }
+    return given;
   }
 
   /** Every frame, because there are few ancestors and one moved parent changes thousands of sources. */
@@ -836,13 +929,13 @@ export class AutoBatch {
       const changed = engine.__tnGuardCheckAncestors();
       for (let at = 0; at < changed.length; at += 1) {
         const node = this.#watchedAncestors[changed[at] as number];
-        if (node !== undefined) given += this.#giveBackUnder(node);
+        if (node !== undefined) given += this.#giveBackUnit(node);
       }
       return given;
     }
-    for (const [node, entry] of this.#ancestors) {
+    for (const [node, entry] of [...this.#ancestors]) {
       if (node.parent === entry.parent && stampMatches(node, entry.stamp)) continue;
-      given += this.#giveBackUnder(node);
+      given += this.#giveBackUnit(node);
     }
     return given;
   }
@@ -948,26 +1041,40 @@ export class AutoBatch {
     setBatchHidden(record.mesh, false);
     const { group } = record;
     group.live -= 1;
-    if (group.live > 0) this.#collapse(record);
+    if (group.live > 0) {
+      const queued = this.#collapsing.get(group);
+      if (queued === undefined) this.#collapsing.set(group, [record]);
+      else queued.push(record);
+    }
     if (group.live > 0 || group.merged.parent === null) return;
+    this.#collapsing.delete(group);
     group.merged.removeFromParent();
     group.merged.geometry.dispose();
     this.#draws -= 1;
   }
 
   /**
-   * Every vertex of the source goes to the origin, so its triangles have no area and draw nothing.
+   * Every vertex of each source given back this frame goes to the origin, so its triangles have no
+   * area and draw nothing. One pass per group, however many sources it lost: the array is read once,
+   * only the collapsed ranges are queued for upload, and the upload is flagged once. Per source, a
+   * 38-mesh character re-sent the whole merged buffer 38 times in one frame.
    * The index is left alone: a picker's hierarchy may have reordered it, but vertices stay put.
-   * A group with no source left skips this, because its geometry is disposed in the same call and a
-   * queued upload would name a buffer that no longer exists.
+   * A group with no source left is not here: its geometry was disposed when its last source left.
    */
-  #collapse(record: IRecord): void {
-    const position = record.group.merged.geometry.getAttribute("position");
-    (position.array as Float32Array).fill(
-      0,
-      record.vertexStart * position.itemSize,
-      (record.vertexStart + record.vertexCount) * position.itemSize,
-    );
-    position.needsUpdate = true;
+  #flushCollapses(): void {
+    for (const [group, records] of this.#collapsing) {
+      // The merge writes a plain attribute (merge-parts.ts), never an interleaved one.
+      const position = group.merged.geometry.getAttribute("position") as BufferAttribute;
+      const array = position.array as Float32Array;
+      const size = position.itemSize;
+      for (const record of records) {
+        const start = record.vertexStart * size;
+        const count = record.vertexCount * size;
+        array.fill(0, start, start + count);
+        position.addUpdateRange(start, count);
+      }
+      position.needsUpdate = true;
+    }
+    this.#collapsing.clear();
   }
 }

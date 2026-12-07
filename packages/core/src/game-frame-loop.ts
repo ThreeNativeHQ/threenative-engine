@@ -37,6 +37,7 @@ import {
   spansRequested,
 } from "./profiling/Spans.js";
 import { countDebug, measureDebug, observeDebugGc } from "./profiling/debug-telemetry.js";
+import { POOL_HINT_MARKER, PoolHint } from "./profiling/pool-hint.js";
 import {
   RenderListValidator,
   formatValidationReport,
@@ -231,6 +232,10 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
                   )
                 : undefined;
             if (warning !== undefined) reportWarning(formatSceneWarning(warning));
+            const pooled =
+              devMetricsEnabled && steadyState ? poolHint.check(game.scene, threeScene) : undefined;
+            if (pooled !== undefined)
+              reportWarning(`${POOL_HINT_MARKER}:${JSON.stringify(pooled)}`);
             if (scaler === undefined) return;
             // **Not while the world is still arriving.** The scaler judges the game by closed
             // frame-budget windows, and the windows that close during a launch are not the game:
@@ -335,6 +340,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
   let computeStageMs = 0;
   // The dev verdict is decided once per launch. It goes to the console only, never over the game.
   const devMetricsEnabled = isDevLaunch();
+  const poolHint = new PoolHint();
   let lastGateSkips = 0;
   let readinessGateSkips = 0;
   const gameLoop: FixedStepLoop = new FixedStepLoop({
@@ -357,8 +363,10 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
       // the player will see. A scene that has not entered has nothing built to settle.
       if (game.sceneEntered) {
         if (debug)
-          measureDebug("autoBatch", "renderer", "AutoBatch.update", () => autoBatch.update());
-        else autoBatch.update();
+          measureDebug("autoBatch", "renderer", "AutoBatch.update", () =>
+            autoBatch.update(gameLoop.tick()),
+          );
+        else autoBatch.update(gameLoop.tick());
       }
       if (!startup.projectionSettled) {
         for (const node of startupShadows) node.startupCovered = false;

@@ -569,6 +569,22 @@ export async function createThreenativeTarballErrors(root: string): Promise<stri
   );
 }
 
+/**
+ * PRD-967: the threenative tarball carries the Zero Build file and the full-engine folder. It packed
+ * 4 765 870 B on 2026-12-07, so 5.5 MB is the ceiling: a second engine Wasm (the threads build,
+ * about 1.4 MB packed) or a stray texture fails it. Without the folder the tarball under-reports,
+ * and publish:check refuses that tarball (engineFolderPackFindings).
+ */
+export async function threenativeTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(
+    root,
+    "threenative",
+    "threenative",
+    "dist/threenative.mjs",
+    5_500_000,
+  );
+}
+
 export async function coreTarballErrors(root: string): Promise<string[]> {
   return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
 }
@@ -622,6 +638,7 @@ export async function enforceBudgets(root: string): Promise<BudgetReport> {
     ...(await terrainTarballErrors(root)),
     ...(await createThreenativeTarballErrors(root)),
     ...(await coreTarballErrors(root)),
+    ...(await threenativeTarballErrors(root)),
     ...(await proceduralTarballErrors(root)),
     ...(await buildMatrixErrors(root)),
     ...(await capabilityManifestErrors(root)),

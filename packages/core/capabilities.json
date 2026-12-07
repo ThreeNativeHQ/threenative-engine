@@ -6100,6 +6100,7 @@
         "depth: number",
         "abandonFrame(): void",
         "endFrame(renderPhaseMs: number): void",
+        "lastFrameTop(limit: number): Array<{ span: string; ms: number; selfMs: number }>",
         "window(): ISpanWindow | undefined"
       ],
       "signature": "export class SpanRecorder { … }",
