@@ -90,7 +90,11 @@ export class Lab extends Scene {
       const limbs: Group[] = [];
       for (let l = 0; l < 4; l += 1) {
         const limb = new Group();
-        limb.position.set(l < 2 ? (l === 0 ? -0.8 : 0.8) : l === 2 ? -0.35 : 0.35, l < 2 ? 3.3 : 1.8, 0);
+        limb.position.set(
+          l < 2 ? (l === 0 ? -0.8 : 0.8) : l === 2 ? -0.35 : 0.35,
+          l < 2 ? 3.3 : 1.8,
+          0,
+        );
         for (let p = 0; p < LIMB_PARTS; p += 1) {
           const part = box(0.18 + random() * 0.1, 0.18, 0.18 + random() * 0.1, k + l + p);
           part.position.y = -p * 0.19;
@@ -120,7 +124,7 @@ export class Lab extends Scene {
           // Each limb starts on its own tick, the way an idle pose blends into a walk.
           if (t >= l * 3) limb.rotation.x = Math.sin((t - l * 3) * 0.15 + l * Math.PI) * 0.6;
         });
-        if (t >= 90) kid.root.position.z = 22 - ((t - 90) * 0.05) % 20;
+        if (t >= 90) kid.root.position.z = 22 - (((t - 90) * 0.05) % 20);
       }
       if (tick >= BURST_START && (tick - BURST_START) % BURST_EVERY === 0) {
         burstBorn = tick;

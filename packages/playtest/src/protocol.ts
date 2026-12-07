@@ -580,6 +580,11 @@ export interface IPlaytestRuntimeDiagnosticsSample {
    */
   passes?: readonly IPlaytestFramePassSample[];
   triangles?: number;
+  /**
+   * The engine's own optimisation events in this frame (a batch merged or given back, a projection
+   * rebuilt), when it noted any: what a hitch bound names beside the frame. Engine cause names only.
+   */
+  events?: ReadonlyArray<{ readonly cause: string; readonly ms: number; readonly objects: number }>;
 }
 
 export interface IPlaytestObservationSnapshot {

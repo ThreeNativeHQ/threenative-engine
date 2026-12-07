@@ -24,14 +24,14 @@
 import { CONSOLE_MARKER } from "./generated/console-markers.js";
 import type { IFrameCounters } from "./profiling/FrameCounters.js";
 import { type IFrameStageSample, RENDER_STAGES, STAGE_PARTS } from "./profiling/FrameStages.js";
-import { type IHitchCause, hitchCause } from "./profiling/hitch-cause.js";
-import { rotateFrameEvents } from "./profiling/frame-events.js";
 import {
   countDebug,
   debugHotCalls,
   debugRequested,
   formatDebugReport,
 } from "./profiling/debug-telemetry.js";
+import { rotateFrameEvents } from "./profiling/frame-events.js";
+import { type IHitchCause, hitchCause } from "./profiling/hitch-cause.js";
 import {
   FRAME_PASS_KINDS,
   type FramePassKind,

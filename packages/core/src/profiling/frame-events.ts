@@ -88,6 +88,11 @@ export function rotateFrameEvents(begin: boolean): void {
   events.current.dropped = 0;
 }
 
+/** What the running frame has noted so far, for a playtest sample taken at its end. */
+export function currentFrameEvents(): IFrameEvents {
+  return slot().current;
+}
+
 /** What the frame before the running one noted, for the hitch line. */
 export function previousFrameEvents(): IFrameEvents {
   return slot().previous;

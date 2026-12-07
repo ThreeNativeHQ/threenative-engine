@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FRAME_HITCH_MARKER, FrameBudget } from "../src/frame-budget.js";
+import { SPANS, SpanRecorder, setSpanRecorder } from "../src/profiling/Spans.js";
 import {
   FRAME_EVENT_CAPACITY,
   noteFrameEvent,
   previousFrameEvents,
 } from "../src/profiling/frame-events.js";
-import { SPANS, SpanRecorder, setSpanRecorder } from "../src/profiling/Spans.js";
 
 interface IFrame {
   presented: number;

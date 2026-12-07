@@ -20,9 +20,9 @@ import {
   isAutoBatchSource,
 } from "../src/auto-batch.js";
 import { Registry } from "../src/entities.js";
-import { previousFrameEvents, rotateFrameEvents } from "../src/profiling/frame-events.js";
 import { markStreamedGeometry, upgradeStreamedGeometry } from "../src/model-lod.js";
 import { ScenePicker } from "../src/picking.js";
+import { previousFrameEvents, rotateFrameEvents } from "../src/profiling/frame-events.js";
 import { type IViewportSize, Viewport } from "../src/viewport.js";
 import { warmUpScene } from "../src/warmup.js";
 import { TerrainTiles } from "../src/world-tiles.js";
@@ -796,7 +796,7 @@ describe("AutoBatch state changes stay cheap", () => {
     expect(batch.census.meshes).toBe(80 + kid.meshes.length);
     // Limbs start one by one, as an idle pose blends into a walk.
     rotateFrameEvents(true);
-    kid.limbs[0]!.rotation.x = 0.3;
+    (kid.limbs[0] as Group).rotation.x = 0.3;
     batch.update();
     expect(kid.meshes.every((mesh) => drawn(mesh) && !isAutoBatchSource(mesh))).toBe(true);
     // The frame's hitch line can name it: the cause, and how many meshes came back.
@@ -804,13 +804,13 @@ describe("AutoBatch state changes stay cheap", () => {
     const noted = previousFrameEvents();
     expect(noted.causes.slice(0, noted.count)).toEqual(["autoBatch.giveBack"]);
     expect(noted.objects[0]).toBe(kid.meshes.length);
-    kid.limbs[1]!.rotation.x = 0.3;
+    (kid.limbs[1] as Group).rotation.x = 0.3;
     batch.update();
     kid.root.position.z = 2;
     run(batch, 20);
     const restored = lines.filter((line) => line.includes('"event":"restored"'));
     expect(restored).toHaveLength(1);
-    expect(JSON.parse(restored[0]!.slice(AUTO_BATCH_MARKER.length + 1)).given).toBe(
+    expect(JSON.parse(String(restored[0]).slice(AUTO_BATCH_MARKER.length + 1)).given).toBe(
       kid.meshes.length,
     );
     expect(houses.every((house) => isAutoBatchSource(house))).toBe(true);

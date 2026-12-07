@@ -1,5 +1,5 @@
-import { previousFrameEvents } from "./frame-events.js";
 import { spanRecorder } from "./Spans.js";
+import { previousFrameEvents } from "./frame-events.js";
 
 /**
  * What `TN_FRAME_HITCH` says about a gap beside its width.

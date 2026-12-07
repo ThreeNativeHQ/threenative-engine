@@ -3,6 +3,7 @@ import type { Node } from "three/webgpu";
 
 import type { IGeometryOwnership } from "./geometry-capture.js";
 import type { MatrixWorldPass } from "./matrix-world.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
 import { ProjectionMirror } from "./projection-apply.js";
 import {
   type IProjectionDeclineCount,
@@ -14,7 +15,6 @@ import {
   scanProjection,
 } from "./projection-plan.js";
 import { ProjectionStability } from "./projection-stability.js";
-import { noteFrameEvent } from "./profiling/frame-events.js";
 import { VelocityTracker } from "./render/velocity.js";
 
 /**
