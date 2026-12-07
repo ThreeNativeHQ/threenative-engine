@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error -- plain .mjs build script without a declaration file
 import { singlePageHtml } from "../../packages/threenative/scripts/single-page.mjs";
 import { parityProblems, scenarioResults } from "../engine-page-gate.js";
 
