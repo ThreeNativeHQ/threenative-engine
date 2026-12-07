@@ -23,6 +23,11 @@
 // not run beside another GPU measurement. Run it through `tsx` (the package script does), because
 // the lease lives in TypeScript.
 //
+// Three failure probes run the same page headless and must fail visibly, never blank: an adapter
+// that WebGPU refuses must fall back to WebGL2 and draw; a browser with no graphics API must show
+// `TN_NO_RENDERER` in the page's status line; a blocked module must show the load failure. A release
+// or published report needs all three.
+//
 // `validateGateReport` re-derives every verdict from the evidence in a report; it never trusts a
 // `pass` field. The report is an unsigned local receipt bound to the artifact's sha256 and version,
 // not a cryptographic attestation.
@@ -45,7 +50,8 @@ const GUIDE = path.join(ROOT, "docs/guides/zero-build.md");
 const DOCS_IMPORT =
   /https:\/\/cdn\.jsdelivr\.net\/npm\/@threenative\/core@[^/"]+\/dist\/zero-build\/threenative\.mjs/u;
 export const ALL_MODES = Object.freeze(["webgl2", "webgpu", "iframe", "file"]);
-export const REPORT_SCHEMA = "threenative-zero-build-gate/1";
+export const REPORT_SCHEMA = "threenative-zero-build-gate/2";
+export const FAILURE_PROBES = Object.freeze(["adapter-denied", "no-graphics", "module-blocked"]);
 /** The `latest/threenative.mjs` pointer: one re-export line, nothing else. */
 export const STUB = /^export \* from "[^"\s]+";\s*$/u;
 const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render/iu;
@@ -195,6 +201,7 @@ export function armProblems(arm, expected, qualification = "diagnostic") {
   if (arm.rendered !== true) problems.push("the scene did not draw");
   if (arm.keyboard !== true) problems.push("the arrow key did not move the box");
   if (arm.touch !== true) problems.push("the tap did not make the box jump");
+  if (arm.status !== "") problems.push(`the status line shows ${JSON.stringify(arm.status)}`);
   for (const key of ["blocked", "failed", "errors"]) {
     if (!Array.isArray(arm[key])) problems.push(`${key} is missing`);
     else if (arm[key].length > 0) problems.push(`${key}: ${arm[key].slice(0, 3).join(" | ")}`);
@@ -215,6 +222,35 @@ export function armProblems(arm, expected, qualification = "diagnostic") {
   }
   if (arm.mode === "webgl2" || arm.mode === "webgpu")
     problems.push(...identityProblems(arm.identity, expected));
+  return problems;
+}
+
+/** The status line a failure probe must show: the stage that failed, on the page. */
+const FAILURE_STATUS = {
+  "no-graphics": /^The game did not start: TN_NO_RENDERER: /u,
+  "module-blocked": /^ThreeNative did not load from /u,
+};
+
+/** Every reason one failure probe's evidence fails; empty means the page behaved. */
+export function failureProblems(probe) {
+  if (probe === null || typeof probe !== "object") return ["probe is not an object"];
+  if (!FAILURE_PROBES.includes(probe.probe)) return [`unknown failure probe ${probe.probe}`];
+  const problems = [];
+  if (probe.error !== undefined) problems.push(`error: ${probe.error}`);
+  if (probe.probe === "adapter-denied") {
+    if (probe.rendered !== true) problems.push("the scene did not draw on WebGL2");
+    problems.push(...webgl2Problems(probe));
+    if (!Array.isArray(probe.fallbackMarkers) || probe.fallbackMarkers.length === 0)
+      problems.push("the engine logged no TN_RENDERER_FALLBACK line");
+    if (!Array.isArray(probe.errors) || probe.errors.length > 0)
+      problems.push(`errors: ${JSON.stringify(probe.errors)}`);
+    if (probe.status !== "") problems.push(`the status line shows ${JSON.stringify(probe.status)}`);
+    return problems;
+  }
+  if (probe.rendered !== false) problems.push("the scene drew, or the probe did not look");
+  if (probe.statusVisible !== true) problems.push("the status line is not visible");
+  if (!FAILURE_STATUS[probe.probe].test(probe.status ?? ""))
+    problems.push(`the status line shows ${JSON.stringify(probe.status)}`);
   return problems;
 }
 
@@ -257,6 +293,15 @@ export function validateGateReport(report, expected, qualification = "release") 
     for (const problem of armProblems(arm, expected, qualification))
       problems.push(`${arm?.mode}: ${problem}`);
   }
+  const failures = Array.isArray(report.failures) ? report.failures : [];
+  const probes = failures.map((probe) => probe?.probe);
+  if (new Set(probes).size !== probes.length)
+    problems.push(`duplicate probes: ${probes.join(",")}`);
+  if (qualification !== "diagnostic")
+    for (const probe of FAILURE_PROBES)
+      if (!probes.includes(probe)) problems.push(`failure probe ${probe} is missing`);
+  for (const probe of failures)
+    for (const problem of failureProblems(probe)) problems.push(`${probe?.probe}: ${problem}`);
   return problems;
 }
 
@@ -496,6 +541,7 @@ async function runArm(mode, urls, run) {
       Object.assign(result, await play(page, page, page.locator("#game")));
     }
     result.backend = await frame.evaluate(() => window.__backend);
+    result.status = await frame.evaluate(() => document.getElementById("status")?.textContent);
     if (webgpu) result.adapter = await frame.evaluate(adapterInfo);
     if (mode === "webgl2" || mode === "webgpu") {
       const identityPage = await context.newPage();
@@ -516,6 +562,68 @@ async function runArm(mode, urls, run) {
   await browser.close();
   Object.assign(result, record, { modules: await Promise.all(modules) });
   const problems = armProblems(result, run.expected, run.qualification);
+  return { ...result, problems, pass: problems.length === 0 };
+}
+
+/** What each failure probe changes in a headless, WebGPU-less browser before the page loads. */
+const PROBE_SETUP = {
+  // `navigator.gpu` exists, as in a WebView that exposes the API, but no adapter is granted.
+  "adapter-denied": () =>
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: {
+        requestAdapter: async () => null,
+        getPreferredCanvasFormat: () => "bgra8unorm",
+        wgslLanguageFeatures: new Set(),
+      },
+    }),
+  // No WebGPU and no WebGL context of any kind.
+  "no-graphics": () => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return /webgl|webgpu/u.test(type) ? null : getContext.call(this, type, ...args);
+    };
+  },
+  "module-blocked": () => {},
+};
+
+/** Loads the guide's page under one failure and records what the player sees. */
+async function runFailureProbe(probe, urls, run) {
+  const { browser, context } = await launch("webgl2", []);
+  await context.addInitScript(PROBE_SETUP[probe]);
+  const { record } = await watch(context, urls);
+  const page = await context.newPage();
+  if (probe === "module-blocked")
+    await page.route(`${urls.artifactOrigin}/**`, (route) => route.abort("blockedbyclient"));
+  const result = { probe };
+  try {
+    await page.goto(urls.game);
+    const settled =
+      probe === "adapter-denied"
+        ? () => document.getElementById("status")?.textContent === ""
+        : () => !document.getElementById("status")?.textContent.startsWith("Starting");
+    await page.waitForFunction(settled, null, { timeout: 60000 });
+    if (probe === "adapter-denied") await wait(1000);
+    Object.assign(
+      result,
+      await page.evaluate(() => {
+        const status = document.getElementById("status");
+        const box = status?.getBoundingClientRect();
+        return {
+          status: status?.textContent,
+          statusVisible: Boolean(status?.textContent.trim()) && box.width > 0 && box.height > 0,
+          backend: window.__backend,
+        };
+      }),
+    );
+    result.rendered = (await orange(await page.screenshot())).pixels >= 200;
+  } catch (error) {
+    result.error = String(error).slice(0, 400);
+  }
+  await page.screenshot({ path: path.join(run.out, `failure-${probe}.png`) }).catch(() => {});
+  await browser.close();
+  Object.assign(result, { fallbackMarkers: record.fallbackMarkers, errors: record.errors });
+  const problems = failureProblems(result);
   return { ...result, problems, pass: problems.length === 0 };
 }
 
@@ -566,7 +674,8 @@ export async function runGate(options) {
     expected = { sha256: verified.sha256, version: verified.version, three };
   }
   mkdirSync(options.out, { recursive: true });
-  const example = guideExample();
+  // `guideMarkdown` lets a replay run an older guide; the CLI always runs the current one.
+  const example = guideExample(options.guideMarkdown);
   const cdn = published
     ? undefined
     : await serve({ "/threenative.mjs": { type: "text/javascript", body: served } });
@@ -605,6 +714,7 @@ export async function runGate(options) {
     url: options.url,
     artifact: await checkArtifact(artifact),
     arms: [],
+    failures: [],
   };
   try {
     await withGpuLease(async () => {
@@ -613,6 +723,14 @@ export async function runGate(options) {
         report.arms.push(arm);
         process.stdout.write(
           `${arm.pass ? "PASS" : "FAIL"} ${mode}${arm.pass ? "" : `: ${arm.problems.join("; ")}`}\n`,
+        );
+      }
+      if (qualification === "diagnostic") return;
+      for (const name of FAILURE_PROBES) {
+        const probe = await runFailureProbe(name, urls, options);
+        report.failures.push(probe);
+        process.stdout.write(
+          `${probe.pass ? "PASS" : "FAIL"} failure probe ${name}${probe.pass ? "" : `: ${probe.problems.join("; ")}`}\n`,
         );
       }
     });

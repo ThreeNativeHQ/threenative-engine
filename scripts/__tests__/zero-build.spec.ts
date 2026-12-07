@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
 import {
   ALL_MODES,
+  FAILURE_PROBES,
+  failureProblems,
+  guideExample,
   hardwareAdapter,
   parseGateArgs,
   parseModes,
@@ -22,7 +25,15 @@ import {
   uploadRefusals,
   withLocalLock,
 } from "../zero-build-release.mjs";
-import { EXPECTED, IDENTITY, NVIDIA, SHA, arm, report } from "./fixtures/zero-build-report.js";
+import {
+  EXPECTED,
+  IDENTITY,
+  NVIDIA,
+  SHA,
+  arm,
+  probe,
+  report,
+} from "./fixtures/zero-build-report.js";
 
 /**
  * The Zero Build release evidence must fail closed: a partial, tampered or software-only gate report
@@ -206,6 +217,96 @@ describe("validateGateReport", () => {
       arms: ALL_MODES.map((mode) => arm(mode, { modules: [stub, arm(mode).modules[0]] })),
     });
     expect(validateGateReport(published, EXPECTED, "published")).toEqual([]);
+  });
+});
+
+// The owner's report: a page showed a LAUNCH button while nothing behind it ran. The canonical page
+// must name the failed stage on screen, and the release gate must prove it does.
+const withProbe = (name: string, extra: Record<string, unknown>) =>
+  report({
+    failures: FAILURE_PROBES.map((each) => (each === name ? probe(each, extra) : probe(each))),
+  });
+
+describe("a Zero Build failure is never a blank page", () => {
+  it("accepts the three failure probes that behaved", () => {
+    for (const name of FAILURE_PROBES) expect(failureProblems(probe(name))).toEqual([]);
+  });
+
+  it.each([
+    ["no probes", report({ failures: [] }), /failure probe no-graphics is missing/u],
+    ["no probe list", report({ failures: undefined }), /failure probe adapter-denied is missing/u],
+    [
+      "a duplicate probe",
+      report({ failures: [...FAILURE_PROBES.map((n) => probe(n)), probe("no-graphics")] }),
+      /duplicate probes/u,
+    ],
+    [
+      "an unknown probe",
+      report({ failures: [...FAILURE_PROBES.map((n) => probe(n)), probe("wegbpu")] }),
+      /unknown failure probe wegbpu/u,
+    ],
+    [
+      "a blank page with no graphics (the LAUNCH-shell class)",
+      withProbe("no-graphics", { status: "", statusVisible: false }),
+      /no-graphics: the status line is not visible/u,
+    ],
+    [
+      "a button instead of the renderer error",
+      withProbe("no-graphics", { status: "LAUNCH" }),
+      /no-graphics: the status line shows "LAUNCH"/u,
+    ],
+    [
+      "a blocked module that leaves the start line",
+      withProbe("module-blocked", { status: "Starting ThreeNative. If this line stays, ..." }),
+      /module-blocked: the status line shows/u,
+    ],
+    [
+      "a probe that drew anyway",
+      withProbe("no-graphics", { rendered: true }),
+      /no-graphics: the scene drew/u,
+    ],
+    [
+      "a denied adapter that did not fall back",
+      withProbe("adapter-denied", { rendered: false, backend: { webgpu: 0, webgl2: 0 } }),
+      /adapter-denied: the scene did not draw on WebGL2/u,
+    ],
+    [
+      "a silent fallback",
+      withProbe("adapter-denied", { fallbackMarkers: [] }),
+      /adapter-denied: the engine logged no TN_RENDERER_FALLBACK line/u,
+    ],
+    [
+      "a fallback that left an error on the status line",
+      withProbe("adapter-denied", { status: "The game did not start: x" }),
+      /adapter-denied: the status line shows/u,
+    ],
+    [
+      "an arm whose status line still shows text",
+      withArm("webgl2", { status: "Starting ThreeNative." }),
+      /webgl2: the status line shows/u,
+    ],
+  ])("refuses %s", (_name, candidate, problem) => {
+    expect(validateGateReport(candidate, EXPECTED, "release").join("\n")).toMatch(problem);
+  });
+
+  it("lets a diagnostic run skip the probes", () => {
+    const diagnostic = report({ qualification: "diagnostic", arms: [arm("webgl2")], failures: [] });
+    expect(validateGateReport(diagnostic, EXPECTED, "diagnostic")).toEqual([]);
+  });
+
+  it("keeps the guide's page honest about each stage", () => {
+    const page = guideExample();
+    expect(page).toMatch(/<p id="status" role="status">Starting ThreeNative\. If this line stays/u);
+    expect(page).toMatch(
+      /await import\(url\)\.catch\(\(error\) =>\s+fail\(`ThreeNative did not load from \$\{url\}`/u,
+    );
+    expect(page).toMatch(
+      /onLaunchFailure\(\(failure\) => \{\s+status\.textContent = failure\.message;/u,
+    );
+    expect(page).toMatch(
+      /await game\.start\(\);\s+status\.textContent = "";\s+\} catch \(error\) \{\s+fail\("The game did not start", error\);/u,
+    );
+    expect(page).not.toMatch(/<button|\blaunch\b/iu);
   });
 });
 

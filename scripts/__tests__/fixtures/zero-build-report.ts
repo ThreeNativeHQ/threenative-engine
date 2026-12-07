@@ -1,4 +1,4 @@
-import { ALL_MODES, REPORT_SCHEMA } from "../../zero-build-gate.mjs";
+import { ALL_MODES, FAILURE_PROBES, REPORT_SCHEMA } from "../../zero-build-gate.mjs";
 
 /** A complete, consistent four-arm release report for `EXPECTED`; tests break one field at a time. */
 export const SHA = "a".repeat(64);
@@ -27,6 +27,7 @@ export function arm(mode: string, extra: Record<string, unknown> = {}) {
     rendered: true,
     keyboard: true,
     touch: true,
+    status: "",
     blocked: [],
     failed: [],
     errors: [],
@@ -40,6 +41,28 @@ export function arm(mode: string, extra: Record<string, unknown> = {}) {
   };
 }
 
+/** One failure probe that behaved: the fallback drew, or the page named the failed stage. */
+export function probe(name: string, extra: Record<string, unknown> = {}) {
+  const base =
+    name === "adapter-denied"
+      ? {
+          rendered: true,
+          status: "",
+          backend: { webgpu: 0, webgl2: 1 },
+          fallbackMarkers: ["TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: no adapter"],
+          errors: [],
+        }
+      : {
+          rendered: false,
+          statusVisible: true,
+          status:
+            name === "no-graphics"
+              ? "The game did not start: TN_NO_RENDERER: WebGPU is not available on this device"
+              : "ThreeNative did not load from http://127.0.0.1:1/threenative.mjs: TypeError",
+        };
+  return { probe: name, ...base, pass: true, ...extra };
+}
+
 export function report(overrides: Record<string, unknown> = {}) {
   return {
     schema: REPORT_SCHEMA,
@@ -50,6 +73,7 @@ export function report(overrides: Record<string, unknown> = {}) {
     expected: { sha256: SHA },
     artifact: { status: 200, contentType: "text/javascript", allowOrigin: "*", sha256: SHA },
     arms: ALL_MODES.map((mode) => arm(mode)),
+    failures: FAILURE_PROBES.map((name) => probe(name)),
     pass: true,
     ...overrides,
   };

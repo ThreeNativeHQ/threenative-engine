@@ -1,5 +1,6 @@
 export declare const ALL_MODES: readonly string[];
 export declare const REPORT_SCHEMA: string;
+export declare const FAILURE_PROBES: readonly string[];
 export declare const STUB: RegExp;
 export interface IGateExpected {
   sha256: string;
@@ -13,6 +14,7 @@ export interface IGateOptions {
   artifactDir: string;
   expectSha256?: string;
   expectVersion?: string;
+  guideMarkdown?: string;
 }
 export declare function guideExample(markdown?: string): string;
 export declare function parseModes(value: string | undefined): string[];
@@ -33,6 +35,7 @@ export declare function armProblems(
   expected: IGateExpected,
   qualification?: string,
 ): string[];
+export declare function failureProblems(probe: unknown): string[];
 export declare function validateGateReport(
   report: unknown,
   expected: IGateExpected,

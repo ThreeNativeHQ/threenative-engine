@@ -24,12 +24,23 @@ Space, a click or a tap makes it jump.
       html, body, #game { margin: 0; width: 100%; height: 100%; background: #101418; }
       body { overflow: hidden; touch-action: none; }
       canvas { display: block; }
+      #status { position: fixed; top: 1rem; left: 1rem; right: 1rem; margin: 0; color: #f2f2f2; font: 15px/1.4 system-ui, sans-serif; white-space: pre-wrap; }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <p id="status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach cdn.jsdelivr.net.</p>
     <script type="module">
-      import { THREE, defineGame, Scene } from "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.36/dist/zero-build/threenative.mjs";
+      const url = "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.36/dist/zero-build/threenative.mjs";
+      const status = document.getElementById("status");
+      // Say which stage failed, on the page, instead of leaving it blank.
+      const fail = (stage, error) => {
+        status.textContent = `${stage}: ${error?.message ?? error}`;
+        throw error;
+      };
+      const { THREE, defineGame, Scene, onLaunchFailure } = await import(url).catch((error) =>
+        fail(`ThreeNative did not load from ${url}`, error),
+      );
 
       class Play extends Scene {
         // The start scene declares its state, even when it is empty.
@@ -69,15 +80,24 @@ Space, a click or a tap makes it jump.
         }
       }
 
-      const game = defineGame({
-        container: document.getElementById("game"),
-        scenes: { play: Play },
-        start: "play",
-        // `pointer` is a mouse button or a finger on the screen.
-        input: { jump: { keys: ["Space"], pointer: true } },
-        telemetry: false,
+      // A failure after the start, such as a lost GPU device, also goes on the page.
+      onLaunchFailure((failure) => {
+        status.textContent = failure.message;
       });
-      await game.start();
+      try {
+        const game = defineGame({
+          container: document.getElementById("game"),
+          scenes: { play: Play },
+          start: "play",
+          // `pointer` is a mouse button or a finger on the screen.
+          input: { jump: { keys: ["Space"], pointer: true } },
+          telemetry: false,
+        });
+        await game.start();
+        status.textContent = "";
+      } catch (error) {
+        fail("The game did not start", error);
+      }
     </script>
   </body>
 </html>
@@ -110,9 +130,36 @@ project's `pnpm build:web` ships on that renderer. A generated project runs Thre
 engine by default. Its build step binds that engine, so one ESM file cannot select it.
 [Architecture](architecture.md#choose-the-engine) compares the two.
 
-The engine asks for WebGPU first. When the browser has no WebGPU adapter, the console shows
-`TN_RENDERER_FALLBACK: webgl2 after WebGPU failed` and the game draws through WebGL2. Add `?tnLog=1`
-to the URL to see the engine's `TN_*` lines, which go to `console.debug` by default.
+The engine asks for WebGPU first. When the browser has no WebGPU, or has `navigator.gpu` but gives
+no adapter, the engine logs `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed` and the game draws
+through WebGL2. Add `?tnLog=1` to the URL to see the engine's `TN_*` lines, which go to
+`console.debug` by default.
+
+## What the page needs
+
+- Module scripts (`<script type="module">`) and dynamic `import()`.
+- Network access to `cdn.jsdelivr.net`, or to the server that holds your copy of the file.
+- WebGPU or WebGL2 on a canvas. WebGPU also needs a secure context (`https:` or `localhost`).
+  WebGL2 does not.
+
+A browser or an embedded view (an app's WebView, a chat preview, a sandboxed iframe) that gives
+neither graphics API cannot run ThreeNative. The page then says so.
+
+## When it does not run
+
+The page writes the failed stage on screen, so a failure is never a blank page or a start button
+with nothing behind it. The same text goes to the console.
+
+| The page shows | The stage that failed | What to do |
+| --- | --- | --- |
+| `Starting ThreeNative. If this line stays, ...` | The module script did not run: scripts are off, or the module is still downloading | Wait for the download (about 0.9 MB). Then allow module scripts in the host. |
+| `ThreeNative did not load from <url>: ...` | The import: the network, a content security policy or the host blocked the file | Allow `cdn.jsdelivr.net`, or serve `threenative.mjs` from your own origin and change `url`. |
+| `The game did not start: TN_NO_RENDERER: ...` | The renderer: neither WebGPU nor WebGL2 started | Turn on hardware acceleration, or use a browser with WebGL2 or WebGPU. |
+| `The game did not start: <other message>` | `defineGame` or the start scene threw | Fix the error that the message names. The stack trace is in the console. |
+| A `TN_DEVICE_LOST`, `TN_SCENE_LOAD_FAILED` or `TN_STARTUP_STALLED` message | A failure after the start, reported by `onLaunchFailure` | Reload the page. If it repeats, the message names the cause. |
+
+Do not add a "Launch" or "Play" button that you show before `game.start()` resolves. A button can
+render while the engine never started. The status line is empty only after the start succeeds.
 
 ## What it costs
 
@@ -138,16 +185,22 @@ an absolute URL from a server that sends CORS headers.
 
 A chat assistant that previews HTML can run this file. Give it these rules:
 
-1. Write one HTML file with one `<script type="module">`.
-2. Import `THREE`, `defineGame` and `Scene` from the pinned URL above. Do not add an import map or
-   another Three.js URL: a second Three.js copy breaks `instanceof` checks in the engine.
-3. Give the start scene `static initialState = {}`.
-4. Read input through `ctx.input` and named actions, as in the example.
-5. Before you write a system yourself, search the engine (see [Agent instructions](agents.md)).
+1. Start from the whole example above: one HTML file with one `<script type="module">`.
+2. Import `THREE`, `defineGame`, `Scene` and `onLaunchFailure` from the pinned URL above. Do not
+   add an import map or another Three.js URL: a second Three.js copy breaks `instanceof` checks in
+   the engine.
+3. Start the game with `defineGame({ container, scenes, start }).start()`. Do not guess another
+   mount call, and do not put a launch button in front of it.
+4. Keep the status line and its `fail` calls, so a failure names its stage.
+5. Give the start scene `static initialState = {}`, and read input through `ctx.input` and named
+   actions, as in the example.
+6. Before you write a system yourself, search the engine (see [Agent instructions](agents.md)).
 
 A sandboxed preview can block WebGPU, and the game then draws with WebGL2. A preview that blocks
-module scripts or network requests cannot run the file. ThreeNative has not tested a specific
-assistant's preview.
+module scripts or network requests cannot run the file, and the status line says which. ThreeNative
+has not tested a specific assistant's preview, a mobile WebView or a phone. The release gate runs
+desktop Chromium with WebGPU, with WebGL2 only, with an adapter that WebGPU refuses, with no
+graphics API, and with the module blocked.
 
 ## Notes for the code
 

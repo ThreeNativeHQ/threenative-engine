@@ -169,10 +169,13 @@ describe("the agent guide", () => {
 describe("the Zero Build guide", () => {
   it("imports one pinned artifact that npm ships, with nothing else to resolve", () => {
     const html = guideExample();
-    const imports = [...html.matchAll(/from "([^"]+)"/gu)].map(([, from]) => from);
-    expect(imports).toEqual([
+    // The one import is `import(url)`, so the page can say when the module did not load.
+    const urls = [...html.matchAll(/https?:\/\/[^"\s`]+/gu)].map(([url]) => url);
+    expect(urls).toEqual([
       `https://cdn.jsdelivr.net/npm/@threenative/core@${coreVersion}/dist/zero-build/threenative.mjs`,
     ]);
+    expect(html).not.toMatch(/\bfrom "/u);
+    expect(html.match(/\bimport\(/gu)).toEqual(["import("]);
     expect(html).not.toContain("importmap");
     expect(read("docs/guides/zero-build.md")).toContain(`\`@threenative/core\` ${coreVersion}`);
   });
