@@ -4,7 +4,7 @@ The rules a coding agent follows to build with ThreeNative: search the engine be
 code, run the MCP servers with or without a generated project, and reuse the built-ins.
 
 A generated project already carries these rules in its `AGENTS.md` and `CLAUDE.md`. This page is for
-an agent that works anywhere else: an existing npm project, a [no-build page](no-build.md), or a chat
+an agent that works anywhere else: an existing npm project, a [Zero Build page](zero-build.md) or a [no-build page](no-build.md), or a chat
 that only reads the docs. The rules that generated projects get are published word for word in the
 [authoring flow](../../packages/create-threenative/agent-docs/kit-router.md) and the
 [authoring route skill](../../packages/create-threenative/agent-files/.agents/skills/threenative-capabilities/SKILL.md).

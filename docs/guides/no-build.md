@@ -3,6 +3,9 @@
 Load `@threenative/core` from a CDN with an import map, and run a game from one HTML file with no
 npm install, no bundler and no generated project.
 
+[Zero Build](zero-build.md) is the shorter route: one import, no import map, and the engine's
+patched Three.js. This page loads the npm files one by one, with stock Three.js.
+
 This route is for a prototype, a code sandbox or a page an agent writes in one file. A generated
 project (`npx create-threenative`) stays the full route: it runs ThreeNative's own Wasm engine,
 applies the engine's Three.js patch, compiles assets, wires the MCP servers and runs playtests. [Get started](getting-started.md) covers it.

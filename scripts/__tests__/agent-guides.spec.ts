@@ -2,6 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MCP_PACKAGES, MCP_SERVERS } from "../../packages/core/mcp/servers.mjs";
+import { graphViolations } from "../../packages/core/scripts/build-zero-build.mjs";
+import { guideExample } from "../zero-build-gate.mjs";
+import { releasePlan } from "../zero-build-release.mjs";
 
 /**
  * The no-build guide and the agent guide hold copyable pins: an import map and `npx` commands. A
@@ -161,5 +164,55 @@ describe("the agent guide", () => {
       expect(entry, `${symbol} from ${importPath}`).toBeDefined();
       expect(entry?.example, symbol).toBeTruthy();
     }
+  });
+});
+
+describe("the Zero Build guide", () => {
+  it("imports one pinned artifact that npm ships, with nothing else to resolve", () => {
+    const html = guideExample();
+    const imports = [...html.matchAll(/from "([^"]+)"/gu)].map(([, from]) => from);
+    expect(imports).toEqual([
+      `https://cdn.jsdelivr.net/npm/@threenative/core@${coreVersion}/dist/zero-build/threenative.mjs`,
+    ]);
+    expect(html).not.toContain("importmap");
+    expect(read("docs/guides/zero-build.md")).toContain(`\`@threenative/core\` ${coreVersion}`);
+  });
+
+  it("keeps Node-only packages and a second Three.js out of the browser graph", () => {
+    const clean = {
+      "dist/index.js": {},
+      "../../node_modules/three/build/three.core.js": {},
+      "../../node_modules/three/build/three.webgpu.js": {},
+    };
+    expect(graphViolations(clean)).toEqual([]);
+    expect(graphViolations({ ...clean, "node:fs": {} })[0]).toMatch(/^TN_ZERO_BUILD_NODE_INPUT/u);
+    expect(
+      graphViolations({ ...clean, "../../node_modules/chrome-devtools-mcp/build/index.js": {} }),
+    ).toHaveLength(1);
+    expect(
+      graphViolations({
+        ...clean,
+        "../../node_modules/.pnpm/x/node_modules/three/build/three.core.js": {},
+      })[0],
+    ).toMatch(/^TN_ZERO_BUILD_THREE_COPIES/u);
+    expect(graphViolations({ ...clean, "../../node_modules/three/src/Three.js": {} })).toHaveLength(
+      1,
+    );
+  });
+
+  it("uploads the immutable version before the short-lived latest pointer", () => {
+    const plan = releasePlan({
+      version: "9.9.9",
+      entry: "threenative.mjs",
+      files: [{ path: "threenative.mjs", bytes: 1, sha256: "x" }],
+    });
+    expect(plan.map((object) => object.key)).toEqual([
+      "9.9.9/threenative.mjs",
+      "9.9.9/manifest.json",
+      "latest/threenative.mjs",
+      "latest/version.json",
+    ]);
+    expect(plan.slice(0, 2).every((object) => object.cache.includes("immutable"))).toBe(true);
+    expect(plan.slice(2).every((object) => !object.cache.includes("immutable"))).toBe(true);
   });
 });

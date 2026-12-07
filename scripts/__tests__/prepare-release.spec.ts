@@ -82,6 +82,7 @@ describe("release preparation", () => {
       "packages/create-threenative/engine-mcp-tools.json",
       "packages/terrain/src/core/io.ts",
       "docs/guides/no-build.md",
+      "docs/guides/zero-build.md",
       "docs/guides/agents.md",
       replay,
     ];
@@ -109,6 +110,10 @@ describe("release preparation", () => {
     expect(noBuild).toContain("@threenative/core@9.9.9/dist/index.js");
     expect(noBuild).toContain("`@threenative/core` 9.9.9");
     expect(noBuild).not.toMatch(/@threenative\/core(?:@|` )(?!9\.9\.9)\d/u);
+    const zeroBuild = fs.readFileSync(path.join(repo, "docs/guides/zero-build.md"), "utf8");
+    expect(zeroBuild).toContain("@threenative/core@9.9.9/dist/zero-build/threenative.mjs");
+    expect(zeroBuild).toContain("`@threenative/core` 9.9.9");
+    expect(zeroBuild).not.toMatch(/@threenative\/core(?:@|` )(?!9\.9\.9)\d/u);
     expect(agents).toContain("@threenative/core@9.9.9/capabilities.json");
     expect(agents).toContain("npx -y threenative-engine-mcp@9.9.9");
     expect(agents).toContain("@threenative/terrain@9.9.9 terrain");
@@ -143,6 +148,7 @@ describe("release preparation", () => {
       "packages/terrain/src/core/io.ts",
       "packages/animation-mcp/src/index.ts",
       "docs/guides/no-build.md",
+      "docs/guides/zero-build.md",
       "docs/guides/agents.md",
       "examples/abyss-framework/playtests/replay.playtest.json",
     ];
@@ -244,6 +250,7 @@ describe("terrain release metadata", () => {
     "packages/create-threenative/engine-mcp-tools.json",
     terrainIo,
     "docs/guides/no-build.md",
+    "docs/guides/zero-build.md",
     "docs/guides/agents.md",
     "examples/abyss-framework/playtests/replay.playtest.json",
   ];

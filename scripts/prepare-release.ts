@@ -290,11 +290,16 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
       /("core": ")[^"]+(")/u,
       `$1${coreVersion}$2`,
     ],
-    // The no-build import map and the no-install MCP commands copy these pins verbatim
+    // The no-build import map, the Zero Build import and the no-install MCP commands copy these pins verbatim
     // (`scripts/__tests__/agent-guides.spec.ts`).
     [
       path.join(repo, "docs/guides/no-build.md"),
       // The URL form `@threenative/core@x/` and the prose form "`@threenative/core` x".
+      /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
+      `$1${coreVersion}`,
+    ],
+    [
+      path.join(repo, "docs/guides/zero-build.md"),
       /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
       `$1${coreVersion}`,
     ],
