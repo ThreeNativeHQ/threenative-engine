@@ -9,11 +9,19 @@ lights, camera framing, and the look in its generated source.
 
 ## Install
 
-Install the runtime with its Three.js dependency:
+Install the runtime with the Three.js version it patches:
 
 ```sh
-pnpm add @threenative/core three
+pnpm add @threenative/core three@0.187.0
 ```
+
+The install script of `@threenative/core` patches `three` and writes the MCP configs of the coding-agent
+hosts into the project. pnpm 10 skips dependency install scripts: add
+`"pnpm": { "onlyBuiltDependencies": ["@threenative/core"] }` to `package.json` before the install. The
+first install into a project whose `package.json` does not list `@threenative/core` yet writes no MCP
+configs: run `pnpm rebuild @threenative/core` (or `npm rebuild @threenative/core`) once after it. A
+project from `npx create-threenative` has both already. To load the engine with no install, see
+[No build step](../../docs/guides/no-build.md).
 
 ## Example
 

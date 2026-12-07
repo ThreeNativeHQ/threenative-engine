@@ -290,6 +290,28 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
       /("core": ")[^"]+(")/u,
       `$1${coreVersion}$2`,
     ],
+    // The no-build import map and the no-install MCP commands copy these pins verbatim
+    // (`scripts/__tests__/agent-guides.spec.ts`).
+    [
+      path.join(repo, "docs/guides/no-build.md"),
+      /(@threenative\/core@)\d[^/\s"`]*/gu,
+      `$1${coreVersion}`,
+    ],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(@threenative\/core@)\d[^/\s"`]*/gu,
+      `$1${coreVersion}`,
+    ],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(threenative-engine-mcp@)\d[^/\s"`]*/gu,
+      `$1${engineVersion}`,
+    ],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(@threenative\/terrain@)\d[^/\s"`]*/gu,
+      `$1${terrainVersion}`,
+    ],
     ...(animationVersion === undefined
       ? []
       : ([
@@ -302,6 +324,11 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
             path.join(repo, "packages/animation-mcp/src/index.ts"),
             /(new McpServer\(\{ name: "threenative-animation", version: ")[^"]+(")/u,
             `$1${animationVersion}$2`,
+          ],
+          [
+            path.join(repo, "docs/guides/agents.md"),
+            /(threenative-animation-mcp@)\d[^/\s"`]*/gu,
+            `$1${animationVersion}`,
           ],
         ] satisfies [string, RegExp, string][])),
   ];

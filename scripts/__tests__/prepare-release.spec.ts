@@ -81,6 +81,8 @@ describe("release preparation", () => {
       "packages/core/mcp/servers.mjs",
       "packages/create-threenative/engine-mcp-tools.json",
       "packages/terrain/src/core/io.ts",
+      "docs/guides/no-build.md",
+      "docs/guides/agents.md",
       replay,
     ];
     for (const relative of copied) {
@@ -101,6 +103,14 @@ describe("release preparation", () => {
     };
     expect(scenario.assert.world.runtime.core).toBe("9.9.9");
     expect(scenario.assert.movement).toBeDefined();
+    // The copyable import map and no-install commands move with the cohort.
+    const noBuild = fs.readFileSync(path.join(repo, "docs/guides/no-build.md"), "utf8");
+    const agents = fs.readFileSync(path.join(repo, "docs/guides/agents.md"), "utf8");
+    expect(noBuild).toContain("@threenative/core@9.9.9/dist/index.js");
+    expect(noBuild).not.toMatch(/@threenative\/core@(?!9\.9\.9)\d/u);
+    expect(agents).toContain("@threenative/core@9.9.9/capabilities.json");
+    expect(agents).toContain("npx -y threenative-engine-mcp@9.9.9");
+    expect(agents).toContain("@threenative/terrain@9.9.9 terrain");
   });
 
   // PRD-827 AC-2: the animation server had three numbers (servers.mjs 0.1.3, package 0.1.8,
@@ -131,6 +141,8 @@ describe("release preparation", () => {
       "packages/create-threenative/engine-mcp-tools.json",
       "packages/terrain/src/core/io.ts",
       "packages/animation-mcp/src/index.ts",
+      "docs/guides/no-build.md",
+      "docs/guides/agents.md",
       "examples/abyss-framework/playtests/replay.playtest.json",
     ];
     for (const relative of copied) {
@@ -148,6 +160,9 @@ describe("release preparation", () => {
       ]),
     );
     expect(read(repo)).toEqual(["7.7.7", "7.7.7"]);
+    expect(fs.readFileSync(path.join(repo, "docs/guides/agents.md"), "utf8")).toContain(
+      "npx -y threenative-animation-mcp@7.7.7",
+    );
   });
 });
 
@@ -227,6 +242,8 @@ describe("terrain release metadata", () => {
     "packages/core/mcp/servers.mjs",
     "packages/create-threenative/engine-mcp-tools.json",
     terrainIo,
+    "docs/guides/no-build.md",
+    "docs/guides/agents.md",
     "examples/abyss-framework/playtests/replay.playtest.json",
   ];
   const cohort = new Map([
