@@ -1115,9 +1115,11 @@ void presentDirect() {
     const Handle stale = renderer.gpu().createTexture(160, 120, WGPUTextureFormat_RGBA8Unorm,
                                                       WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
     WGPUTextureView staleView = wgpuTextureCreateView(renderer.gpu().texture(stale), nullptr);
+    // prepare() still refuses a blurred background (a flat one is skipped since PRD-966, so it no longer fails a frame).
     auto sky = std::make_shared<DataTexture>();
-    sky->mapping = 300;  // prepare() refuses anything but equirectangular reflection mapping
+    sky->mapping = 303;
     s.scene.backgroundTexture = sky;
+    s.scene.backgroundBlurriness = 0.4;
     bool threw = false;
     try {
         Renderer::PresentScope armed(renderer, staleView, WGPUTextureFormat_RGBA8Unorm);
@@ -1127,6 +1129,7 @@ void presentDirect() {
     }
     CHECK(threw);
     s.scene.backgroundTexture.reset();
+    s.scene.backgroundBlurriness = 0;
     database.render(renderer, s.scene, s.camera, {0.05, 0.06, 0.08, 1});
     const std::vector<uint8_t> untouched = readTexture(renderer, events, stale);
     CHECK(untouched.size() == 160 * 120 * 4 &&
