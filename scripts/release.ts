@@ -21,12 +21,19 @@
  * replaced.
  */
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MCP_SERVERS } from "../packages/core/mcp/servers.mjs";
+import {
+  type IVerifiedZeroBuild,
+  ZERO_BUILD_ENTRY,
+  ZERO_BUILD_MANIFEST,
+  installedThreeVersion,
+  verifyZeroBuildArtifact,
+} from "../packages/core/scripts/build-zero-build.mjs";
 import {
   type ICheckPublishOptions,
   type IPublishPackage,
@@ -48,6 +55,7 @@ import {
   verifyRegistryInstall,
 } from "./verify-registry-install.js";
 import { satisfiesSpecifier } from "./version-range.js";
+import { validateGateReport } from "./zero-build-gate.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 
@@ -573,6 +581,115 @@ export function packReleaseSet(
   return tarballs;
 }
 
+/** The Zero Build in a built core package, checked against its real bytes and this cohort. */
+export function validateZeroBuild(
+  coreDirectory: string,
+  version: string,
+  three: string = installedThreeVersion(),
+): IVerifiedZeroBuild {
+  try {
+    return verifyZeroBuildArtifact(path.join(coreDirectory, "dist", "zero-build"), {
+      version,
+      three,
+    });
+  } catch (error) {
+    throw new Error(`TN_RELEASE_ZERO_BUILD: ${(error as Error).message}. Nothing was published.`);
+  }
+}
+
+/**
+ * The Zero Build exactly as npm will serve it: extracts `dist/zero-build/` from the packed core
+ * tarball into `destination` and verifies those bytes. A tarball without the artifact or its
+ * manifest refuses the release.
+ */
+export function packedZeroBuild(
+  tarball: string,
+  version: string,
+  destination: string,
+  three: string = installedThreeVersion(),
+): { readonly directory: string; readonly verified: IVerifiedZeroBuild } {
+  const members = [ZERO_BUILD_ENTRY, ZERO_BUILD_MANIFEST].map(
+    (name) => `package/dist/zero-build/${name}`,
+  );
+  try {
+    execFileSync("tar", ["-xzf", tarball, "-C", destination, ...members], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    throw new Error(
+      `TN_RELEASE_ZERO_BUILD_NOT_PACKED: ${tarball} does not hold ${members.join(" and ")}. Nothing was published.`,
+    );
+  }
+  const directory = path.join(destination, "package", "dist", "zero-build");
+  return {
+    directory,
+    verified: validateZeroBuild(path.dirname(path.dirname(directory)), version, three),
+  };
+}
+
+export interface IZeroBuildQualification {
+  readonly env?: NodeJS.ProcessEnv;
+  /** Runs the four-arm browser gate on `directory` and returns its parsed report. */
+  readonly runGate?: (directory: string) => unknown;
+}
+
+function runZeroBuildGate(directory: string): unknown {
+  const out = path.join(path.dirname(directory), "zero-build-gate");
+  // Its exit status is not the verdict: the report is, re-validated by the caller.
+  spawnSync(
+    "sh",
+    [
+      "scripts/xvfb.sh",
+      "pnpm",
+      "exec",
+      "tsx",
+      "scripts/zero-build-gate.mjs",
+      "--artifact-dir",
+      directory,
+      "--out",
+      out,
+    ],
+    { cwd: REPO, stdio: "inherit" },
+  );
+  const report = path.join(out, "report.json");
+  return fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, "utf8")) : undefined;
+}
+
+/**
+ * Browser qualification of the packed Zero Build, before any publish: the full four-arm gate
+ * (WebGL2, WebGPU on a hardware adapter, a cross-origin iframe and file://) on these exact bytes.
+ * `TN_ZERO_BUILD_GATE_REPORT` names a release report made on a GPU machine for the same sha256; a
+ * hosted runner has no GPU, so it must bring one. The report is re-validated here, never trusted.
+ */
+export function qualifyZeroBuild(
+  directory: string,
+  verified: IVerifiedZeroBuild,
+  options: IZeroBuildQualification = {},
+): void {
+  const env = options.env ?? process.env;
+  const receipt = env.TN_ZERO_BUILD_GATE_REPORT;
+  let report: unknown;
+  if (receipt !== undefined && receipt !== "") {
+    if (!fs.existsSync(receipt))
+      throw new Error(
+        `TN_RELEASE_ZERO_BUILD_RECEIPT: ${receipt} does not exist. Nothing was published.`,
+      );
+    report = JSON.parse(fs.readFileSync(receipt, "utf8"));
+  } else if (env.GITHUB_ACTIONS === "true")
+    throw new Error(
+      "TN_RELEASE_ZERO_BUILD_RECEIPT_REQUIRED: a hosted runner has no GPU for the WebGPU arm. Run `pnpm zero-build:gate` on a GPU machine for this commit and pass its report.json as TN_ZERO_BUILD_GATE_REPORT. Nothing was published.",
+    );
+  else report = (options.runGate ?? runZeroBuildGate)(directory);
+  const problems = validateGateReport(report, verified, "release");
+  if (problems.length > 0)
+    throw new Error(
+      `TN_RELEASE_ZERO_BUILD_GATE_RED: ${problems.slice(0, 12).join(" | ")}. Nothing was published.`,
+    );
+  process.stdout.write(
+    `\nZero Build qualified: ${verified.bytes} B sha256 ${verified.sha256}, four browser arms passed.\n`,
+  );
+}
+
 /**
  * PRD-446 phase 3: prove a game written against the previous registry `latest` still upgrades onto
  * this packed candidate and still plays, before any cohort moves `latest`.
@@ -757,6 +874,10 @@ async function main(args: readonly string[]): Promise<void> {
       label: "pnpm build",
     });
 
+  // The built Zero Build must be the bytes its manifest claims, for this cohort's version.
+  const core = packages.find((item) => item.name === "@threenative/core");
+  if (core !== undefined) validateZeroBuild(core.directory, core.version);
+
   // Assemble the native payload before any npm publish: a declared key with no staged binary must
   // refuse the whole release while nothing irreversible has happened, not after the cohort is up.
   // When the tag already exists — the CI npm lane runs against the native lane's release — this is
@@ -810,6 +931,17 @@ async function main(args: readonly string[]): Promise<void> {
   const packed = await mkdtemp(path.join(os.tmpdir(), "threenative-release-pack-"));
   try {
     const tarballs = packReleaseSet(packages, packed);
+    // The Zero Build that npm will serve: in the core tarball, verified, and browser-qualified
+    // before the upgrade proof and any publish. A dry run checks the packed bytes only.
+    const coreTarball = tarballs["@threenative/core"];
+    if (core !== undefined && coreTarball !== undefined) {
+      const zeroBuild = packedZeroBuild(coreTarball, core.version, packed);
+      if (dryRun)
+        process.stdout.write(
+          `\nZero Build packed: sha256 ${zeroBuild.verified.sha256}. A dry run skips its browser gate.\n`,
+        );
+      else qualifyZeroBuild(zeroBuild.directory, zeroBuild.verified);
+    }
     // `--dry-run` stops at the pack: the upgrade proof needs the registry `latest` and a browser
     // lane, which the real release carries.
     if (dryRun) {

@@ -16,6 +16,7 @@
 // sha256 for the release staging step (`scripts/zero-build-release.mjs`).
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -23,6 +24,11 @@ import { build } from "esbuild";
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const ZERO_BUILD_DIR = path.join(PACKAGE_ROOT, "dist", "zero-build");
 export const ZERO_BUILD_ENTRY = "threenative.mjs";
+export const ZERO_BUILD_MANIFEST = "manifest.json";
+/** A string the engine's Three.js patch adds; its absence means stock three was bundled. */
+export const THREE_PATCH_MARKER = "_tnPmremSwaps";
+const THREE_CORE = /node_modules\/three\/build\/three\.core(\.min)?\.js$/u;
+const NODE_BUILTINS = new Set(builtinModules);
 
 /** Packages that must never reach the browser graph: they are Node processes, not game code. */
 export const NODE_ONLY_PACKAGES = Object.freeze([
@@ -39,15 +45,13 @@ export function graphViolations(inputs) {
   const paths = Object.keys(inputs);
   const violations = [];
   for (const input of paths) {
-    if (input.startsWith("node:") || /^(fs|path|os|child_process|crypto|module|url)$/u.test(input))
+    if (input.startsWith("node:") || NODE_BUILTINS.has(input.split("/")[0]))
       violations.push(`TN_ZERO_BUILD_NODE_INPUT: ${input}`);
     for (const name of NODE_ONLY_PACKAGES)
       if (input.includes(`node_modules/${name}/`))
         violations.push(`TN_ZERO_BUILD_NODE_INPUT: ${name} (${input})`);
   }
-  const cores = paths.filter((input) =>
-    /node_modules\/three\/build\/three\.core(\.min)?\.js$/u.test(input),
-  );
+  const cores = paths.filter((input) => THREE_CORE.test(input));
   if (cores.length !== 1)
     violations.push(
       `TN_ZERO_BUILD_THREE_COPIES: expected one three.core.js, found ${cores.length} (${cores.join(", ")})`,
@@ -59,7 +63,68 @@ export function graphViolations(inputs) {
   return violations;
 }
 
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sha256 = (file) => sha256Of(readFileSync(file));
+
+/** The version of the `three` this package resolves: the copy the artifact bundles. */
+export function installedThreeVersion() {
+  const entry = createRequire(path.join(PACKAGE_ROOT, "package.json")).resolve("three");
+  let dir = path.dirname(entry);
+  while (!existsSync(path.join(dir, "package.json"))) dir = path.dirname(dir);
+  return JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).version;
+}
+
+/** The version in this package's package.json, read now rather than trusted from a manifest. */
+export function coreVersion() {
+  return JSON.parse(readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
+}
+
+/**
+ * Checks a built or packed Zero Build folder against its real bytes. The manifest is a claim; this
+ * hashes the artifact on disk and compares size, sha256, version, Three.js cohort and patch to what
+ * the caller expects, so a stale, truncated or rebuilt file never passes on its manifest alone.
+ * Returns the verified `{ sha256, bytes, version, three }`; throws `TN_ZERO_BUILD_VERIFY` otherwise.
+ */
+export function verifyZeroBuildArtifact(dir, expected = {}) {
+  const problems = [];
+  const artifactFile = path.join(dir, ZERO_BUILD_ENTRY);
+  const manifestFile = path.join(dir, ZERO_BUILD_MANIFEST);
+  if (!existsSync(artifactFile)) problems.push(`${artifactFile} is missing`);
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  } catch {
+    problems.push(`${manifestFile} is missing or not JSON`);
+  }
+  if (problems.length > 0) throw new Error(`TN_ZERO_BUILD_VERIFY: ${problems.join("; ")}`);
+  const bytes = readFileSync(artifactFile);
+  const sha256 = sha256Of(bytes);
+  const entry = Array.isArray(manifest.files)
+    ? manifest.files.find((file) => file?.path === ZERO_BUILD_ENTRY)
+    : undefined;
+  if (manifest.name !== "threenative-zero-build")
+    problems.push(`manifest name is ${manifest.name}`);
+  if (manifest.entry !== ZERO_BUILD_ENTRY) problems.push(`manifest entry is ${manifest.entry}`);
+  if (bytes.length === 0) problems.push("the artifact is empty");
+  if (entry === undefined) problems.push(`the manifest lists no ${ZERO_BUILD_ENTRY}`);
+  else {
+    if (entry.bytes !== bytes.length)
+      problems.push(`size ${bytes.length} B on disk, ${entry.bytes} B in the manifest`);
+    if (entry.sha256 !== sha256)
+      problems.push(`sha256 ${sha256} on disk, ${entry.sha256} in the manifest`);
+  }
+  if (expected.version !== undefined && manifest.version !== expected.version)
+    problems.push(`manifest version ${manifest.version}, expected ${expected.version}`);
+  if (expected.three !== undefined && manifest.three !== expected.three)
+    problems.push(`manifest three ${manifest.three}, expected ${expected.three}`);
+  if (manifest.threePatched !== true)
+    problems.push("the manifest does not claim the Three.js patch");
+  if (!bytes.includes(THREE_PATCH_MARKER)) problems.push("the artifact lacks the Three.js patch");
+  if (expected.sha256 !== undefined && sha256 !== expected.sha256)
+    problems.push(`sha256 ${sha256}, expected ${expected.sha256}`);
+  if (problems.length > 0) throw new Error(`TN_ZERO_BUILD_VERIFY: ${problems.join("; ")}`);
+  return { sha256, bytes: bytes.length, version: manifest.version, three: manifest.three };
+}
 
 function listFiles(dir, prefix = "") {
   return readdirSync(dir).flatMap((name) => {
@@ -108,11 +173,7 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
   const threePkg = JSON.parse(
     readFileSync(
       path.join(
-        path.dirname(
-          Object.keys(result.metafile.inputs).find((input) =>
-            input.endsWith("three/build/three.core.js"),
-          ),
-        ),
+        path.dirname(Object.keys(result.metafile.inputs).find((input) => THREE_CORE.test(input))),
         "..",
         "package.json",
       ),
@@ -121,7 +182,7 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
   );
   // The guide promises the engine's Three.js patch; pnpm's patchedDependencies applies it in the
   // workspace, so an unpatched copy means a broken install, not a choice.
-  if (!readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8").includes("_tnPmremSwaps")) {
+  if (!readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8").includes(THREE_PATCH_MARKER)) {
     rmSync(outdir, { recursive: true, force: true });
     throw new Error(
       "TN_ZERO_BUILD_THREE_UNPATCHED: the bundled three lacks the engine patch; reinstall with pnpm.",
@@ -142,7 +203,8 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     threePatched: true,
     files,
   };
-  writeFileSync(path.join(outdir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(path.join(outdir, ZERO_BUILD_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  verifyZeroBuildArtifact(outdir, { version: pkg.version, three: threePkg.version });
   return manifest;
 }
 

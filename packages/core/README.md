@@ -21,7 +21,8 @@ hosts into the project. pnpm 10 skips dependency install scripts: add
 first install into a project whose `package.json` does not list `@threenative/core` yet writes no MCP
 configs: run `pnpm rebuild @threenative/core` (or `npm rebuild @threenative/core`) once after it. A
 project from `npx create-threenative` has both already. To load the engine with no install, see
-[No build step](../../docs/guides/no-build.md).
+[Zero Build](../../docs/guides/zero-build.md) (one file) or [No build step](../../docs/guides/no-build.md)
+(an import map).
 
 ## Example
 

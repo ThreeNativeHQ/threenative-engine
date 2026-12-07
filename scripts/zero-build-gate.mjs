@@ -1,43 +1,264 @@
 #!/usr/bin/env node
-// Release gate for the Zero Build artifact (`packages/core/dist/zero-build/threenative.mjs`).
+// Browser gate for the Zero Build artifact (`packages/core/dist/zero-build/threenative.mjs`).
 //
-//   pnpm zero-build:gate                     the exact local artifact, every arm
-//   pnpm zero-build:gate --modes webgl2      skip the arms that need a GPU
-//   pnpm zero-build:gate --url <https://...> the same arms against a published URL
+//   pnpm zero-build:gate                                   release qualification: the four arms
+//   pnpm zero-build:gate --artifact-dir <dir>              the same, for another built or packed copy
+//   pnpm zero-build:gate --modes webgl2,file               a diagnostic run: never release evidence
+//   pnpm zero-build:gate --url <https://...> --expect-sha256 <hex> --expect-version <v>
+//                                                          the four arms against a published copy
 //
 // A clean Chromium (a new profile per arm) loads the example of `docs/guides/zero-build.md`, with
 // only its import URL rewritten. The artifact comes from another origin than the page, as from a
-// CDN, and every request outside the gate's own servers and the artifact's origin is blocked and
-// fails the gate. Each arm proves from screenshots that the scene drew, that the arrow keys moved
-// the box and that a tap made it jump; a second page proves that the engine and `THREE` are one
-// Three.js and that the loop advances. Arms: WebGL2 (WebGPU off), WebGPU (a real adapter, headed:
-// run under `scripts/xvfb.sh` on Linux), a cross-origin iframe, and `file://`.
+// CDN. Every request whose exact origin is not one of the gate's own servers or the artifact's
+// origin is blocked and fails the arm. Each arm proves from screenshots that the scene drew, that
+// the arrow keys moved the box and that a tap made it jump, and hashes every module the browser
+// actually loaded from the artifact origin: the runtime must be the expected sha256, and anything
+// else must be a one-line re-export stub (the `latest/` pointer). A second page proves that the
+// engine and `THREE` are one Three.js and that the loop advances.
 //
-// `--url` checks a published copy the same way. Its report names the URL; a local pass says nothing
-// about a published one. Exit 0 only when every requested arm passed.
+// Arms: `webgl2` (WebGPU off, headless), `webgpu` (headed, a hardware adapter, no fallback),
+// `iframe` (a cross-origin iframe, on WebGPU when the run includes `webgpu`) and `file`. The
+// report is release (or published) evidence only when all four ran and every check holds; any
+// other mode set is labelled `diagnostic`. The GPU arms hold the playtest capture lease, so they do
+// not run beside another GPU measurement. Run it through `tsx` (the package script does), because
+// the lease lives in TypeScript.
+//
+// `validateGateReport` re-derives every verdict from the evidence in a report; it never trusts a
+// `pass` field. The report is an unsigned local receipt bound to the artifact's sha256 and version,
+// not a cryptographic attestation.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { chromium } from "@playwright/test";
-import { PNG } from "pngjs";
+import {
+  ZERO_BUILD_DIR,
+  ZERO_BUILD_ENTRY,
+  coreVersion,
+  installedThreeVersion,
+  verifyZeroBuildArtifact,
+} from "../packages/core/scripts/build-zero-build.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ARTIFACT_DIR = path.join(ROOT, "packages/core/dist/zero-build");
 const GUIDE = path.join(ROOT, "docs/guides/zero-build.md");
 const DOCS_IMPORT =
   /https:\/\/cdn\.jsdelivr\.net\/npm\/@threenative\/core@[^/"]+\/dist\/zero-build\/threenative\.mjs/u;
-const ALL_MODES = ["webgl2", "webgpu", "iframe", "file"];
+export const ALL_MODES = Object.freeze(["webgl2", "webgpu", "iframe", "file"]);
+export const REPORT_SCHEMA = "threenative-zero-build-gate/1";
+/** The `latest/threenative.mjs` pointer: one re-export line, nothing else. */
+export const STUB = /^export \* from "[^"\s]+";\s*$/u;
+const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render/iu;
+const SHA256 = /^[0-9a-f]{64}$/u;
 
-function option(name) {
-  const index = process.argv.indexOf(name);
-  return index === -1 ? undefined : process.argv[index + 1];
+const fail = (code, message) => {
+  throw new Error(`${code}: ${message}`);
+};
+
+/** Distinct, known, non-empty modes in the order given; anything else throws. */
+export function parseModes(value) {
+  const modes = String(value ?? "")
+    .split(",")
+    .map((mode) => mode.trim());
+  const unknown = modes.filter((mode) => !ALL_MODES.includes(mode));
+  if (modes.length === 0 || unknown.length > 0)
+    fail(
+      "TN_ZERO_BUILD_GATE_BAD_MODES",
+      `unknown or empty mode(s) '${unknown.join(",")}'; use ${ALL_MODES.join(",")}`,
+    );
+  if (new Set(modes).size !== modes.length)
+    fail("TN_ZERO_BUILD_GATE_BAD_MODES", `duplicate mode in '${value}'`);
+  return modes;
 }
-const publishedUrl = option("--url");
-const modes = (option("--modes") ?? ALL_MODES.join(",")).split(",");
-const outDir = option("--out") ?? path.join(tmpdir(), `tn-zero-build-gate-${Date.now()}`);
+
+const VALUE_FLAGS = [
+  "--url",
+  "--modes",
+  "--out",
+  "--artifact-dir",
+  "--expect-sha256",
+  "--expect-version",
+];
+
+/** Parses the command line; a flag without a value, an unknown flag or a conflict throws. */
+export function parseGateArgs(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (!VALUE_FLAGS.includes(flag))
+      fail("TN_ZERO_BUILD_GATE_BAD_ARGS", `unknown argument '${flag}'`);
+    const value = argv[index + 1];
+    if (value === undefined || value.startsWith("--") || value === "")
+      fail("TN_ZERO_BUILD_GATE_BAD_ARGS", `${flag} needs a value`);
+    if (flag in options) fail("TN_ZERO_BUILD_GATE_BAD_ARGS", `${flag} is given twice`);
+    options[flag] = value;
+    index += 1;
+  }
+  const url = options["--url"];
+  if (url !== undefined) {
+    if (options["--artifact-dir"] !== undefined)
+      fail("TN_ZERO_BUILD_GATE_BAD_ARGS", "--url and --artifact-dir name two different artifacts");
+    if (!SHA256.test(options["--expect-sha256"] ?? ""))
+      fail(
+        "TN_ZERO_BUILD_GATE_BAD_ARGS",
+        "--url needs --expect-sha256 <64 hex>: the digest of the release it checks",
+      );
+    if (!/^\d+\.\d+\.\d+$/u.test(options["--expect-version"] ?? ""))
+      fail("TN_ZERO_BUILD_GATE_BAD_ARGS", "--url needs --expect-version <x.y.z>");
+    if (!/^https?:$/u.test(new URL(url).protocol))
+      fail("TN_ZERO_BUILD_GATE_BAD_ARGS", "--url must be http(s)");
+  } else if (options["--expect-sha256"] !== undefined || options["--expect-version"] !== undefined)
+    fail(
+      "TN_ZERO_BUILD_GATE_BAD_ARGS",
+      "--expect-* apply to --url; a local run reads them from the artifact",
+    );
+  return {
+    url,
+    modes: options["--modes"] === undefined ? [...ALL_MODES] : parseModes(options["--modes"]),
+    out: options["--out"] ?? path.join(tmpdir(), `tn-zero-build-gate-${Date.now()}`),
+    artifactDir: options["--artifact-dir"] ?? ZERO_BUILD_DIR,
+    expectSha256: options["--expect-sha256"],
+    expectVersion: options["--expect-version"],
+  };
+}
+
+/** `release` and `published` need all four arms; any other run is a diagnostic. */
+export const qualificationOf = (modes, published) =>
+  modes.length === ALL_MODES.length && ALL_MODES.every((mode) => modes.includes(mode))
+    ? published
+      ? "published"
+      : "release"
+    : "diagnostic";
+
+/** Exact-origin allowlist: `https://cdn.example.com.attacker.test` is not `https://cdn.example.com`. */
+export function requestAllowed(url, allowedOrigins, fileUrl) {
+  if (url.startsWith("data:") || url.startsWith("blob:")) return true;
+  if (url.startsWith("file:")) return url === fileUrl;
+  try {
+    return allowedOrigins.has(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
+
+/** A real GPU: an adapter that names a vendor and is not a software or fallback adapter. */
+export function hardwareAdapter(adapter) {
+  if (adapter === null || typeof adapter !== "object") return false;
+  if (adapter.isFallbackAdapter === true) return false;
+  if (typeof adapter.vendor !== "string" || adapter.vendor.length === 0) return false;
+  return !SOFTWARE_ADAPTER.test(
+    [adapter.vendor, adapter.architecture, adapter.device, adapter.description].join(" "),
+  );
+}
+
+/** Three.js `REVISION` for a version: "187" for 0.187.0. */
+export const threeRevision = (version) => String(Number(String(version).split(".")[1]));
+
+function identityProblems(identity, expected) {
+  if (identity === null || typeof identity !== "object")
+    return ["no single-THREE identity evidence"];
+  const problems = [];
+  if (identity.error !== undefined) problems.push(`identity page error: ${identity.error}`);
+  if (identity.revision !== threeRevision(expected.three))
+    problems.push(`THREE.REVISION ${identity.revision}, expected ${threeRevision(expected.three)}`);
+  for (const key of ["sceneIsTHREE", "cameraIsTHREE", "rendererIsTHREE", "meshInScene"])
+    if (identity[key] !== true) problems.push(`identity ${key} is not true`);
+  if (!(identity.stepsPerSecond > 30)) problems.push(`loop ran ${identity.stepsPerSecond} steps/s`);
+  return problems;
+}
+
+function gpuProblems(arm) {
+  const backend = arm.backend ?? {};
+  const problems = [];
+  if (!(backend.webgpu > 0)) problems.push("WebGPU never configured a canvas");
+  if (backend.webgl2 !== 0)
+    problems.push(`WebGL2 contexts ${backend.webgl2}: a fallback or second backend ran`);
+  if (!hardwareAdapter(arm.adapter))
+    problems.push(`no hardware adapter (${JSON.stringify(arm.adapter)})`);
+  if (!Array.isArray(arm.fallbackMarkers) || arm.fallbackMarkers.length > 0)
+    problems.push(`renderer fallback: ${JSON.stringify(arm.fallbackMarkers)}`);
+  return problems;
+}
+
+function webgl2Problems(arm) {
+  const backend = arm.backend ?? {};
+  return backend.webgl2 > 0 && backend.webgpu === 0
+    ? []
+    : [`expected WebGL2 only, got ${JSON.stringify(arm.backend)}`];
+}
+
+/** Every reason one arm's evidence fails; empty means it passed. `arm.pass` is never read. */
+export function armProblems(arm, expected, qualification = "diagnostic") {
+  if (arm === null || typeof arm !== "object") return ["arm is not an object"];
+  const problems = [];
+  if (arm.error !== undefined) problems.push(`error: ${arm.error}`);
+  if (arm.rendered !== true) problems.push("the scene did not draw");
+  if (arm.keyboard !== true) problems.push("the arrow key did not move the box");
+  if (arm.touch !== true) problems.push("the tap did not make the box jump");
+  for (const key of ["blocked", "failed", "errors"]) {
+    if (!Array.isArray(arm[key])) problems.push(`${key} is missing`);
+    else if (arm[key].length > 0) problems.push(`${key}: ${arm[key].slice(0, 3).join(" | ")}`);
+  }
+  const modules = Array.isArray(arm.modules) ? arm.modules : [];
+  if (!modules.some((module) => module.sha256 === expected.sha256))
+    problems.push(`the browser never loaded a module with sha256 ${expected.sha256}`);
+  for (const module of modules)
+    if (module.sha256 !== expected.sha256 && module.stub !== true)
+      problems.push(`unexpected module ${module.url} (${module.sha256})`);
+  if (arm.mode === "webgl2" || arm.mode === "file") problems.push(...webgl2Problems(arm));
+  if (arm.mode === "webgpu") problems.push(...gpuProblems(arm));
+  if (arm.mode === "iframe") {
+    // A release run puts the iframe on the GPU; only a diagnostic may run it on WebGL2.
+    if (qualification !== "diagnostic" && arm.webgpuRequested !== true)
+      problems.push("the iframe arm did not run on WebGPU");
+    problems.push(...(arm.webgpuRequested === true ? gpuProblems(arm) : webgl2Problems(arm)));
+  }
+  if (arm.mode === "webgl2" || arm.mode === "webgpu")
+    problems.push(...identityProblems(arm.identity, expected));
+  return problems;
+}
+
+/**
+ * Every reason a report is not the evidence `qualification` needs for `expected`
+ * (`{ sha256, version, three }`); empty means it is. Re-derives each arm from its evidence.
+ */
+export function validateGateReport(report, expected, qualification = "release") {
+  if (report === null || typeof report !== "object") return ["the report is not an object"];
+  const problems = [];
+  if (report.schema !== REPORT_SCHEMA)
+    problems.push(`schema ${report.schema}, expected ${REPORT_SCHEMA}`);
+  if (report.qualification !== qualification)
+    problems.push(`qualification ${report.qualification}, expected ${qualification}`);
+  const published = qualification === "published";
+  if (qualification !== "diagnostic" && report.published !== published)
+    problems.push(`published is ${report.published}, expected ${published}`);
+  if (report.version !== expected.version)
+    problems.push(`version ${report.version}, expected ${expected.version}`);
+  if (report.three !== expected.three)
+    problems.push(`three ${report.three}, expected ${expected.three}`);
+  if (report.expected?.sha256 !== expected.sha256)
+    problems.push(`report is for sha256 ${report.expected?.sha256}, expected ${expected.sha256}`);
+  const artifact = report.artifact ?? {};
+  if (artifact.status !== 200) problems.push(`artifact answered ${artifact.status}`);
+  if (!/javascript/u.test(artifact.contentType ?? ""))
+    problems.push(`artifact content-type ${artifact.contentType}`);
+  if (artifact.allowOrigin !== "*" && artifact.allowOrigin !== "https://example.com")
+    problems.push(`artifact access-control-allow-origin ${artifact.allowOrigin}`);
+  if (!published && artifact.sha256 !== expected.sha256)
+    problems.push(`served artifact sha256 ${artifact.sha256}, expected ${expected.sha256}`);
+  const arms = Array.isArray(report.arms) ? report.arms : [];
+  const modes = arms.map((arm) => arm?.mode);
+  if (new Set(modes).size !== modes.length) problems.push(`duplicate arms: ${modes.join(",")}`);
+  const required = qualification === "diagnostic" ? [] : ALL_MODES;
+  for (const mode of required) if (!modes.includes(mode)) problems.push(`arm ${mode} is missing`);
+  if (arms.length === 0) problems.push("the report has no arms");
+  for (const arm of arms) {
+    if (!ALL_MODES.includes(arm?.mode)) problems.push(`unknown arm ${arm?.mode}`);
+    for (const problem of armProblems(arm, expected, qualification))
+      problems.push(`${arm?.mode}: ${problem}`);
+  }
+  return problems;
+}
 
 /** The single HTML example of the guide, the one users copy. */
 export function guideExample(markdown = readFileSync(GUIDE, "utf8")) {
@@ -94,7 +315,8 @@ function serve(routes) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-function orange(buffer) {
+async function orange(buffer) {
+  const { PNG } = await import("pngjs");
   const png = PNG.sync.read(buffer);
   let sx = 0;
   let sy = 0;
@@ -112,8 +334,10 @@ function orange(buffer) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-async function launch(mode) {
+async function launch(mode, modes) {
+  const { chromium } = await import("@playwright/test");
   const webgpu = mode === "webgpu" || (mode === "iframe" && modes.includes("webgpu"));
   const browser = await chromium.launch({
     headless: !webgpu,
@@ -153,18 +377,13 @@ async function launch(mode) {
   return { browser, context, webgpu };
 }
 
-/** Requests outside `allowed` origins are aborted and recorded; failed responses are recorded. */
-async function watch(context, allowed) {
-  const record = { blocked: [], failed: [], errors: [], requests: 0 };
+/** Blocks and records requests outside the exact allowed origins; hashes every artifact module. */
+async function watch(context, urls) {
+  const record = { blocked: [], failed: [], errors: [], fallbackMarkers: [], requests: 0 };
+  const modules = [];
   await context.route("**/*", (route) => {
     const url = route.request().url();
-    if (
-      url.startsWith("data:") ||
-      url.startsWith("blob:") ||
-      url.startsWith("file:") ||
-      allowed.some((origin) => url.startsWith(origin))
-    )
-      return route.continue();
+    if (requestAllowed(url, urls.allowed, urls.file)) return route.continue();
     record.blocked.push(url);
     return route.abort("blockedbyclient");
   });
@@ -173,6 +392,21 @@ async function watch(context, allowed) {
     // The guide documents this one miss: a page with no compile step has no asset manifest.
     if (response.status() >= 400 && !response.url().endsWith("/assets.manifest.json"))
       record.failed.push(`${response.status()} ${response.url()}`);
+    if (
+      new URL(response.url()).origin === urls.artifactOrigin &&
+      response.request().resourceType() === "script"
+    )
+      modules.push(
+        response
+          .body()
+          .then((body) => ({
+            url: response.url(),
+            bytes: body.length,
+            sha256: sha256Of(body),
+            stub: body.length < 256 && STUB.test(body.toString("utf8")),
+          }))
+          .catch((error) => ({ url: response.url(), error: String(error).slice(0, 200) })),
+      );
   });
   context.on("requestfailed", (request) => {
     if (!record.blocked.includes(request.url()) && !request.url().endsWith("/assets.manifest.json"))
@@ -182,6 +416,8 @@ async function watch(context, allowed) {
     page.on("pageerror", (error) => record.errors.push(String(error).slice(0, 400)));
     // `console` also reports the iframe's errors, which `pageerror` can miss.
     page.on("console", (message) => {
+      if (message.text().includes("TN_RENDERER_FALLBACK"))
+        record.fallbackMarkers.push(message.text().slice(0, 200));
       const manifestMiss =
         message.location().url.endsWith("/assets.manifest.json") ||
         message.text().includes("/assets.manifest.json");
@@ -189,7 +425,7 @@ async function watch(context, allowed) {
         record.errors.push(`console: ${message.text().slice(0, 400)}`);
     });
   });
-  return record;
+  return { record, modules };
 }
 
 /** Plays the example in `frame` and reads the box from screenshots of `target`. */
@@ -229,35 +465,38 @@ async function play(page, frame, target) {
   };
 }
 
-async function runArm(mode, urls) {
-  const { browser, context, webgpu } = await launch(mode);
-  const record = await watch(context, urls.allowed);
+const adapterInfo = async () => {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) return null;
+  const info = adapter.info ?? {};
+  return {
+    vendor: info.vendor,
+    architecture: info.architecture,
+    device: info.device,
+    description: info.description,
+    isFallbackAdapter: info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false,
+  };
+};
+
+async function runArm(mode, urls, run) {
+  const { browser, context, webgpu } = await launch(mode, run.modes);
+  const { record, modules } = await watch(context, urls);
   const page = await context.newPage();
   const result = { mode, webgpuRequested: webgpu };
   try {
+    let frame = page;
     if (mode === "iframe") {
       await page.goto(urls.embed);
-      const frame = page.frameLocator("#game-frame");
-      await frame.locator("canvas").first().waitFor({ timeout: 60000 });
-      const handle = await page.$("#game-frame");
-      Object.assign(
-        result,
-        await play(page, await handle.contentFrame(), page.locator("#game-frame")),
-      );
-      result.backend = await (await handle.contentFrame()).evaluate(() => window.__backend);
+      await page.frameLocator("#game-frame").locator("canvas").first().waitFor({ timeout: 60000 });
+      frame = await (await page.$("#game-frame")).contentFrame();
+      Object.assign(result, await play(page, frame, page.locator("#game-frame")));
     } else {
       await page.goto(mode === "file" ? urls.file : urls.game);
       await page.locator("#game canvas").first().waitFor({ timeout: 60000 });
       Object.assign(result, await play(page, page, page.locator("#game")));
-      result.backend = await page.evaluate(() => window.__backend);
-      if (mode === "webgpu")
-        result.adapter = await page.evaluate(async () => {
-          const adapter = await navigator.gpu?.requestAdapter();
-          return adapter
-            ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture }
-            : null;
-        });
     }
+    result.backend = await frame.evaluate(() => window.__backend);
+    if (webgpu) result.adapter = await frame.evaluate(adapterInfo);
     if (mode === "webgl2" || mode === "webgpu") {
       const identityPage = await context.newPage();
       await identityPage.goto(urls.identity);
@@ -273,92 +512,65 @@ async function runArm(mode, urls) {
   } catch (error) {
     result.error = String(error).slice(0, 400);
   }
-  await page.screenshot({ path: path.join(outDir, `${mode}.png`) }).catch(() => {});
+  await page.screenshot({ path: path.join(run.out, `${mode}.png`) }).catch(() => {});
   await browser.close();
-  Object.assign(result, record);
-  result.pass = armPassed(mode, result);
-  return result;
+  Object.assign(result, record, { modules: await Promise.all(modules) });
+  const problems = armProblems(result, run.expected, run.qualification);
+  return { ...result, problems, pass: problems.length === 0 };
 }
 
-/** Three.js `REVISION` of the copy this workspace bundles: "187" for 0.187.0. */
-const THREE_REVISION = String(
-  Number(
-    JSON.parse(
-      readFileSync(path.join(ROOT, "packages/core/node_modules/three/package.json"), "utf8"),
-    ).version.split(".")[1],
-  ),
-);
-
-function armPassed(mode, result) {
-  const backend = result.backend ?? {};
-  const backendOk =
-    mode === "webgpu"
-      ? backend.webgpu > 0
-      : mode === "webgl2"
-        ? backend.webgl2 > 0 && !backend.webgpu
-        : true;
-  const identity = result.identity;
-  const identityOk =
-    identity === undefined ||
-    (identity.revision === THREE_REVISION &&
-      identity.sceneIsTHREE &&
-      identity.cameraIsTHREE &&
-      identity.rendererIsTHREE &&
-      identity.meshInScene &&
-      identity.stepsPerSecond > 30);
-  return (
-    !result.error &&
-    result.rendered === true &&
-    result.keyboard === true &&
-    result.touch === true &&
-    backendOk &&
-    identityOk &&
-    result.blocked.length === 0 &&
-    result.failed.length === 0 &&
-    result.errors.length === 0
-  );
-}
-
-async function checkArtifact(url, local) {
+async function checkArtifact(url) {
   const response = await fetch(url, { headers: { origin: "https://example.com" } });
   const bytes = Buffer.from(await response.arrayBuffer());
-  const check = {
+  return {
     url,
     status: response.status,
     contentType: response.headers.get("content-type"),
     allowOrigin: response.headers.get("access-control-allow-origin"),
     cacheControl: response.headers.get("cache-control"),
     bytes: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256: sha256Of(bytes),
+    stub: bytes.length < 256 && STUB.test(bytes.toString("utf8")),
   };
-  const manifest = local
-    ? JSON.parse(readFileSync(path.join(ARTIFACT_DIR, "manifest.json"), "utf8"))
-    : undefined;
-  check.localSha256 = manifest?.files.find((file) => file.path === "threenative.mjs")?.sha256;
-  check.pass =
-    response.status === 200 &&
-    /javascript/u.test(check.contentType ?? "") &&
-    (check.allowOrigin === "*" || check.allowOrigin === "https://example.com") &&
-    (!publishedUrl ? check.sha256 === check.localSha256 : true);
-  return check;
 }
 
-async function main() {
-  if (!publishedUrl && !existsSync(path.join(ARTIFACT_DIR, "threenative.mjs")))
-    throw new Error(
-      "TN_ZERO_BUILD_GATE_NO_ARTIFACT: run `pnpm --filter @threenative/core build` first.",
-    );
-  mkdirSync(outDir, { recursive: true });
+/** Holds the playtest capture lease while the browser runs, so no GPU measurement shares the GPU. */
+async function withGpuLease(run) {
+  const { acquireCaptureLock } = await import("../packages/playtest/src/runner/captureLock.ts");
+  const lease = await acquireCaptureLock({
+    command: `zero-build-gate ${process.argv.slice(2).join(" ")}`.slice(0, 200),
+    timeoutMs: Number(process.env.TN_ZERO_BUILD_GATE_LEASE_MS ?? 30 * 60 * 1000),
+  });
+  try {
+    return await run();
+  } finally {
+    await lease.release();
+  }
+}
+
+export async function runGate(options) {
+  const published = options.url !== undefined;
+  const qualification = qualificationOf(options.modes, published);
+  const three = installedThreeVersion();
+  let expected;
+  let served;
+  if (published) expected = { sha256: options.expectSha256, version: options.expectVersion, three };
+  else {
+    // Read the bytes once: the hash, the served body and the browser's module are the same bytes.
+    served = readFileSync(path.join(options.artifactDir, ZERO_BUILD_ENTRY));
+    const verified = verifyZeroBuildArtifact(options.artifactDir, {
+      version: coreVersion(),
+      three,
+      sha256: sha256Of(served),
+    });
+    expected = { sha256: verified.sha256, version: verified.version, three };
+  }
+  mkdirSync(options.out, { recursive: true });
   const example = guideExample();
-  const cdn = publishedUrl
+  const cdn = published
     ? undefined
-    : await serve({
-        "/threenative.mjs": {
-          type: "text/javascript",
-          body: readFileSync(path.join(ARTIFACT_DIR, "threenative.mjs")),
-        },
-      });
-  const artifact = publishedUrl ?? `http://127.0.0.1:${cdn.address().port}/threenative.mjs`;
+    : await serve({ "/threenative.mjs": { type: "text/javascript", body: served } });
+  const artifact = options.url ?? `http://127.0.0.1:${cdn.address().port}/threenative.mjs`;
   const html = example.replace(DOCS_IMPORT, artifact);
   const site = await serve({
     "/": { type: "text/html", body: html },
@@ -368,39 +580,67 @@ async function main() {
   // The page lives on `localhost`, the artifact on `127.0.0.1` (or the published host): two origins.
   const game = `http://localhost:${sitePort}/`;
   const embedHost = await serve({ "/": { type: "text/html", body: EMBED_PAGE(game) } });
-  const filePage = path.join(outDir, "index.html");
+  const filePage = path.join(options.out, "index.html");
   writeFileSync(filePage, html);
+  const artifactOrigin = new URL(artifact).origin;
   const urls = {
     game,
     identity: `http://localhost:${sitePort}/identity.html`,
     embed: `http://127.0.0.1:${embedHost.address().port}/`,
     file: pathToFileURL(filePage).href,
-    allowed: [
-      `http://localhost:${sitePort}/`,
-      `http://127.0.0.1:${embedHost.address().port}/`,
-      new URL(artifact).origin,
-    ],
+    artifactOrigin,
+    allowed: new Set([
+      `http://localhost:${sitePort}`,
+      `http://127.0.0.1:${embedHost.address().port}`,
+      artifactOrigin,
+    ]),
   };
   const report = {
-    artifact: await checkArtifact(artifact, !publishedUrl),
-    published: Boolean(publishedUrl),
+    schema: REPORT_SCHEMA,
+    qualification,
+    published,
+    version: expected.version,
+    three,
+    expected: { sha256: expected.sha256 },
+    url: options.url,
+    artifact: await checkArtifact(artifact),
     arms: [],
   };
-  for (const mode of modes) {
-    const arm = await runArm(mode, urls);
-    report.arms.push(arm);
-    process.stdout.write(
-      `${arm.pass ? "PASS" : "FAIL"} ${mode}${arm.error ? ` ${arm.error}` : ""}\n`,
-    );
+  try {
+    await withGpuLease(async () => {
+      for (const mode of options.modes) {
+        const arm = await runArm(mode, urls, { ...options, expected, qualification });
+        report.arms.push(arm);
+        process.stdout.write(
+          `${arm.pass ? "PASS" : "FAIL"} ${mode}${arm.pass ? "" : `: ${arm.problems.join("; ")}`}\n`,
+        );
+      }
+    });
+  } finally {
+    for (const server of [cdn, site, embedHost]) server?.close();
   }
-  for (const server of [cdn, site, embedHost]) server?.close();
-  report.pass = report.artifact.pass && report.arms.every((arm) => arm.pass);
-  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  report.problems = validateGateReport(report, expected, qualification);
+  report.pass = report.problems.length === 0;
+  writeFileSync(path.join(options.out, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  return report;
+}
+
+async function main() {
+  const options = parseGateArgs(process.argv.slice(2));
+  if (!options.url && !existsSync(path.join(options.artifactDir, ZERO_BUILD_ENTRY)))
+    throw new Error(
+      `TN_ZERO_BUILD_GATE_NO_ARTIFACT: ${options.artifactDir} has no ${ZERO_BUILD_ENTRY}; run \`pnpm --filter @threenative/core build\` first.`,
+    );
+  const report = await runGate(options);
+  for (const problem of report.problems) process.stdout.write(`  - ${problem}\n`);
   process.stdout.write(
-    `${report.pass ? "PASS" : "FAIL"} zero-build gate (${publishedUrl ? `published ${publishedUrl}` : "local artifact"}), artifact ${report.artifact.pass ? "ok" : "FAIL"}; report ${path.join(outDir, "report.json")}\n`,
+    `${report.pass ? "PASS" : "FAIL"} zero-build gate, ${report.qualification} (${options.url ? `published ${options.url}` : `local ${report.expected.sha256}`}); report ${path.join(options.out, "report.json")}\n`,
   );
   process.exitCode = report.pass ? 0 : 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  await main();
+  await main().catch((error) => {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  });

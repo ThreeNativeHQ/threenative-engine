@@ -11,3 +11,18 @@ export interface IZeroBuildManifest {
   files: { path: string; bytes: number; sha256: string }[];
 }
 export declare function buildZeroBuild(options?: { outdir?: string }): Promise<IZeroBuildManifest>;
+export declare const ZERO_BUILD_MANIFEST: string;
+export declare const THREE_PATCH_MARKER: string;
+export declare function sha256Of(bytes: Uint8Array | string): string;
+export declare function installedThreeVersion(): string;
+export declare function coreVersion(): string;
+export interface IVerifiedZeroBuild {
+  sha256: string;
+  bytes: number;
+  version: string;
+  three: string;
+}
+export declare function verifyZeroBuildArtifact(
+  dir: string,
+  expected?: { version?: string; three?: string; sha256?: string },
+): IVerifiedZeroBuild;

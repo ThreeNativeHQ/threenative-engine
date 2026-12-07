@@ -28,7 +28,7 @@
     "capabilities:sync": "tsx scripts/build-capability-manifest.ts && tsx scripts/generate-ctx-surface-table.ts && tsx scripts/generate-capability-reference.ts",
     "caps:recall": "tsx scripts/capability-recall.ts",
     "census": "tsx scripts/generate-native-census.ts",
-    "zero-build:gate": "sh scripts/xvfb.sh node scripts/zero-build-gate.mjs",
+    "zero-build:gate": "sh scripts/xvfb.sh tsx scripts/zero-build-gate.mjs",
     "zero-build:release": "node scripts/zero-build-release.mjs",
     "check:docs": "tsx scripts/check-doc-links.ts && tsx scripts/unreal-port-status.ts --check",
     "check:flight-cost": "tsx scripts/check-flight-cost.ts --max-mean-ms 0.35",

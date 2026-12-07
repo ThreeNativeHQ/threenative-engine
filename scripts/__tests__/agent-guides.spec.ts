@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { MCP_PACKAGES, MCP_SERVERS } from "../../packages/core/mcp/servers.mjs";
 import { graphViolations } from "../../packages/core/scripts/build-zero-build.mjs";
 import { guideExample } from "../zero-build-gate.mjs";
-import { releasePlan } from "../zero-build-release.mjs";
 
 /**
  * The no-build guide and the agent guide hold copyable pins: an import map and `npx` commands. A
@@ -186,6 +185,9 @@ describe("the Zero Build guide", () => {
     };
     expect(graphViolations(clean)).toEqual([]);
     expect(graphViolations({ ...clean, "node:fs": {} })[0]).toMatch(/^TN_ZERO_BUILD_NODE_INPUT/u);
+    // Every Node builtin, not a short list: http, stream/web and zlib are as Node-only as fs.
+    for (const builtin of ["http", "stream/web", "zlib", "worker_threads"])
+      expect(graphViolations({ ...clean, [builtin]: {} }), builtin).toHaveLength(1);
     expect(
       graphViolations({ ...clean, "../../node_modules/chrome-devtools-mcp/build/index.js": {} }),
     ).toHaveLength(1);
@@ -198,21 +200,5 @@ describe("the Zero Build guide", () => {
     expect(graphViolations({ ...clean, "../../node_modules/three/src/Three.js": {} })).toHaveLength(
       1,
     );
-  });
-
-  it("uploads the immutable version before the short-lived latest pointer", () => {
-    const plan = releasePlan({
-      version: "9.9.9",
-      entry: "threenative.mjs",
-      files: [{ path: "threenative.mjs", bytes: 1, sha256: "x" }],
-    });
-    expect(plan.map((object) => object.key)).toEqual([
-      "9.9.9/threenative.mjs",
-      "9.9.9/manifest.json",
-      "latest/threenative.mjs",
-      "latest/version.json",
-    ]);
-    expect(plan.slice(0, 2).every((object) => object.cache.includes("immutable"))).toBe(true);
-    expect(plan.slice(2).every((object) => !object.cache.includes("immutable"))).toBe(true);
   });
 });

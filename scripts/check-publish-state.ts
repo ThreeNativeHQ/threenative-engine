@@ -20,6 +20,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -763,6 +764,56 @@ export function missingPackedFiles(
 }
 
 /**
+ * `@threenative/core` ships the Zero Build (`dist/zero-build/threenative.mjs` and its manifest), and
+ * jsDelivr serves it from the tarball. The `dist` entry alone passes `missingPackedFiles` without
+ * it, so the core tarball must hold both files, and the packed artifact must be the bytes its
+ * packed manifest claims, for this version, with the Three.js patch.
+ */
+export function zeroBuildPackFindings(
+  item: IPublishPackage,
+  contents: ITarballContents,
+): readonly IPublishFinding[] {
+  if (item.name !== "@threenative/core") return [];
+  const artifactPath = "dist/zero-build/threenative.mjs";
+  const manifestPath = "dist/zero-build/manifest.json";
+  const problems: string[] = [];
+  const artifact = contents.text.get(artifactPath);
+  const manifestText = contents.text.get(manifestPath);
+  if (artifact === undefined) problems.push(`${artifactPath} is not in the tarball`);
+  if (manifestText === undefined) problems.push(`${manifestPath} is not in the tarball`);
+  if (artifact !== undefined && manifestText !== undefined) {
+    let manifest: {
+      version?: unknown;
+      threePatched?: unknown;
+      files?: { path?: unknown; bytes?: unknown; sha256?: unknown }[];
+    } = {};
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch {
+      problems.push(`${manifestPath} is not JSON`);
+    }
+    const bytes = Buffer.from(artifact, "utf8");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const entry = manifest.files?.find((file) => file.path === "threenative.mjs");
+    if (manifest.version !== item.version)
+      problems.push(
+        `the packed manifest says ${String(manifest.version)}, the package ${item.version}`,
+      );
+    if (manifest.threePatched !== true || !artifact.includes("_tnPmremSwaps"))
+      problems.push("the packed artifact lacks the Three.js patch");
+    if (entry?.bytes !== bytes.length || entry?.sha256 !== sha256)
+      problems.push(
+        `the packed artifact is ${bytes.length} B sha256 ${sha256}, the packed manifest says ${String(entry?.bytes)} B ${String(entry?.sha256)}`,
+      );
+  }
+  return problems.map((problem) => ({
+    detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter @threenative/core build\` before packing.`,
+    package: item.name,
+    severity: "fail" as const,
+  }));
+}
+
+/**
  * The engine player sources share files with the sibling core and three-native packages by relative
  * path. `bundle-native-engine.mjs` resolves those imports to the installed packages, so they are
  * not an installed copy reaching a sibling checkout.
@@ -924,6 +975,7 @@ export async function checkPublishState(
     findings.push(...unresolvedTarballSpecifiers(item, contents));
     findings.push(...(await unresolvableTarballImports(item, contents)));
     findings.push(...missingPackedFiles(item, contents));
+    findings.push(...zeroBuildPackFindings(item, contents));
   }
   const blocked = findings.some((finding) => finding.severity === "blocked");
   return {
