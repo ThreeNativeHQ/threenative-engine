@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-build.mjs";
+import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import {
   ALL_MODES,
   FAILURE_PROBES,
@@ -310,15 +310,7 @@ describe("a Zero Build failure is never a blank page", () => {
   });
 });
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
-});
-function temp(): string {
-  const root = mkdtempSync(path.join(tmpdir(), "tn-zero-build-spec-"));
-  roots.push(root);
-  return root;
-}
+const temp = (): string => makeTempDirSync("tn-zero-build-spec-");
 
 function artifactDir(
   body = "export const _tnPmremSwaps = 1;\n",

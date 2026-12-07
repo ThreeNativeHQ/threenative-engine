@@ -1715,6 +1715,9 @@ importers:
       '@threenative/core':
         specifier: workspace:*
         version: link:../core
+      publint:
+        specifier: 0.3.22
+        version: 0.3.22
 
   packages/ueformat:
     dependencies:

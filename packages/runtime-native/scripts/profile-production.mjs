@@ -489,6 +489,8 @@ async function packLocalPackage(directory, destination) {
 
 export function packageSourceFlag(name) {
   if (name === 'create-threenative') return '--cli-package';
+  // The Zero Build package is `threenative`, with no suffix to derive a flag from.
+  if (name === 'threenative') return '--zero-build-package';
   if (name.startsWith('@threenative/')) {
     const suffix = name.slice('@threenative/'.length);
     return `--threenative-${suffix}-package`;
