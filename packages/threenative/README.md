@@ -30,6 +30,7 @@ class Play extends Scene {
     };
   }
 }
+// The page holds <div id="game"></div>, sized to the window.
 const game = defineGame({ container: document.getElementById("game"), scenes: { play: Play }, start: "play" });
 await game.start();
 ```
