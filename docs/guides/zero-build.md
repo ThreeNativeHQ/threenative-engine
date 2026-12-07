@@ -207,9 +207,18 @@ graphics API, and with the module blocked.
 
 - `ctx.add(object)` adds a Three.js object to the scene and returns it.
 - `ctx.entities.add(id, object)` shows the object in diagnostics and playtest observations.
+- To take an object out of the game, call `object.removeFromParent()`. If you registered it, also
+  call `ctx.entities.remove(id)`. Dispose its geometry and material when nothing else uses them.
+- Keep game values in state. Declare them in `static initialState = { score: 0 }`, change them with
+  `ctx.state.set({ score: 1 })` and read them with `ctx.state.getState().score`. Playtests and
+  diagnostics read state, and they cannot read a local variable.
 - Input bindings name physical keys (`KeyboardEvent.code`), so they work on every keyboard layout.
-  ThreeNative always provides `move` on WASD and the arrow keys. [Input](input.md) lists every
-  binding.
+  ThreeNative always provides `move` on WASD and the arrow keys, so `move` needs no `input` block.
+  [Input](input.md) lists every binding.
+- `ctx.input.vector("move")` returns a Three.js `Vector2` no longer than 1. Right is +x and up (W or
+  the up arrow) is +y. On a ground plane whose forward is -z, move by `-y` on z, as the example does.
+- Show a score or other HUD in its own element over the canvas, and update it from state in the
+  update function. Keep the status line for failures only.
 - `dt`, and the times you give `ctx.after`, `ctx.every` and `ctx.tween`, are seconds of game time.
 - `telemetry: false` turns off error reports.
 
