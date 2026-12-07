@@ -45,18 +45,17 @@ export class PoolHint {
     const baseline = this.#windows < 0;
     this.#windows += 1;
     root.traverse((object) => {
-      const { geometry, material } = object as { geometry?: object; material?: object | object[] };
-      if (geometry !== undefined && !this.#seen.has(geometry)) {
+      const { geometry, material } = object as {
+        geometry?: object | null;
+        material?: object | null | Array<object | null>;
+      };
+      if (geometry != null && !this.#seen.has(geometry)) {
         this.#seen.add(geometry);
         if (!baseline) this.#geometries += 1;
       }
-      const materials = Array.isArray(material)
-        ? material
-        : material === undefined
-          ? []
-          : [material];
-      for (const each of materials) {
-        if (this.#seen.has(each)) continue;
+      for (const each of Array.isArray(material) ? material : [material]) {
+        // A WeakSet refuses null, and a game may leave either slot empty.
+        if (each == null || this.#seen.has(each)) continue;
         this.#seen.add(each);
         if (!baseline) this.#materials += 1;
       }

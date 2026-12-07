@@ -2615,6 +2615,46 @@ describe("SceneRenderProjection holds a worthwhile mirror through a dip", () => 
     }
   });
 
+  it("holds a mirror that stayed worthwhile and unchanged for longer than the hold", () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { scene, sparks } = burstScene();
+      const projection = new SceneRenderProjection(scene, { minMeshes: 200 });
+      projection.reconcile();
+      // Ten seconds of an unchanged scene: the retained plan is reused, no fresh scan runs.
+      for (now = 100; now <= 10_000; now += 100) projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      for (const spark of sparks) spark.removeFromParent();
+      now = 10_100;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      expect(projection.report.held).toBe(true);
+      now = 13_200;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("releases at once when the scene empties, held or not", () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { scene } = burstScene();
+      const projection = new SceneRenderProjection(scene, { minMeshes: 200 });
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(false);
+      scene.clear();
+      now = 100;
+      projection.reconcile();
+      expect(projection.deoptimized).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("never holds through a correctness decline", () => {
     let now = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => now);

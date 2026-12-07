@@ -510,6 +510,8 @@ export class SceneRenderProjection {
       // never the maintenance, which is why an object that moved, hid or was reparented since is
       // still written into the mirror this frame.
       plan = retained;
+      // Still worthwhile on its own merits: an unchanged scene keeps the hold's clock current.
+      if (!this.#retainedHeld) this.#worthwhileAt = startedAt;
       const exact = this.#stability.exactLane();
       exactLane = exact.entries;
       exactLaneCount = exact.count;

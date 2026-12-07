@@ -1,7 +1,7 @@
 {
   "name": "hitch-pooled",
   "schemaVersion": 1,
-  "subject": "run with --url <server>/?pool: the sparks are pooled meshes shown and hidden, so a merged town, characters that start moving and 240-spark bursts keep every frame within 2.5x the median frame cost",
+  "subject": "run with --url <server>/?pool: the sparks are pooled meshes shown and hidden, so a merged town, characters that start moving and 240-spark bursts keep every frame within 2.5x the median frame cost. The bound is the claim; the town is deliberately unique geometry, so a host or mirror that declines it prints a projection perf warning the harness also reports",
   "target": "web",
   "viewport": {
     "width": 1280,

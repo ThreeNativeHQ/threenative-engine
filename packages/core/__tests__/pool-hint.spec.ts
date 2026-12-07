@@ -22,6 +22,12 @@ describe("PoolHint", () => {
     // Once per scene.
     for (let at = 0; at < 20; at += 1) scene.add(new Mesh(new BoxGeometry(), material));
     expect(hint.check(owner, scene)).toBeUndefined();
+    // A mesh with an empty geometry or material slot is skipped, never thrown on.
+    const empty = new Mesh();
+    (empty as unknown as { geometry: null }).geometry = null;
+    (empty as unknown as { material: null[] }).material = [null];
+    scene.add(empty);
+    expect(() => hint.check(owner, scene)).not.toThrow();
     // A new scene starts a new baseline.
     expect(hint.check({}, scene)).toBeUndefined();
   });

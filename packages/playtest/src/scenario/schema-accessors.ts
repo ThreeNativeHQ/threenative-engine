@@ -334,7 +334,7 @@ export function validatePerformanceAssertion(value: unknown, scenarioPath: strin
   if (assertion.maxFrameSpikeRatio !== undefined && assertion.maxFrameSpikeRatio < 1) {
     throw invalidScenario(
       scenarioPath,
-      `'${objectPath}.maxFrameSpikeRatio' is ${assertion.maxFrameSpikeRatio}: the worst frame is never cheaper than the median, so a ratio under 1 can only fail.`,
+      `'${objectPath}.maxFrameSpikeRatio' is ${assertion.maxFrameSpikeRatio}: a bound under 1 rejects the median frame itself whenever the median is above the 4 ms floor.`,
     );
   }
   // A performance assertion with no ceiling reports the numbers it measured and passes; it

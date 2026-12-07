@@ -620,6 +620,7 @@ export class AutoBatch {
     // Every group lost its last source and was disposed: nothing is left to collapse.
     this.#collapsing.clear();
     this.#staged = [];
+    this.#lastTick = undefined;
     this.#records = [];
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;

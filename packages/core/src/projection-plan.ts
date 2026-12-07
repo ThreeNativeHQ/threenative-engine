@@ -1451,7 +1451,8 @@ export function scanProjection(
   // still refuses, held or not.
   let held = false;
   if (workspace.eligibleCount + workspace.skinnedCount * SKINNED_FLOOR_WEIGHT < minMeshes) {
-    if (hold) held = true;
+    // An emptied scene (a level unloading) is not a dip: nothing would come back to the mirror.
+    if (hold && state.renderables > 0) held = true;
     else
       return {
         exactLane: workspace.exactLane,
@@ -1481,7 +1482,8 @@ export function scanProjection(
 
   groupEligibleMeshes(workspace, workspace.scanNumber);
   const predictedDraws = predictDraws(workspace);
-  if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO && hold) held = true;
+  if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO && hold && state.renderables > 0)
+    held = true;
   else if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO) {
     const cause = declineCause(workspace);
     return {
