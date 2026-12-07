@@ -48,9 +48,11 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
     physics `path: engine` with 15 objects, and TN_FIRST_FRAME, so the run was on the Wasm engine.
     Evidence: `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anywhere/prd967-evidence/`. It is not
     yet in `pnpm build`: the folder needs `pnpm wasm:build` first, and the files and manifest are not wired.
-- [ ] The threads `.wasm` and loader are left out of the folder. Today the threads `.wasm` is written
-  twice (`a/` and `assets/`, 4.3 MB each), which is 8.6 MB of the 21 MB. This needs a single-thread
-  option in `createWebEnginePlugin`.
+- [x] The threads `.wasm` and loader are left out of the folder: `createWebEnginePlugin({ singleThread: true })`
+  bundles only the single-thread engine (RED: TN_WASM_THREADS_MISSING without the option; GREEN:
+  `web-engine.spec.ts` 30/30). The folder went from 21 MB (6.8 MB gzip) to 12 MB (3.6 MB gzip), with 61
+  files and no threads file. The minimal page still passes 7/7 on the Wasm engine
+  (`prd967-evidence/page-playtest-single-thread.log`).
 - [ ] `dist/engine/importmap.json` maps each bare name to its entry file.
 - [ ] `dist/manifest.json` lists every engine file with its bytes and sha256. The publish check
   refuses a tarball whose files differ from the manifest.

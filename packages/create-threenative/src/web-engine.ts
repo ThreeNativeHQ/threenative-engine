@@ -263,6 +263,12 @@ export interface IWebEngineOptions {
    * falls back to the single-thread engine and warns (owner, 2026-11-08: "so at least the game loads").
    */
   readonly strict?: boolean;
+  /**
+   * Bundle only the single-thread engine (PRD-967). A page pasted into another host cannot send
+   * COOP/COEP, so the threaded build would never load there; a CDN folder for such pages ships one
+   * engine. Requires `strict: false`, since a refusal is about threads.
+   */
+  readonly singleThread?: boolean;
 }
 
 /**
@@ -272,7 +278,8 @@ export interface IWebEngineOptions {
  */
 export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEnginePlugin {
   let root = options.root;
-  let strict = options.strict ?? true;
+  // A single-thread engine cannot refuse a page without threads, so it never defaults to strict.
+  let strict = options.strict ?? options.singleThread !== true;
   const native = options.engine === "threenative";
   const projectRoot = (): string => {
     if (root === undefined)
@@ -284,7 +291,7 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
     enforce: "pre",
     configResolved(config) {
       root ??= config.root;
-      strict = options.strict ?? config.command !== "build";
+      strict = options.strict ?? (options.singleThread !== true && config.command !== "build");
     },
     resolveId(specifier, importer = "") {
       if (!native) return null;
@@ -411,7 +418,12 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
       ];
       const single = wasmModule(projectRoot(), options.wasm);
       const threads = path.join(path.dirname(single), path.basename(WASM_THREADS_ENTRY));
-      if (!existsSync(threads))
+      const singleThread = options.singleThread === true;
+      if (singleThread && strict)
+        throw new Error(
+          "TN_WEB_ENGINE_SINGLE_THREAD_STRICT: singleThread bundles no threaded engine, so it cannot refuse a page without threads; pass strict: false.",
+        );
+      if (!singleThread && !existsSync(threads))
         throw new Error(
           `TN_WASM_THREADS_MISSING: engine "threenative" needs the threaded Wasm engine at ${threads}; reinstall @threenative/runtime-native, or in a ThreeNative checkout run \`pnpm wasm:build\` (presets wasm and wasm-threads). ${OPT_OUT}`,
         );
@@ -464,11 +476,15 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
             `    throw new Error(\`${THREADS_OFF}: the engine's job pool started no worker thread (${threadsReport}).\`);`,
           ]
         : [
-            "  const createModule = (",
-            "    globalThis.crossOriginIsolated === true",
-            `      ? await import(${JSON.stringify(threads)})`,
-            `      : await import(${JSON.stringify(single)})`,
-            "  ).default;",
+            ...(singleThread
+              ? [`  const createModule = (await import(${JSON.stringify(single)})).default;`]
+              : [
+                  "  const createModule = (",
+                  "    globalThis.crossOriginIsolated === true",
+                  `      ? await import(${JSON.stringify(threads)})`,
+                  `      : await import(${JSON.stringify(single)})`,
+                  "  ).default;",
+                ]),
             `  engine = await bindWebEngine(createModule, ${JSON.stringify(names)});`,
             '  if (!String(globalThis.__tnWebThreads).startsWith("on"))',
             `    console.warn(\`${off(`the engine runs without worker threads (${threadsReport}), so frames cost more.`).replaceAll("`", "\\`")}\`);`,

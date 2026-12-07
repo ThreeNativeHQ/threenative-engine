@@ -14,7 +14,7 @@ const wasm = fileURLToPath(
 );
 
 export default defineConfig({
-  plugins: [createWebEnginePlugin({ engine: "threenative", strict: false, wasm })],
+  plugins: [createWebEnginePlugin({ engine: "threenative", singleThread: true, wasm })],
   base: "./",
   logLevel: "warn",
   build: {
