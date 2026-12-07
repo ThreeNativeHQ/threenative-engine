@@ -31,7 +31,7 @@ Space, a click or a tap makes it jump.
     <div id="game"></div>
     <p id="status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach cdn.jsdelivr.net.</p>
     <script type="module">
-      const url = "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.36/dist/zero-build/threenative.mjs";
+      const url = "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.37/dist/zero-build/threenative.mjs";
       const status = document.getElementById("status");
       // Say which stage failed, on the page, instead of leaving it blank.
       const fail = (stage, error) => {
@@ -103,7 +103,7 @@ Space, a click or a tap makes it jump.
 </html>
 ```
 
-The URL pins `@threenative/core` 0.3.36. A pinned URL never changes, so the browser and the CDN
+The URL pins `@threenative/core` 0.3.37 A pinned URL never changes, so the browser and the CDN
 cache it. `@threenative/core/dist/zero-build/threenative.mjs` without a version loads the newest
 release, but jsDelivr tells the browser to keep that copy for 7 days, so a visitor can run an older
 release for up to a week.
