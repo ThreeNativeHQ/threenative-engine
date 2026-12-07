@@ -1,7 +1,7 @@
 // Third-party notices for the full-engine folder (PRD-967), from the build's real graph:
 // - npm packages: every bundled module id under node_modules (the Zero Build's bundledThirdParty);
 // - emitted .wasm and loader assets: licenses/index.json maps each one to the components inside it;
-// - the Rust physics Wasm: its normal crate graph for wasm32 from `cargo metadata --offline --locked`.
+// - the Rust physics Wasm: its normal crate graph for wasm32 from `cargo metadata --locked`.
 // An emitted asset that no pattern names, or a component without a non-empty text, stops the build.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -24,7 +24,8 @@ export function cargoThirdParty(crateDir, apache) {
         "metadata",
         "--format-version",
         "1",
-        "--offline",
+        // Not --offline: a CI runner has no crate cache, and the license files live in the
+        // crate sources that metadata downloads. --locked keeps the graph to Cargo.lock.
         "--locked",
         "--filter-platform",
         "wasm32-unknown-unknown",
