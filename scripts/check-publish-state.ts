@@ -634,7 +634,9 @@ export interface ITarballContents {
 
 export type TarballReader = (item: IPublishPackage) => ITarballContents;
 
-const READABLE = /\.(?:mjs|cjs|js|json)$/u;
+// `.txt` for the Zero Build notices, which zeroBuildPackFindings checks against the packed manifest.
+const READABLE = /\.(?:mjs|cjs|js|json|txt)$/u;
+const SCRIPT = /\.(?:mjs|cjs|js)$/u;
 
 /** Packs a package exactly as `pnpm publish` would and reads back what came out. */
 export function pnpmPackReader(): TarballReader {
@@ -664,7 +666,7 @@ export function pnpmPackReader(): TarballReader {
   };
 }
 
-function readPackageTree(root: string): ITarballContents {
+export function readPackageTree(root: string): ITarballContents {
   const entries: string[] = [];
   const text = new Map<string, string>();
   const walk = (directory: string): void => {
@@ -857,7 +859,7 @@ export async function unresolvableTarballImports(
   const shipped = new Set(contents.entries);
   const findings: IPublishFinding[] = [];
   for (const [file, source] of contents.text) {
-    if (file.endsWith(".json")) continue;
+    if (!SCRIPT.test(file)) continue;
     for (const specifier of await relativeSpecifiers(file, source)) {
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
       if (shipped.has(resolved) || resolvedByEngineBundler(file, specifier)) continue;

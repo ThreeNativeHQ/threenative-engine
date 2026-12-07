@@ -19,6 +19,7 @@ import {
   pnpmPackReader,
   prebuiltReleaseCensus,
   publishSet,
+  readPackageTree,
   relativeSpecifiers,
   satisfiesRange,
   staleInternalPeerRanges,
@@ -26,6 +27,7 @@ import {
   unresolvableTarballImports,
   unresolvedTarballSpecifiers,
   unresolvedTemplateSpecifiers,
+  zeroBuildPackFindings,
 } from "../check-publish-state.js";
 
 const roots: string[] = [];
@@ -875,4 +877,37 @@ describe("acknowledging a missing prebuilt release", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe("blocked");
   });
+});
+
+// npm-dry-run on #882 refused the real threenative tarball: the packed-tree reader read only
+// scripts and JSON, so dist/THIRD-PARTY-NOTICES.txt looked missing to zeroBuildPackFindings.
+describe("readPackageTree", () => {
+  it("reads the notices text and scans only scripts for imports", async () => {
+    const root = await makeTempDir("threenative-packed-tree-");
+    write(root, "dist/THIRD-PARTY-NOTICES.txt", "import x from './absent.js'\n");
+    write(root, "README.md", "# readme\n");
+    const contents = readPackageTree(root);
+    expect(contents.text.get("dist/THIRD-PARTY-NOTICES.txt")).toContain("absent");
+    expect(contents.text.has("README.md")).toBe(false);
+    const item = { ...PACKED, name: "threenative" };
+    expect(await unresolvableTarballImports(item, contents)).toEqual([]);
+  });
+
+  const built = path.resolve(__dirname, "../../packages/threenative");
+  it.skipIf(!fs.existsSync(path.join(built, "dist/THIRD-PARTY-NOTICES.txt")))(
+    "passes the real built threenative package through the packed-tree reader",
+    async () => {
+      const root = await makeTempDir("threenative-packed-real-");
+      for (const file of [
+        "package.json",
+        "dist/threenative.mjs",
+        "dist/manifest.json",
+        "dist/THIRD-PARTY-NOTICES.txt",
+      ])
+        write(root, file, fs.readFileSync(path.join(built, file), "utf8"));
+      const version = JSON.parse(fs.readFileSync(path.join(built, "package.json"), "utf8")).version;
+      const item = { ...PACKED, name: "threenative", version };
+      expect(zeroBuildPackFindings(item, readPackageTree(root))).toEqual([]);
+    },
+  );
 });
