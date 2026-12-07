@@ -871,9 +871,10 @@ export class AutoBatch {
       if (entry.records.every((record) => record.out)) this.#ancestors.delete(node);
     this.#cursor = 0;
     this.#watchEngine();
-    noteFrameEvent("autoBatch.giveBack", performance.now() - started, given);
+    const ms = performance.now() - started;
+    noteFrameEvent("autoBatch.giveBack", ms, given);
     this.#report(
-      `${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "restored", given, ...this.census })}`,
+      `${AUTO_BATCH_MARKER}:${JSON.stringify({ event: "restored", given, ms: Math.round(ms * 1000) / 1000, ...this.census })}`,
     );
   }
 

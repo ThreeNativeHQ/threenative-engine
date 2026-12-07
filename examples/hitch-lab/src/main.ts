@@ -24,22 +24,26 @@ const lab = {
 (globalThis as { __hitchLab?: typeof lab }).__hitchLab = lab;
 const raf = window.requestAnimationFrame.bind(window);
 const memory = (performance as { memory?: { usedJSHeapSize: number } }).memory;
-// `?pace=60`: a software display clock. Every engine callback of one browser frame runs together, on
-// the first browser frame at least 1/60 s after the last delivered one (the rAF timestamp decides, so
-// two loops in one frame are never split), and `intervals` records those delivered frames: a stall
-// inside a paced frame shows as a long interval. Not vsync: the browser itself still runs uncapped.
+// `?pace=60`: a software display clock. Frame deadlines sit on a fixed 1/60 s grid, as a display's
+// refresh does: every engine callback of the first browser frame past a deadline runs together (the rAF
+// timestamp decides, so two loops in one frame are never split), and a frame that misses deadlines skips
+// them instead of bunching up. `intervals` records the delivered frames, so a stall shows as a long
+// interval. Not vsync: the browser itself still runs uncapped, so its rAF granularity adds jitter.
 const pace = Number(new URLSearchParams(globalThis.location?.search).get("pace") ?? 0);
 const period = pace > 0 ? 1000 / pace : 0;
 let delivered = -1;
+let deadline = 0;
 const paced = (timestamp: number): boolean => {
   if (period === 0 || timestamp === delivered) return true;
-  if (delivered >= 0 && timestamp - delivered < period - 0.25) return false;
+  if (delivered >= 0 && timestamp < deadline) return false;
   if (delivered >= 0 && lab.count < CAPACITY) {
     lab.intervals[lab.count] = timestamp - delivered;
     lab.ticks[lab.count] = lab.tick;
     lab.count += 1;
   }
   delivered = timestamp;
+  deadline = delivered < 0 || deadline === 0 ? timestamp + period : deadline + period;
+  if (deadline <= timestamp) deadline += Math.ceil((timestamp - deadline) / period + 1e-9) * period;
   return true;
 };
 const engineFrame = (callback: FrameRequestCallback): number =>
