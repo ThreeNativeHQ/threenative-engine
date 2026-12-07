@@ -228,6 +228,8 @@ export function assertWebEngineBuilt(repo: string = REPO): void {
 
 export function workspacePackageSourceFlag(name: string): string {
   if (name === "create-threenative") return "--cli-package";
+  // The Zero Build package is `threenative` with no suffix to derive a flag from.
+  if (name === "threenative") return "--zero-build-package";
   if (name.startsWith("@threenative/")) {
     return `--threenative-${name.slice("@threenative/".length)}-package`;
   }

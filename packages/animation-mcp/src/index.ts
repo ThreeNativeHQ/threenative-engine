@@ -280,7 +280,7 @@ function openView(input: z.output<typeof ViewInputSchema>) {
 }
 
 export function createAnimationServer(): McpServer {
-  const server = new McpServer({ name: "threenative-animation", version: "0.1.33" });
+  const server = new McpServer({ name: "threenative-animation", version: "0.1.34" });
 
   server.registerTool(
     "animation_inspect",

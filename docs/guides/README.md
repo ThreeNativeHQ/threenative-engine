@@ -7,6 +7,9 @@ so a change here is a change to the published docs.
 
 - [Why ThreeNative?](why-threenative.md)
 - [Get started](getting-started.md)
+- [Zero Build: one import, one HTML file](zero-build.md)
+- [No build step (CDN)](no-build.md)
+- [Agent instructions](agents.md)
 - [Claude Code MCP setup](claude-code-mcp.md)
 - [Cursor MCP setup](cursor-mcp.md)
 - [Codex MCP setup](codex-mcp.md)

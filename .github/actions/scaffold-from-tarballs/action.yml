@@ -43,6 +43,7 @@ runs:
             create-threenative) package_flag="--cli-package" ;;
             threenative-animation-mcp) package_flag="--animation-mcp-package" ;;
             threenative-engine-mcp) package_flag="--engine-mcp-package" ;;
+            threenative) package_flag="--zero-build-package" ;;
             @threenative/*) package_flag="--threenative-${package_name#@threenative/}-package" ;;
             *) echo "unsupported workspace package $package_name"; exit 1 ;;
           esac

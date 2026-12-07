@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -30,10 +31,27 @@ import {
 const roots: string[] = [];
 
 /** A tarball that ships nothing but a clean manifest, so the fixture's other gates stay in view. */
-const cleanTarballs: TarballReader = (item) => ({
-  entries: ["package.json"],
-  text: new Map([["package.json", JSON.stringify({ name: item.name, version: item.version })]]),
+/** The threenative tarball carries a verified Zero Build (`zeroBuildPackFindings`). */
+const ZERO_BUILD = "export const _tnPmremSwaps = 1;\n";
+const zeroBuildFiles = (version: string): Record<string, string> => ({
+  "dist/threenative.mjs": ZERO_BUILD,
+  "dist/manifest.json": JSON.stringify({
+    version,
+    threePatched: true,
+    files: [
+      {
+        path: "threenative.mjs",
+        bytes: ZERO_BUILD.length,
+        sha256: createHash("sha256").update(ZERO_BUILD).digest("hex"),
+      },
+    ],
+  }),
 });
+const cleanTarballs: TarballReader = (item) =>
+  tarball({
+    "package.json": JSON.stringify({ name: item.name, version: item.version }),
+    ...(item.name === "threenative" ? zeroBuildFiles(item.version) : {}),
+  });
 
 function tarball(files: Record<string, string>): ITarballContents {
   return { entries: Object.keys(files).sort(), text: new Map(Object.entries(files)) };

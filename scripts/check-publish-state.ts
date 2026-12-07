@@ -20,6 +20,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,11 @@ const { platformKey, releaseManifestUrl } = (await import(
   readonly platformKey: (platform?: string, arch?: string) => string;
   readonly releaseManifestUrl: (version?: string) => string;
 };
+import {
+  ZERO_BUILD_NOTICES,
+  noticeProblems,
+  sha256Of,
+} from "../packages/core/scripts/build-zero-build.mjs";
 import { rangeFloor } from "./version-range.js";
 import { publicWorkspacePackages, workspacePackages } from "./workspace-packages.js";
 
@@ -763,6 +769,75 @@ export function missingPackedFiles(
 }
 
 /**
+ * The `threenative` package ships the Zero Build (`dist/threenative.mjs` and its manifest), and
+ * jsDelivr serves it from the tarball. Its tarball must hold both files, and the packed artifact
+ * must be the bytes its packed manifest claims, for this version, with the Three.js patch. The
+ * core tarball must not carry a copy: every `pnpm create threenative` downloads core, and its size
+ * budget (`scripts/check-budgets.ts`) has no room for a second engine.
+ */
+export function zeroBuildPackFindings(
+  item: IPublishPackage,
+  contents: ITarballContents,
+): readonly IPublishFinding[] {
+  if (item.name === "@threenative/core") {
+    const stray = contents.entries.filter((file) => file.startsWith("dist/zero-build/"));
+    return stray.length === 0
+      ? []
+      : [
+          {
+            detail: `${item.name} packs the Zero Build (${stray.join(", ")}). It ships in the threenative package only. Delete packages/core/dist/zero-build and rebuild core.`,
+            package: item.name,
+            severity: "fail" as const,
+          },
+        ];
+  }
+  if (item.name !== "threenative") return [];
+  const artifactPath = "dist/threenative.mjs";
+  const manifestPath = "dist/manifest.json";
+  const problems: string[] = [];
+  const artifact = contents.text.get(artifactPath);
+  const manifestText = contents.text.get(manifestPath);
+  if (artifact === undefined) problems.push(`${artifactPath} is not in the tarball`);
+  if (manifestText === undefined) problems.push(`${manifestPath} is not in the tarball`);
+  if (artifact !== undefined && manifestText !== undefined) {
+    let manifest: {
+      version?: unknown;
+      threePatched?: unknown;
+      files?: { path?: unknown; bytes?: unknown; sha256?: unknown }[];
+    } = {};
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch {
+      problems.push(`${manifestPath} is not JSON`);
+    }
+    const bytes = Buffer.from(artifact, "utf8");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const entry = manifest.files?.find((file) => file.path === "threenative.mjs");
+    if (manifest.version !== item.version)
+      problems.push(
+        `the packed manifest says ${String(manifest.version)}, the package ${item.version}`,
+      );
+    if (manifest.threePatched !== true || !artifact.includes("_tnPmremSwaps"))
+      problems.push("the packed artifact lacks the Three.js patch");
+    if (entry?.bytes !== bytes.length || entry?.sha256 !== sha256)
+      problems.push(
+        `the packed artifact is ${bytes.length} B sha256 ${sha256}, the packed manifest says ${String(entry?.bytes)} B ${String(entry?.sha256)}`,
+      );
+    // The artifact bundles third-party code, so its license notices must ship with it, whole.
+    const notices = contents.text.get(`dist/${ZERO_BUILD_NOTICES}`);
+    const noticesEntry = manifest.files?.find((file) => file.path === ZERO_BUILD_NOTICES);
+    if (notices !== undefined && noticesEntry?.sha256 !== sha256Of(notices))
+      problems.push(`dist/${ZERO_BUILD_NOTICES} is not the file the packed manifest lists`);
+    problems.push(...noticeProblems(manifest, notices));
+  }
+  return problems.map((problem) => ({
+    detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter threenative build\` before packing.`,
+    package: item.name,
+    severity: "fail" as const,
+  }));
+}
+
+/**
  * The engine player sources share files with the sibling core and three-native packages by relative
  * path. `bundle-native-engine.mjs` resolves those imports to the installed packages, so they are
  * not an installed copy reaching a sibling checkout.
@@ -924,6 +999,7 @@ export async function checkPublishState(
     findings.push(...unresolvedTarballSpecifiers(item, contents));
     findings.push(...(await unresolvableTarballImports(item, contents)));
     findings.push(...missingPackedFiles(item, contents));
+    findings.push(...zeroBuildPackFindings(item, contents));
   }
   const blocked = findings.some((finding) => finding.severity === "blocked");
   return {
