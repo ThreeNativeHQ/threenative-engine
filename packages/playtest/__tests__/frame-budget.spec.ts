@@ -193,6 +193,14 @@ describe("frame bound by display", () => {
     expect(messages.join(" ")).toMatch(/rAF interval p95 18/u);
   });
 
+  it("passes a 59.96 Hz display read on the 100 us clock of a page that is not cross-origin isolated", () => {
+    vi.stubEnv("TN_PLAYTEST_HOST_DISPLAY", "1");
+    // The engine page gate's single page: 663 vsync-paced frames read as 16.6, 16.7 and 16.8 ms.
+    const series = [...frames(16.699999999999818, 3, 55), ...frames(16.800000000000182, 3, 5)];
+    expect(evaluate({ maxDrawCalls: 600 }, series, RTX_2080, 5).frame?.pass).toBe(true);
+    expect(evaluate({ maxDrawCalls: 600 }, frames(16.9, 3), RTX_2080, 5).frame?.pass).toBe(false);
+  });
+
   it("passes on a real display when interval and cost both hold 16.7 ms", () => {
     vi.stubEnv("TN_PLAYTEST_HOST_DISPLAY", "1");
     expect(evaluate({ maxDrawCalls: 600 }, frames(16.7, 4), RTX_2080, 5).frame?.pass).toBe(true);

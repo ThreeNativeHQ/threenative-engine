@@ -1,4 +1,5 @@
 import { AdditiveBlending, BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, type Vector2, type WebGLRenderer } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { describe, expect, it } from "vitest";
 
 import { evaluateRichPlaytestAssertions } from "../src/index.js";
@@ -44,6 +45,16 @@ describe("observeSightLine", () => {
 
   it("reports a clear line when only the subject's own body is between the lens and its centre", () => {
     const { camera, scene, subject } = world();
+    expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
+  });
+
+  it("aims at the subject's solid body, not a see-through decal left on the ledge it fell from", () => {
+    // The platformer's contact-shadow blob stays on the last ground while the fox drops into a pit.
+    const { camera, scene, subject } = world(box("ledge", [6, 5, 0.5], [0, 5.5, 2.5]));
+    const blob = box("blob", [0.8, 0.01, 0.8], [0, 10, 0]);
+    blob.material = new MeshBasicMaterial({ depthWrite: false, opacity: 0.3, transparent: true });
+    subject.add(blob);
+    scene.updateMatrixWorld(true);
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
   });
 
@@ -96,6 +107,14 @@ describe("observeSightLine", () => {
     // A thin panel is crossed in under a hand's width too, but it is a wall: it is wide both ways.
     const panel = world(box("panel", [6, 6, 0.08], [0, 2, 2.5]));
     expect(observeSightLine(panel.scene, panel.camera, panel.subject)).toMatchObject({ blocked: true, blockers: ["panel"] });
+  });
+
+  it("does not count a rope merged with the stage's other ropes into one wide mesh (the platformer's rails)", () => {
+    const part = (y: number, z: number) => new BoxGeometry(6, 0.1, 0.1).translate(0, y, z);
+    const rails = new Mesh(mergeGeometries([part(1.25, 2.5), part(0.75, 2.5), part(1.25, -6), part(4, 2.5)]), new MeshBasicMaterial());
+    rails.name = "rails";
+    const merged = world(rails);
+    expect(observeSightLine(merged.scene, merged.camera, merged.subject).blocked).toBe(false);
   });
 
   it("reports a camera that sits inside a solid", () => {

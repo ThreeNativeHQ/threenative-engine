@@ -289,6 +289,9 @@ function frameCost(
   return { costP95, cpuP95, hitches };
 }
 
+/** Chromium's `performance.now()` resolution on a page that is not cross-origin isolated. */
+const RAF_CLOCK_STEP_MS = 0.1;
+
 function emitFrameBound(
   ceiling: number,
   intervalP95: number | undefined,
@@ -308,7 +311,10 @@ function emitFrameBound(
   ];
   const virtual = lane.display === "virtual";
   const costPass = costP95 !== undefined && costP95 <= ceiling;
-  const intervalPass = virtual || (intervalP95 !== undefined && intervalP95 <= ceiling);
+  // A page that is not cross-origin isolated reads rAF on Chromium's 100 us clock, so a 59.96 Hz
+  // vsync (16.68 ms) reads 16.8 ms often enough to own the p95. One clock step is not a late frame;
+  // a dropped frame reads a whole period more and still fails.
+  const intervalPass = virtual || (intervalP95 !== undefined && Math.round(intervalP95 * 10) / 10 <= ceiling + RAF_CLOCK_STEP_MS + 1e-9);
   // A GPU p95 from a thin window is one query's word: the judged window must hold MIN_GPU_SAMPLES.
   const thinGpu = lane.gpuP95 !== undefined && !(lane.gpuSamples !== undefined && lane.gpuSamples >= MIN_GPU_SAMPLES);
   const pass = samplesPass && costPass && intervalPass && !thinGpu;
