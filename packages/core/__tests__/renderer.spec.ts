@@ -118,6 +118,25 @@ describe("createRenderer", () => {
       else Reflect.deleteProperty(globalThis, "document");
     }
   });
+  it("names the code and the fix when a scene dispatches compute on WebGL2", async () => {
+    const canvas = testCanvas();
+    const renderer = await createRenderer({
+      canvas,
+      preferWebGPU: false,
+      webgl2Factory: () => ({
+        domElement: canvas,
+        render: () => undefined,
+        setSize: () => undefined,
+      }),
+    });
+    try {
+      expect(() => renderer.compute?.({} as never)).toThrow(
+        /^TN_COMPUTE_UNAVAILABLE: .*preferWebGPU/u,
+      );
+    } finally {
+      renderer.dispose();
+    }
+  });
   it("reports the age of the resolved GPU frame without treating a repeated duration as fresh", async () => {
     const canvas = testCanvas();
     const info = { frame: 10, render: { timestamp: 6.25 } };

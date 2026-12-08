@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   type IAssetCompileOptions,
   type IAssetCookOptions,
+  type IAssetCookResult,
   compileAssetsInternal,
 } from "./compile.js";
 import type { IPassCostRow } from "./report.js";
@@ -24,10 +25,12 @@ import type { IPassCostRow } from "./report.js";
  * project: it publishes an entry without the images underneath it, orphans yesterday's output in
  * `public/` the moment a save renames it, and clears a whole-game budget by weighing one asset.
  *
- * The price is that a burst fails closed. One compile means a broken file fails the burst, so a
- * good file saved beside it is not published either. That is the compiler's own contract — a pass
- * failure stops the build with the asset path — and the safe direction here: the last good cook
- * keeps serving, the named failure goes to stderr, and the next good save heals it.
+ * A pass failure fails only its own asset (`isolateFailures`): the good saves in the burst publish,
+ * the broken asset keeps its last good output (or stays out of the manifest if it never cooked),
+ * its named failure goes to stderr, and the next good save heals it. One broken model used to
+ * fail every burst, so saves to unrelated textures never cooked (prod, 2026-12-07). Any other
+ * failure (budget, health, a write) still fails the whole burst and publishes nothing; the build
+ * lane still fails closed on the first broken asset.
  *
  * Watcher mechanism: `node:fs.watch({ recursive: true })` — deliberately neither chokidar nor
  * Vite's own server watcher. This package is Node-only with zero runtime dependencies; Vite's
@@ -84,6 +87,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
   const compileOptions: IAssetCookOptions = {
     ...compileOverrides,
     offloadPasses: true,
+    isolateFailures: true,
     runtimeDecoders: compileOverrides.runtimeDecoders ?? { ktx2: false, meshopt: false },
     cwd,
   };
@@ -94,6 +98,12 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
   const logFailure = (message: string): void => {
     process.stderr.write(`TN_ASSETS_WATCH_FAILED: ${message}\n`);
   };
+  /** Names each asset an isolating cook could not cook and returns their paths. */
+  const logAssetFailures = (result: IAssetCookResult): string[] =>
+    (result.failed ?? []).map(({ logical, message }) => {
+      logFailure(`asset failed (${logical}): ${message}`);
+      return logical;
+    });
 
   let watcher: FSWatcher | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -152,9 +162,10 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
           output.source === null ? [] : [output.source],
         ),
       );
+      const failed = logAssetFailures(result);
       reportBurst(
-        batch.filter((logical) => cooked.has(logical)),
-        [],
+        batch.filter((logical) => cooked.has(logical) && !failed.includes(logical)),
+        failed.sort(),
         result.passCosts,
       );
     } catch (error) {
@@ -219,7 +230,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
 
   const ready = (async () => {
     try {
-      await compileAssetsInternal(compileOptions);
+      logAssetFailures(await compileAssetsInternal(compileOptions));
     } catch (error) {
       logFailure(`initial compile failed: ${messageOf(error)}`);
     }

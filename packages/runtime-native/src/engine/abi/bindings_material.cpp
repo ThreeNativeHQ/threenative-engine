@@ -911,12 +911,15 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
         auto texture = std::make_shared<DataTexture>();
         if (!a.empty() && a[0].kind == Value::Kind::Numbers) {
             // Named as three's own signature names them, so the refusal says which argument is wrong.
-            const uint32_t width = a.size() > 1 ? static_cast<uint32_t>(number(a[1], "width")) : 1;
-            const uint32_t height = a.size() > 2 ? static_cast<uint32_t>(number(a[2], "height")) : 1;
-            const uint16_t format =
-                a.size() > 3 ? static_cast<uint16_t>(number(a[3], "format")) : kTextureRGBAFormat;
-            const uint16_t type =
-                a.size() > 4 ? static_cast<uint16_t>(number(a[4], "type")) : kTextureUnsignedByteType;
+            // A missing or undefined argument takes three's default (the ABI sends undefined as null).
+            const auto arg = [&a](std::size_t i, const char* name, double fallback) {
+                const bool empty = a.size() <= i || a[i].kind == Value::Kind::Null || a[i].kind == Value::Kind::Undefined;
+                return empty ? fallback : number(a[i], name);
+            };
+            const auto width = static_cast<uint32_t>(arg(1, "width", 1));
+            const auto height = static_cast<uint32_t>(arg(2, "height", 1));
+            const auto format = static_cast<uint16_t>(arg(3, "format", kTextureRGBAFormat));
+            const auto type = static_cast<uint16_t>(arg(4, "type", kTextureUnsignedByteType));
             if (format != kTextureRGBAFormat && format != kTextureRedFormat)
                 throw Unsupported{"DataTexture format must be RGBAFormat or RedFormat"};
             if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)

@@ -523,6 +523,10 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
       ...assets.progress.pending,
       ...startupReadiness.pendingHolds,
       ...startupReadiness.pendingImage,
+      // 80% is the entered world waiting for its first-use compile, which no hold or asset names.
+      ...(timeline.enteredMs !== undefined && !startupReadiness.compileSettled
+        ? ["first-use shader compile (it runs on rendered frames)"]
+        : []),
     ],
     progress: () => game.ctx?.startup.progress ?? 0,
     workProgress: () => assets.progress.settled + startupReadiness.workProgress,

@@ -689,7 +689,13 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       }
       return response;
     };
-    globalThis.fetch = wrapped as typeof fetch;
+    try {
+      globalThis.fetch = wrapped as typeof fetch;
+    } catch {
+      // The page locked fetch behind a getter: loaders the framework does not wrap skip the
+      // disk cache, but the game still starts and fetchBytes still caches its own downloads.
+      return;
+    }
     restoreFetch = () => {
       if (globalThis.fetch === wrapped) globalThis.fetch = original;
     };

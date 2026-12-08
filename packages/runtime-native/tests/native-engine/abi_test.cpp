@@ -313,11 +313,16 @@ void argument_position() {
     const tn_value_t badHeight[3] = {texels, num(1), height};
     const std::string heightMessage = refused(badHeight, 3);
     CHECK(heightMessage.find("argument 3 (height) expected a number, got a string") != std::string::npos);
-    // An empty format: the same shape, a different argument, so the position is what tells them apart.
-    const tn_value_t badFormat[4] = {texels, num(1), num(1), tn_value_t{}};
+    // A string format: the same shape, a different argument, so the position is what tells them apart.
+    const tn_value_t badFormat[4] = {texels, num(1), num(1), height};
     const std::string formatMessage = refused(badFormat, 4);
-    CHECK(formatMessage.find("argument 4 (format) expected a number") != std::string::npos);
+    CHECK(formatMessage.find("argument 4 (format) expected a number, got a string") != std::string::npos);
     CHECK(heightMessage != formatMessage);
+    // An empty format or type takes three's default, as `new DataTexture(data, w, h, undefined)` does
+    // in three: 'race' failed to load on the owned engine for this (TN_SCENE_LOAD_FAILED, 0.3.37).
+    const tn_value_t defaults[5] = {texels, num(1), num(1), tn_value_t{}, tn_value_t{}};
+    tn_handle_t defaulted{};
+    CHECK(tn_construct(ctx, "DataTexture", defaults, 5, &defaulted, &d.value) == TN_OK);
     // A method's arguments are numbered the same way (the binding writes no name for them).
     tn_handle_t geometry{};
     CHECK(tn_construct(ctx, "BufferGeometry", nullptr, 0, &geometry, &d.value) == TN_OK);

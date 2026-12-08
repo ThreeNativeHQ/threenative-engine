@@ -82,6 +82,41 @@ describe("launch diagnostics", () => {
     }
   });
 
+  it("does not count time in a hidden tab as a stall", () => {
+    const scheduler = fakeScheduler();
+    const failures: ILaunchFailure[] = [];
+    const off = onLaunchFailure((failure) => failures.push(failure));
+    let visibilityState = "hidden";
+    vi.stubGlobal("document", {
+      get visibilityState() {
+        return visibilityState;
+      },
+    });
+    const stop = watchStartupStall({
+      clearInterval: scheduler.clearInterval,
+      now: scheduler.now,
+      pending: () => [],
+      progress: () => 0.8,
+      setInterval: scheduler.setInterval,
+      stallMs: 45_000,
+    });
+    try {
+      // A background tab pauses frames, so the frame-driven startup compile cannot advance.
+      scheduler.advance(90_000);
+      expect(failures).toEqual([]);
+      visibilityState = "visible";
+      scheduler.advance(1);
+      scheduler.advance(44_998);
+      expect(failures).toEqual([]);
+      scheduler.advance(1);
+      expect(failures).toHaveLength(1);
+    } finally {
+      stop();
+      off();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reports a launch whose progress stops moving, naming what it is still waiting for", () => {
     const scheduler = fakeScheduler();
     const failures: ILaunchFailure[] = [];

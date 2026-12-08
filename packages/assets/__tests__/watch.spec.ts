@@ -863,15 +863,16 @@ describe("watchAssets", () => {
     expect(await readFile(unowned, "utf8")).toBe("// hand-written\n");
   });
 
-  it("should publish neither file when one asset in a burst is broken, then heal", async () => {
-    // The cost of cooking the project per burst instead of per file: the burst is one compile, so
-    // a file that cannot be cooked fails all of it and the good save beside it is not published
-    // either. That is the direction to fail in — the last good cook keeps serving and the manifest
-    // never points at half a burst — but it is a real difference from cooking each file alone, and
-    // it is pinned here so nothing quietly starts publishing part of a failed burst.
+  it("should publish the good saves and fail only the broken assets in a burst, then heal", async () => {
+    // Prod 2026-12-07 (Studio game 5b30eb1e): one broken models/sentry.glb failed every burst, so
+    // saves to unrelated sand and sandstone textures never cooked. A pass failure now fails only
+    // its own asset: the good save publishes, a broken asset that cooked before keeps serving its
+    // last good output, a new broken asset stays out of the manifest, and each failure is still
+    // a TN_ASSETS_WATCH_FAILED line naming the asset.
     const root = await makeTempDir("threenative-watch-mixed-");
     await mkdir(path.join(root, "assets"));
     await writeFile(path.join(root, "assets", "rock.png"), "rock v1");
+    await writeFile(path.join(root, "assets", "gem.png"), "gem v1");
     const explode: IAssetPass = {
       name: "explode",
       apply: (input) => {
@@ -894,41 +895,58 @@ describe("watchAssets", () => {
 
       const publicDirectory = path.join(root, "public");
       const manifestPath = path.join(publicDirectory, "assets.manifest.json");
-      const servedBefore = requireEntry(await readManifestEntries(manifestPath), "rock.png").output;
+      const before = await readManifestEntries(manifestPath);
+      const rockBefore = requireEntry(before, "rock.png").output;
+      const gemBefore = requireEntry(before, "gem.png").output;
 
       const burstStartedAt = Date.now();
       await writeFile(path.join(root, "assets", "rock.png"), "rock v2");
+      await writeFile(path.join(root, "assets", "gem.png"), "corrupt gem");
       await writeFile(path.join(root, "assets", "bomb.png"), "corrupt png");
       const burstMs = Date.now() - burstStartedAt;
-      // Same premise check as the coalescing test: two writes outside one debounce window are two
-      // bursts, and this test would then be measuring a machine rather than the fail-closed rule.
+      // Same premise check as the coalescing test: writes outside one debounce window are several
+      // bursts, and this test would then be measuring a machine rather than the isolation rule.
       expect(
         burstMs,
-        `the two writes took ${burstMs}ms and do not fit the ${BURST_DEBOUNCE_MS}ms window they must share`,
+        `the writes took ${burstMs}ms and do not fit the ${BURST_DEBOUNCE_MS}ms window they must share`,
       ).toBeLessThan(BURST_DEBOUNCE_MS);
       await recorder.waitForCount(1);
 
-      expect(recorder.summaries[0]).toEqual({ compiled: [], failed: ["bomb.png", "rock.png"] });
-      expect(stderrSpy.mock.calls.map((call) => String(call[0])).join("")).toMatch(/bomb\.png/u);
-      // The good save is not published either: the game still fetches the last cook that held
-      // together, entry for entry.
+      expect(recorder.summaries[0]).toEqual({
+        compiled: ["rock.png"],
+        failed: ["bomb.png", "gem.png"],
+        passCosts: expect.any(Array),
+      });
+      const logged = stderrSpy.mock.calls.map((call) => String(call[0])).join("");
+      expect(logged).toMatch(
+        /^TN_ASSETS_WATCH_FAILED: .*TN_ASSETS_PASS_FAILED: pass 'explode' failed for 'bomb\.png': boom$/mu,
+      );
+      expect(logged).toMatch(
+        /^TN_ASSETS_WATCH_FAILED: .*TN_ASSETS_PASS_FAILED: pass 'explode' failed for 'gem\.png': boom$/mu,
+      );
       const duringFailure = await readManifestEntries(manifestPath);
-      expect(requireEntry(duringFailure, "rock.png").output).toBe(servedBefore);
-      expect(duringFailure).not.toHaveProperty("bomb.png");
-      expect(await readFile(path.join(publicDirectory, servedBefore), "utf8")).toBe("rock v1");
-
-      // Fixing the one broken file publishes the whole burst, including the good save that was
-      // held back — and leaves an output root that owns every file in it, the outputs the failed
-      // cook wrote included.
-      await writeFile(path.join(root, "assets", "bomb.png"), "bomb v1");
-      await recorder.waitForCount(2);
-      expect(recorder.summaries[1]?.compiled).toEqual(["bomb.png"]);
-      const healed = await readManifestEntries(manifestPath);
       const readOutput = (entry: IManifestEntry): Promise<string> =>
         readFile(path.join(publicDirectory, entry.output), "utf8");
-      expect(await readOutput(requireEntry(healed, "rock.png"))).toBe("rock v2");
+      expect(await readOutput(requireEntry(duringFailure, "rock.png"))).toBe("rock v2");
+      expect(requireEntry(duringFailure, "gem.png").output).toBe(gemBefore);
+      expect(await readOutput(requireEntry(duringFailure, "gem.png"))).toBe("gem v1");
+      expect(duringFailure).not.toHaveProperty("bomb.png");
+      await expect(stat(path.join(publicDirectory, rockBefore))).rejects.toThrow();
+      await expectOnlyOwnedOutputs(publicDirectory, []);
+      // The one-shot cook keeps failing closed on the same tree: a build never ships a hole.
+      await expect(compileAssets({ cwd: root, passes: [explode] })).rejects.toThrow(
+        /TN_ASSETS_PASS_FAILED: pass 'explode' failed for '(bomb|gem)\.png'/u,
+      );
+
+      // Fixing the broken files heals them, and leaves an output root that owns every file in it.
+      await writeFile(path.join(root, "assets", "bomb.png"), "bomb v1");
+      await writeFile(path.join(root, "assets", "gem.png"), "gem v2");
+      await recorder.waitForCount(2);
+      expect(recorder.summaries[1]?.compiled).toEqual(["bomb.png", "gem.png"]);
+      expect(recorder.summaries[1]?.failed).toEqual([]);
+      const healed = await readManifestEntries(manifestPath);
       expect(await readOutput(requireEntry(healed, "bomb.png"))).toBe("bomb v1");
-      await expect(stat(path.join(publicDirectory, servedBefore))).rejects.toThrow();
+      expect(await readOutput(requireEntry(healed, "gem.png"))).toBe("gem v2");
       await expectOnlyOwnedOutputs(publicDirectory, []);
     } finally {
       stderrSpy.mockRestore();
