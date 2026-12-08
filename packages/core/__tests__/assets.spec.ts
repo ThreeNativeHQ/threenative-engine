@@ -2102,21 +2102,14 @@ describe("IAssetLoader compressed textures", () => {
     },
   );
 
-  // A GPU with no compressed format gets the RGBA8-fallback loader for required Basis, not a
-  // refusal; the optional ASTC texture still takes its ordinary image.
-  it("required Basis on a GPU with no compressed format gets the fallback loader", async () => {
+  it("EXT_texture_astc optional cannot swallow required Basis loader refusal", async () => {
     const json = JSON.parse(astcFixture(false));
     json.extensionsUsed.push("KHR_texture_basisu");
     json.extensionsRequired = ["KHR_texture_basisu"];
     const io = astcImageIo(JSON.stringify(json));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const setKtx2 = vi.spyOn(GLTFLoader.prototype, "setKTX2Loader");
     const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer({}) });
-    await expect(assets.model("astc.gltf")).resolves.toBeDefined();
-    expect(setKtx2).toHaveBeenCalledWith(expect.any(KTX2Loader));
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^TN_ASSETS_KTX2_UNCOMPRESSED:/u));
-    expect(io.astc).not.toHaveBeenCalled();
-    expect(io.fallback).toHaveBeenCalled();
+    await expect(assets.model("astc.gltf")).rejects.toThrow(/TN_ASSETS_KTX2_UNSUPPORTED/u);
+    expect(io.fallback).not.toHaveBeenCalled();
   });
 
   // PRD-867 review: the owned engine's loader transcodes KHR_texture_basisu itself (BC7, ETC2 or
@@ -2165,7 +2158,7 @@ describe("IAssetLoader compressed textures", () => {
     await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
   });
 
-  it("should transcode to RGBA8 and say so when no compressed format is supported", async () => {
+  it("should throw when no compressed format is supported", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -2177,16 +2170,12 @@ describe("IAssetLoader compressed textures", () => {
         }),
       ),
     );
-    // Nothing reports a compressed-texture extension: the build still starts, on uncompressed
-    // RGBA8, and says so once at construction (ktx2-uncompressed-fallback.spec.ts loads one).
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // Nothing reports a compressed-texture extension: a build that actually publishes KTX2
+    // must reject at construction rather than let three silently transcode to RGBA32 later.
     const assets = createAssetLoader({ basePath: "/assets", renderer: webglRenderer({}) });
 
-    await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledOnce();
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringMatching(/^TN_ASSETS_KTX2_UNCOMPRESSED: the webgl2 renderer .*RGBA8/u),
-    );
+    await expect(assets.compressedTextures?.ready).rejects.toThrow(/TN_ASSETS_KTX2_UNSUPPORTED/u);
+    await expect(assets.compressedTextures?.ready).rejects.toThrow(/webgl2/u);
   });
 
   it.each([

@@ -6,24 +6,18 @@ import {
   type BufferGeometry,
   type Camera,
   CompressedTexture,
-  DataTexture,
   Frustum,
   type InstancedMesh,
   type InterleavedBufferAttribute,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  LinearSRGBColorSpace,
   Matrix4,
   Mesh,
   NoColorSpace,
   Object3D,
-  RGBAFormat,
   RGBA_ASTC_4x4_Format,
   SRGBColorSpace,
   Sphere,
   Texture,
   type TextureLoader,
-  UnsignedByteType,
   type Wrapping,
 } from "three";
 import {
@@ -191,9 +185,8 @@ export interface IKTX2LoaderLike {
 
 /**
  * Present only when a renderer was handed to the asset loader. `ready` settles once support
- * detection ran, and `defineGame` awaits it during boot. A renderer with no compressed format
- * still resolves: textures load as uncompressed RGBA8 and `TN_ASSETS_KTX2_UNCOMPRESSED` says so.
- * It rejects for raw ASTC output on a renderer without ASTC (`TN_ASSETS_ASTC_UNSUPPORTED`).
+ * detection ran; it rejects naming the renderer and platform when no compressed format is
+ * supported, and `defineGame` awaits it during boot so such a target fails at construction.
  */
 export interface ICompressedTextureSupport {
   /**
@@ -844,10 +837,9 @@ function attachLightmap(value: unknown, specification: ICompiledLightmap, textur
  * `<basePath>basis/`, support detected against the real renderer exactly once. Resolves
  * `undefined` when the renderer cannot be probed at all — neither a WebGPU feature surface
  * nor WebGL extensions, which is what minimal stubs and exotic backends look like. A
- * renderer that probes fine but supports no compressed format (a Chromebook GPU with no BC,
- * ETC2 or ASTC feature) still loads: the transcoder targets RGBA32, each texture becomes an
- * uncompressed `DataTexture`, and `TN_ASSETS_KTX2_UNCOMPRESSED` names the renderer, the
- * platform and the 4x memory cost once, so the fallback is never silent.
+ * renderer that probes fine but supports no compressed format rejects: three's own loader
+ * would silently fall back to an uncompressed RGBA32 upload, which is precisely the 16 MB
+ * this exists to prevent, so the failure happens here, naming the renderer and platform.
  */
 function transcoderWorkers(): number {
   const cores = (globalThis.navigator as { hardwareConcurrency?: number } | undefined)
@@ -881,89 +873,11 @@ export async function createKtx2Loader(options: {
       !isWebGLFallbackRenderer(options.renderer)
         ? "webgpu"
         : "webgl2";
-    uncompressedFallback(loader);
-    console.warn(
-      `TN_ASSETS_KTX2_UNCOMPRESSED: the ${kind} renderer on ${platformName()} supports no compressed texture format; compiled KTX2 textures load whole as uncompressed RGBA8 (about 4x the GPU memory) with GPU-generated mipmaps, outside mip streaming and the texture pool budget.`,
+    throw new Error(
+      `TN_ASSETS_KTX2_UNSUPPORTED: the ${kind} renderer on ${platformName()} supports no compressed texture format; compiled KTX2 textures cannot be transcoded here.`,
     );
   }
   return loader as unknown as IKTX2LoaderLike;
-}
-
-/** The parts of three's KTX2Loader (r187) the uncompressed fallback reads; not public API. */
-interface IKtx2Transcode {
-  readonly type: string;
-  readonly data?: {
-    readonly width?: number;
-    readonly height?: number;
-    readonly faces?: readonly {
-      readonly mipmaps: readonly { data: Uint8Array; width: number; height: number }[];
-    }[];
-    readonly format?: number;
-    readonly type?: number;
-    readonly dfdFlags?: number;
-  };
-}
-interface IKtx2Container {
-  readonly faceCount: number;
-  readonly layerCount: number;
-  readonly pixelDepth: number;
-  readonly dataFormatDescriptor: readonly { colorPrimaries: number; transferFunction: number }[];
-}
-type CreateTextureFrom = (result: IKtx2Transcode, container: IKtx2Container) => Promise<Texture>;
-
-/**
- * three's RGBA32 fallback builds a `CompressedTexture` in `RGBAFormat`, which the owned engine
- * refuses (it uploads only BC7 and ETC2 blocks that way). The same texels go to every backend as
- * the `DataTexture` they all upload: unflipped like the compressed texture, in the colour space the
- * KTX2 data format descriptor names (three's `parseColorSpace`), with a GPU-generated mip chain where
- * the file had one. Level 0 takes the file's own size: three reports a single level's block-rounded
- * size (mrdoob/three.js#25908), but RGBA32 carries only the original texels. Anything else (an
- * error, a cube, an array, other primaries) stays three's.
- */
-function uncompressedFallback(loader: object): void {
-  const original = Reflect.get(loader, "_createTextureFrom") as CreateTextureFrom | undefined;
-  if (typeof original !== "function")
-    throw new Error(
-      "TN_ASSETS_KTX2_LOADER_CHANGED: three's KTX2Loader has no _createTextureFrom; the uncompressed fallback cannot attach.",
-    );
-  const fallback: CreateTextureFrom = (result, container) => {
-    const data = result.type === "transcode" ? result.data : undefined;
-    const levels = data?.faces?.[0]?.mipmaps ?? [];
-    const base = levels[0];
-    const width = data?.width ?? 0;
-    const height = data?.height ?? 0;
-    const dfd = container.dataFormatDescriptor[0];
-    // KHR_DF_PRIMARIES_UNSPECIFIED 0, KHR_DF_PRIMARIES_BT709 1, KHR_DF_TRANSFER_SRGB 2.
-    const colorSpace =
-      dfd?.colorPrimaries === 0
-        ? NoColorSpace
-        : dfd?.colorPrimaries === 1
-          ? dfd.transferFunction === 2
-            ? SRGBColorSpace
-            : LinearSRGBColorSpace
-          : undefined;
-    if (
-      base === undefined ||
-      base.data.byteLength !== width * height * 4 ||
-      colorSpace === undefined ||
-      data?.format !== RGBAFormat ||
-      data.type !== UnsignedByteType ||
-      container.faceCount !== 1 ||
-      container.layerCount > 1 ||
-      container.pixelDepth > 0
-    )
-      return original.call(loader, result, container);
-    const texture = new DataTexture(base.data, width, height, RGBAFormat, UnsignedByteType);
-    texture.colorSpace = colorSpace;
-    // KHR_DF_FLAG_ALPHA_PREMULTIPLIED
-    texture.premultiplyAlpha = ((data.dfdFlags ?? 0) & 1) !== 0;
-    texture.generateMipmaps = levels.length > 1;
-    texture.minFilter = texture.generateMipmaps ? LinearMipmapLinearFilter : LinearFilter;
-    texture.magFilter = LinearFilter;
-    texture.needsUpdate = true;
-    return Promise.resolve(texture);
-  };
-  Reflect.set(loader, "_createTextureFrom", fallback);
 }
 
 function hasAstcSupport(loader: IKTX2LoaderLike | undefined): boolean {
@@ -985,7 +899,15 @@ async function prepareCompressedTextures(
 ): Promise<void> {
   const astcAsset = firstRawAstcManifestAsset(manifest);
   if (astcAsset !== undefined) {
-    if (!hasAstcSupport(await load())) throw astcUnsupported(astcAsset);
+    try {
+      const shared = await load();
+      if (!hasAstcSupport(shared)) throw astcUnsupported(astcAsset);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("TN_ASSETS_KTX2_UNSUPPORTED:")) {
+        throw astcUnsupported(astcAsset);
+      }
+      throw error;
+    }
     return;
   }
   if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await load();
@@ -2311,9 +2233,18 @@ export function createAssetLoader(
             const hasAstc = extensions.has(astcExtension);
             let shared: IKTX2LoaderLike | undefined;
             if (compressedTextures !== undefined && (hasBasis || hasAstc)) {
-              // Import/setup failures reject; a GPU with no compressed format still gets the loader
-              // (RGBA8 fallback), and an ASTC-only model then picks its ordinary image below.
-              shared = await compressedTextures.loader;
+              try {
+                shared = await compressedTextures.loader;
+              } catch (error) {
+                // Only ASTC-only models may select their ordinary fallback on capability refusal.
+                // Import/setup failures and the existing Basis contract still reject unchanged.
+                if (
+                  hasBasis ||
+                  !(error instanceof Error) ||
+                  !error.message.startsWith("TN_ASSETS_KTX2_UNSUPPORTED:")
+                )
+                  throw error;
+              }
               if (shared !== undefined) {
                 loader.setKTX2Loader(
                   // quality-allow: the shared loader is typed by the structural IKTX2LoaderLike, narrower than three's KTX2Loader class.

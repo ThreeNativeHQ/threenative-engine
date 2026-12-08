@@ -6,8 +6,6 @@ import { basisTranscoderPaths } from "../../../../test-support/three-basis.js";
 // Official KTX2Loader.TranscoderFormat.BC7_M5. Pinned here so the CPU helper never imports the
 // loader's private worker source; the enum value is part of the loader's public constants.
 const BC7_M5 = 7;
-// KTX2Loader.TranscoderFormat.RGBA32: the loader's uncompressed fallback target.
-const RGBA32 = 13;
 
 interface IBasisKTX2File {
   isValid(): boolean;
@@ -110,12 +108,11 @@ export function transcodeKtx2ToBc7(bytes: Uint8Array): Promise<ITranscodedTextur
   return transcodeKtx2(bytes, BC7_M5);
 }
 
-/** The same transcode to uncompressed RGBA32, the target KTX2Loader picks when no block format is supported. */
-export function transcodeKtx2ToRgba32(bytes: Uint8Array): Promise<ITranscodedTexture> {
-  return transcodeKtx2(bytes, RGBA32);
-}
-
-async function transcodeKtx2(bytes: Uint8Array, format: number): Promise<ITranscodedTexture> {
+/** The same transcode to any Basis `TranscoderFormat` (0 ETC1, which three takes as RGB_ETC2; 1 ETC2 RGBA). */
+export async function transcodeKtx2(
+  bytes: Uint8Array,
+  format: number,
+): Promise<ITranscodedTexture> {
   const basis = await loadBasis();
   const file = new basis.KTX2File(bytes);
   try {

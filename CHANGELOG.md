@@ -107,11 +107,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A GPU with no usable compressed texture format (some Chromebooks) no longer stops the launch
-  with `TN_ASSETS_KTX2_UNSUPPORTED`. Compiled KTX2 textures load as uncompressed RGBA8 with
-  GPU-generated mipmaps, and `TN_ASSETS_KTX2_UNCOMPRESSED` reports the fallback once. A renderer
-  that reports a compressed format keeps it. The owned engine reports only BC for standalone
-  textures, so an ETC2- or ASTC-only GPU takes the RGBA8 path there too.
+- A GPU with ETC2 and no BC (an ARM Chromebook) no longer stops the launch with
+  `TN_ASSETS_KTX2_UNSUPPORTED` on the default engine. The engine now reports
+  `texture-compression-etc2` when ETC2 is the block format it uploads, so compiled KTX2 textures
+  transcode to ETC2 and stay compressed, streamed and inside the texture pool budget. A BC GPU keeps
+  BC7. A renderer with no block format still refuses by name.
 
 ## [0.3.11] - 2026-11-03
 

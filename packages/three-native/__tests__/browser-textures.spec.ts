@@ -8,6 +8,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { transcodeKtx2 } from "../../core/__tests__/support/basis-transcode.js";
+
 import { DataUtils as SharedDataUtils } from "../src/addons/data-utils.js";
 import {
   type EngineValue,
@@ -190,6 +192,95 @@ describe("browser texture sources", () => {
       "mipmaps.0.data",
       "needsUpdate",
     ]);
+  });
+
+  it("builds an opaque RGB_ETC2 texture as the ETC2 RGBA blocks Basis itself transcodes to", async () => {
+    // KTX2Loader picks three's RGB_ETC2_Format (8-byte blocks) for an opaque file on an ETC2 device; the
+    // engine uploads ETC2 RGBA (16-byte blocks). Basis's own ETC2 RGBA transcode is the reference.
+    const ktx2 = new Uint8Array(
+      readFileSync(path.join(REPO, "packages/core/__tests__/fixtures/compressed-upload.ktx2")),
+    );
+    const RGB = 0; // Basis TranscoderFormat.ETC1, what KTX2Loader asks for opaque ETC2
+    const RGBA = 1; // Basis TranscoderFormat.ETC2
+    const [rgb, rgba] = await Promise.all([transcodeKtx2(ktx2, RGB), transcodeKtx2(ktx2, RGBA)]);
+    const { bound, constructed, writes } = recording();
+    const CompressedTexture = bound.CompressedTexture as Ctor;
+    // The finest level arrives later, as a stream sends it; levels 5 and 6 are under one block.
+    const mipmaps = rgb.mipmaps.map((mip, level) => ({
+      ...mip,
+      data: level === 0 ? null : mip.data,
+    }));
+    const texture = new CompressedTexture(mipmaps, rgb.width, rgb.height, 37492);
+    expect(constructed.at(-1)).toEqual(["CompressedTexture", [7, 64, 64, 37496]]);
+    (mipmaps[0] as { data: Uint8Array | null }).data = rgb.mipmaps[0]?.data ?? null;
+    texture.needsUpdate = true;
+    const sent = new Map(
+      writes
+        .filter(([, field]) => field.endsWith(".data"))
+        .map(([, field, value]) => [Number(field.split(".")[1]), value]),
+    );
+    expect([...sent.keys()].sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    for (const [level, mip] of rgba.mipmaps.entries())
+      expect(Array.from(sent.get(level) as ArrayLike<number>)).toEqual(Array.from(mip.data));
+    // three's own levels stay three's: the 8-byte blocks a game or core reads back are unchanged.
+    expect(texture.mipmaps).toBe(mipmaps);
+  });
+
+  it("widens RGB_ETC2 levels on a texture rebuilt from its ETC2 RGBA format, as core's stream does", async () => {
+    // Core's streamed KTX2 rebuilds the texture as `new CompressedTexture(mips, w, h, decoded.format)`;
+    // the facade's `format` reads the engine's ETC2 RGBA, while the levels are still three's 8-byte blocks.
+    const ktx2 = new Uint8Array(
+      readFileSync(path.join(REPO, "packages/core/__tests__/fixtures/compressed-upload.ktx2")),
+    );
+    const [rgb, rgba] = await Promise.all([transcodeKtx2(ktx2, 0), transcodeKtx2(ktx2, 1)]);
+    const { bound, writes } = recording();
+    const CompressedTexture = bound.CompressedTexture as Ctor;
+    const mipmaps = rgb.mipmaps.map((mip, level) => ({
+      ...mip,
+      data: level < 2 ? null : mip.data,
+    }));
+    const texture = new CompressedTexture(mipmaps, rgb.width, rgb.height, 37496);
+    // A finer level the stream decodes later, then a whole replacement chain through the setter.
+    (mipmaps[1] as { data: Uint8Array | null }).data = rgb.mipmaps[1]?.data ?? null;
+    texture.needsUpdate = true;
+    const replaced = rgb.mipmaps.map((mip) => ({ ...mip, data: mip.data.slice() }));
+    texture.mipmaps = replaced;
+    texture.needsUpdate = true;
+    const sent = writes.filter(([, field]) => field.endsWith(".data"));
+    expect(sent.map(([, field]) => field)).toEqual([
+      ...[6, 5, 4, 3, 2, 1].map((level) => `mipmaps.${String(level)}.data`),
+      ...[6, 5, 4, 3, 2, 1, 0].map((level) => `mipmaps.${String(level)}.data`),
+    ]);
+    for (const [, field, value] of sent)
+      expect(Array.from(value as ArrayLike<number>)).toEqual(
+        Array.from(rgba.mipmaps[Number(field.split(".")[1])]?.data ?? []),
+      );
+  });
+
+  it("sends ETC2 RGBA levels as they are", async () => {
+    const ktx2 = new Uint8Array(
+      readFileSync(path.join(REPO, "packages/core/__tests__/fixtures/compressed-upload.ktx2")),
+    );
+    const rgba = await transcodeKtx2(ktx2, 1);
+    const { bound, writes } = recording();
+    const CompressedTexture = bound.CompressedTexture as Ctor;
+    new CompressedTexture(rgba.mipmaps, rgba.width, rgba.height, 37496);
+    expect(writes.map(([, , value]) => Array.from(value as ArrayLike<number>))).toEqual(
+      [...rgba.mipmaps].reverse().map((mip) => Array.from(mip.data)),
+    );
+  });
+
+  it("refuses an ETC2 level of the wrong size or element type, by name", () => {
+    const { bound } = recording();
+    const CompressedTexture = bound.CompressedTexture as Ctor;
+    expect(
+      () => new CompressedTexture([{ data: new Uint8Array(12), width: 4, height: 4 }], 4, 4, 37492),
+    ).toThrow(
+      /TN_BROWSER_TEXTURE_INVALID: a 4x4 ETC2 level takes 8 \(RGB\) or 16 \(RGBA\) bytes, not 12\./u,
+    );
+    expect(
+      () => new CompressedTexture([{ data: new Uint16Array(8), width: 4, height: 4 }], 4, 4, 37492),
+    ).toThrow(/TN_BROWSER_TEXTURE_INVALID: .*Uint16Array/u);
   });
 
   it("reads a canvas through its 2D context when built and again on needsUpdate", () => {

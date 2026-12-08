@@ -212,9 +212,8 @@ The envelope, as the code enforces it today:
   refusing stub on Android. Android QuickJS (the documented rollback) and iOS JSC have no
   WebAssembly engine and no decoders. `threenative build` refuses a bundle that needs a missing
   decoder before one exists: `TN_NATIVE_KTX2_UNSUPPORTED` and
-  `TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED`. Desktop keeps the real decoders. When the web
-  renderer supports no compressed format, KTX2 loads as uncompressed RGBA8 and
-  `TN_ASSETS_KTX2_UNCOMPRESSED` says so. Android Draco
+  `TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED`. Desktop keeps the real decoders. Web refuses with
+  `TN_ASSETS_KTX2_UNSUPPORTED` when the renderer supports no compressed format. Android Draco
   qualification and iOS artifact resolution remain open
   (`packages/runtime-native/AGENTS.md:88`, `packages/create-threenative/src/build.ts:537`).
 - **Native audio codecs.** Native `decodeAudioData` sniffs the container. `OggS` goes to
