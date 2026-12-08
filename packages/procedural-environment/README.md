@@ -216,8 +216,8 @@ await bakeLogistics({ module: "logistics-rack", shelves: 4, out: "assets/cargo" 
 
 ### Cargo Ship Kit
 
-The Cargo Ship and Desert Courtyard bakes load their pinned material scans on demand in npm
-installs. Repository checkouts include the same source scans under `scans/kits/` for offline bakes.
+The Cargo Ship and Desert Courtyard bakes load their material scans on demand from the Cloudflare
+shared library. A file under `scans/kits/` overrides the shared scan of the same name.
 The assembled Cloudflare models already contain their textures.
 
 The assembled freighter and its hull, foredeck, bridge, crane, access routes and cargo are

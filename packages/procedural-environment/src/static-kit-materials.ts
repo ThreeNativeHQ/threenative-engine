@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import { loadImage } from "@napi-rs/canvas";
 import sharp from "sharp";
 import {
@@ -58,11 +59,12 @@ export async function staticKitTexture(
   return map;
 }
 
-// Repository bakes use local source scans. Published installs fetch the identical kit
-// textures on demand, so authors who use other kits do not download them with npm.
-const KIT_SCAN_SOURCE =
-  "https://raw.githubusercontent.com/ThreeNativeHQ/threenative-engine/3d5b717fb79952c97841feadbd9d4271cc6bfbb2/";
-const downloadedKitScans = new Map<string, Promise<Buffer>>();
+// Kit source scans live on the Cloudflare shared library as one bundle (a gzipped JSON map of file
+// name to base64 WebP), fetched once per process. A file under `scans/kits/` overrides it, so an
+// author can try a new scan before publishing it.
+const KIT_SCANS_URL =
+  "https://gateway.threenative.com/api/assets/public/d8883756-84f6-4c12-a029-461361e51cac/members/0";
+let kitScans: Promise<Record<string, string>> | undefined;
 
 export async function readKitScan(name: string): Promise<Buffer> {
   try {
@@ -70,20 +72,20 @@ export async function readKitScan(name: string): Promise<Buffer> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  let pending = downloadedKitScans.get(name);
-  if (!pending) {
-    pending = fetch(new URL(name, KIT_SCAN_SOURCE), { signal: AbortSignal.timeout(20_000) })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Kit scan ${name}: HTTP ${response.status}`);
-        return Buffer.from(await response.arrayBuffer());
-      })
-      .catch((error: unknown) => {
-        downloadedKitScans.delete(name);
-        throw error;
-      });
-    downloadedKitScans.set(name, pending);
-  }
-  return pending;
+  kitScans ??= fetch(KIT_SCANS_URL, { signal: AbortSignal.timeout(20_000) })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Kit scans: HTTP ${response.status}`);
+      const zipped = Buffer.from(await response.arrayBuffer());
+      return JSON.parse(gunzipSync(zipped, { maxOutputLength: 16 * 1024 * 1024 }).toString("utf8"));
+    })
+    .catch((error: unknown) => {
+      kitScans = undefined;
+      throw error;
+    });
+  const encoded = (await kitScans)[name];
+  if (typeof encoded !== "string")
+    throw new Error(`Kit scan ${name} is not in the shared library bundle`);
+  return Buffer.from(encoded, "base64");
 }
 
 export async function resolveWoodFinish(finish = defaultWoodFinish): Promise<{
