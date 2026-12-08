@@ -166,8 +166,30 @@ export async function createGltfWriter(): Promise<NodeIO> {
  */
 export async function readGltfDocument(io: NodeIO, input: Buffer): Promise<Document> {
   // readJSON resolves to the Document itself; binaryToJSON only unwraps the container.
-  if (input.subarray(0, 4).toString("ascii") === "glTF") {
-    return io.readJSON(await io.binaryToJSON(input));
+  const jsonDoc =
+    input.subarray(0, 4).toString("ascii") === "glTF"
+      ? await io.binaryToJSON(input)
+      : { json: JSON.parse(input.toString("utf8")) as GLTF.IGLTF, resources: {} };
+  rejectNullProperties(jsonDoc.json, "");
+  return io.readJSON(jsonDoc);
+}
+
+/**
+ * glTF defines no property whose value may be `null`, but the reader keeps one because it tests
+ * `!== undefined`: `"translation": null` then fails deep inside a pass as "Cannot read properties
+ * of null (reading '0')", naming neither the file's fault nor where it is. Only object members are
+ * refused: a null array element is how JSON writes a NaN number, which the passes already measure.
+ * `extras` and XMP packets hold free-form application JSON, where null is legal, and are skipped.
+ */
+function rejectNullProperties(value: unknown, where: string): void {
+  if (typeof value !== "object" || value === null) return;
+  const array = Array.isArray(value);
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "extras" || key === "KHR_xmp_json_ld") continue;
+    const at = array ? `${where}[${key}]` : where === "" ? key : `${where}.${key}`;
+    if (child === null && !array) {
+      throw new Error(`'${at}' is null; glTF allows no null value, omit the property instead`);
+    }
+    rejectNullProperties(child, at);
   }
-  return io.readJSON({ json: JSON.parse(input.toString("utf8")) as GLTF.IGLTF, resources: {} });
 }

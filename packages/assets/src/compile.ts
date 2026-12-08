@@ -11,6 +11,7 @@ import {
   assertNoUndeclaredOutputs,
   auxiliaryManifestFields,
   buildPassCostRows,
+  declaredAuxiliaryOutputs,
   hasSourceDirectory,
   outputExists,
   outputNameFor,
@@ -201,14 +202,28 @@ export async function compileAssets(
 export interface IAssetCookOptions extends IAssetCompileOptions {
   /** Run worker-compatible passes in a worker even when concurrency is one. */
   readonly offloadPasses?: boolean;
+  /**
+   * The dev loop's cook: a pass failure fails only its own asset, which keeps its last good
+   * output or stays out of the manifest, and is returned in `failed`. A build leaves this off
+   * and fails closed on the first broken asset.
+   */
+  readonly isolateFailures?: boolean;
 }
 
-export async function compileAssetsInternal(
-  options: IAssetCookOptions,
-): Promise<IAssetCompileResult> {
+/** One asset an isolating cook could not cook, with the pass error that names it. */
+export interface IAssetCookFailure {
+  readonly logical: string;
+  readonly message: string;
+}
+
+export interface IAssetCookResult extends IAssetCompileResult {
+  readonly failed?: readonly IAssetCookFailure[];
+}
+
+export async function compileAssetsInternal(options: IAssetCookOptions): Promise<IAssetCookResult> {
   // Re-scan once if a collected source disappeared. A fresh scan also elects a new canonical
   // for any model duplicates and drops any proxy that depended on the vanished file.
-  const cook = async (cookOptions: IAssetCookOptions): Promise<IAssetCompileResult> => {
+  const cook = async (cookOptions: IAssetCookOptions): Promise<IAssetCookResult> => {
     try {
       return await compileOnce(cookOptions);
     } catch (error) {
@@ -233,7 +248,7 @@ export async function compileAssetsInternal(
   return { ...second, written: result.written + second.written };
 }
 
-async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileResult> {
+async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult> {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const layout = resolveLayout(cwd, options);
   const receiptPath = path.join(layout.outputRoot, RECEIPT_NAME);
@@ -863,6 +878,31 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
     ...logicals.filter((logical) => canonicalOf.has(logical)),
   ];
   const runnerCount = Math.min(pool === undefined ? 1 : concurrency, queue.length);
+  const failed: IAssetCookFailure[] = [];
+  /**
+   * An isolating cook's broken asset keeps serving its last good output when every file of it is
+   * still on disk; otherwise it leaves the manifest until a good save cooks it. A pass failure
+   * writes nothing (the chain runs before any output write), so there is nothing to roll back.
+   */
+  const keepLastGoodCook = async (logical: string): Promise<void> => {
+    const last = previous.entries[logical];
+    if (last === undefined) return;
+    const auxiliary = declaredAuxiliaryOutputs(last);
+    const present = await Promise.all(
+      [last.output, ...auxiliary.map((output) => output.path)].map((relative) =>
+        outputExists(path.join(layout.outputRoot, relative)),
+      ),
+    );
+    if (!present.every(Boolean)) return;
+    entries[logical] = last;
+    receiptOutputs.push({
+      bytes: last.bytes,
+      path: last.output,
+      producer: last.passes.join("+"),
+      source: logical,
+    });
+    for (const output of auxiliary) receiptOutputs.push({ ...output, source: logical });
+  };
   try {
     // Drain every runner before a retry touches the same pending receipt and output directory.
     const results = await Promise.allSettled(
@@ -871,7 +911,18 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
           for (;;) {
             const logical = queue.shift();
             if (logical === undefined) return;
-            await processOne(logical);
+            try {
+              await processOne(logical);
+            } catch (error) {
+              if (
+                options.isolateFailures !== true ||
+                !(error instanceof Error) ||
+                !error.message.startsWith("TN_ASSETS_PASS_FAILED:")
+              )
+                throw error;
+              failed.push({ logical, message: error.message });
+              await keepLastGoodCook(logical);
+            }
           }
         })(),
       ),
@@ -931,11 +982,14 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
 
   // The report runs unconditionally — it is the one place a user learns why their game is
   // slow. Only declared targets can fail it.
+  // A failed asset recorded no cost: its chain stopped before the driver closed its records.
+  const failedWorlds = failed.filter(({ logical }) => cookedWorlds.has(logical)).length;
   assertCompletePassCosts(
     costInputs,
     (pass) =>
-      (passNames.includes(pass) ? logicals.length - cookedWorlds.size : 0) +
-      (terrainPassNames.includes(pass) ? cookedWorlds.size : 0),
+      (passNames.includes(pass)
+        ? logicals.length - cookedWorlds.size - (failed.length - failedWorlds)
+        : 0) + (terrainPassNames.includes(pass) ? cookedWorlds.size - failedWorlds : 0),
   );
   const passCosts = buildPassCostRows(costInputs);
   const report = await runHealthReport(healthInputs, layout.targets);
@@ -1026,6 +1080,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCompileRes
     skipped,
     skippedCompression,
     written,
+    ...(failed.length === 0 ? {} : { failed }),
   };
   return options.health === true ? { ...shared, report } : shared;
 }
