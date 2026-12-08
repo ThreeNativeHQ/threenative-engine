@@ -1317,7 +1317,7 @@ private:
     static MaterialTexture::Key materialTextureKey(const Texture& texture);
     /** Writes the resident levels of a compressed texture whose bit is set in `levels`, one write per level. */
     void uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels, uint32_t mipBase);
-    bool uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
+    bool uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t blockBytes, uint32_t level,
                               uint32_t firstRow, uint32_t rows, bool deferred = false);
     bool writeTextureRows(const WGPUImageCopyTexture_Compat& image, const WGPUTextureDataLayout_Compat& layout,
                           const WGPUExtent3D& extent, const uint8_t* pixels, bool deferred);

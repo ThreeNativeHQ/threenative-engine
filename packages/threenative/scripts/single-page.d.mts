@@ -1,12 +1,14 @@
 export interface IImportMap {
-  imports: Record<string, string>;
+  readonly imports: Readonly<Record<string, string>>;
 }
-export declare function absoluteImportMap(importMap: IImportMap, folderUrl: string): IImportMap;
-export declare function singlePageHtml(options: {
-  folderUrl: string;
-  importMap: IImportMap;
-  css: string;
-  js: string;
-  title?: string;
-  assetsUrl?: string;
+
+export function absoluteImportMap(importMap: IImportMap, folderUrl: string): IImportMap;
+
+export function singlePageHtml(options: {
+  readonly folderUrl: string;
+  readonly importMap: IImportMap;
+  readonly css: string;
+  readonly js: string;
+  readonly title?: string;
+  readonly assetsUrl?: string;
 }): string;

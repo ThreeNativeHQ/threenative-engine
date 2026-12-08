@@ -120,12 +120,12 @@ const allowedProductionCreators = new Map<string, string>([
   ["scripts/verify-golden-path.ts", "The production golden-path gate removes roots in finally."],
   ["scripts/verify-one-template.ts", "The production template gate owns its cleanup."],
   [
-    "scripts/verify-one-template-desktop.ts",
-    "The native half of that gate, for the same reason: the scaffold it builds is the artifact an operator reads after the run.",
+    "scripts/engine-page-gate.ts",
+    "Without --out, the engine page gate writes its report, page and logs into a new folder and prints it: that folder is the evidence an operator reads after the run.",
   ],
   [
-    "scripts/engine-page-gate.ts",
-    "The single-page gate keeps its --out root: engine-page-gate.json and the playtest logs in it are the artifact an operator reads after the run.",
+    "scripts/verify-one-template-desktop.ts",
+    "The native half of that gate, for the same reason: the scaffold it builds is the artifact an operator reads after the run.",
   ],
   [
     "scripts/verify-template-playtests.ts",

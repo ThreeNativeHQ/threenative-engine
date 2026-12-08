@@ -85,6 +85,7 @@ export const WEB_HOST_ABI = 15;
 const WEB_DEVICE_FEATURES: Readonly<Record<string, number>> = {
   "core-features-and-limits": 0,
   "indirect-first-instance": 1,
+  "texture-compression-etc2": 2,
 };
 
 /** The canvas key the host's surface looks up; Emscripten resolves it before any DOM query. */
@@ -495,6 +496,8 @@ export function defineWebRenderer(
         getTimestampFrames: timestampFrames,
         pipelineCompiles: () => module._tnw_web_frame(WEB_FRAME_FIELD.pipelineCompiles),
         hasFeature(name: string): boolean {
+          if (name === "texture-compression-bc")
+            return module._tnw_web_frame(WEB_FRAME_FIELD.textureCompressionBc) === 1;
           const feature = WEB_DEVICE_FEATURES[name];
           return feature !== undefined && module._tnw_web_device_feature(feature) === 1;
         },
@@ -689,17 +692,15 @@ export function defineWebRenderer(
     }
 
     /**
-     * three's `hasFeature`, which KTX2Loader.detectSupport reads (PRD-867): the block formats the engine
-     * uploads on this device. BC7 answers from the device; ETC2 answers false until the engine uploads
-     * three's opaque `RGB_ETC2_Format`, which KTX2Loader picks there, so a KTX2 falls back to RGBA instead.
+     * three's `hasFeature`, which KTX2Loader.detectSupport reads (PRD-867): the one block format the engine
+     * uploads on this device. BC answers when its target is BC7; ETC2 when its target is ETC2 RGBA (a
+     * device with no BC, as an ARM GPU); the engine then uploads both of three's ETC2 formats as they are.
+     * ASTC answers false: the engine uploads no ASTC, and every device has BC or ETC2.
      */
     hasFeature(name: string): boolean {
       if (this.#adapter === undefined)
         throw new Error("TN_WASM_RENDERER: hasFeature() before init() finished.");
-      return (
-        name === "texture-compression-bc" &&
-        module._tnw_web_frame(WEB_FRAME_FIELD.textureCompressionBc) === 1
-      );
+      return this.backend.hasFeature(name);
     }
 
     render(scene: unknown, camera: unknown): void {

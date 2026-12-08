@@ -1124,7 +1124,7 @@ void registerTextureBindings(Registry& classes) {
 #endif
     };
     streamed.settersTakeBytes.insert("__tnStreamKtx2Mip");
-    // three's CompressedTexture (PRD-867): block levels uploaded as they are, BC7 or ETC2 RGBA. The ABI takes
+    // three's CompressedTexture (PRD-867): block levels uploaded as they are, BC7, ETC2 RGB or ETC2 RGBA. The ABI takes
     // (levelCount, width, height, format); three's facade turns its `mipmaps` into those and one
     // `mipmaps.N.data = bytes` per level, which is also how a streamed finer level arrives (writeMipLevel).
     {
@@ -1149,7 +1149,7 @@ void registerTextureBindings(Registry& classes) {
         compressed.getters["format"] = [](void* self) { return Value::of(double(as<Texture>(self)->imageSource->mipmapFormat)); };
         compressed.setters["format"] = [](void* self, const Value& v) {
             if (static_cast<uint16_t>(number(v)) != as<Texture>(self)->imageSource->mipmapFormat)
-                throw Unsupported{"CompressedTexture format is fixed by its constructor (BC7 or ETC2 RGBA)"};
+                throw Unsupported{"CompressedTexture format is fixed by its constructor (BC7, ETC2 RGB or ETC2 RGBA)"};
         };
         for (uint32_t level = 0; level < 16; ++level) {  // 16 levels: a full chain of a 32768 px texture
             const std::string path = "mipmaps." + std::to_string(level) + ".data";

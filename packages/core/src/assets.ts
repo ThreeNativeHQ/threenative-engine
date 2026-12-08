@@ -29,6 +29,7 @@ import {
 } from "./asset-cache.js";
 import { type AssetMemo, createAssetMemo } from "./asset-memo.js";
 import { TN_VIRTUAL_GEOMETRY, VirtualGeometryPlugin } from "./clustered-mesh.js";
+import { compressedFormatFor } from "./compressed-texture-preparation.js";
 import { GEOMETRY_ASSET_KEY } from "./geometry-capture.js";
 import { attachInstancedLod } from "./instanced-batch-lod.js";
 import {
@@ -262,6 +263,8 @@ interface ITrackedTexture extends IStreamedTextureStream {
   readonly copies: Set<WeakRef<Texture>>;
   readonly mips?: CompressedTexture["mipmaps"];
   readonly native: boolean;
+  /** Bytes in one 4x4 block of the uploaded format: 8 for RGB_ETC2, 16 for BC7 and ETC2 RGBA. */
+  readonly blockBytes: number;
   readonly decode?: (bytes: Uint8Array) => Promise<Texture>;
   readonly tail: number;
   resident: number;
@@ -1401,7 +1404,7 @@ export function createAssetLoader(
     for (let level = base; level < entry.levelCount; level += 1) {
       const w = Math.max(1, pixelWidth >> level);
       const h = Math.max(1, pixelHeight >> level);
-      bytes += Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+      bytes += Math.ceil(w / 4) * Math.ceil(h / 4) * entry.blockBytes;
     }
     return bytes * liveCopies(entry).length;
   };
@@ -1478,6 +1481,7 @@ export function createAssetLoader(
       texture = expanded;
     }
     const entry: ITrackedTexture = {
+      blockBytes: compressedFormatFor(texture)?.blockBytes ?? 16,
       copies: new Set([new WeakRef(texture)]),
       decode: (bytes) => parseKtx2(shared, bytes),
       index: stream.index,
@@ -1522,6 +1526,7 @@ export function createAssetLoader(
         let entry = entries.get(key);
         if (entry === undefined) {
           entry = {
+            blockBytes: compressedFormatFor(texture)?.blockBytes ?? 16,
             copies: new Set(),
             index,
             levelCount: index.levelCount,

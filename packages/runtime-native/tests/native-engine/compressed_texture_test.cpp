@@ -488,6 +488,113 @@ void bc7RefusedWithoutFeature() {
     CHECK(error == "TN_NATIVE_TEXTURE_UNSUPPORTED: BC7 needs the device feature texture-compression-bc");
 }
 
+// A device whose only block format is ETC2, as an ARM GPU (a Chromebook): three's opaque RGB_ETC2 (8-byte
+// blocks, what KTX2Loader picks for an opaque file there) uploads in its own format and draws. Each ETC2
+// format takes only its own level size, so an ETC2 RGBA level cut to RGB size is refused, never reread.
+void etc2RgbDrawsOnEtc2OnlyDevice() {
+    for (const auto& [format, blockBytes] : {std::pair{kTextureETC2RGBFormat, 8u}, std::pair{kTextureETC2RGBAFormat, 16u}}) {
+        Texture texture;
+        texture.width = texture.height = 8;
+        texture.allocateMipmaps(format, 1);
+        const uint32_t other = blockBytes == 8 ? 16 : 8;
+        std::string refused;
+        try {
+            texture.writeMipLevel(0, std::vector<uint8_t>(4 * other));
+        } catch (const std::invalid_argument& error) {
+            refused = error.what();
+        }
+        CHECK(refused == "TN_NATIVE_TEXTURE_INVALID: compressed level 0 (8x8) takes " + std::to_string(4 * blockBytes) +
+                             " bytes, not " + std::to_string(4 * other));
+        texture.writeMipLevel(0, std::vector<uint8_t>(4 * blockBytes));
+        CHECK(texture.mipmaps[0].data.size() == 4 * blockBytes);
+    }
+    // three's CompressedTexture through the ABI keeps the format it was built with.
+    struct EmptyStore : tn::binding::Store {
+        tn::binding::Object* find(const tn::binding::Value&) override { return nullptr; }
+        tn::binding::Value adopt(std::string, std::shared_ptr<void>) override { return {}; }
+        tn::binding::Value adoptAlias(std::string, void*, void*) override { return {}; }
+        tn::binding::Value share(std::string, std::shared_ptr<void>) override { return {}; }
+        std::vector<double> numbers(const tn::binding::Value&) override { return {}; }
+    } store;
+    tn::binding::Registry registry;
+    tn::binding::registerTextureBindings(registry);
+    const auto& binding = registry.at("CompressedTexture");
+    const auto built = binding.ctor({tn::binding::Value::of(1.0), tn::binding::Value::of(8.0), tn::binding::Value::of(8.0),
+                                     tn::binding::Value::of(37492.0)},
+                                    store);
+    CHECK(binding.getters.at("format")(built.get()).number == 37492);
+
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (!rendersPixels(context)) {
+        std::fprintf(stderr, "TN_ETC2_REQUIRES_RENDERING_BACKEND\n");
+        CHECK(false);
+        return;
+    }
+    WGPUAdapter adapter = nullptr;
+    WGPURequestAdapterCallbackInfo adapterCallback{};
+    adapterCallback.mode = WGPUCallbackMode_AllowProcessEvents;
+    adapterCallback.userdata1 = &adapter;
+    adapterCallback.callback = [](WGPURequestAdapterStatus, WGPUAdapter a, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUAdapter*>(user) = a;
+    };
+    wgpuInstanceRequestAdapter(context.getInstance(), nullptr, adapterCallback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(adapter != nullptr);
+    if (!adapter) return;
+    if (!wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionETC2)) {
+        // NVIDIA and lavapipe (the CI runners) expose no ETC2: ctest reports the draw skipped, never passed,
+        // and only when every check above held. An ETC2 adapter (Intel, ARM) runs the draw.
+        if (tn_check_failures == 0) std::printf("TN_TEST_SKIPPED: this adapter has no texture-compression-etc2\n");
+        return static_cast<void>(wgpuAdapterRelease(adapter));
+    }
+    const WGPUFeatureName etc2 = WGPUFeatureName_TextureCompressionETC2;
+    WGPUDeviceDescriptor descriptor{};
+    descriptor.requiredFeatureCount = 1;
+    descriptor.requiredFeatures = &etc2;
+    WGPUDevice device = nullptr;
+    WGPURequestDeviceCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = &device;
+    callback.callback = [](WGPURequestDeviceStatus, WGPUDevice d, WGPUStringView, void* user, void*) {
+        *static_cast<WGPUDevice*>(user) = d;
+    };
+    wgpuAdapterRequestDevice(adapter, &descriptor, callback);
+    wgpuInstanceProcessEvents(context.getInstance());
+    CHECK(device != nullptr);
+    if (!device) return static_cast<void>(wgpuAdapterRelease(adapter));
+    CHECK(!wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC));
+    // ETC1-compatible differential block: base red 31 (255), green and blue 0, table 0, every texel index 2
+    // (modifier -2, so green and blue clamp to 0 and red reads 253).
+    const uint8_t red[8] = {0xF8, 0x00, 0x00, 0x02, 0xFF, 0xFF, 0x00, 0x00};
+    auto map = std::make_shared<Texture>();
+    map->width = map->height = 8;
+    map->allocateMipmaps(kTextureETC2RGBFormat, 1);
+    std::vector<uint8_t> blocks;
+    for (int block = 0; block < 4; ++block) blocks.insert(blocks.end(), red, red + 8);
+    map->writeMipLevel(0, blocks);
+    std::vector<uint8_t> pixels;
+    {
+        EventQueue events;
+        WGPUQueue queue = wgpuDeviceGetQueue(device);
+        Renderer renderer(context.getInstance(), device, queue, events);
+        CHECK(compressedTextureTarget().load() == kTextureETC2RGBAFormat);
+        const uint64_t before = renderer.textureUploadBytes();
+        pixels = drawn(renderer, events, map);
+        // The GPU holds the RGB blocks as they are: 8 bytes per 4x4 block, half of ETC2 RGBA.
+        CHECK(renderer.textureUploadBytes() - before == 32);
+        wgpuQueueRelease(queue);
+    }
+    wgpuDeviceRelease(device);
+    wgpuAdapterRelease(adapter);
+    const size_t at = (4 * 8 + 4) * 4;
+    CHECK(pixels.size() == 8 * 8 * 4);
+    if (pixels.size() == 8 * 8 * 4) {
+        std::printf("TN_TEST_RED_ETC2_RGB %u,%u,%u,%u\n", pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]);
+        CHECK(pixels[at] > 240 && pixels[at + 1] < 8 && pixels[at + 2] < 8);
+    }
+}
+
 void streamedKtx2UsesResidentFormat() {
     std::ifstream in(TN_GLTF_KTX2_FIXTURE, std::ios::binary);
     const std::string glb((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -558,6 +665,7 @@ void invalidDescriptorsAreRefusedBeforeGpuUse() {
 }  // namespace
 
 TN_TEST_MAIN({"bc7_draws", bc7Draws}, {"bc7_refused_without_feature", bc7RefusedWithoutFeature},
+             {"etc2_rgb_draws_on_etc2_only_device", etc2RgbDrawsOnEtc2OnlyDevice},
              {"finer_level_writes_in_place", finerLevelWritesInPlace},
              {"streamed_ktx2_uses_resident_format", streamedKtx2UsesResidentFormat},
              {"invalid_descriptors", invalidDescriptorsAreRefusedBeforeGpuUse},

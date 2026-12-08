@@ -900,13 +900,18 @@ extern "C" double tnw_web_device_limit(int field) {
  * false answer silently costs MSAA and switches three's depth-texture, MRT-blending and texture paths.
  * Answer about the device, not about the header: compatibility mode is a level a caller opts into, this
  * host never requests one, so every device it creates is a core device (webgpu/bindings.cpp answers the
- * native shim the same way). Any other number names no feature and answers 0.
+ * native shim the same way). 2 = `texture-compression-etc2`, answered for what the engine uploads rather
+ * than for the device: 1 only when its block target is ETC2 RGBA (no BC on the device, as on an ARM GPU), so
+ * KTX2Loader transcodes to blocks the engine takes (three's RGB_ETC2 for an opaque file, uploaded in its own
+ * 8-byte blocks, or RGBA_ETC2_EAC), and a BC device keeps BC7. Any other number names no
+ * feature and answers 0.
  */
 extern "C" int tnw_web_device_feature(int which) {
     if (!renderer) return 0;
     switch (which) {
         case 0: return 1;
         case 1: return renderer->deviceHasFeature(WGPUFeatureName_IndirectFirstInstance) ? 1 : 0;
+        case 2: return compressedTextureTarget().load() == kTextureETC2RGBAFormat ? 1 : 0;
         default: return 0;
     }
 }

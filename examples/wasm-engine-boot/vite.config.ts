@@ -41,6 +41,7 @@ export default defineConfig({
               "limits.html",
               "compressed.html",
               "ktx2-model.html",
+              "ktx2-device.html",
             ],
     },
   },

@@ -344,6 +344,51 @@ describe("the owned engine's device features", () => {
     expect(renderer.backend.hasFeature("float32-filterable")).toBe(false);
     expect(asked).toEqual([0, 1, 1]);
   });
+
+  it("reports the block format the engine uploads here, which is what KTX2Loader then transcodes to", async () => {
+    let bc = 0;
+    let etc2 = 0;
+    const { Renderer, canvas, module } = host((field) =>
+      field === WEB_FRAME_FIELD.textureCompressionBc ? bc : 0,
+    );
+    // 2 = the engine's block target is ETC2 RGBA (web_host.cpp): a device with ETC2 and no BC, as an ARM GPU is.
+    Reflect.set(module, "_tnw_web_device_feature", (which: number) =>
+      which === 2 ? etc2 : Number(which === 0),
+    );
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      hasFeature(name: string): boolean;
+      backend: { hasFeature(name: string): boolean };
+    };
+    await renderer.init();
+    const names = [
+      "texture-compression-bc",
+      "texture-compression-etc2",
+      "texture-compression-astc",
+    ];
+    const answers = () => [
+      names.map((name) => renderer.hasFeature(name)),
+      names.map((name) => renderer.backend.hasFeature(name)),
+    ];
+    // No block target: core refuses compiled KTX2 by name (TN_ASSETS_KTX2_UNSUPPORTED).
+    expect(answers()).toEqual([
+      [false, false, false],
+      [false, false, false],
+    ]);
+    // The Chromebook: the engine uploads ETC2 RGBA, so KTX2Loader must transcode to ETC2, not refuse.
+    etc2 = 1;
+    expect(answers()).toEqual([
+      [false, true, false],
+      [false, true, false],
+    ]);
+    // A BC device answers BC alone: ETC1S ranks ETC2 above BC7 in KTX2Loader, and BC7 is the better block.
+    bc = 1;
+    etc2 = 0;
+    expect(answers()).toEqual([
+      [true, false, false],
+      [true, false, false],
+    ]);
+  });
 });
 
 describe("the Wasm engine's temporal pass readout", () => {
