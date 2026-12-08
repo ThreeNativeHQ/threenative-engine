@@ -5,11 +5,11 @@ file. You need no npm install, no bundler, no import map and no build step.
 
 ```js
 const { THREE, defineGame, Scene, onLaunchFailure } = await import(
-  "https://cdn.jsdelivr.net/npm/threenative@0.3.39/dist/threenative.mjs"
+  "https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/threenative.mjs"
 );
 ```
 
-The module exports the whole main entry of `@threenative/core` 0.3.39, and Three.js `three/webgpu`
+The module exports the whole main entry of `@threenative/core` 0.3.40, and Three.js `three/webgpu`
 as `THREE`. The engine and your game use that one Three.js copy, so do not import Three.js from
 another URL.
 
@@ -59,7 +59,7 @@ engine, core subpaths such as `@threenative/core/playtest`, or the MCP servers. 
 
 - Search the engine before you write a system. The engine's public API, with import paths,
   signatures, examples and constraints, is one static file:
-  `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.39/capabilities.json`.
+  `https://cdn.jsdelivr.net/npm/@threenative/core@0.3.40/capabilities.json`.
 - The `threenative-engine` MCP server searches that file with `engine_search_capabilities` and
   `engine_capability_detail`. It is a local Node process (`npx -y threenative-engine-mcp`), not a
   hosted endpoint. This module does not start it.

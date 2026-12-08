@@ -12,7 +12,7 @@ applies the engine's Three.js patch, compiles assets, wires the MCP servers and 
 
 ## The whole game in one file
 
-Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.39 was built
+Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.40 was built
 and tested with.
 
 ```html
@@ -30,7 +30,7 @@ and tested with.
     <script type="importmap">
       {
         "imports": {
-          "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.39/dist/index.js",
+          "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.40/dist/index.js",
           "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
           "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
           "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
