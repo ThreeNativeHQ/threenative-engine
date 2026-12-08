@@ -1,5 +1,5 @@
 /**
- * three's CompressedTexture on the browser back end (PRD-867): BC7 or ETC2 RGBA levels built from
+ * three's CompressedTexture on the browser back end (PRD-867): BC7 or ETC2 levels built from
  * three's `mipmaps`, each crossing to the engine once, coarse first, so a streamed finer level goes
  * up alone.
  */
@@ -61,8 +61,10 @@ export function defineCompressedTexture(
 
   /**
    * three's CompressedTexture(mipmaps, width, height, format) over the engine's (PRD-867): BC7
-   * (`RGBA_BPTC_Format`) or ETC2 RGBA (`RGBA_ETC2_EAC_Format`) levels, finest first. A level whose `data`
-   * is null is not resident yet: set it and `needsUpdate`, and that level alone goes up, as a stream does.
+   * (`RGBA_BPTC_Format`), ETC2 RGB (`RGB_ETC2_Format`) or ETC2 RGBA (`RGBA_ETC2_EAC_Format`) levels,
+   * finest first, each uploaded in its own format; the engine refuses a level of another size. A level
+   * whose `data` is null is not resident yet: set it and `needsUpdate`, and that level alone goes up, as
+   * a stream does.
    */
   function CompressedTexture(
     this: unknown,

@@ -37,9 +37,14 @@ inline constexpr uint16_t kTextureHalfFloatType = 1016;     // three's HalfFloat
 inline constexpr uint16_t kTextureRGBAFormat = 1023;        // three's RGBAFormat
 inline constexpr uint16_t kTextureRedFormat = 1028;         // three's RedFormat (widened to RGBA)
 inline constexpr uint16_t kTextureRGFormat = 1030;          // three's RGFormat (render targets only)
-// three's compressed formats the engine uploads (PRD-867): 4x4 blocks of 16 bytes, one byte per texel.
+// three's compressed formats the engine uploads (PRD-867), in 4x4 blocks: 16 bytes for BC7 and ETC2 RGBA,
+// 8 for opaque ETC2 RGB (what KTX2Loader picks for an opaque file on an ETC2-only device, an ARM GPU).
 inline constexpr uint16_t kTextureBC7Format = 36492;        // three's RGBA_BPTC_Format
 inline constexpr uint16_t kTextureETC2RGBAFormat = 37496;   // three's RGBA_ETC2_EAC_Format
+inline constexpr uint16_t kTextureETC2RGBFormat = 37492;    // three's RGB_ETC2_Format
+
+/** Bytes in one 4x4 block of an uploaded compressed format. */
+inline constexpr uint32_t compressedBlockBytes(uint16_t format) { return format == kTextureETC2RGBFormat ? 8u : 16u; }
 
 /**
  * The block format this process's GPU device samples, or 0 for none: the renderer sets it when it
@@ -154,7 +159,7 @@ struct TextureSource {
     std::vector<uint8_t> data;
     /** A compressed image's levels, finest first, in `mipmapFormat`; `data` stays empty then. */
     std::vector<TextureMipmap> mipmaps;
-    uint16_t mipmapFormat = 0;  // kTextureBC7Format or kTextureETC2RGBAFormat; 0 for an RGBA image
+    uint16_t mipmapFormat = 0;  // kTextureBC7Format, kTextureETC2RGBAFormat or kTextureETC2RGBFormat; 0 for RGBA
     /** Bit n: level n was written by `writeMipLevel`, so a renderer can upload that level alone. */
     uint32_t writtenLevels = 0, mipRewriteVersion = 0;
     uint32_t streamedMipVersion = 0;
@@ -225,9 +230,9 @@ public:
      * width x height; `writeMipLevel` fills them. Streaming fills them coarse first.
      */
     void allocateMipmaps(uint16_t format, uint32_t levels) {
-        if (format != kTextureBC7Format && format != kTextureETC2RGBAFormat)
+        if (format != kTextureBC7Format && format != kTextureETC2RGBAFormat && format != kTextureETC2RGBFormat)
             throw std::invalid_argument("TN_NATIVE_TEXTURE_UNSUPPORTED: compressed format " + std::to_string(format) +
-                                        " (BC7 and ETC2 RGBA upload; ASTC is deferred, PRD-867)");
+                                        " (BC7, ETC2 RGB and ETC2 RGBA upload; ASTC is deferred, PRD-867)");
         if (width == 0 || height == 0 || width % 4 != 0 || height % 4 != 0 || levels == 0 || levels > 32 ||
             (std::max(width, height) >> (levels - 1)) == 0)
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: " + std::to_string(levels) + " levels of a " +
@@ -278,7 +283,9 @@ public:
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: no compressed level " + std::to_string(level) + " of " +
                                         std::to_string(levels.size()));
         TextureMipmap& mip = levels[level];
-        const std::size_t expected = std::size_t((mip.width + 3) / 4) * ((mip.height + 3) / 4) * 16;
+        // Each format takes its own level size, so a level cut to another format's size is refused, not reread.
+        const std::size_t expected =
+            std::size_t((mip.width + 3) / 4) * ((mip.height + 3) / 4) * compressedBlockBytes(imageSource->mipmapFormat);
         if (bytes.size() != expected)
             throw std::invalid_argument("TN_NATIVE_TEXTURE_INVALID: compressed level " + std::to_string(level) + " (" +
                                         std::to_string(mip.width) + "x" + std::to_string(mip.height) + ") takes " +

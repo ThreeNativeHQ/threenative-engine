@@ -105,6 +105,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay in each game's `src/render/`. A game that imported them from the subpath — only this branch
   ever did — keeps the identical copies its kit already ships.
 
+### Fixed
+
+- A GPU with ETC2 and no BC (an ARM Chromebook) no longer stops the launch with
+  `TN_ASSETS_KTX2_UNSUPPORTED` on the default engine. The engine now reports
+  `texture-compression-etc2` when ETC2 is the block format it uploads, so compiled KTX2 textures
+  transcode to ETC2 and stay compressed, streamed and inside the texture pool budget. The engine
+  uploads three's `RGB_ETC2_Format` (an opaque file) in its own 8-byte blocks, so `texture.format`
+  reads what three built and the pool counts 8 bytes a block. Each compressed format takes only its
+  own level size: a truncated level fails with `TN_NATIVE_TEXTURE_INVALID`. A BC GPU keeps BC7. A
+  renderer with no block format still refuses by name.
+
 ## [0.3.11] - 2026-11-03
 
 The entries below were recorded while `develop` moved from 0.3.3 to 0.3.11. Per-version notes for
