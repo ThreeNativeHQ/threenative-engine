@@ -107,6 +107,16 @@ export function watchStartupStall(options: IStallWatchOptions): () => void {
     () => {
       const progress = options.progress();
       const work = options.workProgress?.() ?? 0;
+      // A background tab pauses frames, and the startup compile runs on frames: 18 launches of one
+      // game reported TN_STARTUP_STALLED at 80% with nothing outstanding (0.3.36). Hidden time is
+      // not a stall, so the clock restarts when the tab is shown again.
+      if (
+        (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState ===
+        "hidden"
+      ) {
+        lastMovedAt = now();
+        return;
+      }
       if (progress > lastProgress || (Number.isFinite(work) && work > lastWork)) {
         lastProgress = Math.max(lastProgress, progress);
         if (Number.isFinite(work)) lastWork = Math.max(lastWork, work);
