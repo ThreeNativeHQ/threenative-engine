@@ -196,6 +196,24 @@ describe("asset cache", () => {
     cache.dispose();
   });
 
+  it("should still start and cache its own downloads when the page locks fetch behind a getter", async () => {
+    stubStorage();
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array(4)));
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    Object.defineProperty(globalThis, "fetch", { configurable: true, get: () => fetchMock });
+    try {
+      const cache = createAssetCache({ retryDelaysMs: [0] });
+      expect(() => cache.setManifest([{ bytes: 4, url: "a.aaaa.bin" }])).not.toThrow();
+      await cache.fetchBytes("a.aaaa.bin", "now", 4);
+      await cache.fetchBytes("a.aaaa.bin", "now", 4);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      cache.dispose();
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "fetch", saved);
+      else Reflect.deleteProperty(globalThis, "fetch");
+    }
+  });
+
   it("should serve a loader the framework does not wrap from disk while the prefetch write still lands", async () => {
     stubStorage(undefined, { putDelayMs: 50 });
     const fetchMock = vi.fn(async () => new Response(new Uint8Array(4)));
