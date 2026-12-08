@@ -19,15 +19,15 @@
     "format:check": "biome format src"
   },
   "dependencies": {
-    "@threenative/core": ">=0.3.38",
-    "@threenative/physics": ">=0.3.38",
+    "@threenative/core": ">=0.3.39",
+    "@threenative/physics": ">=0.3.39",
     "three": "0.187.0"
   },
   "devDependencies": {
-    "@threenative/assets": ">=0.3.40",
-    "@threenative/playtest": ">=0.3.38",
+    "@threenative/assets": ">=0.3.41",
+    "@threenative/playtest": ">=0.3.39",
     "@types/three": "0.187.0",
-    "create-threenative": "0.2.43",
+    "create-threenative": "0.2.44",
     "esbuild": "0.27.0",
     "playwright": "1.62.1",
     "typescript": "7.0.2",
@@ -36,7 +36,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.39"
+    "@threenative/runtime-native": ">=0.3.40"
   },
   "overrides": {
     "sharp": ">=0.35.4",
