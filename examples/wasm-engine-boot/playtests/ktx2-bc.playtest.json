@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-engine-ktx2-bc",
+  "target": "web",
+  "subject": "wasm-ktx2-device",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 1,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "sampled",
+      "waitTicks": 60
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "The page reports its own failure here."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "done",
+        "equals": true
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "software",
+        "equals": false,
+        "allowTrivial": "The adapter is known before any step runs."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "compression",
+        "equals": "all",
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "adapterBc",
+        "equals": true,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "deviceBc",
+        "equals": true,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "deviceEtc2",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "loadError",
+        "equals": "",
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "compressed",
+        "equals": true,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "format",
+        "equals": 36492,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "detailFormat",
+        "equals": 36492,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "colorSpace",
+        "equals": "srgb",
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "flipY",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "red",
+        "equals": true
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "truncated",
+        "equals": "refused"
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "warned",
+        "equals": false,
+        "allowTrivial": "False from load; a KTX2 refusal or a streamed level the engine refuses during the steps turns it true."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "normalFormat",
+        "equals": 36492,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "normalColorSpace",
+        "equals": "",
+        "allowTrivial": "Known at load, before any step runs. A normal map is data: KTX2Loader gives it NoColorSpace, so the GPU applies no colour conversion."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "normalLevels",
+        "equals": 10,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "normalStreamed",
+        "equals": true
+      }
+    ]
+  }
+}
