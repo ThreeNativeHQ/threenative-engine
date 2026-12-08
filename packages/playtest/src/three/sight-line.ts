@@ -8,6 +8,8 @@ const EPSILON_M = 0.05;
 const SLIVER_M = 0.15;
 /** A rope or a rail is thin in two axes; a panel thin in one axis is still a wall. */
 const SLIVER_SECTION_M = 0.3;
+const UP = new Vector3(0, 1, 0);
+const SIDE = new Vector3(1, 0, 0);
 /** Two hits this close are one surface met on a shared triangle edge, not an entry and an exit. */
 const SAME_SURFACE_M = 1e-4;
 
@@ -73,11 +75,33 @@ function thinInTwoAxes(object: Object3D): boolean {
 }
 
 /**
+ * True when rays parallel to the sight line, {@link SLIVER_SECTION_M} to both sides of the hit on one
+ * axis, miss the hit's mesh at that depth: a rope or a post, even one the stage merged with every
+ * other rope into a mesh whose own bounds are wide both ways.
+ */
+function narrowAtHit(hit: Intersection<Object3D>, origin: Vector3, direction: Vector3, distance: number): boolean {
+  const across = new Vector3().crossVectors(direction, Math.abs(direction.y) < 0.9 ? UP : SIDE).normalize();
+  const other = new Vector3().crossVectors(direction, across).normalize();
+  const probe = new Raycaster();
+  probe.layers.enableAll();
+  probe.far = distance;
+  const meets = (axis: Vector3, sign: number): boolean => {
+    probe.set(origin.clone().addScaledVector(axis, sign * SLIVER_SECTION_M), direction);
+    return probe.intersectObject(hit.object, false).some((other) => Math.abs(other.distance - hit.distance) < SLIVER_SECTION_M);
+  };
+  return [across, other].some((axis) => !meets(axis, 1) && !meets(axis, -1));
+}
+
+/**
  * The hits that stand in the way. The ray is double sided, so a closed solid reports an entry and an
  * exit; a pair under {@link SLIVER_M} apart is a sliver, and a sliver does not hide anyone. A surface
  * the ray crosses once (a plane) has no exit and stays a wall.
  */
-function standingInTheWay(hits: readonly Intersection<Object3D>[], distance: number): Intersection<Object3D>[] {
+function standingInTheWay(
+  hits: readonly Intersection<Object3D>[],
+  distance: number,
+  narrowAtHit: (hit: Intersection<Object3D>) => boolean,
+): Intersection<Object3D>[] {
   const surfaces: Intersection<Object3D>[] = [];
   for (const hit of hits) {
     const last = surfaces[surfaces.length - 1];
@@ -93,7 +117,7 @@ function standingInTheWay(hits: readonly Intersection<Object3D>[], distance: num
       exit !== undefined &&
       exit.object === entry.object &&
       exit.distance - entry.distance < SLIVER_M &&
-      thinInTwoAxes(entry.object)
+      (thinInTwoAxes(entry.object) || narrowAtHit(entry))
     ) {
       index += 1;
       continue;
@@ -143,13 +167,14 @@ export function observeSightLine(
       material.side = DoubleSide;
     }
   }
-  let hits: Intersection<Object3D>[];
+  let walls: Intersection<Object3D>[];
   try {
     const raycaster = new Raycaster();
     raycaster.layers.enableAll();
     raycaster.far = distance;
     raycaster.set(origin, direction.normalize());
-    hits = raycaster.intersectObjects(candidates, false);
+    const hits = raycaster.intersectObjects(candidates, false);
+    walls = standingInTheWay(hits, distance, (hit) => narrowAtHit(hit, origin, direction, distance));
   } finally {
     sides.forEach((side, material) => {
       material.side = side;
@@ -157,7 +182,7 @@ export function observeSightLine(
   }
 
   const blockers: string[] = [];
-  for (const hit of standingInTheWay(hits, distance)) {
+  for (const hit of walls) {
     const name = hit.object.name || hit.object.type;
     if (blockers.includes(name)) continue;
     blockers.push(name);
