@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-engine-ktx2-compressed",
+  "target": "web",
+  "subject": "wasm-ktx2-fallback",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 1,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "sampled",
+      "waitTicks": 60
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "The page reports its own failure here."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "done",
+        "equals": true
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "software",
+        "equals": false,
+        "allowTrivial": "The adapter is known before any step runs."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "hidden",
+        "equals": false,
+        "allowTrivial": "The arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "adapterBc",
+        "equals": true,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "deviceBc",
+        "equals": true,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "format",
+        "equals": 36492,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "dataTexture",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "colorSpace",
+        "equals": "srgb",
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "flipY",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "pixel",
+        "equals": "251,0,0,255"
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "uncompressedWarned",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-fallback",
+        "component": "probe",
+        "path": "detailFormat",
+        "equals": 36492,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      }
+    ]
+  }
+}

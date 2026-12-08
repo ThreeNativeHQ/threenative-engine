@@ -105,6 +105,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay in each game's `src/render/`. A game that imported them from the subpath — only this branch
   ever did — keeps the identical copies its kit already ships.
 
+### Fixed
+
+- A GPU with no usable compressed texture format (some Chromebooks) no longer stops the launch
+  with `TN_ASSETS_KTX2_UNSUPPORTED`. Compiled KTX2 textures load as uncompressed RGBA8 with
+  GPU-generated mipmaps, and `TN_ASSETS_KTX2_UNCOMPRESSED` reports the fallback once. A renderer
+  that reports a compressed format keeps it. The owned engine reports only BC for standalone
+  textures, so an ETC2- or ASTC-only GPU takes the RGBA8 path there too.
+
 ## [0.3.11] - 2026-11-03
 
 The entries below were recorded while `develop` moved from 0.3.3 to 0.3.11. Per-version notes for

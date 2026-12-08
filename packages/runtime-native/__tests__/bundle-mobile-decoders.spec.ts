@@ -141,9 +141,15 @@ export default { async start() { globalThis.used = { KTX2Loader, alias, createKt
   });
   expect(shared).toBeInstanceOf(Loader);
   (shared as unknown as KTX2Loader).dispose();
-  await expect(
-    createKtx2Loader({ renderer: { isWebGPURenderer: true, hasFeature: () => false } }),
-  ).rejects.toThrow(/TN_ASSETS_KTX2_UNSUPPORTED/u);
+  // No compressed format: the bundled loader still resolves, on the reported RGBA8 fallback.
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const uncompressed = await createKtx2Loader({
+    renderer: { isWebGPURenderer: true, hasFeature: () => false },
+  });
+  expect(uncompressed).toBeInstanceOf(Loader);
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^TN_ASSETS_KTX2_UNCOMPRESSED:/u));
+  warn.mockRestore();
+  (uncompressed as unknown as KTX2Loader).dispose();
   const loader = new Loader();
   expect(loader.setTranscoderPath("/never-fetch-basis/").setWorkerLimit(1)).toBe(loader);
   const support = vi.fn((feature: string) => feature === "texture-compression-astc");
