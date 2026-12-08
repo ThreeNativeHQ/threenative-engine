@@ -39,6 +39,27 @@ function fadesAway(material: Material | Material[]): boolean {
   );
 }
 
+/**
+ * The box of the subject's solid body, the part a viewer must see. A see-through decal under the
+ * subject (a contact-shadow blob left on the ledge the player fell from) would pull the centre
+ * into the level, so it is left out, as it is from the blockers.
+ */
+function solidBounds(subject: Object3D): Box3 {
+  const bounds = new Box3();
+  const part = new Box3();
+  subject.updateWorldMatrix(true, true);
+  subject.traverse((object) => {
+    const mesh = object as Mesh & { boundingBox?: Box3 | null; computeBoundingBox?: () => void };
+    if (mesh.isMesh !== true || !visibleThroughAncestors(mesh) || fadesAway(mesh.material)) return;
+    // The mesh's own box, not its children's: Box3.setFromObject would recurse into them.
+    if (mesh.boundingBox === null) mesh.computeBoundingBox?.();
+    if (mesh.boundingBox === undefined && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox();
+    const local = mesh.boundingBox ?? mesh.geometry.boundingBox;
+    if (local !== null) bounds.union(part.copy(local).applyMatrix4(mesh.matrixWorld));
+  });
+  return bounds;
+}
+
 /** True when the mesh's own shape, at its world scale, is under {@link SLIVER_SECTION_M} on two axes. */
 function thinInTwoAxes(object: Object3D): boolean {
   const geometry = (object as Mesh).geometry;
@@ -100,7 +121,7 @@ export function observeSightLine(
 ): IPlaytestSightLineObservation {
   // A meshless subject (a first-person player is a bare Group) has empty bounds, whose centre three
   // reports as the world origin: aim at the subject's own position instead.
-  const bounds = new Box3().setFromObject(subject);
+  const bounds = solidBounds(subject);
   const target = bounds.isEmpty() ? subject.getWorldPosition(new Vector3()) : bounds.getCenter(new Vector3());
   const origin = camera.getWorldPosition(new Vector3());
   const direction = target.clone().sub(origin);

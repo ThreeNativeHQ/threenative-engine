@@ -47,6 +47,16 @@ describe("observeSightLine", () => {
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
   });
 
+  it("aims at the subject's solid body, not a see-through decal left on the ledge it fell from", () => {
+    // The platformer's contact-shadow blob stays on the last ground while the fox drops into a pit.
+    const { camera, scene, subject } = world(box("ledge", [6, 5, 0.5], [0, 5.5, 2.5]));
+    const blob = box("blob", [0.8, 0.01, 0.8], [0, 10, 0]);
+    blob.material = new MeshBasicMaterial({ depthWrite: false, opacity: 0.3, transparent: true });
+    subject.add(blob);
+    scene.updateMatrixWorld(true);
+    expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
+  });
+
   it("reports the wall that stands between the lens and the subject", () => {
     const { camera, scene, subject } = world(box("wall", [6, 6, 0.5], [0, 2, 2.5]));
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: true, blockers: ["wall"] });
