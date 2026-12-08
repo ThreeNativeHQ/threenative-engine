@@ -694,7 +694,7 @@ export function defineWebRenderer(
     /**
      * three's `hasFeature`, which KTX2Loader.detectSupport reads (PRD-867): the one block format the engine
      * uploads on this device. BC answers when its target is BC7; ETC2 when its target is ETC2 RGBA (a
-     * device with no BC, as an ARM GPU), whose opaque `RGB_ETC2_Format` levels CompressedTexture widens.
+     * device with no BC, as an ARM GPU); the engine then uploads both of three's ETC2 formats as they are.
      * ASTC answers false: the engine uploads no ASTC, and every device has BC or ETC2.
      */
     hasFeature(name: string): boolean {

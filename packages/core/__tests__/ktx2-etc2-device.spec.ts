@@ -9,7 +9,12 @@
  */
 import { readFileSync } from "node:fs";
 import {
+  BoxGeometry,
   CompressedTexture,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
   RGBA_BPTC_Format,
   RGB_ETC2_Format,
   type Texture,
@@ -30,6 +35,10 @@ const FIXTURE = new Uint8Array(
  */
 const LINEAR = FIXTURE.slice();
 LINEAR[new DataView(LINEAR.buffer).getUint32(48, true) + 14] = 1;
+/** A 512 px linear normal map of ten UASTC levels: its 128 px and finer levels lie past the first read. */
+const NORMAL = new Uint8Array(
+  readFileSync(new URL("./fixtures/bumps-normal-512.ktx2", import.meta.url)),
+);
 const OUTPUT = "ocean-normal.5cbca7f5.ktx2";
 /** Basis TranscoderFormat: ETC1 (three's RGB_ETC2 for an opaque file) and BC7_M5. */
 const BASIS = { etc2: 0, bc: 7 } as const;
@@ -92,15 +101,28 @@ async function load(
   device: "etc2" | "bc",
   bytes = FIXTURE,
   ranges = false,
-): Promise<{ texture: Texture; config: Record<string, boolean> | undefined }> {
+  texturePoolBytes?: number,
+): Promise<{
+  texture: Texture;
+  config: Record<string, boolean> | undefined;
+  assets: ReturnType<typeof createAssetLoader>;
+}> {
   serve(bytes, ranges);
   transcodeInProcess(device);
-  const assets = createAssetLoader({ basePath: "/assets", renderer: devices[device] });
+  const assets = createAssetLoader({
+    basePath: "/assets",
+    renderer: devices[device],
+    ...(texturePoolBytes === undefined ? {} : { texturePoolBytes }),
+  });
   await expect(assets.compressedTextures?.ready).resolves.toBeUndefined();
   const loader = (await assets.compressedTextures?.loader) as unknown as {
     workerConfig?: Record<string, boolean>;
   };
-  return { texture: await assets.texture("ocean-normal.png"), config: loader?.workerConfig };
+  return {
+    texture: await assets.texture("ocean-normal.png"),
+    config: loader?.workerConfig,
+    assets,
+  };
 }
 
 describe("compiled KTX2 on a device whose only block format is ETC2", () => {
@@ -136,6 +158,43 @@ describe("compiled KTX2 on a device whose only block format is ETC2", () => {
     expect(texture.colorSpace).toBe(control.colorSpace);
     expect(texture.flipY).toBe(control.flipY);
     expect(texture.premultiplyAlpha).toBe(control.premultiplyAlpha);
+  });
+
+  it("counts RGB_ETC2 levels at 8 bytes a block in the texture pool, so a level that fits is promoted", async () => {
+    // Resident 64 px tail: 343 blocks. The 128 px level adds 1024: 10 936 bytes at RGB_ETC2's 8 a
+    // block fit a 12 000-byte pool; counted at 16 (21 872) they would not, and the level never comes.
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const { texture, assets } = await load("etc2", NORMAL, true, 12_000);
+    // Node's three holds only the resident levels: the finest one's width is the resident extent.
+    const finest = () => (texture as CompressedTexture).image.width;
+    expect(texture.format).toBe(RGB_ETC2_Format);
+    expect(finest()).toBe(64);
+    const scene = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    scene.add(mesh);
+    scene.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    const show = () => {
+      clock += 101;
+      assets.updateTextureMips?.(scene, camera, 2048);
+    };
+    show();
+    await vi.waitFor(() => {
+      show();
+      expect(finest()).toBe(128);
+    });
+    // The level that arrived is Basis's own ETC1 transcode of it; the 256 px level does not fit.
+    const etc2 = await transcodeKtx2(NORMAL, BASIS.etc2);
+    const promoted = (texture as CompressedTexture).mipmaps[0]?.data;
+    expect(Array.from(promoted ?? [])).toEqual(Array.from(etc2.mipmaps[2]?.data ?? []));
+    for (let frame = 0; frame < 5; frame += 1) show();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(finest()).toBe(128);
+    assets.dispose();
   });
 
   it("keeps BC7 where the device reports BC", async () => {

@@ -902,7 +902,8 @@ extern "C" double tnw_web_device_limit(int field) {
  * host never requests one, so every device it creates is a core device (webgpu/bindings.cpp answers the
  * native shim the same way). 2 = `texture-compression-etc2`, answered for what the engine uploads rather
  * than for the device: 1 only when its block target is ETC2 RGBA (no BC on the device, as on an ARM GPU), so
- * KTX2Loader transcodes to the blocks the engine takes, and a BC device keeps BC7. Any other number names no
+ * KTX2Loader transcodes to blocks the engine takes (three's RGB_ETC2 for an opaque file, uploaded in its own
+ * 8-byte blocks, or RGBA_ETC2_EAC), and a BC device keeps BC7. Any other number names no
  * feature and answers 0.
  */
 extern "C" int tnw_web_device_feature(int which) {

@@ -487,7 +487,7 @@ void Renderer::uploadMaterialTexture(WGPUTexture destination, const Texture& tex
         generateMipmaps(destination, key.format, key.levels, key.array ? key.depth : 1);
 }
 
-// A compressed texture's levels [first, end): 4x4 blocks of 16 bytes, each level written at its block-rounded
+// A compressed texture's levels [first, end): 4x4 blocks of its format's size, each level written at its block-rounded
 // size, as WebGPU's copy rules ask. three uploads a CompressedTexture unflipped, and so does this.
 void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& texture, uint32_t levels, uint32_t mipBase) {
     const bool bc7 = texture.imageSource->mipmapFormat == kTextureBC7Format;
@@ -503,16 +503,17 @@ void Renderer::uploadCompressedLevels(WGPUTexture destination, const Texture& te
         if (mip.data.empty() || (level < 32 && (levels & (1u << level)) == 0)) continue;  // not resident, or not asked for
         const uint32_t blocksX = (mip.width + 3) / 4, blocksY = (mip.height + 3) / 4;
         const uint32_t expectedWidth = std::max(1u, texture.width >> level), expectedHeight = std::max(1u, texture.height >> level);
-        if (mip.width != expectedWidth || mip.height != expectedHeight || mip.data.size() != size_t(blocksX) * blocksY * 16)
+        const uint32_t blockBytes = compressedBlockBytes(texture.imageSource->mipmapFormat);
+        if (mip.width != expectedWidth || mip.height != expectedHeight || mip.data.size() != size_t(blocksX) * blocksY * blockBytes)
             throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: compressed level " + std::to_string(level) + " is " +
                                      std::to_string(mip.width) + "x" + std::to_string(mip.height) + ", " +
                                      std::to_string(mip.data.size()) + " bytes");
-        uploadCompressedRows(destination, mip, level - mipBase, 0, blocksY);
+        uploadCompressedRows(destination, mip, blockBytes, level - mipBase, 0, blocksY);
     }
 }
 
-bool Renderer::uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t level,
-                                    uint32_t firstRow, uint32_t rows, bool deferred) {
+bool Renderer::uploadCompressedRows(WGPUTexture destination, const TextureMipmap& mip, uint32_t blockBytes,
+                                    uint32_t level, uint32_t firstRow, uint32_t rows, bool deferred) {
     const uint32_t blocksX = (mip.width + 3) / 4;
     WGPUImageCopyTexture_Compat image = {};
     image.texture = destination;
@@ -520,7 +521,7 @@ bool Renderer::uploadCompressedRows(WGPUTexture destination, const TextureMipmap
     image.mipLevel = level;
     image.origin.y = firstRow * 4;
     WGPUTextureDataLayout_Compat layout = {};
-    layout.bytesPerRow = blocksX * 16;
+    layout.bytesPerRow = blocksX * blockBytes;
     layout.rowsPerImage = rows;
     const WGPUExtent3D extent = {blocksX * 4, rows * 4, 1};
     const uint8_t* pixels = mip.data.data() + size_t(firstRow) * layout.bytesPerRow;
@@ -715,7 +716,8 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
             for (uint32_t i = resident; i < mips.size(); ++i) {
                 const auto& mip = mips[i];
                 const uint32_t width = std::max(1u, texture.width >> i), height = std::max(1u, texture.height >> i);
-                const uint64_t bytes = ((uint64_t(width) + 3) / 4) * ((uint64_t(height) + 3) / 4) * 16;
+                const uint64_t bytes = ((uint64_t(width) + 3) / 4) * ((uint64_t(height) + 3) / 4) *
+                                       compressedBlockBytes(texture.imageSource->mipmapFormat);
                 if (mip.width != width || mip.height != height || mip.data.size() != bytes)
                     throw std::runtime_error("TN_NATIVE_TEXTURE_INVALID: invalid compressed payload at level " +
                                              std::to_string(i));
@@ -804,13 +806,15 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                 while (base > resident) {
                     const uint32_t level = base - 1;
                     const auto& mip = texture.mipmaps[level];
-                    const uint32_t rowBytes = ((mip.width + 3) / 4) * 16;
+                    const uint32_t blockBytes = compressedBlockBytes(texture.imageSource->mipmapFormat);
+                    const uint32_t rowBytes = ((mip.width + 3) / 4) * blockBytes;
                     const uint32_t totalRows = (mip.height + 3) / 4;
                     const uint32_t rows = rowsAllowed(totalRows - record.uploadRow, rowBytes);
                     if (rows == 0) break;
                     bool uploaded = false;
                     account([&] {
-                        uploaded = uploadCompressedRows(record.texture, mip, level - key.mipBase, record.uploadRow, rows, budgeted());
+                        uploaded = uploadCompressedRows(record.texture, mip, blockBytes, level - key.mipBase, record.uploadRow,
+                                                        rows, budgeted());
                     });
                     if (!uploaded) break;
                     record.uploadRow += rows;

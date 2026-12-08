@@ -93,14 +93,14 @@
         "entity": "wasm-ktx2-device",
         "component": "probe",
         "path": "format",
-        "equals": 37496,
+        "equals": 37492,
         "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
       },
       {
         "entity": "wasm-ktx2-device",
         "component": "probe",
         "path": "detailFormat",
-        "equals": 37496,
+        "equals": 37492,
         "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
       },
       {
@@ -126,6 +126,12 @@
       {
         "entity": "wasm-ktx2-device",
         "component": "probe",
+        "path": "truncated",
+        "equals": "refused"
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
         "path": "warned",
         "equals": false,
         "allowTrivial": "False from load; a KTX2 refusal or a streamed level the engine refuses during the steps turns it true."
@@ -134,7 +140,7 @@
         "entity": "wasm-ktx2-device",
         "component": "probe",
         "path": "normalFormat",
-        "equals": 37496,
+        "equals": 37492,
         "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
       },
       {

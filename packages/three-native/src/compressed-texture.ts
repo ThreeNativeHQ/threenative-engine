@@ -12,43 +12,6 @@ import {
 
 type EngineClass = new (...args: unknown[]) => object;
 
-/** three's `RGB_ETC2_Format`, which KTX2Loader picks for an opaque file on an ETC2 device. */
-const RGB_ETC2 = 37492;
-/** three's `RGBA_ETC2_EAC_Format`, the ETC2 block the engine uploads. */
-const RGBA_ETC2_EAC = 37496;
-/**
- * The EAC alpha half of an ETC2 RGBA block that reads 255 at every texel: base 255, multiplier 1, table 13,
- * every index 4 (a positive modifier, clamped to 255). Basis writes these 8 bytes for an opaque file's ETC2
- * RGBA transcode, whose other 8 bytes are its RGB_ETC2 block unchanged.
- */
-const OPAQUE_ALPHA = Uint8Array.of(0xff, 0x1d, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24);
-
-/**
- * An ETC2 level as the engine takes it, ETC2 RGBA. Its length says which block three gave: 16 bytes per
- * 4x4 block is ETC2 RGBA, sent as it is; 8 is RGB_ETC2, each block put behind an opaque alpha block, so the
- * texels are the same and the GPU holds 16 bytes per block, as a BC7 level does. Deciding per level covers
- * every way a level arrives: the constructor, a streamed level, and a chain rebuilt from `format`, which
- * reads the engine's ETC2 RGBA.
- */
-function etc2Level(data: ArrayLike<number>, width: number, height: number): ArrayLike<number> {
-  if (ArrayBuffer.isView(data) && !(data instanceof Uint8Array))
-    throw new TypeError(
-      `TN_BROWSER_TEXTURE_INVALID: an ETC2 level is bytes, not a ${data.constructor.name}.`,
-    );
-  const blocks = Math.ceil(width / 4) * Math.ceil(height / 4);
-  if (data.length === blocks * 16) return data;
-  if (data.length !== blocks * 8)
-    throw new TypeError(
-      `TN_BROWSER_TEXTURE_INVALID: a ${String(width)}x${String(height)} ETC2 level takes ${String(blocks * 8)} (RGB) or ${String(blocks * 16)} (RGBA) bytes, not ${String(data.length)}.`,
-    );
-  const out = new Uint8Array(blocks * 16);
-  for (let rgb = 0, at = 0; rgb < data.length; rgb += 8, at += 16) {
-    out.set(OPAQUE_ALPHA, at);
-    for (let byte = 0; byte < 8; byte += 1) out[at + 8 + byte] = data[rgb + byte] ?? 0;
-  }
-  return out;
-}
-
 /** One of three's `CompressedTexture.mipmaps`: a level's blocks, or null while it is not resident. */
 interface ICompressedLevel {
   data: ArrayLike<number> | null;
@@ -75,16 +38,13 @@ export function defineCompressedTexture(
   // Each CompressedTexture's `mipmaps`, and the `data` of each level the engine already holds.
   const levels = new WeakMap<object, ICompressedLevel[]>();
   const sent = new WeakMap<object, unknown[]>();
-  // Textures the engine holds as ETC2 RGBA, whatever ETC2 format three built them with.
-  const etc2 = new WeakSet<object>();
   /** Sends the levels whose `data` changed, coarse first: the engine keeps the finest resident level as the base. */
   const sendLevels = (texture: object): void => {
     const mipmaps = levels.get(texture) ?? [];
     const held = sent.get(texture) ?? [];
     for (let level = mipmaps.length - 1; level >= 0; level -= 1) {
-      const mip = mipmaps[level];
-      const data = mip?.data;
-      if (mip === undefined || data == null) {
+      const data = mipmaps[level]?.data;
+      if (data == null) {
         held[level] = undefined;
         continue;
       }
@@ -92,7 +52,7 @@ export function defineCompressedTexture(
       runtime.set(
         engineRef(texture) as IEngineRef,
         `mipmaps.${String(level)}.data`,
-        crossing(etc2.has(texture) ? etc2Level(data, mip.width, mip.height) : data),
+        crossing(data),
       );
       held[level] = data;
     }
@@ -101,10 +61,10 @@ export function defineCompressedTexture(
 
   /**
    * three's CompressedTexture(mipmaps, width, height, format) over the engine's (PRD-867): BC7
-   * (`RGBA_BPTC_Format`) or ETC2 RGBA (`RGBA_ETC2_EAC_Format`) levels, finest first. Opaque ETC2
-   * (`RGB_ETC2_Format`) becomes ETC2 RGBA level by level as it crosses (etc2Level); three's `mipmaps` keep
-   * their own blocks, and `format` then reads the engine's ETC2 RGBA. A level whose `data` is null is not resident yet: set
-   * it and `needsUpdate`, and that level alone goes up, as a stream does.
+   * (`RGBA_BPTC_Format`), ETC2 RGB (`RGB_ETC2_Format`) or ETC2 RGBA (`RGBA_ETC2_EAC_Format`) levels,
+   * finest first, each uploaded in its own format; the engine refuses a level of another size. A level
+   * whose `data` is null is not resident yet: set it and `needsUpdate`, and that level alone goes up, as
+   * a stream does.
    */
   function CompressedTexture(
     this: unknown,
@@ -115,10 +75,9 @@ export function defineCompressedTexture(
   ) {
     const texture = Reflect.construct(
       Base,
-      [mipmaps.length, width, height, format === RGB_ETC2 ? RGBA_ETC2_EAC : format],
+      [mipmaps.length, width, height, format],
       new.target ?? CompressedTexture,
     ) as object;
-    if (format === RGB_ETC2 || format === RGBA_ETC2_EAC) etc2.add(texture);
     levels.set(texture, mipmaps);
     sendLevels(texture);
     return texture;

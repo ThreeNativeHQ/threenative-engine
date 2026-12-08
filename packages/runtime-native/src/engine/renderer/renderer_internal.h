@@ -101,9 +101,14 @@ inline WGPUTextureFormat rgbaTextureFormat(const Texture& texture) {
 
 inline WGPUTextureFormat textureFormat(const Texture& texture) {
     if (texture.compressed())
-        return texture.imageSource->mipmapFormat == kTextureBC7Format
-                   ? (texture.isSRGB() ? WGPUTextureFormat_BC7RGBAUnormSrgb : WGPUTextureFormat_BC7RGBAUnorm)
-                   : (texture.isSRGB() ? WGPUTextureFormat_ETC2RGBA8UnormSrgb : WGPUTextureFormat_ETC2RGBA8Unorm);
+        switch (texture.imageSource->mipmapFormat) {
+            case kTextureBC7Format:
+                return texture.isSRGB() ? WGPUTextureFormat_BC7RGBAUnormSrgb : WGPUTextureFormat_BC7RGBAUnorm;
+            case kTextureETC2RGBFormat:
+                return texture.isSRGB() ? WGPUTextureFormat_ETC2RGB8UnormSrgb : WGPUTextureFormat_ETC2RGB8Unorm;
+            default:
+                return texture.isSRGB() ? WGPUTextureFormat_ETC2RGBA8UnormSrgb : WGPUTextureFormat_ETC2RGBA8Unorm;
+        }
     return rgbaTextureFormat(texture);
 }
 

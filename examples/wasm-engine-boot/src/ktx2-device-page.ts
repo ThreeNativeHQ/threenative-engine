@@ -2,13 +2,15 @@
  * A compiled KTX2 texture through core's asset loader on the Wasm engine, by the block format the GPU
  * has. `?compression=etc2` hides `texture-compression-bc` from the adapter and the device before the
  * engine asks for them, so a GPU with ETC2 takes the shape of an ARM GPU (a Chromebook): ETC2 and ASTC,
- * no BC. That arm must draw the texture as ETC2 blocks; the plain arm keeps BC7. `?compression=none`
+ * no BC. That arm must draw the texture as ETC2 blocks, opaque files in three's own RGB_ETC2; the plain arm keeps BC7. `?compression=none`
  * hides every block format, a device WebGPU does not allow, and must refuse by name. Hidden features on
  * another GPU, not a Chromebook.
  */
 import { createAssetLoader } from "@threenative/core";
 import {
-  type CompressedTexture,
+  CompressedTexture,
+  RGBA_BPTC_Format,
+  RGBA_ETC2_EAC_Format,
   RenderTarget,
   RepeatWrapping,
   type Texture,
@@ -26,11 +28,11 @@ import {
   Scene,
   WebGPURenderer,
 } from "three/webgpu";
-// A detailed 64 px UASTC texture with seven levels, shown to the visual judge in both arms.
-import detailKtx2 from "../../../packages/core/__tests__/fixtures/compressed-upload.ktx2?url&no-inline";
 // A 512 px linear normal map, 140 KB: its 512, 256 and 128 px levels lie past core's first 8 KB read,
 // so they arrive by range as the camera asks for them (core's streamed path).
-import normalKtx2 from "./bumps-normal-512.ktx2?url&no-inline";
+import normalKtx2 from "../../../packages/core/__tests__/fixtures/bumps-normal-512.ktx2?url&no-inline";
+// A detailed 64 px UASTC texture with seven levels, shown to the visual judge in both arms.
+import detailKtx2 from "../../../packages/core/__tests__/fixtures/compressed-upload.ktx2?url&no-inline";
 // Served as a file: core recognises compiled output by its `.ktx2` extension, not a data URL.
 import redKtx2 from "./red-etc1s.ktx2?url&no-inline";
 
@@ -61,6 +63,7 @@ const probe = {
   normalLevels: 0,
   normalFinest: -1,
   normalStreamed: false,
+  truncated: "",
   warned: false,
   warnings: [] as string[],
 };
@@ -197,6 +200,22 @@ try {
   probe.pixel = [r, g, b, a].join(",");
   // Each GPU rounds its block decode its own way (NVIDIA BC7 251, Intel 250): red is the claim.
   probe.red = r >= 240 && g <= 8 && b <= 8 && a === 255;
+  // A level cut to half its size (ETC2 RGBA cut to an RGB_ETC2 level's length) is refused, never reread.
+  try {
+    new CompressedTexture(
+      [{ data: new Uint8Array(8), width: 4, height: 4 }],
+      4,
+      4,
+      probe.deviceEtc2 ? RGBA_ETC2_EAC_Format : RGBA_BPTC_Format,
+    );
+    probe.truncated = "accepted";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    probe.truncated =
+      /TN_NATIVE_TEXTURE_INVALID: compressed level 0 \(4x4\) takes 16 bytes, not 8/u.test(message)
+        ? "refused"
+        : message;
+  }
   // On screen for the screenshot. Left: the detail texture, its left half magnified and its right half
   // minified onto its mips. Right: the streamed normal map, drawn as colour.
   const detail = await assets.texture(detailKtx2, { wrap: RepeatWrapping });

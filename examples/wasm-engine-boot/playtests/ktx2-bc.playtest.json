@@ -119,6 +119,12 @@
       {
         "entity": "wasm-ktx2-device",
         "component": "probe",
+        "path": "truncated",
+        "equals": "refused"
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
         "path": "warned",
         "equals": false,
         "allowTrivial": "False from load; a KTX2 refusal or a streamed level the engine refuses during the steps turns it true."
