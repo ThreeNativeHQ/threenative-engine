@@ -1333,7 +1333,12 @@ function wrapRenderer(
       setTimestampTracking();
     },
     compute: (node, span) => {
-      if (kind !== "webgpu") throw new Error(`compute is unavailable on the ${kind} renderer.`);
+      // Classic WebGLRenderer has no compute. three's WebGPURenderer runs on WebGL2 by itself, so
+      // this is reached only when the game opts out of WebGPU or WebGPU failed to start.
+      if (kind !== "webgpu")
+        throw new Error(
+          `TN_COMPUTE_UNAVAILABLE: compute needs WebGPU, but the ${kind} renderer is running. Remove renderer.preferWebGPU: false, or read TN_RENDERER_FALLBACK for why WebGPU failed to start.`,
+        );
       if (typeof raw.compute !== "function")
         throw new Error("webgpu renderer does not expose compute().");
       // As a standalone draw: a caller that does not manage frames with beginFrame() gets one
