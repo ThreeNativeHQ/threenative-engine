@@ -121,7 +121,7 @@ function playtest(cwd: string, serverCommand: string, log: string): Promise<stri
 async function hostStatuses(page: string): Promise<Record<"file" | "iframe", string | null>> {
   const { chromium } = createRequire(path.join(REPO, "packages/playtest/package.json"))(
     "playwright",
-  ) as typeof import("playwright");
+  ) as typeof import("@playwright/test");
   // The playtests' own WebGPU launch on a private display: headless Chromium has no adapter here,
   // so it would take the Three.js fallback and never load the engine Wasm this probe is about.
   const display = await provideDisplay();
@@ -141,7 +141,7 @@ async function hostStatuses(page: string): Promise<Record<"file" | "iframe", str
     );
   });
   await new Promise<void>((resolve) => host.listen(0, "localhost", () => resolve()));
-  const statusOf = async (frame: import("playwright").Frame): Promise<string | null> => {
+  const statusOf = async (frame: import("@playwright/test").Frame): Promise<string | null> => {
     await frame
       .waitForFunction(
         () => document.getElementById("tn-status")?.textContent?.startsWith("Starting") !== true,

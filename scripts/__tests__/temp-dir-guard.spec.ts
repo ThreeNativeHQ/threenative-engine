@@ -124,6 +124,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The native half of that gate, for the same reason: the scaffold it builds is the artifact an operator reads after the run.",
   ],
   [
+    "scripts/engine-page-gate.ts",
+    "The single-page gate keeps its --out root: engine-page-gate.json and the playtest logs in it are the artifact an operator reads after the run.",
+  ],
+  [
     "scripts/verify-template-playtests.ts",
     "The production template playtest gate owns its cleanup.",
   ],
