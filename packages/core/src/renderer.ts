@@ -180,6 +180,15 @@ export interface IGpuFrameSample extends Partial<IGpuFrameSplit> {
   readonly ms: number;
 }
 
+/** A renderer's shadow-map settings, as three's `WebGPURenderer` and `WebGLRenderer` both carry them. */
+export interface IRendererShadowMap {
+  enabled: boolean;
+  /** A three shadow-map type constant (`PCFShadowMap`, `PCFSoftShadowMap`, `VSMShadowMap`, …). */
+  type: number;
+  autoUpdate?: boolean;
+  needsUpdate?: boolean;
+}
+
 export interface IRendererLike {
   readonly domElement: HTMLCanvasElement;
   readonly kind: RendererKind;
@@ -191,6 +200,14 @@ export interface IRendererLike {
    * because a game that cannot count its own draws cannot apply a draw-count lever on evidence.
    */
   get info(): unknown;
+  /**
+   * The underlying renderer's own shadow-map settings, the live object: `ctx.renderer.shadowMap.enabled = true`
+   * is the same write as on the raw renderer, so a `setupLighting(scene, renderer: { shadowMap })` in a game's
+   * render source takes `ctx.renderer` without a cast through `.raw`.
+   *
+   * Throws when the running renderer has none, the same fail-closed shape as `info`.
+   */
+  get shadowMap(): IRendererShadowMap;
   /**
    * Builds and compiles a scene's pipelines before anything draws it.
    *
@@ -1202,6 +1219,12 @@ function wrapRenderer(
         throw new Error(`info is unavailable on the ${kind} renderer.`);
       return info;
     },
+    get shadowMap() {
+      const shadowMap = (raw as { shadowMap?: IRendererShadowMap }).shadowMap;
+      if (shadowMap === undefined || shadowMap === null)
+        throw new Error(`shadowMap is unavailable on the ${kind} renderer.`);
+      return shadowMap;
+    },
     compileAsync: async (scene, camera, targetScene) => {
       if (disposed) return;
       // Before the compile, never after: three builds a pipeline from `alphaToCoverage` and
@@ -1557,6 +1580,8 @@ function wrapRenderer(
       }
     },
     render: (scene, camera) => {
+      // A renderer released for its replacement (a hot update) draws nothing rather than throwing every frame.
+      if (disposed) return;
       const gate = frameGate();
       worldDeclined = gate?.decline(performance.now()) === true;
       if (worldDeclined) return;
@@ -2162,7 +2187,71 @@ function newPageCanvas(): HTMLCanvasElement {
   return page.createElement("canvas");
 }
 
+/**
+ * One renderer this page started and has not released. The Wasm engine drives one renderer per page,
+ * so a hot update whose old game had not let go of it yet (its start still awaiting `init()`, or an
+ * entry module that started a second game without stopping the first) threw TN_WASM_RENDERER_SINGLE
+ * and blanked the preview. The next start releases these instead (PRD-973).
+ */
+interface ILiveRenderer {
+  /** Settles when the `createRenderer` call that owns this entry returned or threw. */
+  readonly ready: Promise<void>;
+  /** The instance to release: the raw renderer while it starts, the wrapped one once returned. */
+  target: { dispose?(): void } | undefined;
+}
+const liveRenderers = new Set<ILiveRenderer>();
+
+/**
+ * Waits for every other start in flight to settle, then releases what this page still holds. True
+ * when there was another renderer at all, released here or by its own aborted start meanwhile.
+ */
+async function releaseStaleRenderers(
+  self: ILiveRenderer,
+  report: (line: string) => void,
+): Promise<boolean> {
+  const stale = [...liveRenderers].filter((live) => live !== self);
+  await Promise.all(stale.map((live) => live.ready));
+  let released = 0;
+  for (const live of stale) {
+    if (!liveRenderers.delete(live)) continue;
+    released += 1;
+    try {
+      live.target?.dispose?.();
+    } catch {
+      // A renderer that refuses to release still gave up its slot or never had one; the retry tells.
+    }
+  }
+  if (released > 0)
+    report(
+      `TN_RENDERER_REPLACED: released ${released} renderer(s) this page still held (a hot update, or a second start without stop()), so this start could take the Wasm engine's one renderer slot.`,
+    );
+  return stale.length > 0;
+}
+
 export async function createRenderer(options: IRendererOptions = {}): Promise<IRendererLike> {
+  let settle: () => void = () => undefined;
+  const live: ILiveRenderer = {
+    ready: new Promise<void>((resolve) => {
+      settle = resolve;
+    }),
+    target: undefined,
+  };
+  try {
+    const renderer = await openRenderer(options, live);
+    live.target = renderer;
+    return renderer;
+  } catch (error) {
+    liveRenderers.delete(live);
+    throw error;
+  } finally {
+    settle();
+  }
+}
+
+async function openRenderer(
+  options: IRendererOptions,
+  live: ILiveRenderer,
+): Promise<IRendererLike> {
   const source = options.source;
   const gpuTimestampFrameInterval =
     options.gpuTimestampFrameInterval ?? DEFAULT_GPU_TIMESTAMP_FRAME_INTERVAL;
@@ -2215,6 +2304,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   // The instance the WebGPU attempt built, held outside the try: a start that failed in `init()`
   // keeps it, and a facade that failed still holds the page's one renderer slot until it is released.
   let opening: RendererInstance | undefined;
+  let replacedStale = false;
 
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
@@ -2285,6 +2375,8 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
           });
       const instance = raw as RendererInstance;
       opening = instance;
+      live.target = instance;
+      liveRenderers.add(live);
       await instance.init?.();
       const webglFallback = isWebGLFallbackRenderer(instance);
       // A game that sets `toneMapping` on the renderer later (WorldEnvironment, Daylight) replaces this.
@@ -2327,6 +2419,17 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       } catch {
         // A half-started renderer may refuse to release; the fallback still has to be built.
       }
+      liveRenderers.delete(live);
+      const message = error instanceof Error ? error.message : String(error);
+      // The slot is held by a renderer this page started earlier and never released: release it
+      // and build again, once. A slot held by something this page cannot see still throws.
+      if (message.startsWith("TN_WASM_RENDERER_SINGLE") && !replacedStale) {
+        replacedStale = true;
+        if (await releaseStaleRenderers(live, report)) {
+          attempt -= 1;
+          continue;
+        }
+      }
       // The engine names its own refusals: a TN_WASM_, TN_NATIVE_ or TN_ABI_ code is a fault in the
       // game's own code or its install (a background it cannot draw, a facade and Wasm engine from
       // two builds), and reporting it as a device without WebGPU hides the fix. A device that cannot
@@ -2336,7 +2439,6 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       // content faults they are.
       // TN_WASM_DEVICE_ERROR is a validation fault, except when it names GPU memory running out:
       // that is the device's state, not the game's code, and the fallback (or a retry) is for it.
-      const message = error instanceof Error ? error.message : String(error);
       const deviceFault = /^TN_WASM_(?:DEVICE_LOST|DEVICE|ADAPTER|SURFACE|INIT):/u;
       const outOfMemory = GPU_MEMORY_EXHAUSTED.test(message);
       if (/^TN_(?:WASM|NATIVE|ABI)_/u.test(message) && !deviceFault.test(message) && !outOfMemory)
@@ -2411,6 +2513,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   const stopResize = resizing.stop;
   const dispose = renderer.dispose;
   renderer.dispose = () => {
+    liveRenderers.delete(live);
     stopResize();
     dispose();
   };

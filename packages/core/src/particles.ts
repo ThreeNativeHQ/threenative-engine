@@ -20,6 +20,8 @@ import type { IComputeDriven } from "./compute-driven.js";
 import { GPUReadback } from "./gpu-readback.js";
 import type { IBudgetCandidate } from "./particle-significance.js";
 import type { IRendererLike } from "./renderer.js";
+import { reportMarkerOnce } from "./report-once.js";
+import { softCircleDataTexture } from "./textures.js";
 
 /** A slot that was never spawned: far enough in the past that every age reads as "dead". */
 const DEAD_BIRTH = -1e6;
@@ -87,6 +89,16 @@ interface IGPUParticles3DBaseOptions {
    * @constraint Must be a positive integer; paused emitters do not measure.
    */
   readonly boundsEveryFrames?: number;
+  /**
+   * Draw each particle as a soft round sprite (`softCircleDataTexture` pixel data) instead of a flat quad.
+   * Unset, it applies only to a material with no `map`, `alphaMap`, `colorNode` or `opacityNode`, which
+   * would otherwise draw every particle as an opaque square: it sets that material's `map` and makes it
+   * transparent, and prints `TN_PARTICLES_SOFT_SPRITE` once. `false` keeps the material exactly as given;
+   * `{ size, hardness }` names the sprite's pixel edge and core (defaults 64 and 0.25). A `map` always wins.
+   * @situation Keep smoke, dust or spark particles from rendering as opaque squares.
+   * @constraint `size` is a positive integer and `hardness` is in [0, 1]; a material's own map is never replaced.
+   */
+  readonly softSprite?: boolean | { readonly size?: number; readonly hardness?: number };
 }
 
 /** The closed-form tier: every particle is a function of time, `start` seeds the buffers. */
@@ -227,6 +239,8 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
   #spawned = 0;
   #recycledLive = 0;
   #warned = false;
+  /** Bursts asked for before a renderer was attached; `attachRenderer` emits them. Capped at `amount` requests. */
+  #queued: IEmitParticleRequest[] = [];
   /** Recent requests: wall-clock second, first ring sequence number, count. Pruned past `lifetime`. */
   #log: { at: number; first: number; count: number }[] = [];
   readonly #boundsOverride: Box3 | undefined;
@@ -312,6 +326,7 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
     )
       throw new Error("GPUParticles3D.bounds must be a finite, non-empty Box3.");
     super(options.material);
+    applySoftSprite(options.material, options.softSprite);
     // Separate authored visibility from culling so a game hide while culled survives recovery.
     Object.defineProperty(this, "visible", {
       configurable: true,
@@ -449,6 +464,9 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
     if (this.#renderer === renderer) return;
     this.#renderer = renderer;
     this.#runStart(renderer);
+    const queued = this.#queued;
+    this.#queued = [];
+    for (const request of queued) this.emitParticle(request);
   }
 
   /** The override or newest landed local bounds; absent until a valid sample lands. */
@@ -482,7 +500,10 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
     simulatedSeconds?: number,
   ): void {
     if (this.#released || !this.emitting) return;
-    if (renderer === undefined) throw new Error("GPUParticles3D is not attached to a renderer.");
+    if (renderer === undefined) {
+      reportUnattached();
+      return;
+    }
     let readback = this.#readback;
     if (readback !== undefined && readback.stats.lands !== this.#lands) {
       this.#lands = readback.stats.lands;
@@ -561,11 +582,16 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
     if (this.#released) throw new Error("GPUParticles3D cannot emit after release.");
     if (this.#spawn === undefined)
       throw new Error("GPUParticles3D.emitParticle requires a spawn kernel.");
-    if (this.#renderer === undefined)
-      throw new Error("GPUParticles3D is not attached to a renderer.");
     const asked = request.count ?? 1;
     if (!Number.isInteger(asked) || asked < 0)
       throw new Error("GPUParticles3D.emitParticle count must be a non-negative integer.");
+    if (this.#renderer === undefined) {
+      reportUnattached();
+      // ponytail: oldest dropped past `amount` requests; the ring would have overwritten them anyway.
+      if (this.#queued.length >= this.amount) this.#queued.shift();
+      this.#queued.push({ ...request });
+      return;
+    }
     const { request: uniforms } = this.#spawn;
     setVector(uniforms.origin, "origin", request.origin);
     setVector(uniforms.direction, "direction", request.direction);
@@ -612,6 +638,7 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
   detach(): void {
     if (this.#released) return;
     this.#renderer = undefined;
+    this.#queued = [];
     this.#start?.dispose();
     this.#process.dispose();
     if (this.#spawn !== undefined) {
@@ -654,4 +681,39 @@ export class GPUParticles3D extends Sprite implements IComputeDriven {
   }
 
   #onRemoved = (): void => this.detach();
+}
+
+function reportUnattached(): void {
+  reportMarkerOnce(
+    "TN_PARTICLES_UNATTACHED",
+    "GPUParticles3D ran before a renderer was attached; it draws nothing and queues its bursts until attachRenderer(ctx.renderer) (a game scene attaches it when the emitter is added).",
+  );
+}
+
+let sharedSoftSprite: ReturnType<typeof softCircleDataTexture> | undefined;
+let softSpriteReported = false;
+
+/** The `softSprite` option: a soft round alpha map on a material that has none (PRD-973). */
+function applySoftSprite(
+  material: SpriteNodeMaterial,
+  option: IGPUParticles3DBaseOptions["softSprite"],
+): void {
+  if (option === false || material.map != null) return;
+  if (
+    option === undefined &&
+    (material.alphaMap != null || material.colorNode != null || material.opacityNode != null)
+  )
+    return;
+  const shape = typeof option === "object" ? option : {};
+  if (shape.size === undefined && shape.hardness === undefined) {
+    sharedSoftSprite ??= softCircleDataTexture();
+    material.map = sharedSoftSprite;
+  } else material.map = softCircleDataTexture(shape.size, shape.hardness);
+  material.transparent = true;
+  material.needsUpdate = true;
+  if (option !== undefined || softSpriteReported) return;
+  softSpriteReported = true;
+  console.info(
+    "TN_PARTICLES_SOFT_SPRITE: a GPUParticles3D material had no map, alphaMap, colorNode or opacityNode, so it draws a soft round sprite (softCircleDataTexture 64 px, hardness 0.25, transparent) instead of opaque squares. Override: softSprite: false, or give the material a map.",
+  );
 }

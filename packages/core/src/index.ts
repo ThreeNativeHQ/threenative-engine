@@ -1801,6 +1801,38 @@ export type { IWaterReflectionOptions, IWaterSurfaceOptions } from "./water-surf
  */
 export { softCircleDataTexture } from "./textures.js";
 /**
+ * Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config,
+ * and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first
+ * and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.
+ * @situation configure sky, fog, sun, hemisphere light, IBL, exposure and post processing in one place
+ * @situation stop several look files from fighting over scene.fog, scene.background or exposure
+ * @situation set a foggy sky colour and a shadow-casting sun for a level
+ * @constraint every colour, density, intensity, position and exposure comes from the config; an omitted key leaves that part of the scene untouched
+ * @constraint fog colours take any three `ColorRepresentation`; a height fog is the game's own TSL node, passed as `fogNode`
+ * @constraint exposure is set once: with `world`, put it in `world.options`; an invalid value throws before the scene changes
+ * @override `world.options` is every `IWorldEnvironmentOptions` field; `dispose()` on the handle restores the earlier scene values
+ * @example const env = applyEnvironment(ctx.scene, ctx.renderer, { background: sky, fog: { color: "#9fb4c8", density: 0.01 }, sun: { color: 0xfff1d6, intensity: 3, position: { x: 30, y: 50, z: 10 }, castShadow: true }, hemisphere: { skyColor: "#bcd", groundColor: "#432", intensity: 0.4 } });
+ */
+export { applyEnvironment } from "./look/environment-preset.js";
+export type {
+  EnvironmentFog,
+  IEnvironmentConfig,
+  IEnvironmentHandle,
+  IEnvironmentHemisphere,
+  IEnvironmentSun,
+  IEnvironmentVector,
+} from "./look/environment-preset.js";
+/**
+ * Write box-projected UVs on a geometry so a cliff's or rock's vertical faces sample a texture at the same density
+ * as its top, instead of stretching one planar projection down the wall.
+ * @situation stop a texture or caustic from stretching down vertical rock, cliff or wall faces
+ * @situation texture a generated rock or cliff mesh that has no UVs
+ * @constraint scale is UV units per metre, finite and greater than 0; a geometry without normals gets computed vertex normals
+ * @constraint projects in the geometry's own axes, per vertex: smooth-shaded corners blend between two projections
+ * @example applyTriplanarUvs(cliff.geometry, 0.25); // 4 m per texture repeat on every face
+ */
+export { applyTriplanarUvs } from "./look/environment-preset.js";
+/**
  * Pool travelling bullet-streak meshes for hitscan shots.
  * @situation show where a hitscan round went
  * @situation show each round a weapon fires, one tracer per trigger press
@@ -2025,7 +2057,7 @@ export type { ITweenOptions, ScheduleHandle } from "./schedule.js";
  * @example ctx.beforeRender(() => packBatches()); // cleared on scene change and stop, like ctx.afterPhysics
  */
 export { Scene } from "./scene.js";
-export type { ICtx, SceneFrame } from "./scene.js";
+export type { ICtx, SceneContext, SceneFrame } from "./scene.js";
 /**
  * Advance a game-owned non-uniform sprite atlas on the fixed step.
  * @situation play an animated pickup or sprite-sheet effect

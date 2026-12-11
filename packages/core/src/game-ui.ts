@@ -9,7 +9,7 @@ import {
 import { type IUiStatePublisher, onUiIntent, publishUiState } from "./ui-state.js";
 
 /** The slice of the boot state the UI seam reads and writes. */
-export type IGameUiState<TState extends Record<string, unknown>> = Pick<
+export type IGameUiState<TState extends object> = Pick<
   IBootState<TState, unknown>,
   "state" | "uiBridge" | "uiReady" | "uiRevealed"
 >;
@@ -26,9 +26,7 @@ export interface IGameUiSeam {
   postStartup(): void;
 }
 
-export function createGameUi<TState extends Record<string, unknown>>(
-  boot: IGameUiState<TState>,
-): IGameUiSeam {
+export function createGameUi<TState extends object>(boot: IGameUiState<TState>): IGameUiSeam {
   let publisher: IUiStatePublisher | undefined;
 
   const postStartup = (): void => {

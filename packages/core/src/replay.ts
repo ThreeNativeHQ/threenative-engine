@@ -83,10 +83,9 @@ function dispatchPointer(previous: Pointer, next: Pointer, target: EventTarget):
   return next;
 }
 type ReplayPublic = { readonly recording: Recording | undefined; readonly runId: symbol };
-export function replay<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
->(options: IReplayOptions = {}): IGamePluginHooks<TState, TPhysics> & ReplayPublic {
+export function replay<TState extends object = Record<string, unknown>, TPhysics = undefined>(
+  options: IReplayOptions = {},
+): IGamePluginHooks<TState, TPhysics> & ReplayPublic {
   const runId = Symbol("replay");
   const portable = options.portable === true;
   const samples: Array<Recording["input"][number]> = [];
