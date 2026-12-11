@@ -11,11 +11,12 @@ import { TouchControls, clampStickDelta } from "../src/TouchControls.js";
 import { UiLayer } from "../src/UiLayer.js";
 import { LoadingOverlay } from "../src/layout.js";
 
-const touch = vi.hoisted(() => ({ available: false }));
-vi.mock("@threenative/core/ui-layer", async (original) => ({
-  ...(await original<typeof import("@threenative/core/ui-layer")>()),
-  isTouchscreenAvailable: () => touch.available,
-}));
+/** The touch points `TouchControls` reads; each test sets it before rendering. */
+const touch = {
+  set available(value: boolean) {
+    vi.stubGlobal("navigator", { maxTouchPoints: value ? 5 : 0 });
+  },
+};
 
 async function flush(): Promise<void> {
   await act(async () => {
@@ -98,7 +99,7 @@ describe("LoadingOverlay", () => {
 describe("TouchControls", () => {
   afterEach(() => {
     Reflect.deleteProperty(globalThis, "document");
-    touch.available = false;
+    vi.unstubAllGlobals();
   });
 
   const stickOf = (renderer: ReactTestRenderer) =>
@@ -114,6 +115,7 @@ describe("TouchControls", () => {
   });
 
   it("shows itself on a touchscreen only, with alwaysShow and enabled as the overrides", async () => {
+    touch.available = false;
     setup({ loaded: 1 });
     expect((await mount(createElement(TouchControls))).toJSON()).toBeNull();
     expect(

@@ -103,7 +103,7 @@ export { LoadingOverlay } from "./layout.js";
  * @situation play a desktop game on a touchscreen
  * @alias virtual joystick
  * @alias touch controls
- * @constraint shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI
+ * @constraint shown only when navigator.maxTouchPoints is above 0; every control carries data-tn-interactive so native hosts route its touches to the UI
  * @constraint the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }
  * @override alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere
  * @example <TouchControls stick={{ intent: "move" }} buttons={[{ intent: "jump", label: "Jump" }]} />

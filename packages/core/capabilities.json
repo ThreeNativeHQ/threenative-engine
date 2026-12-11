@@ -8332,22 +8332,6 @@
     },
     {
       "aliases": [],
-      "constraints": [
-        "reads the same platform snapshot as the game; a desktop with a touch panel reports true"
-      ],
-      "example": "if (isTouchscreenAvailable()) showStick();",
-      "importPath": "@threenative/core/ui-layer",
-      "kind": "function",
-      "overrides": [],
-      "package": "@threenative/core",
-      "signature": "export function isTouchscreenAvailable(): boolean { … }",
-      "situations": ["show on-screen touch controls on a phone and hide them on a desktop"],
-      "summary": "Whether the device the UI runs on has a touchscreen, for a UI that shows touch controls only there.",
-      "supersedes": [],
-      "symbol": "isTouchscreenAvailable"
-    },
-    {
-      "aliases": [],
       "constraints": ["prefer game.ui.onIntent, which connects the bridge for you"],
       "example": "onUiIntent(bridge, (intent) => { if (intent === \"restart\") game.goto(\"Play\"); });",
       "importPath": "@threenative/core/ui-layer",
@@ -18952,7 +18936,7 @@
     {
       "aliases": ["virtual joystick", "touch controls"],
       "constraints": [
-        "shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "shown only when navigator.maxTouchPoints is above 0; every control carries data-tn-interactive so native hosts route its touches to the UI",
         "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
       ],
       "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",
@@ -19080,7 +19064,7 @@
     {
       "aliases": ["virtual joystick", "touch controls"],
       "constraints": [
-        "shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "shown only when navigator.maxTouchPoints is above 0; every control carries data-tn-interactive so native hosts route its touches to the UI",
         "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
       ],
       "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",

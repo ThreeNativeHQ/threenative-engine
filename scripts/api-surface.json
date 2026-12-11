@@ -117,7 +117,6 @@
         "@threenative/core/spells#SpellLights": "export class SpellLights { … }",
         "@threenative/core/spells#SpellWorld": "export class SpellWorld implements ICastEnvironment { … }",
         "@threenative/core/ui-layer#connectUiBridge": "export function connectUiBridge(options: IConnectOptions): IUiBridge { … }",
-        "@threenative/core/ui-layer#isTouchscreenAvailable": "export function isTouchscreenAvailable(): boolean { … }",
         "@threenative/core/ui-layer#onUiIntent": "export function onUiIntent( bridge: IUiBridge, listener: (intent: string, payload: unknown) => void, ): () => void { … }",
         "@threenative/core/ui-layer#publishHitRegions": "export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry { … }",
         "@threenative/core/ui-layer#publishUiState": "export function publishUiState<T>( bridge: IUiBridge, store: IPublishableStore<T>, options: IPublishOptions = { … }",

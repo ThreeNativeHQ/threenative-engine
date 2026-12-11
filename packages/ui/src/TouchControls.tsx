@@ -1,4 +1,3 @@
-import { isTouchscreenAvailable } from "@threenative/core/ui-layer";
 import {
   type CSSProperties,
   type ReactNode,
@@ -42,6 +41,16 @@ interface IStickOrigin {
   readonly radius: number;
 }
 
+/**
+ * Whether the realm the UI renders in has a touchscreen. Read here rather than imported from core:
+ * core's platform module shares a build chunk with the `__THREENATIVE__` dev global, and a UI import
+ * of it carries that literal into every game's production bundle (`scripts/check-core-boundary.ts`).
+ */
+function touchscreenAvailable(): boolean {
+  const points = (globalThis.navigator as { maxTouchPoints?: unknown } | undefined)?.maxTouchPoints;
+  return typeof points === "number" && points > 0;
+}
+
 const STICK_SIZE = 128;
 const BUTTON_SIZE = 72;
 const EDGE = 24;
@@ -83,7 +92,7 @@ export function TouchControls({
   const send = useUiIntent();
   const origin = useRef<IStickOrigin | undefined>(undefined);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
-  if (!enabled || !(alwaysShow || isTouchscreenAvailable())) return null;
+  if (!enabled || !(alwaysShow || touchscreenAvailable())) return null;
 
   const move = (x: number, y: number) => {
     if (stick === false) return;
