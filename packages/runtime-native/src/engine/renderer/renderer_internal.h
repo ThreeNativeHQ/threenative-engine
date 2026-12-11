@@ -663,6 +663,7 @@ struct Renderer::FrameJob {
     WGPURenderPipeline pageClear = nullptr;
     CameraState camera;
     LightState lights;
+    bool holdOutput = false;
     WGPUTextureView presentTarget = nullptr;
     WGPUTextureFormat presentFormat = WGPUTextureFormat_Undefined;
     bool timed = false;

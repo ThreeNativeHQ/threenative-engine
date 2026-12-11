@@ -1735,7 +1735,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         return wgpuDeviceCreateCommandEncoder(device_, &next);
     };
     const double postStarted = meterStart(cpuMetered_);
-    if (postEffects_) {
+    if (postEffects_ && !job.holdOutput) {
         // three's Info counts each fullscreen effect pass as one draw of one triangle, like the output pass below.
         postEffects_->setHost(lateTraa_ ? PostEffects::HostPass([this](WGPUCommandEncoder resolveEncoder, WGPUTexture beauty,
                                                                      WGPUTextureView beautyView, WGPUTexture output,
@@ -1754,7 +1754,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         lastFrame_.triangles += effectPasses;
     }
     encoder = recordSampledTargets(encoder);
-    if (!sceneOnly_ && (writesOutput_ || presentTarget)) outputPass(encoder, presentTarget, presentFormat);
+    if (!job.holdOutput && !sceneOnly_ && (writesOutput_ || presentTarget)) outputPass(encoder, presentTarget, presentFormat);
     addCpuStage(CpuPost, postStarted);
     const auto segments = passTimer_->segments;
     const auto passInfo = passTimer_->passes;

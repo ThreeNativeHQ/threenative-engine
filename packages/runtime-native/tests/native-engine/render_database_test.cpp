@@ -1176,6 +1176,20 @@ void postSurvivesOverlay() {
         overlay();
         CHECK(world() == posted);
     }
+    // A tier switch changes both the post graph and the scene pipeline. Keep the old picture
+    // while the new sample count compiles, then present the complete replacement.
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    renderer.setSampleCount(4);
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.75)));
+    CHECK(world() == posted);
+    bool replaced = false;
+    for (int i = 0; i < 400 && !replaced; ++i) {
+        renderer.poll();
+        events.drain();
+        replaced = world() != posted;
+    }
+    CHECK(replaced);
     wgpuTextureViewRelease(view);
     renderer.gpu().destroy(surface);
 }

@@ -138,6 +138,18 @@ describe("GPU exposure lifecycle", () => {
     node.dispose();
   });
 
+  it("keeps the exposure history while the new tier has incomplete scene inputs", () => {
+    const { node, frame, targets, info } = harness();
+    node.updateBefore(frame);
+    Object.assign(info.engine, { postInputsPending: true });
+    node.updateBefore(frame);
+    expect(targets).toHaveLength(5);
+    Object.assign(info.engine, { postInputsPending: false });
+    node.updateBefore(frame);
+    expect(targets).toHaveLength(10);
+    node.dispose();
+  });
+
   it("seeds a held view after two world submissions with shadow inputs ready", async () => {
     const { node, frame, renderer, targets } = harness();
     const canvas = Object.assign(new EventTarget(), {

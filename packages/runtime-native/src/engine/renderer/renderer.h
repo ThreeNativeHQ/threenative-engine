@@ -1442,6 +1442,7 @@ private:
     // see setPresentationRevealed(). Both players announce it when they create the renderer; one nobody announced to
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
+    bool switchingPost_ = false;
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;

@@ -1810,7 +1810,10 @@ const heldWorldPresentations = new WeakMap<object, { readonly since: number }>()
 /** The held meter's first exposure must use the world after its shadow inputs have drawn. */
 export function rendererStartupMeterReady(raw: object): boolean {
   const presentation = heldWorldPresentations.get(raw);
-  if (presentation === undefined) return true;
+  if (presentation === undefined) {
+    const info = (raw as { info?: { engine?: { postInputsPending?: boolean } } }).info;
+    return info?.engine?.postInputsPending !== true;
+  }
   const frames = rendererStartupFrames(raw);
   return (
     frames === undefined ||
