@@ -182,6 +182,18 @@ void generic() {
     CHECK(tn_invoke(m, "makeTranslation", offset, 3, &result, &d.value) == TN_OK);
     CHECK(result.kind == TN_VALUE_HANDLE && same(result.handle, m));         // chaining returns self
 
+    // The caller can reuse the name buffer. A cached dispatch must match both name and class.
+    char method[] = "makeTranslation";
+    CHECK(tn_invoke(m, method, offset, 3, &result, &d.value) == TN_OK);
+    std::strcpy(method, "makeScale");
+    CHECK(tn_invoke(m, method, xyz, 3, &result, &d.value) == TN_OK);
+    CHECK(tn_get(m, "elements", &result, &d.value) == TN_OK && result.numbers[5] == 2);
+    {
+        Diag wrongClass;
+        CHECK(tn_invoke(v, method, xyz, 3, &result, &wrongClass.value) == TN_ERROR_UNSUPPORTED);
+    }
+    CHECK(tn_invoke(m, "makeTranslation", offset, 3, &result, &d.value) == TN_OK);
+
     const tn_value_t byMatrix[1] = {ref(m)};
     CHECK(tn_invoke(v, "applyMatrix4", byMatrix, 1, &result, &d.value) == TN_OK);
     CHECK(tn_get(v, "x", &result, &d.value) == TN_OK);
