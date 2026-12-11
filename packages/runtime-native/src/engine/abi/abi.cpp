@@ -124,6 +124,10 @@ struct tn_context : tn::binding::Store {
         ownCopy(it->second, -1);
         owners_.erase(it);
     }
+    // Registry entries live for the process. Keep the registry's key, never the caller's method buffer.
+    const tn::binding::ClassBinding* lastClass = nullptr;
+    const std::pair<const std::string, tn::binding::Method>* lastMethod = nullptr;
+    tn::binding::Args scratchArgs;
     std::string scratchText;                  // a returned string, valid until the next call
     std::deque<std::vector<tn_value_t>> scratchValues;
     std::deque<std::string> scratchStrings;
@@ -972,17 +976,26 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
     if (!method || !result || (arg_count && !args)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_NULL: method, args or result");
     if (const tn_status_t s = selfObject(self, context, object, diagnostic); s != TN_OK) return s;
     const OwnershipProbe probe(context, args, arg_count, holdsObjects(*object));
-    const auto& methods = bindingOf(*object).methods;
-    const auto m = methods.find(method);
-    if (m == methods.end()) {
-        return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, ("TN_NATIVE_UNSUPPORTED " + object->cls + "." + method + "()").c_str());
+    const auto& binding = bindingOf(*object);
+    auto* entry = context->lastMethod;
+    if (context->lastClass != &binding || entry->first != method) {
+        const auto found = binding.methods.find(method);
+        if (found == binding.methods.end()) {
+            return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, ("TN_NATIVE_UNSUPPORTED " + object->cls + "." + method + "()").c_str());
+        }
+        context->lastClass = &binding;
+        context->lastMethod = entry = &*found;
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
+        // A callback can re-enter tn_invoke. Lend the capacity, keeping each call's values local.
         tn::binding::Args in;
+        in.swap(context->scratchArgs);
         if (!toBinding(context, args, arg_count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
         numberArguments(in);
         void* target = object->ptr.get();
-        fromBinding(context, self, m->second(target, in, *context), result);
+        fromBinding(context, self, entry->second(target, in, *context), result);
+        in.clear();
+        in.swap(context->scratchArgs);
         return ok(diagnostic);
     });
 }
