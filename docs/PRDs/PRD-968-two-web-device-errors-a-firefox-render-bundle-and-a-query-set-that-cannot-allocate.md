@@ -32,6 +32,7 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
    - Reproduce the error in local Firefox 161 (`/usr/bin/firefox`) on the wasm engine. Read the full wgpu message to learn the pass, the aspect and the bundle.
    - Make each bundle's `depthReadOnly`/`stencilReadOnly` match the pass that runs it, at the one place that records that bundle. Use the root cause; do not add a per-browser branch.
    - Depth32Float has no stencil aspect, so setting `stencilReadOnly` changes nothing on Dawn.
+   - **Repro result (2026-12-10): the stencil guess was wrong.** Firefox 153 and 161 drop `depthReadOnly` from `createRenderBundleEncoder`, so every bundle reaches wgpu as depth-writable. A spec-correct read-only bundle in a read-only pass is refused, with or without `stencilReadOnly`. No flag value can fix it. The fix: no bundle runs in a depth-read-only pass. The aux and velocity passes load and store depth, and their bundles are recorded depth-writable. Their pipelines write no depth, so the depth is unchanged.
 
 ## Non-Goals
 
@@ -44,7 +45,7 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
 
 - [x] AC-1 [local]: When `createQuerySet` fails on the device, the Wasm host stays Ready and renders frames. `tnw_web_error` holds no `TN_WASM_DEVICE_ERROR`, and one warning names the refused timer. proof: a new step in `tests/fixtures/web-host-refusal-probe.mjs` makes `GPUDevice.prototype.createQuerySet` produce a device error, then `pnpm wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --filter @threenative/runtime-native exec vitest run tests/web-host-refusal.test.mjs`. Red on the base source. Evidence: 2026-12-10, red on the pre-fix `build/web` (`TN_WASM_DEVICE_ERROR: Query count (8192) exceeds the maximum query count (4096).` failed the host); green after `pnpm wasm:build` (1/1 passed): host Ready for 10 polls, GPU timer field 0, one `TN_GPU_TIMER_REFUSED` warning.
 - [x] AC-2 [local]: A device with `timestamp-query` and no enabled timing creates no query set. The first enable creates exactly one. proof: a new case in `tests/native-engine/frame_gpu_timer_test.cpp`, run with `ctest --test-dir build/tn-engine-render -R frame_gpu_timer`. Evidence: 2026-12-10, run in `build/tn-engine-only` (this checkout has no `tn-engine-render`): `native_engine_frame_gpu_timer_lazy_query_set` passed, 4/4 frame_gpu_timer tests passed. Red on base: the base timer has no `enable()`; its constructor created the set.
-- [ ] AC-3 [local]: The scene that reproduces the Firefox bundle error starts and renders in Firefox 161 on the wasm engine, with no `TN_WASM_DEVICE_ERROR`. proof: a playtest run with Firefox against the repro example (named in Phase 2). It must fail on the base source with "incompatible read-only flags". Evidence: pending.
+- [x] AC-3 [local]: The scene that reproduces the Firefox bundle error starts and renders in Firefox 161 on the wasm engine, with no `TN_WASM_DEVICE_ERROR`. proof: a playtest run with Firefox against the repro example (named in Phase 2). It must fail on the base source with "incompatible read-only flags". Evidence: 2026-12-10. The playtest runner drives no Firefox, so Playwright Firefox 153 (`firefoxUserPrefs` `dom.webgpu.enabled`) ran the scaffolded **starter** kit (TRAA at 4x, so the velocity pass replays a bundle) on `:0`. Base: `TN_WASM_DEVICE_ERROR: In a execute_bundle command, caused by: Render bundle has incompatible read-only flags: bundle has flags depth = false and stencil = true, while the pass has flags depth = true and stencil = true`, then `TN_WASM_RENDERER_LOST` and `TN_WORKER_FAILED`. Fix: 6 `TN_FRAME_BUDGET` windows, no `TN_WASM_*` error, the scene and HUD render. System Firefox 161.0.1 runs a minimal WebGPU page: read-only bundle in a read-only pass REFUSED (also with `stencilReadOnly`), writable bundle in a writable pass ok. That message matches the telemetry text (`In CommandEncoder::finish`). The game itself did not run in 161, because no driver attaches to it.
 - [ ] AC-4 [local]: The same scene in Chromium WebGPU renders the same as the base: same pass count and no new errors. A fresh visual judge rates it NEUTRAL or IMPROVEMENT (engine `CLAUDE.md` visual-judge rule). proof: `pnpm playtest:game --browser-recipe webgpu`, 2 runs per arm, `adapter.info` checked. Evidence: pending.
 
 ## Blocked on
@@ -61,7 +62,7 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 |---|---|---|---|
 | GPU pass timer | `Renderer` constructor (`renderer.cpp:238`), then `setGpuTimer` / adaptive shadow refresh enables it | Eager creation at construction becomes creation on first enable | AC-1, AC-2 |
-| Render bundle read-only flags | Bundle record sites in `renderer.cpp` (fill exact lines after the Phase 2 repro) | Mismatched flags fixed in place | AC-3, AC-4 |
+| Render bundle read-only flags | `replay` in `renderer.cpp` (the aux pass and the velocity pass, the only passes that ran a bundle with read-only depth) | Read-only depth in those two passes becomes load and store, and their bundles are recorded depth-writable | AC-3, AC-4, `examples/wasm-engine-boot` `playtest:post-firefox-bundles` |
 
 ## Execution Phases
 
@@ -73,13 +74,13 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
 - [x] A failed creation keeps the Wasm host Ready. proof: the AC-1 command, red on the pre-fix build, 1/1 passed on the fix. `gpuTimerAvailable` now means "supported and not refused": `browser-renderer.ts` reads it once at start, before the Wasm error scope settles. Covers AC-1.
 
 #### Phase 2: Bundle read-only flags match their pass in Firefox
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/renderer.cpp` (the bundle record site or sites that the repro names).
 **Implementation:**
 1. Run a wasm-engine example (`examples/wasm-engine-boot` first, then a kit with post effects) in Firefox 161 until the error reproduces.
 2. Record the full message here, with the pass, the aspect and the flags.
 3. Fix the flags at the record site.
 4. If no example reproduces it, record which examples were tried. Then move the phase under `## Blocked on` with the missing repro.
-- [ ] Firefox reproduction recorded, with the full message and the example. proof: the Firefox playtest run on the base source. Covers AC-3 red.
-- [ ] Firefox renders the repro scene with no device error. proof: the same run on the fix. Covers AC-3.
+- [x] Firefox reproduction recorded, with the full message and the example. proof: the AC-3 base run (starter kit, Firefox 153), and the minimal page in Firefox 161. The aux and velocity passes were the only ones to replay a read-only bundle. `post.html`, `ssgi.html` and `index.html` of `wasm-engine-boot` did not reproduce, because at 1x the aux targets join the main pass (PRD-914). Covers AC-3 red.
+- [x] Firefox renders the repro scene with no device error. proof: the same run on the fix (starter re-scaffolded from the fixed packages, `cmp` showed the same Wasm). Lock for Chromium: `pnpm --filter wasm-engine-boot playtest:post-firefox-bundles` (`post.html?antialias=1&firefoxBundles=1`, which strips the bundle flags as Firefox does). It is red on the pre-fix engine, where Dawn says `DepthReadOnly (0) of renderBundles[0] is not compatible with DepthReadOnly (1)` and the renderer is lost. It is green on the fix (exit 0, 0 failed assertions). The scenario asserts no steady counters: the pre-fix engine already makes 86 bind groups per steady window at 4x (the fix makes 83), a separate issue. Covers AC-3.
 - [ ] Chromium renders the same, and the visual judge passes. proof: the AC-4 command. Covers AC-4.

@@ -85,7 +85,17 @@ type EngineCounters = Record<
 try {
   const canvas = document.querySelector<HTMLCanvasElement>("#c");
   if (canvas === null) throw new Error("Missing #c canvas.");
-  const renderer = new WebGPURenderer({ canvas });
+  const query = new URLSearchParams(location.search);
+  // PRD-968: Firefox (153, 161) drops a render bundle's read-only flags. `?firefoxBundles=1` does the same here, so
+  // Chromium refuses a bundle replayed in a depth-read-only pass as Firefox did ("incompatible read-only flags").
+  // `?antialias=1` draws at 4x, where the post targets take the separate aux pass that replays a bundle.
+  if (query.get("firefoxBundles") === "1") {
+    const create = GPUDevice.prototype.createRenderBundleEncoder;
+    GPUDevice.prototype.createRenderBundleEncoder = function (descriptor) {
+      return create.call(this, { ...descriptor, depthReadOnly: false, stencilReadOnly: false });
+    };
+  }
+  const renderer = new WebGPURenderer({ canvas, antialias: query.get("antialias") === "1" });
   renderer.setSize(640, 360, false);
   await renderer.init();
   renderer.setClearColor(0x000000, 1);

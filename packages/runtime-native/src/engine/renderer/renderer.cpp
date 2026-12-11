@@ -1543,7 +1543,9 @@ void Renderer::encodeFrame(FrameJob& job) {
         WGPURenderBundleEncoderDescriptor descriptor{};
         descriptor.colorFormatCount = formatCount; descriptor.colorFormats = formats;
         descriptor.depthStencilFormat = WGPUTextureFormat_Depth32Float; descriptor.sampleCount = samples;
-        descriptor.depthReadOnly = true;
+        // PRD-968: not depthReadOnly, nor the passes that replay it. Firefox (153, 161) drops a bundle's depthReadOnly,
+        // so a read-only bundle in a read-only pass fails execute_bundle ("incompatible read-only flags") and the
+        // renderer is lost. The passes load and store depth instead; their pipelines write none, so the depth is kept.
         if (features().stableRows && rows.on && (!bundle || planned != key)) {
             const double recordStarted = meterMs();
             const WGPURenderBundle recorded = recordRows(descriptor, rows, false);
@@ -1592,7 +1594,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     };
     if (job.auxMask || !job.auxMrt.empty()) {
         // One pass writes every post target the graph reads, one colour attachment each in AuxTarget order, then one
-        // per custom MRT slot (planAux): single-sampled, against the colour pass's resolved depth, which it only reads.
+        // per custom MRT slot (planAux): single-sampled, against the colour pass's resolved depth, which it only tests (loaded and stored: see replay).
         std::array<WGPURenderPassColorAttachment, 8> targets{};
         std::array<WGPUTextureFormat, 8> formats{};
         size_t count = 0;
@@ -1620,7 +1622,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             attachView(found == mrtViews_.end() ? nullptr : found->second, {0, 0, 0, 0});
         }
         WGPURenderPassDepthStencilAttachment auxDepth{};
-        auxDepth.view = depthView_; auxDepth.depthReadOnly = true;
+        auxDepth.view = depthView_; auxDepth.depthLoadOp = WGPULoadOp_Load; auxDepth.depthStoreOp = WGPUStoreOp_Store;
         WGPURenderPassDescriptor auxDesc{};
         auxDesc.colorAttachmentCount = count; auxDesc.colorAttachments = targets.data();
         auxDesc.depthStencilAttachment = &auxDepth;
@@ -1683,7 +1685,8 @@ void Renderer::encodeFrame(FrameJob& job) {
             motion.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #endif
             WGPURenderPassDepthStencilAttachment motionDepth{};
-            motionDepth.view = sampleCount_ == 4 ? msaaDepthView_ : depthView_; motionDepth.depthReadOnly = true;
+            motionDepth.view = sampleCount_ == 4 ? msaaDepthView_ : depthView_;
+            motionDepth.depthLoadOp = WGPULoadOp_Load; motionDepth.depthStoreOp = WGPUStoreOp_Store;  // see replay
             WGPURenderPassDescriptor motionDesc{};
             motionDesc.colorAttachmentCount = 1; motionDesc.colorAttachments = &motion;
             motionDesc.depthStencilAttachment = &motionDepth;
