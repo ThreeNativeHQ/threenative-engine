@@ -1,0 +1,60 @@
+{
+  "catalog": "(set by run.mjs)",
+  "specifiers": [
+    "three",
+    "three/webgpu",
+    "three/tsl"
+  ],
+  "engine": {
+    "header": "(set by run.mjs)",
+    "prefix": "tn",
+    "numbered": false
+  },
+  "diagnostic": "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
+  "declarations": "three",
+  "support": "(set by run.mjs)",
+  "values": {
+    "Vector3": {
+      "components": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    "Euler": {
+      "components": [
+        "x",
+        "y",
+        "z"
+      ],
+      "text": "order"
+    },
+    "Quaternion": {
+      "components": [
+        "x",
+        "y",
+        "z",
+        "w"
+      ]
+    },
+    "Color": {
+      "components": [
+        "r",
+        "g",
+        "b"
+      ],
+      "from": "Color | number",
+      "assign": "set",
+      "accepts": [
+        "ColorRepresentation"
+      ]
+    },
+    "Matrix4": {
+      "array": "elements",
+      "length": 16
+    }
+  },
+  "parts": "parts.ts",
+  "callbacks": [],
+  "flush": []
+}

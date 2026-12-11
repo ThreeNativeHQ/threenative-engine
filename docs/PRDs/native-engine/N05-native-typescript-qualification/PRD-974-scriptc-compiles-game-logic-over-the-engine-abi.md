@@ -1,7 +1,7 @@
 # PRD-974 — scriptc compiles game logic over the engine ABI (gate T compiler spike)
 
-**Status:** NOT STARTED
-**Priority:** P2 — Spike for the parked gate T: 8 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
+**Status:** IN PROGRESS
+**Priority:** P2 — Spike for the parked gate T: 7 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
 **Complexity:** 6 (MEDIUM) — new spike module, an external compiler's build boundary, a C adapter over `tn_abi.h`; risk override: none
 **Owner:** João
 **Depends on:** None (informs [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md), [PRD-506](PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) and [PRD-530](../PRD-530-n17-strict-native-typescript-game-packaging.md))
@@ -79,7 +79,7 @@ so a win here does not yet prove a presented frame.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: The workload built by scriptc runs 300 frames on Linux x64 against the C++ engine through the adapter, and its world-matrix checksum equals the V8 arm's checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — Evidence: pending.
+- [x] AC-1 [local]: The workload built by scriptc runs 300 frames on Linux x64 against the C++ engine through the adapter, and its world-matrix checksum equals the V8 arm's checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — Evidence: 2026-12-11, Linux x64, scriptw 0.5.1 (`1372cc9`), engine core libs from `86aa83c051`: `CHECKSUM MATCH`, both arms `-18069.729717` with 4,000 meshes after 300 frames (scriptw median 2.662 ms, V8 0.456 ms, by-name ABI only).
 - [ ] AC-2 [local]: The scriptc arm's median steady-state frame time is at most the V8 arm's median on the same host (3 runs each, 4,000 meshes), with the 100-mesh control reported beside it. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --compare --runs 3` — Evidence: pending.
 - [ ] AC-3 [local]: The scriptc binary passes the JS-free inspector. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <scriptc arm binary>` — Evidence: pending.
 - [ ] AC-4 [local]: 10,000 create-register-release cycles of a mesh whose callback captures its own wrapper end with RSS within 10% of the RSS after the first 1,000 cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --churn 10000` — Evidence: pending.
@@ -90,7 +90,7 @@ so a win here does not yet prove a presented frame.
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
-| Compiled game logic drives engine objects | spike `game.ts` → three shim → `tn_scriptc_*` adapter → `tn_abi.h` → `abi.cpp` (fill `file:line` in Phase 1) | New spike path; the V8 adapter (`src/adapters/v8/adapter.cpp`) stays untouched | AC-1 |
+| Compiled game logic drives engine objects | spike `game.ts` → three shim → `tn_scriptc_*` adapter → generated `shim.c` → `tn_construct` (`packages/runtime-native/src/engine/abi/abi.cpp:944`) | New spike path; the V8 adapter (`src/adapters/v8/adapter.cpp`) stays untouched | AC-1 |
 
 ## Decisions
 
@@ -122,14 +122,15 @@ so a win here does not yet prove a presented frame.
 ## Execution Phases
 
 #### Phase 1: Compiled game logic moves engine meshes
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/spikes/scriptc/` — `tn_scriptc.c` (adapter), `three-shim.ts`,
-`game.ts` (workload), `ffi.json` (manifest), `tsconfig.json` (`paths`), `run.mjs` (build, run, compare).
+**Status:** DONE
+**Files:** `packages/runtime-native/spikes/scriptc/` — `bindings.json` (generator config: prefix `tn`,
+by-name calls), `context.c` (`tn_context()`), `parts.ts` (hierarchy members, from the fork), `game.ts`
+(workload), `run.mjs` (generate, build, run, compare). Generated files and binaries go to `SPIKE_OUT`.
 **Implementation:** link the adapter against the engine library that holds `abi.cpp` (find the
 CMake target first). Build the arm with `scriptc build --ffi ffi.json --print=native-link-info` and
 link with the reported recipe. The V8 arm runs the same `game.ts` under `tsx` with real three.js.
 A status code other than `TN_STATUS_OK` from the ABI aborts the run with the diagnostic text.
-- [ ] The adapter and shim build, and the scriptc arm runs 300 frames with a matching checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — covers AC-1.
+- [x] The adapter and shim build, and the scriptc arm runs 300 frames with a matching checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — covers AC-1. Result: `CHECKSUM MATCH` (`-18069.729717`, 4,000 meshes); the fork's generator produced the classes and the shim from `catalog.json`, so no hand-written adapter was needed.
 
 #### Phase 2: Measure speed, JS-freedom and reclamation
 **Status:** NOT STARTED
