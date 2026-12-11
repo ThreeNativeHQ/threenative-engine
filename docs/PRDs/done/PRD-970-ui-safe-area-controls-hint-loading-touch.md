@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-970 — UiLayer safe-area, InputMap control hints, LoadingOverlay, and TouchControls
 
-**Status:** PARTIAL
+**Status:** DONE (2026-12-10, PR #901)
 **Priority:** P1 — studio traces show 6+ judge failures from HUD elements clipped under the host toolbar, stale hardcoded control hints (`cairn-coop`, `racing`), crashes from `useUiState` outside `<UiLayer>`, and ~520 LOC of duplicated Three.js `loading.ts` + `touch-controls.ts` boilerplate across kits.
 **Owner:** unassigned
 **Depends on:** None
@@ -32,7 +32,7 @@ In `threenative-live-studio` run traces (2026-11-25 to 2026-12-07):
 
 - [x] AC-1: `InputMap.describeBindings()` returns formatted keyboard, mouse, and gamepad labels for configured bindings and handles empty/missing action lists cleanly. proof: `pnpm --filter @threenative/core exec vitest run __tests__/input-describe.spec.ts` — 5/5 passed (Phase 1).
 - [x] AC-2: `UiLayer` publishes `--tn-safe-*` CSS variables, `<SafeArea>` respects host/viewport insets, `<ControlsHint>` renders binding descriptions without hardcoded text drift, and `TN_UI_LAYER_MISSING` explains how to wrap in `<UiLayer>`. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/ui-layer.spec.tsx __tests__/safe-area-hints.spec.tsx` — 13/13 passed (Phase 1).
-- [ ] AC-3: `<LoadingOverlay>` reflects startup progress and hides on reveal, `<TouchControls>` auto-detects touchscreens with `alwaysShow`/`enabled` overrides and marks controls `data-tn-interactive`, and `templates/starter` adopts `<SafeArea>` / `<ControlsHint>` while passing its UI & restart playtests. proof: `pnpm --filter @threenative/ui test && pnpm --filter @threenative/core test && pnpm typecheck && pnpm lint`
+- [x] AC-3: `<LoadingOverlay>` reflects startup progress and hides on reveal, `<TouchControls>` auto-detects touchscreens with `alwaysShow`/`enabled` overrides and marks controls `data-tn-interactive`, and `templates/starter` adopts `<SafeArea>` / `<ControlsHint>` while passing its UI & restart playtests. proof: `pnpm --filter @threenative/ui test && pnpm --filter @threenative/core test && pnpm typecheck && pnpm lint` — all exit 0 (publint for both packages); `loading-touch.spec.tsx` 4/4; starter playtests above.
 
 ## Execution Phases
 
@@ -51,4 +51,5 @@ In `threenative-live-studio` run traces (2026-11-25 to 2026-12-07):
 ### Phase 3 — Manifest sync and starter template adoption
 - [x] Regenerate capability manifest, docs, and API surface (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets`
   - 2026-12-10: `pnpm capabilities:check` -> fresh, 728 entries; `pnpm api:surface:check` -> ok, 703 symbols; `pnpm budgets` -> exit 0 after `UiLayer` read `MutationObserver` off the realm like the hit-region registry (the native-shim check rejected a bare global); `pnpm quality` -> exit 0.
-- [ ] Adopt `<SafeArea>` and `InputMap.describeBindings()` / `<ControlsHint>` in `packages/create-threenative/templates/starter/` (without moving `Menu` button coordinates tested by `react-hud.playtest.json`) and verify `starter` playtests (`survives.playtest.json`, `restart-loading.playtest.json`) plus repo checks. proof: `pnpm typecheck && pnpm lint && pnpm quality`
+- [x] Adopt `<SafeArea>` and `InputMap.describeBindings()` / `<ControlsHint>` in `packages/create-threenative/templates/starter/` (without moving `Menu` button coordinates tested by `react-hud.playtest.json`) and verify `starter` playtests (`survives.playtest.json`, `restart-loading.playtest.json`) plus repo checks. proof: `pnpm typecheck && pnpm lint && pnpm quality`
+  - 2026-12-10: `pnpm typecheck` -> exit 0; `pnpm lint` -> exit 0; `pnpm quality` -> exit 0. A starter scaffolded from local packages (Wasm engine rebuilt for this tree) passes `playtests/survives.playtest.json` and `playtests/restart-loading.playtest.json` (exit 0, 0 failures, headed `--browser-recipe webgpu` on a hardware adapter with `texture-compression-bc`). In that build the menu reads `↑←↓→ / WASD move · Shift run · Space jump the gap · Wheel zoom · reach the flag` from the published bindings; `pause`/`restart` stay at left 41 px / 112 px (Menu markup unchanged, insets 0); setting `data-tn-safe-top="48"` on `<html>` moved the score panel from 39 px to 87 px. Screenshot: `~/Downloads/prd970-ui-ergonomics/starter-host-toolbar-48px.png`. Scaffold pin moved (`pnpm scaffold:pin`, starter kit hash only); 11 create-threenative template specs -> 499/499. `native-playtests/react-hud.playtest.json` needs the native desktop host and was not run.
