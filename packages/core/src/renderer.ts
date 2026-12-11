@@ -2228,7 +2228,7 @@ async function releaseStaleRenderers(
   return stale.length > 0;
 }
 
-export async function createRenderer(options: IRendererOptions = {}): Promise<IRendererLike> {
+export function createRenderer(options: IRendererOptions = {}): Promise<IRendererLike> {
   let settle: () => void = () => undefined;
   const live: ILiveRenderer = {
     ready: new Promise<void>((resolve) => {
@@ -2236,16 +2236,13 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
     }),
     target: undefined,
   };
-  try {
-    const renderer = await openRenderer(options, live);
-    live.target = renderer;
-    return renderer;
-  } catch (error) {
+  // The same promise goes back, so a start sees no extra microtask before its renderer arrives.
+  const opened = openRenderer(options, live);
+  opened.then(settle, () => {
     liveRenderers.delete(live);
-    throw error;
-  } finally {
     settle();
-  }
+  });
+  return opened;
 }
 
 async function openRenderer(
@@ -2517,5 +2514,6 @@ async function openRenderer(
     stopResize();
     dispose();
   };
+  live.target = renderer;
   return renderer;
 }

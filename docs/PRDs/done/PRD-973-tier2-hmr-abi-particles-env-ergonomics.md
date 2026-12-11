@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-973 — Tier 2 HMR, state/context types, GPUParticles3D safety, and EnvironmentPreset ergonomics
 
-**Status:** PARTIAL — Phases 1 and 2 done; Phase 3 implemented, repo gates running
+**Status:** DONE — all three phases and acceptance criteria verified locally on 2026-12-10
 **Priority:** P1 — studio traces show repeated build/runtime failures from strict `Record<string, unknown>` state constraints (42x `TS2344`), missing `SceneContext` alias (6x `TS2305`), `IRendererLike` missing `shadowMap` (8x `TS2741`), `TN_WASM_RENDERER_SINGLE` double-renderer crashes on HMR (5+ runs), unattached `GPUParticles3D` crashes (77x/frame blanking `copper-cascade`), opaque sphere smoke defaults, and multi-file sky/fog/triplanar look boilerplate.
 **Owner:** prd-973 lane (Claude Opus 5.5)
 **Depends on:** None
@@ -39,9 +39,9 @@ Analysis of recent `threenative-live-studio` run traces (2026-11-25 to 2026-12-0
 
 ## Acceptance Criteria
 
-- [ ] AC-1: `interface GameState` (no index signature) compiles cleanly with `defineGame`, `Scene`, `acceptHotUpdate`, and `SceneContext`, `IRendererLike` exposes `shadowMap` cleanly, and HMR / double-start disposes any prior renderer without throwing `TN_WASM_RENDERER_SINGLE`. proof: `pnpm --filter @threenative/core exec vitest run __tests__/hot-ergonomics.spec.ts`
-- [ ] AC-2: Unattached `GPUParticles3D` warns once (`TN_PARTICLES_UNATTACHED`) instead of throwing on `process()` / `emitParticle()`, flushes queued bursts on attach, and supports soft-radial sprite defaults (`softSprite`). proof: `pnpm --filter @threenative/core exec vitest run __tests__/particles-ergonomics.spec.ts`
-- [ ] AC-3: `applyEnvironment` and `applyTriplanarUvs` unify scene look/fog/lighting/post configuration and vertical surface UV projection, are indexed in `capabilities.json` + `api-surface.json`, and pass repo typecheck, lint, tests, budgets, and quality checks. proof: `pnpm --filter @threenative/core test && pnpm capabilities:check && pnpm api:surface:check && pnpm typecheck && pnpm lint && pnpm budgets && pnpm quality`
+- [x] AC-1: `interface GameState` (no index signature) compiles cleanly with `defineGame`, `Scene`, `acceptHotUpdate`, and `SceneContext`, `IRendererLike` exposes `shadowMap` cleanly, and HMR / double-start disposes any prior renderer without throwing `TN_WASM_RENDERER_SINGLE`. proof: `pnpm --filter @threenative/core exec vitest run __tests__/hot-ergonomics.spec.ts` — run from the root as `pnpm exec vitest run packages/core/__tests__/hot-ergonomics.spec.ts`: 8/8 passed; the spec type-checks under root `pnpm typecheck` (exit 0).
+- [x] AC-2: Unattached `GPUParticles3D` warns once (`TN_PARTICLES_UNATTACHED`) instead of throwing on `process()` / `emitParticle()`, flushes queued bursts on attach, and supports soft-radial sprite defaults (`softSprite`). proof: `pnpm --filter @threenative/core exec vitest run __tests__/particles-ergonomics.spec.ts` — run from the root as `pnpm exec vitest run packages/core/__tests__/particles-ergonomics.spec.ts`: 7/7 passed.
+- [x] AC-3: `applyEnvironment` and `applyTriplanarUvs` unify scene look/fog/lighting/post configuration and vertical surface UV projection, are indexed in `capabilities.json` + `api-surface.json`, and pass repo typecheck, lint, tests, budgets, and quality checks. proof: `pnpm --filter @threenative/core test && pnpm capabilities:check && pnpm api:surface:check && pnpm typecheck && pnpm lint && pnpm budgets && pnpm quality` — each exit 0; `capabilities.json` and `api-surface.json` carry both symbols; `environment-preset.spec.ts` 8/8 passed.
 
 ## Decisions
 
@@ -61,4 +61,4 @@ Analysis of recent `threenative-live-studio` run traces (2026-11-25 to 2026-12-0
 
 ### Phase 3 — Unified EnvironmentPreset, triplanar UV helper, and manifest sync
 - [x] Implement `applyEnvironment` in `packages/core/src/look/environment-preset.ts` and `applyTriplanarUvs` (plus unit tests in `packages/core/__tests__/environment-preset.spec.ts`), exported from `packages/core/src/index.ts` with complete `@situation`/`@constraint`/`@example` JSDoc tags. proof: `pnpm exec vitest run packages/core/__tests__/environment-preset.spec.ts` — 8/8 passed; `constraints.spec.ts` green with the file listed beside `render/daylight.ts`.
-- [ ] Regenerate `packages/core/capabilities.json` and `scripts/api-surface.json` (`pnpm capabilities:sync && pnpm api:surface:sync`) and verify full repo checks. proof: `pnpm --filter @threenative/core test && pnpm capabilities:check && pnpm api:surface:check && pnpm typecheck && pnpm lint && pnpm budgets && pnpm quality && pnpm check:docs`
+- [x] Regenerate `packages/core/capabilities.json` and `scripts/api-surface.json` (`pnpm capabilities:sync && pnpm api:surface:sync`) and verify full repo checks. proof: `pnpm --filter @threenative/core test && pnpm capabilities:check && pnpm api:surface:check && pnpm typecheck && pnpm lint && pnpm budgets && pnpm quality && pnpm check:docs` — each exit 0 (manifest 724 entries; api surface 699 symbols, breaks announced in `CHANGELOG.md`; lint 0 errors). Full core suite `pnpm exec vitest run packages/core`: 373 files, 5242 passed, 6 skipped, 0 failed.
