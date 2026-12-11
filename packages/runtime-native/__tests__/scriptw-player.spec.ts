@@ -345,12 +345,22 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
     try {
       const kit = resolve("packages/create-threenative/templates/platformer");
       mkdirSync(join(out, "src/scenes"), { recursive: true });
+      mkdirSync(join(out, "src/render"), { recursive: true });
+      writeFileSync(
+        join(out, "pixel.png"),
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      );
       for (const name of [
         "threenative.config.ts",
         "src/game.ts",
         "src/state.ts",
         "src/playtest-events.ts",
         "src/scenes/Boot.ts",
+        "src/render/loading.ts",
+        "src/render/palette.ts",
       ])
         copyFileSync(join(kit, name), join(out, name));
       writeFileSync(
@@ -360,6 +370,7 @@ import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
+import {createLoadingScreen} from "../render/loading.js";
 import game from "../game.js";
 import type {GameState} from "../state.js";
 export type GameCtx=ICtx<GameState,IPhysicsContext>;
@@ -370,7 +381,13 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   checkpoint:0,coins:0,coyoteJumps:0,dashes:0,defeated:0,finished:false,gemTotal:5,gems:0,hearts:3,
   jumps:0,paused:false,peakRise:0,playerX:-5,grounded:false,respawns:0,stars:0,time:0,toast:"",topSpeed:0,uiReady:false
  };
+ private finishLoading:(()=>void)|undefined;
+ override exit(ctx:GameCtx):void{this.finishLoading?.();this.finishLoading=undefined;super.exit(ctx);}
  override async load(ctx:GameCtx):Promise<void>{
+  if(ctx.sceneLoad.progress!==0 || ctx.startup.progress!==ctx.state.getState().coins)throw new Error("wrong loading progress");
+  const pixel=await ctx.assets.texture("pixel.png");
+  if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
+  pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
   const shadows=ctx.renderer.raw.shadowMap;
   shadows.enabled=true;
@@ -383,6 +400,9 @@ export class Play extends Scene<GameState,IPhysicsContext> {
  }
  override enter(ctx:GameCtx):SceneFrame<GameState,IPhysicsContext>{
   if(disposals!==ctx.state.getState().coins)throw new Error("missed entity disposal "+disposals+" coins "+ctx.state.getState().coins);
+  const cover=createLoadingScreen(ctx);
+  this.finishLoading=cover.finish;
+  if(!ctx.canvasLayer.opaque || ctx.canvasLayer.scene.children.length<3)throw new Error("missing launch cover");
   ctx.entities.add("tracker",new Tracker());
   const box=ctx.entities.add("box",new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
   if(ctx.entities.get("box")!==box)throw new Error("missing entity");
@@ -399,6 +419,8 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(ctx.physics.numBodies()!==0 || ctx.state.getState().hearts!==3)throw new Error("bad setup");
   return (frame,dt)=>{
    const coins=frame.state.getState().coins;
+   cover.update();
+   if(frame.sceneLoad.progress!==1 || frame.startup.progress!==coins || frame.canvasLayer.opaque!==(coins===0))throw new Error("wrong launch handoff");
    const move=frame.input.vector("move");
    if(move.x!==1 || move.y!==0 || frame.input.justPressed("jump")!==(coins===0))throw new Error("bad actions");
    frame.state.set({coins:coins+1});
@@ -419,10 +441,15 @@ export class Play extends Scene<GameState,IPhysicsContext> {
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
       const log = execFileSync(
         process.execPath,
-        [runner, "--player", join(out, "src/game.ts"), "--frames", "2"],
+        [runner, "--player", join(out, "src/game.ts"), "--canvas", "--frames", "2"],
         {
           encoding: "utf8",
-          env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyD,Space" },
+          env: {
+            ...process.env,
+            SPIKE_OUT: out,
+            TN_PLAYER_KEYS: "KeyD,Space",
+            TN_PLAYER_ASSETS: out,
+          },
         },
       );
       const inspect = fileURLToPath(new URL("../scripts/inspect-js-free.mjs", import.meta.url));

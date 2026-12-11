@@ -1,6 +1,6 @@
 import type { PhysicsPlugin } from "@threenative/physics";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
-import { type PerspectiveCamera, Scene as World } from "three";
+import { type Camera, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { ICtx, type Scene } from "../../../core/src/scriptw.js";
 export { afterPhysics } from "player-loop";
@@ -48,6 +48,7 @@ async function enterScene(
     ctx.scene = new World();
     await active.load(ctx);
     active.frame = active.enter(ctx);
+    if (!ctx.next) ctx.sceneLoad.progress = 1;
   }
   if (active === null) throw new Error("TN_PLAYER_START");
   return active;
@@ -55,7 +56,7 @@ async function enterScene(
 export async function runGame(
   game: IGame,
   frames: number,
-  render: (world: World, camera: PerspectiveCamera) => number,
+  render: (world: World, camera: Camera) => number,
 ): Promise<void> {
   const phase = createAfterPhysicsPhase();
   const ctx = createContext(game, phase);
@@ -74,8 +75,15 @@ export async function runGame(
     game.finishFrame?.();
     ctx.scene.updateMatrixWorld();
     tslUpdateReferences(ctx.camera, ctx.scene, frame);
-    const pixels = render(ctx.scene, ctx.camera);
+    let pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    const layer = ctx.canvasLayer;
+    if (layer.opaque) {
+      layer.scene.updateMatrixWorld();
+      pixels = render(layer.scene, layer.camera);
+    } else if (layer.scene.children.length) throw new Error("TN_PLAYER_TRANSPARENT_OVERLAY");
+    if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    ctx.startup.presented();
     console.log(`frame ${frame} pixels ${pixels}`);
   }
   if (active !== null) {

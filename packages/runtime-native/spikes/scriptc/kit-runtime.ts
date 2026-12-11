@@ -2,13 +2,7 @@ import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
-import {
-  type Camera,
-  type Object3D,
-  type PerspectiveCamera,
-  type Vector3,
-  Scene as World,
-} from "three";
+import { type Camera, type Object3D, type Vector3, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import type { GameState } from "./kit/src/state.js";
 export type { IThreeNativeConfig } from "player-config";

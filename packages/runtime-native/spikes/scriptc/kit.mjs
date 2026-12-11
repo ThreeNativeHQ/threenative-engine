@@ -25,6 +25,18 @@ function field(obj, key) {
 function stageScene(file) {
   const edits = [];
   for (const node of file.statements) {
+    // The generated Mesh constructor loses inference. Carry the loading factory's result type.
+    if(ts.isFunctionDeclaration(node) && node.name?.text==="meshFor" && node.type?.getText()==="Mesh<PlaneGeometry, MeshBasicMaterial>"){
+      const first=node.body?.statements[0];
+      const mesh=first && ts.isVariableStatement(first) && first.declarationList.declarations[0]?.initializer;
+      if(mesh && ts.isNewExpression(mesh) && mesh.expression.getText()==="Mesh" && !mesh.typeArguments)
+        edits.push([mesh.expression.getStart(),mesh.expression.end,node.type.getText()]);
+    }
+    // Keep the concrete receiver. Lowering a class to a record loses bound methods (SC2002).
+    if(ts.isFunctionDeclaration(node) && node.name?.text==="createLoadingScreen"){
+      const host=node.parameters[0]?.type;
+      if(host?.getText()==="ILoadingHost") edits.push([host.getStart(),host.end,'import("@threenative/core").ICtx']);
+    }
     if (!ts.isClassDeclaration(node)) continue;
     const base = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0];

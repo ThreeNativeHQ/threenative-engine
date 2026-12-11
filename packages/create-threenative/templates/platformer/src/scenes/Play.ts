@@ -102,6 +102,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     uiReady: false,
   };
 
+  #finishLoading: (() => void) | undefined;
   #sky: Texture | undefined;
   #skyEnvironment: Texture | undefined;
   #walkers: Walker[] = [];
@@ -183,6 +184,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const camera = ctx.camera as PerspectiveCamera;
     setupCamera(camera);
     const loading = createLoadingScreen(ctx);
+    this.#finishLoading = loading.finish;
     ctx.add(camera);
     const touchControls =
       isMobile() && isTouchscreenAvailable()
@@ -401,6 +403,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(ctx: GameCtx): void {
+    this.#finishLoading?.();
+    this.#finishLoading = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
     this.#post?.dispose();

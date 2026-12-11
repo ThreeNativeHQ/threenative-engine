@@ -1,6 +1,7 @@
 // The in-process player resolves handles just as the V8 and Wasm hosts do.
 // The generated scriptw module sees only its numeric object IDs.
 #include "engine/abi/abi_internal.h"
+#include "engine/assets/gltf/image_decode.h"
 #include "engine/renderer/render_database.h"
 #include "mystral/webgpu/context.h"
 
@@ -14,6 +15,19 @@ extern "C" tn_handle_t bind_handle(double id);
 using namespace tn::engine;
 
 extern "C" uint32_t playerSurfaceSize() { return 128; }
+
+extern "C" uint32_t playerDecodeImage(double textureId, const uint8_t* bytes, size_t size) try {
+    auto* object = tn::abi::objectOf(bind_handle(textureId));
+    if (!object || object->cls != "Texture" || !bytes || !size ||
+        gltf::imageFormat(bytes, size) == gltf::ImageFormat::Unknown) return 0;
+    auto& texture = *static_cast<Texture*>(object->ptr.get());
+    if (!gltf::decodeImage(bytes, size, texture.width, texture.height, texture.data)) return 0;
+    texture.needsUpdate();
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_IMAGE_DECODE: %s\n", error.what());
+    return 0;
+}
 
 static mystral::webgpu::Context& playerDevice() {
     // Register destruction after Dawn loads Vulkan so the device dies before the driver.

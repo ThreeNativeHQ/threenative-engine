@@ -32,6 +32,7 @@ export function buildRenderer(out) {
   execFileSync("ar", ["rcs", glue, object]);
   return {
     functions: [
+      {name:"playerDecodeImage",symbol:"playerDecodeImage",params:["f64","bytes"],returns:"u32"},
       { name: "playerAdapter", symbol: "playerAdapter", params: [], returns: "u32" },
       { name: "playerShadows", symbol: "playerShadows", params: ["u32", "u32"], returns: "u32" },
       { name: "playerCompile", symbol: "playerCompile", params: ["f64", "f64"], returns: "u32" },
@@ -47,7 +48,11 @@ export function buildRenderer(out) {
         "engine_probes",
         "engine_assets",
         "engine_meshopt",
+        "engine_gltf",
+        "engine_basisu",
       ].map((name) => join(libs, `libtn_${name}.a`)),
+      join(libs,"libwebp-build/libwebp.a"),
+      join(libs,"libwebp-build/libsharpyuv.a"),
       join(libs, "sdl3-build/libSDL3.a"),
       join(root, dawn[0], "lib64/libwebgpu_dawn.a"),
     ],

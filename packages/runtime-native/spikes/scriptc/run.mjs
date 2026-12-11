@@ -87,6 +87,9 @@ async function buildScriptw(fast, churn) {
     execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);
     return object;
   });
+  // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.
+  // Archive the matching runtime object so the linker pulls it only on demand.
+  if (player) objects.push(join(src,"packages/runtime-linux-x64-gnu/artifacts/release/runtime/default/scr_async_dyn.o"));
   rmSync(join(gen, "libengine.a"), {force:true});
   execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects, ...canvas]);
   const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);

@@ -1,6 +1,8 @@
 // Static entry for the opt-in scriptw host. Browser boot, DOM and UI stay in main.ts.
-import { PerspectiveCamera, Vector2, Scene as World } from "three";
+import { OrthographicCamera, PerspectiveCamera, Texture, Vector2, Scene as World } from "three";
 
+declare function playerDecodeImage(id: number, bytes: Uint8Array): number;
+declare function playerSurfaceSize(): number;
 declare function playerClock(): number;
 declare function playerInput(key: Uint8Array): boolean;
 declare function playerLoad(path: Uint8Array): bigint;
@@ -9,6 +11,16 @@ declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 
 const encoder = new TextEncoder();
 class Assets {
+  async texture(path: string): Promise<Texture> {
+    const bytes = await this.load(path);
+    const texture = new Texture();
+    const native = texture as Texture & { handle: { id: number } };
+    if (!playerDecodeImage(native.handle.id, bytes)) {
+      texture.dispose();
+      throw new Error(`TN_NATIVE_IMAGE_DECODE ${path}`);
+    }
+    return texture;
+  }
   async load(path: string): Promise<Uint8Array> {
     const asset = playerLoad(encoder.encode(path));
     if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${path}`);
@@ -95,7 +107,38 @@ class Input {
   }
 }
 export type SceneFrame = (ctx: ICtx, dt: number) => void;
+class Startup {
+  readonly warmup?: { status: "complete" | "incomplete" | "unavailable" };
+  useDomCover(): boolean {
+    return false;
+  }
+  progress = 0;
+  private complete?: () => void;
+  private ready = new Promise<void>((resolve) => {
+    this.complete = resolve;
+  });
+  whenReady(): Promise<void> {
+    return this.ready;
+  }
+  presented(): void {
+    if (this.progress === 1) return;
+    this.progress = 1;
+    this.complete?.();
+  }
+}
+
+// Fixed-size headless surface, using the pixel coordinates of CanvasLayer.
+function canvasLayer(size: number) {
+  const half = size / 2;
+  const camera = new OrthographicCamera(-half, half, half, -half, 0, 2);
+  camera.position.z = 1;
+  return { camera, scene: new World(), opaque: false };
+}
+
 export class ICtx {
+  readonly sceneLoad = { progress: 0 };
+  readonly startup = new Startup();
+  readonly canvasLayer = canvasLayer(playerSurfaceSize());
   constructor(readonly afterPhysics: (callback: (dt: number) => void) => () => void) {}
   readonly assets = new Assets();
   readonly input = new Input();
@@ -108,6 +151,7 @@ export class ICtx {
   }
   next = "";
   goto(name: string): void {
+    this.sceneLoad.progress = 0;
     this.next = name;
   }
 }
