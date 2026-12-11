@@ -1,4 +1,12 @@
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector2 } from "three";
+import {
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Vector2,
+  Vector3,
+} from "three";
 import { describe, expect, it, vi } from "vitest";
 import { ScenePicker } from "../src/picking.js";
 import { type IViewportSize, Viewport } from "../src/viewport.js";
@@ -118,5 +126,81 @@ describe("ScenePicker exclusion cost", () => {
       spy.mockRestore();
     }
     expect(lookups).toBeGreaterThan(0);
+  });
+});
+
+describe("ScenePicker read cost", () => {
+  // On the owned engine each property read is a bridge crossing (TN_BRIDGE_WARNING): a ray must not
+  // read the morph list or the position version of a mesh whose bounding sphere it misses.
+  it("reads nothing deformation- or version-related from a mesh the ray cannot reach", () => {
+    const root = new Mesh();
+    const geometry = new BoxGeometry(1, 1, 1);
+    const reads = { morph: 0, version: 0 };
+    const position = geometry.attributes.position as unknown as { version: number };
+    let version = position.version;
+    Object.defineProperty(position, "version", {
+      configurable: true,
+      get: () => {
+        reads.version += 1;
+        return version;
+      },
+      set: (value: number) => {
+        version = value;
+      },
+    });
+    const near = new Mesh(geometry, new MeshBasicMaterial());
+    root.add(near);
+    for (let index = 0; index < 30; index += 1) {
+      const far = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+      far.position.set(50 + index * 3, 0, 0);
+      let influences: number[] | undefined;
+      Object.defineProperty(far, "morphTargetInfluences", {
+        configurable: true,
+        get: () => {
+          reads.morph += 1;
+          return influences;
+        },
+        set: (value: number[] | undefined) => {
+          influences = value;
+        },
+      });
+      root.add(far);
+    }
+    const picker = pickerOver(root);
+    const origin = new Vector3(0, 0, 5);
+    const direction = new Vector3(0, 0, -1);
+    picker.raycast({ origin, direction });
+    reads.morph = 0;
+    reads.version = 0;
+    for (let ray = 0; ray < 10; ray += 1) {
+      expect(picker.raycast({ origin, direction })?.object).toBe(near);
+    }
+    expect(reads.morph).toBe(0);
+    // The reachable mesh still checks its version once per ray, so a geometry edit is never missed.
+    expect(reads.version).toBe(10);
+  });
+
+  it("skips a mesh beyond the ray's far distance without reading it", () => {
+    const root = new Mesh();
+    let reads = 0;
+    const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    mesh.position.z = -40;
+    Object.defineProperty(mesh, "morphTargetInfluences", {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return undefined;
+      },
+      set: () => undefined,
+    });
+    root.add(mesh);
+    const picker = pickerOver(root);
+    const hit = picker.raycast({
+      origin: new Vector3(0, 0, 5),
+      direction: new Vector3(0, 0, -1),
+      far: 10,
+    });
+    expect(hit).toBeUndefined();
+    expect(reads).toBe(0);
   });
 });
