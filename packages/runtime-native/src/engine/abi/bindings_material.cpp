@@ -1073,7 +1073,8 @@ void registerTextureBindings(Registry& classes) {
     };
     source.getters["dataReady"] = [](void* self) { return Value::of(as<TextureSource>(self)->dataReady); };
     source.setters["dataReady"] = [](void* self, const Value& v) { as<TextureSource>(self)->dataReady = flag(v); };
-    registerTextureClass(classes["Texture"], false, "Texture");
+    auto& baseTexture = classes["Texture"];
+    registerTextureClass(baseTexture, false, "Texture");
     registerTextureClass(classes["DataTexture"], true, "DataTexture");
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
@@ -1380,6 +1381,24 @@ void registerTextureBindings(Registry& classes) {
         return std::static_pointer_cast<void>(texture);
     };
     if (registerHostCanvas) registerHostCanvas(classes);
+    // The numbered consumer supplies all ten slots, including undefined defaults.
+    std::vector<Setter> sampler;
+    for (const char* field : {"mapping", "wrapS", "wrapT", "magFilter", "minFilter",
+                              "format", "type", "anisotropy", "colorSpace"})
+        sampler.push_back(baseTexture.setters.at(field));
+    baseTexture.ctor = [make = baseTexture.ctor, sampler](const Args& a, Store& store) {
+        if (a.size() != sampler.size() + 1) return make(a, store);
+        if (a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
+            !(registerHostCanvas && a[0].kind == Value::Kind::Ref))
+            throw Unsupported{"Texture image needs an image host"};
+        auto texture = std::static_pointer_cast<Texture>(make(a, store));
+        for (std::size_t i = 0; i < sampler.size(); ++i)
+            if (a[i + 1].kind != Value::Kind::Undefined) sampler[i](texture.get(), a[i + 1], store);
+        // Initial sampler choices are not later writes to a live texture.
+        texture->setVersion(0);
+        texture->imageSource->version = 0;
+        return std::static_pointer_cast<void>(texture);
+    };
     // three's Data3DTexture(data, width, height, depth): RGBA texels, `depth` slices of width * height,
     // with DataTexture's defaults (nearest filters, no flip, no mipmaps) and its own wrapR.
     ClassBinding& volume = classes["Data3DTexture"];

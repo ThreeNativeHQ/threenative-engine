@@ -130,7 +130,13 @@ class Texture {
     height: 0,
     data: null,
   };
-  get image(): { width: number; height: number; data: TexturePixels } {
+  get image():
+    | HTMLCanvasElement
+    | OffscreenCanvas
+    | { width: number; height: number; data: TexturePixels } {
+    return this.$canvas ?? this.pixelImage();
+  }
+  protected pixelImage(): { width: number; height: number; data: TexturePixels } {
     // Keep image identity across reads, including when a render target resizes.
     this._image.width = getNumber(this.handle, "image.width");
     this._image.height = getNumber(this.handle, "image.height");
@@ -141,7 +147,16 @@ class Texture {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
   }
+  /** Read back the bytes the native texture owns for qualification. */
+  uploadedPixels(): number[] {
+    get(this.handle, "image.data");
+    return resultNumbers();
+  }
   set needsUpdate(value: boolean) {
+    if (value && this.$canvas !== null) {
+      pushObject(this.$canvas);
+      set(this.handle, "__canvas");
+    }
     pushBool(value);
     set(this.handle, "needsUpdate");
   }
@@ -172,25 +187,10 @@ class Source {
 
 class DataTexture extends Texture {
   override set needsUpdate(value: boolean) {
-    const data = value ? this.image.data : null;
+    const data = value ? this.pixelImage().data : null;
     if (data !== null) {
       pushTexturePixels(data);
       set(this.handle, "image.data");
-    }
-    super.needsUpdate = value;
-  }
-}
-
-class CanvasTexture extends Texture {
-  /** Read back the bytes the native texture owns for qualification. */
-  uploadedPixels(): number[] {
-    get(this.handle, "image.data");
-    return resultNumbers();
-  }
-  override set needsUpdate(value: boolean) {
-    if (value && this.$canvas !== null) {
-      pushObject(this.$canvas);
-      set(this.handle, "__canvas");
     }
     super.needsUpdate = value;
   }

@@ -27,6 +27,11 @@ export function scriptwCatalog(out, three) {
   const entry = (name) => entries.find((e) => e.name === name);
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
+  entry("Texture").constructor = [
+    arg("canvas", "HTMLCanvasElement | OffscreenCanvas | null"),
+    ...["mapping","wrapS","wrapT","magFilter","minFilter","format","type","anisotropy"].map(name=>arg(name)),
+    arg("colorSpace","string"),
+  ];
   // Let the generator place the internal handle after all four public arguments.
   entry("AnimationClip").constructor = [
     arg("name", "string"), arg("duration"), arg("tracks", "number[]"), arg("blendMode"),
@@ -179,7 +184,7 @@ export function finishCatalog(gen) {
     ),
   );
   section("export class DataTexture extends Texture {", "\n}\n", (block) =>
-    block.replace(/(super\(made \?\? makeDataTexture.*;)/, "$1\n    if (data != null) this.image.data = data;"),
+    block.replace(/(super\(.*made \?\? makeDataTexture.*;)/, "$1\n    if (data != null) this.pixelImage().data = data;"),
   );
   section("function makeAnimationClip(", "\n}\n\n", (block) =>
     block

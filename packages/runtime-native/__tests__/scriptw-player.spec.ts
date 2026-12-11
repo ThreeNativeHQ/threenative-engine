@@ -96,8 +96,10 @@ class Play extends Scene {
   const gradient=measureEnvironment(ctx.scene,32768);
   if(gradient.meanRadiance===null)throw new Error("missing platformer sky radiance");
   console.log("sky "+gradient.meanRadiance);
-  ctx.scene.environment=skyEnvironment();
-  if(!(ctx.scene.environment.image.data instanceof Uint16Array))throw new Error("missing half float data");
+  const halfSky=skyEnvironment();
+  ctx.scene.environment=halfSky;
+  const halfImage=halfSky.image;
+  if(!("data" in halfImage) || !(halfImage.data instanceof Uint16Array))throw new Error("missing half float data");
   if(measureEnvironment(ctx.scene,32768).status!=="unknown")throw new Error("half float must remain unqualified");
   const sky=new DataTexture(new Uint8Array([255,0,0,255,0,0,255,255]),1,2);
   sky.mapping=EquirectangularReflectionMapping;
@@ -112,7 +114,9 @@ class Play extends Scene {
   if(sample.measurement.status!=="unknown" || !environmentSnapshotCurrent(ctx.scene,sample))throw new Error("GPU gate mismatch");
   sky.needsUpdate=true;
   if(environmentSnapshotCurrent(ctx.scene,snapshot))throw new Error("stale sky accepted");
-  sky.image.data=new Uint8Array([1]);
+  const pixels=sky.image;
+  if(!("data" in pixels))throw new Error("missing pixel storage");
+  pixels.data=new Uint8Array([1]);
   let refused=false;
   try { sky.needsUpdate=true; } catch { refused=true; }
   if(!refused)throw new Error("invalid pixel count reached native upload");

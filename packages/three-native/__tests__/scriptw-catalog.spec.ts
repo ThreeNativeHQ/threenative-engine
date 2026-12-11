@@ -114,7 +114,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
     try {
       const fixture = join(out, "catalog.ts");
       const game = `
-import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType } from "three";
+import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
 const geometry = new BoxGeometry();
 const position = geometry.attributes.position!;
 const half = [1.75, -0.75].map(DataUtils.toHalfFloat);
@@ -155,6 +155,8 @@ texture.needsUpdate = true;
 texture.needsUpdate = false;
 const clip = new AnimationClip("walk",2);
 const base = new Texture();
+const configured = new Texture(null,EquirectangularReflectionMapping,RepeatWrapping,RepeatWrapping,LinearFilter,LinearFilter,undefined,undefined,4,SRGBColorSpace);
+console.log(\`sampler \${configured.mapping} \${configured.wrapS} \${configured.wrapT} \${configured.magFilter} \${configured.minFilter} \${configured.anisotropy} \${configured.colorSpace} \${configured.version} \${configured.source.version}\`);
 let count = 0;
 function onEvent(): void { count++; }
 function checkDispatcher(dispatcher:EventDispatcher):void {
@@ -223,7 +225,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         fixture,
         `
-import { CanvasTexture } from "three";
+import { CanvasTexture, Texture, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
 const canvas = document.createElement("canvas");
 canvas.width = 16;
 canvas.height = 8;
@@ -231,6 +233,8 @@ const context = canvas.getContext("2d")!;
 context.fillStyle = "#ff0000";
 context.fillRect(0,0,16,8);
 const texture = new CanvasTexture(canvas);
+const image = new Texture(canvas,EquirectangularReflectionMapping,RepeatWrapping,RepeatWrapping,LinearFilter,LinearFilter,undefined,undefined,4,SRGBColorSpace);
+if(image.image!==canvas || image.version!==0 || image.source.version!==0 || image.mapping!==EquirectangularReflectionMapping || image.wrapS!==RepeatWrapping || image.wrapT!==RepeatWrapping || image.minFilter!==LinearFilter || image.anisotropy!==4 || image.colorSpace!==SRGBColorSpace)throw new Error("texture initialization");
 const first = texture.version;
 const red = texture.uploadedPixels();
 context.clearRect(0,0,16,8);
@@ -238,6 +242,10 @@ context.fillStyle = "#00ff00";
 context.fillRect(0,0,8,8);
 texture.needsUpdate = true;
 const green = texture.uploadedPixels();
+image.needsUpdate=false;
+if(image.version!==0)throw new Error("false upload");
+image.needsUpdate=true;
+if(Number(image.version)!==1 || image.uploadedPixels()[1]!==255 || image.uploadedPixels()[63]!==0)throw new Error("canvas texture upload");
 console.log(\`canvas \${first} \${texture.version} \${canvas.width} \${canvas.height} \${red[0]} \${green[0]} \${green[1]} \${green[63]}\`);
 `,
       );

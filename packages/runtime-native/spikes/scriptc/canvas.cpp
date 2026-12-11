@@ -135,12 +135,19 @@ void bindCanvas(Registry& classes) {
         upload(*texture, canvas);
         return std::static_pointer_cast<void>(texture);
     };
-    t.getters["image.data"] = [](void* p) {
-        const auto& bytes = static_cast<DataTexture*>(p)->data;
+    auto& base = classes.at("Texture");
+    base.ctor = [plain = base.ctor, fromCanvas = t.ctor](const Args& args, Store& store) {
+        if (args.empty() || args[0].kind != Value::Kind::Ref) return plain(args, store);
+        return fromCanvas(args, store);
+    };
+    base.getters["image.data"] = t.getters["image.data"] = [](void* p) {
+        const auto& bytes = static_cast<Texture*>(p)->data;
         return Value::list({bytes.begin(), bytes.end()});
     };
-    t.setters["__canvas"] = [](void* p, const Value& v, Store& store) {
-        upload(*static_cast<DataTexture*>(p), canvasArg(v, store));
+    base.setters["__canvas"] = t.setters["__canvas"] = [](void* p, const Value& v, Store& store) {
+        auto* texture = dynamic_cast<DataTexture*>(static_cast<Texture*>(p));
+        if (!texture) throw Unsupported{"Texture has no canvas source"};
+        upload(*texture, canvasArg(v, store));
     };
 }
 } // namespace
