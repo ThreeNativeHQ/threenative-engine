@@ -11629,7 +11629,7 @@ void spotLightFrustumCullAndGrouping() {
     CHECK(shiftDiff > 0);
     // A single batch straddles the cone. Only the middle instance can cast into the map.
     uint64_t triangles[2]{};
-    std::vector<uint8_t> images[2];
+    std::vector<uint8_t> images[2], moved[2];
     for (int i = 0; i < 2; ++i) {
         auto& arm = arms[i];
         arm.in1->position.set(0, 0.45, -5);
@@ -11645,12 +11645,21 @@ void spotLightFrustumCullAndGrouping() {
         arm.database.render(*arm.renderer, arm.scene, arm.camera);
         triangles[i] = arm.renderer->lastFrame().shadowTriangles;
         images[i] = read(*arm.renderer, arm.events);
+        // A previous rejection is only a plane-order hint. Both outside instances move into the cone.
+        batch->setMatrixAt(0, placement.makeTranslation(-1.5, 0.45, -6));
+        batch->setMatrixAt(2, placement.makeTranslation(1.5, 0.45, -6));
+        batch->instanceMatrix->setNeedsUpdate();
+        arm.database.render(*arm.renderer, arm.scene, arm.camera);
+        CHECK(arm.renderer->lastFrame().shadowTriangles == triangles[0]);
+        moved[i] = read(*arm.renderer, arm.events);
     }
     CHECK(!images[0].empty());
     std::printf("spotlight triangles: full=%llu culled=%llu\n", static_cast<unsigned long long>(triangles[0]),
                 static_cast<unsigned long long>(triangles[1]));
     CHECK(triangles[0] == triangles[1] + 24);
     CHECK(images[0] == images[1]);
+    CHECK(moved[0] != images[0]);
+    CHECK(moved[0] == moved[1]);
     setShadowInstanceCullLever(true);
     setShadowInstanceLever(true);
 }

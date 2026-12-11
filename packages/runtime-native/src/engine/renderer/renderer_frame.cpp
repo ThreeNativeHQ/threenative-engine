@@ -752,13 +752,20 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
 
     addCpuStage(CpuVirtualPages, stageStarted);
     // Stack-safe box-vs-frustum test (`Primitives.cpp` `Frustum::intersectsBox` holds a function-local `static Vector3`).
-    const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box) {
-        Vector3 corner;
-        for (const Plane& plane : frustum.planes) {
+    const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box, uint8_t* hint = nullptr) {
+        const auto outside = [&](const Plane& plane) {
+            Vector3 corner;
             corner.x = plane.normal.x > 0 ? box.max.x : box.min.x;
             corner.y = plane.normal.y > 0 ? box.max.y : box.min.y;
             corner.z = plane.normal.z > 0 ? box.max.z : box.min.z;
-            if (plane.distanceToPoint(corner) < 0) return false;
+            return plane.distanceToPoint(corner) < 0;
+        };
+        // A reordered batch or a moving light can only change the test order, never the verdict.
+        if (hint && outside(frustum.planes[*hint])) return false;
+        for (uint8_t p = 0; p < frustum.planes.size(); ++p) {
+            if (!outside(frustum.planes[p])) continue;
+            if (hint) *hint = p;
+            return false;
         }
         return true;
     };
@@ -2197,6 +2204,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     std::unordered_map<ShadowDrawKey, std::pair<uint32_t, uint32_t>, ShadowDrawKeyHash> shadowSliceOffsets;
     std::vector<ViewSliceData> shadowViewSlices;
     std::vector<ShadowPass>& shadowPasses = job.shadowPasses;
+    std::size_t spotBatch = 0;
     // PRD-775 Phase 1: every virtual light's static pages, cull rows and records, shared by one cull dispatch.
     std::vector<shadows::VsmGpuPage> vsmPages;
     std::vector<const shadows::AtlasPage*> vsmPageSources;
@@ -2888,11 +2896,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
                 drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount) {
                 const auto& boxes = drawn->cache->shadowInstanceBoxes;
+                // Keep batches separate so a LOD count change doesn't shift every later hint.
+                if (spotBatch == job.spotPlaneHints.size()) job.spotPlaneHints.emplace_back();
+                auto& hints = job.spotPlaneHints[spotBatch++];
+                hints.resize(boxes.size());
                 flatInstances.clear();
                 for (uint32_t n = 0; n < drawn->instanceCount; ++n) {
                     const Box3& box = boxes[n];
                     if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z) ||
-                        frustumIntersectsBox(*spotFrustums[i], box)) flatInstances.push_back(n);
+                        frustumIntersectsBox(*spotFrustums[i], box, &hints[n])) flatInstances.push_back(n);
                 }
                 if (flatInstances.empty()) continue;
                 pageInstances = flatInstances;
@@ -3430,6 +3442,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     }
 
+    job.spotPlaneHints.resize(spotBatch);
     addCpuStage(CpuShadowBuild, stageStarted);
     // PRD-775 Phase 1: the batched passes read the pages and records this prepares, through the renderer's own
     // `vsmGpuPages` and `vsmPageRecords` storages. A grow reallocates those handles, so the cached bind groups and

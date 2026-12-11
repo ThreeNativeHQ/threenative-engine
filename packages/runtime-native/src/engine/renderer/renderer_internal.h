@@ -641,6 +641,7 @@ struct Renderer::FrameJob {
     std::vector<std::pair<uint64_t, DeformationFrame>> deformationUpserts;
     uint64_t deformationEpoch = 0;  // the submitted frame these upserts belong to (0: a compile records nothing)
     std::vector<ShadowPass> shadowPasses;
+    std::vector<std::vector<uint8_t>> spotPlaneHints;  // last rejecting plane per instance, by batch visit order
     uint32_t keptShadowMaps = 0;  // FrameStats::keptShadowMaps, counted by the plan
     uint64_t uniformBytes = 0;  // FrameStats::uniformBytes, written by the plan
     uint32_t paletteWrites = 0;  // FrameStats::paletteWrites, counted by the plan
