@@ -16,6 +16,30 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(join(out, "size.bin"), new Uint8Array(1048577).fill(1));
       writeFileSync(join(out, "src/main.ts"), 'throw new Error("browser shell loaded");');
       const templates = relative(dirname(game), resolve("packages/create-threenative/templates"));
+      const collapse = `
+const merged=mergeByMaterial(stage.group,{label:"stage",skip:mesh=>{
+ if(mesh.userData.moving===true)return true;
+ for(let node=mesh.parent;node!==null && node!==stage.group;node=node.parent){
+  if(node.userData.moving===true)return true;
+ }
+ return mesh.userData.solid===true||mesh.userData.faceted===true;
+}});
+let vertices=0,indices=0;
+for(const baked of merged){
+ const geo=baked.geometry;
+ const count=geo.getAttribute("position").count;
+ const elements=geo.index?.count??0;
+ vertices+=count;
+ indices+=elements;
+ geo.computeBoundingBox();
+ const box=geo.boundingBox;
+ if(!box || baked.parent!==null)throw new Error("invalid static batch");
+ let line="bounds "+count+" "+elements+" "+geo.getAttribute("normal").count+" "+(geo.hasAttribute("uv")?geo.getAttribute("uv").count:0);
+ for(const v of [box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z])line+=" "+Math.round(v*1000);
+ console.log(line);
+}
+console.log("merged "+merged.length+" "+vertices+" "+indices);
+`;
       const clouds = `
 const bank=new Group();
 const cloudShape=new SphereGeometry(1,8,6);
@@ -44,7 +68,7 @@ import { cloudLobes, skyTexture } from "${templates}/platformer/src/render/sky.j
 import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
-import { InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
+import { mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
@@ -66,6 +90,12 @@ if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePol
  throw new Error("scriptw kit overrides mismatch");
 if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
 ${clouds}
+const mixed=new Group();
+const shared=new MeshBasicMaterial();
+mixed.add(new Mesh(new BoxGeometry(),shared),new Mesh(new BoxGeometry().deleteAttribute("uv"),shared));
+let refusedMerge=false;
+try{ mergeByMaterial(mixed,{label:"mixed"}); }catch{refusedMerge=true;}
+if(!refusedMerge || mixed.children.length!==2)throw new Error("lost mixed UVs or source meshes");
 const unsupportedBatch=new InstancedBatch({geometry:cloudShape,material:new MeshBasicMaterial(),autoLod:{maxPixelError:1}});
 unsupportedBatch.place({position:[0,0,0]});
 let refusedLod=false;
@@ -140,6 +170,7 @@ class Route extends Scene {
   const before=world.numBodies();
   buildStaticColliders({physics:world},stage.group,{predicate:(node)=>node.userData.solid===true});
   console.log("colliders "+(world.numBodies()-before));
+  ${collapse}
   ctx.scene.add(stage.group);
   setupCamera(ctx.camera);
   const track=createFollowCamera((origin,direction,far)=>world.directSpaceState.intersectRay({from:origin,to:origin.clone().addScaledVector(direction,far)})?.distance);
@@ -254,6 +285,7 @@ export default game;
           "--input-type=module",
           "-e",
           `import {buildStage, makeRng} from "../create-threenative/templates/platformer/src/level/Stage.ts";
+         import {mergeByMaterial} from "../core/src/merge-parts.ts";
          import {InstancedBatch} from "../core/src/instanced-batch.ts";
          import {cloudLobes} from "../create-threenative/templates/platformer/src/render/sky.ts";
          import {Group, Matrix4, SphereGeometry, MeshBasicMaterial} from "three";
@@ -270,11 +302,13 @@ export default game;
          await plugin.setup(ctx);
          const bodies=buildStaticColliders(ctx,stage.group,{predicate:node=>node.userData.solid===true});
          console.log("colliders",bodies.length);
+         ${collapse}
          await plugin.dispose?.(ctx);`,
         ],
         { cwd: "packages/physics", encoding: "utf8" },
       );
-      const route = /^(?:clouds|lobe|route|checkpoint|colliders) .+$/gm;
+      const route = /^(?:merged|bounds|clouds|lobe|route|checkpoint|colliders) .+$/gm;
+      expect(stageReference).toContain("merged 24 79176 200214");
       expect(stageReference).toContain("clouds 124 128 clouds");
       expect(stageReference).toContain("route 92 10 -5 1.2 0 1672 34");
       expect(stageReference).toContain("colliders 33");

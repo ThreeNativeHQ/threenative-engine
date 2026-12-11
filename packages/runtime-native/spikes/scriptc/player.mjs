@@ -44,12 +44,13 @@ function coreEntry(out,packages) {
  // core's capacity policy, placement validation, instance writes and bounds.
  const batch=source("instanced-batch");
  const pool=source("render/mesh-pool");
+ const merge=source("merge-parts");
  const provenance=source("asset-provenance");
  writeFileSync(join(out,"instances.ts"),[
-  batch[0].getText().replace("type InstancedMesh","InstancedMesh"),
+  'import {BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
   ...pool.filter(s=>s.name?.text==="pooledCapacity" || s.getText().startsWith("export const MESH_POOL_MIN_CAPACITY")).map(s=>s.getText()),
   source("geometry-capture").find(s=>s.getText().startsWith("export const GEOMETRY_ASSET_KEY ")).getText(),
-  ...provenance.filter(s=>ts.isVariableStatement(s) || ["collectUnique","readAssetProvenance","writeAssetProvenance","copyAssetProvenance"].includes(s.name?.text)).map(s=>s.getText()),
+  ...provenance.filter(s=>ts.isVariableStatement(s) || ["ancestorAssetProvenance","collectUnique","readAssetProvenance","writeAssetProvenance","copyAssetProvenance"].includes(s.name?.text)).map(s=>s.getText()),
   source("instanced-batch-lod").find(s=>s.name?.text==="IInstancedLodOptions").getText(),
   `function pooledMesh(geometry:BufferGeometry,material:Material,capacity:number):InstancedMesh {
     return new InstancedMesh(geometry,material,pooledCapacity(capacity));
@@ -59,6 +60,42 @@ function coreEntry(out,packages) {
       throw new Error("TN_NATIVE_INSTANCED_LOD_UNSUPPORTED");
   }`,
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
+  ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
+   // Scriptw checks a downcast at runtime. Narrow the object before reading mesh members.
+   .replace(/const renderable = object as Mesh & .*?;\s*if \(!renderable.isMesh \|\| renderable.isSkinnedMesh\) return;/,
+    "if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return; const renderable = object;")
+   .replace("kept.push(instanced)","kept.push(renderable)")
+   .replace(/^(\s*)instanced,$/m, "$1renderable,")
+   .replace("renderable as InstancedMesh","object as InstancedMesh")
+   .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
+   .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
+  `interface IMergePart { geometry:BufferGeometry; matrix:Matrix4 }
+  declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number):number;
+  function mergeParts(parts:IMergePart[],options:{label:string;preserve:readonly string[]}):BufferGeometry {
+    const indexed=parts.every(part=>part.geometry.index!==null);
+    const normal=options.preserve.includes("normal");
+    const uv=options.preserve.includes("uv");
+    const out=new BufferGeometry();
+    const temp:BufferGeometry[]=[];
+    const ids=new Float64Array(parts.length);
+    try {
+      for(let i=0;i<parts.length;i++){
+        const part=parts[i]!;
+        const source=part.geometry;
+        if(uv && !source.hasAttribute("uv")) throw new Error(options.label+" missing uv");
+        const placed=!indexed && source.index!==null ? source.toNonIndexed() : source.clone();
+        temp.push(placed);
+        placed.applyMatrix4(part.matrix);
+        ids[i]=placed.handle.id;
+      }
+      if(!playerMerge(out.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0))
+        throw new Error("TN_NATIVE_MERGE_FAILED "+options.label);
+      if(!normal)out.computeVertexNormals();
+      return out;
+    } finally {
+      for(const g of temp)g.dispose();
+    }
+  }`,
  ].join("\n"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
@@ -101,6 +138,7 @@ function coreEntry(out,packages) {
 
 export function playerEntry(out,game,ffi,frames){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
+ ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32"],returns:"f64"});
  const core=join(packages,"runtime-native/spikes/scriptc/lifecycle.ts");
  const addons=join(packages,"three-native/src/addons");
  const paths={

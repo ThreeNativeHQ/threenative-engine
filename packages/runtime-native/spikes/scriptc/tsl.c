@@ -167,3 +167,32 @@ double script_tsl_frames(double id, uint32_t closed, uint8_t* bytes, size_t size
     free(handles);
     return ok;
 }
+
+/* BufferGeometry.__mergeFrom expects two arrays. Only handles cross the boundary for the parts. */
+double playerMerge(double target, const uint8_t* bytes, size_t size, uint32_t indexed, uint32_t normal, uint32_t uv) {
+    size_t count = size / sizeof(double);
+    if (!valid_id(target) || !count || count > UINT32_MAX || size % sizeof(double)) return 0;
+    tn_value_t* parts = calloc(count, sizeof(*parts));
+    if (!parts) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        double id;
+        memcpy(&id, bytes + i * sizeof(double), sizeof(double));
+        if (!valid_id(id)) {
+            free(parts);
+            return 0;
+        }
+        parts[i] = (tn_value_t){.kind = TN_VALUE_HANDLE, .handle = bind_handle(id)};
+    }
+    tn_value_t names[3] = {{.kind = TN_VALUE_STRING, .text = "position", .count = 8}};
+    size_t n = 1;
+    if (normal) names[n++] = (tn_value_t){.kind = TN_VALUE_STRING, .text = "normal", .count = 6};
+    if (uv) names[n++] = (tn_value_t){.kind = TN_VALUE_STRING, .text = "uv", .count = 2};
+    tn_value_t args[] = {{.kind = TN_VALUE_ARRAY, .values = parts, .count = count},
+                         {.kind = TN_VALUE_BOOL, .boolean = indexed},
+                         {.kind = TN_VALUE_ARRAY, .values = names, .count = n}};
+    tn_value_t result = {0};
+    tn_diagnostic_t d = {0};
+    int ok = checked(tn_invoke(bind_handle(target), "__mergeFrom", args, 3, &result, &d), &d);
+    free(parts);
+    return ok && result.kind == TN_VALUE_STRING && !result.count;
+}

@@ -29,6 +29,11 @@ class Object3D {
     }
     return this;
   }
+  removeFromParent(): this {
+    if (this.parent !== null) this.parent.remove(this);
+    else invoke(this.handle, "removeFromParent", 0);
+    return this;
+  }
   traverse(visit: (object: Object3D) => void): void {
     visit(this);
     for (const child of this.children) child.traverse(visit);
