@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-969 — SpringArm3D and FollowCamera3D camera rig
 
-**Status:** PARTIAL — Phase 1 in progress
+**Status:** PARTIAL — Phases 1-2 done, Phase 3 in progress
 **Priority:** P1 — studio traces show `src/render/camera.ts` is the most edited file across builds (83 edits in 6 runs) and camera wall-clipping is a recurring judge failure across genres (`racing`, `tidepool-salvage-night`, `copper-cascade`).
 **Owner:** prd-969 lane (Claude Opus 5.5)
 **Depends on:** None
@@ -43,8 +43,8 @@ Add a pure-mechanism `SpringArm3D` and `FollowCamera3D` in `packages/core/src/sp
 - [x] Add unit tests in `packages/core/__tests__/spring-arm.spec.ts` proving wall pullback, `collision: false` override reporting, frame-rate-independent damping, velocity-vs-heading follow, orbit pitch clamping, FOV boost kick, and `snap()`/`reset()` isolation. proof: `pnpm --filter @threenative/core exec vitest run __tests__/spring-arm.spec.ts` — the root vitest config owns the include, so the run is `pnpm exec vitest run packages/core/__tests__/spring-arm.spec.ts`: 14/14 pass; mutations `collision ?? false` (6 fail) and linear lag `min(1, lag*dt)` (1 fail) are caught
 
 ### Phase 2 — Conventions, capabilities, and API surface sync
-- [ ] Add `spring-arm` convention row to `packages/create-threenative/conventions.json`, add matching `#spring-arm` anchor to `packages/create-threenative/agent-docs/references/conventions.md`, and run `pnpm sync:agents`. proof: `pnpm exec vitest run scripts/__tests__/kit-conventions.spec.ts scripts/__tests__/sync-agent-docs.spec.ts`
-- [ ] Regenerate `packages/core/capabilities.json`, capability docs, and `scripts/api-surface.json` (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets`
+- [x] Add `spring-arm` convention row to `packages/create-threenative/conventions.json`, add matching `#spring-arm` anchor to `packages/create-threenative/agent-docs/references/conventions.md`, and run `pnpm sync:agents`. proof: `pnpm exec vitest run scripts/__tests__/kit-conventions.spec.ts scripts/__tests__/sync-agent-docs.spec.ts` — 86/86 pass (2026-12-10); the row is `symbol: FollowCamera3D` on `platformer` and `racing`, worded to keep platformer's router at 1,271 words, the cap
+- [x] Regenerate `packages/core/capabilities.json`, capability docs, and `scripts/api-surface.json` (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets` — all exit 0 (api surface: 699 symbols; capability imports 695/695 resolvable)
 
 ### Phase 3 — Template adoption and end-to-end verification
 - [ ] Adopt `FollowCamera3D` / `SpringArm3D` in `packages/create-threenative/templates/racing/src/render/camera.ts` (wiring track/physics obstruction probe without breaking `steady-camera`) and `packages/create-threenative/templates/platformer/src/render/camera.ts` (replacing manual follow/raycast pullback). proof: `pnpm --filter @threenative/create-threenative test` (plus template typecheck)

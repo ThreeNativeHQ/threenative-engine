@@ -128,7 +128,7 @@ export interface IFollowCamera3DOptions {
   readonly lookOffset?: IFollowOffset;
   /** Metres the look point leads ahead along the heading. Default 0. */
   readonly leadBase?: number;
-  /** Seconds of horizontal velocity the look point leads by. Default 0. */
+  /** Seconds of horizontal velocity the look point leads by, eased at `rotationLag`. Default 0. */
   readonly leadPerMps?: number;
   /** Rate per second the lens closes on its place. Default 0: rigid. */
   readonly positionLag?: number;
@@ -187,6 +187,8 @@ export class FollowCamera3D {
   readonly #pivot = new Vector3();
   readonly #desired = new Vector3();
   readonly #look = new Vector3();
+  /** The look-ahead, eased at `rotationLag` like the heading it leads along. */
+  readonly #lead = new Vector3();
   readonly #forward = new Vector3();
   readonly #right = new Vector3();
   #snap = true;
@@ -230,7 +232,7 @@ export class FollowCamera3D {
     this.#turn(input, cut, dt);
     this.#boost(camera, input.boosting === true, cut, dt);
     this.#place(camera, input.target, cut, dt);
-    this.#aim(camera, input);
+    this.#aim(camera, input, cut, dt);
   }
 
   /** Ease the heading toward travel above `velocityFollowSpeed`, toward the nose below it. */
@@ -283,7 +285,7 @@ export class FollowCamera3D {
   }
 
   /** Look at the lead point along the heading, then bank. */
-  #aim(camera: PerspectiveCamera, input: IFollowCamera3DInput): void {
+  #aim(camera: PerspectiveCamera, input: IFollowCamera3DInput, cut: boolean, dt: number): void {
     const o = this.#options;
     const look = o.lookOffset ?? { y: o.pivotHeight ?? 1 };
     this.#frame(this.yaw);
@@ -293,10 +295,14 @@ export class FollowCamera3D {
       .addScaledVector(UP, look.y ?? 0)
       .addScaledVector(this.#forward, (o.leadBase ?? 0) - (look.z ?? 0));
     const lead = o.leadPerMps ?? 0;
-    if (input.velocity !== undefined && lead !== 0) {
-      this.#look.x += input.velocity.x * lead;
-      this.#look.z += input.velocity.z * lead;
-    }
+    const velocity = input.velocity;
+    const wantX = velocity === undefined ? 0 : velocity.x * lead;
+    const wantZ = velocity === undefined ? 0 : velocity.z * lead;
+    const rate = o.rotationLag ?? 0;
+    const k = cut || rate <= 0 ? 1 : MathUtils.damp(0, 1, rate, dt);
+    this.#lead.x += (wantX - this.#lead.x) * k;
+    this.#lead.z += (wantZ - this.#lead.z) * k;
+    this.#look.add(this.#lead);
     camera.lookAt(this.#look);
     const bank = input.bank ?? 0;
     if (bank !== 0 && o.maxBank !== undefined)

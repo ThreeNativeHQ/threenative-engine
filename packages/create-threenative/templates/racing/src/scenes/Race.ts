@@ -23,7 +23,7 @@ import { RacingCar } from "../entities/RacingCar.js";
 import { RIVALS, Rival } from "../entities/Rival.js";
 import { Gauges } from "../gauges.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
-import { BASE_FOV, cameraBank, chaseCamera, setupCamera } from "../render/camera.js";
+import { BASE_FOV, createChaseCamera, setupCamera } from "../render/camera.js";
 import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
 import { setupLighting } from "../render/lighting.js";
@@ -44,6 +44,7 @@ import { type GameState, type RaceStatus, resolveRaceStatus } from "../state.js"
 import { Lap } from "../track/Lap.js";
 import { type IRankedRacer, type IRankedRacerScratch, rankRacers } from "../track/Ranking.js";
 import {
+  LAYER,
   TOTAL_LAPS,
   buildTrack,
   gridHeading,
@@ -374,7 +375,16 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     let teleports = car.body.teleports;
     const observedPosition = SPAWN.clone();
     sector.update(SPAWN, car.forward, 0, 0);
-    chaseCamera(camera, car.body.position, car.forward, 1, undefined);
+    // The arm stops short of the road, the grass and the armco, never of a car.
+    const sceneryRay = intersectRay(
+      ctx.physics,
+      fallbackProbe,
+      LAYER.road | LAYER.field | LAYER.barrier,
+    );
+    const chase = createChaseCamera(
+      (origin, direction, far) => sceneryRay(origin, direction, far)?.distance,
+    );
+    chase.update(camera, { target: car.body.position, heading: car.forward }, 0);
 
     const advanceRace = (frameCtx: GameCtx, dt: number): void => {
       if (status !== "RACING") return;
@@ -485,15 +495,18 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       const solved = car.body.body.linearVelocity;
       const cut = car.body.teleports !== teleports;
       teleports = car.body.teleports;
-      chaseCamera(
+      if (cut) chase.snap();
+      chase.update(
         camera,
-        car.body.position,
-        car.travelDirection,
-        cut ? 1 : dt,
-        solved,
-        car.boosting,
+        {
+          target: car.body.position,
+          heading: car.travelDirection,
+          velocity: solved,
+          boosting: car.boosting,
+          bank: car.lateralLoad / FEEL.lateral,
+        },
+        dt,
       );
-      camera.rotateZ(cameraBank(car.lateralLoad, FEEL.lateral));
       fov = camera.fov;
       fovPeak = Math.max(fovPeak, fov);
       this.#audio?.update({

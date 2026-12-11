@@ -125,6 +125,27 @@ describe("FollowCamera3D", () => {
     expect(cam.position.x).toBeCloseTo(-6, 6);
   });
 
+  it("eases the look-ahead at the heading's rate, so a one-tick velocity spike does not jerk the aim", () => {
+    const rig = new FollowCamera3D({
+      offset,
+      arm: { probe: none },
+      leadPerMps: 0.4,
+      rotationLag: 7.7,
+    });
+    const cam = camera();
+    const target = new Vector3();
+    const forward = { x: 0, z: -20 };
+    rig.update(cam, { target, velocity: forward }, 0);
+    const before = new Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    // A kerb strike: one tick of sideways velocity as large as the forward speed.
+    const yaw = rig.yaw;
+    rig.update(cam, { target, velocity: { x: 20, z: -20 } }, 1 / 60);
+    const after = new Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    // The aim turns no further than the eased heading does (12% of the 45-degree swing); the raw
+    // lead turned it 31 degrees.
+    expect(before.angleTo(after)).toBeLessThan(Math.abs(rig.yaw - yaw) * 1.25);
+  });
+
   it("clamps the orbit pitch at its limits", () => {
     const rig = new FollowCamera3D({ offset, arm: { probe: none }, minPitch: 0, maxPitch: 1 });
     rig.orbit(0, 10);
