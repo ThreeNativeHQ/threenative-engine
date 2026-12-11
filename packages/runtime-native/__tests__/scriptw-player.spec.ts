@@ -85,7 +85,7 @@ export default game;
 `,
       );
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
-      const log = execFileSync(process.execPath, [runner, "--player", game], {
+      const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
         encoding: "utf8",
         env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
       });

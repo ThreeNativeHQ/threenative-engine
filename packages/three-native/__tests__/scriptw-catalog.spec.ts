@@ -114,7 +114,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
     try {
       const fixture = join(out, "catalog.ts");
       const game = `
-import { AnimationClip, AnimationMixer, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType } from "three";
+import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType } from "three";
 const geometry = new BoxGeometry();
 const position = geometry.attributes.position!;
 const half = [1.75, -0.75].map(DataUtils.toHalfFloat);
@@ -141,6 +141,8 @@ shape.closePath();
 const prism = new ExtrudeGeometry(shape, {depth: 2, bevelEnabled: false});
 const spin = new LatheGeometry([new Vector2(1,0),new Vector2(1,1)],8);
 const target = new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
+const single: Mesh<BoxGeometry,MeshBasicMaterial> = new Mesh(geometry,new MeshBasicMaterial());
+console.log(\`mesh \${single.geometry===geometry} \${single.material.isMeshBasicMaterial} \${single.material.isMaterial} \${new MeshStandardMaterial().isMeshStandardMaterial}\`);
 const many = new Mesh(geometry,[material, new MeshBasicMaterial()]);
 const slots = many.material;
 const attr = new Float32BufferAttribute([0,1,2,3],2);
@@ -162,6 +164,14 @@ function checkDispatcher(dispatcher:EventDispatcher):void {
  dispatcher.dispatchEvent({type:"probe"});
 }
 const root = new Object3D();
+const motion = new AnimationClip("jump",-1,[
+ new VectorKeyframeTrack(".position",[0,2],[0,0,0,0,4,0]),
+ new QuaternionKeyframeTrack(".quaternion",[0,2],[0,0,0,1,1,0,0,0]),
+]);
+const mixer = new AnimationMixer(root);
+mixer.clipAction(motion).play();
+mixer.update(1);
+console.log(\`motion \${motion.duration} \${root.position.y} \${Math.round(root.quaternion.x*1000)} \${motion.clone().blendMode} \${new AnimationClip("add",1,[],2501).blendMode}\`);
 checkDispatcher(root);
 checkDispatcher(new AnimationMixer(root));
 checkDispatcher(position);

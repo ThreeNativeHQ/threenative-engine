@@ -27,6 +27,10 @@ export function scriptwCatalog(out, three) {
   const entry = (name) => entries.find((e) => e.name === name);
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
+  // Let the generator place the internal handle after all four public arguments.
+  entry("AnimationClip").constructor = [
+    arg("name", "string"), arg("duration"), arg("tracks", "number[]"), arg("blendMode"),
+  ];
   entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
   entry("LatheGeometry").constructor = [
     arg("points", "Vector2[]", false),
@@ -76,7 +80,7 @@ export function buildCanvas(runtime, gen, ffi) {
   if (!skia)
     throw new Error("Stage Linux x64 Skia or set SCRIPTW_SKIA to the staged skia directory");
   ffi.libraries.push(join(skia, "build/linux-gpu/lib/Release/x64/libskia.a"));
-  ffi.system_libraries.push("fontconfig", "freetype", "dl");
+  ffi.system_libraries = [...new Set([...ffi.system_libraries, "fontconfig", "freetype", "dl"])];
   return ["spikes/scriptc/canvas.cpp", "src/canvas/canvas2d.cpp"].map((file, i) => {
     const object = join(gen, `canvas${i}.o`);
     execFileSync(
@@ -167,6 +171,11 @@ export function finishCatalog(gen) {
         .replace(/return construct\((\d+), \d+\);/, "return construct($1, argc);"),
     );
   }
+  section("function makeAnimationClip(", "\n}\n\n", (block) =>
+    block
+      .replaceAll("tracks?: number[]", "tracks?: (NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack)[]")
+      .replace("pushNumbers(tracks);", "if (tracks === undefined) pushUndefined(); else pushTracks(tracks);"),
+  );
   section("function makeMesh(", "\n}\n\n", (block) =>
     block
       .replace("material?: Material", "material?: Material | Material[]")
@@ -197,9 +206,14 @@ export function finishCatalog(gen) {
         "set material(value: TMaterial) { pushMeshMaterial(value);",
       ),
   );
+  // Three exposes these type tags on each instance, like isMesh.
+  source = source.replace(
+    /get (isMeshBasicMaterial|isMeshStandardMaterial|isMaterial)\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/g,
+    "get $1(): true { return true; }",
+  );
   source = source.replaceAll(
     "get normalScale(): Vector2 {",
     "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
   );
-  writeFileSync(path, `import { pushMaterials } from "./support.js";\n${source}`);
+  writeFileSync(path, `import { pushMaterials, pushTracks } from "./support.js";\n${source}`);
 }
