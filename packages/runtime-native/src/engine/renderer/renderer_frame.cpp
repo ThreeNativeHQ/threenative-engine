@@ -388,7 +388,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // Taken at once: a frame that throws must not leave a borrowed view armed for the next one.
     WGPUTextureView presentTarget = compilation ? nullptr : std::exchange(presentTarget_, nullptr);
     auto acquire = compilation ? std::function<WGPUTextureView()>{} : std::exchange(presentAcquire_, nullptr);
-    bool skippedDraw = false;
+    bool incompleteInputs = false;
     const WGPUTextureFormat presentFormat = presentFormat_;
     for (const auto& target : rttTargets_) {
         auto& state = *target.state;
@@ -741,6 +741,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                                   shadow.receiversCache);
         }
         virtualPages[i] = shadow.atlas.update(focus, towards, virtualCut_, shadow.depthCastersCache, frameDelta_);
+        // A newly enabled sun grants one clip level per frame. Bound the wait to its
+        // first rotation so a moving light or a failed allocation cannot stall presentation.
+        if (switchingPost_ && !virtualPages[i].empty() && !shadow.atlas.initialized() &&
+            shadow.atlas.frameNumber() < shadow.atlas.options().clipExtents.size()) incompleteInputs = true;
         shadow.atlas.appendMoverPages(virtualPages[i]);
     }
 
@@ -1855,7 +1859,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             bool deferred = false;
             pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, mainFragment, target, deferred)
                                         : pipelines_->get(program.vertex, mainFragment, target);
-            if (deferred) { skippedDraw = true; continue; }
+            if (deferred) { incompleteInputs = true; continue; }
             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: material program");
             if (cache) { cache->targetKey = targetKey; cache->pipeline = pipeline; cache->prepass = equalDraw; cache->prepassPipeline = nullptr; }
         }
@@ -1868,7 +1872,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const shader::StageModule* depthFragment = prepassFragment(program);
                 prepassPipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, depthOnly, deferred)
                                                    : pipelines_->get(program.vertex, depthFragment, depthOnly);
-                if (deferred) { skippedDraw = true; continue; }  // Equal needs its prepass
+                if (deferred) { incompleteInputs = true; continue; }  // Equal needs its prepass
                 if (!prepassPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: masked depth prepass");
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
@@ -2314,7 +2318,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // A virtual map keeps its static pages, so the skipped caster's bounds invalidate them: they redraw next frame,
         // with the caster once its pipeline lands. A plain map's signature already hashes the draw list.
         const auto skipDeferredCaster = [&](const DrawItem* drawn) {
-            skippedDraw = true;
+            incompleteInputs = true;
             if (virtualMap && !compilation) virtualIt->second.atlas.options().control->regions.push_back(casterOf(drawn).bounds);
         };
         // FG1: Unreal culls a virtual shadow page's instances one by one (UE 5.8.3: Engine/Shaders/Private/
@@ -3947,7 +3951,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const PipelineTarget target = auxTarget();
                 pipeline = deferUncompiled_ ? pipelines_->getOrDefer(draw.program->vertex, fragment, target, deferred)
                                             : pipelines_->get(draw.program->vertex, fragment, target);
-                if (deferred) { skippedDraw = true; continue; }
+                if (deferred) { incompleteInputs = true; continue; }
                 if (!pipeline) throw std::runtime_error("TN_POST_AUX_PIPELINE_REFUSED");
                 if (item.cache) {
                     item.cache->auxTargetKey = auxKey;
@@ -5220,11 +5224,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.pageClear = pageClear;
     // A tier change can replace every scene pipeline. Keep the last canvas and exposure
     // until the replacement draws in full. Unrelated background precaches do not block it.
-    job.holdOutput = switchingPost_ && skippedDraw && acquire && !presentTarget;
-    if (!job.holdOutput) {
-        if (!presentTarget && acquire) presentTarget = acquire();
-        switchingPost_ = false;
-    }
+    const bool primePost = switchingPost_ && acquire && !presentTarget;
+    job.holdOutput = primePost && incompleteInputs;
+    // Run the first complete replacement offscreen. Its history and shadowed colour
+    // become inputs to the next frame, including when all pipelines were already warm.
+    if (!primePost && !presentTarget && acquire) presentTarget = acquire();
+    if (!compilation && !job.holdOutput) switchingPost_ = false;
     job.presentTarget = presentTarget;
     job.presentFormat = presentFormat;
     pendingEncode_ = true;
