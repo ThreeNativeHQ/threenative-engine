@@ -334,6 +334,18 @@ it("walks the light root only when the hierarchy or a registered chain moved", (
     syncVirtualShadowLods();
     expect(root.traverse).toHaveBeenCalledTimes(4);
     expect(dispatch).toHaveBeenLastCalledWith({ command: "unlod", id: 7 });
+    const walk = vi.fn(() => [{ id: 7, geometry }]);
+    Object.assign(root, { __walk: walk });
+    revision += 1;
+    syncVirtualShadowLods();
+    expect(walk).toHaveBeenCalledWith(false, false, true);
+    expect(root.traverse).toHaveBeenCalledTimes(4);
+    expect(dispatch).toHaveBeenLastCalledWith({
+      command: "lod",
+      id: 7,
+      geometries: [finer],
+      errors: [0.5],
+    });
   } finally {
     node.dispose();
     host[chainsKey] = previousChains;

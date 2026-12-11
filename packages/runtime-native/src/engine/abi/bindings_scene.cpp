@@ -309,7 +309,7 @@ struct SphereSet {
     std::vector<CompiledNode> nodes;
     std::vector<std::pair<int32_t, double>> sphereNodeIndices;
     const Object3D* compiledModel = nullptr;
-    uint64_t compiledHierarchy = 0;
+    uint64_t compiledSubtree = 0;
     bool compiledValid = false;
     bool compiledCanFast = false;
     std::vector<std::array<double, 10>> cachedNodeTrs;
@@ -717,7 +717,7 @@ void registerObject3D(ClassBinding& b) {
     // over it, so a walk costs one crossing, not two per object (children and visible).
     // ponytail: a snapshot; an object a callback adds or removes mid-walk is not revisited, as three's
     // live walk would. Walk live if a game depends on it.
-    // `__walk(visibleOnly, withParents)`: with parents, each object is followed by its parent's index
+    // `__walk(visibleOnly, withParents, meshesOnly)`: with parents, each object is followed by its parent's index
     // in the walk (-1 when the parent is outside it), so a back end learns every `parent` it walked.
     b.methods["__walk"] = [](void* self, const Args& a, Store& store) {
         std::vector<Object3D*> objects;
@@ -725,11 +725,14 @@ void registerObject3D(ClassBinding& b) {
         if (boolean(a, 0, false)) as<Object3D>(self)->traverseVisible(collect, &objects);
         else as<Object3D>(self)->traverse(collect, &objects);
         const bool withParents = boolean(a, 1, false);
+        // Shadow LOD sync needs no handles for bones or groups when a prop spawns.
+        const bool meshesOnly = boolean(a, 2, false);
         std::unordered_map<const Object3D*, double> index;
         if (withParents) index.reserve(objects.size());
         Args walked;
         walked.reserve(objects.size() * (withParents ? 2 : 1));
         for (Object3D* object : objects) {
+            if (meshesOnly && !dynamic_cast<Mesh*>(object)) continue;
             walked.push_back(foundObject(store, object));
             if (!withParents) continue;
             const auto parent = index.find(object->parent);
@@ -1245,10 +1248,11 @@ void registerObject3D(ClassBinding& b) {
         SphereSet& set = sphereSetOf(model);
         if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
         const uint64_t hv = Object3D::hierarchyVersion();
-        // A set compiled at this hierarchy version holds only live nodes (a linked node's death moves the version),
-        // so only a set still to compile, or one falling back to the slow walk, is swept here beforehand.
-        const bool compiledFast = set.compiledValid && set.compiledHierarchy == hv && set.compiledModel == &model &&
-                                  set.compiledCanFast && !set.nodes.empty();
+        // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
+        // removing or destroying a link stamps the model. The group above still needs the global version.
+        const uint64_t subtree = model.subtreeVersion();
+        const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
+        const bool compiledFast = compiled() && set.compiledCanFast && !set.nodes.empty();
         if (!compiledFast) {
             for (const auto& weakObj : set.objects) {
                 if (weakObj.expired())
@@ -1258,11 +1262,11 @@ void registerObject3D(ClassBinding& b) {
 
         auto measureLowest = [&]() -> double {
             model.updateWorldMatrix(true, false, false);
-            if (!set.compiledValid || set.compiledHierarchy != hv || set.compiledModel != &model) {
+            if (!compiled()) {
                 set.nodes.clear();
                 set.sphereNodeIndices.clear();
                 set.compiledModel = &model;
-                set.compiledHierarchy = hv;
+                set.compiledSubtree = subtree;
                 // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
                 set.compiledValid = false;
                 set.compiledCanFast = true;

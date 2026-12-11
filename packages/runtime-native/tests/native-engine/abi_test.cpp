@@ -892,6 +892,13 @@ void walk_parents() {
         CHECK(result.values[2 * i].kind == TN_VALUE_HANDLE && same(result.values[2 * i].handle, order[i]));
         CHECK(result.values[2 * i + 1].kind == TN_VALUE_NUMBER && result.values[2 * i + 1].number == parents[i]);
     }
+    const tn_value_t meshes[3] = {boolean(false), boolean(false), boolean(true)};
+    CHECK(tn_invoke(scene, "__walk", meshes, 3, &result, &d.value) == TN_OK);
+    CHECK(result.kind == TN_VALUE_ARRAY && result.count == 2);
+    if (result.count == 2) {
+        CHECK(same(result.values[0].handle, mesh));
+        CHECK(same(result.values[1].handle, other));
+    }
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -5137,6 +5144,26 @@ void ground_snap_apply() {
         return out.number;
     };
     CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
+    // Compiling the chain classifies each link. A prop spawning beside the rig must not reclassify it.
+    struct Link : Object3D {
+        mutable int classifications = 0;
+        std::string_view type() const override { ++classifications; return "Object3D"; }
+    } link;
+    deepModelPtr->add(link);
+    link.add(*deepAPtr);
+    CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
+    CHECK(link.classifications > 0);
+    const int classified = link.classifications;
+    Object3D prop;
+    deepWorldPtr->add(prop);
+    CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
+    CHECK(link.classifications == classified);
+    link.position.y = -1.5;
+    CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
+    deepModelPtr->add(*deepAPtr);
+    CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
+    deepModelPtr->remove(link);
+    deepWorldPtr->remove(prop);
     // A mid-chain rotation and a moved leaf still measure to the brute-force minimum of the four origins.
     deepCPtr->rotation.y = 0.35;
     deepDPtr->position.x = 0.55;
