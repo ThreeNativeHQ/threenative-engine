@@ -2234,7 +2234,9 @@ export {
 } from "./spring-bone-chain.js";
 export type {
   ContextMenuPolicy,
+  IDescribeBindingsOptions,
   IInputAction,
+  IInputBindingDescription,
   IInputGamepad,
   IInputMapOptions,
   InputBindings,
@@ -2258,6 +2260,7 @@ export type {
  * @situation the character drifts while the controller stick is idle
  * @situation the controller does nothing in Firefox on Linux
  * @situation a second controller or a wheel steals the input from the pad the player holds
+ * @situation show a controls hint or key legend that follows the live bindings instead of a hardcoded string
  * @alias gamepad
  * @alias controller
  * @alias joypad
@@ -2269,7 +2272,9 @@ export type {
  * @constraint gamepad buttons are W3C standard indices on every pad: 0 south (A/Cross), 1 east, 2 west, 3 north, 4/5 shoulders, 6/7 triggers, 8 select, 9 start, 10/11 stick clicks; axes 0..3 are the sticks
  * @constraint both sticks carry a radial dead zone, `0.2` by default, reported per connected pad as `TN_GAMEPAD`; a pad the browser reports unmapped and the table does not know is ignored, never read with raw indices
  * @constraint a pad claims the input when a button goes down or a stick travels past half tilt, and keeps it while idle so its releases read; a stick resting past the dead zone or jittering across it claims nothing, so an idle pad in the first slot cannot steal input
+ * @constraint `describeBindings(actions?)` prints the live bindings for a hint; publish its JSON in game state for the UI, never hardcode key names in a HUD
  * @override defineGame({ gamepadDeadZone: 0 }) publishes raw axes
+ * @override describeBindings(actions, { gamepadStyle: "playstation" }) prints ✕/R2 instead of A/RT
  * @example const game = defineGame({ input: { move: { up: ["KeyW"], down: ["KeyS"], left: ["KeyA"], right: ["KeyD"] } }, scenes: { Play } });
  * // inside the scene, per frame: ctx.input.axis("move") is 0 at rest and 1 at full tilt
  */
