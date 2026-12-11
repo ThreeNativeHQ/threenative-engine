@@ -1,5 +1,6 @@
 import { AttachedBindMode, Box3, type Object3D, Quaternion, Vector3 } from "three";
 import type { Mesh, SkinnedMesh } from "three";
+import { flushAnimationTicks } from "./animation-batch.js";
 import { sphereBoundsHook } from "./engine-hooks.js";
 
 /**
@@ -70,6 +71,9 @@ export function measureThreePose(
     throw new Error("measureThreePose bounds must contain at least one Object3D.");
   }
 
+  // A pose read settles the frame's queued animation ticks first, as the player's own readers do: the
+  // batch runs them after the game's update, so a read before then sees the last frame's pose.
+  flushAnimationTicks();
   // A socket/bone probe needs its ancestors current, not every descendant bone. Avoiding that
   // subtree walk matters when a registered entity reports several joints each debug sample.
   object.updateWorldMatrix(true, options.bounds !== false);
@@ -435,6 +439,7 @@ export function groundSnapApplyNative(
 ): number | null | undefined {
   const hook = sphereBoundsHook(root)?.groundSnapApply;
   if (hook === undefined) return undefined;
+  flushAnimationTicks();
   const envelope = getEnvelope(root, meshes);
   if (engineEnvelope.get(root) !== envelope) {
     sphereBoundsHook(root)?.attach.call(
@@ -449,6 +454,7 @@ export function groundSnapApplyNative(
 }
 
 export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThreePoseBounds {
+  flushAnimationTicks();
   const envelope = getEnvelope(root, meshes);
   const raw = envelope.raw;
   // PRD-898 J4: on the owned engine the matrix pass and every sphere read are one call.
