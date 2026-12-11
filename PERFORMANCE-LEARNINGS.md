@@ -1459,5 +1459,7 @@ no COOP/COEP); that lane is open.
   TRS with a version check per bone and a leaf shortcut. `updateWorldMatrix` per node pays a 4x4 compose plus the dirty
   and revision bookkeeping on all 67 nodes. The commit's premise ("each bone composes three times") was wrong.
 - Method: compare a component's share of busy time across two named-Wasm profiles before a fair window. A loaded host
-  (load 30-45 here) makes the interleaved A/B useless for a 5% change, but a 4-point share move shows in one profile.
+  (load 30-45 here) makes the interleaved A/B useless for a 5% change. Shares also move with load: a later profile
+  with no GroundSnap change put it at 12.9% (load 28-35), so a share move under about 3 points is noise. The C1
+  verdict rests on the new function's own cost (`composeShiftable` 1,224 ms), not on the share move alone.
 - Revisit when: the measure and the shift can share one 3x4 chain result bit-for-bit with the frame walk's compose.
