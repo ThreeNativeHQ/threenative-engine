@@ -39,8 +39,8 @@ Add a pure-mechanism `SpringArm3D` and `FollowCamera3D` in `packages/core/src/sp
 ## Execution Phases
 
 ### Phase 1 — SpringArm3D and FollowCamera3D in `@threenative/core`
-- [ ] Implement `SpringArm3D` and `FollowCamera3D` in `packages/core/src/spring-arm.ts` and export from `packages/core/src/index.ts` with complete `@situation`/`@constraint`/`@example` JSDoc tags. proof: `pnpm --filter @threenative/core typecheck`
-- [ ] Add unit tests in `packages/core/__tests__/spring-arm.spec.ts` proving wall pullback, `collision: false` override reporting, frame-rate-independent damping, velocity-vs-heading follow, orbit pitch clamping, FOV boost kick, and `snap()`/`reset()` isolation. proof: `pnpm --filter @threenative/core exec vitest run __tests__/spring-arm.spec.ts`
+- [x] Implement `SpringArm3D` and `FollowCamera3D` in `packages/core/src/spring-arm.ts` and export from `packages/core/src/index.ts` with complete `@situation`/`@constraint`/`@example` JSDoc tags. proof: `pnpm --filter @threenative/core typecheck` — exit 0 (2026-12-10); CHARTER and core AGENTS admit the rig as mechanism
+- [x] Add unit tests in `packages/core/__tests__/spring-arm.spec.ts` proving wall pullback, `collision: false` override reporting, frame-rate-independent damping, velocity-vs-heading follow, orbit pitch clamping, FOV boost kick, and `snap()`/`reset()` isolation. proof: `pnpm --filter @threenative/core exec vitest run __tests__/spring-arm.spec.ts` — the root vitest config owns the include, so the run is `pnpm exec vitest run packages/core/__tests__/spring-arm.spec.ts`: 14/14 pass; mutations `collision ?? false` (6 fail) and linear lag `min(1, lag*dt)` (1 fail) are caught
 
 ### Phase 2 — Conventions, capabilities, and API surface sync
 - [ ] Add `spring-arm` convention row to `packages/create-threenative/conventions.json`, add matching `#spring-arm` anchor to `packages/create-threenative/agent-docs/references/conventions.md`, and run `pnpm sync:agents`. proof: `pnpm exec vitest run scripts/__tests__/kit-conventions.spec.ts scripts/__tests__/sync-agent-docs.spec.ts`

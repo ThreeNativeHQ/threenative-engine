@@ -32,6 +32,11 @@ grounds the chassis by the strut's settled sag and writes the solved spin and st
 corridor, footprints, sculpt, wheel names, suspension constants and yaw all come from the game, and
 neither decides a material or a colour. See `CHARTER.md`'s "`SceneryPlacer` / `clearOfCorridor` and
 `mountVehicleBody` are mechanism".
+The camera rig (`SpringArm3D`, `FollowCamera3D`) is admitted as mechanism by PRD-969: collision
+pullback on by default (`collision: false` reports `TN_SPRING_ARM`), frame-rate-independent lag and
+instance-owned state. Every offset, rate, FOV and probe comes from the game's `src/render/camera.ts`,
+so camera framing still never enters this package. See `CHARTER.md`'s "`SpringArm3D` and
+`FollowCamera3D` are mechanism".
 Automatic static-mesh batching (`AutoBatch`, PRD-748) is admitted as mechanism: once the scene has
 settled it merges static meshes that share a material into one draw, hides their sources instead of
 removing them, and gives a source back the moment the game changes it. It reads materials and
