@@ -1447,3 +1447,17 @@ no COOP/COEP); that lane is open.
 - Gates: `ctest -L native-engine` `669/669`; `vsm_batched_depth_clips_in_hardware` red-green; `virtual_shadow_pages_draw_from_gpu_rows` `0` differing pixels of `34,392` on both the clip and the `TN_VSM_CLIP_DISTANCES=0` discard arm; fresh visual judge `NEUTRAL` 8/8 (`prd-775-screenshots` `850b017f6`); threads Wasm `4,456,132` of `4,456,448` bytes.
 - Method trap: on this shared host the tn-local CI pool voids most fair runs (load above 18); loop the fair window until it records rows. GPU p95 on `systems` is bimodal (about 5.6 ms or 9–18 ms per run) on both arms: 3 windows read as a regression that 6 windows and a flag-off arm disproved. Decide GPU p95 on 6+ windows. A web build has no `TN_*` env plumbing; patch the glue's empty `ENV` object (`var ENV={}`, minified `_n={}`) in a copied `dist` to A/B a flag.
 - Revisit when: the web Wasm budget has only 316 bytes left; the next VSM change must pay for its bytes. A device without `clip-distances` keeps the discard arm and its granting-frame GPU cost.
+
+### 2026-12-10 — GroundSnap: one whole-subtree compose per apply is slower than the measure plus the shift — REJECT
+
+- Tried (`a9b2e438d9`, reverted by `83523ac6e7`): when the group carries every sphere node, `__tnGroundSnapApply` composed
+  the subtree once with `updateWorldMatrix` per node, measured the spheres from those world matrices and shifted them
+  without a second compose (`shiftWorldYInPlace(..., subtreeComposed)`).
+- Result (`?stress&systems&extended`, named-Wasm CPU profiles, same lab, Brave on the RTX 2080): GroundSnap rose from
+  10.1% to 14.4% of busy main-thread time (979 -> 1,405 ms per 10 s), and `composeShiftable` alone took 1,224 ms.
+- Cause: the measure is not a second full compose. It composes only the sphere chains, in 3x4, from cached deferred
+  TRS with a version check per bone and a leaf shortcut. `updateWorldMatrix` per node pays a 4x4 compose plus the dirty
+  and revision bookkeeping on all 67 nodes. The commit's premise ("each bone composes three times") was wrong.
+- Method: compare a component's share of busy time across two named-Wasm profiles before a fair window. A loaded host
+  (load 30-45 here) makes the interleaved A/B useless for a 5% change, but a 4-point share move shows in one profile.
+- Revisit when: the measure and the shift can share one 3x4 chain result bit-for-bit with the frame walk's compose.
