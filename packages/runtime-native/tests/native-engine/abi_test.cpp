@@ -5427,101 +5427,6 @@ void billboard_face() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
-// A carried CPU rig, as the stress lab's walkers are: the holder moves and turns and every bone animates each tick.
-// The apply composes the rig once, measures the world matrices it wrote and shifts them; it must measure what the
-// measure-only call measures, leave every world matrix as a forced walk composes it, and leave the frame's walk
-// nothing to recompose.
-void ground_snap_composes_a_carried_cpu_rig_once() {
-    using namespace tn::engine;
-    const tn_version_info_t own = tn_engine_version();
-    tn_context_t* ctx = nullptr;
-    Diag d;
-    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
-    tn_value_t out{};
-    tn_handle_t holder{}, model{}, armature{}, hip{}, knee{}, foot{}, prop{};
-    CHECK(tn_construct(ctx, "Group", nullptr, 0, &holder, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Group", nullptr, 0, &model, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Group", nullptr, 0, &armature, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &hip, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &knee, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &foot, &d.value) == TN_OK);
-    CHECK(tn_construct(ctx, "Group", nullptr, 0, &prop, &d.value) == TN_OK);
-    auto addChild = [&](tn_handle_t p, tn_handle_t c) {
-        const tn_value_t arg = ref(c);
-        CHECK(tn_invoke(p, "add", &arg, 1, &out, &d.value) == TN_OK);
-    };
-    addChild(holder, model);
-    addChild(model, armature);
-    addChild(model, prop);
-    addChild(armature, hip);
-    addChild(hip, knee);
-    addChild(knee, foot);
-    auto object = [](tn_handle_t h) { return std::static_pointer_cast<Object3D>(tn::abi::objectOf(h)->ptr); };
-    auto holderObj = object(holder), modelObj = object(model), armatureObj = object(armature), hipObj = object(hip),
-         kneeObj = object(knee), footObj = object(foot), propObj = object(prop);
-    modelObj->position.y = 1.0;  // above the surface: each tick's clamp lowers it by one step
-    armatureObj->scale.setScalar(0.01);  // a centimetre rig, as glTF exports one
-    hipObj->position.set(0.0, 95.0, 0.0);
-    kneeObj->position.set(0.0, -45.0, 0.0);
-    footObj->position.set(0.0, -42.0, 5.0);
-    propObj->position.set(0.3, 1.2, 0.0);
-
-    const tn_value_t objects[] = {ref(hip), ref(knee), ref(foot)};
-    tn_value_t list{};
-    list.kind = TN_VALUE_ARRAY;
-    list.count = 3;
-    list.values = objects;
-    const double radiiValues[] = {0.15, 0.08, 0.06};
-    tn_value_t radii{};
-    radii.kind = TN_VALUE_NUMBERS;
-    radii.count = 3;
-    radii.numbers = radiiValues;
-    const tn_value_t attachArgs[] = {list, radii};
-    CHECK(tn_invoke(model, "__tnSphereBoundsAttach", attachArgs, 2, &out, &d.value) == TN_OK);
-
-    const std::vector<std::shared_ptr<Object3D>> nodes = {modelObj, armatureObj, hipObj, kneeObj, footObj, propObj};
-    const double surfaceY = 0.2, dt = 0.1, maxRate = 0.5, biasY = -0.02;
-    for (int tick = 0; tick < 6; ++tick) {
-        // The walker's tick: the holder moves along its circle and turns, and the clip poses every bone.
-        const double angle = 0.3 + 0.2 * tick;
-        holderObj->position.set(std::cos(angle) * 8.0, 0.0, std::sin(angle) * 8.0);
-        holderObj->rotation.y = -angle;
-        hipObj->rotation.x = 0.1 * std::sin(1.3 * tick);
-        kneeObj->rotation.x = 0.4 + 0.3 * std::cos(0.9 * tick);
-        footObj->rotation.x = -0.2 + 0.1 * tick;
-
-        const tn_value_t measureOnly[] = {ref(model), num(surfaceY), num(dt), num(maxRate), num(0), num(biasY)};
-        CHECK(tn_invoke(model, "__tnGroundSnapApply", measureOnly, 6, &out, &d.value) == TN_OK);
-        const double measured = out.number;
-        // Each tick starts the rig above the surface (the model keeps last tick's settle), so the clamp moves it down
-        // by maxRate * dt and the clearance it answers is the measured one less that step.
-        const tn_value_t apply[] = {ref(model), num(surfaceY), num(dt), num(maxRate), num(1), num(biasY)};
-        CHECK(tn_invoke(model, "__tnGroundSnapApply", apply, 6, &out, &d.value) == TN_OK);
-        const double step = std::min(measured, maxRate * dt);
-        CHECK(measured > 0.0);
-        CHECK(std::abs(out.number - (measured - step)) < 1e-9);
-
-        // Every world matrix is the one a forced walk composes, the frame's walk finds nothing to recompose, and
-        // the spheres sit where the answered clearance says, so the shift moved them by the step.
-        std::vector<std::array<double, 16>> after;
-        std::vector<uint64_t> revisions;
-        for (const auto& node : nodes) {
-            after.push_back(node->matrixWorld.elements);
-            revisions.push_back(node->revision());
-        }
-        holderObj->updateMatrixWorldVisible(false, true);
-        for (std::size_t i = 0; i < nodes.size(); ++i) CHECK(nodes[i]->revision() == revisions[i]);
-        holderObj->updateWorldMatrix(true, true, true);
-        for (std::size_t i = 0; i < nodes.size(); ++i)
-            for (int k = 0; k < 16; ++k) CHECK(std::abs(after[i][k] - nodes[i]->matrixWorld.elements[k]) < 1e-9);
-        double lowest = std::numeric_limits<double>::infinity();
-        for (std::size_t i = 0; i < 3; ++i)
-            lowest = std::min(lowest, nodes[2 + i]->matrixWorld.elements[13] - radiiValues[i]);
-        CHECK(std::abs(lowest + biasY - surfaceY - out.number) < 1e-9);
-    }
-    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
-}
-
 // A rig whose every bone holds a deferred pose answers its cached lowest while no skeleton ticked; each tick, a
 // non-bone link move, a held child under a moved parent and a materialized bone still measure exactly.
 void ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes() {
@@ -5757,5 +5662,4 @@ TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_fiel
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
              {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply},
-             {"ground_snap_composes_a_carried_cpu_rig_once", ground_snap_composes_a_carried_cpu_rig_once},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})

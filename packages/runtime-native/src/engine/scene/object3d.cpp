@@ -1102,7 +1102,7 @@ bool canShiftWorldYSubtree(const Object3D& node) {
 }
 }  // namespace
 
-bool Object3D::shiftWorldYInPlace(double dy, Object3D* alreadyWalkedDescendant, bool subtreeComposed) {
+bool Object3D::shiftWorldYInPlace(double dy, Object3D* alreadyWalkedDescendant) {
     (void)alreadyWalkedDescendant;
     if (dy == 0.0) return true;
     // The shift root owns its own placement: a manual matrix, a pivot, a deferred publication or a GPU-joint
@@ -1111,9 +1111,8 @@ bool Object3D::shiftWorldYInPlace(double dy, Object3D* alreadyWalkedDescendant, 
         skipsGpuJointSubtree())
         return false;
     shiftBoundaries.clear();
-    // A composed subtree was checked node by node as it composed, and holds no GPU-joint boundary to skip.
     for (const Object3D* child : children) {
-        if (!subtreeComposed && !canShiftWorldYSubtree(*child)) return false;
+        if (!canShiftWorldYSubtree(*child)) return false;
     }
 
     const uint64_t expectedParentId = parent ? parent->id() + 1 : 0;
@@ -1168,17 +1167,16 @@ bool Object3D::shiftWorldYInPlace(double dy, Object3D* alreadyWalkedDescendant, 
     // uncomposed local edits or unwalked parent links composes itself once instead of blind shifting.
     std::size_t visit = 0;
     auto syncOrShift = [&](auto& selfRef, Object3D& node, uint64_t pId, uint64_t pOldRev, bool canShift) -> void {
-        if (!subtreeComposed && shiftBoundaries[visit++] != 0) return;
+        if (shiftBoundaries[visit++] != 0) return;
         const uint64_t nodeOldRev = node.revision_;
         bool nodeClean = false;
         if (canShift) {
             // canShiftWorldYSubtree admitted this node, so it owns its local matrix: recompose it in place.
             // updateMatrix() always raises matrixWorldNeedsUpdate, so the dirt that matters is the earlier
             // one, and a local matrix that actually moved shows up as a revision bump inside updateMatrix().
-            // A composed subtree's local matrices are this tick's already.
-            if (!subtreeComposed) node.materializeLocalTransform();
+            node.materializeLocalTransform();
             const bool worldWasDirty = node.matrixWorldNeedsUpdate;
-            if (!subtreeComposed && node.matrixAutoUpdate) node.updateMatrix();
+            if (node.matrixAutoUpdate) node.updateMatrix();
             nodeClean = !worldWasDirty && node.revision_ == nodeOldRev && node.worldParentId_ == pId &&
                         node.worldParentRevision_ == pOldRev;
         }
