@@ -1,5 +1,5 @@
 // Static entry for the opt-in scriptw host. Browser boot, DOM and UI stay in main.ts.
-import { PerspectiveCamera, Scene as World } from "three";
+import { PerspectiveCamera, Vector2, Scene as World } from "three";
 
 declare function playerClock(): number;
 declare function playerInput(key: Uint8Array): boolean;
@@ -26,9 +26,70 @@ class Assets {
     }
   }
 }
+export interface IAction {
+  name: string;
+  binding: {
+    keys?: string[];
+    buttons?: number[];
+    left?: string[];
+    right?: string[];
+    up?: string[];
+    down?: string[];
+    pointerRelative?: boolean;
+  };
+}
 class Input {
+  private actions: IAction[] = [];
+  private encoded = new Map<string, Uint8Array>();
+  private held = new Set<string>();
+  private edges = new Set<string>();
+  private vectors = new Map<string, Vector2>();
+  bind(actions: IAction[]): void {
+    this.vectors.clear();
+    this.held.clear();
+    this.edges.clear();
+    this.actions = actions;
+    for (const { name, binding } of actions) {
+      if (binding.left || binding.right || binding.up || binding.down)
+        this.vectors.set(name, new Vector2());
+    }
+  }
+  private key(key: string): boolean {
+    let bytes = this.encoded.get(key);
+    if (!bytes) {
+      bytes = encoder.encode(key);
+      this.encoded.set(key, bytes);
+    }
+    return playerInput(bytes);
+  }
+  private axis(positive: string[] | undefined, negative: string[] | undefined): number {
+    return (this.down(positive) ? 1 : 0) - (this.down(negative) ? 1 : 0);
+  }
+  private down(keys: string[] | undefined): boolean {
+    if (keys) for (const key of keys) if (this.key(key)) return true;
+    return false;
+  }
+  tick(): void {
+    this.edges.clear();
+    for (const action of this.actions) {
+      const b = action.binding;
+      const name = action.name;
+      if (this.down(b.keys)) {
+        if (!this.held.has(name)) this.edges.add(name);
+        this.held.add(name);
+      } else this.held.delete(name);
+      const v = this.vectors.get(name);
+      if (v) v.set(this.axis(b.right, b.left), this.axis(b.up, b.down)).clampLength(0, 1);
+    }
+  }
+  vector(name: string): Vector2 {
+    return this.vectors.get(name) ?? new Vector2();
+  }
+  justPressed(name: string): boolean {
+    return this.edges.has(name);
+  }
   pressed(key: string): boolean {
-    return playerInput(encoder.encode(key));
+    return this.actions.length ? this.held.has(key) : this.key(key);
   }
 }
 export type SceneFrame = (ctx: ICtx, dt: number) => void;
@@ -41,6 +102,7 @@ export class ICtx {
   time = 0;
   tick(): void {
     this.time = playerClock();
+    this.input.tick();
   }
   next = "";
   goto(name: string): void {

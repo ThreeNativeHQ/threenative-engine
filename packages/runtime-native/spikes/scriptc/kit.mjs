@@ -1,0 +1,152 @@
+// Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
+// cannot extend generic classes or vary the return type of an override.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import ts from "typescript";
+
+function parse(path) {
+  return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+}
+
+function edit(text, edits) {
+  return edits
+    .sort((a, b) => b[0] - a[0])
+    .reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+}
+
+function field(obj, key) {
+  if (!ts.isObjectLiteralExpression(obj))
+    throw new Error(`TN_PLAYER_CONFIG expected a literal containing ${key}`);
+  const value = obj.properties.find((p) => p.name?.text === key)?.initializer;
+  if (!value) throw new Error("TN_PLAYER_CONFIG " + key);
+  return value;
+}
+
+function stageScene(file) {
+  const edits = [];
+  for (const node of file.statements) {
+    if (!ts.isClassDeclaration(node)) continue;
+    const base = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)
+      ?.types[0];
+    if (base?.expression.getText() !== "Scene" || !base.typeArguments) continue;
+    edits.push([base.expression.end, base.end, ""]);
+    const enter = node.members.find((m) => m.name?.text === "enter");
+    if (enter?.type && enter.body) {
+      if (enter.type.kind === ts.SyntaxKind.VoidKeyword) {
+        edits.push([
+          enter.type.getStart(),
+          enter.type.end,
+          'import("@threenative/core").SceneFrame | undefined',
+        ]);
+        edits.push([enter.body.end - 1, enter.body.end - 1, "\nreturn undefined;\n"]);
+      } else if (
+        ts.isTypeReferenceNode(enter.type) &&
+        enter.type.typeName.getText() === "SceneFrame"
+      )
+        edits.push([enter.type.end, enter.type.end, " | undefined"]);
+    }
+  }
+  return edit(file.text, edits);
+}
+
+export function nativeKit(out, entry, packages, lifecycle) {
+  const game = parse(resolve(entry));
+  const call = game.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((s) => s.declarationList.declarations)
+    .map((d) => d.initializer)
+    .find(
+      (c) =>
+        c && ts.isCallExpression(c) && c.expression.getText() === "defineGame" && c.typeArguments,
+    );
+  if (!call) return { game: entry, core: lifecycle };
+  if (call.typeArguments.map((t) => t.getText()).join(",") !== "GameState,IPhysicsContext")
+    throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState and IPhysicsContext`);
+  const config = call.arguments[0];
+  const plugins = field(config, "plugins");
+  if (
+    !ts.isArrayLiteralExpression(plugins) ||
+    plugins.elements.length !== 2 ||
+    plugins.elements[1].expression?.getText() !== "playtest"
+  )
+    return { game: entry, core: lifecycle };
+  const scenes = field(config, "scenes");
+  const start = field(config, "start");
+  const initial = field(scenes, start.text);
+  const input = field(config, "input");
+  const edits = [
+    [call.expression.end, config.getStart(), "("],
+    [
+      plugins.parent.getStart(),
+      plugins.end,
+      `physics:${plugins.elements[0].getText()},probe:${plugins.elements[1].getText()}`,
+    ],
+    [
+      scenes.getStart(),
+      scenes.end,
+      `[${scenes.properties.map((p) => `{name:${JSON.stringify(p.name.text)},create:()=>new ${p.initializer.getText()}(${JSON.stringify(p.name.text)})}`)}],initialState:${initial.getText()}.initialState`,
+    ],
+    [
+      input.getStart(),
+      input.end,
+      `[${input.properties.map((p) => `{name:${JSON.stringify(p.name.text)},binding:${p.initializer.getText()}}`)}]`,
+    ],
+  ];
+  const source = dirname(game.fileName);
+  const root = join(out, "kit");
+  const dest = join(root, "src");
+  mkdirSync(dest, { recursive: true });
+  const visited = new Set();
+  function stage(file) {
+    if (visited.has(file.fileName)) return;
+    visited.add(file.fileName);
+    const target = join(dest, file.fileName.slice(source.length + 1));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, file === game ? edit(game.text, edits) : stageScene(file));
+    for (const item of file.statements) {
+      const path = item.moduleSpecifier?.text;
+      if (!path?.startsWith(".")) continue;
+      const child = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
+      if (child === resolve(source, "../threenative.config.ts")) {
+        writeFileSync(join(root, "threenative.config.ts"), readFileSync(child));
+      } else if (child.startsWith(source + "/") && !visited.has(child)) stage(parse(child));
+    }
+  }
+  stage(game);
+  const scriptw = parse(join(packages, "core/src/scriptw.ts"));
+  const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
+  const loop = parse(lifecycle);
+  const state = parse(join(dest, "state.ts")).statements.find((s) => s.name?.text === "GameState");
+  if (!state?.type || !ts.isTypeLiteralNode(state.type) || !state.type.members.length)
+    throw new Error("TN_PLAYER_CONFIG expected a GameState record in src/state.ts");
+  const keys = state.type.members.map((m) => {
+    if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name))
+      throw new Error("TN_PLAYER_STATE " + m.getText());
+    return m.name.text;
+  });
+  const core = join(out, "kit-runtime.ts");
+  writeFileSync(
+    core,
+    [
+      readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8").replace(
+        "/* apply patch */",
+        keys
+          .map(
+            (k) =>
+              `if(patch.${k}!==undefined && !Object.is(this.current.${k},patch.${k})){this.current.${k}=patch.${k};this.dirty=true;}`,
+          )
+          .join("\n"),
+      ),
+      scene
+        .getText()
+        .replace(
+          "class Scene {",
+          "class Scene { static readonly initialState: GameState | undefined = undefined;",
+        ),
+      ...loop.statements
+        .filter((s) => ["enterScene", "runGame"].includes(s.name?.text))
+        .map((s) => s.getText()),
+    ].join("\n"),
+  );
+  return { game: join(dest, "game.ts"), core };
+}

@@ -1,0 +1,149 @@
+import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
+import type { IThreeNativeConfig } from "player-config";
+import { ICtx as BaseContext, type IAction } from "player-context";
+import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { type Object3D, type PerspectiveCamera, Scene as World } from "three";
+import { tslRelease, tslUpdateReferences } from "three/tsl";
+import type { GameState } from "./kit/src/state.js";
+export type { IThreeNativeConfig } from "player-config";
+export { afterPhysics } from "player-loop";
+export type ICtx<S = GameState, P = IPhysicsContext> = KitContext;
+export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, dt: number) => void;
+
+interface IProbe {
+  events: () => { entity: string; name: string }[];
+}
+export function playtest(options: IProbe): IProbe {
+  return options;
+}
+interface IConfig {
+  start: string;
+  scenes: { name: string; create: () => Scene }[];
+  physics: PhysicsPlugin;
+  input: IAction[];
+  probe: IProbe;
+  initialState: GameState;
+  seed: number;
+  display?: IThreeNativeConfig["display"];
+  renderer?: IThreeNativeConfig["renderer"];
+}
+class State {
+  private dirty = false;
+  private current: GameState;
+  private published: GameState;
+  constructor(initial: GameState) {
+    this.current = { ...initial };
+    this.published = { ...initial };
+  }
+  getState(): GameState {
+    return this.current;
+  }
+  getPublishedState(): GameState {
+    return this.published;
+  }
+  set(patch: Partial<GameState>): void {
+    /* apply patch */
+  }
+  flush(): void {
+    if (this.dirty) {
+      this.published = { ...this.current };
+      this.dirty = false;
+    }
+  }
+}
+class IntentChannel {
+  readonly connected = false;
+  private listeners: ((name: string) => void)[] = [];
+  onIntent(listener: (name: string) => void): void {
+    this.listeners.push(listener);
+  }
+  send(name: string): void {
+    for (const listener of this.listeners) listener(name);
+  }
+}
+class Game {
+  ctx: KitContext | undefined;
+  readonly ui = new IntentChannel();
+  readonly state: State;
+  readonly scenes: IConfig["scenes"];
+  readonly start: string;
+  readonly physics: PhysicsPlugin;
+  readonly probe: IProbe;
+  paused = false;
+  constructor(readonly config: IConfig) {
+    this.scenes = config.scenes;
+    this.start = config.start;
+    this.physics = config.physics;
+    this.state = new State(config.initialState);
+    this.probe = config.probe;
+  }
+  clearEntities(): void {
+    this.ctx?.entities.clear();
+  }
+  finishFrame(): void {
+    this.state.flush();
+    for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+  }
+  goto(name: string): void {
+    if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
+    this.ctx.goto(name);
+  }
+  pause(): void {
+    this.paused = true;
+  }
+  resume(): void {
+    this.paused = false;
+  }
+}
+type IGame = Game;
+function createScene(game: Game, name: string): Scene | null {
+  for (const scene of game.scenes) if (scene.name === name) return scene.create();
+  return null;
+}
+function createContext(game: Game, phase: IAfterPhysicsPhase): KitContext {
+  const ctx = new KitContext(phase.register, game);
+  game.ctx = ctx;
+  return ctx;
+}
+export function defineGame(config: IConfig): Game {
+  return new Game(config);
+}
+class KitContext extends BaseContext {
+  readonly entities = new Registry();
+  readonly state: State;
+  readonly physics: IPhysicsContext;
+  constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
+    super(register);
+    this.physics = game.physics.physics;
+    this.state = game.state;
+    this.input.bind(game.config.input);
+  }
+  add<T extends Object3D>(object: T): T {
+    this.scene.add(object);
+    return object;
+  }
+}
+
+class Registry {
+  private named = new Map<string, object>();
+  // Capture the concrete entity in add. Scriptw loses its methods after a read through object.
+  private cleanup = new Map<object, () => void>();
+  add<T extends object>(name: string, entity: T): T {
+    if (this.named.has(name)) throw new Error(`Duplicate entity ${name}`);
+    this.named.set(name, entity);
+    this.cleanup.set(entity, () => {
+      const disposable = entity as { dispose?: () => void };
+      disposable.dispose?.();
+    });
+    return entity;
+  }
+  get<T extends object = object>(name: string): T | undefined {
+    return this.named.get(name) as T | undefined;
+  }
+  clear(): void {
+    const callbacks = [...this.cleanup.values()];
+    this.named.clear();
+    this.cleanup.clear();
+    for (const dispose of callbacks) dispose();
+  }
+}

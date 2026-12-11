@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -330,6 +330,93 @@ export default game;
       expect(log.match(/Initializing headless mode/g)).toHaveLength(1);
       expect(log).toMatch(
         /event physics[\s\S]*event exit[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 2 pixels [1-9]\d*/,
+      );
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  },
+  180000,
+);
+
+it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
+  "runs the Platformer entry, Boot and state with a scene that checks the headless host",
+  () => {
+    const out = makeTempDirSync("scriptw-kit-");
+    try {
+      const kit = resolve("packages/create-threenative/templates/platformer");
+      mkdirSync(join(out, "src/scenes"), { recursive: true });
+      for (const name of [
+        "threenative.config.ts",
+        "src/game.ts",
+        "src/state.ts",
+        "src/playtest-events.ts",
+        "src/scenes/Boot.ts",
+      ])
+        copyFileSync(join(kit, name), join(out, name));
+      writeFileSync(
+        join(out, "src/scenes/Play.ts"),
+        `
+import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
+import type {IPhysicsContext} from "@threenative/physics";
+import {Mesh,BoxGeometry,MeshBasicMaterial} from "three";
+import {emitPlaytestEvent} from "../playtest-events.js";
+import game from "../game.js";
+import type {GameState} from "../state.js";
+export type GameCtx=ICtx<GameState,IPhysicsContext>;
+let disposals=0;
+class Tracker {dispose():void{disposals++;}}
+export class Play extends Scene<GameState,IPhysicsContext> {
+ static override readonly initialState:GameState={
+  checkpoint:0,coins:0,coyoteJumps:0,dashes:0,defeated:0,finished:false,gemTotal:5,gems:0,hearts:3,
+  jumps:0,paused:false,peakRise:0,playerX:-5,grounded:false,respawns:0,stars:0,time:0,toast:"",topSpeed:0,uiReady:false
+ };
+ override enter(ctx:GameCtx):SceneFrame<GameState,IPhysicsContext>{
+  if(disposals!==ctx.state.getState().coins)throw new Error("missed entity disposal "+disposals+" coins "+ctx.state.getState().coins);
+  ctx.entities.add("tracker",new Tracker());
+  const box=ctx.entities.add("box",new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
+  if(ctx.entities.get("box")!==box)throw new Error("missing entity");
+  let refused=false;
+  try{ctx.entities.add("box",box);}catch{refused=true;}
+  if(!refused)throw new Error("duplicate entity");
+  if(ctx.add(box)!==box)throw new Error("lost object identity");
+  ctx.camera.position.z=4;
+  if(ctx.physics.numBodies()!==0 || ctx.state.getState().hearts!==3)throw new Error("bad setup");
+  return (frame,dt)=>{
+   const coins=frame.state.getState().coins;
+   const move=frame.input.vector("move");
+   if(move.x!==1 || move.y!==0 || frame.input.justPressed("jump")!==(coins===0))throw new Error("bad actions");
+   frame.state.set({coins:coins+1});
+   if(frame.state.getState().coins!==coins+1 || Play.initialState.coins!==0)throw new Error("bad state");
+   if(frame.state.getPublishedState().coins!==coins)throw new Error("early state publication");
+   game.ui.send("pause");
+   if(!game.paused || !frame.state.getPublishedState().paused)throw new Error("missed pause");
+   game.ui.send("resume");
+   if(game.paused || frame.state.getPublishedState().paused)throw new Error("missed resume");
+   if(coins===0)frame.goto("boot");
+   else emitPlaytestEvent({entity:"player",name:"landed"});
+   console.log("coins "+frame.state.getState().coins+" dt "+Math.round(dt*60));
+  };
+ }
+}
+`,
+      );
+      const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
+      const log = execFileSync(
+        process.execPath,
+        [runner, "--player", join(out, "src/game.ts"), "--frames", "2"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyD,Space" },
+        },
+      );
+      const inspect = fileURLToPath(new URL("../scripts/inspect-js-free.mjs", import.meta.url));
+      expect(
+        execFileSync(process.execPath, [inspect, "--binary", join(out, "player/bin/game")], {
+          encoding: "utf8",
+        }),
+      ).toContain("JS_FREE_OK");
+      expect(log).toMatch(
+        /coins 1 dt 1[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*coins 2 dt 1[\s\S]*event player landed[\s\S]*frame 2 pixels [1-9]\d*/,
       );
     } finally {
       rmSync(out, { recursive: true, force: true });

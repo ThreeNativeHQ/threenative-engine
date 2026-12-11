@@ -10,9 +10,19 @@ interface IGame {
   start: string;
   scenes: Scene[];
   physics: PhysicsPlugin;
+  paused?: boolean;
+  finishFrame?: () => void;
+  clearEntities?: () => void;
 }
 export function defineGame(game: IGame): IGame {
   return game;
+}
+function createContext(_game: IGame, phase: IAfterPhysicsPhase): ICtx {
+  return new ICtx(phase.register);
+}
+function createScene(game: IGame, name: string): Scene | null {
+  for (const scene of game.scenes) if (scene.name === name) return scene;
+  return null;
 }
 async function enterScene(
   game: IGame,
@@ -28,12 +38,12 @@ async function enterScene(
       active.frame = undefined;
       phase.clear();
       active.exit(ctx);
+      game.clearEntities?.();
       game.physics.exit();
     }
     const name = ctx.next;
     ctx.next = "";
-    active = null;
-    for (const scene of game.scenes) if (scene.name === name) active = scene;
+    active = createScene(game, name);
     if (active === null) throw new Error(`TN_PLAYER_SCENE ${name}`);
     ctx.scene = new World();
     await active.load(ctx);
@@ -48,17 +58,20 @@ export async function runGame(
   render: (world: World, camera: PerspectiveCamera) => number,
 ): Promise<void> {
   const phase = createAfterPhysicsPhase();
-  const ctx = new ICtx(phase.register);
+  const ctx = createContext(game, phase);
   const dt = 1 / 60;
   let active: Scene | null = null;
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     active = await enterScene(game, ctx, active, phase);
     ctx.tick();
-    if (active.frame !== undefined) active.frame(ctx, dt);
-    else active.update(ctx, dt);
-    game.physics.update(dt);
-    phase.run(dt);
+    if (!game.paused) {
+      if (active.frame !== undefined) active.frame(ctx, dt);
+      else active.update(ctx, dt);
+      game.physics.update(dt);
+      phase.run(dt);
+    }
+    game.finishFrame?.();
     ctx.scene.updateMatrixWorld();
     tslUpdateReferences(ctx.camera, ctx.scene, frame);
     const pixels = render(ctx.scene, ctx.camera);
@@ -69,6 +82,7 @@ export async function runGame(
     active.frame = undefined;
     phase.clear();
     active.exit(ctx);
+    game.clearEntities?.();
     game.physics.exit();
   }
   game.physics.dispose();

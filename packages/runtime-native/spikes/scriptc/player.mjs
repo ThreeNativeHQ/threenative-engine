@@ -1,3 +1,4 @@
+import {nativeKit} from "./kit.mjs";
 import {readFileSync,writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -139,12 +140,16 @@ function coreEntry(out,packages) {
 export function playerEntry(out,game,ffi,frames){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32"],returns:"f64"});
- const core=join(packages,"runtime-native/spikes/scriptc/lifecycle.ts");
+ const kit=nativeKit(out,game,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
+ const core=kit.core;
+ game=kit.game;
  const addons=join(packages,"three-native/src/addons");
  const paths={
   "@threenative/core":[coreEntry(out,packages)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
+  "player-context":[join(packages,"core/src/scriptw.ts")],
+  "player-config":[join(packages,"core/src/config.ts")],
   "player-random":[join(out,"random.ts")],
   "player-instances":[join(out,"instances.ts")],
   "player-arm":[join(out,"spring-arm.ts")],
