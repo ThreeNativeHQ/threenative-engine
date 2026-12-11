@@ -16,6 +16,7 @@ stop rule in [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md
 | N05a | [PRD-505 — The language corpus compiles on Linux x64](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md) | [N03](../PRD-500-n03-api-catalog-binding-abi-and-version-protocol.md) |
 | N05b | [PRD-506 — Three imports bind natively and callbacks are reclaimed](PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) | N05a, [N04b](../N04-lifetime-and-numerics/PRD-502-n04b-handles-keep-identity-and-aliases.md), [N04c](../N04-lifetime-and-numerics/PRD-503-n04c-unreachable-cycles-are-reclaimed.md) |
 | N05c | [PRD-507 — The same corpus runs on Android arm64](PRD-507-n05c-the-same-corpus-runs-on-android-arm64.md) | N05a |
+| Spike | [PRD-974 — scriptc compiles game logic over the engine ABI](PRD-974-scriptc-compiles-game-logic-over-the-engine-abi.md) | None; informs N05a and N05b |
 
 ```mermaid
 flowchart LR
