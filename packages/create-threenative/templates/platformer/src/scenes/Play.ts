@@ -272,7 +272,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         ctx.raycast({ direction, far, origin, targets: stage.group })?.distance,
     );
     afterPhysics(ctx, (dt) => {
-      follow.update(camera, { target: fox.mesh.position, velocity: fox.body.velocity }, dt);
+      follow(camera, fox.mesh.position, fox.body.velocity.x, dt);
       lighting.follow(fox.mesh.position);
     });
 

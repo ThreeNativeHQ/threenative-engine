@@ -167,7 +167,7 @@ describe("platformer checkpoints", () => {
     // the body was. `afterPhysics` is the phase the engine owns.
     expect(play).toContain("afterPhysics(ctx, (dt) => {");
     expect(play).toContain(
-      "follow.update(camera, { target: fox.mesh.position, velocity: fox.body.velocity }, dt)",
+      "follow(camera, fox.mesh.position, fox.body.velocity.x, dt)",
     );
     expect(play).toContain("lighting.follow(fox.mesh.position)");
   });

@@ -481,7 +481,6 @@
       "default": "on",
       "override": "`collision: false`",
       "marker": "TN_SPRING_ARM",
-      "symbol": "FollowCamera3D",
       "kits": ["platformer", "racing"]
     },
     {

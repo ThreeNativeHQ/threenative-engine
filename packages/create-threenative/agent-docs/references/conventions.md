@@ -191,9 +191,9 @@ Relative look capture: a binding with `pointerRelative: true` captures the canva
 <a id="spring-arm"></a>
 ## Camera arm
 
-Default: `FollowCamera3D` on a `SpringArm3D` pulls the lens in front of whatever the probe hits. Override: `collision: false` on the arm (`arm: { collision: false }`), reported once as `TN_SPRING_ARM`.
+Default: a `SpringArm3D` pulls the lens in front of whatever the probe hits, alone (platformer) or inside a `FollowCamera3D` (racing). Override: `collision: false` on the arm (`arm: { collision: false }` on the rig), reported once as `TN_SPRING_ARM`.
 
-The offsets, lag rates, FOV and pitch limits stay in `src/render/camera.ts`. Keep the rig on the scene, not in a module-level `let`, and call `snap()` after a teleport.
+The offsets, lag rates, FOV and pitch limits stay in `src/render/camera.ts`. Keep the arm or rig on the scene, not in a module-level `let`, and call `snap()` on a rig after a teleport.
 
 <a id="static"></a>
 ## Static scenery

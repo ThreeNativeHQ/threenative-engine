@@ -67,7 +67,7 @@ const RENDER_PORTABLE_CORE_SYMBOLS: ReadonlySet<string> = new Set([
   // PRD-969: the camera rig is mechanism. Wall pullback, lag and the boost surge decide nothing a
   // screenshot shows: every offset, rate, FOV and probe comes from the kit's own `camera.ts`.
   "FollowCamera3D",
-  "IFollowCamera3DOptions",
+  "SpringArm3D",
   "SpringArmProbe",
   // PRD-833: the environment measure-and-sample mechanism moved out of the twelve kits that held
   // byte-identical copies. None of it decides how anything looks — it reads the scene's own
