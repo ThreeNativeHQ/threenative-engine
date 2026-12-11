@@ -18,8 +18,19 @@ function coreEntry(out,packages) {
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
- const gate=source("render/environment/gate").filter(s=>!ts.isImportDeclaration(s));
- writeFileSync(join(out,"gate.ts"),['import type { QualityTier } from "./core.js";',...gate.map(s=>s.getText())].join("\n"));
+ const environment=(name)=>source(`render/environment/${name}`).filter(s=>!ts.isImportDeclaration(s));
+ const snapshot=environment("environmentSnapshot").map(s=>s.getText().replace("image: unknown;",'image: Texture["image"] | null;'));
+ const contribution=source("render/environment/environmentContribution").map(s=>s.getText());
+ const sampling=environment("environmentSampling").find(s=>s.name?.text==="IEnvironmentSample");
+ writeFileSync(join(out,"gate.ts"),[
+  'import type { QualityTier } from "./core.js";',
+  ...environment("gate").map(s=>s.getText()),...snapshot,...contribution,sampling.getText(),
+  // Core admits GPU samples only on web. Preserve the refusal and the same stale-readback check.
+  `export async function sampleEnvironment(_renderer:unknown,scene:Scene,environment:IMaterialLightingEnvironment):Promise<IEnvironmentSample>{
+    if (environment.web) throw new Error("TN_NATIVE_WEB_RENDERER");
+    return {...captureEnvironmentSnapshot(scene),measurement:unknown("Environment GPU sampling is unqualified on this platform/renderer.")};
+  }`,
+ ].join("\n"));
  const world=source("look/world-environment");
  const options=world.find(s=>s.name?.text==="IWorldEnvironmentOptions");
  // Callback graphs and mapped grading types have no static layout in Scriptw 0.5.1.

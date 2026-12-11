@@ -19,12 +19,15 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         game,
         `
 import { qualityPreset as platformer } from "${templates}/platformer/src/render/quality.js";
+import { skyTexture } from "${templates}/platformer/src/render/sky.js";
+import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
 import { defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
-import { BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
+import { Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
 const config:IThreeNativeConfig={display:{maxFps:60}};
 if(config.display?.maxFps!==60)throw new Error("scriptw config mismatch");
@@ -89,6 +92,37 @@ class Boot extends Scene {
 class Play extends Scene {
  size=0;
  override async load(ctx:ICtx):Promise<void> {
+  ctx.scene.environment=skyTexture();
+  const gradient=measureEnvironment(ctx.scene,32768);
+  if(gradient.meanRadiance===null)throw new Error("missing platformer sky radiance");
+  console.log("sky "+gradient.meanRadiance);
+  ctx.scene.environment=skyEnvironment();
+  if(!(ctx.scene.environment.image.data instanceof Uint16Array))throw new Error("missing half float data");
+  if(measureEnvironment(ctx.scene,32768).status!=="unknown")throw new Error("half float must remain unqualified");
+  const sky=new DataTexture(new Uint8Array([255,0,0,255,0,0,255,255]),1,2);
+  sky.mapping=EquirectangularReflectionMapping;
+  ctx.scene.environment=sky;
+  ctx.scene.environmentIntensity=2;
+  const snapshot=captureEnvironmentSnapshot(ctx.scene);
+  if(!environmentSnapshotCurrent(ctx.scene,snapshot))throw new Error("fresh sky rejected");
+  const measured=measureEnvironment(ctx.scene,2);
+  if(measured.meanRadiance===null || Math.abs(measured.meanRadiance-0.2848)>1e-6)throw new Error("sky radiance mismatch");
+  if(measureEnvironment(ctx.scene,1).status!=="unknown")throw new Error("sky texel limit ignored");
+  const sample=await sampleEnvironment(null,ctx.scene,{web:false,rendererKind:"webgpu"});
+  if(sample.measurement.status!=="unknown" || !environmentSnapshotCurrent(ctx.scene,sample))throw new Error("GPU gate mismatch");
+  sky.needsUpdate=true;
+  if(environmentSnapshotCurrent(ctx.scene,snapshot))throw new Error("stale sky accepted");
+  sky.image.data=new Uint8Array([1]);
+  let refused=false;
+  try { sky.needsUpdate=true; } catch { refused=true; }
+  if(!refused)throw new Error("invalid pixel count reached native upload");
+  const hdr=new DataTexture(new Float32Array([2,2,2,1]),1,1,RGBAFormat,FloatType);
+  hdr.mapping=EquirectangularReflectionMapping;
+  ctx.scene.environment=hdr;
+  const report=reportEnvironmentContribution(ctx.scene,{darkThreshold:0.02,rimGain:0.6,fillGain:0.4,fillAdmitted:true,fillColor:new Color(1,1,1),maxSourceTexels:1});
+  if(report.meanRadiance!==4 || report.environmentState!=="bright")throw new Error("HDR report mismatch");
+  ctx.scene.environment=null;
+  ctx.scene.environmentIntensity=1;
   const bytes=await ctx.assets.load("size.bin");
   this.size=bytes[1048576]!;
   playtest("loaded");
@@ -122,6 +156,23 @@ export default game;
         encoding: "utf8",
         env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
       });
+      const reference = execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `import { Scene } from "three";
+         import { skyTexture } from "../create-threenative/templates/platformer/src/render/sky.ts";
+         import { measureEnvironment } from "./src/render/environment/environmentContribution.ts";
+         const scene = new Scene();
+         scene.environment = skyTexture();
+         console.log(measureEnvironment(scene,32768).meanRadiance);`,
+        ],
+        { cwd: "packages/core", encoding: "utf8" },
+      );
+      expect(Number(log.match(/^sky (.+)$/m)?.[1])).toBeCloseTo(Number(reference), 6);
       const inspect = fileURLToPath(new URL("../scripts/inspect-js-free.mjs", import.meta.url));
       expect(
         execFileSync(process.execPath, [inspect, "--binary", join(out, "player/bin/game")], {

@@ -171,6 +171,16 @@ export function finishCatalog(gen) {
         .replace(/return construct\((\d+), \d+\);/, "return construct($1, argc);"),
     );
   }
+  // Reuse the generated typed-array dispatch when needsUpdate uploads edited pixels.
+  section("function makeDataTexture(", "\n}\n", (block) =>
+    block.replace(
+      /^(function makeDataTexture\(data\?: ([^,]+),.*\n)( {2}if \(data === undefined\).*pushBytes.*;)/,
+      "type TexturePixels = $2;\nfunction pushTexturePixels(data?: TexturePixels): void {\n$3\n}\n$1  pushTexturePixels(data);",
+    ),
+  );
+  section("export class DataTexture extends Texture {", "\n}\n", (block) =>
+    block.replace(/(super\(made \?\? makeDataTexture.*;)/, "$1\n    if (data != null) this.image.data = data;"),
+  );
   section("function makeAnimationClip(", "\n}\n\n", (block) =>
     block
       .replaceAll("tracks?: number[]", "tracks?: (NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack)[]")

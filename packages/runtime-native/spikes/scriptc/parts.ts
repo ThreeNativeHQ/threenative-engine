@@ -125,11 +125,16 @@ class BufferAttribute {
 }
 
 class Texture {
-  get image(): { width: number; height: number } {
-    return {
-      width: getNumber(this.handle, "image.width"),
-      height: getNumber(this.handle, "image.height"),
-    };
+  private readonly _image: { width: number; height: number; data: TexturePixels } = {
+    width: 0,
+    height: 0,
+    data: null,
+  };
+  get image(): { width: number; height: number; data: TexturePixels } {
+    // Keep image identity across reads, including when a render target resizes.
+    this._image.width = getNumber(this.handle, "image.width");
+    this._image.height = getNumber(this.handle, "image.height");
+    return this._image;
   }
   userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
   dispose(): void {
@@ -162,6 +167,17 @@ class Source {
   set needsUpdate(value: boolean) {
     pushBool(value);
     set(this.handle, "needsUpdate");
+  }
+}
+
+class DataTexture extends Texture {
+  override set needsUpdate(value: boolean) {
+    const data = value ? this.image.data : null;
+    if (data !== null) {
+      pushTexturePixels(data);
+      set(this.handle, "image.data");
+    }
+    super.needsUpdate = value;
   }
 }
 
