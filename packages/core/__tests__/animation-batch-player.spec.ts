@@ -11,16 +11,25 @@ import {
   type AnimationAction,
   AnimationClip,
   type AnimationMixer,
+  BoxGeometry,
+  Group,
   LoopOnce,
   LoopRepeat,
+  Mesh,
+  MeshBasicMaterial,
   Object3D,
   Vector3,
   VectorKeyframeTrack,
 } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { type IAnimationTickRig, clearAnimationTicks } from "../src/animation-batch.js";
+import {
+  type IAnimationTickRig,
+  clearAnimationTicks,
+  flushAnimationTicks,
+} from "../src/animation-batch.js";
 import { AnimationPlayer } from "../src/animation.js";
+import { GroundSnap } from "../src/grounding.js";
 
 const STRIDE_RATE_MIN = 0.15;
 const STRIDE_RATE_MAX = 3;
@@ -315,5 +324,57 @@ describe("the animation tick batch in the player (PRD-828)", () => {
     const batched = run(true);
     expect(batched.clip).toBe(js.clip);
     expect(batched.mixerTime).toBeCloseTo(js.mixerTime, 12);
+  });
+
+  it("grounds the pose the frame shows when a GroundSnap reads a rig whose tick is still queued", () => {
+    // `walker.update(dt); snap.apply(holder, ground, dt)` is an ordinary frame: the batch queues the tick and
+    // the frame loop runs it after the game's update, so a snap that measures before then grounds the last
+    // frame's pose and the drawn feet sit one tick off the floor (the stress lab's crowd loop does this).
+    const run = (
+      batched: boolean,
+    ): { readonly heights: readonly number[]; readonly rigs: number } => {
+      const holder = new Group();
+      const root = new Object3D();
+      const body = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+      body.name = "body";
+      holder.add(root);
+      root.add(body);
+      // The clip lifts the body 10 m a clip-second: a pose one 0.1 s tick stale is 1 m off the floor.
+      const lift = new AnimationClip("lift", 1, [
+        new VectorKeyframeTrack("body.position", [0, 1], [0, 0, 0, 0, 10, 0]),
+      ]);
+      const player = new AnimationPlayer({ root, clips: [lift] });
+      player.play("lift");
+      let rigs = 0;
+      if (batched) {
+        const reference = referenceBatch();
+        (globalThis as { __tnAnimationTick?: unknown }).__tnAnimationTick = (
+          queued: readonly IAnimationTickRig[],
+          status: Float64Array,
+        ) => {
+          rigs += queued.length;
+          reference(queued, status);
+        };
+      }
+      const snap = new GroundSnap(root, { meshes: [body] });
+      const heights: number[] = [];
+      for (let frame = 1; frame <= 6; frame += 1) {
+        player.update(0.1);
+        snap.apply(holder, 0, 0.1);
+        // The frame loop's own flush, at the end of the update stage.
+        flushAnimationTicks();
+        heights.push(holder.position.y);
+      }
+      Reflect.deleteProperty(globalThis, "__tnAnimationTick");
+      return { heights, rigs };
+    };
+    const js = run(false);
+    const batched = run(true);
+    // The batch ran every tick: two JS runs would agree and prove nothing.
+    expect(js.rigs).toBe(0);
+    expect(batched.rigs).toBe(6);
+    expect(batched.heights.length).toBe(js.heights.length);
+    for (let frame = 0; frame < js.heights.length; frame += 1)
+      expect(batched.heights[frame]).toBeCloseTo(js.heights[frame] as number, 9);
   });
 });
