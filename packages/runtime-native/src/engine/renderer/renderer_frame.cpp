@@ -1444,16 +1444,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     };
     // The pipeline target inputs not already in the VertexVariant: side, blending, depth state and
     // the vertex layout. Equal keys mean the same pipeline, so the cached handle can be reused.
-    const auto drawTargetKey = [&](const DrawItem& item, const shader::StageModule& vertex) {
+    const auto drawTargetKey = [&](const DrawItem& item, const PipelineTarget& target) {
         uint64_t h = 0xcbf29ce484222325ull;
         const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
         mix(item.side); mix(item.shadowSide); mix(item.blending); mix(item.blendFactors); mix(item.transparent); mix(item.depthWrite); mix(item.depthTest); mix(item.colorWrite);
         mix(item.depthBias); mix(std::bit_cast<uint32_t>(item.depthBiasSlopeScale));
-        mix(item.background); mix(item.frontFace() == WGPUFrontFace_CW);
+        mix(item.background); mix(target.frontFace == WGPUFrontFace_CW);
         mix(static_cast<uint64_t>(item.topology));
         mix(item.indices ? item.indices->scalar() == Scalar::U32 : 0);
-        mix(static_cast<uint64_t>(skinIndexFormat(item)));
-        mix(instanceStepMask(vertex, item));
+        mix(static_cast<uint64_t>(target.skinIndex));
+        mix(target.instanceStepMask);
         mix(sampleCount_);
         return h;
     };
@@ -1858,7 +1858,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             plan.push_back({&item, &program, nullptr, 0, 0});
             continue;
         }
-        const uint64_t targetKey = drawTargetKey(item, program.vertex) ^ (mainAuxKey * 0x9e3779b97f4a7c15ull);
+        const uint64_t targetKey = drawTargetKey(item, target) ^ (mainAuxKey * 0x9e3779b97f4a7c15ull);
         WGPURenderPipeline pipeline;
         if (cache && cache->pipeline && cache->targetKey == targetKey && cache->prepass == equalDraw) {
             pipeline = static_cast<WGPURenderPipeline>(cache->pipeline);
@@ -2746,7 +2746,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         target.skinIndex = skinIndexFormat(item);
                         target.instanceStepMask = instanceStepMask(cachedDepth->vertex, item);
                         const uint64_t depthTargetKey =
-                            drawTargetKey(item, cachedDepth->vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
+                            drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
                         WGPURenderPipeline pipeline;
                         if (cache && cache->vsmDepthPipeline && cache->vsmDepthTargetKey == depthTargetKey) {
                             pipeline = static_cast<WGPURenderPipeline>(cache->vsmDepthPipeline);
@@ -3052,7 +3052,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 continue;
             }
-            const uint64_t depthTargetKey = drawTargetKey(item, program.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
+            const uint64_t depthTargetKey = drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
             WGPURenderPipeline pipeline;
             if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
                 pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
@@ -3080,7 +3080,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 batchedTarget.layout = batched.pipelineLayout;
                 batchedTarget.instanceStepMask = instanceStepMask(batched.vertex, item);
                 const uint64_t batchedTargetKey =
-                    drawTargetKey(item, batched.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
+                    drawTargetKey(item, batchedTarget) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
                 bool deferred = false;
                 WGPURenderPipeline batchedPipeline = deferUncompiled_
                     ? pipelines_->getOrDefer(batched.vertex, batchedFragment, batchedTarget, deferred)
@@ -3817,7 +3817,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             // occlusion (Unreal applies AO to the opaque lighting, before translucency). Its own program draws it,
             // unchanged, so the target holds exactly what the colour target took from it.
             if (item.transparent && translucentPass && item.colorWrite) {
-                const auto translucentTarget = [&] {
+                const PipelineTarget translucentTarget = [&] {
                     PipelineTarget target = colourTarget(item, *draw.program);
                     target.color = WGPUTextureFormat_RGBA16Float;
                     target.sampleCount = 1;  // drawn single-sampled against the colour pass's resolved depth, as the aux pass
@@ -3829,12 +3829,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         target.depthBias = -4; target.depthBiasSlopeScale = -1.5f;
                     }
                     return target;
-                };
+                }();
                 if (compilation) {
-                    compilation->push_back(pipelines_->getAsync(draw.program->vertex, &draw.program->fragment, translucentTarget()));
+                    compilation->push_back(pipelines_->getAsync(draw.program->vertex, &draw.program->fragment, translucentTarget));
                 } else {
                     const uint64_t translucentKey = [&] {
-                        uint64_t h = drawTargetKey(item, draw.program->vertex);
+                        uint64_t h = drawTargetKey(item, translucentTarget);
                         const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
                         mix(reinterpret_cast<uintptr_t>(draw.program));
                         mix(item.material && item.material->alphaToCoverage);
@@ -3844,7 +3844,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     if (item.cache && item.cache->translucentPipeline && item.cache->translucentTargetKey == translucentKey) {
                         pipeline = static_cast<WGPURenderPipeline>(item.cache->translucentPipeline);
                     } else {
-                        pipeline = pipelines_->get(draw.program->vertex, &draw.program->fragment, translucentTarget());
+                        pipeline = pipelines_->get(draw.program->vertex, &draw.program->fragment, translucentTarget);
                         if (!pipeline) throw std::runtime_error("TN_POST_TRANSLUCENT_PIPELINE_REFUSED");
                         if (item.cache) {
                             item.cache->translucentTargetKey = translucentKey;
