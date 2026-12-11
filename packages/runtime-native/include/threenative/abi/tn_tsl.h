@@ -69,6 +69,10 @@ TN_EXPORT tn_status_t tn_tsl_reads(tn_context_t *context, const tn_handle_t *roo
 /* CPU compilation of the material's actual vertex/fragment graphs, optionally dumping WGSL. */
 TN_EXPORT tn_status_t tn_tsl_compile(tn_handle_t material, const char *wgsl_path, tn_diagnostic_t *diagnostic);
 
+/** Lower a compute node without dispatching it. A null path validates without writing WGSL. */
+TN_EXPORT tn_status_t tn_tsl_compile_compute(tn_context_t *context, uint64_t node, const char *wgsl_path,
+                                            tn_diagnostic_t *diagnostic);
+
 #ifdef __cplusplus
 }
 #endif

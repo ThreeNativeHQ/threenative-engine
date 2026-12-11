@@ -100,6 +100,12 @@ double script_tsl_set(double object, const uint8_t* path, size_t length, double 
                    &d);
 }
 
+double script_tsl_compute(double id, const uint8_t* path, size_t length) {
+    if (!valid_id(id) || !length || path[length - 1] || memchr(path, 0, length - 1)) return 0;
+    tn_diagnostic_t d = {0};
+    return checked(tn_tsl_compile_compute(tn_context(), (uint64_t)id, (const char*)path, &d), &d);
+}
+
 double script_tsl_uniform(double id, uint32_t count, double x, double y, double z, double w) {
     const double lanes[] = {x, y, z, w};
     if (count == 0 || count > 4 || !valid_id(id))

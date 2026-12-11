@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include "engine/shader/graph/compute_program.h"
 #include "engine/shader/standard.h"
 #include "engine/shader/wgsl.h"
 #include <cstdlib>
@@ -1437,6 +1438,28 @@ extern "C" tn_status_t tn_tsl_set(tn_context_t* context, tn_handle_t material, c
     });
 }
 
+static tn_status_t writeWgsl(const char* path, const std::string& code, tn_diagnostic_t* diagnostic) {
+    std::ofstream file(path);
+    file << code;
+    file.close();
+    if (!file) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_WGSL_WRITE_FAILED");
+    return ok(diagnostic);
+}
+
+extern "C" tn_status_t tn_tsl_compile_compute(tn_context_t* context, uint64_t id, const char* wgsl_path,
+                                              tn_diagnostic_t* diagnostic) {
+    return guarded(diagnostic, [&]() -> tn_status_t {
+        namespace s = tn::engine::shader;
+        const auto node = tn::abi::tslNode(context, id);
+        if (!node || node->kind != s::graph::Kind::Compute)
+            return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_COMPUTE_NODE");
+        const auto program = s::graph::computeProgram(node);
+        const auto module = s::WgslEmitter::emit(*program);
+        if (!module.ok()) return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, "TN_COMPUTE_PROGRAM");
+        return wgsl_path && *wgsl_path ? writeWgsl(wgsl_path, module.code, diagnostic) : ok(diagnostic);
+    });
+}
+
 extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_path, tn_diagnostic_t* diagnostic) {
     return guarded(diagnostic, [&]() -> tn_status_t {
         namespace s = tn::engine::shader;
@@ -1448,12 +1471,7 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
         const auto fragment = s::WgslEmitter::emit(programs.fragment, 1);
         if (!programs.diagnostics.empty() || !vertex.ok() || !fragment.ok())
             return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, "TN_TSL_DYNAMIC_UNSUPPORTED graph lowering");
-        if (wgsl_path && *wgsl_path) {
-            std::ofstream file(wgsl_path);
-            file << vertex.code << "\n" << fragment.code;
-            file.close();
-            if (!file) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_WGSL_WRITE_FAILED");
-        }
+        if (wgsl_path && *wgsl_path) return writeWgsl(wgsl_path, vertex.code + "\n" + fragment.code, diagnostic);
         return ok(diagnostic);
     });
 }

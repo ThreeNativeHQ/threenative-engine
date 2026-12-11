@@ -38,6 +38,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
     "script_tsl_push",
     "script_tsl_call",
     "script_tsl_set",
+    "script_tsl_compute",
     "script_tsl_uniform",
     "script_tsl_release",
     "script_tsl_frames",
@@ -94,10 +95,10 @@ const display = renderOutput(grading);
 const captured = rtt(converted, 8, 4);
 const instances = vec4(instancedArray(4, "vec3").toAttribute(), 1);
 const counter = instancedArray(2, "uint").toAtomic();
-Fn(() => {
+const kernel = Fn(() => {
   atomicStore(counter.element(uint(0)), uint(0));
-  return atomicAdd(counter.element(uint(0)), uint(1));
-})();
+  atomicAdd(counter.element(uint(0)), uint(1));
+})().compute(2);
 
 `;
 const roots = [
@@ -119,6 +120,8 @@ const roots = [
   "captured",
   "instances",
 ];
+
+const outputs = [...roots, "kernel"];
 
 function argument(arg: TslArgValue): string {
   if (arg.kind === "node") return `{.node=n[${arg.node}]}`;
@@ -180,7 +183,7 @@ function referenceShaders(out: string, wasmLibs?: string) {
     "volume",
     "sun",
     ...names,
-    `${graphs}\nreturn [${roots.join(",")}];`,
+    `${graphs}\nreturn [${outputs.join(",")}];`,
   );
   const handle = (key: string) => ({ [REF]: { key, type: 0 } });
   const nodes = build(
@@ -192,6 +195,7 @@ function referenceShaders(out: string, wasmLibs?: string) {
     ...names.map((name) => exports[name]),
   ) as { [TSL_NODE]: number }[];
   const ids = nodes.map((node) => node[TSL_NODE]);
+  const kernel = ids.pop();
   const { libraries } = JSON.parse(readFileSync(join(out, "fast/engine.ffi.json"), "utf8")) as {
     libraries: string[];
   };
@@ -244,6 +248,12 @@ int main(int argc, char **argv) {
     assert(tn_tsl_set(ctx, material, "colorNode", n[id], &d) == TN_OK);
     assert(tn_tsl_compile(material, argv[path++], &d) == TN_OK);
   }
+  assert(tn_tsl_compile_compute(ctx, n[${ids[0]}], nullptr, &d) == TN_ERROR_INVALID_ARGUMENT);
+  tn_diagnostic_release(&d);
+  assert(tn_tsl_compile_compute(ctx, n[${kernel}], argv[path++], &d) == TN_OK);
+  assert(tn_tsl_release(ctx, n[${kernel}], &d) == TN_OK);
+  assert(tn_tsl_compile_compute(ctx, n[${kernel}], nullptr, &d) == TN_ERROR_INVALID_ARGUMENT);
+  tn_diagnostic_release(&d);
   assert(tn_context_destroy(ctx, &d) == TN_OK);
 }`,
   );
@@ -271,7 +281,7 @@ int main(int argc, char **argv) {
     source,
     ...archives,
   ]);
-  const paths = roots.map((root) =>
+  const paths = outputs.map((root) =>
     join(wasmLibs ? join(out, "web-fast") : out, `${root}.reference.wgsl`),
   );
   if (wasmLibs) execFileSync(process.execPath, [program, ...paths]);
@@ -289,7 +299,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
         fixture,
         `
 import { CatmullRomCurve3, Path, Shape, QuadMesh, Vector3, Color, Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
-import { ${required.join(", ")}, traa, tslSet, tslCompile, tslRelease, tslUpdateReferences } from "three/tsl";
+import { ${required.join(", ")}, traa, tslSet, tslCompile, tslCompileCompute, tslRelease, tslUpdateReferences } from "three/tsl";
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 const material = new MeshBasicNodeMaterial();
 const tex = new Texture();
@@ -306,6 +316,7 @@ const curve = new CatmullRomCurve3([new Vector3(0,0,0), new Vector3(0,1,0),new V
 const basis = curve.computeFrenetFrames(3, false);
 if (basis.normals.length !== 4 || basis.tangents[0]!.y !== 1 || Math.abs(basis.normals[1]!.dot(basis.binormals[1]!)) > 0.0001) throw new Error("bad curve frame");
 ${graphs}
+tslCompileCompute(kernel, ${JSON.stringify(join(out, "kernel.wgsl"))});
 ${roots.map((root) => `material.colorNode = ${root}; tslCompile(material,${JSON.stringify(join(out, `${root}.wgsl`))});`).join("\n")}
 clock.value = 0.25;
 let invalidNoise = false;
@@ -353,10 +364,11 @@ tslCompile(material, ${JSON.stringify(shader)});
       run(["--fast"]);
       referenceShaders(out);
       let web = readFileSync(fixture, "utf8");
-      for (const root of roots) {
+      for (const root of outputs) {
         const file = join(out, `${root}.wgsl`);
         const expected = readFileSync(join(out, `${root}.reference.wgsl`), "utf8");
-        expect(expected).toContain("@fragment");
+        expect(expected).toContain(root === "kernel" ? "@compute" : "@fragment");
+        if (root === "kernel") expect(expected).toMatch(/atomicStore[\s\S]*atomicAdd/);
         expect(readFileSync(file, "utf8"), root).toEqual(expected);
         web = web.replaceAll(JSON.stringify(file), JSON.stringify(`${root}.wgsl`));
       }
@@ -364,7 +376,7 @@ tslCompile(material, ${JSON.stringify(shader)});
         writeFileSync(fixture, web);
         run(["--web"]);
         referenceShaders(out, process.env.TN_WASM_LIBS);
-        for (const root of roots) {
+        for (const root of outputs) {
           const wasm = readFileSync(join(out, "web-fast", `${root}.wgsl`), "utf8");
           expect(wasm, root).toEqual(
             readFileSync(join(out, "web-fast", `${root}.reference.wgsl`), "utf8"),

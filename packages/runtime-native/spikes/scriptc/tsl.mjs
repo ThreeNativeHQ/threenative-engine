@@ -38,6 +38,7 @@ export function addTsl(out, ffi, entry) {
     push: ["u32", "f64", "bytes"],
     call: ["bytes", "f64"],
     set: ["f64", "bytes", "f64"],
+    compute: ["f64", "bytes"],
     uniform: ["f64", "u32", "f64", "f64", "f64", "f64"],
     release: ["f64"],
     frames: ["f64","u32","mutable-bytes"],
@@ -93,6 +94,7 @@ import { InstancedBufferAttribute, type Camera, type Scene, type DirectionalLigh
 declare function scriptTslPush(kind:number, value:number, text:Uint8Array):number;
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 declare function scriptTslSet(object:number, path:Uint8Array, node:number):number;
+declare function scriptTslCompute(node:number, path:Uint8Array):number;
 declare function scriptTslUniform(node:number, count:number, x:number,y:number,z:number,w:number):number;
 declare function scriptTslRelease(node:number):number;
 const tslEncoder = new TextEncoder();
@@ -143,6 +145,9 @@ export function tslSet(material:EngineObject, path:string, node:TslNode | null):
 }
 export function tslCompile(material:EngineObject, path:string):void {
   if (!scriptTslSet(material.handle.id, tslEncoder.encode(path + "\\0"), -1)) throw new Error("TN_TSL_COMPILE");
+}
+export function tslCompileCompute(node:TslNode, path:string):void {
+  if (!scriptTslCompute(node.nodeId, tslEncoder.encode(path + "\\0"))) throw new Error("TN_COMPUTE_PROGRAM");
 }
 export function tslRelease():void {
   for (const id of tslNodes) if (!scriptTslRelease(id)) throw new Error("TN_TSL_RELEASE");
