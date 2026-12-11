@@ -15,6 +15,7 @@ using namespace tn::engine;
 using J = json::Value;
 // CPU-test diagnostics beside raycastTrianglesTested, declared by raycaster.cpp for this suite.
 namespace tn::engine { uint64_t raycastMeshesTested(); void resetRaycastMeshesTested();
+uint64_t raycastAttributeFallbacks(); void resetRaycastAttributeFallbacks();
 void raycastNextAfterForTesting(double x, double& up, double& down); }
 namespace {
 const J& field(const J& v, const char* name) {
@@ -546,6 +547,57 @@ void subtreeInvalidation() {
     cost("subtree invalidation tree after rebuild");
     std::printf("Subtree BVH invalidation: %zu leaves, 3 moves, 1 free\n",meshes.size());
 }
+// The accelerated walk reads float32 positions and integer indices straight from their bytes. It must read what
+// getVertexPosition and getX read: a normalized attribute, a 32-bit index and an index past the end (signed zeros ride
+// along; the hit math does not tell -0 from +0).
+void directReads() {
+    auto material=std::make_shared<Material>(MaterialType::Basic); material->side=Side::Double;
+    std::vector<std::shared_ptr<BufferGeometry>> geometries;
+    auto zeros=std::make_shared<BufferGeometry>();  // getVertexPosition adds the zero morph: -0 reads as +0
+    zeros->setAttribute("position",BufferAttribute::fromFloats({-0.0,-0.0,-0.0, 1,-0.0,-0.0, 1,1,-0.0, -0.0,1,-0.0},3));
+    zeros->setIndexFromArray({0,1,2, 0,2,3});
+    geometries.push_back(zeros);
+    auto quantized=std::make_shared<BufferGeometry>();  // a quantized mesh: normalized uint16 positions
+    quantized->setAttribute("position",
+        BufferAttribute::fromDoubles(Scalar::U16,{0,0,0, 65535,0,0, 65535,65535,0, 0,65535,0},3,true));
+    quantized->setIndexFromArray({0,1,2, 0,2,3});
+    geometries.push_back(quantized);
+    auto wide=std::make_shared<BufferGeometry>();  // a 32-bit index, its last triangle reading past the positions
+    wide->setAttribute("position",BufferAttribute::fromFloats({0,0,0, 1,0,0, 1,1,0, 0,1,0},3));
+    wide->index=BufferAttribute::fromDoubles(Scalar::U32,{0,1,2, 0,2,3, 0,2,70000},1);
+    geometries.push_back(wide);
+    size_t observed=0;
+    std::vector<uint64_t> fallbacks;
+    for (size_t g=0;g<geometries.size();++g) {
+        Mesh mesh(geometries[g],material); mesh.updateMatrixWorld(true);
+        resetRaycastAttributeFallbacks();
+        for (const Vector3& at : {Vector3{0.25,0.5,0},Vector3{0.75,0.25,0},Vector3{0,0,0},Vector3{0.5,0.5,0}})
+            for (const double z : {5.0,-5.0}) {
+                Raycaster ray(Vector3{at.x,at.y,z},Vector3{0,0,z>0 ? -1.0 : 1.0});
+                std::vector<Intersection> actual, expected;
+                ray.intersectObject(mesh,false,actual);
+                ray.meshBruteForceForTesting=true; ray.intersectObject(mesh,false,expected);
+                sameHits(actual,expected,"direct reads geometry "+std::to_string(g));
+                observed+=expected.size();
+            }
+        fallbacks.push_back(raycastAttributeFallbacks());
+    }
+    check(observed>=24,"direct reads rays hit: "+std::to_string(observed));
+    // The fast path itself: float32 positions under a uint16 or uint32 index never leave the byte reads, while the
+    // normalized attribute and the index past the end do.
+    check(fallbacks[0]==0,"direct reads: float32 positions read their bytes ("+std::to_string(fallbacks[0])+" fallbacks)");
+    check(fallbacks[1]>0,"direct reads: a normalized attribute takes getComponent");
+    check(fallbacks[2]>0,"direct reads: an index past the positions takes getComponent");
+    {
+        auto g=gridGeometry(); Mesh mesh(g,material); mesh.updateMatrixWorld(true);
+        resetRaycastAttributeFallbacks(); resetRaycastTrianglesTested();
+        for (auto r:seededRays(64)) r.intersectObject(mesh,false);
+        check(raycastTrianglesTested()>0 && raycastAttributeFallbacks()==0,
+              "direct reads: the grid's uint16-indexed float32 walk never falls back ("+
+              std::to_string(raycastAttributeFallbacks())+")");
+    }
+    std::printf("Direct vertex reads: %zu hits\n",observed);
+}
 int nextAfterBounds() {
     const int start=differ; nextAfterBits(); edgeRayBounds();
     std::printf("nextUp/nextDown and edge ray bounds: %d differ\n",differ-start); return differ ? 1 : 0;
@@ -585,6 +637,8 @@ int bvh() {
     }
     check(hitRays>0 && missRays>0,"BVH oracle hits and misses");
     std::printf("BVH oracle: 2048 rays, %zu hit rays, %zu miss rays, %d differ\n",hitRays,missRays,differ-oracleStart);
+    const int directStart=differ; directReads();
+    std::printf("Direct vertex reads: %d differ\n",differ-directStart);
     const int invalidationStart=differ; bvhInvalidation();
     std::printf("BVH invalidation and morph fallback: %d differ\n",differ-invalidationStart);
     const int subtreeStart=differ; subtreeBvh();

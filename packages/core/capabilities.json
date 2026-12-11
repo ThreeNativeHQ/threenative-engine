@@ -1262,6 +1262,93 @@
       "symbol": "AnimationPlayer"
     },
     {
+      "aliases": [],
+      "constraints": [
+        "every colour, density, intensity, position and exposure comes from the config; an omitted key leaves that part of the scene untouched",
+        "fog colours take any three `ColorRepresentation`; a height fog is the game's own TSL node, passed as `fogNode`",
+        "exposure is set once: with `world`, put it in `world.options`; an invalid value throws before the scene changes"
+      ],
+      "example": "const env = applyEnvironment(ctx.scene, ctx.renderer, { background: sky, fog: { color: \"#9fb4c8\", density: 0.01 }, sun: { color: 0xfff1d6, intensity: 3, position: { x: 30, y: 50, z: 10 }, castShadow: true }, hemisphere: { skyColor: \"#bcd\", groundColor: \"#432\", intensity: 0.4 } });",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [
+        "`world.options` is every `IWorldEnvironmentOptions` field; `dispose()` on the handle restores the earlier scene values"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "scene: Scene",
+        "renderer.domElement: HTMLCanvasElement",
+        "renderer.kind: RendererKind",
+        "renderer.raw: unknown",
+        "renderer.info: unknown",
+        "renderer.shadowMap: IRendererShadowMap",
+        "renderer.compileAsync(scene: Object3D, camera: Camera, targetScene?: Object3D): Promise<void>",
+        "renderer.stagedDrawFrame?: (scene?: Object3D, camera?: Camera, mesh?: Object3D) => number",
+        "renderer.compiling?: boolean",
+        "renderer.compileCount?: number",
+        "renderer.pipelineCensus?: () => IPipelineCensus",
+        "renderer.warmUpSettled?(): void",
+        "renderer.warmUpScopeSettled?(label: string, target?: Object3D): void",
+        "renderer.setPresentationHeld?(held: boolean): void",
+        "renderer.firstWorldFrame?(): IStartupImageState",
+        "renderer.warmUpWorldPass?( scene: Object3D, camera: Camera, targetScene?: Object3D, afterDraw?: () => void, ): void | Promise<void>",
+        "renderer.alphaAntialiasing?: () => IAlphaAntialiasingReport",
+        "renderer.softwareAdapter?: string",
+        "renderer.gpuClass?: IGpuClassification",
+        "renderer.beginFrame?(): void",
+        "renderer.compute(node: unknown, span?: \"depthPyramid\"): void",
+        "renderer.computeTiming?( operation: () => unknown, options?: { readonly maxCalls?: number }, ): IComputeTimingReceipt",
+        "renderer.uploadAttributes?(geometries: Iterable<BufferGeometry>): number",
+        "renderer.storageBuffer?(attribute: StorageBufferAttribute): IStorageBufferLease",
+        "renderer.uploadTextures?(object: Object3D): number",
+        "renderer.prepareTextures?( textures: Iterable<Texture>, signal?: AbortSignal, onProgress?: (completed: number) => void, replacements?: Map<Texture, Texture>, ): Promise<number>",
+        "renderer.readback(attribute: unknown, target?: ReadbackBuffer): Promise<ArrayBuffer>",
+        "renderer.scenePassDepth?(): | { readonly texture: DepthTexture; readonly width: number; readonly height: number; readonly samples?: number; } | undefined",
+        "renderer.render(scene: Object3D, camera: Camera): void",
+        "renderer.renderOverlay(scene: Object3D, camera: Camera): void",
+        "renderer.clearOutputNode?(expectedNode?: unknown): void",
+        "renderer.createRenderChain?: (options: Omit<IRenderChainOptions, \"renderer\">) => RenderChain",
+        "renderer.observeRenderChainBudget?: (window: IRenderChainBudgetWindow) => void",
+        "renderer.observeRenderChainFrame?: () => void",
+        "renderer.renderChainUsesPerObjectVelocity?: () => boolean",
+        "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
+        "renderer.setOutputNode: RenderOutputSetter",
+        "renderer.createResolutionSubrect?: () => IResolutionSubrect",
+        "renderer.setSize(width: number, height: number, updateStyle?: boolean): void",
+        "+27 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+      ],
+      "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
+      "situations": [
+        "configure sky, fog, sun, hemisphere light, IBL, exposure and post processing in one place",
+        "stop several look files from fighting over scene.fog, scene.background or exposure",
+        "set a foggy sky colour and a shadow-casting sun for a level"
+      ],
+      "summary": "Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config, and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.",
+      "supersedes": [],
+      "symbol": "applyEnvironment"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "scale is UV units per metre, finite and greater than 0; a geometry without normals gets computed vertex normals",
+        "projects in the geometry's own axes, per vertex: smooth-shaded corners blend between two projections"
+      ],
+      "example": "applyTriplanarUvs(cliff.geometry, 0.25); // 4 m per texture repeat on every face",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["geometry: TGeometry", "scale: number"],
+      "signature": "export function applyTriplanarUvs<TGeometry extends BufferGeometry>( geometry: TGeometry, scale = 1, ): TGeometry { … }",
+      "situations": [
+        "stop a texture or caustic from stretching down vertical rock, cliff or wall faces",
+        "texture a generated rock or cliff mesh that has no UVs"
+      ],
+      "summary": "Write box-projected UVs on a geometry so a cliff's or rock's vertical faces sample a texture at the same density as its top, instead of stretching one planar projection down the wall.",
+      "supersedes": [],
+      "symbol": "applyTriplanarUvs"
+    },
+    {
       "aliases": ["green platforms bright saturated sky"],
       "constraints": [
         "supply rayleigh, mie, ozone, planetRadius, and atmosphereRadius; there is no Earth fallback",
@@ -2418,7 +2505,7 @@
         "config.start: string",
         "config.stateFlushMs?: number"
       ],
-      "signature": "export function defineGame<TState extends Record<string, unknown>, TPhysics = undefined>( config: IGameConfig<TState, TPhysics>, ): IGame<TState, TPhysics> { … }",
+      "signature": "export function defineGame<TState extends object, TPhysics = undefined>( config: IGameConfig<TState, TPhysics>, ): IGame<TState, TPhysics> { … }",
       "situations": [
         "start a ThreeNative game from src/game.ts",
         "register physics and gameplay plugins",
@@ -2972,6 +3059,61 @@
       "summary": "Simulate liquid as GPU particles (pour, splash, dam break, waterfall) and expose positions, a density volume and a surface height while the game owns every look.",
       "supersedes": [],
       "symbol": "FluidParticles3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every offset, rate, FOV and limit comes from the game's `src/render/camera.ts`; the rig ships no framing",
+        "call `update(camera, input, dt)` from `afterPhysics(ctx, cb)` so it frames where the body ended up",
+        "keep the rig on the scene or entity, not in a module-level `let`; `snap()` after a teleport, `reset()` on restart"
+      ],
+      "example": "const rig = new FollowCamera3D({ offset: { y: 3, z: 6.6 }, arm: { probe: ctx }, positionLag: 5, rotationLag: 7.7 });\nafterPhysics(ctx, (dt) => rig.update(camera, { target: car.position, heading: car.forward, velocity: car.velocity }, dt));",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "`arm: { collision: false }` turns wall pullback off and reports `TN_SPRING_ARM`",
+        "`positionLag: 0` and `rotationLag: 0` make the lens rigid"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.offset: IFollowOffset",
+        "options.arm: SpringArm3D | ISpringArm3DOptions",
+        "options.pivotHeight?: number",
+        "options.lookOffset?: IFollowOffset",
+        "options.leadBase?: number",
+        "options.leadPerMps?: number",
+        "options.positionLag?: number",
+        "options.rotationLag?: number",
+        "options.velocityFollowSpeed?: number",
+        "options.fov?: number",
+        "options.boostFov?: number",
+        "options.boostBack?: number",
+        "options.boostRise?: number",
+        "options.boostFall?: number",
+        "options.maxBank?: number",
+        "options.minPitch?: number",
+        "options.maxPitch?: number",
+        "options.maxYaw?: number",
+        "arm: SpringArm3D",
+        "yaw: number",
+        "orbitYaw: number",
+        "orbitPitch: number",
+        "surge: number",
+        "snap(): void",
+        "reset(): void",
+        "orbit(yawDelta: number, pitchDelta: number): void",
+        "update(camera: PerspectiveCamera, input: IFollowCamera3DInput, dt: number): void"
+      ],
+      "signature": "export class FollowCamera3D { … }",
+      "situations": [
+        "chase camera behind a race car that follows its velocity and widens in a boost",
+        "follow camera that trails a platformer hero and leads the run",
+        "third-person orbit camera with pointer or stick pitch limits",
+        "camera state that survives a scene change or hot reload without stale globals"
+      ],
+      "summary": "A third-person follow camera on a SpringArm3D: eased heading, damped lens, look-ahead, boost FOV, bank and orbit.",
+      "supersedes": [],
+      "symbol": "FollowCamera3D"
     },
     {
       "aliases": [],
@@ -3648,12 +3790,16 @@
         "scroll, pinch and pointer-relative sources are declared on the binding and read through `axis(name)`; a game adds no window listener of its own",
         "gamepad buttons are W3C standard indices on every pad: 0 south (A/Cross), 1 east, 2 west, 3 north, 4/5 shoulders, 6/7 triggers, 8 select, 9 start, 10/11 stick clicks; axes 0..3 are the sticks",
         "both sticks carry a radial dead zone, `0.2` by default, reported per connected pad as `TN_GAMEPAD`; a pad the browser reports unmapped and the table does not know is ignored, never read with raw indices",
-        "a pad claims the input when a button goes down or a stick travels past half tilt, and keeps it while idle so its releases read; a stick resting past the dead zone or jittering across it claims nothing, so an idle pad in the first slot cannot steal input"
+        "a pad claims the input when a button goes down or a stick travels past half tilt, and keeps it while idle so its releases read; a stick resting past the dead zone or jittering across it claims nothing, so an idle pad in the first slot cannot steal input",
+        "`describeBindings(actions?)` prints the live bindings for a hint; publish its JSON in game state for the UI, never hardcode key names in a HUD"
       ],
       "example": "const game = defineGame({ input: { move: { up: [\"KeyW\"], down: [\"KeyS\"], left: [\"KeyA\"], right: [\"KeyD\"] } }, scenes: { Play } });\n// inside the scene, per frame: ctx.input.axis(\"move\") is 0 at rest and 1 at full tilt",
       "importPath": "@threenative/core",
       "kind": "class",
-      "overrides": ["defineGame({ gamepadDeadZone: 0 }) publishes raw axes"],
+      "overrides": [
+        "defineGame({ gamepadDeadZone: 0 }) publishes raw axes",
+        "describeBindings(actions, { gamepadStyle: \"playstation\" }) prints ✕/R2 instead of A/RT"
+      ],
       "package": "@threenative/core",
       "members": [
         "bindings: InputBindings",
@@ -3666,6 +3812,7 @@
         "gamepadDeadZone: number",
         "setBinding(action: string, binding: IInputAction): void",
         "bindings(): InputBindings",
+        "describeBindings( actions: readonly string[] = this.#bindingNames, options: IDescribeBindingsOptions = {}, ): IInputBindingDescription[]",
         "vector(name: string): Vector2",
         "axis(name: string): number",
         "captureMouse(): void",
@@ -3687,7 +3834,8 @@
         "support an Xbox pad, a generic XInput clone, an 8BitDo or a Steam Deck controller",
         "the character drifts while the controller stick is idle",
         "the controller does nothing in Firefox on Linux",
-        "a second controller or a wheel steals the input from the pad the player holds"
+        "a second controller or a wheel steals the input from the pad the player holds",
+        "show a controls hint or key legend that follows the live bindings instead of a hardcoded string"
       ],
       "summary": "The map a game reads input through: named actions, 2D vectors and scalar axes resolved from keyboard, gamepad, mouse, wheel, pinch and touch. `defineGame({ input })` builds one and hands it to the running game as `ctx.input`, so the usual route is a binding in the config and `ctx.input.axis(\"move\")` in the update. Construct one directly to drive a menu, a replay or a test outside a running game.",
       "supersedes": [],
@@ -5078,7 +5226,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": ["options.portable?: boolean"],
-      "signature": "export function replay< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, >(options: IReplayOptions = { … }",
+      "signature": "export function replay<TState extends object = Record<string, unknown>, TPhysics = undefined>( options: IReplayOptions = { … }",
       "situations": [
         "reproduce a gameplay bug from recorded input",
         "run a deterministic replay in a playtest"
@@ -5342,7 +5490,7 @@
         "update(_ctx: ICtx<TState, TPhysics>, _dt: number): void",
         "render(_ctx: ICtx<TState, TPhysics>): void"
       ],
-      "signature": "export abstract class Scene< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, > { … }",
+      "signature": "export abstract class Scene<TState extends object = Record<string, unknown>, TPhysics = undefined> { … }",
       "situations": [
         "add a playable level or menu scene",
         "move scene setup and per-frame gameplay out of the entry point",
@@ -6190,6 +6338,44 @@
       "summary": "Simulate a spectral ocean — cascaded wave spectra inverse-transformed on the GPU each frame.",
       "supersedes": [],
       "symbol": "SpectralOcean"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "collision is on by default and needs `probe`: a ray function or `ctx` itself; with neither the constructor throws",
+        "the pivot, the lens and the probe come from the game; the arm decides no framing"
+      ],
+      "example": "const arm = new SpringArm3D({ probe: ctx, exclude: player, minLength: 1.5 });\narm.resolve(pivot, wantedLens, camera.position);",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "`collision: false` lets the lens pass through walls and reports `TN_SPRING_ARM` once",
+        "`margin` and `minLength` are metres; `targets` and `exclude` scope a `ctx` probe"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.probe?: SpringArmProbe | ISpringArmRaycaster",
+        "options.collision?: boolean",
+        "options.margin?: number",
+        "options.minLength?: number",
+        "options.targets?: IRaycastOptions[\"targets\"]",
+        "options.exclude?: IRaycastOptions[\"exclude\"]",
+        "collision: boolean",
+        "margin: number",
+        "minLength: number",
+        "length: number",
+        "pulled: boolean",
+        "resolve(pivot: Vector3, lens: Vector3, out: Vector3, margin = this.margin): number"
+      ],
+      "signature": "export class SpringArm3D { … }",
+      "situations": [
+        "stop the chase camera clipping into a wall, pillar or cliff behind the player",
+        "pull an orbit camera in front of geometry between it and the character",
+        "camera spring arm collision like Godot SpringArm3D or Unreal USpringArmComponent"
+      ],
+      "summary": "Keep a third-person camera out of walls: an arm from the subject to the lens that shortens in front of what the probe hits.",
+      "supersedes": [],
+      "symbol": "SpringArm3D"
     },
     {
       "aliases": [],
@@ -7283,7 +7469,7 @@
         "game.stop(): void",
         "hot: IImportMeta[\"hot\"]"
       ],
-      "signature": "export function acceptHotUpdate<TState extends Record<string, unknown>, TPhysics>( game: IGame<TState, TPhysics>, hot: IImportMeta[\"hot\"], ): void { … }",
+      "signature": "export function acceptHotUpdate<TState extends object, TPhysics>( game: IGame<TState, TPhysics>, hot: IImportMeta[\"hot\"], ): void { … }",
       "situations": [
         "keep game state while editing source in development",
         "diagnose state shape changes during hot reload"
@@ -7358,7 +7544,7 @@
         "options.holdUntilAttached?: boolean",
         "options.attachTimeoutMs?: number"
       ],
-      "signature": "export function playtest< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, >(options: IPlaytestOptions = { … }",
+      "signature": "export function playtest<TState extends object = Record<string, unknown>, TPhysics = undefined>( options: IPlaytestOptions = { … }",
       "situations": [
         "expose movement and world observations to a playtest",
         "connect a game to the ThreeNative scenario runner"
@@ -18928,6 +19114,51 @@
       "symbol": "UEFormatLoader"
     },
     {
+      "aliases": ["virtual joystick", "touch controls"],
+      "constraints": [
+        "shown only when navigator.maxTouchPoints is above 0; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
+      ],
+      "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function clampStickDelta(dx: number, dy: number, radius: number): { … }",
+      "situations": [
+        "add a virtual joystick and a jump button for phones without writing Three.js touch geometry",
+        "play a desktop game on a touchscreen"
+      ],
+      "summary": "On-screen touch controls: a virtual stick and action buttons that send intents to the game.",
+      "supersedes": [],
+      "symbol": "clampStickDelta"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the game publishes ctx.input.describeBindings(actions) in its state; the UI never reads the InputMap directly"
+      ],
+      "example": "<ControlsHint controls={state.controls} labels={{ move: \"move\", jump: \"jump\" }} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "device=\"gamepad\" or \"touch\" picks that device's labels; labels={{ jump: \"jump the gap\" }} names each verb"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function ControlsHint( { … }",
+      "situations": [
+        "show which keys or pad buttons move, jump or fire, and keep the hint right after a rebind",
+        "show keyboard prompts on a desktop and pad prompts on a console from the same bindings"
+      ],
+      "summary": "Render a one-line control legend from the live input bindings instead of a hardcoded string.",
+      "supersedes": [],
+      "symbol": "ControlsHint"
+    },
+    {
       "aliases": [],
       "constraints": [
         "the Geometry tab captures only on an explicit press; nothing is collected while idle",
@@ -18967,6 +19198,71 @@
       "summary": "Mount a ThreeNative game in a React canvas.",
       "supersedes": [],
       "symbol": "GameCanvas"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "ships layout only; background, color, logo, label and className come from the game",
+        "visible while the loading cover is up or before the first published state; progress reads 0..1"
+      ],
+      "example": "<LoadingOverlay<GameState> background=\"#101418\" color=\"#e8f0ff\" label=\"Loading\" progress={(state) => state.loadProgress} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function LoadingOverlay<TState extends object>( { … }",
+      "situations": [
+        "show a branded loading screen with a progress bar instead of copying a Three.js loading scene",
+        "draw startup progress the game publishes in its state"
+      ],
+      "summary": "Draw a React loading screen over the game while it loads, hidden the moment the game reveals.",
+      "supersedes": [],
+      "symbol": "LoadingOverlay"
+    },
+    {
+      "aliases": ["MarginContainer", "USafeZone"],
+      "constraints": [
+        "reads --tn-safe-top/right/bottom/left, which UiLayer publishes from env(safe-area-inset-*) and the host's data-tn-safe-* attributes on <html>",
+        "lets clicks through (pointer-events: none); a child the player presses sets pointer-events: auto and data-tn-interactive"
+      ],
+      "example": "<UiLayer><SafeArea><Hud /></SafeArea></UiLayer>",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function SafeArea( { … }",
+      "situations": [
+        "a HUD panel is placed under the studio toolbar or a phone notch",
+        "anchor a score, a minimap or a lap panel to the screen corners on every device"
+      ],
+      "summary": "Inset a HUD by the safe area UiLayer publishes, so it clears a notch, a home bar and a host toolbar.",
+      "supersedes": [],
+      "symbol": "SafeArea"
+    },
+    {
+      "aliases": ["virtual joystick", "touch controls"],
+      "constraints": [
+        "shown only when navigator.maxTouchPoints is above 0; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
+      ],
+      "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function TouchControls( { … }",
+      "situations": [
+        "add a virtual joystick and a jump button for phones without writing Three.js touch geometry",
+        "play a desktop game on a touchscreen"
+      ],
+      "summary": "On-screen touch controls: a virtual stick and action buttons that send intents to the game.",
+      "supersedes": [],
+      "symbol": "TouchControls"
     },
     {
       "aliases": [],

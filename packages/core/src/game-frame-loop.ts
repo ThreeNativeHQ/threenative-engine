@@ -68,7 +68,7 @@ export interface IGameFrameLoop {
 }
 
 /** The second phase of `#boot`: the scaler, the frame budget, its diagnostics, and the loop. */
-export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>(
+export function startFrameLoop<TState extends object, TPhysics>(
   startup: IGameStartup<TState, TPhysics>,
 ): IGameFrameLoop {
   const game = startup.game;

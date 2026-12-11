@@ -62,6 +62,7 @@ function renderer(dispatched: unknown[]): IRendererLike {
     domElement: new EventTarget() as HTMLCanvasElement,
     gpuFrameMs: () => undefined,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind: "webgpu",
     raw: {},
     readback: async () => new ArrayBuffer(64),

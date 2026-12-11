@@ -234,6 +234,24 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     args.forEach((arg, i) => writeValue(pointer + i * VALUE, arg));
     return pointer;
   };
+  // A value's count (u64 at +40) as two words: no BigInt per value, exact below 2^53.
+  const countOf = (v: DataView, pointer: number) =>
+    v.getUint32(pointer + 40, true) + v.getUint32(pointer + 44, true) * 0x1_0000_0000;
+  // Emscripten's UTF8ToString copies the bytes and runs TextDecoder for every string, and a ray hit
+  // carries about 14 record keys. A short ASCII string reads straight from the heap; it ends at the
+  // first NUL, as UTF8ToString does. Anything longer or non-ASCII keeps UTF8ToString.
+  const readText = (at: number, length: number): string => {
+    if (at === 0 || length > 32) return abi.UTF8ToString(at, length);
+    reach(at + length);
+    let text = "";
+    for (let i = 0; i < length; i++) {
+      const byte = heap[at + i] as number;
+      if (byte === 0) return text;
+      if (byte >= 0x80) return abi.UTF8ToString(at, length);
+      text += String.fromCharCode(byte);
+    }
+    return text;
+  };
   const readValue = (pointer: number): EngineValue => {
     const v = view(pointer + VALUE);
     switch (v.getUint32(pointer, true)) {
@@ -244,31 +262,39 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       case KIND.bool:
         return v.getUint32(pointer + 4, true) !== 0;
       case KIND.string:
-        return abi.UTF8ToString(
-          v.getUint32(pointer + 32, true),
-          Number(v.getBigUint64(pointer + 40, true)),
-        );
+        return readText(v.getUint32(pointer + 32, true), countOf(v, pointer));
       case KIND.handle:
         return keyOf(pointer + 16);
       case KIND.array: {
         const at = v.getUint32(pointer + 48, true);
-        return Array.from({ length: Number(v.getBigUint64(pointer + 40, true)) }, (_, i) =>
-          readValue(at + i * VALUE),
-        );
+        const count = countOf(v, pointer);
+        const out: EngineValue[] = [];
+        for (let i = 0; i < count; i++) out.push(readValue(at + i * VALUE));
+        return out;
       }
       case KIND.record: {
         const at = v.getUint32(pointer + 48, true);
-        return Object.fromEntries(
-          Array.from({ length: Number(v.getBigUint64(pointer + 40, true)) }, (_, i) => {
-            const key = readValue(at + i * 2 * VALUE);
-            if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
-            return [key, readValue(at + (i * 2 + 1) * VALUE)];
-          }),
-        );
+        const count = countOf(v, pointer);
+        const out: Record<string, EngineValue> = {};
+        for (let i = 0; i < count; i++) {
+          const key = readValue(at + i * 2 * VALUE);
+          if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
+          const value = readValue(at + (i * 2 + 1) * VALUE);
+          // An own "__proto__" key, as Object.fromEntries makes one, not a prototype write.
+          if (key === "__proto__")
+            Object.defineProperty(out, key, {
+              value,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+          else out[key] = value;
+        }
+        return out;
       }
       case KIND.numbers: {
         const at = v.getUint32(pointer + 48, true) / 8;
-        const count = Number(v.getBigUint64(pointer + 40, true));
+        const count = countOf(v, pointer);
         reach((at + count) * 8);
         return Array.from(abi.HEAPF64.subarray(at, at + count));
       }

@@ -60,7 +60,7 @@ void Renderer::setVirtualShadow(std::size_t light, const shadows::AtlasOptions& 
         shadow.pagePoolGeneration = shadow.atlas.poolGeneration();
     }
     virtualShadows_.emplace(light, std::move(shadow));
-    if (options.adaptiveRefresh || options.adaptiveCasterGate) passTimer_->enabled = true;
+    if (options.adaptiveRefresh || options.adaptiveCasterGate) passTimer_->enable(true);
     // The table and the depth map must exist before a cached material's bind groups can name them: a new scene
     // rebuilds every cached program's groups before its first shadow pass draws the atlas, and a texture binding
     // with no view is an invalid descriptor (the browser port aborts the module on one).
