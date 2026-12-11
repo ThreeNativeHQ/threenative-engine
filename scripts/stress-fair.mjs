@@ -252,6 +252,17 @@ const sha12 = (...bodies) => {
   return hash.digest("hex").slice(0, 12);
 };
 
+export function identifyBuild(modules, scripts, commit) {
+  // Extended loads physics after the renderer. Include both, independent of response order.
+  const bodies = (entries) =>
+    entries.toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
+  return {
+    kind: modules.length ? "wasm" : "js",
+    sha256: sha12(...bodies(modules), ...bodies(scripts)),
+    commit,
+  };
+}
+
 function playwright() {
   const fromTest = createRequire(
     realpathSync(join(ROOT, "node_modules/@playwright/test/package.json")),
@@ -431,10 +442,11 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
   const holdout = holdoutOf(arm.variant);
   if (holdout !== undefined) await page.addInitScript(recordBudgetWindows);
   const scripts = [];
-  let wasm;
+  const modules = [];
   page.on("response", (response) => {
     const url = response.url();
-    if (url.endsWith(".wasm")) wasm = response.body();
+    if (new URL(url).pathname.endsWith(".wasm"))
+      modules.push(response.body().then((body) => [url, body]));
     else if (
       response.request().resourceType() === "script" &&
       url.startsWith(new URL(arm.url).origin)
@@ -471,13 +483,7 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
         ? [info.vendor, info.architecture, info.description].filter(Boolean).join(" / ")
         : "";
     });
-    const bundle = (await Promise.all(scripts)).sort(([a], [b]) => a.localeCompare(b));
-    const build =
-      wasm === undefined
-        ? { kind: "js", sha256: sha12(...bundle.map(([, body]) => body)), commit }
-        : // The engine is the Wasm and the JS around it (core, the facade): a core-only change left the Wasm hash
-          // equal, so a paired window could not prove its two arms were two builds (rows #319-#322).
-          { kind: "wasm", sha256: sha12(await wasm, ...bundle.map(([, body]) => body)), commit };
+    const build = identifyBuild(await Promise.all(modules), await Promise.all(scripts), commit);
     return {
       ...arm,
       at: new Date().toISOString(),

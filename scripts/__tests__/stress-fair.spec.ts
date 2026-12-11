@@ -9,6 +9,7 @@ const {
   fileName,
   parseArm,
   poolRuns,
+  identifyBuild,
   holdoutOf,
   holdoutReport,
   presentedFromStarts,
@@ -31,6 +32,17 @@ const clock = (loads: number[]) => {
 };
 
 describe("stress-fair (PRD-770)", () => {
+  it("fingerprints the renderer even when the physics Wasm arrives last", () => {
+    const renderer = ["tn-native-engine-web-threads.wasm", Buffer.from("before")];
+    const physics = ["threenative_native_physics.wasm", Buffer.from("physics")];
+    const scripts = [["game.js", Buffer.from("game")]];
+    const before = identifyBuild([renderer, physics], scripts, "base");
+    const after = identifyBuild([[renderer[0], Buffer.from("after")], physics], scripts, "base");
+    expect(after.sha256).not.toBe(before.sha256);
+    expect(identifyBuild([physics, renderer], scripts, "base")).toEqual(before);
+    expect(identifyBuild([], scripts, "base").kind).toBe("js");
+  });
+
   it("orders the arms ABBA", () => {
     expect(abba(["a", "b"])).toEqual(["a", "b", "b", "a"]);
     expect(abba(["a", "b", "c"])).toEqual(["a", "b", "c", "c", "b", "a"]);
