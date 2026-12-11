@@ -4,7 +4,9 @@
 // the engine core libraries (TN_ENGINE_LIBS: a CMake build with -DTN_ENGINE_CORE_ONLY=ON). Build output goes to
 // SPIKE_OUT, never into the repository.
 //
-//   node run.mjs --arm scriptw|v8 [--check-against v8] [--runs 3]
+//   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
+//
+// --fast turns on the generator's numbered calls and Object3D.position in engine memory (direct.cpp).
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -26,10 +28,10 @@ const flag = (name, fallback) => {
 
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
 
-async function buildScriptw() {
+async function buildScriptw(fast) {
   const src = need("SCRIPTW_SRC");
   const libs = need("TN_ENGINE_LIBS");
-  const out = need("SPIKE_OUT");
+  const out = join(need("SPIKE_OUT"), fast ? "fast" : "by-name");
   const gen = join(out, "gen");
   mkdirSync(gen, { recursive: true });
   const three = resolve(repo, "packages/core/node_modules/three");
@@ -45,7 +47,8 @@ async function buildScriptw() {
   const absolute = {
     ...config,
     catalog: join(repo, "packages/three-native/api/catalog.json"),
-    engine: { ...config.engine, header: join(include, "threenative/abi/tn_abi.h") },
+    engine: { ...config.engine, header: join(include, "threenative/abi/tn_abi.h"), numbered: fast },
+    ...(fast ? { memory: { "Object3D.position": 0 } } : {}),
     support: join(out, "support.ts"),
     parts: join(here, "parts.ts"),
     ffi: join(out, "engine.ffi.json"),
@@ -59,9 +62,15 @@ async function buildScriptw() {
   execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", join(here, "game.ts"), "--out", gen], { stdio: "inherit" });
   const objects = [join(gen, "shim.c"), join(here, "context.c")].map((source, i) => {
     const object = join(gen, `${i}.o`);
-    execFileSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);
+    const direct = fast ? ["-include", join(here, "direct.h")] : [];
+    execFileSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, ...direct, "-c", source, "-o", object]);
     return object;
   });
+  if (fast) {
+    const object = join(gen, "direct.o");
+    execFileSync("clang++", ["-std=c++20", "-O2", "-DNDEBUG", "-I", include, "-I", join(runtimeNative, "src"), "-c", join(here, "direct.cpp"), "-o", object]);
+    objects.push(object);
+  }
   execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects]);
   const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
   const bin = join(out, "bin");
@@ -82,13 +91,14 @@ function run(command, commandArgs, options = {}) {
   return { checksum: checksum[1], meshes: Number(checksum[2]), medianMs: Number(median[1]) };
 }
 
-const runV8 = () => run(process.execPath, ["--import", "tsx", join(here, "game.ts")], { cwd: resolve(repo, "packages/core") });
+const count = flag("--count", "4000");
+const runV8 = () => run(process.execPath, ["--import", "tsx", join(here, "game.ts"), count], { cwd: resolve(repo, "packages/core") });
 
 const arm = flag("--arm", "scriptw");
 const runs = Number(flag("--runs", "1"));
-const binary = arm === "scriptw" ? await buildScriptw() : null;
+const binary = arm === "scriptw" ? await buildScriptw(args.includes("--fast")) : null;
 const results = [];
-for (let i = 0; i < runs; i++) results.push(arm === "scriptw" ? run(binary, []) : runV8());
+for (let i = 0; i < runs; i++) results.push(arm === "scriptw" ? run(binary, [count]) : runV8());
 for (const r of results) console.log(`${arm} checksum ${r.checksum} meshes ${r.meshes} median_ms ${r.medianMs}`);
 if (flag("--check-against", null) === "v8") {
   const v8 = runV8();

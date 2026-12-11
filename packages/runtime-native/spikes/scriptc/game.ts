@@ -9,7 +9,8 @@ interface IMover {
   spin: number;
 }
 
-const COUNT = 4000;
+// The mesh count: 4,000 for the benefit workload, 100 for the per-call control (PRD-974 Solution step 5).
+const COUNT = Number(process.argv[2] ?? "4000");
 const FRAMES = 300;
 const WARMUP = 30;
 const BOUND = 40;
