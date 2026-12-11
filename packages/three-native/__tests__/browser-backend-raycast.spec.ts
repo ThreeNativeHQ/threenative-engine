@@ -213,6 +213,16 @@ describe("Object3D per-frame hooks", () => {
     ]);
   });
 
+  it("normalizes omitted scalar values and rejects unsupported primitives before crossing", () => {
+    const { model, camera, calls } = setup();
+    model.__tnBillboardFace?.(camera, undefined);
+    expect(() => model.__tnBillboardFace?.(camera, 1n)).toThrow(/TN_BROWSER_ARGUMENT_UNSUPPORTED/u);
+    expect(() => model.__tnBillboardFace?.(camera, Symbol())).toThrow(
+      /TN_BROWSER_ARGUMENT_UNSUPPORTED/u,
+    );
+    expect(calls.map((call) => call.args)).toEqual([[engineRef(camera), null]]);
+  });
+
   it("returns the receiver for the chained billboard call", () => {
     const { model, camera, calls } = setup();
     expect(model.__tnBillboardFace?.(camera, 2)).toBe(model);
