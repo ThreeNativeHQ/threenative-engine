@@ -1219,6 +1219,22 @@
       "reject": []
     },
     {
+      "id": "request.touch-controls",
+      "query": "touch controls virtual joystick",
+      "scope": "request",
+      "source": "PRD-970#problem-3 — a virtual stick and interactive action buttons, shown on touchscreens",
+      "expect": ["TouchControls", "clampStickDelta"],
+      "reject": []
+    },
+    {
+      "id": "request.hud-safe-area",
+      "query": "margin container safe zone",
+      "scope": "request",
+      "source": "PRD-970#problem-1 — a HUD lap panel is placed under the studio toolbar or a phone notch",
+      "expect": ["SafeArea"],
+      "reject": []
+    },
+    {
       "id": "vfx.fireflies",
       "query": "fireflies drifting in a forest clearing at night",
       "scope": "mechanic",

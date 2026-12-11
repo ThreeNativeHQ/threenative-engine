@@ -827,6 +827,20 @@ describe("capability manifest generator", () => {
       },
       "objective panel journal": { ids: ["brief.exploration.4"], owners: ["Text"] },
       "readable HUD": { ids: ["brief.physics-puzzle.6"], owners: ["publishUiState"] },
+      // The Godot and Unreal names for the container a HUD insets itself with, and the touch
+      // vocabulary a phone player uses. The touch situations already spell both words (PRD-970).
+      MarginContainer: { ids: ["request.hud-safe-area"], owners: ["SafeArea"] },
+      USafeZone: { ids: ["request.hud-safe-area"], owners: ["SafeArea"] },
+      "touch controls": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.touch-controls"],
+        owners: ["clampStickDelta", "TouchControls"],
+      },
+      "virtual joystick": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.touch-controls"],
+        owners: ["clampStickDelta", "TouchControls"],
+      },
       "stream terrain across chunks": {
         ids: ["brief.open-world.2"],
         owners: ["TerrainTiles"],
