@@ -74,8 +74,34 @@ void ownerFrameEndRestoresTiming() {
     CHECK(timer.segments.size() == 1);
 }
 
+// PRD-968: a device with timestamp-query that is never timed allocates no query set; one Chrome on macOS
+// refused it ("Cannot allocate sample buffer") and the uncaptured error ended a game that never read a GPU time.
+int created = 0;
+WGPUQuerySet countCreation(WGPUDevice, const WGPUQuerySetDescriptor* desc) {
+    CHECK(desc->type == WGPUQueryType_Timestamp && desc->count == tn::engine::FrameGpuTimer::maxPasses * 2);
+    ++created;
+    return reinterpret_cast<WGPUQuerySet>(uintptr_t(0x1000));
+}
+
+void querySetWaitsForTheFirstEnable() {
+    tn::engine::FrameGpuTimer timer;
+    timer.device = reinterpret_cast<WGPUDevice>(uintptr_t(0x2000));  // a device with timestamp-query
+    timer.createQuerySet = countCreation;
+    CHECK(timer.supported());
+    CHECK(created == 0 && !timer.queries && !timer.active());
+    timer.enable(false);
+    CHECK(created == 0 && !timer.queries);
+    timer.enable(true);
+    CHECK(created == 1 && timer.queries && timer.active());
+    timer.enable(false);
+    timer.enable(true);
+    CHECK(created == 1);
+    timer.queries = nullptr;  // the stub set is not a real handle to release
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"trace_extents", traceRetainsPassExtentOnlyWhenRequested},
+TN_TEST_MAIN({"lazy_query_set", querySetWaitsForTheFirstEnable},
+             {"trace_extents", traceRetainsPassExtentOnlyWhenRequested},
              {"full_stream", fullStreamRefusesTheSampleAndDoesNotThrow},
              {"owner_frame_restores", ownerFrameEndRestoresTiming})
