@@ -131,16 +131,21 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   };
   // A handle is three words in memory: type and context as two halves of the first, then index and
   // generation. A ref made here keeps those words, so writing one back is three stores, no parse.
-  const keyOf = (pointer: number): IEngineRef => {
+  const keyOf = (pointer: number, receiver?: IEngineRef): IEngineRef => {
     const v = view();
-    const type = v.getUint16(pointer, true);
-    const context = v.getUint16(pointer + 2, true);
+    const w0 = v.getUint32(pointer, true);
     const index = v.getUint32(pointer + 4, true);
     const generation = v.getUint32(pointer + 8, true);
+    if (receiver !== undefined) {
+      const packed = packedRef(receiver);
+      if (w0 === packed.w0 && index === packed.w1 && generation === packed.w2) return receiver;
+    }
+    const type = w0 & 0xffff;
+    const context = w0 >>> 16;
     const ref: IPackedRef = {
       key: `${type}:${context}:${index}:${generation}`,
       type,
-      w0: (type | (context << 16)) >>> 0,
+      w0,
       w1: index,
       w2: generation,
     };
@@ -252,7 +257,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     }
     return text;
   };
-  const readValue = (pointer: number): EngineValue => {
+  const readValue = (pointer: number, receiver?: IEngineRef): EngineValue => {
     const v = view(pointer + VALUE);
     switch (v.getUint32(pointer, true)) {
       case KIND.undefined:
@@ -264,13 +269,13 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       case KIND.string:
         return readText(v.getUint32(pointer + 32, true), countOf(v, pointer));
       case KIND.handle:
-        return keyOf(pointer + 16);
+        return keyOf(pointer + 16, receiver);
       case KIND.array: {
         const at = v.getUint32(pointer + 48, true);
         const count = countOf(v, pointer);
-        const out: EngineValue[] = [];
-        for (let i = 0; i < count; i++) out.push(readValue(at + i * VALUE));
-        return out;
+        const items = new Array<EngineValue>(count);
+        for (let i = 0; i < count; i++) items[i] = readValue(at + i * VALUE);
+        return items;
       }
       case KIND.record: {
         const at = v.getUint32(pointer + 48, true);
@@ -296,7 +301,9 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
         const at = v.getUint32(pointer + 48, true) / 8;
         const count = countOf(v, pointer);
         reach((at + count) * 8);
-        return Array.from(abi.HEAPF64.subarray(at, at + count));
+        const lanes = new Array<number>(count);
+        for (let i = 0; i < count; i++) lanes[i] = abi.HEAPF64[at + i] as number;
+        return lanes;
       }
       default:
         return null;
@@ -416,7 +423,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
           diag,
           `${method}()`,
         );
-        return readValue(out);
+        return readValue(out, self);
       }),
     ...(abi._tn_update_matrix === undefined
       ? {}
