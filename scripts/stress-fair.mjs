@@ -204,6 +204,34 @@ const meanFields = (objects) =>
     Object.keys(objects[0]).map((key) => [key, mean(objects.map((object) => object[key]))]),
   );
 
+// An adaptive run can change tiers within a window or between repetitions.
+function poolAdaptiveWindows(report, valid) {
+  const adaptive = report.preset?.match(/^(.+-adaptive-)(high|medium|low|mixed)$/u);
+  if (!adaptive) return;
+  const totals = new Map();
+  for (const { report: run } of valid) {
+    const counts = run.presetWindows ?? { [run.preset]: run.windows };
+    let windows = 0;
+    for (const [preset, count] of Object.entries(counts)) {
+      if (
+        !["high", "medium", "low"].some((tier) => preset === adaptive[1] + tier) ||
+        !Number.isInteger(count) ||
+        count <= 0
+      )
+        throw new Error(`invalid adaptive window count for ${preset}`);
+      totals.set(preset, (totals.get(preset) ?? 0) + count);
+      windows += count;
+    }
+    if (!windows || windows !== run.windows) throw new Error("inconsistent adaptive windows");
+  }
+  report.windows = valid.reduce((sum, run) => sum + run.report.windows, 0);
+  report.seconds = valid.reduce((sum, run) => sum + run.report.seconds, 0);
+  if (totals.size > 1) {
+    report.preset = `${adaptive[1]}mixed`;
+    report.presetWindows = Object.fromEntries(totals);
+  }
+}
+
 /**
  * One wrapper from an arm's runs: void runs (load above LOAD_VOID) leave out, the rest are averaged field by field.
  * Every valid run must carry the same build, or the arm changed mid-window. Returns undefined with no valid run.
@@ -219,6 +247,7 @@ export function poolRuns(runs) {
   )
     throw new Error(`arm ${first.url} served different builds within one window`);
   const report = { ...first.report, metrics: meanFields(valid.map((run) => run.report.metrics)) };
+  poolAdaptiveWindows(report, valid);
   if (first.report.extra !== undefined)
     report.extra = meanFields(valid.map((run) => run.report.extra));
   // A report may carry a record of per-stage numbers (the PRD-771 frame stages, PRD-828 AC-1). Pooling

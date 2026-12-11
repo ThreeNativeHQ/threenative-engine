@@ -92,6 +92,35 @@ describe("stress-fair (PRD-770)", () => {
     );
   });
 
+  it("counts the actual adaptive tiers across valid runs regardless of run order", () => {
+    const run = (preset: string, windows: number, presetWindows?: Record<string, number>) => ({
+      load: [3],
+      build: { sha256: "a", commit: "c" },
+      report: { preset, windows, seconds: windows * 5, presetWindows, metrics: { fps: 40 } },
+    });
+    const high = run("real-adaptive-high", 4);
+    const mixed = run("real-adaptive-mixed", 10, {
+      "real-adaptive-high": 7,
+      "real-adaptive-medium": 3,
+    });
+    for (const pair of [
+      [high, mixed],
+      [mixed, high],
+    ]) {
+      expect(poolRuns([...pair, { ...high, load: [19] }]).report).toMatchObject({
+        preset: "real-adaptive-mixed",
+        windows: 14,
+        seconds: 70,
+        presetWindows: { "real-adaptive-high": 11, "real-adaptive-medium": 3 },
+      });
+    }
+    expect(() => poolRuns([high, run("real-adaptive-mixed", 3)])).toThrow(/invalid adaptive/u);
+    expect(() => poolRuns([run("real-adaptive-mixed", 3, { "real-adaptive-high": 2 })])).toThrow(
+      /inconsistent adaptive/u,
+    );
+    expect(poolRuns([high, high]).report.preset).toBe("real-adaptive-high");
+  });
+
   // PRD-828 AC-1 measures the JS frame stages, and a window measures an arm twice: the pooled report has
   // to carry one number per stage, or the bar is decided by which run happened to be first.
   it("pools the frame stages across the valid runs", () => {
