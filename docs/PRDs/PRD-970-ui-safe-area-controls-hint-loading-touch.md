@@ -49,5 +49,6 @@ In `threenative-live-studio` run traces (2026-11-25 to 2026-12-07):
   - 2026-12-10: `pnpm exec vitest run packages/ui/__tests__/loading-touch.spec.tsx` -> 4/4 passed after the clamp test caught a `-0` axis (fixed in `clampStickDelta`); `pnpm exec vitest run packages/ui` -> 40/40.
 
 ### Phase 3 — Manifest sync and starter template adoption
-- [ ] Regenerate capability manifest, docs, and API surface (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets`
+- [x] Regenerate capability manifest, docs, and API surface (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets`
+  - 2026-12-10: `pnpm capabilities:check` -> fresh, 728 entries; `pnpm api:surface:check` -> ok, 703 symbols; `pnpm budgets` -> exit 0 after `UiLayer` read `MutationObserver` off the realm like the hit-region registry (the native-shim check rejected a bare global); `pnpm quality` -> exit 0.
 - [ ] Adopt `<SafeArea>` and `InputMap.describeBindings()` / `<ControlsHint>` in `packages/create-threenative/templates/starter/` (without moving `Menu` button coordinates tested by `react-hud.playtest.json`) and verify `starter` playtests (`survives.playtest.json`, `restart-loading.playtest.json`) plus repo checks. proof: `pnpm typecheck && pnpm lint && pnpm quality`

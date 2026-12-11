@@ -85,11 +85,18 @@ function publishSafeArea(): () => void {
     }
   };
   apply();
-  const observer =
-    typeof MutationObserver === "function" && root !== undefined
-      ? new MutationObserver(apply)
-      : undefined;
-  observer?.observe(root as unknown as Node, {
+  // Read off the realm the way the hit-region registry reads it, so a host with no observer
+  // (the native compatibility stub) just publishes once.
+  const Observer = (globalThis as Record<string, unknown>).MutationObserver as
+    | (new (
+        callback: () => void,
+      ) => {
+        observe: (target: unknown, options: unknown) => void;
+        disconnect: () => void;
+      })
+    | undefined;
+  const observer = typeof Observer === "function" ? new Observer(apply) : undefined;
+  observer?.observe(root, {
     attributeFilter: SAFE_SIDES.map((side) => `data-tn-safe-${side}`),
     attributes: true,
   });
