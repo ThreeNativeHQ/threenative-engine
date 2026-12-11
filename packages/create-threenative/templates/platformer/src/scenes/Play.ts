@@ -23,7 +23,7 @@ import { FOX_FEEL, Fox, type GameCtx } from "../entities/Fox.js";
 import { Pickup } from "../entities/Pickup.js";
 import { Walker, type WalkerKind } from "../entities/Walker.js";
 import { Checkpoints } from "../level/Checkpoints.js";
-import { STAGE_SPAWN, buildStage, makeRng } from "../level/Stage.js";
+import { buildStage, makeRng, stageSpawn } from "../level/Stage.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createFollowCamera, setupCamera } from "../render/camera.js";
 import { setupLighting } from "../render/lighting.js";
@@ -122,7 +122,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // `setup.place` has to find them in: the bridge applies setup between `load()` starting and
     // `enter()` running, and anything after an await is too late. The fox too, so a scenario can
     // start it anywhere on the route (`setup.spawn` or `setup.place` on `player`).
-    this.#fox = ctx.entities.add("player", new Fox(ctx, STAGE_SPAWN.clone()));
+    this.#fox = ctx.entities.add("player", new Fox(ctx, stageSpawn()));
     for (const [kind, x, y, z, from, to, speed] of WALKERS) {
       const walker = new Walker(kind, x, { from, speed, to, y, z });
       ctx.add(walker.mesh);

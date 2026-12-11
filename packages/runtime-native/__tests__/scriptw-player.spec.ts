@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
+import { createRandom } from "../../core/src/random.js";
 
 it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
   "loads a game, switches scenes and reuses the native device across frames",
@@ -18,6 +19,8 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         game,
         `
+import { createFollowCamera, setupCamera } from "${templates}/platformer/src/render/camera.js";
+import { makeRng, buildStage } from "${templates}/platformer/src/level/Stage.js";
 import { qualityPreset as platformer } from "${templates}/platformer/src/render/quality.js";
 import { skyTexture } from "${templates}/platformer/src/render/sky.js";
 import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
@@ -27,7 +30,7 @@ import { defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, 
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
-import { Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+import { PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
 const config:IThreeNativeConfig={display:{maxFps:60}};
 if(config.display?.maxFps!==60)throw new Error("scriptw config mismatch");
@@ -44,6 +47,16 @@ if(!rejected)throw new Error("scriptw accepted unknown quality");
 if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePolicy?.key!==0.18 || shooter(tier).exposurePolicy?.key!==0.14 || shooter(tier).gtaoSamples!==8)
  throw new Error("scriptw kit overrides mismatch");
 if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
+const rnd=makeRng();
+const replay=makeRng(90210);
+for(let i=0;i<100;i++)if(rnd()!==replay())throw new Error("stage replay diverged");
+console.log("stage "+Math.floor(rnd()*4294967296));
+const camera=new PerspectiveCamera();
+setupCamera(camera);
+const pivot=new Vector3(0,1,0);
+const follow=createFollowCamera((_origin,_direction,far)=>far>4?4:undefined);
+follow(camera,new Vector3(),2,1/60);
+if(camera.fov!==52 || Math.abs(camera.position.distanceTo(pivot)-3.5)>0.00001)throw new Error("spring arm missed");
 const physics=rapier();
 class Boot extends Scene {
  override enter(ctx:ICtx):SceneFrame | undefined {
@@ -84,10 +97,34 @@ class Boot extends Scene {
     throw new Error("scriptw moving platform mismatch");
   playtest("physics");
   afterPhysics(ctx,()=>{throw new Error("callback survived scene exit");});
-  ctx.goto("play");
+  ctx.goto("route");
   return undefined;
  }
  override exit(ctx:ICtx):void { playtest("exit"); }
+}
+class Route extends Scene {
+ override enter(ctx:ICtx):SceneFrame | undefined {
+  const world=physics.physics;
+  if(world.numBodies()!==0)throw new Error("boot cleanup");
+  const stage=buildStage(makeRng(90210));
+  stage.update(1/60,1/60);
+  let nodes=0;
+  let solid=0;
+  stage.group.traverse((node)=>{nodes++; if(node.userData.solid===true)solid++;});
+  console.log("route "+stage.goalX+" "+stage.checkpoints.length+" "+stage.spawn.x+" "+stage.spawn.y+" "+stage.spawn.z+" "+nodes+" "+solid);
+  for(const c of stage.checkpoints)console.log("checkpoint "+c.x+" "+c.y+" "+c.z);
+  const before=world.numBodies();
+  buildStaticColliders({physics:world},stage.group,{predicate:(node)=>node.userData.solid===true});
+  console.log("colliders "+(world.numBodies()-before));
+  ctx.scene.add(stage.group);
+  setupCamera(ctx.camera);
+  const track=createFollowCamera((origin,direction,far)=>world.directSpaceState.intersectRay({from:origin,to:origin.clone().addScaledVector(direction,far)})?.distance);
+  afterPhysics(ctx,(dt)=>{
+   track(ctx.camera,stage.spawn,0,dt);
+   ctx.goto("play");
+  });
+  return undefined;
+ }
 }
 class Play extends Scene {
  size=0;
@@ -133,6 +170,7 @@ class Play extends Scene {
  }
  override enter(ctx:ICtx):SceneFrame | undefined {
   if(physics.physics.numBodies()!==0)throw new Error("scriptw scene leaked bodies");
+  ctx.camera=new PerspectiveCamera(60,1,0.1,100);
   ctx.camera.position.z=4;
   ctx.scene.add(new Mesh(new BoxGeometry(this.size,this.size,this.size),new MeshBasicMaterial({color:0xffffff})));
   const unsubscribe=afterPhysics(ctx,()=>{throw new Error("removed callback fired");});
@@ -154,14 +192,14 @@ class Play extends Scene {
   throw new Error("update called alongside frame");
  }
 }
-const game=defineGame({start:"boot",scenes:[new Boot("boot"),new Play("play")],physics});
+const game=defineGame({start:"boot",scenes:[new Boot("boot"),new Route("route"),new Play("play")],physics});
 export default game;
 `,
       );
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
       const log = execFileSync(
         process.execPath,
-        [runner, "--player", game, "--canvas", "--frames", "3"],
+        [runner, "--player", game, "--canvas", "--frames", "4"],
         {
           encoding: "utf8",
           env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
@@ -184,6 +222,37 @@ export default game;
         { cwd: "packages/core", encoding: "utf8" },
       );
       expect(Number(log.match(/^sky (.+)$/m)?.[1])).toBeCloseTo(Number(reference), 6);
+      const stageReference = execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `import {buildStage, makeRng} from "../create-threenative/templates/platformer/src/level/Stage.ts";
+         import {rapier, buildStaticColliders} from "./src/index.ts";
+         const stage=buildStage(makeRng(90210));
+         stage.update(1/60,1/60);
+         let nodes=0,solid=0;
+         stage.group.traverse(node=>{nodes++;if(node.userData.solid===true)solid++;});
+         console.log("route",stage.goalX,stage.checkpoints.length,stage.spawn.x,stage.spawn.y,stage.spawn.z,nodes,solid);
+         for(const c of stage.checkpoints)console.log("checkpoint",c.x,c.y,c.z);
+         const plugin=rapier();
+         const ctx={physics:undefined};
+         await plugin.setup(ctx);
+         const bodies=buildStaticColliders(ctx,stage.group,{predicate:node=>node.userData.solid===true});
+         console.log("colliders",bodies.length);
+         await plugin.dispose?.(ctx);`,
+        ],
+        { cwd: "packages/physics", encoding: "utf8" },
+      );
+      const route = /^(?:route|checkpoint|colliders) .+$/gm;
+      expect(stageReference).toContain("route 92 10 -5 1.2 0 1672 34");
+      expect(stageReference).toContain("colliders 33");
+      expect(log.match(route)).toEqual(stageReference.match(route));
+      const random = createRandom(90210);
+      for (let i = 0; i < 100; ++i) random();
+      expect(log).toContain(`stage ${Math.floor(random() * 4294967296)}`);
       const inspect = fileURLToPath(new URL("../scripts/inspect-js-free.mjs", import.meta.url));
       expect(
         execFileSync(process.execPath, [inspect, "--binary", join(out, "player/bin/game")], {
@@ -191,12 +260,13 @@ export default game;
         }),
       ).toContain("JS_FREE_OK");
       const pixels = Array.from(log.matchAll(/^frame \d+ pixels ([1-9]\d*)$/gm), (m) => m[1]);
-      expect(pixels).toHaveLength(3);
+      expect(pixels).toHaveLength(4);
       expect(pixels[1]).not.toBe(pixels[0]);
-      expect(pixels[2]).toBe(pixels[0]);
+      expect(pixels[2]).not.toBe(pixels[1]);
+      expect(pixels[3]).toBe(pixels[1]);
       expect(log.match(/Initializing headless mode/g)).toHaveLength(1);
       expect(log).toMatch(
-        /event physics[\s\S]*event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 1 pixels [1-9]\d*/,
+        /event physics[\s\S]*event exit[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 2 pixels [1-9]\d*/,
       );
     } finally {
       rmSync(out, { recursive: true, force: true });

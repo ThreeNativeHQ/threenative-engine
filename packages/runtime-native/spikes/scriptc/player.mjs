@@ -15,6 +15,31 @@ function coreEntry(out,packages) {
  };
  const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
  writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
+ // Kits use the callable part of IRandom. Scriptw cannot attach properties to a closure.
+ const random=source("random").find(s=>s.name?.text==="createRandom");
+ const steps=random.body.statements;
+ const draw=steps.find(s=>s.declarationList?.declarations[0].name.text==="random");
+ const generator=draw.declarationList.declarations[0].initializer.expression;
+ writeFileSync(join(out,"random.ts"),[
+  `export function createRandom(${random.parameters[0].getText()}):()=>number {`,
+  ...steps.slice(0,steps.indexOf(draw)).map(s=>s.getText()),
+  `return ${generator.getText()}; }`,
+ ].join("\n"));
+ // The native player has physics probes. The ctx.raycast overload needs a scene picker.
+ const arm=source("spring-arm");
+ const optionsArm=arm.find(s=>s.name?.text==="ISpringArm3DOptions");
+ const spring=arm.find(s=>s.name?.text==="SpringArm3D");
+ const ctor=spring.members.find(ts.isConstructorDeclaration);
+ const branch=ctor.body.statements.find(s=>s.elseStatement);
+ writeFileSync(join(out,"spring-arm.ts"),[
+  'import {Vector3} from "three";',
+  'import {reportMarkerOnce} from "player-report";',
+  arm.find(s=>s.name?.text==="SpringArmProbe").getText(),
+  ...arm.filter(ts.isVariableStatement).filter(s=>["SPRING_ARM_MARKER","DEFAULT_MARGIN"].includes(s.declarationList.declarations[0].name.text)).map(s=>s.getText()),
+  'interface ISpringArm3DOptions { readonly probe?: SpringArmProbe;',
+  ...optionsArm.members.filter(m=>["margin","minLength","collision"].includes(m.name.text)).map(m=>m.getText()),'}',
+  spring.getText().replace(branch.getText(),branch.thenStatement.getText()),
+ ].join("\n"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
@@ -41,6 +66,8 @@ function coreEntry(out,packages) {
  const path=join(out,"core.ts");
  writeFileSync(path,[
   'export * from "player-lifecycle";',
+  'export * from "player-random";',
+  'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
   // Same descriptor as the headless Linux host in v8_main.cpp.
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
@@ -59,6 +86,9 @@ export function playerEntry(out,game,ffi,frames){
   "@threenative/core":[coreEntry(out,packages)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
+  "player-random":[join(out,"random.ts")],
+  "player-arm":[join(out,"spring-arm.ts")],
+  "player-report":[join(packages,"core/src/report-once.ts")],
   "player-loop":[join(out,"loop.ts")],
   "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],

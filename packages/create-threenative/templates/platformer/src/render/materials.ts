@@ -19,6 +19,10 @@ import { C, palette } from "./palette.js";
 
 const cache = new Map<string, Material>();
 
+function colorKey(color: ColorRepresentation): string {
+  return typeof color === "object" ? `rgb:${color.r},${color.g},${color.b}` : String(color);
+}
+
 function cached<T extends Material>(key: string, make: () => T): T {
   const hit = cache.get(key);
   if (hit !== undefined) return hit as T;
@@ -41,7 +45,7 @@ export function toon(
   options: { flat?: boolean; vertexColors?: boolean } = {},
 ): MeshStandardMaterial {
   return cached(
-    `lit|${String(color)}|${String(options.flat ?? false)}|${String(options.vertexColors ?? false)}`,
+    `lit|${colorKey(color)}|${String(options.flat ?? false)}|${String(options.vertexColors ?? false)}`,
     () =>
       new MeshStandardMaterial({
         color,
@@ -59,7 +63,7 @@ export function flat(
   options: { depthWrite?: boolean; fog?: boolean; opacity?: number; side?: typeof DoubleSide } = {},
 ): MeshBasicMaterial {
   return cached(
-    `flat|${String(color)}|${JSON.stringify(options)}`,
+    `flat|${colorKey(color)}|${JSON.stringify(options)}`,
     () =>
       new MeshBasicMaterial({
         color,
