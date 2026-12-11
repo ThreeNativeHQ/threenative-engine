@@ -3,7 +3,12 @@
 #include <webgpu/webgpu.h>
 #include "engine/foundation/flags.h"
 #include "mystral/webgpu_compat.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten/console.h>
+#endif
 #include <atomic>
+#include <memory>
+#include <string>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -33,22 +38,75 @@ struct FrameGpuTimer {
     std::atomic<bool> pending{false};
     std::vector<uint8_t> segments;
     std::vector<PassInfo> passes;
+    WGPUDevice device = nullptr;  // set only when the device has timestamp-query
+    // Replaced by a test that counts creations without a GPU.
+    WGPUQuerySet (*createQuerySet)(WGPUDevice, const WGPUQuerySetDescriptor*) = wgpuDeviceCreateQuerySet;
+    // PRD-968: a device may refuse the query set ("Cannot allocate sample buffer", Chrome on macOS). On the web the
+    // refusal arrives later, from the error scope: until it reports success the timer stays inactive.
+    enum Allocation : int { Allocating, Ready, Refused };
+    std::shared_ptr<std::atomic<int>> allocation = std::make_shared<std::atomic<int>>(Ready);
 
     FrameGpuTimer() = default;  // No device, no queries: the stream's bookkeeping alone (its test).
     explicit FrameGpuTimer(WGPUDevice device) {
         const char* passes = flags::read<flags::GpuPasses>();
         trace = passes && passes[0] == '1' && passes[1] == '\0';
-        if (!wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery)) return;
+        if (wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery)) this->device = device;
+    }
+    ~FrameGpuTimer() { if (queries) wgpuQuerySetRelease(queries); }
+
+    // The query set is created by the first enable, never by a device that is not timed (PRD-968).
+    void enable(bool on) {
+        enabled = on;
+        if (!on || queries || !device || *allocation == Refused) return;
         WGPUQuerySetDescriptor desc{};
         desc.type = WGPUQueryType_Timestamp;
         desc.count = maxPasses * 2;
-        queries = wgpuDeviceCreateQuerySet(device, &desc);
+#ifdef __EMSCRIPTEN__
+        // An uncaptured device error ends the web host (web_host.cpp): optional instrumentation must not.
+        *allocation = Allocating;
+        for (auto filter : {WGPUErrorFilter_OutOfMemory, WGPUErrorFilter_Validation, WGPUErrorFilter_Internal})
+            wgpuDevicePushErrorScope(device, filter);
+        queries = createQuerySet(device, &desc);
+        for (int scope = 0; scope < 3; ++scope) {
+            WGPUPopErrorScopeCallbackInfo callback = {};
+            callback.mode = WGPUCallbackMode_AllowProcessEvents;
+            callback.userdata1 = new std::shared_ptr<std::atomic<int>>(allocation);
+            callback.userdata2 = reinterpret_cast<void*>(intptr_t(scope == 2));
+            callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message,
+                                   void* data, void* last) {
+                std::unique_ptr<std::shared_ptr<std::atomic<int>>> state(static_cast<std::shared_ptr<std::atomic<int>>*>(data));
+                if (status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError) {
+                    if ((*state)->exchange(Refused) != Refused) {
+                        std::string text = message.data ? std::string(message.data, message.length == WGPU_STRLEN
+                            ? std::char_traits<char>::length(message.data) : message.length) : "no message";
+                        emscripten_console_warn(("TN_GPU_TIMER_REFUSED: the device refused the timestamp query set, "
+                            "so GPU timing stays off: " + text).c_str());
+                    }
+                } else if (last) {
+                    int allocating = Allocating;
+                    (*state)->compare_exchange_strong(allocating, Ready);
+                }
+            };
+            wgpuDevicePopErrorScope(device, callback);
+        }
+#else
+        queries = createQuerySet(device, &desc);
+#endif
     }
-    ~FrameGpuTimer() { if (queries) wgpuQuerySetRelease(queries); }
-    bool active() const { return queries && enabled && !pending; }
+    // The device has timestamp-query and has not refused the set: what a caller may be told before the first enable.
+    bool supported() const { return device && *allocation != Refused; }
+    // A refused set is released on the next look, so `queries == nullptr` again means untimed.
+    bool available() {
+        if (queries && *allocation == Refused) {
+            wgpuQuerySetRelease(queries);
+            queries = nullptr;
+        }
+        return queries && *allocation == Ready;
+    }
+    bool active() { return available() && enabled && !pending; }
 
     bool measurePass() {
-        if (!queries || !enabled) return false;
+        if (!available() || !enabled) return false;
         if (pending) failed = true;  // A partially observed frame is not a complete sample.
         return !pending && !failed;
     }

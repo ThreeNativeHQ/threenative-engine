@@ -1,9 +1,9 @@
 # PRD-968 — Two web device errors: a Firefox render bundle and a query set that cannot allocate
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — AC-1 and AC-3 stop two device errors that end the game on the default web engine (wasm). In AC-3, the error ends the start itself.
 **Complexity:** 1 (LOW)
-**Owner:** unassigned
+**Owner:** Claude (Opus 5.5)
 **Depends on:** None
 
 ## Context
@@ -42,8 +42,8 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: When `createQuerySet` fails on the device, the Wasm host stays Ready and renders frames. `tnw_web_error` holds no `TN_WASM_DEVICE_ERROR`, and one warning names the refused timer. proof: a new step in `tests/fixtures/web-host-refusal-probe.mjs` makes `GPUDevice.prototype.createQuerySet` produce a device error, then `pnpm wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --filter @threenative/runtime-native exec vitest run tests/web-host-refusal.test.mjs`. Red on the base source. Evidence: pending.
-- [ ] AC-2 [local]: A device with `timestamp-query` and no enabled timing creates no query set. The first enable creates exactly one. proof: a new case in `tests/native-engine/frame_gpu_timer_test.cpp`, run with `ctest --test-dir build/tn-engine-render -R frame_gpu_timer`. Evidence: pending.
+- [x] AC-1 [local]: When `createQuerySet` fails on the device, the Wasm host stays Ready and renders frames. `tnw_web_error` holds no `TN_WASM_DEVICE_ERROR`, and one warning names the refused timer. proof: a new step in `tests/fixtures/web-host-refusal-probe.mjs` makes `GPUDevice.prototype.createQuerySet` produce a device error, then `pnpm wasm:build && TN_WEB_HOST_REQUIRE=1 pnpm --filter @threenative/runtime-native exec vitest run tests/web-host-refusal.test.mjs`. Red on the base source. Evidence: 2026-12-10, red on the pre-fix `build/web` (`TN_WASM_DEVICE_ERROR: Query count (8192) exceeds the maximum query count (4096).` failed the host); green after `pnpm wasm:build` (1/1 passed): host Ready for 10 polls, GPU timer field 0, one `TN_GPU_TIMER_REFUSED` warning.
+- [x] AC-2 [local]: A device with `timestamp-query` and no enabled timing creates no query set. The first enable creates exactly one. proof: a new case in `tests/native-engine/frame_gpu_timer_test.cpp`, run with `ctest --test-dir build/tn-engine-render -R frame_gpu_timer`. Evidence: 2026-12-10, run in `build/tn-engine-only` (this checkout has no `tn-engine-render`): `native_engine_frame_gpu_timer_lazy_query_set` passed, 4/4 frame_gpu_timer tests passed. Red on base: the base timer has no `enable()`; its constructor created the set.
 - [ ] AC-3 [local]: The scene that reproduces the Firefox bundle error starts and renders in Firefox 161 on the wasm engine, with no `TN_WASM_DEVICE_ERROR`. proof: a playtest run with Firefox against the repro example (named in Phase 2). It must fail on the base source with "incompatible read-only flags". Evidence: pending.
 - [ ] AC-4 [local]: The same scene in Chromium WebGPU renders the same as the base: same pass count and no new errors. A fresh visual judge rates it NEUTRAL or IMPROVEMENT (engine `CLAUDE.md` visual-judge rule). proof: `pnpm playtest:game --browser-recipe webgpu`, 2 runs per arm, `adapter.info` checked. Evidence: pending.
 
@@ -66,11 +66,11 @@ Dev and prod engine telemetry, 2026-12-07 to 2026-12-10 (`tn-telemetry.mjs engin
 ## Execution Phases
 
 #### Phase 1: A query set that cannot allocate leaves timing off, not the renderer lost
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/runtime-native/src/engine/renderer/frame_gpu_timer.h` (create on first enable, in an error scope), `renderer.h` / `renderer_shadow.cpp` (enable through one call that creates the set), `tests/native-engine/frame_gpu_timer_test.cpp`, `tests/fixtures/web-host-refusal-probe.mjs`, `tests/web-host-refusal.test.mjs`.
 **Implementation:** Replace the two `passTimer_->enabled = …` writes with one `enable(bool)` that creates the query set the first time. The error scope pops asynchronously on Wasm. Until the pop reports success, the timer stays inactive. On an error, the timer releases the set and stays off.
-- [ ] Lazy creation: no query set until timing is enabled. proof: `ctest --test-dir build/tn-engine-render -R frame_gpu_timer`. Covers AC-2.
-- [ ] A failed creation keeps the Wasm host Ready. proof: the AC-1 command, red on the base source. Covers AC-1.
+- [x] Lazy creation: no query set until timing is enabled. proof: `ctest --test-dir build/tn-engine-only -R frame_gpu_timer`, 4/4 passed. Covers AC-2.
+- [x] A failed creation keeps the Wasm host Ready. proof: the AC-1 command, red on the pre-fix build, 1/1 passed on the fix. `gpuTimerAvailable` now means "supported and not refused": `browser-renderer.ts` reads it once at start, before the Wasm error scope settles. Covers AC-1.
 
 #### Phase 2: Bundle read-only flags match their pass in Firefox
 **Status:** NOT STARTED

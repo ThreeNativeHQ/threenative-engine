@@ -1014,7 +1014,7 @@ public:
      * Whether frames are timed on the GPU: off by default, since a timed frame resolves its query
      * set and reads it back, a cost every frame pays and only a caller of lastGpuMs wants.
      */
-    void setGpuTimer(bool on) { passTimer_->enabled = on; }
+    void setGpuTimer(bool on) { passTimer_->enable(on); }
     /**
      * PRD-754, on in RenderFeatures::native(): the shadow passes replay recorded bundles and each opaque draw keeps a uniform slot, so a
      * cull or a moved caster records no shadow pass. Off encodes them as before; a paired A/B runs from one build.
@@ -1058,9 +1058,9 @@ public:
     /** The caller's frame id of the most recent resolved GPU time: the frame it was submitted with, not the one that read it back. */
     uint64_t gpuSourceFrame() const { return timing_->source; }
     /** Whether the device negotiated timestamp-query, independent of this frame's sampling flag. */
-    bool gpuTimerAvailable() const { return passTimer_->queries != nullptr; }
+    bool gpuTimerAvailable() const { return passTimer_->supported(); }
     /** Whether frames are actually timed: the device negotiated timestamp-query and the timer is on. */
-    bool gpuTimerEnabled() const { return gpuTimerAvailable() && passTimer_->enabled; }
+    bool gpuTimerEnabled() const { return passTimer_->available() && passTimer_->enabled; }
     /** Whether the last timed frame's GPU time began at its first shadow pass (else at the scene pass). */
     bool gpuTimerBeganAtShadow() const { return timerBeganAtShadow_; }
 

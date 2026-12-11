@@ -1221,7 +1221,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     for (const ShadowPass& shadowPlan : shadowPasses)
         if (shadowPlan.batchedVsm) lastStaticVsmPages_ += shadowPlan.vsmPageCount;
     // Like core's CPU measurement when timestamp queries are unavailable; never mix CPU and GPU samples.
-    if (!passTimer_->queries)
+    if (!passTimer_->available())
         for (const auto& [key, ms] : shadowCosts) virtualShadows_.at(key.first).atlas.recordCost(key.second, ms, frameDelta_);
     bound = nullptr;
     boundIndex = nullptr;
