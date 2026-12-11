@@ -1,0 +1,135 @@
+# PRD-974 — scriptc compiles game logic over the engine ABI (gate T compiler spike)
+
+**Status:** NOT STARTED
+**Priority:** P2 — Spike for the parked gate T: 7 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
+**Complexity:** 6 (MEDIUM) — new spike module, an external compiler's build boundary, a C adapter over `tn_abi.h`; risk override: none
+**Owner:** João
+**Depends on:** None (informs [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md), [PRD-506](PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) and [PRD-530](../PRD-530-n17-strict-native-typescript-game-packaging.md))
+
+## Context
+
+Gate T compiles game TypeScript to native code with no JS engine. Perry was parked on 2026-10-11
+because it ran common TypeScript shapes 7 to 321x slower than V8. On 2026-12-11 the owner asked for
+a spike of [vercel-labs/scriptc](https://github.com/vercel-labs/scriptc) (Apache-2.0, 0.5.2,
+experimental). Two independent probes (Claude, and agy `gemini-4-neon-high`) measured it in scratch
+folders, with benchmark inputs read from `process.argv`:
+
+- Typed game-style TypeScript runs 1.4 to 16.8x faster than V8 (`tsx`): classes 8x, arrays of
+  objects 16x, vector maths 4.8x, `Map` 2.2 to 2.7x, closures 1.4x.
+- three@0.187 compiled by scriptc runs 70 to 102x slower than V8. three.js ships untyped JavaScript
+  (`Object.defineProperties`, untyped arrays), so 67% of reached statements land in scriptc's
+  dynamic tier. No flag and no `scriptc types patch` fixes it.
+- A call between compiled TypeScript and C costs 2.6 to 4.0 ns (`--ffi` and `--lib`).
+- `import ... from "three"` redirected by `tsconfig` `paths` to a typed shim compiles with no game
+  edit. `--external-types` works for `coverage` only.
+- Gaps: `--lib` rejects any reachable `async` or Promise (`SC4005`); `--ffi` executables allow them
+  but scriptc owns `main()`. A dynamic key on a typed interface (`p[k as keyof I]`) aborts the
+  process (`SIGABRT`) past `try/catch`. scriptc has no DOM or WebGPU types.
+
+So the open question is not "is scriptc fast" but "is it fast and sound when three.js stays in the
+C++ engine and only game logic is compiled". The engine already has that boundary:
+`packages/runtime-native/include/threenative/abi/tn_abi.h` (`tn_construct`, `tn_get`, `tn_set`,
+`tn_invoke`, `tn_update_matrix`, `tn_set_callback`, opaque handles), implemented in
+`packages/runtime-native/src/engine/abi/abi.cpp` and `bindings_scene.cpp`. The JS-free check is
+`packages/runtime-native/scripts/inspect-js-free.mjs`.
+
+## Solution
+
+```mermaid
+flowchart LR
+  G["spike game.ts<br/>import { Mesh } from 'three'"] -->|tsconfig paths| S["three shim (typed TS)<br/>handles + scalar calls"]
+  S -->|scriptc --ffi manifest| A["tn_scriptc C adapter<br/>scalar params only"]
+  A --> ABI["tn_abi.h<br/>tn_construct / tn_set / tn_invoke"]
+  ABI --> E["C++ engine scene graph"]
+  G -. same source .-> V["V8 arm: tsx + three@0.187"]
+```
+
+1. **C adapter.** scriptc FFI passes scalars, strings, byte spans and opaque pointers, not structs,
+   so `tn_value_t` cannot cross directly. A small C file exposes scalar entry points
+   (`tn_scriptc_construct(class)`, `tn_scriptc_set_vec3(handle, path, x, y, z)`,
+   `tn_scriptc_update_matrix(handle)`, `tn_scriptc_get_f64(handle, path)`,
+   `tn_scriptc_set_callback(handle, name, fn, ctx)`) over `tn_abi.h`. It holds no maths.
+2. **Typed three shim.** `Object3D`, `Mesh`, `Vector3` and `Scene`, only as far as the workload uses
+   them. Each class holds a handle and forwards to the adapter (PRD-506 rule: wrappers adapt, never
+   compute). `tsconfig` `paths` maps `three` to the shim, so the workload source is the same file the
+   V8 arm runs.
+3. **Workload.** 4,000 meshes moved every frame by typed game logic (velocity, bounds, a `Map` of
+   entities, one closure per entity), then `updateMatrixWorld`. 300 frames, then a checksum of
+   world matrices. Built with `scriptc@0.5.2 build --ffi <manifest>` as an executable, so `async`
+   stays legal.
+4. **Arms.** scriptc + C++ engine vs `tsx` + three@0.187 on the same source, same host, 3 runs
+   each, steady-state frame time after 30 warm-up frames.
+5. **Validation scene.** Benefit workload: the 4,000-mesh scene above. Worst-case control: 100
+   meshes with 10 property writes each per frame, where the per-call adapter cost dominates and game
+   logic is small. Both are reported; the pass bar is on the benefit workload, and the control
+   shows the boundary cost the bar would hide.
+
+Risks: scriptc 0.x changes its object ABI between releases (pin `0.5.2`); retained FFI callbacks
+must be released explicitly or they leak (the churn box measures this); rendering is not in scope,
+so a win here does not yet prove a presented frame.
+
+## Non-Goals
+
+- Rendering or presenting a frame from the scriptc binary. That is PRD-530 work after a positive
+  verdict.
+- Android arm64 and iOS runs (PRD-507 owns Android).
+- The web arm (scriptc `wasm32-wasi` reactor beside the engine Wasm).
+- Compiling three.js or `@threenative/core` with scriptc. The probes showed three.js is 70 to 102x
+  slower compiled.
+- Changing any shipped package, template or kit.
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: The workload built by scriptc runs 300 frames on Linux x64 against the C++ engine through the adapter, and its world-matrix checksum equals the V8 arm's checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — Evidence: pending.
+- [ ] AC-2 [local]: The scriptc arm's median steady-state frame time is at most the V8 arm's median on the same host (3 runs each, 4,000 meshes), with the 100-mesh control reported beside it. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --compare --runs 3` — Evidence: pending.
+- [ ] AC-3 [local]: The scriptc binary passes the JS-free inspector. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <scriptc arm binary>` — Evidence: pending.
+- [ ] AC-4 [local]: 10,000 create-register-release cycles of a mesh whose callback captures its own wrapper end with RSS within 10% of the RSS after the first 1,000 cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --churn 10000` — Evidence: pending.
+- [ ] AC-5 [local]: The verdict (adopt for PRD-505/506, or park with the blocking gap named) is recorded in the N05 README and in this PRD's Decisions, citing AC-1 to AC-4 and the kit coverage numbers. proof: `pnpm check:docs` — Evidence: pending.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+| --- | --- | --- | --- |
+| Compiled game logic drives engine objects | spike `game.ts` → three shim → `tn_scriptc_*` adapter → `tn_abi.h` → `abi.cpp` (fill `file:line` in Phase 1) | New spike path; the V8 adapter (`src/adapters/v8/adapter.cpp`) stays untouched | AC-1 |
+
+## Decisions
+
+- 2026-12-11 (owner): run this spike, option 1 of the scriptc evaluation, after the two probes above.
+- 2026-12-11 (agent): spike sources live in `packages/runtime-native/spikes/scriptc/`, outside every
+  build target and every shipped `files` list. scriptc runs through `npx scriptc@0.5.2`, not a
+  workspace dependency, so the catalog and lockfile do not change. Phase 3 deletes the folder or
+  promotes it into PRD-505, by the verdict.
+- 2026-12-11 (agent): use the `--ffi` executable mode, not `--lib`, because `--lib` rejects
+  `async` (`SC4005`) and every kit's `game.start()` path is async.
+
+## Execution Phases
+
+#### Phase 1: Compiled game logic moves engine meshes
+**Status:** NOT STARTED
+**Files:** `packages/runtime-native/spikes/scriptc/` — `tn_scriptc.c` (adapter), `three-shim.ts`,
+`game.ts` (workload), `ffi.json` (manifest), `tsconfig.json` (`paths`), `run.mjs` (build, run, compare).
+**Implementation:** link the adapter against the engine library that holds `abi.cpp` (find the
+CMake target first). Build the arm with `scriptc build --ffi ffi.json --print=native-link-info` and
+link with the reported recipe. The V8 arm runs the same `game.ts` under `tsx` with real three.js.
+A status code other than `TN_STATUS_OK` from the ABI aborts the run with the diagnostic text.
+- [ ] The adapter and shim build, and the scriptc arm runs 300 frames with a matching checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — covers AC-1.
+
+#### Phase 2: Measure speed, JS-freedom and reclamation
+**Status:** NOT STARTED
+**Files:** `packages/runtime-native/spikes/scriptc/run.mjs`, `game.ts` (churn mode).
+**Implementation:** frame time from `performance.now()` around each frame, median of frames 31 to
+300, 3 runs per arm, arms alternated. Churn mode registers a retained callback per mesh and releases
+it through the paired release binding before `tn_object_release`.
+- [ ] Median frame time, scriptc arm at most V8 arm. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --compare --runs 3` — covers AC-2.
+- [ ] JS-free inspector passes on the scriptc binary. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <binary>` — covers AC-3.
+- [ ] RSS stays within 10% across 10,000 churn cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --churn 10000` — covers AC-4.
+
+#### Phase 3: Kit coverage and verdict
+**Status:** NOT STARTED
+**Files:** `docs/PRDs/native-engine/N05-native-typescript-qualification/README.md`, this PRD.
+**Implementation:** run `scriptc coverage` on the game logic of three kits (`platformer`,
+`shooter`, `collectathon`) with `three` and `@threenative/core` mapped to typed shims, and count
+static coverage, `SC4005` async hits and dynamic-key aborts (`p[k as keyof I]`). Then record the
+verdict and delete or promote the spike folder.
+- [ ] Coverage of the three kits recorded: percent static and every blocker class with its count. proof: `npx scriptc@0.5.2 coverage <kit>/src/main.ts --print=diagnostics` — covers AC-5 input.
+- [ ] Verdict recorded in the N05 README and in Decisions, and the spike folder deleted or promoted. proof: `pnpm check:docs` — covers AC-5.
