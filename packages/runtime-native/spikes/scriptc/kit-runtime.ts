@@ -2,7 +2,13 @@ import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
-import { type Object3D, type PerspectiveCamera, type Vector3, Scene as World } from "three";
+import {
+  type Camera,
+  type Object3D,
+  type PerspectiveCamera,
+  type Vector3,
+  Scene as World,
+} from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import type { GameState } from "./kit/src/state.js";
 export type { IThreeNativeConfig } from "player-config";
@@ -124,7 +130,48 @@ function headlessViewport() {
   const height = width;
   return { size: { width, height }, safeArea: { width, height, x: 0, y: 0 } };
 }
+declare function playerAdapter(): number;
+declare function playerShadows(enabled: number, type: number): number;
+declare function playerCompile(scene: number, camera: number): number;
+
+class ShadowMap {
+  private settings(enabled: number, type: number): number {
+    const settings = playerShadows(enabled, type);
+    if (!settings) throw new Error("TN_PLAYER_SHADOWS");
+    return settings;
+  }
+  get enabled(): boolean {
+    return (this.settings(2, 0) & 1) !== 0;
+  }
+  set enabled(value: boolean) {
+    this.settings(value ? 1 : 0, 0);
+  }
+  get type(): number {
+    return this.settings(2, 0) >> 1;
+  }
+  set type(value: number) {
+    if (value !== 1 && value !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
+    this.settings(2, value);
+  }
+}
+
+class KitRenderer {
+  readonly kind = "webgpu";
+  readonly raw = { shadowMap: new ShadowMap() };
+  readonly softwareAdapter: string | undefined;
+  readonly gpuClass?: { class: string };
+  constructor() {
+    const adapter = playerAdapter();
+    if (!adapter) throw new Error("TN_PLAYER_ADAPTER");
+    this.softwareAdapter = adapter === 2 ? "cpu" : undefined;
+  }
+  async compileAsync(scene: import("three").Scene, camera: Camera): Promise<void> {
+    if (!playerCompile(scene.handle.id, camera.handle.id)) throw new Error("TN_PLAYER_COMPILE");
+  }
+}
+
 class KitContext extends BaseContext {
+  readonly renderer = new KitRenderer();
   readonly viewport = headlessViewport();
   readonly entities = new Registry();
   raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):

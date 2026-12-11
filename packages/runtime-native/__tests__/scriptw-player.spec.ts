@@ -370,6 +370,17 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   checkpoint:0,coins:0,coyoteJumps:0,dashes:0,defeated:0,finished:false,gemTotal:5,gems:0,hearts:3,
   jumps:0,paused:false,peakRise:0,playerX:-5,grounded:false,respawns:0,stars:0,time:0,toast:"",topSpeed:0,uiReady:false
  };
+ override async load(ctx:GameCtx):Promise<void>{
+  if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
+  const shadows=ctx.renderer.raw.shadowMap;
+  shadows.enabled=true;
+  shadows.type=2;
+  if(!shadows.enabled || shadows.type!==2)throw new Error("lost shadow settings");
+  ctx.camera.position.z=4;
+  ctx.scene.add(new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
+  await ctx.renderer.compileAsync(ctx.scene,ctx.camera);
+  ctx.scene.clear();
+ }
  override enter(ctx:GameCtx):SceneFrame<GameState,IPhysicsContext>{
   if(disposals!==ctx.state.getState().coins)throw new Error("missed entity disposal "+disposals+" coins "+ctx.state.getState().coins);
   ctx.entities.add("tracker",new Tracker());
