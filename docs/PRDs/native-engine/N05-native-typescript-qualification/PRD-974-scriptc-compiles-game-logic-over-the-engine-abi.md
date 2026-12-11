@@ -1,7 +1,7 @@
 # PRD-974 — scriptc compiles game logic over the engine ABI (gate T compiler spike)
 
 **Status:** NOT STARTED
-**Priority:** P2 — Spike for the parked gate T: 7 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
+**Priority:** P2 — Spike for the parked gate T: 8 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
 **Complexity:** 6 (MEDIUM) — new spike module, an external compiler's build boundary, a C adapter over `tn_abi.h`; risk override: none
 **Owner:** João
 **Depends on:** None (informs [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md), [PRD-506](PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) and [PRD-530](../PRD-530-n17-strict-native-typescript-game-packaging.md))
@@ -73,7 +73,6 @@ so a win here does not yet prove a presented frame.
 - Rendering or presenting a frame from the scriptc binary. That is PRD-530 work after a positive
   verdict.
 - Android arm64 and iOS runs (PRD-507 owns Android).
-- The web arm (scriptc `wasm32-wasi` reactor beside the engine Wasm).
 - Compiling three.js or `@threenative/core` with scriptc. The probes showed three.js is 70 to 102x
   slower compiled.
 - Changing any shipped package, template or kit.
@@ -84,6 +83,7 @@ so a win here does not yet prove a presented frame.
 - [ ] AC-2 [local]: The scriptc arm's median steady-state frame time is at most the V8 arm's median on the same host (3 runs each, 4,000 meshes), with the 100-mesh control reported beside it. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --compare --runs 3` — Evidence: pending.
 - [ ] AC-3 [local]: The scriptc binary passes the JS-free inspector. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <scriptc arm binary>` — Evidence: pending.
 - [ ] AC-4 [local]: 10,000 create-register-release cycles of a mesh whose callback captures its own wrapper end with RSS within 10% of the RSS after the first 1,000 cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --churn 10000` — Evidence: pending.
+- [ ] AC-6 [local]: In headless Chromium with the WebGPU recipe (`adapter.info` checked), the same game-phase scene is timed three ways: vanilla three.js, the Wasm engine through today's JS bridge, and the Wasm engine called by a scriptw WasmGC game module. The median game-phase time of each arm is recorded (3 runs per arm, 30 warm-up frames). proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` — Evidence: pending.
 - [ ] AC-5 [local]: The verdict (adopt for PRD-505/506, or park with the blocking gap named) is recorded in the N05 README and in this PRD's Decisions, citing AC-1 to AC-4 and the kit coverage numbers. proof: `pnpm check:docs` — Evidence: pending.
 
 ## Integration Ledger
@@ -108,6 +108,17 @@ so a win here does not yet prove a presented frame.
   JavaScript at 10,000 meshes, it is one maintainer with no npm provenance, and it is 486 commits
   behind upstream. Revisit its WasmGC target for the web arm only.
 
+- 2026-12-11 (owner): after the fork author's note on building against ThreeNative 0.3.37, the
+  spike evaluates the scriptw route (npm `scriptw`, knervous/scriptc). It supersedes the "stay on
+  upstream" decision above. Phase 1 may reuse the fork's catalog-driven generator
+  (`scripts/bindings/generate.mjs`) instead of a hand-written adapter. On 2026-12-11 the fork's
+  stub-engine test (`tests/harness/link-engine.test.ts`) passed 6 of 6 on Linux x64 for Node and
+  WasmGC (with `FORCE_COLOR` unset).
+- 2026-12-11 (owner): the web arm is in scope as a measurement (AC-6). A profile on 2026-10-12 put
+  the Wasm engine page's game phase at 5.05 ms against 1.75 ms for plain three.js, mostly the JS
+  bridge, which a WasmGC game module calling the engine Wasm-to-Wasm would remove. Run it after
+  Phase 1.
+
 ## Execution Phases
 
 #### Phase 1: Compiled game logic moves engine meshes
@@ -128,6 +139,7 @@ A status code other than `TN_STATUS_OK` from the ABI aborts the run with the dia
 it through the paired release binding before `tn_object_release`.
 - [ ] Median frame time, scriptc arm at most V8 arm. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --compare --runs 3` — covers AC-2.
 - [ ] JS-free inspector passes on the scriptc binary. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <binary>` — covers AC-3.
+- [ ] Web game phase timed for vanilla three.js, the Wasm engine with the JS bridge, and the Wasm engine with scriptw WasmGC. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` — covers AC-6.
 - [ ] RSS stays within 10% across 10,000 churn cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --churn 10000` — covers AC-4.
 
 #### Phase 3: Kit coverage and verdict
