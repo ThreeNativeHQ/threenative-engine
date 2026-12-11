@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <stdexcept>
 #include <thread>
 
 extern "C" tn_handle_t bind_handle(double id);
@@ -19,14 +20,18 @@ extern "C" uint32_t playerRender(double sceneId, double cameraId) try {
         (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera"))
         return 0;
 
-    mystral::webgpu::Context context;
-    if (!context.initializeHeadless())
-        return 0;
-    EventQueue events;
-    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
     constexpr uint32_t size = 128;
+    // Register destruction after Dawn loads Vulkan so the device dies before the driver.
+    static auto context = [] {
+        auto device = std::make_unique<mystral::webgpu::Context>();
+        if (!device->initializeHeadless())
+            throw std::runtime_error("headless initialization failed");
+        return device;
+    }();
+    static EventQueue events;
+    static Renderer renderer(context->getInstance(), context->getDevice(), context->getQueue(), events);
     renderer.setSize(size, size);
-    RenderDatabase database;
+    static RenderDatabase database;
     if (!database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()),
                          {0, 0, 0, 1}) ||
         !renderer.lastFrame().draws)

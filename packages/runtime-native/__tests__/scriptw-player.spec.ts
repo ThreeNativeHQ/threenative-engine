@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
-  "loads a game, switches scenes and reads back its first native frame",
+  "loads a game, switches scenes and reuses the native device across frames",
   () => {
     const out = makeTempDirSync("scriptw-player-");
     try {
@@ -142,8 +142,11 @@ class Play extends Scene {
   afterPhysics(ctx,(dt)=>{
    if(dt===1/60 && falling.position.y<0)playtest("solved");
   });
+  let frame=0;
   return (frameCtx,dt)=>{
-   if(falling.position.y!==0)throw new Error("physics ran before frame");
+   if(frame===0 && falling.position.y!==0)throw new Error("physics ran before frame");
+   frameCtx.camera.position.x=frame===1 ? 0.5 : 0;
+   frame++;
    if(frameCtx.input.pressed("Space") && dt===1/60 && frameCtx.time>0) playtest("tick");
   };
  }
@@ -156,10 +159,14 @@ export default game;
 `,
       );
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
-      const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
-        encoding: "utf8",
-        env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
-      });
+      const log = execFileSync(
+        process.execPath,
+        [runner, "--player", game, "--canvas", "--frames", "3"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
+        },
+      );
       const reference = execFileSync(
         process.execPath,
         [
@@ -183,6 +190,11 @@ export default game;
           encoding: "utf8",
         }),
       ).toContain("JS_FREE_OK");
+      const pixels = Array.from(log.matchAll(/^frame \d+ pixels ([1-9]\d*)$/gm), (m) => m[1]);
+      expect(pixels).toHaveLength(3);
+      expect(pixels[1]).not.toBe(pixels[0]);
+      expect(pixels[2]).toBe(pixels[0]);
+      expect(log.match(/Initializing headless mode/g)).toHaveLength(1);
       expect(log).toMatch(
         /event physics[\s\S]*event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 1 pixels [1-9]\d*/,
       );
