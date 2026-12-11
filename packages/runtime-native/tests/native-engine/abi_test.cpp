@@ -5129,7 +5129,7 @@ void ground_snap_apply() {
     deepCPtr->rotation.y = 0.35;
     deepDPtr->position.x = 0.55;
     CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
-    // Upright and tilted models take different minY paths and must both agree with the forced walk.
+    // Changing only the model tilt invalidates cached heights even when all local transforms hold.
     deepModelPtr->rotation.z = 0.0;
     CHECK(std::abs(deepMeasureOnly() - deepBruteLowest()) < 1e-9);
     deepModelPtr->rotation.z = -0.18;
@@ -5165,6 +5165,26 @@ void ground_snap_apply() {
     for (int b = 0; b < 4; ++b)
         for (int k = 0; k < 16; ++k)
             CHECK(std::abs(deepDirtyAfter[b][k] - deepBones[b]->matrixWorld.elements[k]) < 1e-9);
+
+    // A model-origin sphere has no parent in the compiled chain. Mix it with a moving leaf.
+    const tn_value_t mixedObjects[] = {ref(deepModelT), ref(deepD)};
+    deepList.values = mixedObjects;
+    deepList.count = deepRadiiValue.count = 2;
+    const tn_value_t mixedAttach[] = {deepList, deepRadiiValue};
+    CHECK(tn_invoke(deepModelT, "__tnSphereBoundsAttach", mixedAttach, 2, &out, &d.value) == TN_OK);
+    for (double tilt : {0.0, 0.6, -0.4}) {
+        deepModelPtr->rotation.x = tilt;
+        deepBPtr->scale.set(0.7, 1.5, 0.8);
+        deepBPtr->rotation.z = 0.42;
+        for (double y : {-4.0, 3.0}) {
+            deepDPtr->position.y = y;
+            const double measured = deepMeasureOnly();
+            deepWorldPtr->updateWorldMatrix(true, true, true);
+            const double low = std::min(deepModelPtr->matrixWorld.elements[13] - deepRadii[0],
+                                        deepDPtr->matrixWorld.elements[13] - deepRadii[1]);
+            CHECK(std::abs(measured - (low - 0.1)) < 1e-9);
+        }
+    }
 
     // 9. Repeated snaps under a still and then a moving parent whose upright scale is not 1: each call answers the
     // exact local offset, the shifted rig still matches a forced walk, and a set whose object died fails closed.
@@ -5497,6 +5517,13 @@ void ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes() {
     CHECK(std::abs(clearance() - 1.25) < 1e-9);
     CHECK(std::abs(clearance() - 1.25) < 1e-9);
     CHECK(footPtr->hasDeferredTransform() && toePtr->hasDeferredTransform());  // measuring materializes nothing
+
+    // A held skeleton can change height without ticking when its parent scales.
+    const tn_value_t twice = num(2.0), unit = num(1.0);
+    CHECK(tn_set(root, "scale.y", &twice, &d.value) == TN_OK);
+    CHECK(std::abs(clearance() - 2.75) < 1e-9);
+    CHECK(tn_set(root, "scale.y", &unit, &d.value) == TN_OK);
+    CHECK(std::abs(clearance() - 1.25) < 1e-9);
 
     // The foot turns -90 deg; the toe holds its version and composes its cached TRS against the moved parent.
     const uint64_t toeVersion = toePtr->deferredVersion();
