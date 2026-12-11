@@ -1,10 +1,11 @@
 # PRD-974 — scriptc compiles game logic over the engine ABI (gate T compiler spike)
 
-**Status:** IN PROGRESS
-**Priority:** P2 — Spike for the parked gate T: 7 open boxes decide whether scriptc replaces Perry as the N05 compiler candidate.
+**Status:** BLOCKED
+**Blocker:** Verdict recorded: park. AC-2 (frame time at most V8) waits on a public column and memory ABI in `tn_abi.h`; see Blocked on.
+**Priority:** P3 — Spike parked with a verdict; its one open box (AC-2) reopens only after the column ABI lands.
 **Complexity:** 6 (MEDIUM) — new spike module, an external compiler's build boundary, a C adapter over `tn_abi.h`; risk override: none
 **Owner:** João
-**Depends on:** None (informs [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md), [PRD-506](PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) and [PRD-530](../PRD-530-n17-strict-native-typescript-game-packaging.md))
+**Depends on:** None (informs [PRD-505](../../native-engine/N05-native-typescript-qualification/PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md), [PRD-506](../../native-engine/N05-native-typescript-qualification/PRD-506-n05b-three-imports-bind-natively-and-callbacks-are-reclaimed.md) and [PRD-530](../../native-engine/PRD-530-n17-strict-native-typescript-game-packaging.md))
 
 ## Context
 
@@ -83,8 +84,12 @@ so a win here does not yet prove a presented frame.
 - [ ] AC-2 [local]: The scriptc arm's median steady-state frame time is at most the V8 arm's median on the same host (3 runs each, 4,000 meshes), with the 100-mesh control reported beside it. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptw --fast --runs 3 --check-against v8` — Evidence: **not met** (2026-12-11, Linux x64, host load about 21 on 12 cores). 4,000 meshes: by-name 2.55 to 2.66 ms; with `--fast` (numbered calls plus `Object3D.position` in engine memory, `direct.cpp`) 0.77 to 1.30 ms; V8 0.43 to 0.67 ms, so 1.7 to 2.1x slower. 100-mesh control: scriptw 0.019 to 0.035 ms, V8 0.023 ms. Checksums match in every run. A perf profile splits the frame about evenly between engine maths, ABI glue (`getValue`, `setNumber`, handle lookup) and compiled game code; the next lever is `rotation` in engine memory with a change hook, which needs a public memory/column ABI.
 - [x] AC-3 [local]: The scriptc binary passes the JS-free inspector. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <scriptc arm binary>` — Evidence: `JS_FREE_OK` on the 6.8 MB `--fast` binary (sha256 `3fe51cec…`), 2026-12-11; `nm` finds no QuickJS or V8 symbol.
 - [x] AC-4 [local]: 10,000 create-register-release cycles of a mesh whose callback captures its own wrapper end with RSS within 10% of the RSS after the first 1,000 cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --churn` — Evidence: `CHURN LEVEL`, RSS +0.31% from round 1,000 to the end (14.76 MB to 14.80 MB) after 10,000 rounds of a mesh whose `onBeforeRender` closure captures it, 2026-12-11, Linux x64. Control: the same loop keeping every mesh alive grows +141% (`CHURN GREW`), so the check sees a leak.
-- [x] AC-6 [local]: Under Node 24's V8 (see Decisions, 2026-12-11), the same game-phase scene is timed three ways: vanilla three.js, the Wasm engine through today's JS bridge, and the Wasm engine called by a scriptw WasmGC game module. The median game-phase time of each arm is recorded (3 runs per arm, 30 warm-up frames). proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` — Evidence: `CHECKSUM MATCH` across all arms, 3 interleaved rounds, 4,000 meshes, 2026-12-11, Linux x64, host load 21 to 30. Vanilla three.js 0.59 to 0.74 ms; three through today's JS bridge 1.50 to 2.07 ms; scriptw WasmGC by name 4.0 to 4.9 ms; scriptw WasmGC with numbered calls and `position` in engine memory 1.38 to 2.04 ms. scriptw ties the bridge: the cost is the number of engine crossings (about 12,000 property writes a frame), not the JS glue around them.
-- [ ] AC-5 [local]: The verdict (adopt for PRD-505/506, or park with the blocking gap named) is recorded in the N05 README and in this PRD's Decisions, citing AC-1 to AC-4 and the kit coverage numbers. proof: `pnpm check:docs` — Evidence: pending.
+- [x] AC-6 [local]: Under Node 24's V8 (see Decisions, 2026-12-11), the same game-phase scene is timed three ways: vanilla three.js, the Wasm engine through today's JS bridge, and the Wasm engine called by a scriptw WasmGC game module. The median game-phase time of each arm is recorded (3 runs per arm, 30 warm-up frames). proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` — Evidence: `CHECKSUM MATCH` across all arms, 3 interleaved rounds, 4,000 meshes, 2026-12-11, Linux x64, host load 21 to 30. Vanilla three.js 0.59 to 0.74 ms; three through today's JS bridge 1.50 to 2.07 ms; scriptw WasmGC by name 4.0 to 4.9 ms; scriptw WasmGC with numbered calls and `position` in engine memory 1.38 to 2.04 ms. scriptw ties the bridge: the cost is the number of engine crossings (about 12,000 property writes a frame), not the JS glue around them. **Read this as a worst case for call cost, not as a game frame.** The workload is only those writes, with no rendering; the shooter census (2026-10-27) counts about 457 crossings a frame. On whole frames the Stress Lab ledger (`docs/stress-loop/ledger.json`, `real` preset, uncapped, RTX 2080, not one paired window) has the owned Wasm engine level with vanilla at p50 (11.36 ms, #413, 2026-11-25, against 11.39 ms, #357, 2026-11-11) and ahead at p95 (14.99 against 17.29 ms) and p99 (18.55 against 35.65 ms).
+- [x] AC-5 [local]: The verdict (adopt for PRD-505/506, or park with the blocking gap named) is recorded in the N05 README and in this PRD's Decisions, citing AC-1 to AC-4 and the kit coverage numbers. proof: `pnpm check:docs` — Evidence: verdict **park**, recorded in Decisions and the N05 README, 2026-12-11; `pnpm check:docs` exit 0.
+
+## Blocked on
+
+- AC-2 (scriptw frame time at most V8): the next lever is engine-owned transforms read and written in place (`rotation` and `quaternion` beside `position`, with a change hook), which needs a public column and memory ABI in `tn_abi.h`; today the spike reaches it only through `engine/abi/abi_internal.h`, which outside executables may not include. Unblocked by a PRD that publishes that ABI.
 
 ## Integration Ledger
 
@@ -120,6 +125,24 @@ so a win here does not yet prove a presented frame.
   bridge, which a WasmGC game module calling the engine Wasm-to-Wasm would remove. Run it after
   Phase 1.
 
+- 2026-12-11 (agent): **verdict: park scriptw as the gate T compiler; do not adopt it for PRD-505/506 now.**
+  What works: the fork's generator binds our `catalog.json` to `tn_abi.h` with no hand-written
+  adapter; a game with no JS engine runs on the real engine with world matrices equal to V8's (AC-1,
+  AC-3); mesh and closure cycles are reclaimed (AC-4); a WasmGC game links the engine's Emscripten
+  module and calls it Wasm to Wasm (AC-6). What blocks adoption: game code runs 1.7 to 2.1x slower
+  than V8 per frame at 4,000 meshes (AC-2), and no kit compiles: 22 of 129 kit files compile clean
+  and no `game.ts` or `main.ts` passes the type check (Phase 3). Most blockers are ours: catalog gaps
+  (about 61 files), TSL bindings over the existing `tn_tsl.h` (11 files), and `@threenative/core`
+  itself (10 to 27 files). The rest are scriptw language gaps (default exports, `Map<string,
+  Material>`, `readonly` arrays, `performance`), reported to the fork's author, not forked. Reopen
+  after the column ABI and the catalog gaps land, and the fork publishes its native target.
+- 2026-12-11 (agent): the spike folder `packages/runtime-native/spikes/scriptc/` stays as the
+  reproducer for AC-2 and AC-6, outside every build target. A squash merge would drop a commit that
+  only held it, so deleting it would lose the proof commands.
+- 2026-12-11 (agent): kit coverage ran through scriptw's own `analyze()` (the generator's
+  `entry.ts`, `conditions: ["wasmgc"]`) instead of `npx scriptc@0.5.2 coverage`, because the
+  bindings that redirect `three` to the engine exist only in scriptw.
+
 ## Execution Phases
 
 #### Phase 1: Compiled game logic moves engine meshes
@@ -134,22 +157,23 @@ A status code other than `TN_STATUS_OK` from the ABI aborts the run with the dia
 - [x] The adapter and shim build, and the scriptc arm runs 300 frames with a matching checksum. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptc --frames 300 --check-against v8` — covers AC-1. Result: `CHECKSUM MATCH` (`-18069.729717`, 4,000 meshes); the fork's generator produced the classes and the shim from `catalog.json`, so no hand-written adapter was needed.
 
 #### Phase 2: Measure speed, JS-freedom and reclamation
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/spikes/scriptc/run.mjs`, `game.ts` (churn mode).
+**Status:** BLOCKED
+**Blocker:** AC-2 waits on the public column and memory ABI (Blocked on).
+**Files:** `packages/runtime-native/spikes/scriptc/run.mjs`, `game.ts`, `churn.ts`, `direct.cpp`, `bridge-three.ts`, `web-host.mjs`.
 **Implementation:** frame time from `performance.now()` around each frame, median of frames 31 to
 300, 3 runs per arm, arms alternated. Churn mode registers a retained callback per mesh and releases
 it through the paired release binding before `tn_object_release`.
-- [ ] Median frame time, scriptc arm at most V8 arm. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptw --fast --runs 3 --check-against v8` — covers AC-2. Measured, not met: 1.7 to 2.1x slower than V8 at 4,000 meshes, parity at 100 (see AC-2).
+- [ ] Median frame time, scriptc arm at most V8 arm (blocked: public column ABI). proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptw --fast --runs 3 --check-against v8` — covers AC-2. Measured, not met: 1.7 to 2.1x slower than V8 at 4,000 meshes, parity at 100 (see AC-2).
 - [x] JS-free inspector passes on the scriptc binary. proof: `node packages/runtime-native/scripts/inspect-js-free.mjs --binary <binary>` — covers AC-3. Result: `JS_FREE_OK`.
 - [x] Web game phase timed for vanilla three.js, the Wasm engine with the JS bridge, and the Wasm engine with scriptw WasmGC. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` — covers AC-6. Result: vanilla 0.59 to 0.74 ms, bridge 1.50 to 2.07 ms, scriptw fast 1.38 to 2.04 ms.
 - [x] RSS stays within 10% across 10,000 churn cycles. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --churn` — covers AC-4. Result: +0.31% (control that keeps the meshes: +141%).
 
 #### Phase 3: Kit coverage and verdict
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `docs/PRDs/native-engine/N05-native-typescript-qualification/README.md`, this PRD.
 **Implementation:** run `scriptc coverage` on the game logic of three kits (`platformer`,
 `shooter`, `collectathon`) with `three` and `@threenative/core` mapped to typed shims, and count
 static coverage, `SC4005` async hits and dynamic-key aborts (`p[k as keyof I]`). Then record the
 verdict and delete or promote the spike folder.
-- [ ] Coverage of the three kits recorded: percent static and every blocker class with its count. proof: `npx scriptc@0.5.2 coverage <kit>/src/main.ts --print=diagnostics` — covers AC-5 input.
-- [ ] Verdict recorded in the N05 README and in Decisions, and the spike folder deleted or promoted. proof: `pnpm check:docs` — covers AC-5.
+- [x] Coverage of the three kits recorded: percent static and every blocker class with its count. proof: scriptw `analyze()` per `src/` file through the generated bindings (Decisions, 2026-12-11) — covers AC-5 input. Result: files clean 5/43 platformer, 11/52 shooter, 6/34 collectathon (22/129, 17%; 3,324 statements, 0 dynamic); no `game.ts` or `main.ts` passes the type check. Blockers, by files: SC0001 missing or unbound `three` members 61; `TN_NATIVE_TS_UNSUPPORTED_EXPORT three#` 21; `three/tsl#` 11 (35 names, e.g. `uniform`, `mix`, `vec3`); SC1010 unresolved `react`/`@threenative/ui` 22; SC2013 `@threenative/core` needs the dynamic engine 10; setter-only `needsUpdate` 6; attribute-map typing 4; SC2001 `Readonly<...>` 4; SC2011 `Record<...>` 2. Behind them: SC1012 default exports, SC1090/SC2009 `Map<string, Material>`, `readonly Vector3[]`, `performance`, DOM globals.
+- [x] Verdict recorded in the N05 README and in Decisions, and the spike folder deleted or promoted (kept as the reproducer, Decisions 2026-12-11). proof: `pnpm check:docs` — covers AC-5. Result: park.
