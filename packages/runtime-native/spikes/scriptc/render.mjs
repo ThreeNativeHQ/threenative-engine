@@ -1,0 +1,52 @@
+// Linux headless renderer, configured with -DTN_ENGINE_ONLY=ON. The player already links core.
+import { execFileSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const runtime = fileURLToPath(new URL("../../", import.meta.url));
+
+export function buildRenderer(out) {
+  const libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
+  const root = join(runtime, "third_party/dawn");
+  const dawn = readdirSync(root).filter((name) => /^Dawn-.*-ubuntu-.*-Release$/.test(name));
+  if (dawn.length !== 1) throw new Error("Expected the pinned Linux Dawn dependency");
+  const object = join(out, "render.o");
+  const glue = join(out, "librender.a");
+  execFileSync("clang++", [
+    "-std=c++20",
+    "-DNDEBUG",
+    "-DMYSTRAL_WEBGPU_DAWN",
+    "-O2",
+    "-I",
+    join(runtime, "src"),
+    "-I",
+    join(runtime, "include"),
+    "-isystem",
+    join(root, dawn[0], "include"),
+    "-c",
+    join(runtime, "src/engine/player/scriptw_render.cpp"),
+    "-o",
+    object,
+  ]);
+  execFileSync("ar", ["rcs", glue, object]);
+  return {
+    functions: [
+      { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
+    ],
+    libraries: [
+      glue,
+      ...[
+        "engine_renderer",
+        "host_services",
+        "engine_graph",
+        "engine_probes",
+        "engine_assets",
+        "engine_meshopt",
+      ].map((name) => join(libs, `libtn_${name}.a`)),
+      join(libs, "sdl3-build/libSDL3.a"),
+      join(root, dawn[0], "lib64/libwebgpu_dawn.a"),
+    ],
+    system_libraries: ["dl", "pthread", "stdc++", "m"],
+  };
+}

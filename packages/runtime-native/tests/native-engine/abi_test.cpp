@@ -163,6 +163,66 @@ tn_value_t boolean(bool b) {
 std::string text(const tn_value_t& v) { return std::string(v.text, v.count); }
 bool same(tn_handle_t a, tn_handle_t b) { return a.type == b.type && a.index == b.index && a.generation == b.generation; }
 
+void scriptw() {
+    Diag d;
+    const auto version = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    CHECK(tn_context_create(&ctx, &version, &d.value) == TN_OK);
+    tn_handle_t node{};
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &node, &d.value) == TN_OK);
+    tn_value_t value{}, two = num(2);
+    CHECK(tn_set_numbered(0, node, "position.x", &two, &d.value) == TN_OK);
+    CHECK(tn_set_numbered(0, node, "position.y", &two, &d.value) == TN_OK);
+    CHECK(tn_get_numbered(0, node, "position.x", &value, &d.value) == TN_OK && value.number == 2);
+    CHECK(tn_get_numbered(0, node, "position.z", &value, &d.value) == TN_OK && value.number == 0);
+    CHECK(tn_get_numbered(0, node, "missing", &value, &d.value) == TN_ERROR_UNSUPPORTED);
+    auto message = d.message();
+    CHECK(tn_get(node, "missing", &value, &d.value) == TN_ERROR_UNSUPPORTED && message == d.message());
+    uint64_t bytes = 99;
+    CHECK(!tn_column(0, &bytes) && bytes == 0);
+    CHECK(!tn_memory(node, 99, &bytes) && bytes == 0);
+    auto view = [&](uint32_t field, uint64_t size) {
+        auto* data = tn_memory(node, field, &bytes);
+        CHECK(data && bytes == size && tn_memory(node, field, &bytes) == data);
+        return static_cast<double*>(const_cast<void*>(data));
+    };
+    auto* position = view(TN_MEMORY_POSITION, 24);
+    auto* rotation = view(TN_MEMORY_ROTATION, 28);
+    auto* quaternion = view(TN_MEMORY_QUATERNION, 32);
+    CHECK(tn_memory_claims(ctx) == 3);
+    position[2] = 7;
+    rotation[1] = 1;
+    int32_t order = 1;
+    std::memcpy(rotation + 3, &order, 4);
+    tn_memory_changed(node, TN_MEMORY_ROTATION);
+    CHECK(std::abs(quaternion[1] - std::sin(0.5)) < 1e-12);
+    CHECK(tn_invoke_numbered(0, node, "updateMatrixWorld", nullptr, 0, &value, &d.value) == TN_OK);
+    CHECK(tn_get(node, "matrixWorld.elements", &value, &d.value) == TN_OK);
+    CHECK(value.numbers[14] == 7 && std::abs(value.numbers[0] - std::cos(1.0)) < 1e-12);
+    quaternion[1] = 0;
+    quaternion[3] = 1;
+    tn_memory_changed(node, TN_MEMORY_QUATERNION);
+    std::memcpy(&order, rotation + 3, 4);
+    CHECK(rotation[1] == 0 && order == 1);
+    CHECK(tn_invoke_numbered(0, node, "missing", nullptr, 0, &value, &d.value) == TN_ERROR_UNSUPPORTED);
+    auto stale = node;
+    CHECK(tn_object_release(node, &d.value) == TN_OK && tn_memory_claims(ctx) == 0);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &node, &d.value) == TN_OK && node.index == stale.index);
+    CHECK(!tn_memory(stale, 0, &bytes) && bytes == 0);
+    CHECK(tn_get_numbered(0, stale, "position.z", &value, &d.value) == TN_ERROR_INVALID_HANDLE);
+    CHECK(tn_get_numbered(0, node, "position.z", &value, &d.value) == TN_OK && value.number == 0);
+    view(TN_MEMORY_POSITION, 24);
+    tn::abi::dropHandle(node);
+    CHECK(tn_memory_claims(ctx) == 0);
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &node, &d.value) == TN_OK);
+    view(TN_MEMORY_POSITION, 24);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+    CHECK(tn_context_create(&ctx, &version, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Object3D", nullptr, 0, &node, &d.value) == TN_OK);
+    CHECK(!tn_memory(stale, 0, &bytes));
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 // The generic calls drive the same registry the differential fixtures prove.
 void generic() {
     const tn_version_info_t own = tn_engine_version();
@@ -5652,7 +5712,7 @@ void raycaster_flat_intersections_match_standard_without_handles() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
-TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
+TN_TEST_MAIN({"scriptw", scriptw}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},

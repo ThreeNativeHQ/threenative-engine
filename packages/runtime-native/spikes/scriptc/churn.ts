@@ -25,6 +25,14 @@ async function main(): Promise<void> {
   let warm = 0;
   for (let round = 0; round < ROUNDS; round++) {
     const mesh = new Mesh(geometry, material);
+    mesh.position.x = round;
+    mesh.rotation.set(0, 0.25, 0, "YXZ");
+    if (Math.abs(mesh.quaternion.y - Math.sin(0.125)) > 1e-10)
+      throw new Error("Euler notification failed");
+    mesh.quaternion.set(0, 0, 0, 1);
+    if (mesh.rotation.y !== 0 || mesh.rotation.order !== "YXZ")
+      throw new Error("Quaternion notification failed");
+    if (round === 0) spikeRss();
     mesh.onBeforeRender = () => {
       hits += mesh.position.x;
     };

@@ -6,7 +6,12 @@
 tn_context_t *tn_context(void) {
   static tn_context_t *context = NULL;
   if (context == NULL) {
-    tn_version_info_t module = tn_engine_version();
+#ifdef SCRIPTW_CANVAS
+    extern void script_canvas_install(void);
+    script_canvas_install();
+#endif
+    tn_version_info_t module = {TN_CAPABILITY_DIGEST, TN_ENGINE_ABI_VERSION,
+      TN_COMPATIBILITY_CONTRACT_VERSION, TN_SCENE_VERSION, TN_SHADER_PACKAGE_VERSION, TN_CAPABILITY_COUNT, 0};
     tn_diagnostic_t diagnostic = {0};
     if (tn_context_create(&context, &module, &diagnostic) != TN_OK) {
       fprintf(stderr, "tn_context_create failed: %s\n", diagnostic.message ? diagnostic.message : "(no message)");
@@ -19,6 +24,7 @@ tn_context_t *tn_context(void) {
 /* Resident memory in bytes, for the churn workload (churn.ts). */
 #include <unistd.h>
 double spike_rss(void) {
+  printf("claims %u\n", tn_memory_claims(tn_context()));
   long size = 0, resident = 0;
   FILE *f = fopen("/proc/self/statm", "r");
   if (f == NULL) return 0;

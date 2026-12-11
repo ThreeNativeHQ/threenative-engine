@@ -1,6 +1,6 @@
 # PRD-975 — Give scriptw public engine bindings for game code
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — The private adapter cannot support a real game or release its memory views.
 **Complexity:** 10 (HIGH) — 11+ implementation files (3), player module (2), shared view lifetime (2), independent compiler build (2), scriptw API (1). Risk override remains HIGH for public ABI compatibility.
 **Owner:** João
@@ -55,10 +55,38 @@ Keep V8 as the default. Do not change game rules, replace the renderer or implem
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local, engine agent] The generated native consumer gets the V8 world matrices through public headers alone. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptw --fast --runs 3 --check-against v8`
-- [ ] AC-2 [local, engine agent] The WasmGC consumer gets the same checksum through the public Wasm exports. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3`
+- [x] AC-1 [local, engine agent] The generated native consumer gets the V8 world matrices through public headers alone. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --arm scriptw --fast --runs 3 --check-against v8` Three 4,000-mesh runs matched V8 at -18069.729717.
+- [x] AC-2 [local, engine agent] The WasmGC consumer gets the same checksum through the public Wasm exports. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --web --runs 3` Node 24.22.1, three rounds, all five arms matched -18069.729717.
+
+## Adoption decision, 2026-12-11
+
+**Web. Keep the current engine and prioritize its JS bridge.** The scriptw version beats the existing bridge in this workload. A small JS control that uses the same leased memory beats scriptw in every paired round. It only implements the position and rotation operations exercised by the workload. Production integration would need the complete API, heap growth, ownership and tracked-transform tests. Measure rendered frames before changing defaults.
+
+**Native. Keep V8 as default and retain the JS-free player as an experiment.** The Linux fixture proves that a rendered tick and direct physics can run without a JS engine. The kit entry points still fail to build. The opt-in host reads back an offscreen frame and initializes Dawn for each render. Its time cannot represent a shipping game loop. A web-view HUD would also reintroduce JS.
+
+### What improved the web result
+
+Eleven fresh-process rounds on Linux x64, pinned to CPU 8, alternating order. Each process ran 300 frames of the same 4,000-mesh update with 30 warm-ups. Every checksum was `-18069.729717`. Cells are medians of the process medians in ms. Node 24.22.1 ran the web code without drawing. Concurrent load varied. Each row uses its own median, while the paired percentages below use the median of per-round ratios.
+
+| Game path | 4,000 meshes | 100 meshes |
+| --- | ---: | ---: |
+| Current JS bridge to Wasm | 1.451 | 0.038 |
+| JS with public memory views | 0.712 | 0.028 |
+| scriptw WasmGC with public memory views | 0.850 | unmeasured |
+| Vanilla Three.js in V8 | 0.553 | 0.012 |
+| scriptw native | 0.663 | 0.010 |
+
+- At 4,000 meshes, WasmGC used 25% less time than the current bridge in the median pair. Direct JS used 21% less than WasmGC. Both won 11/11 of those comparisons. Native scriptw took 18% longer than vanilla V8 in the median pair. The native control runs upstream Three.js, so it does not compare the two players on the same renderer.
+- `run.mjs --web --runs 3` includes both bridge paths, vanilla and both WasmGC variants. The final three rounds measured 3.112–4.961 ms by name versus 0.695–0.808 ms with direct views. Numbered calls and memory access were enabled together.
+- A sampled WasmGC mover phase attributed 1,574 of 2,441 samples to engine Wasm. About half of those were under rotation notification and half outside it. Try reducing notification and matrix work before maintaining a compiler fork. Preserve immediate quaternion reads and Euler order.
+- A private copy of generated bindings tried direct typed-array access guarded by `place.direct`. It won 7/15 follow-up pairs with a median time ratio of 1.005. More aggressive inlining and changing the optional Vector3.set parameter also showed no reliable benefit. Investigate optional-number boxing and redundant index checks with the compiler author. The fork remains unchanged.
 
 ## Blocked on
+
+- The pinned generator truncates optional object-array and unknown-image constructors. Minimal input is the checked-in catalog and bindings with `new AnimationClip("move", -1, [track])` or `new Texture(image)`. The declaration test inspects the generator's unbound list. The engine still needs parity for these cases.
+- `run.mjs --player <kit>/src/game.ts` failed on all three PRD-974 kit snapshots. Platformer reached userData, Scene.background, fog, Texture.image and onBeforeCompile. Shooter reached the DecalGeometry namespace import and renderer helpers including QuadMesh. Collectathon reached UniformNode and TextureNode. None has a game timing.
+- The player maps static core and physics imports to a limited scene and simulation interface. Kit scene dictionaries, plugins, game state, UI intents and the full renderer integration are still missing. The add-on paths resolve to typed modules, but the compiled kit graph is unverified. Keep PRD-976 timing gated.
+
 
 - The scriptw author owns SC2001 for `Readonly<I…>` (four files), SC2011 for `Record` (two) and SC1012 for default exports.
 - The author owns SC1090/SC2009 for `Map<string, Material>`, readonly arrays such as `readonly Vector3[]` and SC2020 for `performance`.
@@ -81,11 +109,11 @@ Keep V8 as the default. Do not change game rules, replace the renderer or implem
 ## Execution Phases
 
 Commands run from the engine root with the PRD-974 build variables. Build the affected targets before each check.
-The new CTest case, Vitest specs and combined churn flags below are planned extensions.
+Use Node 24.22.1 for WasmGC. Set `SCRIPTW_SRC`, `SPIKE_OUT`, `TN_ENGINE_LIBS` and `TN_WASM_LIBS` to the fork, output directory and two CMake builds. Put Emscripten, LLVM 22 and Zig on PATH. The Linux player also needs the `TN_ENGINE_ONLY` build with `tn_engine_renderer` and `tn_host_services` in `TN_RENDER_LIBS` (defaults to `build/tn-engine-only` under runtime-native). The optional `--canvas` host uses staged Linux Skia.
 
 #### Phase 1: Publish safe access to engine storage
 
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `include/threenative/abi/tn_abi.h`, `src/engine/abi/abi.cpp`, `cmake/NativeEngineCore.cmake`, `tests/native-engine/abi_test.cpp`, Wasm exports and `spikes/scriptc/`.
 
 Expose `tn_get_numbered`, `tn_set_numbered` and `tn_invoke_numbered` with the same diagnostics as named calls.
@@ -98,12 +126,12 @@ Invalidate stale handles. Test context destruction with live views. Do not expos
 Use `memory.changed` for Euler and quaternion edits. Preserve Euler order, synchronize both representations and update world matrices.
 Remove the forced private include from both builds. Exercise these writes during churn.
 
-- [ ] The public fast calls preserve named access semantics across slot reuse. proof: `ctest --test-dir "$TN_ENGINE_LIBS" -R '^native_engine_abi_scriptw$' --no-tests=error --output-on-failure`
-- [ ] Direct access releases all claims with at most 10% RSS growth in 10,000 cycles after warm-up. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --churn --fast`
+- [x] The public fast calls preserve named access semantics across slot reuse. proof: `ctest --test-dir "$TN_ENGINE_LIBS" -R '^native_engine_abi_scriptw$' --no-tests=error --output-on-failure` Passed, including context replacement, stale handles, order and world transform checks. All 78 related ABI tests passed.
+- [x] Direct access releases all claims with at most 10% RSS growth in 10,000 cycles after warm-up. proof: `node packages/runtime-native/spikes/scriptc/run.mjs --churn --fast` 10,000 cycles, 51 claims at warm-up and zero at exit, RSS 15,171,584 → 15,220,736 bytes (+0.32%). The first mesh held three views. Every cycle checked both orientation notifications and YXZ order.
 
 #### Phase 2: Bind the Three.js calls that games use
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/three-native/api/catalog.json`, its schema and generator inputs, runtime ABI bindings and `spikes/scriptc/bindings.json`.
 
 Check the author's request for about 90 constructors against `declarations: "three"`. Add missing parameters and defaults from the pinned types.
@@ -116,12 +144,12 @@ smoothstep, positionWorld, materialColor, cameraPosition, fog and select.
 Use `tn_tsl_call`, `tn_tsl_build` and `tn_tsl_set`. Update uniforms with `tn_tsl_set_uniform` and release nodes with `tn_tsl_release`.
 Check receiver types and reject unknown operations by name. Compare generated calls with the existing engine material path.
 
-- [ ] Generated Three.js calls match the reference fixture for each requested catalog member. proof: `pnpm exec vitest run packages/three-native/__tests__/scriptw-catalog.spec.ts`
-- [ ] The generated shader fixture builds the reference material for every required TSL export. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-tsl.spec.ts`
+- [ ] Generated Three.js calls match the reference fixture for each requested catalog member. proof: `pnpm exec vitest run packages/three-native/__tests__/scriptw-catalog.spec.ts` Four tests passed including a native comparison with Three.js and Skia RGBA readback. The 32 event entries share registration and removal. Pinned declarations filled 66 signatures. After the fill, 105 constructors have parameters. The generator reports 17 incomplete signatures, including Texture.image and AnimationClip.tracks. Full coverage remains open.
+- [ ] The generated shader fixture builds the reference material for every required TSL export. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-tsl.spec.ts` Native and WasmGC ran the shader fixture. The native reference WGSL matched byte for byte. Of 89 imports, 87 have bindings and two (context and velocity on the raw4 path) report the same named refusal as the native backend. A single matching material does not prove every graph.
 
 #### Phase 3: Run the game lifecycle without V8
 
-**Status:** NOT STARTED
+**Status:** Fixture passed. Kit integration remains open.
 **Files:** `packages/core/src/`, `packages/physics/src/native.ts`, `packages/physics/src/native/host.ts`, runtime player and kit entry points.
 
 Expose static imports for the used core APIs. Bind startup, async loading, input, fixed steps, scene changes, rendering and playtest events.
@@ -130,5 +158,5 @@ Resolve TRAANode, BufferGeometryUtils and other reachable add-ons to typed imple
 Use the existing native Rapier crate through `tn_physics_*` calls. Bypass `native_bindings.cpp` and its V8 global.
 Keep web physics on Wasm. Test the same fixed inputs, body poses, contacts and controller queries against the reference backend.
 
-- [ ] The opt-in player completes a typed game fixture from async start through its first rendered tick. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-player.spec.ts`
-- [ ] Direct native physics reproduces the reference simulation within the existing physics tolerances. proof: `pnpm exec vitest run packages/physics/__tests__/scriptw-native.spec.ts`
+- [x] The opt-in player completes a typed game fixture from async start through its first rendered tick. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-player.spec.ts` Passed on Linux x64. A typed default export switched from boot to play, loaded a 1,048,577-byte asset on a worker, sampled Space, stepped physics and returned nonuniform 128×128 Dawn pixels. The executable passed inspect-js-free.mjs. The browser shell was excluded.
+- [x] Direct native physics reproduces the reference simulation within the existing physics tolerances. proof: `pnpm exec vitest run packages/physics/__tests__/scriptw-native.spec.ts` Passed. The compiled consumer called the native Rapier 0.30.0 crate directly. At 90 steps, poses, first contact and controller values matched web Rapier 0.19.3 within 0.02.

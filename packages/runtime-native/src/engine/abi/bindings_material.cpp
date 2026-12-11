@@ -1062,6 +1062,9 @@ void registerMaterialBindings(Registry& classes) {
     }
 }
 
+// The opt-in host installs its canvas backend before the first ABI context.
+void (*registerHostCanvas)(Registry&) = nullptr;
+
 void registerTextureBindings(Registry& classes) {
     ClassBinding& source = classes["Source"];
     source.getters["version"] = [](void* self) { return Value::of(double(as<TextureSource>(self)->version)); };
@@ -1375,6 +1378,7 @@ void registerTextureBindings(Registry& classes) {
         texture->needsUpdate();  // three's CanvasTexture sets needsUpdate in its constructor
         return std::static_pointer_cast<void>(texture);
     };
+    if (registerHostCanvas) registerHostCanvas(classes);
     // three's Data3DTexture(data, width, height, depth): RGBA texels, `depth` slices of width * height,
     // with DataTexture's defaults (nearest filters, no flip, no mipmaps) and its own wrapR.
     ClassBinding& volume = classes["Data3DTexture"];
