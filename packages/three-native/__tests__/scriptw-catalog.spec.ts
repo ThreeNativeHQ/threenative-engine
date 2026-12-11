@@ -114,7 +114,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
     try {
       const fixture = join(out, "catalog.ts");
       const game = `
-import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
+import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, LineCurve, Path, Shape, ShapeGeometry, SplineCurve, CatmullRomCurve3, Vector3, TubeGeometry, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
 const geometry = new BoxGeometry();
 const position = geometry.attributes.position!;
 const half = [1.75, -0.75].map(DataUtils.toHalfFloat);
@@ -138,6 +138,20 @@ shape.moveTo(0,0);
 shape.lineTo(1,0);
 shape.lineTo(0,1);
 shape.closePath();
+const profile = [new Vector2(0,0), new Vector2(3,0), new Vector2(3,4)];
+const path = new Path(profile);
+const line = new LineCurve(new Vector2(0,0),new Vector2(0,4));
+line.v2.x = 3;
+const face = new ShapeGeometry(new Shape(profile),14);
+const spline = new SplineCurve(profile);
+const rail = new CatmullRomCurve3([new Vector3(0,0,0), new Vector3(0,1,0), new Vector3(0,2,0)]);
+const tube = new TubeGeometry(rail,6,0.25,4,false);
+console.log(\`profiles \${path.getLength()} \${path.currentPoint.y} \${face.attributes.position!.count} \${spline.getPoint(0.5).x} \${tube.attributes.position!.count} \${new Path().currentPoint.y} \${line.getLength()} \${new LatheGeometry().attributes.position!.count}\`);
+path.currentPoint.x = 1;
+path.lineTo(4,4);
+console.log(\`extended \${path.getLength()} \${path.currentPoint.x}\`);
+const zero = new Path([new Vector2(),new Vector2()]);
+console.log(\`lengths \${new Path().getLength()} \${zero.getLength()}\`);
 const prism = new ExtrudeGeometry(shape, {depth: 2, bevelEnabled: false});
 const spin = new LatheGeometry([new Vector2(1,0),new Vector2(1,1)],8);
 const target = new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});

@@ -257,3 +257,12 @@ class MeshStandardNodeMaterial {
     this._subsurfaceColor = value;
   }
 }
+
+class CurvePath {
+  getLength(): number | undefined {
+    invoke(this.handle, "getLength", 0);
+    const length = resultNumber();
+    // The engine returns zero for both an empty path and a zero-length segment.
+    return length === 0 && this.getCurveLengths().length === 0 ? undefined : length;
+  }
+}

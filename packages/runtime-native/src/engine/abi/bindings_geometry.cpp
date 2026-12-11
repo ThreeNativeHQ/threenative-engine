@@ -1244,6 +1244,16 @@ std::shared_ptr<Path> pathArg(Store& store, const Value& v) {
 template <class P>
 void bindCurvePath(ClassBinding& b);
 
+// Generated clients access a Vector2 through its owner's component paths.
+template <typename C>
+void bindPointComponents(ClassBinding& b, const char* name, Vector2 C::*point) {
+    for (auto lane : {&Vector2::x, &Vector2::y}) {
+        const std::string path = std::string(name) + (lane == &Vector2::x ? ".x" : ".y");
+        b.getters[path] = [point, lane](void* self) { return Value::of((as<C>(self)->*point).*lane); };
+        b.setters[path] = [point, lane](void* self, const Value& value) { (as<C>(self)->*point).*lane = number(value); };
+    }
+}
+
 template <class P>
 void registerPath(ClassBinding& b) {
     bindCurvePath<P>(b);
@@ -1317,6 +1327,7 @@ void registerPath(ClassBinding& b) {
         return Value::array(std::move(out));
     };
     b.methods["getLength"] = [](void* self, const Args&, Store&) { return Value::of(as<P>(self)->getLength()); };
+    bindPointComponents<P>(b, "currentPoint", &P::currentPoint);
     fixedMember(b, "currentPoint", [](void* self, const Args&, Store& store) {
         return store.adoptAlias("Vector2", &as<P>(self)->currentPoint, self);
     });
@@ -1403,6 +1414,7 @@ void registerCurve2(ClassBinding& b) {
 /** A Vector2 control point, which the curve holds by value: `curve.v1.x = 2` writes through, `curve.v1 = p` copies in. */
 template <typename C>
 void bindPoint2(ClassBinding& b, const char* name, Vector2 C::*point) {
+    bindPointComponents(b, name, point);
     fixedMember(b, name, [point](void* self, const Args&, Store& store) {
         return store.adoptAlias("Vector2", &(as<C>(self)->*point), self);
     });

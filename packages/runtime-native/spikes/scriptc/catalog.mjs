@@ -37,6 +37,15 @@ export function scriptwCatalog(out, three) {
     arg("name", "string"), arg("duration"), arg("tracks", "number[]"), arg("blendMode"),
   ];
   entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
+  for (const name of ["Path", "Shape", "SplineCurve"])
+    entry(name).constructor = [arg("points", "Vector2[]", false)];
+  entry("TubeGeometry").constructor = [
+    arg("path", "CatmullRomCurve3 | QuadraticBezierCurve3"),
+    arg("tubularSegments"),
+    arg("radius"),
+    arg("radialSegments"),
+    arg("closed", "boolean"),
+  ];
   entry("LatheGeometry").constructor = [
     arg("points", "Vector2[]", false),
     arg("segments"),
@@ -124,6 +133,16 @@ export function finishCatalog(gen) {
     const after = edit(before);
     if (before === after) throw new Error(`Unexpected scriptw binding ${start}`);
     source = source.slice(0, i) + after + source.slice(j);
+  }
+  // The pinned generator only lends required point arrays. Preserve omitted vs empty
+  // profiles so the engine can select its own defaults (notably LatheGeometry).
+  for (const name of ["Path", "Shape", "SplineCurve", "LatheGeometry", "CatmullRomCurve3"]) {
+    section(`function make${name}(`, "\n}\n\n", (block) =>
+      block
+        .replaceAll("(points: Vector", "(points?: Vector")
+        .replace("points.map(", "(points ?? []).map(")
+        .replace("pushAllLent($points);", "if (points === undefined) pushUndefined(); else pushAllLent($points);"),
+    );
   }
   for (const [name, fields, count] of [
     [
