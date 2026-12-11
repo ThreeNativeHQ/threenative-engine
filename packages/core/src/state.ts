@@ -1,8 +1,8 @@
 import { type StoreApi, createStore } from "zustand/vanilla";
 
-export type StatePatch<T extends Record<string, unknown>> = Partial<T> | ((state: T) => Partial<T>);
+export type StatePatch<T extends object> = Partial<T> | ((state: T) => Partial<T>);
 
-export type GameStore<T extends Record<string, unknown>> = StoreApi<T> & {
+export type GameStore<T extends object> = StoreApi<T> & {
   getPublishedState(): T;
   set(patch: StatePatch<T>): void;
   flush(): void;
@@ -24,10 +24,7 @@ export type GameStore<T extends Record<string, unknown>> = StoreApi<T> & {
  * called once per frame by the loop that draws that frame, so a HUD updates at the rate the game
  * actually runs at, and a slower interval is available to a game that measured a reason for one.
  */
-export function createGameStore<T extends Record<string, unknown>>(
-  initial: T,
-  intervalMs?: number,
-): GameStore<T> {
+export function createGameStore<T extends object>(initial: T, intervalMs?: number): GameStore<T> {
   const store = createStore<T>(() => ({ ...initial }));
   const getPublishedState = store.getState;
   const current = { ...initial };

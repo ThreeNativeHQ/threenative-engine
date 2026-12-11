@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
+  (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
+  post chain from one config, takes every look value from the game, and restores the scene on
+  `dispose()`. The second writes box-projected UVs so cliff walls do not stretch a texture. Core also
+  exports `SceneContext`, an alias of `ICtx`.
+
+- A hot update or a second `start()` no longer fails with `TN_WASM_RENDERER_SINGLE` (PRD-973):
+  `createRenderer` waits for a start still in flight, releases the renderer this page still holds and
+  prints `TN_RENDERER_REPLACED`. `GPUParticles3D` queues `emitParticle()` and skips `process()` before
+  `attachRenderer`, with one `TN_PARTICLES_UNATTACHED` warning. A particle material with no map,
+  alpha map, `colorNode` or `opacityNode` draws a soft round sprite (`TN_PARTICLES_SOFT_SPRITE`);
+  `softSprite: false` keeps the material as given.
+
 - Static prop kits support custom color, PBR values and texture maps by material slot. Tavern
   and Workshop models share selectable wood finishes.
 
@@ -82,6 +95,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `environmentBiomes`): `environmentElements({ biome: "jungle", kind: "tree" })`.
 
 ### Breaking
+
+- Game state types take any object type (PRD-973): `defineGame`, `Scene`, `replay`, `playtest`, `ICtx`, `IGame`,
+  `GameStore` and `acceptHotUpdate` constrain `TState extends object` instead of
+  `Record<string, unknown>`, so an `interface GameState { ... }` with no index signature compiles. Every
+  existing state type still satisfies the wider constraint. `IRendererLike` gains a required
+  `shadowMap` getter (the raw renderer's live `{ enabled, type }`): a hand-written renderer stub typed
+  as `IRendererLike` adds `shadowMap: { enabled: false, type: 0 }`.
 
 - `@threenative/procedural-animals` is retired: `createAnimalActor`, `createAnimalGeometry`,
   `loadAnimalBake`, `parseAnimalBake` and `@threenative/procedural-animals/build` (`animalBakePass`,

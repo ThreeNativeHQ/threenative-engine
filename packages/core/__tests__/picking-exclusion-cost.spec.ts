@@ -20,6 +20,7 @@ function rendererStub(canvas: HTMLCanvasElement) {
     compute: () => undefined,
     domElement: canvas,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind: "webgl2" as const,
     raw: {},
     render: () => undefined,

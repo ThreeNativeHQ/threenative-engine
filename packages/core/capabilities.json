@@ -1262,6 +1262,93 @@
       "symbol": "AnimationPlayer"
     },
     {
+      "aliases": [],
+      "constraints": [
+        "every colour, density, intensity, position and exposure comes from the config; an omitted key leaves that part of the scene untouched",
+        "fog colours take any three `ColorRepresentation`; a height fog is the game's own TSL node, passed as `fogNode`",
+        "exposure is set once: with `world`, put it in `world.options`; an invalid value throws before the scene changes"
+      ],
+      "example": "const env = applyEnvironment(ctx.scene, ctx.renderer, { background: sky, fog: { color: \"#9fb4c8\", density: 0.01 }, sun: { color: 0xfff1d6, intensity: 3, position: { x: 30, y: 50, z: 10 }, castShadow: true }, hemisphere: { skyColor: \"#bcd\", groundColor: \"#432\", intensity: 0.4 } });",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [
+        "`world.options` is every `IWorldEnvironmentOptions` field; `dispose()` on the handle restores the earlier scene values"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "scene: Scene",
+        "renderer.domElement: HTMLCanvasElement",
+        "renderer.kind: RendererKind",
+        "renderer.raw: unknown",
+        "renderer.info: unknown",
+        "renderer.shadowMap: IRendererShadowMap",
+        "renderer.compileAsync(scene: Object3D, camera: Camera, targetScene?: Object3D): Promise<void>",
+        "renderer.stagedDrawFrame?: (scene?: Object3D, camera?: Camera, mesh?: Object3D) => number",
+        "renderer.compiling?: boolean",
+        "renderer.compileCount?: number",
+        "renderer.pipelineCensus?: () => IPipelineCensus",
+        "renderer.warmUpSettled?(): void",
+        "renderer.warmUpScopeSettled?(label: string, target?: Object3D): void",
+        "renderer.setPresentationHeld?(held: boolean): void",
+        "renderer.firstWorldFrame?(): IStartupImageState",
+        "renderer.warmUpWorldPass?( scene: Object3D, camera: Camera, targetScene?: Object3D, afterDraw?: () => void, ): void | Promise<void>",
+        "renderer.alphaAntialiasing?: () => IAlphaAntialiasingReport",
+        "renderer.softwareAdapter?: string",
+        "renderer.gpuClass?: IGpuClassification",
+        "renderer.beginFrame?(): void",
+        "renderer.compute(node: unknown, span?: \"depthPyramid\"): void",
+        "renderer.computeTiming?( operation: () => unknown, options?: { readonly maxCalls?: number }, ): IComputeTimingReceipt",
+        "renderer.uploadAttributes?(geometries: Iterable<BufferGeometry>): number",
+        "renderer.storageBuffer?(attribute: StorageBufferAttribute): IStorageBufferLease",
+        "renderer.uploadTextures?(object: Object3D): number",
+        "renderer.prepareTextures?( textures: Iterable<Texture>, signal?: AbortSignal, onProgress?: (completed: number) => void, replacements?: Map<Texture, Texture>, ): Promise<number>",
+        "renderer.readback(attribute: unknown, target?: ReadbackBuffer): Promise<ArrayBuffer>",
+        "renderer.scenePassDepth?(): | { readonly texture: DepthTexture; readonly width: number; readonly height: number; readonly samples?: number; } | undefined",
+        "renderer.render(scene: Object3D, camera: Camera): void",
+        "renderer.renderOverlay(scene: Object3D, camera: Camera): void",
+        "renderer.clearOutputNode?(expectedNode?: unknown): void",
+        "renderer.createRenderChain?: (options: Omit<IRenderChainOptions, \"renderer\">) => RenderChain",
+        "renderer.observeRenderChainBudget?: (window: IRenderChainBudgetWindow) => void",
+        "renderer.observeRenderChainFrame?: () => void",
+        "renderer.renderChainUsesPerObjectVelocity?: () => boolean",
+        "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
+        "renderer.setOutputNode: RenderOutputSetter",
+        "renderer.createResolutionSubrect?: () => IResolutionSubrect",
+        "renderer.setSize(width: number, height: number, updateStyle?: boolean): void",
+        "+27 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+      ],
+      "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
+      "situations": [
+        "configure sky, fog, sun, hemisphere light, IBL, exposure and post processing in one place",
+        "stop several look files from fighting over scene.fog, scene.background or exposure",
+        "set a foggy sky colour and a shadow-casting sun for a level"
+      ],
+      "summary": "Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config, and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.",
+      "supersedes": [],
+      "symbol": "applyEnvironment"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "scale is UV units per metre, finite and greater than 0; a geometry without normals gets computed vertex normals",
+        "projects in the geometry's own axes, per vertex: smooth-shaded corners blend between two projections"
+      ],
+      "example": "applyTriplanarUvs(cliff.geometry, 0.25); // 4 m per texture repeat on every face",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["geometry: TGeometry", "scale: number"],
+      "signature": "export function applyTriplanarUvs<TGeometry extends BufferGeometry>( geometry: TGeometry, scale = 1, ): TGeometry { … }",
+      "situations": [
+        "stop a texture or caustic from stretching down vertical rock, cliff or wall faces",
+        "texture a generated rock or cliff mesh that has no UVs"
+      ],
+      "summary": "Write box-projected UVs on a geometry so a cliff's or rock's vertical faces sample a texture at the same density as its top, instead of stretching one planar projection down the wall.",
+      "supersedes": [],
+      "symbol": "applyTriplanarUvs"
+    },
+    {
       "aliases": ["green platforms bright saturated sky"],
       "constraints": [
         "supply rayleigh, mie, ozone, planetRadius, and atmosphereRadius; there is no Earth fallback",
@@ -2418,7 +2505,7 @@
         "config.start: string",
         "config.stateFlushMs?: number"
       ],
-      "signature": "export function defineGame<TState extends Record<string, unknown>, TPhysics = undefined>( config: IGameConfig<TState, TPhysics>, ): IGame<TState, TPhysics> { … }",
+      "signature": "export function defineGame<TState extends object, TPhysics = undefined>( config: IGameConfig<TState, TPhysics>, ): IGame<TState, TPhysics> { … }",
       "situations": [
         "start a ThreeNative game from src/game.ts",
         "register physics and gameplay plugins",
@@ -5078,7 +5165,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": ["options.portable?: boolean"],
-      "signature": "export function replay< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, >(options: IReplayOptions = { … }",
+      "signature": "export function replay<TState extends object = Record<string, unknown>, TPhysics = undefined>( options: IReplayOptions = { … }",
       "situations": [
         "reproduce a gameplay bug from recorded input",
         "run a deterministic replay in a playtest"
@@ -5342,7 +5429,7 @@
         "update(_ctx: ICtx<TState, TPhysics>, _dt: number): void",
         "render(_ctx: ICtx<TState, TPhysics>): void"
       ],
-      "signature": "export abstract class Scene< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, > { … }",
+      "signature": "export abstract class Scene<TState extends object = Record<string, unknown>, TPhysics = undefined> { … }",
       "situations": [
         "add a playable level or menu scene",
         "move scene setup and per-frame gameplay out of the entry point",
@@ -7283,7 +7370,7 @@
         "game.stop(): void",
         "hot: IImportMeta[\"hot\"]"
       ],
-      "signature": "export function acceptHotUpdate<TState extends Record<string, unknown>, TPhysics>( game: IGame<TState, TPhysics>, hot: IImportMeta[\"hot\"], ): void { … }",
+      "signature": "export function acceptHotUpdate<TState extends object, TPhysics>( game: IGame<TState, TPhysics>, hot: IImportMeta[\"hot\"], ): void { … }",
       "situations": [
         "keep game state while editing source in development",
         "diagnose state shape changes during hot reload"
@@ -7358,7 +7445,7 @@
         "options.holdUntilAttached?: boolean",
         "options.attachTimeoutMs?: number"
       ],
-      "signature": "export function playtest< TState extends Record<string, unknown> = Record<string, unknown>, TPhysics = undefined, >(options: IPlaytestOptions = { … }",
+      "signature": "export function playtest<TState extends object = Record<string, unknown>, TPhysics = undefined>( options: IPlaytestOptions = { … }",
       "situations": [
         "expose movement and world observations to a playtest",
         "connect a game to the ThreeNative scenario runner"
