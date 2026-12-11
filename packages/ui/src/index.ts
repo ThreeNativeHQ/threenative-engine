@@ -65,3 +65,53 @@ export { useUiStateDuringStartup } from "./UiLayer.js";
  * @requires npm i @threenative/ui
  */
 export { useUiIntent } from "./UiLayer.js";
+/**
+ * Inset a HUD by the safe area UiLayer publishes, so it clears a notch, a home bar and a host toolbar.
+ * @situation a HUD panel is placed under the studio toolbar or a phone notch
+ * @situation anchor a score, a minimap or a lap panel to the screen corners on every device
+ * @alias MarginContainer
+ * @alias USafeZone
+ * @constraint reads --tn-safe-top/right/bottom/left, which UiLayer publishes from env(safe-area-inset-*) and the host's data-tn-safe-* attributes on <html>
+ * @constraint lets clicks through (pointer-events: none); a child the player presses sets pointer-events: auto and data-tn-interactive
+ * @example <UiLayer><SafeArea><Hud /></SafeArea></UiLayer>
+ * @requires npm i @threenative/ui
+ */
+export { SafeArea } from "./layout.js";
+/**
+ * Render a one-line control legend from the live input bindings instead of a hardcoded string.
+ * @situation show which keys or pad buttons move, jump or fire, and keep the hint right after a rebind
+ * @situation show keyboard prompts on a desktop and pad prompts on a console from the same bindings
+ * @constraint the game publishes ctx.input.describeBindings(actions) in its state; the UI never reads the InputMap directly
+ * @override device="gamepad" or "touch" picks that device's labels; labels={{ jump: "jump the gap" }} names each verb
+ * @example <ControlsHint controls={state.controls} labels={{ move: "move", jump: "jump" }} />
+ * @requires npm i @threenative/ui
+ */
+export { ControlsHint, type ControlsHintDevice } from "./layout.js";
+/**
+ * Draw a React loading screen over the game while it loads, hidden the moment the game reveals.
+ * @situation show a branded loading screen with a progress bar instead of copying a Three.js loading scene
+ * @situation draw startup progress the game publishes in its state
+ * @constraint ships layout only; background, color, logo, label and className come from the game
+ * @constraint visible while the loading cover is up or before the first published state; progress reads 0..1
+ * @example <LoadingOverlay<GameState> background="#101418" color="#e8f0ff" label="Loading" progress={(state) => state.loadProgress} />
+ * @requires npm i @threenative/ui
+ */
+export { LoadingOverlay } from "./layout.js";
+/**
+ * On-screen touch controls: a virtual stick and action buttons that send intents to the game.
+ * @situation add a virtual joystick and a jump button for phones without writing Three.js touch geometry
+ * @situation play a desktop game on a touchscreen
+ * @alias virtual joystick
+ * @alias touch controls
+ * @constraint shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI
+ * @constraint the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }
+ * @override alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere
+ * @example <TouchControls stick={{ intent: "move" }} buttons={[{ intent: "jump", label: "Jump" }]} />
+ * @requires npm i @threenative/ui
+ */
+export {
+  TouchControls,
+  clampStickDelta,
+  type ITouchButton,
+  type ITouchStick,
+} from "./TouchControls.js";

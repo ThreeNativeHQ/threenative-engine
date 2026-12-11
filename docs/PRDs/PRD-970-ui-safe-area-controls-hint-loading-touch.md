@@ -30,19 +30,23 @@ In `threenative-live-studio` run traces (2026-11-25 to 2026-12-07):
 
 ## Acceptance Criteria
 
-- [ ] AC-1: `InputMap.describeBindings()` returns formatted keyboard, mouse, and gamepad labels for configured bindings and handles empty/missing action lists cleanly. proof: `pnpm --filter @threenative/core exec vitest run __tests__/input-describe.spec.ts`
-- [ ] AC-2: `UiLayer` publishes `--tn-safe-*` CSS variables, `<SafeArea>` respects host/viewport insets, `<ControlsHint>` renders binding descriptions without hardcoded text drift, and `TN_UI_LAYER_MISSING` explains how to wrap in `<UiLayer>`. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/ui-layer.spec.tsx __tests__/safe-area-hints.spec.tsx`
+- [x] AC-1: `InputMap.describeBindings()` returns formatted keyboard, mouse, and gamepad labels for configured bindings and handles empty/missing action lists cleanly. proof: `pnpm --filter @threenative/core exec vitest run __tests__/input-describe.spec.ts` — 5/5 passed (Phase 1).
+- [x] AC-2: `UiLayer` publishes `--tn-safe-*` CSS variables, `<SafeArea>` respects host/viewport insets, `<ControlsHint>` renders binding descriptions without hardcoded text drift, and `TN_UI_LAYER_MISSING` explains how to wrap in `<UiLayer>`. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/ui-layer.spec.tsx __tests__/safe-area-hints.spec.tsx` — 13/13 passed (Phase 1).
 - [ ] AC-3: `<LoadingOverlay>` reflects startup progress and hides on reveal, `<TouchControls>` auto-detects touchscreens with `alwaysShow`/`enabled` overrides and marks controls `data-tn-interactive`, and `templates/starter` adopts `<SafeArea>` / `<ControlsHint>` while passing its UI & restart playtests. proof: `pnpm --filter @threenative/ui test && pnpm --filter @threenative/core test && pnpm typecheck && pnpm lint`
 
 ## Execution Phases
 
 ### Phase 1 — InputMap.describeBindings and UiLayer safe-area / ControlsHint
-- [ ] Add `InputMap.describeBindings(actions?)` in `packages/core/src/input.ts` with JSDoc `@situation`/`@constraint`/`@example` tags and unit tests in `packages/core/__tests__/input-describe.spec.ts`. proof: `pnpm --filter @threenative/core exec vitest run __tests__/input-describe.spec.ts`
-- [ ] Update `packages/ui/src/UiLayer.tsx` (CSS var `--tn-safe-*` propagation from host/document/viewport + clearer `TN_UI_LAYER_MISSING` message) and add `<SafeArea>` and `<ControlsHint>` in `packages/ui/src/` exported from `packages/ui/src/index.ts`. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/ui-layer.spec.tsx __tests__/safe-area-hints.spec.tsx`
+- [x] Add `InputMap.describeBindings(actions?)` in `packages/core/src/input.ts` with JSDoc `@situation`/`@constraint`/`@example` tags and unit tests in `packages/core/__tests__/input-describe.spec.ts`. proof: `pnpm --filter @threenative/core exec vitest run __tests__/input-describe.spec.ts`
+  - 2026-12-10: red first (5/5 failed, `describeBindings is not a function`), then `pnpm exec vitest run packages/core/__tests__/input-describe.spec.ts packages/core/__tests__/input-rebind.spec.ts packages/core/__tests__/input.spec.ts` -> 74/74 passed. The root vitest config needs the repo-relative path; the package-relative form finds no files.
+- [x] Update `packages/ui/src/UiLayer.tsx` (CSS var `--tn-safe-*` propagation from host/document/viewport + clearer `TN_UI_LAYER_MISSING` message) and add `<SafeArea>` and `<ControlsHint>` in `packages/ui/src/` exported from `packages/ui/src/index.ts`. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/ui-layer.spec.tsx __tests__/safe-area-hints.spec.tsx`
+  - 2026-12-10: `pnpm exec vitest run packages/ui/__tests__/ui-layer.spec.tsx packages/ui/__tests__/safe-area-hints.spec.tsx` -> 13/13 passed; against develop's `UiLayer.tsx` the safe-area and wrap-message tests fail (2/8 red).
 
 ### Phase 2 — Engine-owned LoadingOverlay and TouchControls in `@threenative/ui`
-- [ ] Add `<LoadingOverlay>` and `<TouchControls>` (respecting `data-tn-interactive`, touch availability convention, and named overrides `enabled` / `alwaysShow`) in `packages/ui/src/` with complete `@situation`/`@constraint`/`@example` JSDoc tags on exports in `packages/ui/src/index.ts`. proof: `pnpm --filter @threenative/ui typecheck`
-- [ ] Add unit tests in `packages/ui/__tests__/loading-touch.spec.tsx` covering progress rendering/reveal hiding, touch auto-show/override, stick delta clamping, and button intent/callback emission. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/loading-touch.spec.tsx`
+- [x] Add `<LoadingOverlay>` and `<TouchControls>` (respecting `data-tn-interactive`, touch availability convention, and named overrides `enabled` / `alwaysShow`) in `packages/ui/src/` with complete `@situation`/`@constraint`/`@example` JSDoc tags on exports in `packages/ui/src/index.ts`. proof: `pnpm --filter @threenative/ui typecheck`
+  - 2026-12-10: `pnpm --filter @threenative/ui typecheck` -> exit 0. Touch detection reuses core's `isTouchscreenAvailable`, re-exported on the light `@threenative/core/ui-layer` subpath so the UI bundle does not load core's main entry.
+- [x] Add unit tests in `packages/ui/__tests__/loading-touch.spec.tsx` covering progress rendering/reveal hiding, touch auto-show/override, stick delta clamping, and button intent/callback emission. proof: `pnpm --filter @threenative/ui exec vitest run __tests__/loading-touch.spec.tsx`
+  - 2026-12-10: `pnpm exec vitest run packages/ui/__tests__/loading-touch.spec.tsx` -> 4/4 passed after the clamp test caught a `-0` axis (fixed in `clampStickDelta`); `pnpm exec vitest run packages/ui` -> 40/40.
 
 ### Phase 3 — Manifest sync and starter template adoption
 - [ ] Regenerate capability manifest, docs, and API surface (`pnpm capabilities:sync && pnpm api:surface:sync`). proof: `pnpm capabilities:check && pnpm api:surface:check && pnpm budgets`

@@ -8332,6 +8332,22 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "reads the same platform snapshot as the game; a desktop with a touch panel reports true"
+      ],
+      "example": "if (isTouchscreenAvailable()) showStick();",
+      "importPath": "@threenative/core/ui-layer",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "signature": "export function isTouchscreenAvailable(): boolean { … }",
+      "situations": ["show on-screen touch controls on a phone and hide them on a desktop"],
+      "summary": "Whether the device the UI runs on has a touchscreen, for a UI that shows touch controls only there.",
+      "supersedes": [],
+      "symbol": "isTouchscreenAvailable"
+    },
+    {
+      "aliases": [],
       "constraints": ["prefer game.ui.onIntent, which connects the bridge for you"],
       "example": "onUiIntent(bridge, (intent) => { if (intent === \"restart\") game.goto(\"Play\"); });",
       "importPath": "@threenative/core/ui-layer",
@@ -18934,6 +18950,51 @@
       "symbol": "UEFormatLoader"
     },
     {
+      "aliases": ["virtual joystick", "touch controls"],
+      "constraints": [
+        "shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
+      ],
+      "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function clampStickDelta(dx: number, dy: number, radius: number): { … }",
+      "situations": [
+        "add a virtual joystick and a jump button for phones without writing Three.js touch geometry",
+        "play a desktop game on a touchscreen"
+      ],
+      "summary": "On-screen touch controls: a virtual stick and action buttons that send intents to the game.",
+      "supersedes": [],
+      "symbol": "clampStickDelta"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the game publishes ctx.input.describeBindings(actions) in its state; the UI never reads the InputMap directly"
+      ],
+      "example": "<ControlsHint controls={state.controls} labels={{ move: \"move\", jump: \"jump\" }} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "device=\"gamepad\" or \"touch\" picks that device's labels; labels={{ jump: \"jump the gap\" }} names each verb"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function ControlsHint( { … }",
+      "situations": [
+        "show which keys or pad buttons move, jump or fire, and keep the hint right after a rebind",
+        "show keyboard prompts on a desktop and pad prompts on a console from the same bindings"
+      ],
+      "summary": "Render a one-line control legend from the live input bindings instead of a hardcoded string.",
+      "supersedes": [],
+      "symbol": "ControlsHint"
+    },
+    {
       "aliases": [],
       "constraints": [
         "the Geometry tab captures only on an explicit press; nothing is collected while idle",
@@ -18973,6 +19034,71 @@
       "summary": "Mount a ThreeNative game in a React canvas.",
       "supersedes": [],
       "symbol": "GameCanvas"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "ships layout only; background, color, logo, label and className come from the game",
+        "visible while the loading cover is up or before the first published state; progress reads 0..1"
+      ],
+      "example": "<LoadingOverlay<GameState> background=\"#101418\" color=\"#e8f0ff\" label=\"Loading\" progress={(state) => state.loadProgress} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function LoadingOverlay<TState extends object>( { … }",
+      "situations": [
+        "show a branded loading screen with a progress bar instead of copying a Three.js loading scene",
+        "draw startup progress the game publishes in its state"
+      ],
+      "summary": "Draw a React loading screen over the game while it loads, hidden the moment the game reveals.",
+      "supersedes": [],
+      "symbol": "LoadingOverlay"
+    },
+    {
+      "aliases": ["MarginContainer", "USafeZone"],
+      "constraints": [
+        "reads --tn-safe-top/right/bottom/left, which UiLayer publishes from env(safe-area-inset-*) and the host's data-tn-safe-* attributes on <html>",
+        "lets clicks through (pointer-events: none); a child the player presses sets pointer-events: auto and data-tn-interactive"
+      ],
+      "example": "<UiLayer><SafeArea><Hud /></SafeArea></UiLayer>",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function SafeArea( { … }",
+      "situations": [
+        "a HUD panel is placed under the studio toolbar or a phone notch",
+        "anchor a score, a minimap or a lap panel to the screen corners on every device"
+      ],
+      "summary": "Inset a HUD by the safe area UiLayer publishes, so it clears a notch, a home bar and a host toolbar.",
+      "supersedes": [],
+      "symbol": "SafeArea"
+    },
+    {
+      "aliases": ["virtual joystick", "touch controls"],
+      "constraints": [
+        "shown only when isTouchscreenAvailable() is true; every control carries data-tn-interactive so native hosts route its touches to the UI",
+        "the stick sends its intent with { x, y }, +y up and clamped to the unit circle, and { x: 0, y: 0 } on release; a button sends { pressed }"
+      ],
+      "example": "<TouchControls stick={{ intent: \"move\" }} buttons={[{ intent: \"jump\", label: \"Jump\" }]} />",
+      "importPath": "@threenative/ui",
+      "kind": "function",
+      "overrides": [
+        "alwaysShow shows the controls without a touchscreen; enabled={false} hides them everywhere"
+      ],
+      "package": "@threenative/ui",
+      "requires": ["npm i @threenative/ui"],
+      "signature": "export function TouchControls( { … }",
+      "situations": [
+        "add a virtual joystick and a jump button for phones without writing Three.js touch geometry",
+        "play a desktop game on a touchscreen"
+      ],
+      "summary": "On-screen touch controls: a virtual stick and action buttons that send intents to the game.",
+      "supersedes": [],
+      "symbol": "TouchControls"
     },
     {
       "aliases": [],

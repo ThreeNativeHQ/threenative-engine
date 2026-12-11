@@ -117,6 +117,7 @@
         "@threenative/core/spells#SpellLights": "export class SpellLights { … }",
         "@threenative/core/spells#SpellWorld": "export class SpellWorld implements ICastEnvironment { … }",
         "@threenative/core/ui-layer#connectUiBridge": "export function connectUiBridge(options: IConnectOptions): IUiBridge { … }",
+        "@threenative/core/ui-layer#isTouchscreenAvailable": "export function isTouchscreenAvailable(): boolean { … }",
         "@threenative/core/ui-layer#onUiIntent": "export function onUiIntent( bridge: IUiBridge, listener: (intent: string, payload: unknown) => void, ): () => void { … }",
         "@threenative/core/ui-layer#publishHitRegions": "export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry { … }",
         "@threenative/core/ui-layer#publishUiState": "export function publishUiState<T>( bridge: IUiBridge, store: IPublishableStore<T>, options: IPublishOptions = { … }",
@@ -779,8 +780,13 @@
     "@threenative/ui": {
       "exports": [".", "./package.json"],
       "symbols": {
+        "@threenative/ui#clampStickDelta": "export function clampStickDelta(dx: number, dy: number, radius: number): { … }",
+        "@threenative/ui#ControlsHint": "export function ControlsHint( { … }",
         "@threenative/ui#DebugOverlay": "export function DebugOverlay() { … }",
         "@threenative/ui#GameCanvas": "export function GameCanvas<TState extends Record<string, unknown>, TPhysics>( { … }",
+        "@threenative/ui#LoadingOverlay": "export function LoadingOverlay<TState extends object>( { … }",
+        "@threenative/ui#SafeArea": "export function SafeArea( { … }",
+        "@threenative/ui#TouchControls": "export function TouchControls( { … }",
         "@threenative/ui#UiLayer": "export function UiLayer( { … }",
         "@threenative/ui#useGameState": "export function useGameState<TState extends Record<string, unknown>, TPhysics, TSelected>( game: IGame<TState, TPhysics>, selector: GameSelector<TState, TSelected>, ): TSelected;",
         "@threenative/ui#useUiIntent": "export function useUiIntent(): (intent: string, payload?: unknown) => void { … }",

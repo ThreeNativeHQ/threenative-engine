@@ -82,3 +82,10 @@ export {
   type IHitRegion,
   type IHitRegionRegistry,
 } from "./ui-hit-regions.js";
+/**
+ * Whether the device the UI runs on has a touchscreen, for a UI that shows touch controls only there.
+ * @situation show on-screen touch controls on a phone and hide them on a desktop
+ * @constraint reads the same platform snapshot as the game; a desktop with a touch panel reports true
+ * @example if (isTouchscreenAvailable()) showStick();
+ */
+export { isTouchscreenAvailable } from "./platform.js";
