@@ -1,5 +1,5 @@
 {
-  "recallAtK": 0.9527027027027027,
+  "recallAtK": 0.96,
   "recalledRows": [
     "brief.endless-runner.1",
     "brief.endless-runner.2",
@@ -50,6 +50,7 @@
     "request.tower-defense-game",
     "request.enemy-ai",
     "request.third-person-camera",
+    "request.save-progress",
     "request.spawn-waves",
     "request.pick-up-item",
     "request.multiplayer",
@@ -140,11 +141,13 @@
     "vfx.poison-cloud",
     "vfx.impact-sparks",
     "vfx.portal-vortex",
+    "request.touch-controls",
+    "request.hud-safe-area",
     "vfx.fireflies",
     "vfx.blood-splash"
   ],
-  "rejectHits": 15,
-  "rowCount": 148,
+  "rejectHits": 11,
+  "rowCount": 150,
   "rowIds": [
     "brief.endless-runner.1",
     "brief.endless-runner.2",
@@ -292,11 +295,13 @@
     "vfx.poison-cloud",
     "vfx.impact-sparks",
     "vfx.portal-vortex",
+    "request.touch-controls",
+    "request.hud-safe-area",
     "vfx.fireflies",
     "vfx.blood-splash"
   ],
   "version": 1,
-  "zeroResultRate": 0.033783783783783786,
+  "zeroResultRate": 0.02666666666666667,
   "unresolvedResultRate": 0,
   "notOwnedRows": {
     "request.inventory-system": "inventory",
