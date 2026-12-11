@@ -32,7 +32,7 @@ Space, a click or a tap makes it jump.
     <div id="game"></div>
     <p id="status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach cdn.jsdelivr.net.</p>
     <script type="module">
-      const url = "https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/threenative.mjs";
+      const url = "https://cdn.jsdelivr.net/npm/threenative@0.3.41/dist/threenative.mjs";
       const status = document.getElementById("status");
       // Say which stage failed, on the page, instead of leaving it blank.
       const fail = (stage, error) => {
@@ -104,7 +104,7 @@ Space, a click or a tap makes it jump.
 </html>
 ```
 
-The URL pins `threenative` 0.3.40. A pinned URL never changes, so the browser and the CDN cache
+The URL pins `threenative` 0.3.41. A pinned URL never changes, so the browser and the CDN cache
 it. The `threenative` version is always the `@threenative/core` version that it holds. A URL
 without a version (`threenative/dist/threenative.mjs`) loads the newest release, but jsDelivr tells
 the browser to keep that copy for 7 days, so a visitor can run an older release for up to a week.
@@ -186,7 +186,7 @@ an absolute URL from a server that sends CORS headers.
 
 `threenative.mjs` draws with the Three.js renderer. The same package also ships the full engine as
 a folder: the Wasm engine, its physics, and one entry file per package name that a generated project
-imports. The folder is `https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/engine/`.
+imports. The folder is `https://cdn.jsdelivr.net/npm/threenative@0.3.41/dist/engine/`.
 
 A page uses it through an import map, so the game code is the same code as in a generated project:
 `import { defineGame, Scene } from "@threenative/core"` and `import * as THREE from "three"`.
@@ -204,8 +204,8 @@ The content of `<script type="importmap">`, with two of its names:
 ```json
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/engine/three.mjs",
-    "@threenative/core": "https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/engine/core.mjs"
+    "three": "https://cdn.jsdelivr.net/npm/threenative@0.3.41/dist/engine/three.mjs",
+    "@threenative/core": "https://cdn.jsdelivr.net/npm/threenative@0.3.41/dist/engine/core.mjs"
   }
 }
 ```
