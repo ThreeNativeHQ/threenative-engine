@@ -331,7 +331,21 @@ struct SphereSet {
     std::vector<uint32_t> nonBoneIndices;
     std::vector<uint64_t> cachedBoneVersions;  // the deferredVersion each bone's cachedNodeTrs was read at; 0 = none
     bool allBonesDeferred = false;
+    uint64_t composeRefused = 0;  // hierarchy version (+1) at which composeShiftable last refused this set's group
 };
+
+// Composes `node` and everything under it, as updateWorldMatrix(true, true) does, while each node can take a blind
+// world-Y shift and has a CPU world matrix to measure: false at the first that cannot (a manual matrix, a pivot, a
+// deferred publication, a GPU-joint subtree), leaving the nodes composed before it current, which is harmless.
+bool composeShiftable(Object3D& node, bool root = true) {
+    if (!node.matrixAutoUpdate || !node.matrixWorldAutoUpdate || node.pivot.has_value() ||
+        node.hasDeferredTransformPublication() || node.skipsGpuJointSubtree())
+        return false;
+    node.updateWorldMatrix(root, false);
+    for (Object3D* child : node.children)
+        if (!composeShiftable(*child, false)) return false;
+    return true;
+}
 
 SphereSet& sphereSetOf(Object3D& root) {
     static std::unordered_map<const Object3D*, std::pair<std::weak_ptr<Object3D>, SphereSet>> sets;
@@ -1511,9 +1525,6 @@ void registerObject3D(ClassBinding& b) {
             return minY + biasY;
         };
 
-        const double lowest = measureLowest();
-        if (!std::isfinite(lowest)) return Value::of(std::numeric_limits<double>::quiet_NaN());
-
         // `model`'s chain to the group it hangs under holds still unless the hierarchy or the group changes.
         if (!set.cachedCarriesValid || set.cachedCarriesHierarchy != hv || set.cachedCarriesGroup != &group) {
             bool carries = false;
@@ -1529,6 +1540,26 @@ void registerObject3D(ClassBinding& b) {
             set.cachedCarriesValid = true;
         }
         const bool carries = set.cachedCarriesValue;
+
+        // One compose serves the measure and the shift. A carried CPU rig otherwise composed every bone three
+        // times a tick: the measure's own chain, the shift's local recompose, and the frame's world walk. Here the
+        // subtree composes once, the spheres read the world matrices it wrote, and the shift moves those matrices
+        // without composing them again. A set still to compile, or a group that refuses, takes the measure.
+        bool composed = false;
+        if (enabled && carries && compiledFast && set.composeRefused != hv + 1) {
+            composed = composeShiftable(group);
+            if (!composed) set.composeRefused = hv + 1;
+        }
+        double lowest = std::numeric_limits<double>::infinity();
+        if (composed) {
+            set.cachedPoseValid = false;  // the measure's chain cache did not see this pose
+            for (const auto& [node, r] : set.sphereNodeIndices)
+                lowest = std::min(lowest, set.nodes[node].raw->matrixWorld.elements[13] - r);
+            lowest += biasY;
+        } else {
+            lowest = measureLowest();
+        }
+        if (!std::isfinite(lowest)) return Value::of(std::numeric_limits<double>::quiet_NaN());
 
         const double desired = surfaceY - lowest;
         const bool hasRate = std::isfinite(maxRate) && maxRate >= 0.0;
@@ -1560,7 +1591,7 @@ void registerObject3D(ClassBinding& b) {
         };
 
         if (carries) {
-            if (!group.shiftWorldYInPlace(correction, &model)) applyPositionCorrection();
+            if (!group.shiftWorldYInPlace(correction, &model, composed)) applyPositionCorrection();
             return Value::of(lowest + correction - surfaceY);
         }
 
