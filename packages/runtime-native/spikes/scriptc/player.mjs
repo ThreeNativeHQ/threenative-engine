@@ -13,6 +13,8 @@ function coreEntry(out,packages) {
   const path=join(packages,"core/src",`${name}.ts`);
   return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
  };
+ const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
+ writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
@@ -46,6 +48,7 @@ export function playerEntry(out,game,ffi,frames){
   "@threenative/core":[coreEntry(out,packages)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
+  "player-loop":[join(out,"loop.ts")],
   "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],

@@ -31,7 +31,9 @@ class Input {
     return playerInput(encoder.encode(key));
   }
 }
+export type SceneFrame = (ctx: ICtx, dt: number) => void;
 export class ICtx {
+  constructor(readonly afterPhysics: (callback: (dt: number) => void) => () => void) {}
   readonly assets = new Assets();
   readonly input = new Input();
   scene = new World();
@@ -46,9 +48,13 @@ export class ICtx {
   }
 }
 export class Scene {
+  frame: SceneFrame | undefined;
   constructor(readonly name: string) {}
   async load(_ctx: ICtx): Promise<void> {}
-  enter(_ctx: ICtx): void {}
+  // Scriptw 0.5.1 requires overrides to spell the same return type, including undefined.
+  enter(_ctx: ICtx): SceneFrame | undefined {
+    return undefined;
+  }
   exit(_ctx: ICtx): void {}
   update(_ctx: ICtx, _dt: number): void {}
 }

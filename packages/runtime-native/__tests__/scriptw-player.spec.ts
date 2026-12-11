@@ -21,7 +21,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
 import { qualityPreset as platformer } from "${templates}/platformer/src/render/quality.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
-import { defineGame, Scene, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
+import { defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
@@ -43,7 +43,7 @@ if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePol
 if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
 const physics=rapier();
 class Boot extends Scene {
- override enter(ctx:ICtx):void {
+ override enter(ctx:ICtx):SceneFrame | undefined {
   const world=physics.physics;
   const floor=new Mesh(new BoxGeometry(10,1,10),new MeshBasicMaterial());
   floor.position.y=-0.5;
@@ -80,7 +80,9 @@ class Boot extends Scene {
   if(!hero.grounded || actor.position.x<3.25 || Math.abs(actor.position.y-2.76)>0.02)
     throw new Error("scriptw moving platform mismatch");
   playtest("physics");
+  afterPhysics(ctx,()=>{throw new Error("callback survived scene exit");});
   ctx.goto("play");
+  return undefined;
  }
  override exit(ctx:ICtx):void { playtest("exit"); }
 }
@@ -91,13 +93,24 @@ class Play extends Scene {
   this.size=bytes[1048576]!;
   playtest("loaded");
  }
- override enter(ctx:ICtx):void {
+ override enter(ctx:ICtx):SceneFrame | undefined {
   if(physics.physics.numBodies()!==0)throw new Error("scriptw scene leaked bodies");
   ctx.camera.position.z=4;
   ctx.scene.add(new Mesh(new BoxGeometry(this.size,this.size,this.size),new MeshBasicMaterial({color:0xffffff})));
+  const unsubscribe=afterPhysics(ctx,()=>{throw new Error("removed callback fired");});
+  unsubscribe();
+  const falling=new Group();
+  new RigidBody3D({physics:physics.physics,object:falling,shape:CollisionShape3D.box(1,1,1),mass:1,type:"dynamic"});
+  afterPhysics(ctx,(dt)=>{
+   if(dt===1/60 && falling.position.y<0)playtest("solved");
+  });
+  return (frameCtx,dt)=>{
+   if(falling.position.y!==0)throw new Error("physics ran before frame");
+   if(frameCtx.input.pressed("Space") && dt===1/60 && frameCtx.time>0) playtest("tick");
+  };
  }
- override update(ctx:ICtx,dt:number):void {
-  if(ctx.input.pressed("Space") && dt===1/60 && ctx.time>0) playtest("tick");
+ override update(_ctx:ICtx,_dt:number):void {
+  throw new Error("update called alongside frame");
  }
 }
 const game=defineGame({start:"boot",scenes:[new Boot("boot"),new Play("play")],physics});
@@ -116,7 +129,7 @@ export default game;
         }),
       ).toContain("JS_FREE_OK");
       expect(log).toMatch(
-        /event physics[\s\S]*event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*frame 1 pixels [1-9]\d*/,
+        /event physics[\s\S]*event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 1 pixels [1-9]\d*/,
       );
     } finally {
       rmSync(out, { recursive: true, force: true });
