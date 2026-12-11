@@ -2,9 +2,11 @@
 import {
   Float32BufferAttribute,
   Mesh,
+  NodeMaterial,
   OrthographicCamera,
   BufferGeometry as QuadGeometry,
   type Material as QuadMaterial,
+  RenderTarget,
 } from "./bindings.js";
 
 export type TextureNode = TslNode;
@@ -59,6 +61,44 @@ export class QuadMesh {
     renderer.render(this.mesh, this.camera);
   }
 }
+// Bind the same fullscreen draw and target as three-native/rtt.ts.
+export class RTTNode extends TslNode {
+  readonly isRTTNode = true;
+  constructor(
+    id: number,
+    readonly renderTarget: RenderTarget,
+    readonly _quadMesh: QuadMesh,
+  ) {
+    super(id);
+  }
+  get value() {
+    return this.renderTarget.texture;
+  }
+}
+export function rtt(
+  source: TslNode,
+  width: number | null = null,
+  height: number | null = null,
+  options?: { minFilter?: number; magFilter?: number; type?: number; depthBuffer?: boolean },
+): RTTNode {
+  if ((options?.type !== undefined && options.type !== 1016) || options?.depthBuffer === true)
+    throw new Error("TN_TSL_RTT_OPTION");
+  const minFilter = options?.minFilter ?? 1006;
+  const magFilter = options?.magFilter ?? 1006;
+  const node = tslCall("rtt", 0, [source, width ?? 0, height ?? 0, minFilter, magFilter]);
+  const material = new NodeMaterial();
+  material.fragmentNode = source;
+  const quad = new QuadMesh(material);
+  const target = new RenderTarget(width ?? 1, height ?? 1, {
+    type: 1016,
+    minFilter,
+    magFilter,
+    depthBuffer: options?.depthBuffer,
+  });
+  tslCall("__rtt", node.nodeId, [target, quad.mesh]);
+  return new RTTNode(node.nodeId, target, quad);
+}
+
 export const RendererUtils = defineRendererUtils();
 
 type UniformValue = number | Color | Vector2 | Vector3 | Vector4;

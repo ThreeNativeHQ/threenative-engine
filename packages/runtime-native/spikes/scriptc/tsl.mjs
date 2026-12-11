@@ -153,17 +153,20 @@ export function tslRelease():void {
 }
 ${map(constants, n => `export const ${n} = tslCall("constant:${n}", 0, []);`)}
 ${map(functions, n => `export function ${n}(...args:TslArg[]):TslNode { return tslCall("${n === "saturate" ? "clamp" : n}", 0, args); }`)}
-export function mx_fractal_noise_float(position:TslNode, octaves:number = 3, lacunarity:number = 2, diminish:number = 0.5, amplitude:number = 1):TslNode {
+function noiseScalar(value:number | TslNode):TslNode {
+  return typeof value === "number" ? float(value) : value;
+}
+export function mx_fractal_noise_float(position:TslNode, octaves:number = 3, lacunarity:number | TslNode = 2, diminish:number | TslNode = 0.5, amplitude:number | TslNode = 1):TslNode {
   if (!(octaves >= 0 && octaves <= 16 && Math.floor(octaves) === octaves)) throw new Error("TN_NATIVE_FRACTAL_OCTAVES");
   let p = vec3(position);
   let sum = float(0);
-  let weight = 1;
+  let weight = float(1);
   for (let i = 0; i < octaves; i++) {
-    sum = sum.add(tslCall("mx_noise_float", 0, [p]).mul(weight));
-    p = p.mul(lacunarity);
-    weight *= diminish;
+    sum = sum.add(weight.mul(tslCall("mx_noise_float", 0, [p])));
+    weight = weight.mul(noiseScalar(diminish));
+    p = p.mul(noiseScalar(lacunarity));
   }
-  return sum.mul(amplitude);
+  return sum.mul(noiseScalar(amplitude));
 }
 let nextStorage = 0;
 export class StorageBufferNode<T extends string = string> {
@@ -192,9 +195,6 @@ export function instancedArray<T extends string>(count:number, type:T):StorageBu
   if (size === 0) throw new Error("TN_TSL storage: unsupported type " + type);
   const data = type === "uint" ? new Uint32Array(count) : type === "int" ? new Int32Array(count) : new Float32Array(count * size);
   return new StorageBufferNode(new InstancedBufferAttribute(data, size), type);
-}
-export function rtt(source:TslNode, width:number | null = null, height:number | null = null, options?: {minFilter?:number, magFilter?:number}):TslNode {
-  return tslCall("rtt", 0, [source, width ?? 0, height ?? 0, options?.minFilter ?? 1006, options?.magFilter ?? 1006]);
 }
 export function attribute<T extends string>(name:string, type:T):TslNode { return tslCall("attribute",0,[name,type]); }
 export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Camera):TslNode {

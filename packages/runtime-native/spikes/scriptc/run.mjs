@@ -130,7 +130,7 @@ async function buildWeb(fast) {
   execFileSync("em++", [...flags, "-fwasm-exceptions", ...objects, ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`)),
     "-o", join(out, "engine.js"), "--no-entry", "-sMODULARIZE=1", "-sEXPORT_NAME=createEngine", "-sENVIRONMENT=node", "-sALLOW_MEMORY_GROWTH=1",
     "-sALLOW_TABLE_GROWTH=1", "-sSTACK_SIZE=1MB", `-sEXPORTED_FUNCTIONS=${[...symbols, "_bind_set_dispatcher", "_malloc", "_free"].join(",")}`,
-    "-sEXPORTED_RUNTIME_METHODS=wasmMemory,wasmExports"], { stdio: ["ignore", "ignore", "pipe"] });
+    `-sEXPORTED_RUNTIME_METHODS=wasmMemory,wasmExports${tsl ? ",FS" : ""}`], { stdio: ["ignore", "ignore", "pipe"] });
   const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
   const result = await compile(join(gen, "entry.ts"), {
     outDir: join(out, "wasmgc"), outPath: join(out, "wasmgc/game.wasm"), outputKind: "wasmgc", conditions: ["wasmgc"],

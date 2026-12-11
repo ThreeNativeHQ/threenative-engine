@@ -1,7 +1,7 @@
 // PRD-974 AC-6, arm "wasmgc": the scriptw WasmGC game linked with the engine's Wasm module (built by run.mjs --web) in
 // one shared memory. The engine calls the game's dispatch export through its own function table, wasm to wasm.
 //   node web-host.mjs <dir with engine.js, gen/ffi.json and wasmgc/game.wasm>   (SCRIPTW_SRC names the scriptw checkout)
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,4 +19,10 @@ const slot = table.grow(1);
 table.set(slot, linked.instance.exports.dispatch);
 engine.bind_set_dispatcher(slot);
 await linked.modules[""].main();
+// The shader fixture writes relative paths into Emscripten's in-memory filesystem.
+if (names.includes("script_tsl_set")) {
+  for (const file of Module.FS.readdir("/")) {
+    if (/^[a-zA-Z0-9_-]+\.wgsl$/.test(file)) writeFileSync(join(dir, file), Module.FS.readFile("/" + file));
+  }
+}
 setTimeout(() => process.exit(0), 50);
