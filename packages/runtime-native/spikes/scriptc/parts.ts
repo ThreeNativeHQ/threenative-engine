@@ -1,6 +1,7 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
 class Object3D {
+  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
   parent: Object3D | null = null;
   readonly children: Object3D[] = [];
   add(...objects: Object3D[]): this {
@@ -80,10 +81,39 @@ class BufferGeometry {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
   }
-  readonly attributes = new GeometryAttributes(this);
+  get attributes(): { [name: string]: BufferAttribute } {
+    get(this.handle, "__attributeNames");
+    const attributes: { [name: string]: BufferAttribute } = {};
+    for (const name of resultText().split("\n"))
+      if (name !== "") attributes[name] = this.getAttribute(name);
+    return attributes;
+  }
+  get morphAttributes(): { [name: string]: BufferAttribute[] } {
+    const morphs: { [name: string]: BufferAttribute[] } = {};
+    get(this.handle, "morphAttributes.position");
+    // A map callback here makes scriptw box weak IDs incorrectly on WasmGC.
+    const positions = resultObjects();
+    if (positions.length) {
+      const mapped: BufferAttribute[] = [];
+      for (const id of positions) mapped.push(present(adoptBufferAttribute(id), "morph position"));
+      morphs.position = mapped;
+    }
+    get(this.handle, "morphAttributes.normal");
+    const normals = resultObjects();
+    if (normals.length) {
+      const mapped: BufferAttribute[] = [];
+      for (const id of normals) mapped.push(present(adoptBufferAttribute(id), "morph normal"));
+      morphs.normal = mapped;
+    }
+    return morphs;
+  }
 }
 
 class BufferAttribute {
+  get array(): Float32Array {
+    get(this.handle, "array");
+    return new Float32Array(resultNumbers());
+  }
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
@@ -95,6 +125,13 @@ class BufferAttribute {
 }
 
 class Texture {
+  get image(): { width: number; height: number } {
+    return {
+      width: getNumber(this.handle, "image.width"),
+      height: getNumber(this.handle, "image.height"),
+    };
+  }
+  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
@@ -106,6 +143,11 @@ class Texture {
 }
 
 class Material {
+  // The kit compares the inherited function to Material.prototype before converting a material.
+  onBeforeCompile(): never {
+    throw new Error("TN_NATIVE_UNSUPPORTED_RENDERER_PRIVATE Material.onBeforeCompile");
+  }
+  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
@@ -142,5 +184,60 @@ class RenderTarget {
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
+  }
+}
+
+class Scene {
+  private _background: Color | Texture | null = null;
+  get background(): Color | Texture | null {
+    return this._background;
+  }
+  set background(value: Color | Texture | null) {
+    if (value instanceof Color) {
+      const color = valuesColor.lend(value);
+      pushLent(color);
+      try {
+        set(this.handle, "background");
+      } finally {
+        valuesColor.drop(color);
+      }
+    } else {
+      if (value === null) pushNull();
+      else pushObject(value);
+      set(this.handle, "background");
+    }
+    this._background = value;
+  }
+  private _fog: Fog | FogExp2 | null = null;
+  get fog(): Fog | FogExp2 | null {
+    return this._fog;
+  }
+  set fog(value: Fog | FogExp2 | null) {
+    if (value === null) pushNull();
+    else pushObject(value);
+    set(this.handle, "fog");
+    this._fog = value;
+  }
+}
+
+class MeshStandardNodeMaterial {
+  private _subsurfaceColor: Color | undefined = undefined;
+  get subsurfaceColor(): Color | undefined {
+    return this._subsurfaceColor;
+  }
+  set subsurfaceColor(value: Color | undefined) {
+    if (value === undefined) {
+      pushUndefined();
+      set(this.handle, "subsurfaceColor");
+    } else {
+      const color = valuesColor.lend(value);
+      pushLent(color);
+      try {
+        set(this.handle, "subsurfaceColor");
+      } finally {
+        valuesColor.drop(color);
+      }
+    }
+    this._subsurfaceColor = value;
   }
 }

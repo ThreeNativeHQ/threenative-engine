@@ -19,10 +19,49 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         `
 import { defineGame, Scene, type ICtx } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { rapier } from "@threenative/physics";
-import { BoxGeometry, Mesh, MeshBasicMaterial } from "three";
+import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
+import { BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+const physics=rapier();
 class Boot extends Scene {
- override enter(ctx:ICtx):void { ctx.goto("play"); }
+ override enter(ctx:ICtx):void {
+  const world=physics.physics;
+  const floor=new Mesh(new BoxGeometry(10,1,10),new MeshBasicMaterial());
+  floor.position.y=-0.5;
+  floor.userData.solid=true;
+  ctx.scene.add(floor);
+  buildStaticColliders({physics:world},ctx.scene,{predicate:(node)=>node.userData.solid===true,collisionLayer:1,reachableCeiling:40});
+  const actor=new Group();
+  actor.position.y=1;
+  const hero=new CharacterBody3D({
+    physics:world,object:actor,shape:CollisionShape3D.capsule(0.2,0.3),entity:"hero",
+    autostep:{maxHeight:0.4,minWidth:0.2},snapToGround:0.3,gravity:-36,maxFallSpeed:50,collisionLayer:2,
+  });
+  const block=new Group();
+  block.position.set(-3,3,0);
+  const body=new RigidBody3D({physics:world,object:block,shape:CollisionShape3D.box(1,1,1),mass:1,type:"dynamic"});
+  body.linearVelocity={x:1,y:0,z:0};
+  hero.velocity.x=1;
+  for(let i=0;i<60;i++){hero.moveAndSlide(1/60);physics.update(1/60);}
+  if(!hero.grounded || Math.abs(actor.position.y-0.51)>0.02 || Math.abs(actor.position.x-1)>0.02 || block.position.x<=-3)
+    throw new Error("scriptw physics pose mismatch");
+  const hit=world.directSpaceState.intersectRay({collisionMask:1,from:new Vector3(0,3,0),to:new Vector3(0,-1,0)});
+  if(hit===undefined || Math.abs(hit.distance-3)>0.02)throw new Error("scriptw physics ray mismatch");
+  hero.teleport(new Vector3(3,5,0));
+  body.dispose();
+  if(actor.position.y!==5 || world.numBodies()!==2)throw new Error("scriptw physics body lifetime");
+  const deck=new Group();
+  deck.position.set(3,2,0);
+  new RigidBody3D({object:deck,type:"kinematic",shape:CollisionShape3D.box(2,0.5,2),physics:world});
+  for(let frame=0;frame<90;frame++){
+    if(frame>=60)deck.position.x+=0.01;
+    hero.moveAndSlide(1/60);
+    physics.update(1/60);
+  }
+  if(!hero.grounded || actor.position.x<3.25 || Math.abs(actor.position.y-2.76)>0.02)
+    throw new Error("scriptw moving platform mismatch");
+  playtest("physics");
+  ctx.goto("play");
+ }
  override exit(ctx:ICtx):void { playtest("exit"); }
 }
 class Play extends Scene {
@@ -33,6 +72,7 @@ class Play extends Scene {
   playtest("loaded");
  }
  override enter(ctx:ICtx):void {
+  if(physics.physics.numBodies()!==0)throw new Error("scriptw scene leaked bodies");
   ctx.camera.position.z=4;
   ctx.scene.add(new Mesh(new BoxGeometry(this.size,this.size,this.size),new MeshBasicMaterial({color:0xffffff})));
  }
@@ -40,7 +80,7 @@ class Play extends Scene {
   if(ctx.input.pressed("Space") && dt===1/60 && ctx.time>0) playtest("tick");
  }
 }
-const game=defineGame({start:"boot",scenes:[new Boot("boot"),new Play("play")],physics:rapier(0,-9.81,0)});
+const game=defineGame({start:"boot",scenes:[new Boot("boot"),new Play("play")],physics});
 export default game;
 `,
       );
@@ -56,7 +96,7 @@ export default game;
         }),
       ).toContain("JS_FREE_OK");
       expect(log).toMatch(
-        /event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*frame 1 pixels [1-9]\d*/,
+        /event physics[\s\S]*event exit[\s\S]*event loaded[\s\S]*event tick[\s\S]*frame 1 pixels [1-9]\d*/,
       );
     } finally {
       rmSync(out, { recursive: true, force: true });

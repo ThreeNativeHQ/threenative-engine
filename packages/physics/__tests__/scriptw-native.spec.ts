@@ -27,8 +27,8 @@ it.runIf(compiler)(
     writeFileSync(
       game,
       `
-import { rapier } from "./${relative(out, physicsSource).replace(/\.ts$/, ".js")}";
-const world = rapier(0,-9.81,0);
+import { ScriptwSimulation } from "./${relative(out, physicsSource).replace(/\.ts$/, ".js")}";
+const world = new ScriptwSimulation(0,-9.81,0);
 world.createBody(1,0,0,-0.25,0,6,0.25,6,0);
 world.createBody(0,1,0,3,0,0.4,0,0,1);
 world.createBody(3,2,1,0.5,0,0.2,0.3,0,0);

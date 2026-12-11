@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const catalog = fileURLToPath(new URL("../../../three-native/api/catalog.json", import.meta.url));
 
 export function scriptwCatalog(out, three) {
-  const { reference } = JSON.parse(readFileSync(catalog, "utf8"));
+  const input = JSON.parse(readFileSync(catalog, "utf8"));
+  const { reference, entries } = input;
   if (JSON.parse(readFileSync(join(three, "package.json"), "utf8")).version !== reference.three)
     throw new Error("scriptw needs the catalog's pinned three version");
   appendFileSync(
@@ -17,7 +18,47 @@ export function scriptwCatalog(out, three) {
     join(out, "support.ts"),
     readFileSync(new URL("../../../three-native/src/addons/data-utils.ts", import.meta.url)),
   );
-  return catalog;
+  // three accepts a plain array for Float32BufferAttribute and types getAttribute as non-null.
+  entries.find((e) => e.name === "Float32BufferAttribute").constructor[0].type =
+    "TypedArray | number[]";
+  entries
+    .find((e) => e.name === "BufferGeometry")
+    .methods.find((m) => m.name === "getAttribute").overloads[0].returns = "BufferAttribute";
+  const entry = (name) => entries.find((e) => e.name === name);
+  entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
+  const arg = (name, type = "number", optional = true) => ({ name, type, optional });
+  entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
+  entry("LatheGeometry").constructor = [
+    arg("points", "Vector2[]", false),
+    arg("segments"),
+    arg("phiStart"),
+    arg("phiLength"),
+  ];
+  entry("CatmullRomCurve3").constructor = [
+    arg("points", "Vector3[]", false),
+    arg("closed", "boolean"),
+    arg("curveType", "string"),
+    arg("tension"),
+  ];
+  entry("BufferGeometry").methods.find(
+    (m) => m.name === "setFromPoints",
+  ).overloads[0].parameters[0].type = "Vector3[]";
+  entry("Box3").methods.find((m) => m.name === "expandByPoint").overloads[0].parameters[0].type =
+    "Vector3";
+  entry("ExtrudeGeometry").constructor = [arg("shape", "Shape"), arg("options", "number[]")];
+  entry("RenderTarget").constructor = [arg("width"), arg("height"), arg("options", "number[]")];
+  const path = join(out, "catalog.json");
+  writeFileSync(path, JSON.stringify(input));
+  const support = join(out, "support.ts");
+  const toArray = "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0)";
+  writeFileSync(
+    support,
+    readFileSync(support, "utf8").replaceAll(
+      toArray,
+      `toArray(): number[];\n  toArray(array: number[] | Float32Array | Float64Array, offset?: number): number[] | Float32Array | Float64Array;\n  ${toArray}`,
+    ),
+  );
+  return path;
 }
 
 // Native scriptw currently targets Linux x64. Reuse the primary checkout's staged Skia in a worktree.
@@ -59,4 +100,106 @@ export function buildCanvas(runtime, gen, ffi) {
     );
     return object;
   });
+}
+
+// scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
+// and expose the record and material-array overloads on the generated consumer.
+export function finishCatalog(gen) {
+  const path = join(gen, "bindings.ts");
+  let source = readFileSync(path, "utf8");
+  function section(start, stop, edit) {
+    const i = source.indexOf(start);
+    const j = source.indexOf(stop, i + start.length);
+    if (i < 0 || j < 0) throw new Error(`Missing scriptw binding ${start}`);
+    const before = source.slice(i, j);
+    const after = edit(before);
+    if (before === after) throw new Error(`Unexpected scriptw binding ${start}`);
+    source = source.slice(0, i) + after + source.slice(j);
+  }
+  for (const [name, fields, count] of [
+    [
+      "ExtrudeGeometry",
+      [
+        "curveSegments",
+        "steps",
+        "depth",
+        "bevelEnabled",
+        "bevelThickness",
+        "bevelSize",
+        "bevelOffset",
+        "bevelSegments",
+      ],
+      1,
+    ],
+    [
+      "RenderTarget",
+      [
+        "type",
+        "minFilter",
+        "magFilter",
+        "format",
+        "wrapS",
+        "wrapT",
+        "generateMipmaps",
+        "depth",
+        "count",
+        "depthBuffer",
+        "stencilBuffer",
+      ],
+      2,
+    ],
+  ]) {
+    const flag = (key) =>
+      ["bevelEnabled", "depthBuffer", "stencilBuffer", "generateMipmaps"].includes(key);
+    const type =
+      `{${fields.map((key) => `${key}?: ${flag(key) ? "boolean" : "number"}`).join("; ")}}`;
+    const push =
+      `let argc=${count};\n  ${fields
+        .map(
+          (key) =>
+            `if(options?.${key} !== undefined) { pushText("${key}"); ${flag(key) ? "pushBool" : "pushNumber"}(options.${key}); argc+=2; }`,
+        )
+        .join("\n  ")}`;
+    section(`function make${name}(`, "\n}\n\n", (block) =>
+      block
+        .replaceAll("options?: number[]", `options?: ${type}`)
+        .replace("pushNumbers(options);", push)
+        .replace(/return construct\((\d+), \d+\);/, "return construct($1, argc);"),
+    );
+  }
+  section("function makeMesh(", "\n}\n\n", (block) =>
+    block
+      .replace("material?: Material", "material?: Material | Material[]")
+      .replace(
+        "TMaterial extends Material = Material",
+        "TMaterial extends Material | Material[] = Material | Material[]",
+      )
+      .replace("private _material: Material | null", "private _material: TMaterial | null")
+      .replace(
+        "function makeMesh(",
+        "function pushMeshMaterial(value:Material | Material[] | undefined):void { if (Array.isArray(value)) pushMaterials(value); else pushObject(value); }\nfunction makeMesh(",
+      )
+      .replace(
+        "this._material = adoptMaterial(resultObject());",
+        "this._material = adoptMaterial(resultObject()) as TMaterial;",
+      )
+      .replace(
+        "constructor(geometry?: TGeometry, material?: TMaterial, made?: Handle)",
+        "constructor(geometry?: BufferGeometry, material?: Material | Material[], made?: Handle)",
+      )
+      .replace(
+        "if (material !== undefined) this._material = material;",
+        "if (material !== undefined) this._material = material as TMaterial;",
+      )
+      .replace("pushObject(material);", "pushMeshMaterial(material);")
+      .replace(
+        "set material(value: TMaterial) { pushObject(value);",
+        "set material(value: TMaterial) { pushMeshMaterial(value);",
+      ),
+  );
+  source = source.replaceAll(
+    "get normalScale(): Vector2 {",
+    "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
+  );
+  writeFileSync(path, `import { pushMaterials } from "./support.js";\n${source}`);
 }

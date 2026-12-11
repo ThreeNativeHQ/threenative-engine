@@ -13,6 +13,7 @@
   "diagnostic": "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
   "declarations": "three",
   "support": "(set by run.mjs)",
+  "generics": { "Mesh": ["geometry", "material"] },
   "values": {
     "Vector2": {
       "components": ["x", "y"]

@@ -2,7 +2,7 @@ import {writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {buildHost} from "./host.mjs";
-import {buildPhysics,physicsSource} from "./physics.mjs";
+import {buildPhysics,physicsEntry} from "./physics.mjs";
 import {buildRenderer} from "./render.mjs";
 
 export function playerEntry(out,game,ffi,frames){
@@ -12,7 +12,7 @@ export function playerEntry(out,game,ffi,frames){
  const paths={
   "@threenative/core":[core],
   "@threenative/core/playtest":[core],
-  "@threenative/physics":[physicsSource],
+  "@threenative/physics":[physicsEntry(out)],
   "three/addons/utils/BufferGeometryUtils.js":[join(addons,"buffer-geometry-utils.ts")],
   "three/addons/geometries/DecalGeometry.js":[join(addons,"decal-geometry.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],

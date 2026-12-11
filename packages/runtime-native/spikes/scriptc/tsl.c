@@ -100,12 +100,13 @@ double script_tsl_set(double object, const uint8_t* path, size_t length, double 
                    &d);
 }
 
-double script_tsl_uniform(double id, double value) {
-    if (!valid_id(id))
+double script_tsl_uniform(double id, uint32_t count, double x, double y, double z, double w) {
+    const double lanes[] = {x, y, z, w};
+    if (count == 0 || count > 4 || !valid_id(id))
         return 0;
     uint64_t node = (uint64_t)id;
     tn_diagnostic_t d = {0};
-    return checked(tn_tsl_set_uniform(tn_context(), &node, &value, 1, &d), &d);
+    return checked(tn_tsl_set_uniform(tn_context(), &node, lanes, count, &d), &d);
 }
 
 double script_tsl_release(double id) {
@@ -113,4 +114,50 @@ double script_tsl_release(double id) {
         return 0;
     tn_diagnostic_t d = {0};
     return checked(tn_tsl_release(tn_context(), (uint64_t)id, &d), &d);
+}
+
+/* The generator cannot return records. Copy the three Vector3 handle arrays before the next
+ * ABI call invalidates the borrowed record, then return their lanes and release every handle. */
+double script_tsl_frames(double id, uint32_t closed, uint8_t* bytes, size_t size) {
+    size_t stride = 9 * sizeof(double);
+    if (!valid_id(id) || size % stride || size / stride < 2)
+        return 0;
+    size_t count = size / stride;
+    tn_handle_t* handles = calloc(3 * count, sizeof(*handles));
+    if (!handles)
+        return 0;
+    tn_diagnostic_t d = {0};
+    tn_value_t args[] = {{.kind = TN_VALUE_NUMBER, .number = (double)(count - 1)},
+                         {.kind = TN_VALUE_BOOL, .boolean = closed}};
+    tn_value_t result = {0};
+    int ok = checked(tn_invoke(bind_handle(id), "computeFrenetFrames", args, 2, &result, &d), &d);
+    if (!ok || result.kind != TN_VALUE_RECORD || result.count != 3) {
+        free(handles);
+        return 0;
+    }
+    const char* keys[] = {"tangents", "normals", "binormals"};
+    for (size_t i = 0; i < 3; i++) {
+        const tn_value_t* key = &result.values[i * 2];
+        const tn_value_t* list = key + 1;
+        size_t j = 0;
+        while (j < 3 && (strlen(keys[j]) != key->count || memcmp(keys[j], key->text, key->count)))
+            j++;
+        if (j == 3 || list->kind != TN_VALUE_ARRAY || list->count != count) {
+            ok = 0;
+            continue;
+        }
+        for (size_t k = 0; k < count; k++)
+            handles[j * count + k] = list->values[k].handle;
+    }
+    for (size_t i = 0; i < 3 * count; i++) {
+        if (!checked(tn_invoke(handles[i], "toArray", NULL, 0, &result, &d), &d) || result.kind != TN_VALUE_NUMBERS ||
+            result.count != 3)
+            ok = 0;
+        else
+            memcpy(bytes + i * 3 * sizeof(double), result.numbers, 3 * sizeof(double));
+        if (!checked(tn_object_release(handles[i], &d), &d))
+            ok = 0;
+    }
+    free(handles);
+    return ok;
 }

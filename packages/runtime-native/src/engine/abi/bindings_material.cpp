@@ -1250,8 +1250,9 @@ void registerTextureBindings(Registry& classes) {
         uint16_t format = kTextureRGBAFormat;
         uint32_t count = 1, layers = 1;
         bool generateMipmaps = false;
-        if (a.size() > 2 && a[2].kind == Value::Kind::Record)
-            for (const auto& [key, value] : a[2].fields) {
+        const Value options = constructorOptions(a, 2);
+        if (options.kind == Value::Kind::Record)
+            for (const auto& [key, value] : options.fields) {
                 if (key == "minFilter" || key == "magFilter") {
                     // Only an array target keeps a mip chain, so the mip filters wait for `depth` below.
                     const auto filter = static_cast<uint16_t>(number(value));

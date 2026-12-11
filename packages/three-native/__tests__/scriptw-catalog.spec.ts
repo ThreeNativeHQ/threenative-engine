@@ -114,7 +114,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
     try {
       const fixture = join(out, "catalog.ts");
       const game = `
-import { AnimationClip, AnimationMixer, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture } from "three";
+import { AnimationClip, AnimationMixer, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, Shape, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType } from "three";
 const geometry = new BoxGeometry();
 const position = geometry.attributes.position!;
 const half = [1.75, -0.75].map(DataUtils.toHalfFloat);
@@ -122,6 +122,29 @@ const before = position.version;
 position.needsUpdate = false;
 position.needsUpdate = true;
 const texture = new DataTexture(new Uint8Array([10,20,30,255]),1,1);
+const scene = new Scene();
+scene.background = new Color(1,0,0);
+scene.background = texture;
+const fog = new FogExp2(0x123456, 0.1);
+scene.fog = fog;
+scene.userData.solid = true;
+scene.userData.speed = 7;
+const material = new MeshBasicMaterial();
+console.log(\`fields \${scene.background === texture} \${scene.fog === fog} \${texture.image.width} \${texture.image.height} \${scene.userData.solid === true} \${scene.userData.speed === 7} \${material.onBeforeCompile === Material.prototype.onBeforeCompile}\`);
+scene.background = null;
+scene.fog = null;
+const shape = new Shape();
+shape.moveTo(0,0);
+shape.lineTo(1,0);
+shape.lineTo(0,1);
+shape.closePath();
+const prism = new ExtrudeGeometry(shape, {depth: 2, bevelEnabled: false});
+const spin = new LatheGeometry([new Vector2(1,0),new Vector2(1,1)],8);
+const target = new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
+const many = new Mesh(geometry,[material, new MeshBasicMaterial()]);
+const slots = many.material;
+const attr = new Float32BufferAttribute([0,1,2,3],2);
+console.log(\`geometry \${prism.getAttribute("position").count} \${spin.getAttribute("position").count} \${target.texture.type} \${Array.isArray(slots) ? slots.length : 0} \${attr.count} \${attr.array[3]} \${geometry.morphAttributes.position === undefined}\`);
 const initial = texture.version;
 texture.needsUpdate = true;
 texture.needsUpdate = false;
@@ -170,7 +193,7 @@ console.log(\`catalog \${half[0]} \${half[1]} \${position.count} \${geometry.att
         [join(spike, "run.mjs"), "--fixture", fixture],
         { env: { ...process.env, SPIKE_OUT: out }, encoding: "utf8" },
       );
-      expect(result.trim().split("\n")).toContain(reference);
+      expect(result.trim().split("\n")).toEqual(expect.arrayContaining(reference.split("\n")));
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

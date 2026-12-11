@@ -35,6 +35,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
     "script_tsl_set",
     "script_tsl_uniform",
     "script_tsl_release",
+    "script_tsl_frames",
   ]);
 });
 
@@ -98,15 +99,30 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         fixture,
         `
-import { Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
+import { CatmullRomCurve3, Path, Shape, QuadMesh, Vector3, Color, Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
 import { ${required.join(", ")}, traa, tslSet, tslCompile, tslRelease, tslUpdateReferences } from "three/tsl";
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 const material = new MeshBasicNodeMaterial();
+const quad = new QuadMesh(material);
+if (quad.mesh.geometry.attributes.position?.count !== 3) throw new Error("bad fullscreen triangle");
+const shape = new Shape();
+shape.holes.push(new Path());
+if (shape.holes.length !== 1) throw new Error("lost arch");
+const curve = new CatmullRomCurve3([new Vector3(0,0,0), new Vector3(0,1,0),new Vector3(0,2,0)]);
+const basis = curve.computeFrenetFrames(3, false);
+if (basis.normals.length !== 4 || basis.tangents[0]!.y !== 1 || Math.abs(basis.normals[1]!.dot(basis.binormals[1]!)) > 0.0001) throw new Error("bad curve frame");
 const clock = uniform(0);
 clock.value = 0.5;
 const rgb = vec4(uv(), clock.mul(2), 1);
 material.colorNode = rgb;
 tslCompile(material, ${JSON.stringify(shader)});
+const density = uniform(0);
+density.onRenderUpdate(() => { density.value = 0.4; });
+const sunDirection = uniform(new Vector3());
+sunDirection.value.set(0, 1, 0);
+const sky = uniform(new Color()).onRenderUpdate(() => new Color(0xff0000));
+tslUpdateReferences();
+if (density.value !== 0.4 || sky.value.g !== 0) throw new Error("missed uniform update");
 instancedArray(4, "vec3").toAttribute();
 const counter = instancedArray(2, "uint").toAtomic();
 Fn(() => {

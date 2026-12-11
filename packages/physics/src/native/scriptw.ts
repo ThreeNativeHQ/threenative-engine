@@ -6,20 +6,52 @@ declare function physicsBody(
   id: number,
   type: number,
   shape: number,
+  data: Uint8Array,
+  vertices: Uint8Array,
+  indices: Uint8Array,
+): boolean;
+declare function physicsTeleport(
+  world: bigint,
+  id: number,
   x: number,
   y: number,
   z: number,
-  sx: number,
-  sy: number,
-  sz: number,
-  mass: number,
 ): boolean;
+declare function physicsVelocity(
+  world: bigint,
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+): number;
+declare function physicsRemove(world: bigint, id: number): boolean;
+declare function physicsRay(
+  world: bigint,
+  x: number,
+  y: number,
+  z: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  mask: number,
+  inside: boolean,
+  out: Uint8Array,
+): number;
 declare function physicsCharacter(
   world: bigint,
   id: number,
   offset: number,
   slope: number,
+  autostep: boolean,
+  height: number,
+  width: number,
+  dynamic: boolean,
+  snap: boolean,
+  distance: number,
+  layers: number,
+  pushes: boolean,
 ): boolean;
+declare function physicsDrain(world: bigint, events: Uint8Array): number;
 declare function physicsStep(world: bigint, dt: number, input: Uint8Array): boolean;
 declare function physicsTransforms(world: bigint, out: Uint8Array): number;
 declare function physicsCharacters(world: bigint, out: Uint8Array): number;
@@ -35,15 +67,44 @@ function count(n: number): number {
   return n;
 }
 
+interface IVector {
+  x: number;
+  y: number;
+  z: number;
+}
+interface IRotation extends IVector {
+  w: number;
+}
+interface IAutoStep {
+  maxHeight: number;
+  minWidth: number;
+  includeDynamicBodies: boolean;
+}
+interface IRay {
+  from: IVector;
+  to: IVector;
+  collisionMask?: number;
+  hitFromInside?: boolean;
+}
+interface IRayHit {
+  position: IVector;
+  normal: IVector;
+  distance: number;
+}
+const empty = new Uint8Array(0);
 export class ScriptwSimulation {
   private world: bigint;
   private nextId = 0;
+  private eventBytes = new Uint8Array(64 * 4 * 4);
+  private validId(id: number): boolean {
+    return Number.isInteger(id) && id >= 0 && id < this.nextId;
+  }
   constructor(x: number, y: number, z: number) {
     this.world = physicsCreate(x, y, z);
     if (this.world === 0n) throw new Error("TN_NATIVE_PHYSICS_INVALID: gravity or Rapier version");
   }
 
-  // Types 0…3 are dynamic, fixed, kinematic and character. Shapes 0…2 are box (half extents), sphere (radius) and capsule (half-height, radius).
+  // Types 0…3 are dynamic, fixed, kinematic and character. Shapes 0…3 are box (half extents), sphere (radius), capsule (half-height, radius) and trimesh.
   createBody(
     type: number,
     shape: number,
@@ -54,6 +115,13 @@ export class ScriptwSimulation {
     sy: number,
     sz: number,
     mass: number,
+    rotation: IRotation = { x: 0, y: 0, z: 0, w: 1 },
+    layer = 1,
+    mask = 65535,
+    ccd = false,
+    sensor = false,
+    vertices?: Float32Array,
+    indices?: Uint32Array,
   ): number {
     const id = this.nextId;
     if (
@@ -63,27 +131,133 @@ export class ScriptwSimulation {
       type < 0 ||
       type > 3 ||
       shape < 0 ||
-      shape > 2 ||
-      !physicsBody(this.world, id, type, shape, x, y, z, sx, sy, sz, mass)
+      shape > 3 ||
+      !Number.isInteger(layer) ||
+      layer < 0 ||
+      layer > 65535 ||
+      !Number.isInteger(mask) ||
+      mask < 0 ||
+      mask > 65535 ||
+      (shape === 3 && (vertices === undefined || indices === undefined)) ||
+      !physicsBody(
+        this.world,
+        id,
+        type,
+        shape,
+        new Uint8Array(
+          new Float32Array([
+            x,
+            y,
+            z,
+            sx,
+            sy,
+            sz,
+            mass,
+            rotation.x,
+            rotation.y,
+            rotation.z,
+            rotation.w,
+            layer,
+            mask,
+            ccd ? 1 : 0,
+            sensor ? 1 : 0,
+          ]).buffer,
+        ),
+        vertices === undefined
+          ? empty
+          : new Uint8Array(vertices.buffer, vertices.byteOffset, vertices.byteLength),
+        indices === undefined
+          ? empty
+          : new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength),
+      )
     )
       throw new Error("TN_NATIVE_PHYSICS_INVALID: body");
     this.nextId++;
     return id;
   }
-  configureCharacter(id: number, offset: number, slope: number): void {
+  configureCharacter(
+    id: number,
+    offset: number,
+    slope: number,
+    autostep?: IAutoStep,
+    snap?: number,
+    layers = 0,
+    pushes = false,
+  ): void {
     if (
-      !Number.isInteger(id) ||
-      id < 0 ||
-      id >= this.nextId ||
-      !physicsCharacter(this.world, id, offset, slope)
+      !this.validId(id) ||
+      !Number.isInteger(layers) ||
+      layers < 0 ||
+      layers > 65535 ||
+      !physicsCharacter(
+        this.world,
+        id,
+        offset,
+        slope,
+        autostep !== undefined,
+        autostep?.maxHeight ?? 0,
+        autostep?.minWidth ?? 0,
+        autostep?.includeDynamicBodies ?? false,
+        snap !== undefined,
+        snap ?? 0,
+        layers,
+        pushes,
+      )
     )
       throw new Error("TN_NATIVE_PHYSICS_INVALID: character");
+  }
+  setBodyTransform(id: number, p: IVector): void {
+    if (!this.validId(id) || !physicsTeleport(this.world, id, p.x, p.y, p.z))
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: teleport");
+  }
+  setBodyLinearVelocity(id: number, v: IVector): void {
+    if (!this.validId(id) || physicsVelocity(this.world, id, v.x, v.y, v.z) !== 1)
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: velocity");
+  }
+  removeBody(id: number): void {
+    if (!this.validId(id) || !physicsRemove(this.world, id))
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: remove");
+  }
+  intersectRay(query: IRay): IRayHit | undefined {
+    const a = query.from;
+    const b = query.to;
+    const mask = query.collisionMask ?? 65535;
+    if (!Number.isInteger(mask) || mask < 0 || mask > 65535)
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: ray mask");
+    const out = new Float32Array(8);
+    const hit = physicsRay(
+      this.world,
+      a.x,
+      a.y,
+      a.z,
+      b.x,
+      b.y,
+      b.z,
+      mask,
+      query.hitFromInside ?? false,
+      new Uint8Array(out.buffer),
+    );
+    if (hit < 0) throw new Error("TN_NATIVE_PHYSICS_INVALID: ray");
+    if (!hit) return undefined;
+    return {
+      position: { x: out[1] as number, y: out[2] as number, z: out[3] as number },
+      normal: { x: out[4] as number, y: out[5] as number, z: out[6] as number },
+      distance: out[7] as number,
+    };
   }
   step(dt: number, input: Float32Array): void {
     if (
       !physicsStep(this.world, dt, new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
     )
       throw new Error("TN_NATIVE_PHYSICS_INVALID: step");
+  }
+  // This player exposes contact queries. Drain unused transition notifications each step.
+  drainEvents(): void {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (physicsDrain(this.world, this.eventBytes) >= 0) return;
+      this.eventBytes = new Uint8Array(this.eventBytes.length * 2);
+    }
+    throw new Error("TN_NATIVE_PHYSICS_INVALID: collision event capacity");
   }
   readVisibleTransforms(out: Float32Array): number {
     return count(
@@ -96,8 +270,7 @@ export class ScriptwSimulation {
     );
   }
   readContacts(target: number, ids: Uint32Array, out: Float32Array): number {
-    if (!Number.isInteger(target) || target < 0 || target >= this.nextId)
-      throw new Error("TN_NATIVE_PHYSICS_INVALID: contact target");
+    if (!this.validId(target)) throw new Error("TN_NATIVE_PHYSICS_INVALID: contact target");
     return count(
       physicsContacts(
         this.world,
@@ -111,8 +284,4 @@ export class ScriptwSimulation {
     if (this.world !== 0n) physicsDestroy(this.world);
     this.world = 0n;
   }
-}
-
-export function rapier(x: number, y: number, z: number): ScriptwSimulation {
-  return new ScriptwSimulation(x, y, z);
 }

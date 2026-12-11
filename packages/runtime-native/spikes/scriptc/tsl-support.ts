@@ -1,0 +1,153 @@
+// Appended to the math and graph bindings. The player and WasmGC build share the same surface.
+import {
+  Float32BufferAttribute,
+  Mesh,
+  OrthographicCamera,
+  BufferGeometry as QuadGeometry,
+  type Material as QuadMaterial,
+} from "./bindings.js";
+
+export type TextureNode = TslNode;
+export const NodeUpdateType = { NONE: "none", FRAME: "frame", RENDER: "render", OBJECT: "object" };
+
+interface IQuadRenderer extends IRendererStateSurface {
+  render(mesh: Mesh, camera: Camera): void;
+}
+export interface NodeFrame {
+  camera: Camera | null;
+  scene: Scene | null;
+  renderer: IQuadRenderer | null;
+  frameId: number;
+  renderId: number;
+}
+export class NodeBuilder {
+  private properties = new Map<Node, object>();
+  getNodeProperties(node: Node): object {
+    let entries = this.properties.get(node);
+    if (entries === undefined) {
+      entries = {};
+      this.properties.set(node, entries);
+    }
+    return entries;
+  }
+}
+
+// Same full-screen triangle and camera as three-native/quad-mesh.ts. Bindings import this
+// file before Mesh is initialized, so construct the mesh at first use.
+export class QuadMesh {
+  readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly mesh: Mesh<QuadGeometry, QuadMaterial>;
+  constructor(material: QuadMaterial) {
+    const geometry = new QuadGeometry();
+    geometry.setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array([-1, 3, 0, -1, -1, 0, 3, -1, 0]), 3),
+    );
+    geometry.setAttribute(
+      "uv",
+      new Float32BufferAttribute(new Float32Array([0, -1, 0, 1, 2, 1]), 2),
+    );
+    this.mesh = new Mesh(geometry, material);
+  }
+  get material(): QuadMaterial {
+    return this.mesh.material;
+  }
+  set material(material: QuadMaterial) {
+    this.mesh.material = material;
+  }
+  render(renderer: IQuadRenderer): void {
+    renderer.render(this.mesh, this.camera);
+  }
+}
+export const RendererUtils = defineRendererUtils();
+
+type UniformValue = number | Color | Vector2 | Vector3 | Vector4;
+type UniformUpdate<V> = (frame: NodeFrame) => V | undefined;
+const uniformUpdates: ((frame: NodeFrame) => void)[] = [];
+export class UniformNode<Kind extends string, V> extends TslNode {
+  private update: UniformUpdate<V> | null = null;
+  constructor(
+    id: number,
+    private current: V,
+  ) {
+    super(id);
+    uniformUpdates.push((frame) => {
+      if (this.update !== null) {
+        const next = this.update(frame);
+        if (next !== undefined) this.value = next;
+      }
+      // Math values can be mutated in place between frames.
+      if (typeof this.current !== "number") this.value = this.current;
+    });
+  }
+  onRenderUpdate(callback: UniformUpdate<V>): this {
+    this.update = callback;
+    return this;
+  }
+  get value(): V {
+    return this.current;
+  }
+  set value(v: V) {
+    writeUniform(this.nodeId, v as UniformValue);
+    this.current = v;
+  }
+}
+function writeUniform(id: number, v: UniformValue): void {
+  let ok = 0;
+  if (typeof v === "number") ok = scriptTslUniform(id, 1, v, 0, 0, 0);
+  else if (v instanceof Color) ok = scriptTslUniform(id, 3, v.r, v.g, v.b, 0);
+  else if (v instanceof Vector2) ok = scriptTslUniform(id, 2, v.x, v.y, 0, 0);
+  else if (v instanceof Vector3) ok = scriptTslUniform(id, 3, v.x, v.y, v.z, 0);
+  else if (v instanceof Vector4) ok = scriptTslUniform(id, 4, v.x, v.y, v.z, v.w);
+  if (!ok) throw new Error("TN_TSL_UNIFORM");
+}
+export function uniform<V>(value: V, type?: string): UniformNode<string, V> {
+  return new UniformNode(makeUniform(value as UniformValue, type).nodeId, value);
+}
+function makeUniform(value: UniformValue, type?: string): TslNode {
+  let input: number | TslNode;
+  if (typeof value === "number") input = value;
+  else if (value instanceof Color) input = vec3(value.r, value.g, value.b);
+  else if (value instanceof Vector2) input = vec2(value.x, value.y);
+  else if (value instanceof Vector3) input = vec3(value.x, value.y, value.z);
+  else if (value instanceof Vector4) input = vec4(value.x, value.y, value.z, value.w);
+  else throw new Error("TN_TSL_UNIFORM_TYPE");
+  return tslCall("uniform", 0, type === undefined ? [input] : [input, type]);
+}
+
+import type { Path } from "./bindings.js";
+declare function scriptTslFrames(id: number, closed: number, output: Uint8Array): number;
+
+export class ShapeHoles {
+  constructor(
+    private readonly read: () => number[],
+    private readonly write: () => void,
+  ) {}
+  get length(): number {
+    return this.read().length;
+  }
+  push(path: Path): number {
+    const all = this.read();
+    all.push(path.handle.id);
+    pushAllLent(all.map((id) => new Lent(id, 0, null)));
+    this.write();
+    return all.length;
+  }
+}
+
+export function curveFrames(id: number, segments: number, closed: boolean) {
+  if (!(Number.isSafeInteger(segments) && segments > 0)) throw new Error("TN_CURVE_SEGMENTS");
+  const count = segments + 1;
+  const lanes = new Float64Array(9 * count);
+  if (!scriptTslFrames(id, closed ? 1 : 0, new Uint8Array(lanes.buffer)))
+    throw new Error("TN_CURVE_FRAMES");
+  const vectors = (group: number) => {
+    const out: Vector3[] = [];
+    for (let i = 0; i < count; i++) {
+      const at = 3 * (group * count + i);
+      out.push(new Vector3(lanes[at], lanes[at + 1], lanes[at + 2]));
+    }
+    return out;
+  };
+  return { tangents: vectors(0), normals: vectors(1), binormals: vectors(2) };
+}

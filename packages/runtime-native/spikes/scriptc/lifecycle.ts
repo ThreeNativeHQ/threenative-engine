@@ -1,4 +1,4 @@
-import type { ScriptwSimulation } from "@threenative/physics";
+import type { PhysicsPlugin } from "@threenative/physics";
 import { type PerspectiveCamera, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { ICtx, type Scene } from "../../../core/src/scriptw.js";
@@ -6,7 +6,7 @@ export { ICtx, Scene, playtest } from "../../../core/src/scriptw.js";
 interface IGame {
   start: string;
   scenes: Scene[];
-  physics: ScriptwSimulation;
+  physics: PhysicsPlugin;
 }
 export function defineGame(game: IGame): IGame {
   return game;
@@ -16,7 +16,10 @@ async function enterScene(game: IGame, ctx: ICtx, current: Scene | null): Promis
   let transitions = 0;
   while (ctx.next !== "") {
     if (++transitions > game.scenes.length) throw new Error("TN_PLAYER_TRANSITION_CYCLE");
-    if (active !== null) active.exit(ctx);
+    if (active !== null) {
+      active.exit(ctx);
+      game.physics.exit();
+    }
     const name = ctx.next;
     ctx.next = "";
     active = null;
@@ -36,21 +39,23 @@ export async function runGame(
 ): Promise<void> {
   const ctx = new ICtx();
   const dt = 1 / 60;
-  const transforms = new Float32Array(0);
   let active: Scene | null = null;
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     active = await enterScene(game, ctx, active);
     ctx.tick();
     active.update(ctx, dt);
-    game.physics.step(dt, transforms);
+    game.physics.update(dt);
     ctx.scene.updateMatrixWorld();
-    tslUpdateReferences();
+    tslUpdateReferences(ctx.camera, ctx.scene, frame);
     const pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     console.log(`frame ${frame} pixels ${pixels}`);
   }
-  if (active !== null) active.exit(ctx);
+  if (active !== null) {
+    active.exit(ctx);
+    game.physics.exit();
+  }
   game.physics.dispose();
   tslRelease();
 }

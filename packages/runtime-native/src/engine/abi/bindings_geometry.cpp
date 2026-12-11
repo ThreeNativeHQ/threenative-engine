@@ -1808,7 +1808,7 @@ void registerGeometryBindings(Registry& classes) {
     extrude.ctor = [](const Args& a, Store& store) {
         bool asArray = false;
         const auto shapes = shapesArg(a, store, asArray, {{0.5, 0.5}, {-0.5, 0.5}, {-0.5, -0.5}, {0.5, -0.5}});
-        return std::static_pointer_cast<void>(makeExtrudeGeometry(shapes, extrudeOptions(a.size() > 1 ? a.at(1) : Value::undefined())));
+        return std::static_pointer_cast<void>(makeExtrudeGeometry(shapes, extrudeOptions(constructorOptions(a, 1))));
     };
     ClassBinding& tube = classes["TubeGeometry"];
     registerBufferGeometry(tube);

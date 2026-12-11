@@ -6,12 +6,13 @@
 //
 //   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
 //   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
+//   node --experimental-wasm-rab-integration run.mjs --web --player <src/game.ts> [--host-render] [--ticks --runs 3]
 //   node run.mjs --churn [--fast]
 //   node run.mjs --web [--runs 3]   (also TN_WASM_LIBS: an Emscripten build of the engine, preset wasm-threads, with the
 //                                    tn-native-engine-abi-module target built; emcc on PATH)
 //
 // --fast turns on the generator's numbered calls and leased Object3D transforms.
-import { buildCanvas, scriptwCatalog } from "./catalog.mjs";
+import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -59,6 +60,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
   };
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
   execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
+  finishCatalog(gen);
 }
 
 async function buildScriptw(fast, churn) {
@@ -167,7 +169,13 @@ if (args.includes("--churn")) {
   process.exit(ok ? 0 : 1);
 }
 if (args.includes("--web")) {
-  if (player) throw new Error("--player requires the native host");
+  if (player) {
+    const kit=await import("./web-kit.mjs");
+    const out=join(need("SPIKE_OUT"),"web-kit");
+    await kit.webKit(player,out,need("SCRIPTW_SRC"),args.includes("--host-render"));
+    if(args.includes("--ticks"))await kit.compareTicks(out,need("SCRIPTW_SRC"),runs);
+    process.exit(0);
+  }
   // AC-6: the same game phase five ways, interleaved per round: upstream three on V8, three through today's JS bridge
   // over the engine's Wasm ABI module, and the scriptw WasmGC game calling that engine by name and with fast paths.
   const libs = need("TN_WASM_LIBS");

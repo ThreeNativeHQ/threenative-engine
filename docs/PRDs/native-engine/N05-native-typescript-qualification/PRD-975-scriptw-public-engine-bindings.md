@@ -62,7 +62,7 @@ Keep V8 as the default. Do not change game rules, replace the renderer or implem
 
 **Web. Keep the current engine and prioritize its JS bridge.** The scriptw version beats the existing bridge in this workload. A small JS control that uses the same leased memory beats scriptw in every paired round. It only implements the position and rotation operations exercised by the workload. Production integration would need the complete API, heap growth, ownership and tracked-transform tests. Measure rendered frames before changing defaults.
 
-**Native. Keep V8 as default and retain the JS-free player as an experiment.** The Linux fixture proves that a rendered tick and direct physics can run without a JS engine. The kit entry points still fail to build. The opt-in host reads back an offscreen frame and initializes Dawn for each render. Its time cannot represent a shipping game loop. A web-view HUD would also reintroduce JS.
+**Native. Keep V8 as default and retain the JS-free player as an experiment.** The Linux fixture proves that a rendered tick and direct physics can run without a JS engine. The three native kit builds still fail. The opt-in host reads back an offscreen frame and initializes Dawn for each render. Its time cannot represent a shipping game loop. A web-view HUD would also reintroduce JS.
 
 ### What improved the web result
 
@@ -70,23 +70,52 @@ Eleven fresh-process rounds on Linux x64, pinned to CPU 8, alternating order. Ea
 
 | Game path | 4,000 meshes | 100 meshes |
 | --- | ---: | ---: |
-| Current JS bridge to Wasm | 1.451 | 0.038 |
+| JS bridge before the Vector3 change | 1.451 | 0.038 |
 | JS with public memory views | 0.712 | 0.028 |
 | scriptw WasmGC with public memory views | 0.850 | unmeasured |
 | Vanilla Three.js in V8 | 0.553 | 0.012 |
 | scriptw native | 0.663 | 0.010 |
 
-- At 4,000 meshes, WasmGC used 25% less time than the current bridge in the median pair. Direct JS used 21% less than WasmGC. Both won 11/11 of those comparisons. Native scriptw took 18% longer than vanilla V8 in the median pair. The native control runs upstream Three.js, so it does not compare the two players on the same renderer.
+- At 4,000 meshes, WasmGC used 25% less time than the original bridge in the median pair. Direct JS used 21% less than WasmGC. Both won 11/11 of those comparisons. Native scriptw took 18% longer than vanilla V8 in the median pair. The native control runs upstream Three.js, so it does not compare the two players on the same renderer.
 - `run.mjs --web --runs 3` includes both bridge paths, vanilla and both WasmGC variants. The final three rounds measured 3.112–4.961 ms by name versus 0.695–0.808 ms with direct views. Numbered calls and memory access were enabled together.
 - A sampled WasmGC mover phase attributed 1,574 of 2,441 samples to engine Wasm. About half of those were under rotation notification and half outside it. Try reducing notification and matrix work before maintaining a compiler fork. Preserve immediate quaternion reads and Euler order.
 - A private copy of generated bindings tried direct typed-array access guarded by `place.direct`. It won 7/15 follow-up pairs with a median time ratio of 1.005. More aggressive inlining and changing the optional Vector3.set parameter also showed no reliable benefit. Investigate optional-number boxing and redundant index checks with the compiler author. The fork remains unchanged.
 
+### Kit decision after measurement
+
+**Keep JS for web gameplay.** A release WasmGC build of each game reached the play scene, but each took more simulation time than its JS control. The host supplies the installed core, physics and upstream Three.js modules. Shooter's GPU sky extends the page's WebGPU Node and stays on that page. This check uses the game default export, with no React entry. It does not measure the owned Wasm renderer or establish FPS.
+
+Chromium 151.0.7922.34, three fresh page pairs per kit and configuration, reversing order each round. The playtest bridge advanced seven batches of 60 fixed ticks with no input and rendering disabled on the advance. Drop the first batch and take the median of the remaining six times per tick, then the median across runs. All 18 pairs reached tick 420. Initial states matched exactly (55 fields total). Final published states matched within 1e-10 for numbers and exactly for other leaves. No assertion covers every internal transform or the pixels.
+
+| Kit | JS ms/tick | WasmGC ms/tick | JS paired with split ms/tick | Split WasmGC ms/tick |
+| --- | ---: | ---: | ---: | ---: |
+| Platformer | 0.542 | 0.940 | 0.517 | 0.782 |
+| Shooter | 0.557 | 1.150 | 0.512 | 1.489 |
+| Collectathon | 0.417 | 1.891 | 0.290 | 1.039 |
+
+Each JS control is the same source. Load varied, so compare within a run. With the split, the median paired WasmGC/JS ratios were 1.90, 2.89 and 3.83 respectively. The split speeds up startup on collectathon. There is no consistent simulation win across kits.
+
+Run from this worktree with the PRD-974 scaffold snapshots, built workspace packages, Playwright Chromium and Node 24.22.1. Omit `--host-render` for the first pair of columns. The option moves render modules except indexed quality tables, Course and Pickup onto the page. It prints the host imports. Scriptw compiles the remaining bundled code with its native dynamic value model, release checks on and no runtime error fences allowed.
+
+```sh
+for kit in platformer shooter collectathon; do
+  node --experimental-wasm-rab-integration packages/runtime-native/spikes/scriptc/run.mjs \
+    --web --player "$HOME/.cache/scriptw-spike/coverage/kits/$kit/src/game.ts" \
+    --host-render --ticks --runs 3 || exit 1
+done
+```
+
+- The compiler cannot extend an imported host class. Bundle the engine's Scene base and pass the start scene's static state through the public initialState option. Lower the platformer's fixed backdrop tuple into indexed loads. Collectathon initially hung in quaternion interpolation because flatMap kept 33 host arrays nested. Returning four compiled numbers per sample gave 132 numbers for 33 keys. The load check now rejects a bad stride.
+- In the first Chromium probes, collectathon sky preparation took 10.7–15.7 seconds under Scriptw. With the split the recorded times were 414, 478 and 323 ms. Planting took 201, 195 and 144 ms after moving Course with its foliage callbacks. These are development cache misses. In an isolated Node run, moving smoothstep and sun coordinates inside the compiled loop cut the two 2048-wide calls from 7.47–7.60 s to 5.38–5.87 s. A typed specialization with fixed palette inputs took 0.70–0.76 s and JS took 0.37–0.64 s. The 8,388,608 output bytes had the same SHA-256 in all four paths (`dbd51cc0b795389103e0c9a6d12197e11718810b226c804c5679dfcb07bfed49`). Only the module split ships in this experiment.
+- A CPU profile of the render-helper split found 567 of 995 fixed-step samples under playtest contact discovery. Reading compiled entity fields through proxies costs time. The engine test requires discovery of newly attached contact adapters on every tick. Keep it active. A compiler bulk field reader that respects dynamic properties would be worth testing.
+- The existing browser bridge now fetches the current heap once per contiguous Vector3.set. Debug tracking and coercion retain scalar writes. Red before the fix (six scalar writes), green after it, including heap replacement and omitted z. In 13 alternating pairs of 4,000-mesh runs pinned to CPU 8, the new bridge won 10, with median paired time down 9.5%. Medians were 1.623 and 1.502 ms. The separate three-round AC-2 rerun gave 0.842 ms for the updated bridge, 0.561 ms for the partial direct JS control and 0.926 ms for fast WasmGC. All checksums matched.
+- Local checks passed on the changed paths. 78 native ABI tests, 13 scriptw and registry tests, 80 browser math and binding tests, root and three-native typechecks. Churn repeated with 300 claims after warm-up and zero at exit, RSS +3.88%. No full CI, mobile run or rendered performance qualification.
+
 ## Blocked on
 
-- The pinned generator truncates optional object-array and unknown-image constructors. Minimal input is the checked-in catalog and bindings with `new AnimationClip("move", -1, [track])` or `new Texture(image)`. The declaration test inspects the generator's unbound list. The engine still needs parity for these cases.
-- `run.mjs --player <kit>/src/game.ts` failed on all three PRD-974 kit snapshots. Platformer reached userData, Scene.background, fog, Texture.image and onBeforeCompile. Shooter reached the DecalGeometry namespace import and renderer helpers including QuadMesh. Collectathon reached UniformNode and TextureNode. None has a game timing.
-- The player maps static core and physics imports to a limited scene and simulation interface. Kit scene dictionaries, plugins, game state, UI intents and the full renderer integration are still missing. The add-on paths resolve to typed modules, but the compiled kit graph is unverified. Keep PRD-976 timing gated.
-
+- The pinned generator truncates optional object-array and unknown-image constructors. Minimal input is the checked-in catalog and bindings with `new AnimationClip("move", -1, [track])` or `new Texture(image)`. The declaration test inspects the generator's unbound list. The spike adapts several other signatures including ExtrudeGeometry and RenderTarget. BufferAttribute.array is a Float32 snapshot and cannot promise live integer storage.
+- All three native kit entries now pass binding generation, then fail Scriptw type checking. `run.mjs --player <kit>/src/game.ts` reported 49 SC0001 diagnostics on platformer, 66 on shooter and 47 on collectathon. The core adapter lacks generic context, scene dictionaries, game state, UI intents, WorldEnvironment and several kit helpers. Shooter also stores gameplay records in userData. The native fixture uses direct Rapier with shared character, rigid body, collider and moving-platform logic. Full native games remain unqualified.
+- The typed LLVM compiler rejects extending a generic Scene (SC1090). An isolated generic scene with a named constructor map passed in the experimental native-any mode with the fork's offline Rust host and passed the JS-free inspector. A separate experimental compile of the whole platformer browser bundle was stopped after ten minutes without a binary. That bundle would still require a renderer adapter. No compiler fork changes or JS fallback.
 
 - The scriptw author owns SC2001 for `Readonly<I…>` (four files), SC2011 for `Record` (two) and SC1012 for default exports.
 - The author owns SC1090/SC2009 for `Map<string, Material>`, readonly arrays such as `readonly Vector3[]` and SC2020 for `performance`.
@@ -149,7 +178,7 @@ Check receiver types and reject unknown operations by name. Compare generated ca
 
 #### Phase 3: Run the game lifecycle without V8
 
-**Status:** Fixture passed. Kit integration remains open.
+**Status:** Fixture and web game loads passed. Native kit integration remains open.
 **Files:** `packages/core/src/`, `packages/physics/src/native.ts`, `packages/physics/src/native/host.ts`, runtime player and kit entry points.
 
 Expose static imports for the used core APIs. Bind startup, async loading, input, fixed steps, scene changes, rendering and playtest events.
@@ -158,5 +187,5 @@ Resolve TRAANode, BufferGeometryUtils and other reachable add-ons to typed imple
 Use the existing native Rapier crate through `tn_physics_*` calls. Bypass `native_bindings.cpp` and its V8 global.
 Keep web physics on Wasm. Test the same fixed inputs, body poses, contacts and controller queries against the reference backend.
 
-- [x] The opt-in player completes a typed game fixture from async start through its first rendered tick. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-player.spec.ts` Passed on Linux x64. A typed default export switched from boot to play, loaded a 1,048,577-byte asset on a worker, sampled Space, stepped physics and returned nonuniform 128×128 Dawn pixels. The executable passed inspect-js-free.mjs. The browser shell was excluded.
+- [x] The opt-in player completes a typed game fixture from async start through its first rendered tick. proof: `pnpm exec vitest run packages/runtime-native/__tests__/scriptw-player.spec.ts` Passed on Linux x64. A typed default export switched from boot to play, loaded a 1,048,577-byte asset on a worker, sampled Space, stepped physics and returned nonuniform 128×128 Dawn pixels. The executable passed inspect-js-free.mjs. The extended fixture also passed static trimesh, ray, character movement, teleport, dynamic body, moving-platform carry and scene cleanup checks. The browser shell was excluded.
 - [x] Direct native physics reproduces the reference simulation within the existing physics tolerances. proof: `pnpm exec vitest run packages/physics/__tests__/scriptw-native.spec.ts` Passed. The compiled consumer called the native Rapier 0.30.0 crate directly. At 90 steps, poses, first contact and controller values matched web Rapier 0.19.3 within 0.02.
