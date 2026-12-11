@@ -347,6 +347,12 @@ Native compilation is opt-in; the default gate needs no CMake, NDK, or Xcode. Th
 **Bugs** → [Issues](https://github.com/ThreeNativeHQ/threenative/issues) ·
 **Security** → [`SECURITY.md`](SECURITY.md)
 
+## Credits
+
+Community projects built on or around ThreeNative:
+
+- **[scriptw](https://github.com/knervous/scriptc)**: an experimental fork of the scriptc TypeScript compiler. It explores compiling ThreeNative games ahead of time, to native code over the engine's C ABI and to WasmGC, with no JavaScript engine in the game.
+
 ## Privacy
 
 > **Why it matters:** you ship a game, not a tracker. The engine reports its own faults so we can
