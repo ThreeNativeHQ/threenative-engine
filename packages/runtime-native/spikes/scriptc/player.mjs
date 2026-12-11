@@ -1,16 +1,52 @@
-import {writeFileSync} from "node:fs";
+import {readFileSync,writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
 import {fileURLToPath} from "node:url";
+import ts from "typescript";
 import {buildHost} from "./host.mjs";
 import {buildPhysics,physicsEntry} from "./physics.mjs";
 import {buildRenderer} from "./render.mjs";
+
+// Keep the renderer implementation out of the player when importing its public option types.
+function coreEntry(out,packages) {
+ if(process.platform!=="linux") throw new Error("Scriptw player requires the Linux headless host");
+ const source=(name)=> {
+  const path=join(packages,"core/src",`${name}.ts`);
+  return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
+ };
+ const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
+ const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
+ const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
+ const gate=source("render/environment/gate").filter(s=>!ts.isImportDeclaration(s));
+ writeFileSync(join(out,"gate.ts"),['import type { QualityTier } from "./core.js";',...gate.map(s=>s.getText())].join("\n"));
+ const world=source("look/world-environment");
+ const options=world.find(s=>s.name?.text==="IWorldEnvironmentOptions");
+ // Callback graphs and mapped grading types have no static layout in Scriptw 0.5.1.
+ const unsupported=new Set(["authoredStages","colorGrade","filmicCurve","giVisualize"]);
+ const fields=options.members.filter(m=>!unsupported.has(m.name.text)).map(m=>m.getText());
+ const types=world.filter(s=>["ChainTier","ScreenSpaceAA","SsgiQuality","TonemapMode"].includes(s.name?.text));
+ types.push(source("look/default-tone-mapping").find(s=>s.name?.text==="RendererToneMapping"));
+ const path=join(out,"core.ts");
+ writeFileSync(path,[
+  'export * from "player-lifecycle";',
+  // Same descriptor as the headless Linux host in v8_main.cpp.
+  'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
+  'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
+  `export interface IWorldEnvironmentOptions { ${fields.join("\n")} }`,
+  'export type { OutputRenderer, ChainStage } from "core-types";',
+  ...[...platform,...types,...settings,...quality].map(s=>s.getText()),
+ ].join("\n"));
+ return path;
+}
 
 export function playerEntry(out,game,ffi,frames){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  const core=join(packages,"runtime-native/spikes/scriptc/lifecycle.ts");
  const addons=join(packages,"three-native/src/addons");
  const paths={
-  "@threenative/core":[core],
+  "@threenative/core":[coreEntry(out,packages)],
+  "@threenative/core/render/environment":[join(out,"gate.ts")],
+  "player-lifecycle":[core],
+  "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],
   "three/addons/utils/BufferGeometryUtils.js":[join(addons,"buffer-geometry-utils.ts")],

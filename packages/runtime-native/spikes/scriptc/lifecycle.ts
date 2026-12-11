@@ -3,6 +3,7 @@ import { type PerspectiveCamera, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { ICtx, type Scene } from "../../../core/src/scriptw.js";
 export { ICtx, Scene, playtest } from "../../../core/src/scriptw.js";
+export type { IThreeNativeConfig } from "../../../core/src/config.js";
 interface IGame {
   start: string;
   scenes: Scene[];

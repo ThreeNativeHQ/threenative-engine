@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
@@ -14,13 +14,33 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       mkdirSync(join(out, "src"));
       writeFileSync(join(out, "size.bin"), new Uint8Array(1048577).fill(1));
       writeFileSync(join(out, "src/main.ts"), 'throw new Error("browser shell loaded");');
+      const templates = relative(dirname(game), resolve("packages/create-threenative/templates"));
       writeFileSync(
         game,
         `
-import { defineGame, Scene, type ICtx } from "@threenative/core";
+import { qualityPreset as platformer } from "${templates}/platformer/src/render/quality.js";
+import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
+import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
+import { defineGame, Scene, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
+const config:IThreeNativeConfig={display:{maxFps:60}};
+if(config.display?.maxFps!==60)throw new Error("scriptw config mismatch");
+const tier:QualityTier=qualityTiers.resolve({gpuClass:"integrated"});
+const options:IWorldEnvironmentOptions=qualityPreset(tier);
+const meter:IExposureSettings={...exposureSettings,key:0.18};
+if(tier!=="medium" || options.gtaoResolutionScale!==0.5 || meter.key!==0.18 || !meter.enabled || exposureSettings.key!==0.36)
+ throw new Error("scriptw quality settings mismatch");
+if(qualityTiers.resolve({software:true})!=="low" || qualityPreset("high").samples!==4)
+ throw new Error("scriptw quality tier mismatch");
+let rejected=false;
+try { qualityPreset("unknown"); } catch { rejected=true; }
+if(!rejected)throw new Error("scriptw accepted unknown quality");
+if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePolicy?.key!==0.18 || shooter(tier).exposurePolicy?.key!==0.14 || shooter(tier).gtaoSamples!==8)
+ throw new Error("scriptw kit overrides mismatch");
+if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
 const physics=rapier();
 class Boot extends Scene {
  override enter(ctx:ICtx):void {
