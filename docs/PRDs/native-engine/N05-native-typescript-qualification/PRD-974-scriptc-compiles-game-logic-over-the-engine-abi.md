@@ -101,6 +101,12 @@ so a win here does not yet prove a presented frame.
   promotes it into PRD-505, by the verdict.
 - 2026-12-11 (agent): use the `--ffi` executable mode, not `--lib`, because `--lib` rejects
   `async` (`SC4005`) and every kit's `game.start()` path is async.
+- 2026-12-11 (agent): stay on upstream `scriptc`, not the knervous/scriptc fork (npm `scriptw`
+  0.5.1). The fork adds a WasmGC target and a native host island, but it did not compile the
+  three.js workload (`SC3002: wasmgc backend does not support map key of kind dyn`, also after
+  `scriptw project-gen`), its own RESULTS.md puts compiled-in three.js at 17x slower than
+  JavaScript at 10,000 meshes, it is one maintainer with no npm provenance, and it is 486 commits
+  behind upstream. Revisit its WasmGC target for the web arm only.
 
 ## Execution Phases
 
