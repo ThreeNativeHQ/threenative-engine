@@ -71,7 +71,7 @@ function meshFor(
   material: MeshBasicMaterial,
   renderOrder: number,
 ): Mesh<PlaneGeometry, MeshBasicMaterial> {
-  const mesh = new Mesh(new PlaneGeometry(1, 1), material);
+  const mesh = new Mesh<PlaneGeometry, MeshBasicMaterial>(new PlaneGeometry(1, 1), material);
   mesh.frustumCulled = false;
   mesh.renderOrder = renderOrder;
   layer.scene.add(mesh);

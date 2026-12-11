@@ -358,7 +358,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         `
 import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
-import {Mesh,BoxGeometry,MeshBasicMaterial} from "three";
+import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
 import game from "../game.js";
 import type {GameState} from "../state.js";
@@ -379,6 +379,11 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   try{ctx.entities.add("box",box);}catch{refused=true;}
   if(!refused)throw new Error("duplicate entity");
   if(ctx.add(box)!==box)throw new Error("lost object identity");
+  if(ctx.viewport.size.width!==128 || ctx.viewport.size.height!==128 || ctx.viewport.safeArea.x!==0 || ctx.viewport.safeArea.y!==0 || ctx.viewport.safeArea.width!==128 || ctx.viewport.safeArea.height!==128 || ctx.input.raw.pointers.size!==0)throw new Error("bad headless viewport");
+  const ray={origin:new Vector3(0,0,4),direction:new Vector3(0,0,-1),far:5,targets:box};
+  if(ctx.raycast(ray)?.distance!==3.5)throw new Error("wrong ray distance");
+  ray.far=3;
+  if(ctx.raycast(ray)!==undefined)throw new Error("miss beyond far");
   ctx.camera.position.z=4;
   if(ctx.physics.numBodies()!==0 || ctx.state.getState().hearts!==3)throw new Error("bad setup");
   return (frame,dt)=>{

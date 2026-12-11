@@ -2,7 +2,7 @@ import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
-import { type Object3D, type PerspectiveCamera, Scene as World } from "three";
+import { type Object3D, type PerspectiveCamera, type Vector3, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import type { GameState } from "./kit/src/state.js";
 export type { IThreeNativeConfig } from "player-config";
@@ -108,8 +108,42 @@ function createContext(game: Game, phase: IAfterPhysicsPhase): KitContext {
 export function defineGame(config: IConfig): Game {
   return new Game(config);
 }
+declare function playerRayDistance(
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  far: number,
+  target: number,
+): number;
+declare function playerSurfaceSize(): number;
+function headlessViewport() {
+  const width = playerSurfaceSize();
+  const height = width;
+  return { size: { width, height }, safeArea: { width, height, x: 0, y: 0 } };
+}
 class KitContext extends BaseContext {
+  readonly viewport = headlessViewport();
   readonly entities = new Registry();
+  raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):
+    | { distance: number }
+    | undefined {
+    const distance = playerRayDistance(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      ray.far,
+      ray.targets.handle.id,
+    );
+    if (distance === -1) return undefined;
+    if (!(distance >= 0)) throw new Error("TN_PLAYER_RAYCAST");
+    return { distance };
+  }
   readonly state: State;
   readonly physics: IPhysicsContext;
   constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {

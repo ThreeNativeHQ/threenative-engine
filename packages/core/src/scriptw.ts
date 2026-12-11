@@ -39,6 +39,8 @@ export interface IAction {
   };
 }
 class Input {
+  // This headless player accepts keys only.
+  readonly raw = { pointers: new Map<number, { position: Vector2 }>() };
   private actions: IAction[] = [];
   private encoded = new Map<string, Uint8Array>();
   private held = new Set<string>();

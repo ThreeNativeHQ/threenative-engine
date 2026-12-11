@@ -196,3 +196,40 @@ double playerMerge(double target, const uint8_t* bytes, size_t size, uint32_t in
     free(parts);
     return ok && result.kind == TN_VALUE_STRING && !result.count;
 }
+
+// The spring arm reads only distance. The flat ABI avoids creating vector handles per hit.
+double playerRayDistance(double x, double y, double z, double dx, double dy, double dz, double far, double target) {
+    if (!valid_id(target) || !(far >= 0)) return -2;
+    double coords[] = {x, y, z, dx, dy, dz};
+    tn_value_t args[] = {{.kind = TN_VALUE_HANDLE}, {.kind = TN_VALUE_HANDLE},
+                         {.kind = TN_VALUE_NUMBER}, {.kind = TN_VALUE_NUMBER, .number = far}};
+    tn_handle_t caster;
+    tn_diagnostic_t d = {0};
+    int made = 0;
+    for (; made < 2; ++made) {
+        tn_value_t xyz[3];
+        for (int i = 0; i < 3; ++i)
+            xyz[i] = (tn_value_t){.kind = TN_VALUE_NUMBER, .number = coords[3 * made + i]};
+        if (!checked(tn_construct(tn_context(), "Vector3", xyz, 3, &args[made].handle, &d), &d)) break;
+    }
+    int ok = made == 2 && checked(tn_construct(tn_context(), "Raycaster", args, 4, &caster, &d), &d);
+    while (made) checked(tn_object_release(args[--made].handle, &d), &d);
+    if (!ok) return -2;
+    tn_value_t object = {.kind = TN_VALUE_HANDLE, .handle = bind_handle(target)};
+    tn_value_t hits = {0};
+    double distance = -2;
+    if (checked(tn_invoke(caster, "__tnIntersectObject", &object, 1, &hits, &d), &d) && hits.kind == TN_VALUE_ARRAY) {
+        if (!hits.count) distance = -1;
+        else if (hits.values[0].kind == TN_VALUE_RECORD) {
+            const tn_value_t* hit = hits.values;
+            for (size_t i = 0; i < hit->count; ++i) {
+                const tn_value_t* key = hit->values + 2 * i;
+                if (key->kind == TN_VALUE_STRING && !strcmp(key->text, "distance") && key[1].kind == TN_VALUE_NUMBER) {
+                    distance = key[1].number;
+                    break;
+                }
+            }
+        }
+    }
+    return checked(tn_object_release(caster, &d), &d) ? distance : -2;
+}

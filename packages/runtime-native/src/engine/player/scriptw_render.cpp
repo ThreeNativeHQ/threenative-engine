@@ -13,6 +13,8 @@ extern "C" tn_handle_t bind_handle(double id);
 
 using namespace tn::engine;
 
+extern "C" uint32_t playerSurfaceSize() { return 128; }
+
 extern "C" uint32_t playerRender(double sceneId, double cameraId) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
     auto* camera = tn::abi::objectOf(bind_handle(cameraId));
@@ -20,7 +22,7 @@ extern "C" uint32_t playerRender(double sceneId, double cameraId) try {
         (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera"))
         return 0;
 
-    constexpr uint32_t size = 128;
+    const uint32_t size = playerSurfaceSize();
     // Register destruction after Dawn loads Vulkan so the device dies before the driver.
     static auto context = [] {
         auto device = std::make_unique<mystral::webgpu::Context>();

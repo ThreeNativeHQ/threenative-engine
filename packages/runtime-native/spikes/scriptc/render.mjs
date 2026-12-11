@@ -32,6 +32,7 @@ export function buildRenderer(out) {
   execFileSync("ar", ["rcs", glue, object]);
   return {
     functions: [
+      { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
     ],
     libraries: [
