@@ -297,6 +297,9 @@ describe("ScenePicker", () => {
     for (let index = 0; index < position.count; index += 1)
       position.setX(index, position.getX(index) - 10);
     position.version += 1;
+    // three's rule for a vertex edit: the bounds are the caller's to refresh. The picker culls on
+    // them first, as stock `Mesh.raycast` does, so the rebuilt tree is only reached through them.
+    target.geometry.computeBoundingSphere();
 
     expect(picker.raycast()?.object.name).toBe("moved");
   });
