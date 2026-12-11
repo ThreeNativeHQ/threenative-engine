@@ -77,6 +77,7 @@ class EventDispatcher {
 }
 
 class BufferGeometry {
+  userData: { [key: string]: boolean | number | string | string[] | undefined } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });

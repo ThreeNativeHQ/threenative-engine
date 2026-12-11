@@ -40,6 +40,26 @@ function coreEntry(out,packages) {
   ...optionsArm.members.filter(m=>["margin","minLength","collision"].includes(m.name.text)).map(m=>m.getText()),'}',
   spring.getText().replace(branch.getText(),branch.thenStatement.getText()),
  ].join("\n"));
+ // The static player has no streamed mesh recycling or baked LOD loader. Keep
+ // core's capacity policy, placement validation, instance writes and bounds.
+ const batch=source("instanced-batch");
+ const pool=source("render/mesh-pool");
+ const provenance=source("asset-provenance");
+ writeFileSync(join(out,"instances.ts"),[
+  batch[0].getText().replace("type InstancedMesh","InstancedMesh"),
+  ...pool.filter(s=>s.name?.text==="pooledCapacity" || s.getText().startsWith("export const MESH_POOL_MIN_CAPACITY")).map(s=>s.getText()),
+  source("geometry-capture").find(s=>s.getText().startsWith("export const GEOMETRY_ASSET_KEY ")).getText(),
+  ...provenance.filter(s=>ts.isVariableStatement(s) || ["collectUnique","readAssetProvenance","writeAssetProvenance","copyAssetProvenance"].includes(s.name?.text)).map(s=>s.getText()),
+  source("instanced-batch-lod").find(s=>s.name?.text==="IInstancedLodOptions").getText(),
+  `function pooledMesh(geometry:BufferGeometry,material:Material,capacity:number):InstancedMesh {
+    return new InstancedMesh(geometry,material,pooledCapacity(capacity));
+  }
+  function attachInstancedLod(_mesh:InstancedMesh,options:IInstancedLodOptions):void {
+    if(options.lods!==undefined || (options.autoLod!==undefined && options.autoLod!==false))
+      throw new Error("TN_NATIVE_INSTANCED_LOD_UNSUPPORTED");
+  }`,
+  ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
+ ].join("\n"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
@@ -67,6 +87,7 @@ function coreEntry(out,packages) {
  writeFileSync(path,[
   'export * from "player-lifecycle";',
   'export * from "player-random";',
+  'export * from "player-instances";',
   'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
   // Same descriptor as the headless Linux host in v8_main.cpp.
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
@@ -87,6 +108,7 @@ export function playerEntry(out,game,ffi,frames){
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
   "player-random":[join(out,"random.ts")],
+  "player-instances":[join(out,"instances.ts")],
   "player-arm":[join(out,"spring-arm.ts")],
   "player-report":[join(packages,"core/src/report-once.ts")],
   "player-loop":[join(out,"loop.ts")],

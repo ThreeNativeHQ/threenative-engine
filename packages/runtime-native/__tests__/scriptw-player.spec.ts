@@ -16,21 +16,39 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(join(out, "size.bin"), new Uint8Array(1048577).fill(1));
       writeFileSync(join(out, "src/main.ts"), 'throw new Error("browser shell loaded");');
       const templates = relative(dirname(game), resolve("packages/create-threenative/templates"));
+      const clouds = `
+const bank=new Group();
+const cloudShape=new SphereGeometry(1,8,6);
+cloudShape.userData.tnAssetPath="test/cloud";
+const batch=new InstancedBatch({geometry:cloudShape,material:new MeshBasicMaterial()});
+for(const lobe of cloudLobes(makeRng(4242))) batch.place(lobe);
+const cloudMesh=batch.build({name:"clouds",parent:bank});
+if(!cloudMesh || bank.children[0]!==cloudMesh || cloudMesh.count!==batch.count || !cloudMesh.boundingSphere || cloudMesh.userData.tnAssetPath!=="test/cloud")
+ throw new Error("bad cloud batch");
+console.log("clouds "+cloudMesh.count+" "+cloudMesh.instanceMatrix.count+" "+cloudMesh.name);
+const m=new Matrix4();
+for(let i=0;i<cloudMesh.count;i++){
+ cloudMesh.getMatrixAt(i,m);
+ let line="lobe "+i;
+ for(let j=0;j<16;j++)line+=" "+Math.round(m.elements[j]*100000);
+ console.log(line);
+}
+`;
       writeFileSync(
         game,
         `
 import { createFollowCamera, setupCamera } from "${templates}/platformer/src/render/camera.js";
 import { makeRng, buildStage } from "${templates}/platformer/src/level/Stage.js";
 import { qualityPreset as platformer } from "${templates}/platformer/src/render/quality.js";
-import { skyTexture } from "${templates}/platformer/src/render/sky.js";
+import { cloudLobes, skyTexture } from "${templates}/platformer/src/render/sky.js";
 import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
-import { defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
+import { InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
-import { PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+import { Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
 const config:IThreeNativeConfig={display:{maxFps:60}};
 if(config.display?.maxFps!==60)throw new Error("scriptw config mismatch");
@@ -47,6 +65,12 @@ if(!rejected)throw new Error("scriptw accepted unknown quality");
 if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePolicy?.key!==0.18 || shooter(tier).exposurePolicy?.key!==0.14 || shooter(tier).gtaoSamples!==8)
  throw new Error("scriptw kit overrides mismatch");
 if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
+${clouds}
+const unsupportedBatch=new InstancedBatch({geometry:cloudShape,material:new MeshBasicMaterial(),autoLod:{maxPixelError:1}});
+unsupportedBatch.place({position:[0,0,0]});
+let refusedLod=false;
+try { unsupportedBatch.build(); } catch { refusedLod=true; }
+if(!refusedLod)throw new Error("accepted unsupported cloud LOD");
 const rnd=makeRng();
 const replay=makeRng(90210);
 for(let i=0;i<100;i++)if(rnd()!==replay())throw new Error("stage replay diverged");
@@ -230,6 +254,10 @@ export default game;
           "--input-type=module",
           "-e",
           `import {buildStage, makeRng} from "../create-threenative/templates/platformer/src/level/Stage.ts";
+         import {InstancedBatch} from "../core/src/instanced-batch.ts";
+         import {cloudLobes} from "../create-threenative/templates/platformer/src/render/sky.ts";
+         import {Group, Matrix4, SphereGeometry, MeshBasicMaterial} from "three";
+         ${clouds}
          import {rapier, buildStaticColliders} from "./src/index.ts";
          const stage=buildStage(makeRng(90210));
          stage.update(1/60,1/60);
@@ -246,7 +274,8 @@ export default game;
         ],
         { cwd: "packages/physics", encoding: "utf8" },
       );
-      const route = /^(?:route|checkpoint|colliders) .+$/gm;
+      const route = /^(?:clouds|lobe|route|checkpoint|colliders) .+$/gm;
+      expect(stageReference).toContain("clouds 124 128 clouds");
       expect(stageReference).toContain("route 92 10 -5 1.2 0 1672 34");
       expect(stageReference).toContain("colliders 33");
       expect(log.match(route)).toEqual(stageReference.match(route));
