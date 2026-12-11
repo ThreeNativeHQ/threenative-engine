@@ -137,12 +137,12 @@ function coreEntry(out,packages) {
  return path;
 }
 
-export function playerEntry(out,game,ffi,frames){
+export function playerEntry(out,sourceGame,ffi,frames){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32"],returns:"f64"});
- const kit=nativeKit(out,game,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
+ const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
- game=kit.game;
+ const game=kit.game;
  const addons=join(packages,"three-native/src/addons");
  const paths={
   "@threenative/core":[coreEntry(out,packages)],
