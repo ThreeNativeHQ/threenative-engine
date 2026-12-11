@@ -5,6 +5,7 @@
 // SPIKE_OUT, never into the repository.
 //
 //   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
+//   node run.mjs --churn
 //
 // --fast turns on the generator's numbered calls and Object3D.position in engine memory (direct.cpp).
 import { execFileSync, spawnSync } from "node:child_process";
@@ -28,10 +29,10 @@ const flag = (name, fallback) => {
 
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
 
-async function buildScriptw(fast) {
+async function buildScriptw(fast, churn) {
   const src = need("SCRIPTW_SRC");
   const libs = need("TN_ENGINE_LIBS");
-  const out = join(need("SPIKE_OUT"), fast ? "fast" : "by-name");
+  const out = join(need("SPIKE_OUT"), churn ? "churn" : fast ? "fast" : "by-name");
   const gen = join(out, "gen");
   mkdirSync(gen, { recursive: true });
   const three = resolve(repo, "packages/core/node_modules/three");
@@ -39,7 +40,7 @@ async function buildScriptw(fast) {
   const config = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8"));
   const include = join(runtimeNative, "include");
   const ffi = {
-    functions: [],
+    functions: churn ? [{ name: "spikeRss", symbol: "spike_rss", params: [], returns: "f64" }] : [],
     libraries: [join(gen, "libengine.a"), ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`))],
     system_libraries: ["stdc++", "m", "pthread"],
   };
@@ -49,6 +50,7 @@ async function buildScriptw(fast) {
     catalog: join(repo, "packages/three-native/api/catalog.json"),
     engine: { ...config.engine, header: join(include, "threenative/abi/tn_abi.h"), numbered: fast },
     ...(fast ? { memory: { "Object3D.position": 0 } } : {}),
+    ...(churn ? { callbacks: ["onBeforeRender"], flush: ["Object3D.updateMatrixWorld"] } : {}),
     support: join(out, "support.ts"),
     parts: join(here, "parts.ts"),
     ffi: join(out, "engine.ffi.json"),
@@ -59,7 +61,7 @@ async function buildScriptw(fast) {
     },
   };
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
-  execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", join(here, "game.ts"), "--out", gen], { stdio: "inherit" });
+  execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", join(here, churn ? "churn.ts" : "game.ts"), "--out", gen], { stdio: "inherit" });
   const objects = [join(gen, "shim.c"), join(here, "context.c")].map((source, i) => {
     const object = join(gen, `${i}.o`);
     const direct = fast ? ["-include", join(here, "direct.h")] : [];
@@ -96,7 +98,16 @@ const runV8 = () => run(process.execPath, ["--import", "tsx", join(here, "game.t
 
 const arm = flag("--arm", "scriptw");
 const runs = Number(flag("--runs", "1"));
-const binary = arm === "scriptw" ? await buildScriptw(args.includes("--fast")) : null;
+if (args.includes("--churn")) {
+  const churnBinary = await buildScriptw(false, true);
+  const r = spawnSync(churnBinary, [], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`churn exited ${r.status}\n${r.stderr}`);
+  process.stdout.write(r.stdout);
+  const growth = Number(/growth_pct (\S+)/.exec(r.stdout)?.[1]);
+  console.log(Number.isFinite(growth) && growth <= 10 ? "CHURN LEVEL" : "CHURN GREW");
+  process.exit(Number.isFinite(growth) && growth <= 10 ? 0 : 1);
+}
+const binary = arm === "scriptw" ? await buildScriptw(args.includes("--fast"), false) : null;
 const results = [];
 for (let i = 0; i < runs; i++) results.push(arm === "scriptw" ? run(binary, [count]) : runV8());
 for (const r of results) console.log(`${arm} checksum ${r.checksum} meshes ${r.meshes} median_ms ${r.medianMs}`);

@@ -15,3 +15,14 @@ tn_context_t *tn_context(void) {
   }
   return context;
 }
+
+/* Resident memory in bytes, for the churn workload (churn.ts). */
+#include <unistd.h>
+double spike_rss(void) {
+  long size = 0, resident = 0;
+  FILE *f = fopen("/proc/self/statm", "r");
+  if (f == NULL) return 0;
+  if (fscanf(f, "%ld %ld", &size, &resident) != 2) resident = 0;
+  fclose(f);
+  return (double)resident * (double)sysconf(_SC_PAGESIZE);
+}
