@@ -11590,6 +11590,31 @@ void spotLightFrustumCullAndGrouping() {
     CHECK(arms[1].renderer->lastFrame().keptShadowMaps == 0);
     CHECK(arms[1].renderer->lastFrame().lampShadowDraws == 1);
     CHECK(shiftDiff > 0);
+    // A single batch straddles the cone. Only the middle instance can cast into the map.
+    uint64_t triangles[2]{};
+    std::vector<uint8_t> images[2];
+    for (int i = 0; i < 2; ++i) {
+        auto& arm = arms[i];
+        arm.in1->position.set(0, 0.45, -5);
+        auto batch = std::make_shared<InstancedMesh>(arm.casterGeo, std::make_shared<Material>(MaterialType::Standard), 3);
+        Matrix4 placement;
+        batch->setMatrixAt(0, placement.makeTranslation(-16, 0.45, -5));
+        batch->setMatrixAt(1, placement.makeTranslation(0, 0.45, -6));
+        batch->setMatrixAt(2, placement.makeTranslation(16, 0.45, -5));
+        batch->setCastShadow(true);
+        arm.scene.add(*batch);
+        arm.keep.push_back(batch);
+        setShadowInstanceCullLever(i == 1);
+        arm.database.render(*arm.renderer, arm.scene, arm.camera);
+        triangles[i] = arm.renderer->lastFrame().shadowTriangles;
+        images[i] = read(*arm.renderer, arm.events);
+    }
+    CHECK(!images[0].empty());
+    std::printf("spotlight triangles: full=%llu culled=%llu\n", static_cast<unsigned long long>(triangles[0]),
+                static_cast<unsigned long long>(triangles[1]));
+    CHECK(triangles[0] == triangles[1] + 24);
+    CHECK(images[0] == images[1]);
+    setShadowInstanceCullLever(true);
     setShadowInstanceLever(true);
 }
 
