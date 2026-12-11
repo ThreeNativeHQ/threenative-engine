@@ -131,16 +131,21 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   };
   // A handle is three words in memory: type and context as two halves of the first, then index and
   // generation. A ref made here keeps those words, so writing one back is three stores, no parse.
-  const keyOf = (pointer: number): IEngineRef => {
+  const keyOf = (pointer: number, receiver?: IEngineRef): IEngineRef => {
     const v = view();
-    const type = v.getUint16(pointer, true);
-    const context = v.getUint16(pointer + 2, true);
+    const w0 = v.getUint32(pointer, true);
     const index = v.getUint32(pointer + 4, true);
     const generation = v.getUint32(pointer + 8, true);
+    if (receiver !== undefined) {
+      const packed = packedRef(receiver);
+      if (w0 === packed.w0 && index === packed.w1 && generation === packed.w2) return receiver;
+    }
+    const type = w0 & 0xffff;
+    const context = w0 >>> 16;
     const ref: IPackedRef = {
       key: `${type}:${context}:${index}:${generation}`,
       type,
-      w0: (type | (context << 16)) >>> 0,
+      w0,
       w1: index,
       w2: generation,
     };
@@ -234,7 +239,26 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     args.forEach((arg, i) => writeValue(pointer + i * VALUE, arg));
     return pointer;
   };
-  const readValue = (pointer: number): EngineValue => {
+  const readRecord = (at: number, count: number): EngineValue => {
+    // Ray hits contain nested records. Decode directly without per-field entry arrays.
+    const record: Record<string, EngineValue> = {};
+    for (let i = 0; i < count; i++) {
+      const field = at + i * 2 * VALUE;
+      const key = readValue(field);
+      if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
+      const value = readValue(field + VALUE);
+      if (key === "__proto__")
+        Object.defineProperty(record, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      else record[key] = value;
+    }
+    return record;
+  };
+  const readValue = (pointer: number, receiver?: IEngineRef): EngineValue => {
     const v = view(pointer + VALUE);
     switch (v.getUint32(pointer, true)) {
       case KIND.undefined:
@@ -249,28 +273,26 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
           Number(v.getBigUint64(pointer + 40, true)),
         );
       case KIND.handle:
-        return keyOf(pointer + 16);
+        return keyOf(pointer + 16, receiver);
       case KIND.array: {
         const at = v.getUint32(pointer + 48, true);
-        return Array.from({ length: Number(v.getBigUint64(pointer + 40, true)) }, (_, i) =>
-          readValue(at + i * VALUE),
-        );
+        const count = Number(v.getBigUint64(pointer + 40, true));
+        const items = new Array<EngineValue>(count);
+        for (let i = 0; i < count; i++) items[i] = readValue(at + i * VALUE);
+        return items;
       }
       case KIND.record: {
         const at = v.getUint32(pointer + 48, true);
-        return Object.fromEntries(
-          Array.from({ length: Number(v.getBigUint64(pointer + 40, true)) }, (_, i) => {
-            const key = readValue(at + i * 2 * VALUE);
-            if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
-            return [key, readValue(at + (i * 2 + 1) * VALUE)];
-          }),
-        );
+        const count = Number(v.getBigUint64(pointer + 40, true));
+        return readRecord(at, count);
       }
       case KIND.numbers: {
         const at = v.getUint32(pointer + 48, true) / 8;
         const count = Number(v.getBigUint64(pointer + 40, true));
         reach((at + count) * 8);
-        return Array.from(abi.HEAPF64.subarray(at, at + count));
+        const lanes = new Array<number>(count);
+        for (let i = 0; i < count; i++) lanes[i] = abi.HEAPF64[at + i] as number;
+        return lanes;
       }
       default:
         return null;
@@ -390,7 +412,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
           diag,
           `${method}()`,
         );
-        return readValue(out);
+        return readValue(out, self);
       }),
     ...(abi._tn_update_matrix === undefined
       ? {}
