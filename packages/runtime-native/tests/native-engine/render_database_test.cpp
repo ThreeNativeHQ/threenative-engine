@@ -1190,6 +1190,29 @@ void postSurvivesOverlay() {
         replaced = world() != posted;
     }
     CHECK(replaced);
+    // Returning to a warm tier still needs one complete scene for the new graph's history.
+    const auto settled = world();
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.25)));
+    CHECK(world() == settled);
+    CHECK(world() != settled);
+
+    // A newly enabled virtual sun maps one level per frame, even with synchronous pipelines.
+    const auto low = world();
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8, 16, 32}; atlas.mapSize = 256; atlas.pageTexels = 64;
+    s.light.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    s.light.setCastShadow(true);
+    s.mesh.setCastShadow(true);
+    s.mesh.setReceiveShadow(true);
+    database.shadowMapEnabled = true;
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.75)));
+    renderer.deferUncompiledDraws(false);
+    CHECK(world() == low);
+    CHECK(!renderer.virtualShadowsInitialized());
+    CHECK(world() == low);
+    CHECK(world() == low);
+    CHECK(renderer.virtualShadowsInitialized());
+    CHECK(world() != low);
     wgpuTextureViewRelease(view);
     renderer.gpu().destroy(surface);
 }

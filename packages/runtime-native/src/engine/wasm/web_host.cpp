@@ -520,7 +520,7 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
                 if (presentationHeld)
                     shadowInputsReady = renderer->virtualShadowsInitialized() && renderer->pipelinesCompiling() == 0;
                 else
-                    shadowInputsReady = view != nullptr;
+                    shadowInputsReady = renderer->postInputsReady();
             }
         }
     } catch (const std::exception& error) {

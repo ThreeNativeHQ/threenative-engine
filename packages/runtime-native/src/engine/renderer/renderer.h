@@ -693,6 +693,7 @@ public:
     void setPresentationRevealed(bool on) { revealed_ = on; }
     /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer (RenderDatabase's idle precache runs then). */
     bool precachesAfterReveal() const { return deferUncompiled_ && revealed_; }
+    bool postInputsReady() const { return !switchingPost_; }
     /** Pipelines still compiling off the queue: a frame planned while one is pending skipped the draws that need it. */
     size_t pipelinesCompiling() { return pipelines_->pending(); }
     /** The multisampling the game asks for. A traa() effect in the post graph replaces it: see sampleCount(). */
