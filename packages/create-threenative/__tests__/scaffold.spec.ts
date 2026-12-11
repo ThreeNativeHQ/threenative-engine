@@ -206,7 +206,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   platformer: {
     shared: "7b2b0b4103c664bf79b0ec6c67854d300e68d51d9596cdc2627fe827d4cda3a6",
-    kit: "cba1463c582bf96f051ea2aeb7afec732fd857b6259b00fc9151facb0ce1daf6",
+    kit: "58bfab360d8deebf1b373f806a66fd68bf5025eda106cea4813bb45fdb66da01",
   },
   "portal-puzzle": {
     shared: "f4e80187f316ec20c17afd1d7868755295e8db47cb177bbec08b0241e2ec52c3",
