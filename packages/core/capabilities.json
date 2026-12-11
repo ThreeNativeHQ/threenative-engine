@@ -3063,6 +3063,61 @@
     {
       "aliases": [],
       "constraints": [
+        "every offset, rate, FOV and limit comes from the game's `src/render/camera.ts`; the rig ships no framing",
+        "call `update(camera, input, dt)` from `afterPhysics(ctx, cb)` so it frames where the body ended up",
+        "keep the rig on the scene or entity, not in a module-level `let`; `snap()` after a teleport, `reset()` on restart"
+      ],
+      "example": "const rig = new FollowCamera3D({ offset: { y: 3, z: 6.6 }, arm: { probe: ctx }, positionLag: 5, rotationLag: 7.7 });\nafterPhysics(ctx, (dt) => rig.update(camera, { target: car.position, heading: car.forward, velocity: car.velocity }, dt));",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "`arm: { collision: false }` turns wall pullback off and reports `TN_SPRING_ARM`",
+        "`positionLag: 0` and `rotationLag: 0` make the lens rigid"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.offset: IFollowOffset",
+        "options.arm: SpringArm3D | ISpringArm3DOptions",
+        "options.pivotHeight?: number",
+        "options.lookOffset?: IFollowOffset",
+        "options.leadBase?: number",
+        "options.leadPerMps?: number",
+        "options.positionLag?: number",
+        "options.rotationLag?: number",
+        "options.velocityFollowSpeed?: number",
+        "options.fov?: number",
+        "options.boostFov?: number",
+        "options.boostBack?: number",
+        "options.boostRise?: number",
+        "options.boostFall?: number",
+        "options.maxBank?: number",
+        "options.minPitch?: number",
+        "options.maxPitch?: number",
+        "options.maxYaw?: number",
+        "arm: SpringArm3D",
+        "yaw: number",
+        "orbitYaw: number",
+        "orbitPitch: number",
+        "surge: number",
+        "snap(): void",
+        "reset(): void",
+        "orbit(yawDelta: number, pitchDelta: number): void",
+        "update(camera: PerspectiveCamera, input: IFollowCamera3DInput, dt: number): void"
+      ],
+      "signature": "export class FollowCamera3D { … }",
+      "situations": [
+        "chase camera behind a race car that follows its velocity and widens in a boost",
+        "follow camera that trails a platformer hero and leads the run",
+        "third-person orbit camera with pointer or stick pitch limits",
+        "camera state that survives a scene change or hot reload without stale globals"
+      ],
+      "summary": "A third-person follow camera on a SpringArm3D: eased heading, damped lens, look-ahead, boost FOV, bank and orbit.",
+      "supersedes": [],
+      "symbol": "FollowCamera3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "the rule is derived from the frame's own numbers; the display period comes from the host's presentation cap or the game's declared target, never a constant",
         "no verdict without a measured GPU reading and a pass census — an absent measurement is not evidence",
         "the record carries objects considered, draws per pass, triangles per draw and shadow-exempt casters, so the reader is not dependent on the ranking"
@@ -6283,6 +6338,44 @@
       "summary": "Simulate a spectral ocean — cascaded wave spectra inverse-transformed on the GPU each frame.",
       "supersedes": [],
       "symbol": "SpectralOcean"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "collision is on by default and needs `probe`: a ray function or `ctx` itself; with neither the constructor throws",
+        "the pivot, the lens and the probe come from the game; the arm decides no framing"
+      ],
+      "example": "const arm = new SpringArm3D({ probe: ctx, exclude: player, minLength: 1.5 });\narm.resolve(pivot, wantedLens, camera.position);",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "`collision: false` lets the lens pass through walls and reports `TN_SPRING_ARM` once",
+        "`margin` and `minLength` are metres; `targets` and `exclude` scope a `ctx` probe"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.probe?: SpringArmProbe | ISpringArmRaycaster",
+        "options.collision?: boolean",
+        "options.margin?: number",
+        "options.minLength?: number",
+        "options.targets?: IRaycastOptions[\"targets\"]",
+        "options.exclude?: IRaycastOptions[\"exclude\"]",
+        "collision: boolean",
+        "margin: number",
+        "minLength: number",
+        "length: number",
+        "pulled: boolean",
+        "resolve(pivot: Vector3, lens: Vector3, out: Vector3, margin = this.margin): number"
+      ],
+      "signature": "export class SpringArm3D { … }",
+      "situations": [
+        "stop the chase camera clipping into a wall, pillar or cliff behind the player",
+        "pull an orbit camera in front of geometry between it and the character",
+        "camera spring arm collision like Godot SpringArm3D or Unreal USpringArmComponent"
+      ],
+      "summary": "Keep a third-person camera out of walls: an arm from the subject to the lens that shortens in front of what the probe hits.",
+      "supersedes": [],
+      "symbol": "SpringArm3D"
     },
     {
       "aliases": [],

@@ -205,8 +205,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "ab4ea789cca9836308f040dc9caf014749f624b1a8ac7579a41bc3894a0e672d",
   },
   platformer: {
-    shared: "28863d1e0abff3ecaa0b9ea69fb2edcb6579ee39ac39854a08b647542da36d36",
-    kit: "2fcccaff0dac4f4e649987085e3ff1ce0c6f03e9f4c1a145f19956f19076cd0a",
+    shared: "7b2b0b4103c664bf79b0ec6c67854d300e68d51d9596cdc2627fe827d4cda3a6",
+    kit: "58bfab360d8deebf1b373f806a66fd68bf5025eda106cea4813bb45fdb66da01",
   },
   "portal-puzzle": {
     shared: "f4e80187f316ec20c17afd1d7868755295e8db47cb177bbec08b0241e2ec52c3",
@@ -217,8 +217,8 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
     kit: "890675b5ce8caf1479979f8fe6c9d63cb7b0ee92556ddabcee21fdbb5ad94735",
   },
   racing: {
-    shared: "92668aa498aa1059ada902bd3cf8a18e88321940345d3f29efaa2b805970a5e8",
-    kit: "3d309477cf2d39927dd8a4e404c7465223ee41e52df81e920ba37dd1b3134b0f",
+    shared: "31983bfa37a101071ba968190702fcc528cc50e62ed88381014fc7374b3f6e5c",
+    kit: "fa16b508c59efdc6a99f301507af2254421d18a733dbc21c77af4b0911a71b50",
   },
   "rail-shooter": {
     shared: "ae0683192d27eca598478326a3f0bbcae3c68b3c7c316d2d7d434d2a00b87855",

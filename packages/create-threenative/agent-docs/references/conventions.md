@@ -188,6 +188,13 @@ Default: captures the canvas on click. Override: `captureOnClick: false` + `ctx.
 
 Relative look capture: a binding with `pointerRelative: true` captures the canvas on click by default; set `captureOnClick: false` and call `ctx.input.captureMouse()` from your own gesture to opt out.
 
+<a id="spring-arm"></a>
+## Camera arm
+
+Default: a `SpringArm3D` pulls the lens in front of whatever the probe hits, alone (platformer) or inside a `FollowCamera3D` (racing). Override: `collision: false` on the arm (`arm: { collision: false }` on the rig), reported once as `TN_SPRING_ARM`.
+
+The offsets, lag rates, FOV and pitch limits stay in `src/render/camera.ts`. Keep the arm or rig on the scene, not in a module-level `let`, and call `snap()` on a rig after a teleport.
+
 <a id="static"></a>
 ## Static scenery
 

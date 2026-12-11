@@ -7,7 +7,7 @@ import { assertPortableState } from "../../core/src/hot.js";
 import { CAR, FEEL, RIDE, SAG } from "../templates/racing/src/entities/CarBody.js";
 import { headingError } from "../templates/racing/src/entities/LineDriver.js";
 import { rivalLap } from "../templates/racing/src/entities/Rival.js";
-import { cameraBank, chaseCamera } from "../templates/racing/src/render/camera.js";
+import { createChaseCamera } from "../templates/racing/src/render/camera.js";
 import { toon } from "../templates/racing/src/render/palette.js";
 import { rankRacers, routeProgress } from "../templates/racing/src/track/Ranking.js";
 import { TOTAL_LAPS, gridPosition, intersectRay } from "../templates/racing/src/track/Track.js";
@@ -178,17 +178,22 @@ describe("racing route promotion", () => {
 
     // Facing along +x is the case the old `cameraRoll` got wrong: it banked on `heading.x`, so on
     // this straight — and on every straight of a square circuit — the horizon tilted for no reason.
-    chaseCamera(camera, target, heading, 1);
-    camera.rotateZ(cameraBank(0, FEEL.lateral));
+    const chase = createChaseCamera(() => undefined);
+    const roll = (load: number): number => {
+      chase.snap();
+      chase.update(camera, { target, heading, bank: load / FEEL.lateral }, 0);
+      return camera.rotation.z;
+    };
+    const flat = roll(0);
     const level = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     expect(Math.abs(level.z)).toBeLessThan(0.05);
     expect(level.y).toBeGreaterThan(0.8);
 
     // Loaded to the right, the camera leans with the car and no more.
-    const banked = cameraBank(FEEL.lateral, FEEL.lateral);
+    const banked = roll(FEEL.lateral) - flat;
     expect(banked).toBeGreaterThan(0);
-    expect(cameraBank(FEEL.lateral * 4, FEEL.lateral)).toBe(banked);
-    expect(cameraBank(-FEEL.lateral, FEEL.lateral)).toBe(-banked);
+    expect(roll(FEEL.lateral * 4) - flat).toBeCloseTo(banked, 9);
+    expect(roll(-FEEL.lateral) - flat).toBeCloseTo(-banked, 9);
   });
 
   it("anchors the chase camera to measured velocity, so a sliding car keeps the corner in view", () => {
@@ -196,8 +201,11 @@ describe("racing route promotion", () => {
     const target = new Vector3(0, RIDE, 0);
     // The nose points along +x while the car is travelling along +z: a car sideways in a corner.
     // Anchored to the nose the camera would sit off to the side, looking at the tarmac.
-    const sliding = chaseCamera(camera, target, new Vector3(1, 0, 0), 1, { x: 0, y: 0, z: 8 });
-    expect(sliding).toBeUndefined();
+    createChaseCamera(() => undefined).update(
+      camera,
+      { target, heading: new Vector3(1, 0, 0), velocity: { x: 0, z: 8 } },
+      0,
+    );
     expect(camera.position.z).toBeLessThan(-5);
     expect(Math.abs(camera.position.x)).toBeLessThan(1);
   });

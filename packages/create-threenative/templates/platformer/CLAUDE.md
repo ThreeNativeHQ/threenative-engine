@@ -45,8 +45,8 @@ Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agen
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-platformer.md`.
 <!-- /shared -->
 
-`src/entities/Fox.ts` owns movement and feel, the one table of constants the route is balanced around. `src/level/Stage.ts` builds the route and tags walkable meshes; `Checkpoints.ts` owns hearts and respawns.
-The camera and sun are written in `afterPhysics`, never in the scene's frame function. Every model is procedural.
+`src/entities/Fox.ts` owns the movement and feel constants the route is balanced around. `src/level/Stage.ts` builds the route and tags walkable meshes; `Checkpoints.ts` owns hearts and respawns.
+Camera and sun run in `afterPhysics`, not the scene frame. Every model is procedural.
 
 <!-- shared: kit-commands -->
 ## Commands
@@ -89,6 +89,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Material backlight** `#backlight`: none, as in stock Unreal. Override: `rimGain`; `fillGain`.
 - **Environment contribution** `#env-contribution`: reported even at zero. Override: `environmentSampling`. Marker: `TN_ENVIRONMENT_CONTRIBUTION`.
 - **Pointer look** `#pointer-look`: captures the canvas on click. Override: `captureOnClick: false` + `ctx.input.captureMouse()`.
+- **Camera arm** `#spring-arm`: on. Override: `collision: false`. Marker: `TN_SPRING_ARM`.
 - **Static scenery** `#static`: unwritten transforms stay cheap. Override: `markStatic(root)`; `invalidateStatic(obj)`. Marker: `TN_RENDERLIST_VALIDATE`.
 - **Frame spans** `#spans`: off. Override: `TN_FRAME_SPANS=1`. Marker: `TN_FRAME_SPANS`.
 - **Multiplayer** `#net`: none; unsupported transport rejects. Override: `connect` from `@threenative/core/net` with four limits. Marker: `TN_NET_UNAVAILABLE`.

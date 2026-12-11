@@ -1862,6 +1862,42 @@ export { PathFollow3D } from "./path-follow.js";
  */
 export { GroundSnap } from "./grounding.js";
 /**
+ * Keep a third-person camera out of walls: an arm from the subject to the lens that shortens in front of what the probe hits.
+ * @situation stop the chase camera clipping into a wall, pillar or cliff behind the player
+ * @situation pull an orbit camera in front of geometry between it and the character
+ * @situation camera spring arm collision like Godot SpringArm3D or Unreal USpringArmComponent
+ * @constraint collision is on by default and needs `probe`: a ray function or `ctx` itself; with neither the constructor throws
+ * @constraint the pivot, the lens and the probe come from the game; the arm decides no framing
+ * @override `collision: false` lets the lens pass through walls and reports `TN_SPRING_ARM` once
+ * @override `margin` and `minLength` are metres; `targets` and `exclude` scope a `ctx` probe
+ * @example const arm = new SpringArm3D({ probe: ctx, exclude: player, minLength: 1.5 });
+ * arm.resolve(pivot, wantedLens, camera.position);
+ */
+export { SpringArm3D } from "./spring-arm.js";
+/**
+ * A third-person follow camera on a SpringArm3D: eased heading, damped lens, look-ahead, boost FOV, bank and orbit.
+ * @situation chase camera behind a race car that follows its velocity and widens in a boost
+ * @situation follow camera that trails a platformer hero and leads the run
+ * @situation third-person orbit camera with pointer or stick pitch limits
+ * @situation camera state that survives a scene change or hot reload without stale globals
+ * @constraint every offset, rate, FOV and limit comes from the game's `src/render/camera.ts`; the rig ships no framing
+ * @constraint call `update(camera, input, dt)` from `afterPhysics(ctx, cb)` so it frames where the body ended up
+ * @constraint keep the rig on the scene or entity, not in a module-level `let`; `snap()` after a teleport, `reset()` on restart
+ * @override `arm: { collision: false }` turns wall pullback off and reports `TN_SPRING_ARM`
+ * @override `positionLag: 0` and `rotationLag: 0` make the lens rigid
+ * @example const rig = new FollowCamera3D({ offset: { y: 3, z: 6.6 }, arm: { probe: ctx }, positionLag: 5, rotationLag: 7.7 });
+ * afterPhysics(ctx, (dt) => rig.update(camera, { target: car.position, heading: car.forward, velocity: car.velocity }, dt));
+ */
+export { FollowCamera3D } from "./spring-arm.js";
+export type {
+  IFollowCamera3DInput,
+  IFollowCamera3DOptions,
+  IFollowOffset,
+  ISpringArm3DOptions,
+  ISpringArmRaycaster,
+  SpringArmProbe,
+} from "./spring-arm.js";
+/**
  * Reject or slide roadside buildings and props clear of a track's spline corridor.
  * @situation keep a generated building's footprint off the road
  * @situation slide a prop out of the corridor instead of rejecting it
