@@ -91,6 +91,7 @@ struct TriangleBVH {
 namespace {
 thread_local uint64_t trianglesTested = 0;
 thread_local uint64_t meshesTested = 0;
+thread_local uint64_t attributeFallbacks = 0;  // accelerated triangle reads that left the direct byte path
 // One ulp step in place of std::nextafter(x, +/-inf): the slab test runs per axis per node per ray and
 // the library call does not inline. Bit-identical for finite values, both zeros, subnormals and the
 // infinities; a NaN passes through with its payload.
@@ -324,7 +325,10 @@ class DirectReader {
     }
     double operator()(uint64_t index, int component) const {
         uint64_t at = 0;
-        if (!bytes_ || !attribute_->element(index, component, at)) return attribute_->getComponent(index, component);
+        if (!bytes_ || !attribute_->element(index, component, at)) {
+            ++attributeFallbacks;
+            return attribute_->getComponent(index, component);
+        }
         if (scalar_ == Scalar::U16) { uint16_t v; std::memcpy(&v, bytes_ + at * 2, 2); return v; }
         if (scalar_ == Scalar::U32) { uint32_t v; std::memcpy(&v, bytes_ + at * 4, 4); return v; }
         float v; std::memcpy(&v, bytes_ + at * 4, 4); return v;
@@ -363,6 +367,8 @@ uint64_t raycastTrianglesTested() { return trianglesTested; }
 void resetRaycastTrianglesTested() { trianglesTested = 0; }
 uint64_t raycastMeshesTested() { return meshesTested; }
 void resetRaycastMeshesTested() { meshesTested = 0; }
+uint64_t raycastAttributeFallbacks() { return attributeFallbacks; }
+void resetRaycastAttributeFallbacks() { attributeFallbacks = 0; }
 // Unit-test hook for the slab padding's bit-stepping; declared by the raycast suite, as the counters are.
 void raycastNextAfterForTesting(double x, double& up, double& down) { up = nextUp(x); down = nextDown(x); }
 

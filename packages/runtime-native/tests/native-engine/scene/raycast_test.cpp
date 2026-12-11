@@ -15,6 +15,7 @@ using namespace tn::engine;
 using J = json::Value;
 // CPU-test diagnostics beside raycastTrianglesTested, declared by raycaster.cpp for this suite.
 namespace tn::engine { uint64_t raycastMeshesTested(); void resetRaycastMeshesTested();
+uint64_t raycastAttributeFallbacks(); void resetRaycastAttributeFallbacks();
 void raycastNextAfterForTesting(double x, double& up, double& down); }
 namespace {
 const J& field(const J& v, const char* name) {
@@ -566,8 +567,10 @@ void directReads() {
     wide->index=BufferAttribute::fromDoubles(Scalar::U32,{0,1,2, 0,2,3, 0,2,70000},1);
     geometries.push_back(wide);
     size_t observed=0;
+    std::vector<uint64_t> fallbacks;
     for (size_t g=0;g<geometries.size();++g) {
         Mesh mesh(geometries[g],material); mesh.updateMatrixWorld(true);
+        resetRaycastAttributeFallbacks();
         for (const Vector3& at : {Vector3{0.25,0.5,0},Vector3{0.75,0.25,0},Vector3{0,0,0},Vector3{0.5,0.5,0}})
             for (const double z : {5.0,-5.0}) {
                 Raycaster ray(Vector3{at.x,at.y,z},Vector3{0,0,z>0 ? -1.0 : 1.0});
@@ -577,8 +580,22 @@ void directReads() {
                 sameHits(actual,expected,"direct reads geometry "+std::to_string(g));
                 observed+=expected.size();
             }
+        fallbacks.push_back(raycastAttributeFallbacks());
     }
     check(observed>=24,"direct reads rays hit: "+std::to_string(observed));
+    // The fast path itself: float32 positions under a uint16 or uint32 index never leave the byte reads, while the
+    // normalized attribute and the index past the end do.
+    check(fallbacks[0]==0,"direct reads: float32 positions read their bytes ("+std::to_string(fallbacks[0])+" fallbacks)");
+    check(fallbacks[1]>0,"direct reads: a normalized attribute takes getComponent");
+    check(fallbacks[2]>0,"direct reads: an index past the positions takes getComponent");
+    {
+        auto g=gridGeometry(); Mesh mesh(g,material); mesh.updateMatrixWorld(true);
+        resetRaycastAttributeFallbacks(); resetRaycastTrianglesTested();
+        for (auto r:seededRays(64)) r.intersectObject(mesh,false);
+        check(raycastTrianglesTested()>0 && raycastAttributeFallbacks()==0,
+              "direct reads: the grid's uint16-indexed float32 walk never falls back ("+
+              std::to_string(raycastAttributeFallbacks())+")");
+    }
     std::printf("Direct vertex reads: %zu hits\n",observed);
 }
 int nextAfterBounds() {
