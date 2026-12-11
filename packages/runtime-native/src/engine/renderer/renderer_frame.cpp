@@ -2323,7 +2323,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // instanced caster with a box per instance is placed instance by instance: a page draws only the instances
         // whose own box can reach it. The same product of the same float32 values reaches the vertex stage, so the
         // depth a page writes is unchanged and only the instances its scissor clipped are gone.
-        const bool cullInstances = virtualMap && shadowInstanceCullEnabled();
+        const bool cullInstances = (virtualMap || isSpotLamp) && shadowInstanceCullEnabled();
         const auto instanceBoxes = [&](const DrawItem* drawn) -> const std::vector<Box3>* {
             // An indirect caster's instances are the GPU's: its record already chose them.
             if (!cullInstances || !drawn->instanceMatrices || drawn->indirect || !bounded(drawn) || drawn->gpuJoints) return nullptr;
@@ -2874,7 +2874,24 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             // over every instance. A caster none of whose instances reaches the page has no row.
             std::span<const uint32_t> pageInstances;
             bool trimmed = false;  // pageInstances names this caster's instances on the page
-            if (page && !page->mover && instanceBoxes(drawn) != nullptr) {
+            // A spotlight sees only part of a large rigid batch. Reuse the world boxes from the
+            // lamp bounds pass and the same compact matrix/color rows as a virtual shadow page.
+            if (isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
+                drawn->cache && drawn->shadowObject && !drawn->indirect && !drawn->gpuJoints &&
+                !drawn->boneMatrices && !drawn->morphGeometry && !displaced(drawn) &&
+                !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
+                drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount) {
+                const auto& boxes = drawn->cache->shadowInstanceBoxes;
+                flatInstances.clear();
+                for (uint32_t n = 0; n < drawn->instanceCount; ++n) {
+                    const Box3& box = boxes[n];
+                    if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z) ||
+                        frustumIntersectsBox(*spotFrustums[i], box)) flatInstances.push_back(n);
+                }
+                if (flatInstances.empty()) continue;
+                pageInstances = flatInstances;
+                trimmed = true;
+            } else if (page && !page->mover && instanceBoxes(drawn) != nullptr) {
                 const auto& atlas = virtualIt->second.atlas;
                 if (pageIndex) {
                     const LevelPages& level = levelPages[levelSlot.at(page->level)];
