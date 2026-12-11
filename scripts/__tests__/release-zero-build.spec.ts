@@ -6,6 +6,7 @@ import { renderNotices, sha256Of } from "../../packages/core/scripts/build-zero-
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import { type IPublishPackage, zeroBuildPackFindings } from "../check-publish-state.js";
 import {
+  packedEngineFolder,
   packedZeroBuild,
   qualifyEnginePage,
   qualifyZeroBuild,
@@ -150,6 +151,28 @@ describe("validateZeroBuild (after the release build)", () => {
       /TN_RELEASE_ZERO_BUILD/u,
     );
     expect(() => validateZeroBuild(directory, "0.3.37", "0.187.0")).toThrow(problem);
+  });
+});
+
+// The 0.3.38 release qualified a folder it never unpacked: packedZeroBuild extracts only its three
+// files, so the engine gate found no dist/engine in the packed tree.
+describe("packedEngineFolder (the engine folder npm will serve)", () => {
+  it("extracts the packed engine folder", () => {
+    const { tarball } = corePackage({
+      ...BUILT,
+      "dist/engine/manifest.json": "{}",
+      "dist/engine/a/x.wasm": "w",
+    });
+    const folder = packedEngineFolder(tarball, makeTempDirSync("tn-release-engine-x-"));
+    expect(fs.readFileSync(path.join(folder, "manifest.json"), "utf8")).toBe("{}");
+    expect(fs.readFileSync(path.join(folder, "a/x.wasm"), "utf8")).toBe("w");
+  });
+
+  it("refuses a tarball without the engine folder", () => {
+    const { tarball } = corePackage(BUILT);
+    expect(() => packedEngineFolder(tarball, makeTempDirSync("tn-release-engine-x-"))).toThrow(
+      /TN_RELEASE_ENGINE_NOT_PACKED/u,
+    );
   });
 });
 
