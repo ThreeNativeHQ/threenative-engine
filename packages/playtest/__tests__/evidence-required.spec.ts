@@ -663,3 +663,33 @@ test("visual region maxDarkPixelRatio distinguishes a clear control bound from a
   expect(exceeded.assertions.find(({ id }) => id === "visual.0.region.maxDarkPixels")?.pass).toBe(false);
   expect(exceeded.diagnostics.map(({ code }) => code)).toContain("TN_PLAYTEST_REGION_DARK_PIXEL_RATIO_EXCEEDED");
 });
+
+test("atSteps takes every final comparator, and changed compares with the sample before the label (PRD-958)", async () => {
+  const run = (atSteps: unknown[]) => evaluate(
+    { resources: [{ id: "Race", path: "lap", gte: 0, atSteps }] },
+    {
+      observations: {
+        ...EMPTY_OBSERVATIONS,
+        resources: { Race: { before: { lap: 0 }, after: { lap: 2 } } },
+        resourceSeries: [
+          { label: "start", snapshots: { Race: { lap: 0 } }, tick: 1 },
+          { label: "lap1", snapshots: { Race: { lap: 1 } }, tick: 2 },
+          { label: "held", snapshots: { Race: { lap: 1 } }, tick: 3 },
+        ],
+      },
+    },
+    [
+      { label: "start", release: true, waitFrames: 1 },
+      { label: "lap1", release: true, waitFrames: 1 },
+      { label: "held", release: true, waitFrames: 1 },
+    ],
+  );
+  const verdict = async (atSteps: unknown[]) =>
+    (await run(atSteps)).assertions.find(({ id }) => id === "resource.Race.lap.atSteps")?.pass;
+  expect(await verdict([{ label: "lap1", gte: 1 }, { label: "lap1", gt: 0 }, { label: "start", lt: 1 }, { label: "lap1", notEquals: 0 }])).toBe(true);
+  expect(await verdict([{ label: "lap1", gt: 1 }])).toBe(false);
+  expect(await verdict([{ label: "lap1", changed: true }, { label: "held", changed: false }])).toBe(true);
+  expect(await verdict([{ label: "held", changed: true }])).toBe(false);
+  // Nothing precedes the first sample, so "changed" there was never compared and fails.
+  expect(await verdict([{ label: "start", changed: false }])).toBe(false);
+});

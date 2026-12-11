@@ -17,7 +17,8 @@ assert(executable, "Usage: player-render-target.mjs <tn-native-engine-player-v8>
 const work = await mkdtemp(resolve(native, "build/player-render-target-"));
 process.once("exit", () => rmSync(work, { recursive: true, force: true }));
 const three = createRequire(resolve(native, "package.json"))("three");
-const halves = [0.25, 0.5, 0.75, 1].map((value) => three.DataUtils.toHalfFloat(value));
+// Avoid a halfway value in the UNORM8 check, where hardware rounding can choose either neighbor.
+const halves = [0.25, 0.625, 0.75, 1].map((value) => three.DataUtils.toHalfFloat(value));
 
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
@@ -34,7 +35,7 @@ globalThis.tn.onUpdate(() => {
   if (ticks !== 10) return;
   const renderer = new WebGPURenderer({ canvas: { width: 8, height: 8 } });
   const material = new MeshBasicNodeMaterial();
-  material.colorNode = vec4(0.25, 0.5, 0.75, 1);
+  material.colorNode = vec4(0.25, 0.625, 0.75, 1);
   const fine = new MeshBasicNodeMaterial();
   fine.colorNode = vec4(1 + 2 ** -12, 0.5, 0.75, 1);
   const fineQuad = new QuadMesh(fine);
@@ -53,7 +54,7 @@ globalThis.tn.onUpdate(() => {
   Promise.all([renderer.readRenderTargetPixelsAsync(half, 1, 1, 2, 2), renderer.readRenderTargetPixelsAsync(bytes, 0, 0, 1, 1), renderer.readRenderTargetPixelsAsync(float, 1, 1, 2, 2)])
     .then(([h, b, f]) => {
       const halfOk = h instanceof Uint16Array && h.length === 16 && expectedHalves.every((bits, i) => h[i] === bits);
-      const bytesOk = b instanceof Uint8Array && [64, 128, 191, 255].every((value, i) => b[i] === value);
+      const bytesOk = b instanceof Uint8Array && [64, 159, 191, 255].every((value, i) => b[i] === value);
       const floatOk = f instanceof Float32Array && f.length === 16 && f[0] === 1 + 2 ** -12 && f[1] === 0.5 && f[2] === 0.75;
       globalThis.tn.log(halfOk && bytesOk && floatOk ? "RENDER_TARGET_OK" : "RENDER_TARGET_BAD " + Array.from(h.slice(0, 4)) + " / " + Array.from(b) + " / " + Array.from(f.slice(0, 4)));
     })

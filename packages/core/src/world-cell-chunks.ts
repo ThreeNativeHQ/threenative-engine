@@ -227,6 +227,7 @@ function mergeChunk(
   chunk.updateMatrixWorld(true);
   const meshes: Mesh[] = [];
   const skipped = new Set<Mesh>();
+  const materialsWithUv = new Set<Material>();
   let instanced = 0;
   chunk.traverse((object) => {
     const mesh = object as Mesh & { isInstancedMesh?: boolean };
@@ -243,7 +244,18 @@ function mergeChunk(
       return;
     }
     if (mesh.isInstancedMesh === true) instanced += 1;
+    if (!Array.isArray(mesh.material) && mesh.geometry.hasAttribute("uv"))
+      materialsWithUv.add(mesh.material);
   });
+  // A shared material can have both UV layouts. Keep the unmapped parts and merge their peers.
+  for (const mesh of meshes) {
+    if (
+      !Array.isArray(mesh.material) &&
+      materialsWithUv.has(mesh.material) &&
+      !mesh.geometry.hasAttribute("uv")
+    )
+      skipped.add(mesh);
+  }
   const before = meshes.length;
   let result: Mesh[];
   try {
@@ -541,6 +553,10 @@ export class CellChunks {
           }
           this.#uploadAttributes(prepared.root);
           state.compiled = true;
+          if (renderer.stagedDrawFrame !== undefined) {
+            state.observedAfter = renderer.stagedDrawFrame();
+            return;
+          }
           // Three calls render hooks during compile too, and may swallow pipeline errors. Observe a
           // matching main-camera backend submission only AFTER this compile settles. Zero-count
           // submission proves readiness of that route, not full-triangle execution or visual quality.
@@ -770,6 +786,25 @@ export class CellChunks {
       if (state.cancelled || state.prepared === undefined) continue;
       if (!state.compiled && !state.compiling && renderer !== undefined && camera !== undefined)
         budget.admit(() => this.#compileCellProxy(state, renderer, camera));
+      if (
+        state.observedAfter !== undefined &&
+        renderer?.stagedDrawFrame !== undefined &&
+        camera !== undefined &&
+        !this.#proxyObserved(state)
+      ) {
+        const scene = this.#host.targetScene();
+        if (scene !== state.observationScene || camera !== state.observationCamera) {
+          state.observed.clear();
+          state.observationCamera = camera;
+          state.observationScene = scene;
+        }
+        if (scene !== undefined) {
+          for (const mesh of state.prepared.meshes) {
+            if (renderer.stagedDrawFrame(scene, camera, mesh) > state.observedAfter)
+              state.observed.add(mesh);
+          }
+        }
+      }
       this.restoreCellProxySource(state);
       const source = this.#cellProxySource(state);
       const scale = cellProxyWorldScale(matrixWorld);

@@ -3,6 +3,7 @@ import type { Node } from "three/webgpu";
 
 import type { IGeometryOwnership } from "./geometry-capture.js";
 import type { MatrixWorldPass } from "./matrix-world.js";
+import { noteFrameEvent } from "./profiling/frame-events.js";
 import { ProjectionMirror } from "./projection-apply.js";
 import {
   type IProjectionDeclineCount,
@@ -139,6 +140,11 @@ export interface IRenderProjectionReport {
   readonly schemaVersion: 1;
   /** True while the renderer is being handed the mirror rather than the authored scene. */
   readonly projecting: boolean;
+  /**
+   * True while the mirror is kept through a dip below the mesh floor or the worthwhile ratio, for
+   * up to `DECLINE_HOLD_MS` after a scan last judged it worthwhile, rather than released and rebuilt.
+   */
+  readonly held?: boolean;
   readonly reasonCode: ProjectionReasonCode;
   readonly reason?: string;
   /** Set on a `notWorthwhile` decline: which meshes drew alone, how many, and what to change. */
@@ -248,6 +254,16 @@ export { exactLaneReason } from "./projection-plan.js";
 const DECLINE_RESCAN_FRAMES = 60;
 
 /**
+ * Milliseconds a worthwhile mirror is kept through a dip below the mesh floor or the worthwhile
+ * ratio. A 240-spark burst every 2.5 s took a 233-mesh scene across the floor and back each time:
+ * the mirror was built, compiled, released and built again per burst. Held, the mirror keeps its
+ * batches and only retires the members that left, so the next burst reuses them. Only the
+ * count-based declines are held; a correctness decline (a hook, an unsupported light) is immediate.
+ * Engaging stays immediate: delaying it costs draws now, and once engaged the hold keeps it.
+ */
+const DECLINE_HOLD_MS = 3_000;
+
+/**
  * What a host renderer that batches the authored scene itself answers: the verdict and counts its own
  * batching gives the scene, in the shape of the report's fields. `reasonCode` is the host's, with
  * `"projected"` meaning it batched.
@@ -325,6 +341,10 @@ export class SceneRenderProjection {
    */
   readonly #stability = new ProjectionStability();
   #retainedPlan: IProjectionProjectPlan | undefined;
+  /** Whether the retained plan was kept by the hold rather than judged worthwhile. */
+  #retainedHeld = false;
+  /** When a scan last judged the mirror worthwhile on its own merits. */
+  #worthwhileAt = Number.NEGATIVE_INFINITY;
   #deoptimized = true;
   #reasonCode: ProjectionReasonCode = "belowMeshFloor";
   #reason: string | undefined;
@@ -478,13 +498,20 @@ export class SceneRenderProjection {
     // Only a proven-unchanged structure can skip the retirement sweep: it walks every instance the
     // mirror holds to find the ones that left, and nothing left if the membership is the same.
     let retireSources = true;
-    const retained = this.#deoptimized ? undefined : this.#retainedPlan;
+    /** Renderables a fresh scan built this frame's plan from; the mirror's rebuild, for the hitch line. */
+    let built = -1;
+    const holding = !this.#deoptimized && startedAt - this.#worthwhileAt < DECLINE_HOLD_MS;
+    // A held plan is re-judged once its hold runs out, even when nothing structural changed.
+    const retained =
+      this.#deoptimized || (this.#retainedHeld && !holding) ? undefined : this.#retainedPlan;
     if (retained !== undefined && this.#stability.holds(this.#source)) {
       // Every input the classification reads is the value the last scan read, so this frame's plan
       // is the one already built. The apply below still runs in full: this skips the *decision*,
       // never the maintenance, which is why an object that moved, hid or was reparented since is
       // still written into the mirror this frame.
       plan = retained;
+      // Still worthwhile on its own merits: an unchanged scene keeps the hold's clock current.
+      if (!this.#retainedHeld) this.#worthwhileAt = startedAt;
       const exact = this.#stability.exactLane();
       exactLane = exact.entries;
       exactLaneCount = exact.count;
@@ -496,13 +523,20 @@ export class SceneRenderProjection {
       // what the next frame re-uses, so releasing it here would empty the arrays it points into.
       // What that costs is one frame of reach on the objects the last scan saw — which the mirror
       // holds anyway while they are in the scene, and which the next scan drops either way.
-      const scan = scanProjection(this.#source, this.#minMeshes, this.#scanWorkspace);
+      const scan = scanProjection(this.#source, this.#minMeshes, this.#scanWorkspace, holding);
       this.#sourceRenderables = scan.renderables;
       this.#framesSinceDeclineScan = 0;
       if (scan.plan.action === "decline") {
+        const wasProjecting = !this.#deoptimized;
         this.#forgetPlan();
         mirror.releaseAll();
         this.#deoptimize(scan.plan.reasonCode, scan.plan.reason, scan.plan.cause);
+        if (wasProjecting)
+          noteFrameEvent(
+            "renderProjection.release",
+            (globalThis.performance?.now() ?? 0) - startedAt,
+            scan.renderables,
+          );
         // A scene with nothing in it yet is still loading, and walking it costs nothing: look
         // again next frame rather than drawing the first second of the level unprojected.
         if (scan.renderables === 0) this.#framesSinceDeclineScan = DECLINE_RESCAN_FRAMES;
@@ -510,6 +544,9 @@ export class SceneRenderProjection {
         this.#refreshMatrices();
         this.#stability.record(this.#source, scan);
         this.#retainedPlan = scan.plan;
+        this.#retainedHeld = scan.held === true;
+        if (!this.#retainedHeld) this.#worthwhileAt = startedAt;
+        built = scan.renderables;
         plan = scan.plan;
         exactLane = scan.exactLane;
         exactLaneCount = scan.exactLaneCount;
@@ -540,6 +577,8 @@ export class SceneRenderProjection {
     else this.#velocityTracker.clear();
 
     this.#recordReconcile(startedAt);
+    if (built >= 0 && !this.#deoptimized)
+      noteFrameEvent("renderProjection.build", this.#lastReconcileMs, built);
     this.#publish();
   }
 
@@ -603,6 +642,7 @@ export class SceneRenderProjection {
   /** Drops the retained plan, for any frame the mirror it described no longer holds. */
   #forgetPlan(): void {
     this.#retainedPlan = undefined;
+    this.#retainedHeld = false;
     this.#stability.clear();
   }
 
@@ -683,6 +723,7 @@ export class SceneRenderProjection {
     return {
       schemaVersion: 1,
       projecting: !this.#deoptimized,
+      ...(!this.#deoptimized && this.#retainedHeld ? { held: true } : {}),
       reasonCode: this.#reasonCode,
       ...(this.#reason === undefined ? {} : { reason: this.#reason }),
       ...(this.#cause === undefined ? {} : { cause: this.#cause }),

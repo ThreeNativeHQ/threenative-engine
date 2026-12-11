@@ -65,6 +65,12 @@ Node importPostEffect(const json::Value& record, const std::vector<Node>& args, 
 // with each node's own default uniforms and its generated lookup images: the effect an export of the
 // same call records. The effect stays mutable until its node is installed, as three's uniforms are
 // set after construction (`ao(...).radius.value = 0.35`).
+/**
+ * Whether a post pass's resolution scale (stored as float) differs from its render texture's (a double). A pass is
+ * resized only when they differ, so the double is narrowed first: `0.4f != 0.4` is always true, which re-allocated every
+ * post target on every frame for any scale a float cannot hold exactly (0.4, 0.7; not 0.5 or 1).
+ */
+inline bool scaleDiffers(float pass, double texture) { return pass != static_cast<float>(texture); }
 /** GTAONode(depth, normal, camera); `normal` may be null (normals from depth). */
 std::shared_ptr<PostEffect> gtaoEffect(Node depth, Node normal);
 /** SSRNode's mirror/blur path. Missing material inputs mean metalness=0, roughness=0. */

@@ -26,6 +26,8 @@ namespace webgpu {
 class Context {
 public:
     Context();
+    /** Uncaptured device errors reported by this process, including its queue workers. */
+    static uint64_t uncapturedErrorCount();
     ~Context();
 
     /**

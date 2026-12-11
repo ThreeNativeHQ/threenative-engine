@@ -9,7 +9,6 @@ import {
   rendererPerformanceMetrics,
   resetRendererPerformanceMetrics,
 } from "./game-renderer-metrics.js";
-import { STARTUP_HANDOFF_FRAMES } from "./game-startup.js";
 import type { IGameStartup } from "./game-startup.js";
 import { GeometryCapture, rendererBackendIdentity } from "./geometry-capture.js";
 import { FixedStepLoop, type IRenderPerformanceMetrics } from "./loop.js";
@@ -38,6 +37,7 @@ import {
   spansRequested,
 } from "./profiling/Spans.js";
 import { countDebug, measureDebug, observeDebugGc } from "./profiling/debug-telemetry.js";
+import { POOL_HINT_MARKER, PoolHint } from "./profiling/pool-hint.js";
 import {
   RenderListValidator,
   formatValidationReport,
@@ -77,6 +77,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     autoBatch,
     camera,
     canvasLayer,
+    checkStartupFailure,
     ctx,
     debug,
     input,
@@ -90,6 +91,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     scheduler,
     startupCompile,
     startupCoverActive,
+    bootSplash,
     startupEnvironment,
     startupReadiness,
     startupShadows,
@@ -219,15 +221,21 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
               reportInfo(`${STATIC_TRANSFORM_MARKER}:${JSON.stringify(staticCensus)}`);
             const validation = renderListValidator?.report();
             if (validation !== undefined) reportInfo(formatValidationReport(validation));
-            const warning = devMetricsEnabled
-              ? sceneWarning(
-                  reported,
-                  describeSceneShape(reported, game.cameraCull?.report),
-                  target.targetFps,
-                  renderer.gpuClass?.class,
-                )
-              : undefined;
+            const steadyState = startupReadiness.ready && !compileObserved;
+            const warning =
+              devMetricsEnabled && steadyState
+                ? sceneWarning(
+                    reported,
+                    describeSceneShape(reported, game.cameraCull?.report),
+                    target.targetFps,
+                    renderer.gpuClass?.class,
+                  )
+                : undefined;
             if (warning !== undefined) reportWarning(formatSceneWarning(warning));
+            const pooled =
+              devMetricsEnabled && steadyState ? poolHint.check(game.scene, threeScene) : undefined;
+            if (pooled !== undefined)
+              reportWarning(`${POOL_HINT_MARKER}:${JSON.stringify(pooled)}`);
             if (scaler === undefined) return;
             // **Not while the world is still arriving.** The scaler judges the game by closed
             // frame-budget windows, and the windows that close during a launch are not the game:
@@ -244,7 +252,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
             // the framework already defines as "the world is safe to show", it now includes
             // anything the game held startup for, and a host that never reaches it still gets
             // there on the bounded fallbacks inside `StartupReadiness`.
-            if (!startupReadiness.ready || compileObserved) return;
+            if (!steadyState) return;
             const stepped = scaler.observe(reported);
             if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
           },
@@ -332,6 +340,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
   let computeStageMs = 0;
   // The dev verdict is decided once per launch. It goes to the console only, never over the game.
   const devMetricsEnabled = isDevLaunch();
+  const poolHint = new PoolHint();
   let lastGateSkips = 0;
   let readinessGateSkips = 0;
   const gameLoop: FixedStepLoop = new FixedStepLoop({
@@ -348,13 +357,16 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
       renderer.beginFrame?.();
     },
     onRender: (alpha) => {
+      if (checkStartupFailure()) return;
       observeCompilation();
       // Before the first world pass compiles anything: the merged meshes it compiles are the ones
       // the player will see. A scene that has not entered has nothing built to settle.
       if (game.sceneEntered) {
         if (debug)
-          measureDebug("autoBatch", "renderer", "AutoBatch.update", () => autoBatch.update());
-        else autoBatch.update();
+          measureDebug("autoBatch", "renderer", "AutoBatch.update", () =>
+            autoBatch.update(gameLoop.tick()),
+          );
+        else autoBatch.update(gameLoop.tick());
       }
       if (!startup.projectionSettled) {
         for (const node of startupShadows) node.startupCovered = false;
@@ -434,6 +446,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         firstWorldPass &&
         (explicitWarmUpPending || (startupCoverActive() && !startupReadiness.compileSettled));
       let worldPasses: ReturnType<RenderPassBudget["passes"]> | undefined;
+      let textureUploads: { uploadQueueDepth: number; uploadBytesPerFrame: number } | undefined;
       // Before the scene has entered, the world pass runs only under an opaque cover. With nothing
       // over it, the draw presents the clear colour: Hop Garden showed three black frames during
       // `load()` for 0.5 s when the page mounted the canvas. Under the cover it is what compiles the
@@ -552,6 +565,7 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
           // the cull and the render rather than following the cull.
           renderRoot.matrixWorldAutoUpdate = false;
           game.matrixWorld?.apply(renderRoot);
+          ctx.assets.updateTextureMips?.(renderRoot, camera, drawingBufferHeight);
           // Projected-size cull, per render camera, default on. It writes only `object.visible` —
           // the one per-frame flag the projection's batch key ignores — and restores what it hid
           // immediately after the draw, so the authored scene is untouched between frames. The
@@ -598,10 +612,17 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
           startup.renders += 1;
           // Count declined frames without treating them as drawn-frame render cost.
           const gateSkips = rendererFrameGateSkips(renderer.raw);
+          const declined = gateSkips !== undefined && gateSkips > lastGateSkips;
           if (gateSkips !== undefined) {
-            if (gateSkips > lastGateSkips) frameBudget?.addRenderSkip();
+            if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
           }
+          if (!declined && frameBudget !== undefined)
+            textureUploads = (
+              renderer.raw as {
+                info?: { engine?: { textureUploads?: typeof textureUploads } };
+              }
+            ).info?.engine?.textureUploads;
           // *After* the render, because that is where the draw happened. The matrices read here are
           // the ones drawn: the walk above refreshed them and `render()` did not touch them. The
           // frozen roots are passed because the draw root is the projection's mirror when the
@@ -761,7 +782,9 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         countDebug("autoBatchUnsettled", batch.unsettled, "renderer", "AutoBatch.census");
       }
       const boundary = frameCounters?.read();
-      const engine = engineCounters();
+      const engineWork = engineCounters();
+      const engine =
+        textureUploads === undefined ? engineWork : { ...engineWork, ...textureUploads };
       // The owned engine's work counts; a JS back end with its own queue counters (`boundary`) outranks them.
       const work = readWork?.(crossings);
       frameBudget?.addCounters({
@@ -892,12 +915,14 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
     // of 13 launches). Not a reset either: a GPU-bound world under the cover declines every other
     // frame, and a reset held every Hop launch to the 10 s window bound.
     onFrame: (frameMs) => {
+      if (checkStartupFailure()) return;
       // Slices streaming in after the reveal run once per frame, in the headroom this frame left.
       noteSliceFrame(frameMs, heldTargetFps, startup.worldRendered && !startupCoverActive());
       const skips = rendererFrameGateSkips(renderer.raw);
       const declined = skips !== undefined && skips > readinessGateSkips;
       if (skips !== undefined) readinessGateSkips = skips;
       if (!declined) startupReadiness.observe(frameMs);
+      if (!game.uiRevealed) bootSplash?.(ctx.startup.progress, false);
       // Bounded like every other startup wait: a renderer that retires no frame (hosted CI's
       // SwiftShader declined 73 of 73 after readiness) would otherwise keep the HUD covered for
       // the whole session. Past the window the cover lifts anyway, and says why.
@@ -909,8 +934,8 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         if (handOffBounded) {
           console.warn(
             `TN_STARTUP_HANDOFF_BOUNDED:${JSON.stringify({
-              retiredFrames: STARTUP_HANDOFF_FRAMES - startup.stateHandOffFrames,
-              requiredFrames: STARTUP_HANDOFF_FRAMES,
+              retiredFrames: startup.stateHandOffFrameLimit - startup.stateHandOffFrames,
+              requiredFrames: startup.stateHandOffFrameLimit,
               waitedMs: Math.round(handOffWaitedMs),
               reason:
                 "the GPU retired fewer frames than the hand-off needs; the cover lifted at the bound",
@@ -921,7 +946,9 @@ export function startFrameLoop<TState extends Record<string, unknown>, TPhysics>
         // The frame the held state publishes again is the frame the cover is gone.
         if (startup.stateHandOffFrames === 0) {
           game.uiRevealed = true;
+          bootSplash?.(1, true);
           if (game.uiBridge?.hasPeer()) game.postUiStartup();
+          void ctx.assets.startBackgroundFill();
         }
       }
     },

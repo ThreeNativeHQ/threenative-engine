@@ -33,7 +33,8 @@ export async function startScene(canvas, dimensions) {
   assertJpegBitmap(bitmap);
 
   return startVisualScene(canvas, dimensions, "texture-jpeg", ({ scene }) => {
-    const texture = new THREE.CanvasTexture(bitmap);
+    const texture = new THREE.Texture(bitmap);
+    texture.needsUpdate = true;
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;

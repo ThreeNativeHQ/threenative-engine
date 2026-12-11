@@ -39,6 +39,19 @@ describe("starter post import bindings", () => {
     expect(await readFile(outfile, "utf8")).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
   });
 
+  it("bundles a direct core renderer import using native texture preparation", async () => {
+    const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
+    directories.push(directory);
+    const entry = path.join(directory, "entry.ts");
+    const outfile = path.join(directory, "game.js");
+    await writeFile(
+      entry,
+      `import { createRenderer } from ${JSON.stringify(path.resolve("packages/core/src/renderer.ts"))}; globalThis.bound = createRenderer;`,
+    );
+    await bundleNativeEngine({ entry, outfile, boot: false, host: false });
+    expect(await readFile(outfile, "utf8")).not.toContain("TN_NATIVE_ENGINE_UNBOUND:");
+  });
+
   it("bundles every added import without upstream Three.js or an unbound diagnostic", async () => {
     const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
     directories.push(directory);

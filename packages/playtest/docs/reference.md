@@ -17,7 +17,16 @@ browser and Android, which is the only thing that says which build the run exerc
 project; there is no root `pnpm dev`. `--browser-recipe webgpu` supplies the current Chromium WebGPU
 flags including `--enable-features=Vulkan`, without which Chromium silently serves WebGPU from
 SwiftShader and reports healthy-looking limits from a CPU rasteriser; `--browser-arg` is the escape
-hatch, and a run that does not name its adapter is not evidence. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
+hatch, and a run that does not name its adapter is not evidence. `--browser-recipe webgl-software`
+is the other recipe: ANGLE on SwiftShader with `--enable-unsafe-swiftshader` and
+`--disable-blink-features=WebGPU`, so a container with no GPU has no WebGPU device to lose and the
+game boots and ticks on Chromium's software WebGL rasteriser (`TN_PLAYTEST_PAGE_CRASHED` on the
+WebGPU recipe is a lost SwiftShader device, not a game defect). Measured on Chromium 1255, a page
+under this recipe still sees `navigator.gpu`, but `requestAdapter()` answers "No available
+adapters." — a WebGPU-first engine falls back to WebGL and keeps playing, which is exactly the
+failure the WebGPU recipe cannot survive. It needs no GPU, so it runs headless. It is a **logic and layout** lane, never render evidence: the report carries
+`rendererKind: "webgl"` and the adapter name, and a scenario asserting a frame still captures one.
+`TN_PLAYTEST_DEFAULT_RECIPE=webgl-software` supplies that recipe when no browser flags are given. Explicit `--browser-recipe` or `--browser-arg` flags take precedence. Device and logic runs ignore this variable. `--cpu-prof` starts before page navigation so the profile includes startup plus steps, and profiling perturbs the measurement so it is diagnose-only, never a timing verdict. **On Linux the runner provisions a
 private Xvfb for every pixel-producing run, whether or not a display exists** (stripping Wayland env
 itself), so a scenario never opens windows over whatever the operator is doing — a sweep that
 borrows `:0` makes the machine unusable for as long as it runs. Set `TN_PLAYTEST_HOST_DISPLAY=1` to
@@ -27,6 +36,13 @@ to watch it. An explicit host request verifies the X connection with `xdpyinfo` 
 abstract Xwayland sockets) using the session's `DISPLAY` and credentials. Missing `DISPLAY`,
 an unavailable connection, or a missing probe command fails with
 `TN_PLAYTEST_HOST_DISPLAY_UNAVAILABLE`; it never silently substitutes a private Xvfb.
+**A headless browser run that reads no pixels needs no display**, so a scenario that checks only
+bridge state (resources, entities, events) runs on Linux without `DISPLAY` or Xvfb. All four
+conditions must hold (`requiresPixels()` in `src/runner/captureEnvironment.ts`):
+`"artifacts": { "screenshots": false }` (screenshots are on by default), no step with a
+`screenshot`, no `visual` or `tone` assertion, and no `framebufferCoverage` assertion.
+`--headed`, `--browser-recipe webgpu` (which launches headed) and a completion-window run always
+need a display.
 Do **not** reach for `--headless` to keep windows off a screen: headless Chromium
 cannot capture WebGPU here, so it changes what you measure. `--browser-recipe webgpu` therefore
 launches headed without `--headed`: on a GPU-less Linux host headless Chromium serves WebGPU from
@@ -37,9 +53,40 @@ either way. `sh scripts/xvfb.sh` remains as an optional compatibility wrapper �
 whose exit status is its own failing cleanup kill rather than the command's.
 
 An installed project (no `pnpm-workspace.yaml` above it) runs its own `typecheck` and `lint`
-scripts before any scenario. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
-output: those rules are the framework's guardrails, and a game that breaks them is not passing.
+scripts beside its scenarios. A failure is exit `1`, `TN_PLAYTEST_CHECK_FAILED`, with the scripts'
+output, whatever the scenarios reported: those rules are the framework's guardrails, and a game that breaks them is not passing.
 `--skip-check` skips them and prints `TN_PLAYTEST_CHECK_SKIPPED`.
+
+## Logic mode: fixed steps in this process, no Chromium
+
+`--mode logic --logic <module>` drives a game's own logic host instead of a page. The module
+exports `createLogicHost(options)` by name or as its default. The factory returns an
+`ILogicHost` with a `capabilities` array of strings, `advance(ticks)`, `observe()`, and
+`input()` when the scenario sends keys. The module is loaded
+through the project's own Vite, so `src/logic.ts` with `.js` specifiers works as the game already
+writes it; a project with no Vite needs a built ESM entry.
+
+The scenario keeps its meaning: `waitTicks`/`holdTicks` are fixed-step ticks, `press`/`release` are
+inputs, and the assertions are evaluated by the same evaluators a browser run uses against the
+observation the host returns (the bridge's own snapshot shape). The report carries
+`target: "logic"` and `logic: { entry, ticks, elapsedMs }`, and nothing about a page — no capture,
+no startup, no adapter.
+
+What the lane cannot observe it refuses by name, before it runs a tick: the capability preflight
+asks for `requiredPlaytestCapabilities(scenario, "logic")` against the host's advertised list, so a
+scenario asserting a frame (`browser.screenshot`), the console (`browser.console`) or a frame rate
+fails `TN_PLAYTEST_CAPABILITY_MISSING` naming the capability. A logic scenario therefore states its
+opt-outs with reasons (`diagnostics.noConsoleErrors: false` plus its reason, `artifacts.screenshots:
+false`), which is the harness's way of saying "this lane has no console" out loud. A step that needs
+a browser — `click`, `pointers`, `gamepad`, `media`, `wheel`, `lifecycle`, a frame-counted
+`holdFrames` — is `TN_PLAYTEST_UNSUPPORTED_ON_TARGET` naming the step and the field. A host that runs
+fewer ticks than the scenario counted is `TN_PLAYTEST_LOGIC_ADVANCE_SHORT`, because a short batch
+means the assertions that follow read a world the scenario never asked for.
+
+Use `--mode scenario` to select the default browser mode explicitly. Use `--logic` only with
+`--mode logic`. The project's `typecheck` and `lint` commands do not run
+on this lane: it boots no page and no dev server, and its whole reason to exist is being fast. Run
+the browser lane for the guards; the logic report's `logic.elapsedMs` measures only the run.
 
 ## A frame rate from a private Xvfb is wrong, not missing
 
@@ -70,6 +117,63 @@ before, and a drawn frame costs real time, so ask for the sample rate the assert
 1,800-tick hold draws 30 frames. It fails closed rather than being ignored: a bridge that advertises
 no `runtime.fixedStep` fails the handshake, `--live-clock` (or `clock: "wall-clock"`) is
 `TN_PLAYTEST_UNSUPPORTED_ON_TARGET`, and the device and desktop lanes name it unsupported too.
+
+## Batched ticks and an exact-tick stop
+
+A bridge that advertises `runtime.advanceBatch` (the `@threenative/playtest/three` bridge, and so
+every framework game) runs a step's undrawn ticks in one request, up to the next `drawEvery` draw
+and at most 600 ticks, and takes the 10-tick path and sight-line samples inside the page. A bridge
+without it gets one request per 10-tick sample group. Either way the ticks, the inputs and the
+sample cadence are the same; only the round trips change.
+
+`untilResource` (`{ id, path }` plus exactly one of `equals`, `gte`, `lte`) on a `holdTicks` or
+`waitTicks` step ends the step on the first tick the predicate holds, so a step that waits for a
+finish line stops there instead of running its tail. The step's ticks are the budget: a predicate
+that never holds inside them fails `TN_PLAYTEST_UNTIL_UNREACHED` with the last value, and a bridge
+without `runtime.advanceBatch` fails the handshake. `waitForResource` keeps its wall-clock budget for
+changes that do not run on ticks, such as an asset load.
+
+## Writing a scenario fast: `validate`, `probe`, `explore`, `checkpoint-smoke`
+
+- `threenative-playtest validate <scenario...>` parses each scenario, rejects unknown keys and
+  vacuous assertions, and prints the capabilities each one needs, in about 50 ms, with no browser.
+  Exit `0` when every scenario is valid, `2` otherwise.
+- `threenative-playtest probe --url <url>` reads the running game once and prints JSON: entity ids
+  and transforms, resource dot-paths with their values, the `InputMap` bindings, startup readiness
+  and the last errors. `timings.readMs` is the bridge readout; the rest is the browser and the page.
+- `threenative-playtest explore --url <url> [--seed <n>] [--ticks <n>] [--subject <id>]` presses
+  every bound key with the seeded explorer, then pauses, resumes and retries when the game binds
+  those actions. It fails on a console, page, network (a manifest asset that does not load) or
+  runtime error, a soft or blank last frame, and, with a subject (`player` by default when one
+  exists), a subject that never moved or that the camera lost. Other runner flags pass through.
+  The same seed replays the same presses.
+- Every starter kit ships `playtests/checkpoint-smoke.playtest.json`, named by its `kit.json`
+  `checkpointSmoke`. It is the always-on kit contract rows in one run: thirty seconds of the
+  explorer, the camera's sight line, then retry and the state it must reset. `--minimal` keeps it.
+  `pnpm tsx scripts/write-checkpoint-smoke.ts` regenerates it from the kit contract.
+- Every run fails `TN_PLAYTEST_TRANSFORM_NON_FINITE` (`invariants.finiteTransforms`) when an entity
+  its last sample saw holds a NaN or infinite position, rotation or scale.
+
+`atSteps` on `resources` and `components` takes `equals`, `notEquals`, `gt`, `gte`, `lt`, `lte`,
+`textIncludes` and `changed` (differs from the previous sample; the first sample has none, so it
+fails). A step with `screenshot: true` saves `<label>.png`; it needs a file-safe label.
+
+## Report size, timings and failure diffs
+
+Every report carries `timings` in milliseconds: `lockWaitMs`, `browserLaunchMs`, `gotoMs`,
+`warmupMs`, `startupReadyMs`, `stepsMs`, `screenshotMs`, `teardownMs` and `totalMs`, with `0` for a
+phase the run skipped. `simulationMs` is the part of `stepsMs` the game's own `fixedStep` took, as
+the bridge measured it: what no runner change can cut. The default report stays at or under 64 KB as written: repeated `TN_`
+telemetry console lines collapse into their last entry with a `repeat` count (errors never
+collapse), and the largest observation series are left out, named with their byte counts in
+`omittedObservations`. The untouched report sits beside the artifacts as `report.full.json`, named
+by `fullReport`. A scenario with a `performance`, `parity`, `pipelineCensus` or `engineCost`
+assertion keeps its series inline. `--full-report` prints the untouched report. `--summary` lines
+carry `diffs`: `{ id, expected, before, actual, atStep }` for up to five failed assertions.
+
+A crash, blank capture, unobserved channel or subject that never moved also carries `doctor`: the
+adapter, renderer, frames, last tick and startup phase the run recorded, and every machine check
+that `doctor` does not pass.
 
 ## Captured tone
 

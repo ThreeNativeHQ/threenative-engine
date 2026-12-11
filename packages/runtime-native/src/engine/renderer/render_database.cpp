@@ -295,6 +295,12 @@ void resolveMrt(shader::MaterialNodes& nodes, const std::string& name, bool prim
                                                             shader::graph::float_(0.0), shader::graph::float_(0.0)});
 }
 
+// The maps of a physical layer the standard program does not draw (glTF sheen, transmission, iridescence).
+bool isApproximatedLayerMap(const std::string& slot) {
+    return slot == "sheenColorMap" || slot == "sheenRoughnessMap" || slot == "transmissionMap" ||
+           slot == "iridescenceMap" || slot == "iridescenceThicknessMap";
+}
+
 shader::StandardMaterial paramsOf(const Material& m) {
     shader::StandardMaterial p;
     p.color = {float(m.color.r), float(m.color.g), float(m.color.b)};
@@ -395,6 +401,7 @@ void RenderDatabase::vertexColorsOf(const BufferGeometry& geometry, const Materi
 // A skinned mesh feeds skinIndex and skinWeight to three's skinning(); on any other mesh they are ordinary
 // attributes a TSL attribute() reads (procedural-animals' DQS skin), so they join the list as float copies.
 void RenderDatabase::geometryInputsOf(const BufferGeometry& geometry, DrawItem& d, bool skinned) {
+    d.drawRange = geometry.drawRange;
     d.geometryBox = geometry.boundingBox ? std::optional<Box3>(*geometry.boundingBox) : std::nullopt;
     d.attributes->clear();
     for (const auto& [name, attribute] : geometry.attributes) {
@@ -510,6 +517,8 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
                         r.materialVersion == materialVersion && r.canonical.get() == drawn;
     auto& diagnostic = Material::diagnostics();
     if (!cached) {
+        // Resetting the record can release the geometry this group or mesh shares its buffers with.
+        auto canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
         Material::DiagnosticTimer rebuildTimer(diagnostic.enabled, diagnostic.recordCpuNs);
         if (diagnostic.enabled) ++diagnostic.recordRebuilds;
         ++rebuilds_;
@@ -538,23 +547,27 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.lastDirtyLayers = lastDirtyLayers;
         r.meshId = mesh.id();
         r.geometry = mesh.geometry;
-        r.canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
+        r.canonical = std::move(canonical);
         r.geometryRevision = geometryRevision;
         r.material = mesh.material;
         r.materialVersion = materialVersion;
         if (!mesh.geometry || !material)
             return r;
-        if (const auto unsupported = shader::unsupportedFeatures(paramsOf(*material)); !unsupported.empty()) {
-            for (const std::string& u : unsupported)
-                diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) + ": " +
-                                       u);
-            return r;
-        }
+        // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
+        // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
+        // asset-library models, and a game whose subject was one showed only its background (2026-12-02).
+        // ponytail: glass draws opaque; port transmission (a refraction pass) if games need see-through glass.
+        const auto approximated = shader::unsupportedFeatures(paramsOf(*material));
+        for (const std::string& u : approximated)
+            diagnostics_.push_back("TN_NATIVE_MATERIAL_APPROXIMATED " + std::string(material->typeName()) + ": " + u +
+                                   ", drawn as plain PBR");
         // A decoded map the standard program does not read is refused by name, never drawn without it.
         // (A placeholder with no image was already refused where models load.)
         for (const auto& [slot, texture] : material->maps) {
-            // envMap is read through the PMREM path below (a sphere reflection capture sets it).
-            if (!texture || !texture->sampleable() || slot == "map" || slot == "normalMap" || slot == "envMap")
+            // envMap is read through the PMREM path below (a sphere reflection capture sets it). The maps of an
+            // approximated layer go with it.
+            if (!texture || !texture->sampleable() || slot == "map" || slot == "normalMap" || slot == "envMap" ||
+                (!approximated.empty() && isApproximatedLayerMap(slot)))
                 continue;
             const auto pbr = std::find(std::begin(shader::kPbrMapNames), std::end(shader::kPbrMapNames), slot);
             if (pbr - std::begin(shader::kPbrMapNames) < pbrMapsRead(*material)) continue;
@@ -1094,7 +1107,11 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
     // A skeleton's bones are matrices for its rigs, not scene draws: Unreal keeps them in the mesh component
     // (UE 5.8.3: Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:524) and the scene walks only primitives.
     if (typeid(object) == typeid(Bone) && bonesOnly(object)) return;
-    if (!object.visible()) {
+    // The startup precache walks what the scene holds, not what the start camera shows: a hidden object and every
+    // LOD level build their programs there instead of in the first frame that shows them (UE 5.8.3:
+    // Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponent.cpp:5407 precaches with no visibility
+    // test). An AutoBatch source stays skipped, as its merge draws it.
+    if (object.batchHidden() || (!compiling_ && !object.visible())) {
         if (updateChildren)
             for (Object3D* child : object.children)
                 child->updateMatrixWorld(force);
@@ -1116,7 +1133,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         if (!lightsOnly && type == "Mesh" && !static_cast<const Mesh&>(object).materials.empty()) {
             projectGroups(static_cast<const Mesh&>(object), camera, items, lights, excluded);
         } else if (!lightsOnly && (type == "Mesh" || type == "InstancedMesh" || type == "SkinnedMesh" || type == "Sprite" || type == "Line" ||
-            type == "LineSegments" || type == "Points")) {
+            type == "LineSegments" || type == "LineLoop" || type == "Points")) {
             const auto& mesh = static_cast<const Mesh&>(object);
             bool reflectorSkip = false;
             if (reflecting_ && activeReflector_) {
@@ -1187,7 +1204,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                 const bool compact = batching && type == "Mesh" && mesh.geometry && mesh.material && !mesh.onBeforeRender &&
                                      !mesh.material->transparent && !mesh.material->vertexColors && !mesh.material->positionNode &&
                                      !mesh.material->nodes.positionNode && !mesh.material->nodes.vertexNode &&
-                                     !mesh.geometry->instanced &&
+                                     !mesh.geometry->instanced && mesh.geometry->drawRange.full() &&
                                      (mesh.geometry->morphPositions.empty() || mesh.morphTargetInfluences.empty()) &&
                                      positiveDet;
                 // A virtual shadow culls and detects movers per caster: an unsettled caster keeps its own
@@ -1330,9 +1347,9 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             d.instanceCount = static_cast<uint32_t>(
                                 std::min<uint64_t>(instanced.count, instanced.instanceMatrix->count()));
                         }
-                        if (type == "Line" || type == "LineSegments") {
+                        if (type == "Line" || type == "LineSegments" || type == "LineLoop") {
                             DrawItem& d = items.back();
-                            d.topology = type == "Line" ? WGPUPrimitiveTopology_LineStrip : WGPUPrimitiveTopology_LineList;
+                            d.topology = type == "LineSegments" ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_LineStrip;
                             d.castShadow = false;  // ponytail: three's shadow pass draws lines; no corpus line casts one
                             if (!mainPass) items.pop_back();
                         }
@@ -1594,7 +1611,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         if (virtualShadows_ && d.castShadow) continue;  // a page caster keeps its own row: no verdict to read
         const auto verdict = decision->verdict.find(d.skinnedRig);
         const bool skinned = bool(d.gpuJoints) || (d.boneMatrices && verdict != decision->verdict.end() && verdict->second == "skinned");
-        if (!d.batchable && !skinned)
+        if (!d.drawRange.full() || (!d.batchable && !skinned))
             continue;
         auto same = [&](const std::vector<std::size_t>& g) {
             const DrawItem& o = items[g.front()];
@@ -1756,7 +1773,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     };
     const auto transparentBatchable = [&](const DrawItem& d) {
         // A sprite's vertex stage billboards from the model matrix alone (shader/sprite.cpp), so it never instances.
-        return d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
+        return d.drawRange.full() && d.transparent && d.mainPass && !d.castShadow && !d.sprite && d.side != 2 && !d.background &&
                !d.boneMatrices && !d.gpuJoints && !d.skinnedRig && !d.morphGeometry && !d.instanceMatrices &&
                !d.indirect && !d.colors && !d.positionNode &&
                (!d.nodes || (!d.nodes->positionNode && !d.nodes->vertexNode)) &&
@@ -2489,14 +2506,18 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     }
     // The engine draws a sharp equirectangular sky and nothing else. Two rules, two messages: a
     // blurred background and an unwrapped one are different fixes, and each names the property, the
-    // value it got and the value it accepts (PRD-894).
+    // value it got and the value it accepts (PRD-894). An unwrapped one (a flat UVMapping image) is
+    // skipped and named, as a refused mesh is (PRD-895): the frame clears to the clear colour and the
+    // start goes on, where a throw failed the start and the game showed nothing (PRD-966).
+    bool flatBackground = false;
     if (world && !world->backgroundNode && world->backgroundTexture) {
-        if (world->backgroundTexture->mapping != 303)
-            throw std::runtime_error("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.background.mapping is " +
+        if (world->backgroundTexture->mapping != 303) {
+            flatBackground = true;
+            diagnostics_.push_back("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.background.mapping is " +
                 std::to_string(world->backgroundTexture->mapping) +
                 "; the engine draws an equirectangular background only, set it to "
                 "EquirectangularReflectionMapping (303)");
-        if (world->backgroundBlurriness != 0) {
+        } else if (world->backgroundBlurriness != 0) {
             char blurriness[32];
             std::snprintf(blurriness, sizeof blurriness, "%g", world->backgroundBlurriness);
             throw std::runtime_error("TN_NATIVE_BACKGROUND_UNSUPPORTED: scene.backgroundBlurriness is " +
@@ -2505,7 +2526,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         }
     }
     // A background whose image has not arrived draws next frame, as an environment does (above).
-    if (world && (world->backgroundNode || (world->backgroundTexture && world->backgroundTexture->hasImage()))) {
+    if (world && !flatBackground && (world->backgroundNode || (world->backgroundTexture && world->backgroundTexture->hasImage()))) {
         if (!backgroundGeometry_) backgroundGeometry_ = makeSphereGeometry(1, 32, 32);
         DrawItem sky;
         sky.background = true;
@@ -2584,7 +2605,8 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     try { prepare(root, camera, lights, targetScene, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = compiling_ = false; throw; }
     gpuPreparing_ = compiling_ = false;
     const auto& items = items_;
-    if (!diagnostics_.empty()) throw std::runtime_error(diagnostics_.front());
+    // A diagnostic (an approximated material, a refused mesh) stays for the caller to name, as a frame's does: throwing
+    // on the first one cancelled the warm-up of every pipeline in the scene.
     CameraState state;
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
@@ -2601,14 +2623,72 @@ bool RenderDatabase::prepareEnvironments(Renderer& renderer, Object3D& scene, Ca
     compiling_ = true;
     try { prepare(scene, camera, lights, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = compiling_ = false; throw; }
     gpuPreparing_ = compiling_ = false;
-    if (!diagnostics_.empty()) throw std::runtime_error(diagnostics_.front());
+    // A mesh refused by name (TN_NATIVE_MATERIAL_UNSUPPORTED) is skipped here as a frame skips it (PRD-895): the
+    // diagnostics stay for the caller to name. Throwing on them failed every bake of a scene holding one transmissive
+    // model, so a game that loads it never started and showed only its page background.
     return renderer.prepareEnvironments(items_);
+}
+
+namespace {
+/** Nodes under `node`, counted up to `cap + 1`: a unit of precache work is at most `cap` of them. */
+std::size_t nodeCount(const Object3D& node, std::size_t cap) {
+    std::size_t count = 1;
+    for (const Object3D* child : node.children) {
+        if (count > cap) break;
+        count += nodeCount(*child, cap - std::min(cap, count));
+    }
+    return count;
+}
+
+/**
+ * The hidden subtrees not compiled yet. A hidden group too big for one frame's budget gives its children instead, so
+ * no unit is a whole ship; a mesh stays one unit with its children. An AutoBatch source is skipped, as its merge draws it.
+ */
+void hiddenRoots(Object3D& node, bool hidden, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+    if (node.batchHidden()) return;
+    hidden = hidden || !node.visible();
+    if (hidden) {
+        if (done.contains(node.id())) return;
+        constexpr std::size_t kUnitNodes = 48;
+        const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D);
+        if (!group || nodeCount(node, kUnitNodes) <= kUnitNodes) {
+            out.push_back(&node);
+            return;
+        }
+    }
+    for (Object3D* child : node.children) hiddenRoots(*child, hidden, done, out);
+}
+}  // namespace
+
+void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
+    const uint64_t version = Object3D::hierarchyVersion();
+    if (!hiddenPending_ && version == hiddenScanVersion_) return;
+    hiddenScanVersion_ = version;
+    std::vector<Object3D*> roots;
+    hiddenRoots(scene, false, hiddenPrecached_, roots);
+    hiddenPending_ = false;
+    if (roots.empty()) return;
+    if (!hiddenPrecache_) hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
+    hiddenPrecache_->batching = batching;
+    hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    for (std::size_t i = 0; i < roots.size(); ++i) {
+        // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
+        if (i > 0 && std::chrono::duration<double, std::milli>(Clock::now() - start).count() > 2.0) {
+            hiddenPending_ = true;
+            return;
+        }
+        hiddenPrecached_.insert(roots[i]->id());
+        hiddenPrecache_->compileAsync(renderer, *roots[i], camera, &scene);
+    }
 }
 
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
+    if (!reflecting_ && renderer.precachesAfterReveal()) precacheHidden(renderer, scene, camera);
     using Clock = std::chrono::steady_clock;
     const auto start = (cpuMs || profiling) ? Clock::now() : Clock::time_point{};
     const bool metered = renderer.metered();
@@ -2655,6 +2735,8 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     if (profiling) renderPhaseMs_ = {std::chrono::duration<double, std::milli>(jointsDone - start).count(),
                                     std::chrono::duration<double, std::milli>(preparedScene - jointsDone).count(),
                                     std::chrono::duration<double, std::milli>(Clock::now() - preparedScene).count()};
+    cameraState_.sceneId = scene.id();
+    cameraState_.cameraId = camera.id();
     cameraState_.matrixWorld = toArray(camera.matrixWorld);
     cameraState_.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     cameraState_.projectionMatrix = toArray(camera.projectionMatrix);

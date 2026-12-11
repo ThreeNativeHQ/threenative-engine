@@ -18,7 +18,7 @@ foreach(source IN LISTS sources)
             string(REGEX REPLACE " *// TN_WORKER_ONLY: .*$" "" worker_line "${line}")
             if(worker_line MATCHES "^ *#include <condition_variable>$" OR
                worker_line MATCHES "^ *std::condition_variable [A-Za-z_][A-Za-z_0-9]*;$" OR
-               worker_line MATCHES "^ *[A-Za-z_][A-Za-z_0-9]*\\.wait\\(lock, \\[this\\] \\{ return stopping_ \\|\\| !pending_\\.empty\\(\\); \\}\\);$")
+               worker_line MATCHES "^ *[A-Za-z_][A-Za-z_0-9]*\\.wait\\(lock, \\[this\\] \\{ return (stopping_ \\|\\| )?(!pending_\\.empty\\(\\)|claimable\\(\\) != nullptr); \\}\\);$")
                 continue()
             endif()
             # PRD-610 AC-9, the one reviewed game-thread join: GpuThread::wait in gpu_resources.cpp waits

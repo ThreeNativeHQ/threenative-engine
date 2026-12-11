@@ -1,0 +1,56 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "player",
+      "pathLength": 1
+    },
+    "sightLine": {
+      "entity": "player",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "snow-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "kind": "input",
+      "label": "hands-off",
+      "press": "KeyP",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": ["ShiftLeft", "KeyF", "KeyG", "KeyB"],
+      "pointer": true
+    }
+  ],
+  "subject": "player",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

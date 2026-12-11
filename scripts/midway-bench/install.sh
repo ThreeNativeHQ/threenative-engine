@@ -61,7 +61,7 @@ if (mode === "--verify" || mode === "--verify-web") {
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
     const sourceCommit = () => {
       if (realpathSync(git(["rev-parse", "--show-toplevel"])) !== realpathSync(repo)
-        || JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).name !== "threenative"
+        || JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).name !== "threenative-engine-workspace"
         || git(["status", "--porcelain", "--untracked-files=normal", "--", "packages", "scripts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ":(exclude,glob)packages/**/__tests__/**", ":(exclude,glob)packages/runtime-native/tests/**", ":(exclude,glob)scripts/__tests__/**"]))
         throw new Error("build provenance requires a clean owning engine checkout; preserve unrelated edits and prepare from a clean revision");
       return git(["rev-parse", "HEAD"]);

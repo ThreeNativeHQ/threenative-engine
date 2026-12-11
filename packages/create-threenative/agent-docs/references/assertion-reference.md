@@ -245,7 +245,7 @@ Proves a live entity component value after the scenario or at named steps. **Use
 | `gte` | number | no |
 | `lte` | number | no |
 | `changed` | boolean | no |
-| `atSteps` | Array<{ label: string, equals: json }> | no |
+| `atSteps` | Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }> | no |
 | `allowTrivial` | triviality reason | no |
 
 
@@ -279,7 +279,7 @@ Proves resource state after the scenario through equals, gte, lte, textIncludes,
 | `textIncludes` | string | no |
 | `changed` | boolean | no |
 | `throughoutSteps` | boolean | no |
-| `atSteps` | Array<{ label: string, equals?: json, lte?: number, textIncludes?: string }> | no |
+| `atSteps` | Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }> | no |
 | `allowTrivial` | triviality reason | no |
 | `anyOf` | Array<{ path: string, equals?: json, gte?: number, lte?: number, textIncludes?: string, changed?: boolean }> | no |
 

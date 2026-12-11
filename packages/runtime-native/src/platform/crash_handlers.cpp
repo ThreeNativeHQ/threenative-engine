@@ -6,9 +6,14 @@
 
 #include "mystral/platform/crash_policy.h"
 
+#include <atomic>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #if defined(__ANDROID__)
@@ -18,9 +23,13 @@
 
 #ifdef _WIN32
 #include <io.h>
+#include <process.h>
+#include <windows.h>
 #define MYSTRAL_WRITE(fd, buf, len) _write(fd, buf, len)
 #define MYSTRAL_STDERR_FD 2
 #else
+#include <fcntl.h>
+#include <time.h>
 #include <unistd.h>
 #define MYSTRAL_WRITE(fd, buf, len)                                                                \
     do {                                                                                           \
@@ -30,13 +39,95 @@
 #define MYSTRAL_STDERR_FD STDERR_FILENO
 #endif
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__APPLE__) && TARGET_OS_OSX)
+#define MYSTRAL_DESKTOP_BREADCRUMB 1
+#endif
+
 namespace mystral {
 namespace platform {
 
 namespace {
 
-// Only ever true in a process that installed the handlers, so the handler cannot run without it.
+#ifdef MYSTRAL_DESKTOP_BREADCRUMB
+constexpr size_t kBreadcrumbCapacity = 128;
+using PathChar = std::filesystem::path::value_type;
+PathChar crashPath[4096]{};
+PathChar writingPath[4096]{};
+std::atomic<bool> breadcrumbArmed{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+char* appendText(char* out, const char* text) {
+    while (*text) *out++ = *text++;
+    return out;
+}
+
+char* appendNumber(char* out, uint64_t number) {
+    char digits[20];
+    char* begin = digits + sizeof(digits);
+    do {
+        *--begin = static_cast<char>('0' + number % 10);
+        number /= 10;
+    } while (number != 0);
+    while (begin != digits + sizeof(digits)) *out++ = *begin++;
+    return out;
+}
+
+// Only fixed data, stack arithmetic and signal-safe OS operations below. Publish the record
+// after the write so even a simultaneous launch sees either a complete record or no file.
+void writeCrashBreadcrumb(int sig) {
+    if (!breadcrumbArmed.load(std::memory_order_acquire)) return;
+#ifdef _WIN32
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    const uint64_t ticks = (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    const uint64_t utc = (ticks - 116444736000000000ULL) / 10000000ULL;
+    constexpr const char* platform = "windows";
+#else
+    timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec <= 0) return;
+    const uint64_t utc = static_cast<uint64_t>(now.tv_sec);
+#ifdef __APPLE__
+    constexpr const char* platform = "macos";
+#else
+    constexpr const char* platform = "linux";
+#endif
+#endif
+    static_assert(sizeof(MYSTRAL_VERSION) < 32);
+    char body[kBreadcrumbCapacity];
+    auto* end = appendNumber(appendText(body, "signal="), static_cast<uint64_t>(sig));
+    end = appendText(end, " version=" MYSTRAL_VERSION " platform=");
+    end = appendText(end, platform);
+    end = appendNumber(appendText(end, " utc="), utc);
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(writingPath, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    const auto length = static_cast<DWORD>(end - body);
+    const bool complete = WriteFile(file, body, length, &written, nullptr) && written == length;
+    CloseHandle(file);
+    if (complete && MoveFileExW(writingPath, crashPath, MOVEFILE_REPLACE_EXISTING)) return;
+    DeleteFileW(writingPath);
+#else
+    const int fd = open(writingPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    const bool complete = write(fd, body, end - body) == end - body;
+    close(fd);
+    if (complete && rename(writingPath, crashPath) == 0) return;
+    unlink(writingPath);
+#endif
+}
+#endif
+
 void crashSignalHandler(int sig) {
+#ifdef MYSTRAL_DESKTOP_BREADCRUMB
+    writeCrashBreadcrumb(sig);
+#endif
     const char* sigName = "UNKNOWN";
     switch (sig) {
         case SIGABRT: sigName = "SIGABRT"; break;
@@ -139,6 +230,57 @@ bool applyCrashHandlerPolicy(CrashHandlerPolicy policy) {
 }
 
 void installCrashHandlers() { applyCrashHandlerPolicy(resolveCrashHandlerPolicy()); }
+
+std::string prepareCrashBreadcrumb(const char* directory, const std::string& bundle) noexcept {
+#ifdef MYSTRAL_DESKTOP_BREADCRUMB
+    try {
+        if (!directory || !*directory || bundle.empty() || breadcrumbArmed.load(std::memory_order_relaxed))
+            return {};
+        // Stable per installation, with no file or game names in the on-disk record.
+        uint64_t key = 14695981039346656037ULL;
+        for (auto byte : std::filesystem::weakly_canonical(bundle).generic_u8string())
+            key = (key ^ static_cast<unsigned char>(byte)) * 1099511628211ULL;
+#ifdef __cpp_char8_t
+        const auto parent = std::filesystem::path(reinterpret_cast<const char8_t*>(directory));
+#else
+        const auto parent = std::filesystem::u8path(directory);
+#endif
+        const auto path = parent / (std::to_string(key) + ".crash");
+#ifdef _WIN32
+        const auto pid = _getpid();
+#else
+        const auto pid = getpid();
+#endif
+        auto writing = path;
+        writing += ".writing-" + std::to_string(pid);
+        if (writing.native().size() >= sizeof(writingPath) / sizeof(PathChar)) return {};
+        writing.native().copy(writingPath, writing.native().size());
+        path.native().copy(crashPath, path.native().size());
+        breadcrumbArmed.store(true, std::memory_order_release);
+
+        auto claim = path;
+        claim += ".reading-" + std::to_string(pid);
+        std::error_code error;
+        std::filesystem::rename(path, claim, error);
+        if (error) return {};
+        char body[kBreadcrumbCapacity];
+        size_t length = 0;
+        if (std::filesystem::is_regular_file(std::filesystem::symlink_status(claim, error))) {
+            std::ifstream input(claim, std::ios::binary);
+            input.read(body, sizeof(body));
+            length = static_cast<size_t>(input.gcount());
+        }
+        std::filesystem::remove(claim, error);
+        if (length < sizeof(body)) return std::string(body, length);
+    } catch (...) {
+        // Disk and path failures cannot prevent a launch.
+    }
+#else
+    (void)directory;
+    (void)bundle;
+#endif
+    return {};
+}
 
 int deliberateCrashAfterFrames(const char* configured) {
     if (configured == nullptr || configured[0] == '\0') return 0;

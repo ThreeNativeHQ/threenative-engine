@@ -5,6 +5,7 @@ import {
 } from "../packages/create-threenative/src/asset-library/bundle.js";
 import {
   type IBakeDesertCourtyardOptions,
+  type IEnvironmentBake,
   bakeDesertCourtyard,
   bakeRock,
   bakeTavern,
@@ -566,8 +567,10 @@ function marketLayout(assets: ReadonlyMap<ScenePart, string>): IBundleRequest {
   };
 }
 
+const triple = (v: readonly number[]) => [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0] as const;
+
 /** Bake stock modules and feed their original files to the same bundler used by the Stage tab. */
-export async function bakeDesertCourtyardScene(out: string) {
+export async function bakeDesertCourtyardScene(out: string): Promise<IEnvironmentBake> {
   const source = "assets";
   const working = path.join(out, source, "parts");
   const stock: [ScenePart, IBakeDesertCourtyardOptions][] = modules.map((id) => [
@@ -644,7 +647,7 @@ export async function bakeDesertCourtyardScene(out: string) {
   return {
     path: path.join(out, written),
     triangles: report.triangles,
-    bounds: report.bounds,
+    bounds: { min: triple(report.bounds.min), max: triple(report.bounds.max) },
     lod: 0,
   };
 }

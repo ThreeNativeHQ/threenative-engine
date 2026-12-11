@@ -26,7 +26,8 @@ export async function startScene(canvas, dimensions) {
   scene.background = new THREE.Color(0x301820);
   const camera = new THREE.PerspectiveCamera(60, dimensions.width / dimensions.height, 0.1, 100);
   camera.position.z = 2.5;
-  const texture = new THREE.CanvasTexture(bitmap);
+  const texture = new THREE.Texture(bitmap);
+  texture.needsUpdate = true;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ map: texture, color: 0xffffff }));
   scene.add(mesh);
   function frame() {

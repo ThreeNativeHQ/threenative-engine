@@ -1,14 +1,16 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Group } from "three";
 import { vec3 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { FluidField3D } from "../src/fluid-field-3d.js";
 import type { IRendererLike } from "../src/renderer.js";
+
+/** A sampler is an element node over the field's storage buffer; `.node` is outside three's typings. */
+const storageOf = (sample: unknown) =>
+  (sample as { node: { storageBufferNode: { access: string } } }).node.storageBufferNode;
 
 describe("FluidField3D", () => {
   it("publishes stable read-only density, temperature and velocity samplers", () => {
@@ -41,10 +43,10 @@ describe("FluidField3D", () => {
     ]);
     expect(field.splatsApplied).toBe(1);
     expect(field.density.sample(point)).toMatchObject({
-      node: { storageBufferNode: density.node.storageBufferNode },
+      node: { storageBufferNode: storageOf(density) },
     });
-    expect(field.temperature.sample(point).node.storageBufferNode.access).toBe("readOnly");
-    expect(field.velocity.sample(point).node.storageBufferNode.access).toBe("readOnly");
+    expect(storageOf(field.temperature.sample(point)).access).toBe("readOnly");
+    expect(storageOf(field.velocity.sample(point)).access).toBe("readOnly");
     parent.remove(field);
     expect(field.released).toBe(true);
     expect(() => field.attachRenderer(gpu)).toThrow(/release/u);
@@ -87,27 +89,23 @@ it.runIf(smokeUrl !== undefined)(
   "keeps 32³ divergence below 0.0025 and contains rising gas",
   async () => {
     const root = fileURLToPath(new URL("../../../", import.meta.url));
-    const artifacts = await mkdtemp(join(tmpdir(), "tn-smoke-3d-"));
-    try {
-      await promisify(execFile)(
-        process.execPath,
-        [
-          "packages/playtest/dist/runner/cli.js",
-          "examples/prd249-fluid-field/playtests/smoke-room.playtest.json",
-          "--url",
-          smokeUrl ?? "",
-          "--browser-recipe",
-          "webgpu",
-          "--artifacts",
-          artifacts,
-          "--timeout",
-          "90000",
-        ],
-        { cwd: root, timeout: 110_000, maxBuffer: 4 * 1024 * 1024 },
-      );
-    } finally {
-      await rm(artifacts, { recursive: true, force: true });
-    }
+    const artifacts = await makeTempDir("tn-smoke-3d-");
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "packages/playtest/dist/runner/cli.js",
+        "examples/prd249-fluid-field/playtests/smoke-room.playtest.json",
+        "--url",
+        smokeUrl ?? "",
+        "--browser-recipe",
+        "webgpu",
+        "--artifacts",
+        artifacts,
+        "--timeout",
+        "90000",
+      ],
+      { cwd: root, timeout: 110_000, maxBuffer: 4 * 1024 * 1024 },
+    );
   },
   120_000,
 );

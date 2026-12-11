@@ -7,12 +7,14 @@ import { PlaneGeometry, TorusKnotGeometry } from "three";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { compileAssets } from "../src/index.js";
+import { coarseDocument } from "../src/lod/coarse.js";
 import { authoredLodName } from "../src/lod/eligibility.js";
 import {
   type DiscreteLod,
   LOD_SCHEMA_VERSION,
   TNDiscreteLod,
   TN_DISCRETE_LOD,
+  attachDiscreteLod,
 } from "../src/lod/extension.js";
 import {
   DEFAULT_LOD_MIN_TRIANGLES,
@@ -592,7 +594,7 @@ describe("automatic discrete LOD generation", () => {
     expect(property?.getErrorScale()).toBeGreaterThan(0);
   }, 120_000);
 
-  it("writes a coarse companion that draws the coarsest level over its own vertices", async () => {
+  it("writes a coarse companion from the baked chain over its own vertices", async () => {
     // PRD-860 Phase 3: a chain's levels share the base vertices, so it cannot arrive coarse first.
     // The companion can: its own compacted vertex and index ranges, no chain, a fraction of the bytes.
     const result = await modelPass({ lod: GENERATE, virtual: "none" }).apply(
@@ -608,7 +610,6 @@ describe("automatic discrete LOD generation", () => {
       .listMeshes()[0]
       ?.listPrimitives()[0]
       ?.getExtension(TN_DISCRETE_LOD) as DiscreteLod;
-    const coarsest = chain.getCounts().at(-1) ?? 0;
     const read = await readWithLod(coarse.buffer);
     const primitive = read.getRoot().listMeshes()[0]?.listPrimitives()[0];
     expect(primitive?.getExtension(TN_DISCRETE_LOD)).toBeNull();
@@ -618,13 +619,66 @@ describe("automatic discrete LOD generation", () => {
         .listExtensionsUsed()
         .map((e) => e.extensionName),
     ).not.toContain(TN_DISCRETE_LOD);
-    expect((primitive?.getIndices()?.getCount() ?? 0) / 3).toBe(coarsest);
-    expect(coarse.metadata).toMatchObject({ triangles: coarsest });
-    // Compacted: no vertex the coarsest level does not draw.
+    const triangles = (primitive?.getIndices()?.getCount() ?? 0) / 3;
+    expect(chain.getCounts()).toContain(triangles);
+    expect(triangles).toBeLessThan(chain.getLod0Triangles());
+    expect(coarse.metadata).toMatchObject({ triangles });
+    // Compacted: every vertex is referenced by the chosen rung.
     const used = new Set(primitive?.getIndices()?.getArray() ?? []);
     expect(primitive?.getAttribute("POSITION")?.getCount()).toBe(used.size);
-    expect(coarse.buffer.length).toBeLessThan(result.buffer.length / 4);
+    expect(coarse.buffer.length).toBeLessThan(result.buffer.length);
   }, 120_000);
+
+  it("keeps a finer boot LOD when the terminal level folds a face or exceeds its error limit", async () => {
+    const document = new Document();
+    const buffer = document.createBuffer();
+    const scene = document.createScene();
+    const extension = document.createExtension(TNDiscreteLod);
+    const pos = accessor(
+      document,
+      buffer,
+      "VEC3",
+      new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 1, 0]),
+    );
+    const normal = accessor(
+      document,
+      buffer,
+      "VEC3",
+      new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    );
+    const mesh = document.createMesh();
+    scene.addChild(document.createNode().setMesh(mesh));
+    for (const terminal of [
+      { indices: [0, 2, 1], error: 0.002 },
+      { indices: [0, 1, 2], error: 0.02 },
+      { indices: [0, 1, 2], error: 0.02, fineError: 0.01 },
+    ]) {
+      const primitive = document
+        .createPrimitive()
+        .setAttribute("POSITION", pos)
+        .setAttribute("NORMAL", normal)
+        .setIndices(
+          accessor(document, buffer, "SCALAR", new Uint32Array([0, 1, 2, 0, 2, 3, 1, 4, 2])),
+        );
+      mesh.addPrimitive(primitive);
+      attachDiscreteLod(document, extension, primitive, {
+        absoluteErrors: [terminal.fineError ?? 0.001, terminal.error],
+        baselineTriangles: 3,
+        counts: [2, 1],
+        errorScale: 1,
+        errors: [terminal.fineError ?? 0.001, terminal.error],
+        indices: [new Uint32Array([0, 1, 2, 0, 2, 3]), new Uint32Array(terminal.indices)],
+        lod0Triangles: 3,
+      });
+    }
+
+    const coarse = await coarseDocument(document);
+    const primitives = coarse?.getRoot().listMeshes()[0]?.listPrimitives();
+    expect(primitives?.map((primitive) => primitive.getIndices()?.getCount())).toEqual([6, 6, 9]);
+    expect(mesh.listPrimitives().map((primitive) => primitive.getIndices()?.getCount())).toEqual([
+      9, 9, 9,
+    ]);
+  });
 
   it("keys the compile cache on the coarse companion, so a warm entry from before it re-cooks", () => {
     // The first Midway cook after the companion landed served all 228 models from the cache and

@@ -104,7 +104,15 @@ function loadBasis(): Promise<IBasisModule> {
  * Transcodes a Basis-compressed KTX2 container to BC7 through the installed official transcoder.
  * Every mip level is transcoded; the caller gets the real compressed bytes, not a stub.
  */
-export async function transcodeKtx2ToBc7(bytes: Uint8Array): Promise<ITranscodedTexture> {
+export function transcodeKtx2ToBc7(bytes: Uint8Array): Promise<ITranscodedTexture> {
+  return transcodeKtx2(bytes, BC7_M5);
+}
+
+/** The same transcode to any Basis `TranscoderFormat` (0 ETC1, which three takes as RGB_ETC2; 1 ETC2 RGBA). */
+export async function transcodeKtx2(
+  bytes: Uint8Array,
+  format: number,
+): Promise<ITranscodedTexture> {
   const basis = await loadBasis();
   const file = new basis.KTX2File(bytes);
   try {
@@ -118,9 +126,9 @@ export async function transcodeKtx2ToBc7(bytes: Uint8Array): Promise<ITranscoded
     const mipmaps: ITranscodedMip[] = [];
     for (let mip = 0; mip < levels; mip++) {
       const levelInfo = file.getImageLevelInfo(mip, 0, 0);
-      const size = file.getImageTranscodedSizeInBytes(mip, 0, 0, BC7_M5);
+      const size = file.getImageTranscodedSizeInBytes(mip, 0, 0, format);
       const data = new Uint8Array(size);
-      const status = file.transcodeImage(data, mip, 0, 0, BC7_M5, 0, -1, -1);
+      const status = file.transcodeImage(data, mip, 0, 0, format, 0, -1, -1);
       if (!status) throw new Error(`Basis transcode: transcodeImage failed at mip ${mip}.`);
       mipmaps.push({
         data,

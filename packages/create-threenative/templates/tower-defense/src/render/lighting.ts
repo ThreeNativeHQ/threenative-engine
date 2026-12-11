@@ -5,14 +5,7 @@
 // cool sky-to-moss hemisphere that keeps the shaded sides from going black, and a faint cold rim from
 // behind that separates the towers from the slab. The photographed sky in `sky.ts` is the fourth
 // source: it is what metal reflects.
-import {
-  Color,
-  DirectionalLight,
-  HemisphereLight,
-  PCFSoftShadowMap,
-  type Scene,
-  Vector3,
-} from "three";
+import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 
@@ -22,7 +15,7 @@ export function setupLighting(
   mobile = false,
 ): { key: DirectionalLight } {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
   // Sun 4.6 against a fill of 1 (hemisphere) plus the sky at 0.7 (`sky.ts`): the metered exposure sets
   // the level, so the sun-to-shade ratio is what gives the board its depth.
   scene.add(new HemisphereLight(0xcfe3ec, 0x3a4435, 1));

@@ -14,7 +14,7 @@ import { isEngineRenderHook } from "./engine-render-hook.js";
 import { INSTANCED_LOD_MAX_PIXEL_ERROR } from "./instanced-batch-lod.js";
 import { baseGeometryOf } from "./model-lod.js";
 import { DISCRETE_LOD_DEFAULT_HYSTERESIS, type ILodView, selectLodLevel } from "./model-lod.js";
-import { displacesVertices } from "./projection-plan.js";
+import { displacesVertices, hasMorphAttributes } from "./projection-plan.js";
 import type { IWorldCellProxy } from "./world-package.js";
 
 export interface ICellProxySelectionInput {
@@ -125,7 +125,7 @@ export function cellProxyGeometrySafe(geometry: BufferGeometry): boolean {
   return (
     geometry.drawRange.start === 0 &&
     geometry.drawRange.count === Number.POSITIVE_INFINITY &&
-    Object.keys(geometry.morphAttributes).length === 0 &&
+    !hasMorphAttributes(geometry) &&
     geometry.getAttribute("position") != null &&
     Object.keys(geometry.attributes).every((name) =>
       ["position", "normal", "uv", "color"].includes(name),

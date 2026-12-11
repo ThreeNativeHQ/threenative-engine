@@ -1,11 +1,17 @@
-import type { ICtx } from "@threenative/core";
+import {
+  type ICtx,
+  type IVehicleMount,
+  mountVehicleBody,
+  vehicleHeadingRotation,
+  vehicleRideHeight,
+} from "@threenative/core";
 import {
   CollisionShape3D,
   type IPhysicsContext,
   type IVehicleWheel3D,
   VehicleBody3D,
 } from "@threenative/physics";
-import { Box3, Group, MathUtils, type Object3D, Vector3 } from "three";
+import { Group, MathUtils, type Object3D, Vector3 } from "three";
 import { prepareVehicleConventions } from "../conventions.js";
 import { vehicle } from "../render/shapes.js";
 import type { GameState } from "../state.js";
@@ -113,15 +119,25 @@ export const WHEEL_NAMES = [
   "wheel-rear-right",
 ] as const;
 
+/** The strut `CAR` describes, in core's own vocabulary, so there is one reading of its numbers. */
+const SUSPENSION = {
+  gravity: CAR.gravity,
+  restLength: CAR.suspensionRestLength,
+  stiffness: CAR.suspensionStiffness,
+} as const;
+
+/** Strut sag and the settled ride it leaves, from core's one model of a mass-normalised strut. */
+const RIDE_HEIGHT = vehicleRideHeight(SUSPENSION);
+
 /** Strut sag for this world: `gravity / (4 * stiffness)`, which is what mass-normalised means. */
-export const SAG = CAR.gravity / (4 * CAR.suspensionStiffness);
+export const SAG = RIDE_HEIGHT.sag;
 
 /**
  * The visual's own origin sits on its authored ground line, and the physics puts the wheel
  * contacts one strut *below* the chassis origin. Offsetting the body by the settled strut is what
  * stops the car from being drawn a full strut height in the air (or under the road).
  */
-export const RIDE = CAR.suspensionRestLength - SAG;
+export const RIDE = RIDE_HEIGHT.ride;
 
 /**
  * The one place the two yaw conventions meet.
@@ -133,47 +149,18 @@ export const RIDE = CAR.suspensionRestLength - SAG;
  * pursuit controller steers it into the tyre wall".
  */
 export function noseRotation(yaw: number): number {
-  return -yaw;
+  return vehicleHeadingRotation(yaw);
 }
 
 const DEG = Math.PI / 180;
 
 /** How fast the measured load follows the tyres, per second: about a 0.17 s time constant. */
 const LOAD_SMOOTHING = 6;
-const _box = new Box3();
-const _size = new Vector3();
-const _point = new Vector3();
 
 function requireNamed(visual: Group, name: string): Object3D {
   const found = visual.getObjectByName(name);
   if (found === undefined) throw new Error(`CarBody: the car sculpt has no '${name}' group.`);
   return found;
-}
-
-/**
- * One wheel's physics description, read off its own mesh.
- *
- * The position comes from the mesh rather than a second copy of the numbers, and the radius is
- * measured from the mesh's own bounds — so reshaping the car in `shapes.ts` moves the suspension
- * with it, and the physics can never end up describing a wheel the scene does not draw.
- */
-function describeWheel(
-  visual: Group,
-  name: string,
-  scale: number,
-): { readonly position: { x: number; y: number; z: number }; readonly wheelRadius: number } {
-  const mesh = requireNamed(visual, name);
-  visual.updateWorldMatrix(true, true);
-  _box.setFromObject(mesh, true);
-  if (_box.isEmpty()) throw new Error(`CarBody: '${name}' has no geometry to measure.`);
-  // `worldToLocal` divides out the visual's uniform scale; the chassis frame is that times it.
-  const local = visual.worldToLocal(_box.getCenter(_point)).multiplyScalar(scale);
-  // The lathe runs about the wheel's z axis, so half the y extent of its world bounds is its
-  // radius, already in chassis metres.
-  return {
-    position: { x: local.x, y: local.y, z: local.z },
-    wheelRadius: _box.getSize(_size).y / 2,
-  };
 }
 
 /**
@@ -225,6 +212,8 @@ export class CarBody {
   #flicker = 0;
   /** The rear axle's x in the chassis frame, in metres: negative, behind the centre of mass. */
   #rearAxle = -WHEELBASE / 2;
+  /** Core's mount: the measured wheels, the settled ride, and the spin/steer write-back. */
+  readonly #mount: IVehicleMount;
 
   constructor(
     ctx: CarCtx,
@@ -232,17 +221,24 @@ export class CarBody {
   ) {
     this.mesh = new Group();
     this.mesh.position.set(options.spawn.x, options.spawn.y, options.spawn.z);
-    // `yaw` is a heading (`atan2(z, x)` of where the nose points); `noseRotation` converts it to the
-    // +y rotation three and Rapier both use.
-    this.mesh.rotation.y = noseRotation(options.yaw);
     this.mesh.castShadow = true;
     const chassis = vehicle(options.materials);
     this.normaliseFactor = prepareVehicleConventions(chassis);
-    chassis.position.y = -RIDE;
+    // The core mount measures each wheel off its own mesh, lowers the sculpt by the settled strut
+    // and turns the chassis root to the heading, so the physics and the drawing cannot disagree
+    // about a wheel, a ride height or a yaw sign.
+    this.#mount = mountVehicleBody({
+      rigidBody: this.mesh,
+      scale: this.normaliseFactor,
+      suspension: SUSPENSION,
+      visual: chassis,
+      wheelNames: WHEEL_NAMES,
+      yaw: options.yaw,
+    });
     this.mesh.add(chassis);
     ctx.add(this.mesh);
     this.chassis = chassis;
-    this.wheels = WHEEL_NAMES.map((name) => requireNamed(chassis, name));
+    this.wheels = this.#mount.wheels.map((wheel) => wheel.node);
     this.lean = requireNamed(chassis, "body");
     this.flame = requireNamed(chassis, "nitro-flame");
     this.body = new VehicleBody3D({
@@ -254,21 +250,20 @@ export class CarBody {
       object: this.mesh,
       physics: ctx.physics,
       shape: CollisionShape3D.box(CAR.shape.length, CAR.shape.height, CAR.shape.width),
-      wheels: this.wheels.map((wheel, index): IVehicleWheel3D => {
-        const measured = describeWheel(chassis, WHEEL_NAMES[index] as string, this.normaliseFactor);
-        return {
+      wheels: this.#mount.wheels.map(
+        (wheel, index): IVehicleWheel3D => ({
           dampingCompression: CAR.dampingCompression,
           dampingRelaxation: CAR.dampingRelaxation,
           maxSuspensionTravel: CAR.maxSuspensionTravel,
-          position: measured.position,
+          position: wheel.position,
           suspensionRestLength: CAR.suspensionRestLength,
           suspensionStiffness: CAR.suspensionStiffness,
           useAsSteering: index < 2,
           useAsTraction: index >= 2,
           wheelFrictionSlip: CAR.wheelFrictionSlip,
-          wheelRadius: measured.wheelRadius,
-        };
-      }),
+          wheelRadius: wheel.wheelRadius,
+        }),
+      ),
     });
     this.#rearAxle = (this.body.wheels[2] as IVehicleWheel3D).position.x;
     this.#yaw = options.yaw;
@@ -367,12 +362,9 @@ export class CarBody {
       const pulse = 0.82 + 0.18 * Math.sin(this.#flicker) + 0.12 * Math.sin(this.#flicker * 2.7);
       this.flame.scale.set(this.#burn * pulse, 0.85 + 0.15 * this.#burn, 0.85 + 0.15 * this.#burn);
     }
-    for (const [index, wheel] of this.wheels.entries()) {
-      // Rolling forward turns the wheel about its own -z and Rapier's rotation runs the other way,
-      // so the sign is inverted here; the front pair also takes the steer angle it was given.
-      wheel.rotation.z = -this.body.wheelRotation(index);
-      if (index < 2) wheel.rotation.y = this.body.steering;
-    }
+    // The solved spin and steer, written back onto the sculpt's own wheel nodes by core's mount:
+    // that is where the sign flip and the front-pair steer rule live.
+    this.#mount.settle(this.body);
     // The nose is +x and the right side is +z, so roll turns about x and pitch about z. The body
     // rolls away from the corner (load to the right tips the roof left) and squats under throttle.
     this.lean.rotation.x =

@@ -32,7 +32,11 @@ import {
   isWebHostModule,
 } from "./browser-renderer.js";
 import { type ITslRuntime, defineTsl, isTslNode } from "./browser-tsl.js";
-import { defineTypedBufferAttribute } from "./buffer-attributes.js";
+import {
+  defineFloat16BufferAttribute,
+  defineTypedBufferAttribute,
+  defineUploadCallbacks,
+} from "./buffer-attributes.js";
 import type { CatalogEntry, ICatalog } from "./catalog.js";
 import { defineEdgesGeometry } from "./edges-geometry.js";
 import { WEB_FRAME_FIELD } from "./generated/web-frame-fields.js";
@@ -41,6 +45,7 @@ import { defineGridHelper } from "./grid-helper.js";
 import { withMathUtilsExtras } from "./math-utils.js";
 import {
   Material,
+  defineClassStatics,
   defineObjectSurface,
   defineReleaseNoops,
   defineTypeFlags,
@@ -213,6 +218,7 @@ export async function bindWebEngine(
     ...withTextureSources(classes, runtime),
     ...tsl?.exports,
   };
+  defineClassStatics(bound);
   bound.RendererUtils = defineRendererUtils(classes.Color as never);
   bound.Material = Material;
   bound.ShadowBaseNode = ShadowBaseNode;
@@ -243,9 +249,19 @@ export async function bindWebEngine(
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);
   const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
+  defineUploadCallbacks([
+    classes.BufferAttribute,
+    classes.Float32BufferAttribute,
+    classes.InstancedBufferAttribute,
+  ]);
+  bound.Int8BufferAttribute = defineTypedBufferAttribute(attribute, Int8Array);
   bound.Uint8BufferAttribute = defineTypedBufferAttribute(attribute, Uint8Array);
+  bound.Uint8ClampedBufferAttribute = defineTypedBufferAttribute(attribute, Uint8ClampedArray);
+  bound.Int16BufferAttribute = defineTypedBufferAttribute(attribute, Int16Array);
   bound.Uint16BufferAttribute = defineTypedBufferAttribute(attribute, Uint16Array);
+  bound.Int32BufferAttribute = defineTypedBufferAttribute(attribute, Int32Array);
   bound.Uint32BufferAttribute = defineTypedBufferAttribute(attribute, Uint32Array);
+  bound.Float16BufferAttribute = defineFloat16BufferAttribute(attribute);
   bound.AnimationUtils = AnimationUtils;
   // three's track.createInterpolant over the engine tracks, shared with V8 (PRD-854).
   defineCreateInterpolant(classes);
@@ -298,12 +314,17 @@ export async function bindWebEngine(
     );
   // A GLB through the engine's own glTF loader, for the web GLTFLoader (addons/gltf-loader-web.ts).
   // Off the main thread when the engine has a loader thread (PRD-860), else in the call.
-  const { loadGltf, loadGltfAsync } = runtime;
+  const { loadGltf, loadGltfAsync, hasDecodedImage } = runtime;
+  bound.__tnHasDecodedImage = hasDecodedImage;
   if (loadGltf !== undefined)
-    bound.__tnLoadGltf = async (bytes: Uint8Array, files?: ReadonlyMap<string, Uint8Array>) => {
+    bound.__tnLoadGltf = async (
+      bytes: Uint8Array,
+      files?: ReadonlyMap<string, Uint8Array>,
+      immutableFiles?: ReadonlySet<string>,
+    ) => {
       const loaded = await (loadGltfAsync !== undefined
-        ? loadGltfAsync.call(runtime, bytes, files)
-        : loadGltf.call(runtime, bytes, files));
+        ? loadGltfAsync.call(runtime, bytes, files, immutableFiles)
+        : loadGltf.call(runtime, bytes, files, immutableFiles));
       return {
         scene: wrap(loaded.scene),
         scenes: loaded.scenes.map(wrap),

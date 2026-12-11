@@ -18,6 +18,7 @@ export default defineConfig({
     "src/capture.ts",
     "src/runner/index.ts",
     "src/runner/cli.ts",
+    "src/runner/bin.ts",
   ],
   format: ["esm"],
   target: "es2022",

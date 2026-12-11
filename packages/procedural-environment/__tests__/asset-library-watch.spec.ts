@@ -1,15 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
 
 it("watches the containing directory when an editor replaces a source inode", async () => {
-  const cwd = await mkdtemp(path.join(tmpdir(), "tn-watch-"));
+  const cwd = await makeTempDir("tn-watch-");
   const src = path.join(cwd, "src");
   const input = path.join(src, "entry.ts");
   await mkdir(src);
@@ -39,12 +39,11 @@ it("watches the containing directory when an editor replaces a source inode", as
   } finally {
     child.kill();
     await closed;
-    await rm(cwd, { recursive: true, force: true });
   }
 }, 12000);
 
 it("keeps a served GLB readable across a reset and rebakes on the next request", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "tn-reset-"));
+  const root = await makeTempDir("tn-reset-");
   const source = proceduralEnvironmentSource({ root, cache: path.join(root, "bakes") });
   let response = "";
   const res = {
@@ -57,14 +56,10 @@ it("keeps a served GLB readable across a reset and rebakes on the next request",
     "http://localhost/api/procedural/bake?kind=cargo-ship&id=cargo-ship-deck-mark",
   );
   const request = () => source.handle("bake", url, {} as IncomingMessage, res);
-  try {
-    await request();
-    const first = JSON.parse(response);
-    await source.reset();
-    expect((await readFile(first.path)).readUInt32LE()).toBe(0x46546c67);
-    await request();
-    expect(JSON.parse(response).url).not.toBe(first.url);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await request();
+  const first = JSON.parse(response);
+  await source.reset();
+  expect((await readFile(first.path)).readUInt32LE()).toBe(0x46546c67);
+  await request();
+  expect(JSON.parse(response).url).not.toBe(first.url);
 });

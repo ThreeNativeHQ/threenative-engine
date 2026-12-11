@@ -2162,12 +2162,12 @@ StandardPrograms buildBasic(const VertexVariant& variant) {
     if (variant.vsmBatched) applyVsmBatchedClip(v, f, variant, local, worldPosition);
     if (variant.nodes.fragmentNode) {
         tsl::Build scope(f);
-        // three wraps a fragmentNode in vec4(): a vec3 gains an opaque alpha (rain's world quad is a vec3).
+        // Three.js converts the fragment expression to the attachment type before writing its color.
         graph::Lowering slots = slotLowering(f, variant, kInvalid);
         nodeDiffuseColor(f, slots, variant);
         ExprId color = slots.lower(variant.nodes.fragmentNode);
-        if (color != kInvalid && f.expr(color).type == Type::vec(3))
-            color = f.construct(Type::vec(4), {color, f.constant(1.0f)});
+        if (color != kInvalid && f.expr(color).type != Type::vec(4))
+            color = nodeType(f, color, Type::vec(4));
         f.output("color", color);
         outputDepthNode(f, slots, variant);  // rain's coast quad writes the coast's depth, so drops hide behind it
         lowerMrtOutputs(out, slots, variant);

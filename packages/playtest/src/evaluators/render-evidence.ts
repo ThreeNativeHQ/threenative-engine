@@ -124,6 +124,8 @@ export function evaluatePerformanceAssertion(
       emitFrameBound(assertion.maxFrameMsP95, frameMsP95, observed, samples.length, samplesPass, lane, results, diagnostics, path, sourcePath);
     }
   }
+  if (assertion.maxFrameSpikeRatio !== undefined)
+    emitSpikeBound(assertion.maxFrameSpikeRatio, observed, samplesPass, results, diagnostics, path, sourcePath);
   if (assertion.maxDrawCalls !== undefined) {
     addBound(
       "performance.maxDrawCalls",
@@ -287,6 +289,9 @@ function frameCost(
   return { costP95, cpuP95, hitches };
 }
 
+/** Chromium's `performance.now()` resolution on a page that is not cross-origin isolated. */
+const RAF_CLOCK_STEP_MS = 0.1;
+
 function emitFrameBound(
   ceiling: number,
   intervalP95: number | undefined,
@@ -306,7 +311,10 @@ function emitFrameBound(
   ];
   const virtual = lane.display === "virtual";
   const costPass = costP95 !== undefined && costP95 <= ceiling;
-  const intervalPass = virtual || (intervalP95 !== undefined && intervalP95 <= ceiling);
+  // A page that is not cross-origin isolated reads rAF on Chromium's 100 us clock, so a 59.96 Hz
+  // vsync (16.68 ms) reads 16.8 ms often enough to own the p95. One clock step is not a late frame;
+  // a dropped frame reads a whole period more and still fails.
+  const intervalPass = virtual || (intervalP95 !== undefined && Math.round(intervalP95 * 10) / 10 <= ceiling + RAF_CLOCK_STEP_MS + 1e-9);
   // A GPU p95 from a thin window is one query's word: the judged window must hold MIN_GPU_SAMPLES.
   const thinGpu = lane.gpuP95 !== undefined && !(lane.gpuSamples !== undefined && lane.gpuSamples >= MIN_GPU_SAMPLES);
   const pass = samplesPass && costPass && intervalPass && !thinGpu;
@@ -354,6 +362,77 @@ function emitFrameBound(
 function fewGpuSamples(samples: number | undefined): string {
   const held = samples === undefined ? "reports no sample count" : `holds ${samples} GPU sample${samples === 1 ? "" : "s"}`;
   return `cannot be judged: the latest GPU window ${held}, under the minimum of ${MIN_GPU_SAMPLES}`;
+}
+
+/** Frames a spike bound needs before its median means anything. */
+export const SPIKE_MIN_FRAMES = 60;
+/** The spike bound's median floor: under it, timer resolution and an idle frame are not a baseline. */
+export const SPIKE_MEDIAN_FLOOR_MS = 4;
+const COST_PHASES = ["update", "render", "overlay", "ui", "residual"] as const;
+
+/**
+ * `maxFrameSpikeRatio`: the costliest frame against the median, every frame counted. A frame's cost
+ * is its callback's phase split, never the present interval, and a frame without one fails closed,
+ * so a run that drew nothing, or a producer that measures nothing, cannot pass on an empty series.
+ */
+function emitSpikeBound(
+  ratio: number,
+  observed: readonly IPlaytestRuntimeDiagnosticsSample[],
+  samplesPass: boolean,
+  results: IPlaytestAssertionResult[],
+  diagnostics: IPlaytestDiagnostic[],
+  path: string,
+  sourcePath: string | undefined,
+): void {
+  const id = "performance.maxFrameSpikeRatio";
+  const costs: number[] = [];
+  for (const sample of observed) {
+    const phases = sample.phases;
+    if (phases === undefined || phases.render === undefined || phases.update === undefined) break;
+    // `ui` is the native composite core reports beside the five named phases; absent elsewhere.
+    const split = phases as Readonly<Record<string, number | undefined>>;
+    costs.push(COST_PHASES.reduce((sum, phase) => sum + (split[phase] ?? 0), 0));
+  }
+  const measured = samplesPass && costs.length === observed.length && costs.length >= SPIKE_MIN_FRAMES;
+  if (!measured) {
+    results.push({ details: { expected: ratio, frames: costs.length, of: observed.length, minFrames: SPIKE_MIN_FRAMES }, id, pass: false });
+    diagnostics.push({
+      code: "TN_PLAYTEST_PERFORMANCE_SAMPLES_MISSING",
+      message: `${id} needs at least ${SPIKE_MIN_FRAMES} frames, each with its update and render phase split; observed ${costs.length} of ${observed.length}.`,
+      observedRuntimePath: path,
+      severity: "error",
+      sourcePath,
+      suggestion: "Hold the scenario's scripted input for more ticks, and run against an engine whose frame budget reports phases.",
+    });
+    return;
+  }
+  const median = nearestRank(costs, 0.5) ?? 0;
+  const baseline = Math.max(median, SPIKE_MEDIAN_FLOOR_MS);
+  let worstAt = 0;
+  for (let at = 1; at < costs.length; at += 1) if ((costs[at] ?? 0) > (costs[worstAt] ?? 0)) worstAt = at;
+  const worst = costs[worstAt] ?? 0;
+  const actual = Math.round((worst / baseline) * 100) / 100;
+  const sample = observed[worstAt];
+  const frame = {
+    costMs: Math.round(worst * 100) / 100,
+    index: worstAt,
+    ...(sample?.sequence === undefined ? {} : { sequence: sample.sequence }),
+    ...(sample?.phases === undefined ? {} : { phases: sample.phases }),
+    ...(sample?.events === undefined ? {} : { events: sample.events }),
+  };
+  const pass = actual <= ratio;
+  results.push({ details: { actual, expected: ratio, frames: costs.length, medianMs: Math.round(median * 100) / 100, medianFloorMs: SPIKE_MEDIAN_FLOOR_MS, worstFrame: frame }, id, pass });
+  if (!pass) {
+    const events = sample?.events?.map((event) => `${event.cause} ${event.ms} ms over ${event.objects} objects`).join(", ");
+    diagnostics.push({
+      code: "TN_PLAYTEST_PERFORMANCE_ASSERTION_FAILED",
+      message: `${id} expected the worst frame within ${ratio}x the ${Math.round(baseline * 100) / 100} ms median, observed ${actual}x: frame ${worstAt}${sample?.sequence === undefined ? "" : ` (sequence ${sample.sequence})`} cost ${frame.costMs} ms${events === undefined ? "" : `, during ${events}`}.`,
+      observedRuntimePath: path,
+      severity: "error",
+      sourcePath,
+      suggestion: "Read the failing frame's phases and events; run with TN_FRAME_SPANS=1 to split its render phase.",
+    });
+  }
 }
 
 export function isRuntimeDiagnosticsSample(value: unknown): value is IPlaytestRuntimeDiagnosticsSample {

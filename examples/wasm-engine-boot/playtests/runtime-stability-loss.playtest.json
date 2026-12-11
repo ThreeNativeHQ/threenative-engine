@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-runtime-stability-loss",
+  "target": "web",
+  "subject": "stability",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 1,
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "observe",
+      "waitTicks": 120
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Every sampled frame must remain free of this failure."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "done",
+        "equals": true
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "lossMessage",
+        "equals": "TN_WASM_DEVICE_LOST"
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "lossMs",
+        "lte": 1000
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "startupTimeouts",
+        "equals": 0,
+        "allowTrivial": "Every sampled frame must remain free of this failure."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "invalidTextureRefused",
+        "equals": true
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "deviceValidationErrors",
+        "equals": 0,
+        "allowTrivial": "The invalid upload must be refused by the engine before producing a GPU validation error."
+      }
+    ],
+    "diagnostics": {
+      "noConsoleErrors": false,
+      "noRuntimeDiagnostics": false,
+      "runtimeDiagnosticsOptOutReason": "The deliberate device loss must emit the startup failure. The probe checks its exact cause and release time.",
+      "consoleErrorsOptOutReason": "This scenario intentionally destroys the Wasm renderer's WebGPU device."
+    }
+  }
+}

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defineGame } from "../src/game.js";
+import { onLaunchFailure, resetLaunchFailures } from "../src/launch-diagnostics.js";
 import type { ICtx } from "../src/scene.js";
 import { Scene } from "../src/scene.js";
 
@@ -14,7 +15,12 @@ type Step = "compile" | "draw:held" | "draw:surface" | "hold" | "release";
 
 /** A renderer whose startup seams answer the way the Wasm engine's facade does, logging what happened. */
 function stubRenderer(steps: Step[], native: boolean) {
-  const startup = { shadowInputsReady: false, worldSubmissions: 0 };
+  const startup = {
+    failure: undefined as string | undefined,
+    shadowInputsReady: false,
+    worldPresented: false,
+    worldSubmissions: 0,
+  };
   let held = false;
   return {
     startup,
@@ -26,7 +32,7 @@ function stubRenderer(steps: Step[], native: boolean) {
         steps.push(held ? "draw:held" : "draw:surface");
         // The host counts an ordinary submission whether or not it presented it: the frame is drawn, only
         // its surface texture is deferred.
-        startup.worldSubmissions += 1;
+        if (startup.failure === undefined) startup.worldSubmissions += 1;
       },
       setSize: () => undefined,
       compileAsync: async () => {
@@ -156,6 +162,41 @@ describe("startup presentation hold", () => {
     expect(launch.steps.filter((step) => step === "hold")).toHaveLength(1);
     expect(launch.steps.filter((step) => step === "release")).toHaveLength(1);
   });
+
+  it.each([false, true])(
+    "aborts startup immediately on renderer loss (released=%s)",
+    async (released) => {
+      resetLaunchFailures();
+      const sawFailure = vi.fn();
+      const unsubscribe = onLaunchFailure(sawFailure);
+      const launch = await boot(true);
+      try {
+        await launch.pump(12);
+        if (released) {
+          launch.startup.shadowInputsReady = true;
+          await launch.pump(12);
+          expect(launch.steps).toContain("release");
+          expect(launch.startup.worldPresented).toBe(false);
+        } else expect(launch.steps).not.toContain("release");
+
+        const message = "TN_WASM_DEVICE_LOST: test lost device";
+        const ready = launch.ctx()?.startup.whenReady();
+        void ready?.catch(() => undefined);
+        launch.startup.failure = message;
+        await launch.pump(2);
+
+        expect(launch.steps.filter((step) => step === "release")).toHaveLength(1);
+        expect(sawFailure).toHaveBeenCalledWith(
+          expect.objectContaining({ message: expect.stringContaining(message) }),
+        );
+        if (!released) await expect(ready).rejects.toThrow(message);
+      } finally {
+        await launch.stop();
+        unsubscribe();
+        resetLaunchFailures();
+      }
+    },
+  );
 
   it("leaves a renderer without the seam on its existing path", async () => {
     const launch = await boot(false);

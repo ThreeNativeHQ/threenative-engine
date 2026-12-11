@@ -25,10 +25,13 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <string_view>
 
 #include "engine/animation/mixer.h"
 #include "engine/scene/nodes.h"
 #include "engine/scene/camera.h"
+
+namespace tn::engine { struct TextureSource; }
 
 namespace tn::engine::gltf {
 
@@ -47,14 +50,18 @@ struct LoadOptions {
      */
     std::function<std::shared_ptr<const ExternalImage>(std::size_t image)> externalImage;
     /**
-     * The bytes of a file the glTF names by relative uri (an image kept beside the model, as the asset
-     * cook writes shared images); empty when the host has no such file. Null leaves such an image
-     * undecoded, and the player refuses the model by name.
+     * The bytes of an external buffer or image the glTF names by relative uri; empty when the host
+     * has no such file. Missing buffers fail the load. Missing images are left undecoded.
      */
     std::function<std::span<const uint8_t>(const std::string& uri)> readUri;
+    /** Whole cook output. A host-supplied partial or replacement image must leave this false. */
+    std::function<bool(const std::string& uri)> immutableUri;
 };
 
-/** Loads a GLB (or glTF JSON with embedded buffers) from memory. */
+/** A lease on a resident, whole, content-addressed image, if the cook's URI is known. */
+std::shared_ptr<TextureSource> findCookedImage(std::string_view uri);
+
+/** Loads a GLB or glTF JSON from memory, resolving external files through LoadOptions::readUri. */
 LoadResult load(std::span<const uint8_t> bytes, const LoadOptions& options = {});
 
 } // namespace tn::engine::gltf

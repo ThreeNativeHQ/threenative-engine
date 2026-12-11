@@ -120,11 +120,10 @@ async function packRuntime(root) {
   return { archive: packed.filename, files: packed.files.map(({ path }) => path) };
 }
 
-// The packed runtime depends on its unpublished cohort (core, assets, three-native). A consumer install
-// resolves every @threenative/* dependency from these packed tarballs, never from the npm registry.
+// Clean-room consumers install the unpublished cohort from tarballs, including peers pnpm resolves.
 const packages = fileURLToPath(new URL('../..', import.meta.url));
 let cohort;
-async function cohortOverrides() {
+async function consumerCohort() {
   cohort ??= (async () => {
     // Not makeTempDirSync: that directory goes when the test that asked for it ends, and the cohort outlives it.
     const root = mkdtempSync(join(tmpdir(), 'threenative-cohort-'));
@@ -138,10 +137,16 @@ async function cohortOverrides() {
       }),
     );
     const overrides = {};
+    const peerNames = new Set();
     const pending = ['@threenative/runtime-native'];
     for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
       const { manifest } = manifests.get(name);
-      for (const dependency of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
+      for (const peer of Object.keys(manifest.peerDependencies ?? {})) peerNames.add(peer);
+      for (const dependency of Object.keys({
+        ...manifest.dependencies,
+        ...manifest.optionalDependencies,
+        ...manifest.peerDependencies,
+      })) {
         if (!dependency.startsWith('@threenative/') || dependency in overrides) continue;
         const { directory } = manifests.get(dependency);
         const { stdout } = await run('pnpm', ['pack', '--json', '--pack-destination', root], { cwd: directory });
@@ -149,7 +154,9 @@ async function cohortOverrides() {
         pending.push(dependency);
       }
     }
-    return overrides;
+    // pnpm resolves missing peers from the consumer root before applying transitive overrides.
+    const peers = Object.fromEntries(Object.entries(overrides).filter(([name]) => peerNames.has(name)));
+    return { overrides, peers };
   })();
   return cohort;
 }
@@ -430,13 +437,14 @@ test('a clean-room install builds for Android from a fixture manifest, with no e
     const consumer = join(root, 'consumer');
     mkdirSync(consumer);
     const packed = await packRuntime(root);
+    const { overrides, peers } = await consumerCohort();
     writeFileSync(
       join(consumer, 'package.json'),
       `${JSON.stringify({
-        dependencies: { '@threenative/runtime-native': `file:${packed.archive}` },
+        dependencies: { ...peers, '@threenative/runtime-native': `file:${packed.archive}` },
         name: 'android-cleanroom-proof',
         private: true,
-        pnpm: { overrides: await cohortOverrides() },
+        pnpm: { overrides },
       })}\n`,
     );
     await run('pnpm', ['install', '--ignore-scripts'], { cwd: consumer, env: { ...process.env } });
@@ -638,15 +646,17 @@ test('a packed consumer installs without a download, then fetches and verifies o
     const consumer = join(root, 'consumer');
     mkdirSync(consumer);
     const packed = await packRuntime(root);
+    const { overrides, peers } = await consumerCohort();
     writeFileSync(
       join(consumer, 'package.json'),
       `${JSON.stringify({
         name: 'native-consumer-proof',
         private: true,
+        dependencies: peers,
         optionalDependencies: {
           '@threenative/runtime-native': `file:${packed.archive}`,
         },
-        pnpm: { onlyBuiltDependencies: ['@threenative/runtime-native'], overrides: await cohortOverrides() },
+        pnpm: { onlyBuiltDependencies: ['@threenative/runtime-native'], overrides },
       })}\n`,
     );
     await run('pnpm', ['install'], {
@@ -710,14 +720,15 @@ test.runIf(process.platform === 'linux')('an installed runtime verifier uses pac
   roots.push(root);
   const consumer = join(root, 'consumer');
   const packed = await packRuntime(root);
+  const { overrides, peers } = await consumerCohort();
   mkdirSync(consumer);
   writeFileSync(
     join(consumer, 'package.json'),
     JSON.stringify({
-      dependencies: { '@threenative/runtime-native': `file:${packed.archive}` },
+      dependencies: { ...peers, '@threenative/runtime-native': `file:${packed.archive}` },
       name: 'installed-verifier-proof',
       private: true,
-      pnpm: { overrides: await cohortOverrides() },
+      pnpm: { overrides },
     }),
   );
   await run('pnpm', ['install', '--ignore-scripts', '--node-linker=hoisted'], {
@@ -789,12 +800,13 @@ test('a corrupted download fails the packed consumer fetch, not the install', as
     const consumer = join(root, 'consumer');
     mkdirSync(consumer);
     const packed = await packRuntime(root);
+    const { overrides, peers } = await consumerCohort();
     writeFileSync(
       join(consumer, 'package.json'),
       `${JSON.stringify({
-        dependencies: { '@threenative/runtime-native': `file:${packed.archive}` },
+        dependencies: { ...peers, '@threenative/runtime-native': `file:${packed.archive}` },
         name: 'native-consumer-corrupt-proof',
-        pnpm: { onlyBuiltDependencies: ['@threenative/runtime-native'], overrides: await cohortOverrides() },
+        pnpm: { onlyBuiltDependencies: ['@threenative/runtime-native'], overrides },
         private: true,
       })}\n`,
     );

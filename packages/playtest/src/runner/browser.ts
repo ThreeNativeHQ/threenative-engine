@@ -11,6 +11,44 @@ export const WEBGPU_BROWSER_ARGS = [
   // Xwayland host display it blacked out the sky while the same NVIDIA adapter drew it without them.
 ] as const;
 
+/**
+ * WebGL from SwiftShader: a playtest lane that has a browser but no GPU.
+ *
+ * A hosted container (or a SwiftShader-only CI box) has no adapter for WebGPU to reach, and the
+ * WebGPU recipe's device is lost at the first present — `TN_PLAYTEST_PAGE_CRASHED` on a run that
+ * never had a chance. Chromium's own software WebGL rasteriser has no device to lose, so the game
+ * boots, ticks and draws, slowly. It is a *logic and layout* lane, not render evidence, and the
+ * report says which renderer it measured.
+ *
+ * `--enable-unsafe-swiftshader` is explicit on purpose: since Chromium 121 a software WebGL
+ * context is refused unless this feature is named, and the refusal surfaces as a game that could
+ * not create a context rather than as the recipe's problem.
+ *
+ * `--disable-blink-features=WebGPU` asks for the WebGPU feature to be off. Measured on Chromium
+ * 1255 it does **not** remove `navigator.gpu`; the page sees the object and `requestAdapter()`
+ * answers "No available adapters.", which is what turns a WebGPU-first engine onto its WebGL path
+ * here. The flag stays because versions that do honour it remove the feature outright, and the
+ * lane must not depend on which one it meets. What this recipe guarantees either way is the one
+ * thing the WebGPU lane cannot: no device to lose.
+ */
+export const WEBGL_SOFTWARE_BROWSER_ARGS = [
+  "--ozone-platform=x11",
+  "--use-gl=angle",
+  "--use-angle=swiftshader",
+  "--enable-unsafe-swiftshader",
+  "--ignore-gpu-blocklist",
+  "--disable-blink-features=WebGPU",
+] as const;
+
+export type BrowserRecipe = "webgl-software" | "webgpu";
+
+export const BROWSER_RECIPES: readonly BrowserRecipe[] = ["webgpu", "webgl-software"];
+
+/** The Chromium arguments a named recipe contributes; an unknown name is the caller's error. */
+export function recipeBrowserArgs(recipe: BrowserRecipe): readonly string[] {
+  return recipe === "webgl-software" ? WEBGL_SOFTWARE_BROWSER_ARGS : WEBGPU_BROWSER_ARGS;
+}
+
 /** Allow performance probes to sample render work instead of Xvfb's compositor cadence. */
 export const PERFORMANCE_BROWSER_ARGS = [
   "--disable-frame-rate-limit",
@@ -42,7 +80,8 @@ export function resolveBrowserArguments(browserArgs: readonly string[] | undefin
   return [...(browserArgs ?? [])];
 }
 
-const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softwarerasterizer|software adapter|basic render/i;
+const SOFTWARE_ADAPTER =
+  /swiftshader|llvmpipe|lavapipe|softwarerasterizer|software adapter|basic render/i;
 
 /**
  * Name a software adapter from what `adapter.info` reported. Every field is searched because

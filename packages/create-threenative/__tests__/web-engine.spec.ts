@@ -341,6 +341,33 @@ describe("createWebEnginePlugin", () => {
     expect(await dev.load(WEB_ENGINE_ID)).toContain("throw new Error");
   });
 
+  it("builds a single-thread engine for a page that can never be isolated (PRD-967)", async () => {
+    const root = await project(false);
+    const wasm = path.join(root, "engine/tn-native-engine-web.mjs");
+    await mkdir(path.dirname(wasm), { recursive: true });
+    await writeFile(wasm, "export default async function createModule() { return {}; }\n");
+    // No threaded build beside it, and none is needed: a CDN folder for pasted pages ships one engine.
+    const loaded =
+      (await createWebEnginePlugin({ root, engine: "threenative", wasm, singleThread: true }).load(
+        WEB_ENGINE_ID,
+      )) ?? "";
+    expect(loaded).toContain(`await import(${JSON.stringify(wasm)})`);
+    expect(loaded).not.toContain("tn-native-engine-web-threads");
+    expect(loaded).toContain("console.warn(`TN_WEB_THREADS_OFF");
+    expect(loaded).not.toContain("throw new Error");
+    await expect(transform(loaded, { loader: "js", format: "esm" })).resolves.toBeDefined();
+    // A refusal needs threads, so the two options together are a configuration error.
+    await expect(
+      createWebEnginePlugin({
+        root,
+        engine: "threenative",
+        wasm,
+        singleThread: true,
+        strict: true,
+      }).load(WEB_ENGINE_ID),
+    ).rejects.toThrow("TN_WEB_ENGINE_SINGLE_THREAD_STRICT");
+  });
+
   it("loads the Wasm engine from an explicit module path when one is given", async () => {
     const root = await project(false);
     const wasm = path.join(root, "engine/tn-native-engine-web.mjs");

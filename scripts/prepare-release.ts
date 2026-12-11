@@ -251,6 +251,15 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
   if (coreVersion === undefined || engineVersion === undefined)
     throw new Error("TN_RELEASE_COHORT_INCOMPLETE: required release package is missing.");
   const terrainVersion = requiredVersion(versions, "@threenative/terrain");
+  // The Zero Build package: its URL is the one every one-file page and agent copies.
+  const artifactVersion = requiredVersion(versions, "threenative");
+  // An exact version only, so the sentence's full stop after a prose pin survives the rewrite.
+  const exactVersion = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?<!\.)`;
+  const artifactPin = new RegExp(
+    String.raw`((?:npm\/|\x60)threenative(?:@|\x60 ))${exactVersion}`,
+    "gu",
+  );
+  const corePin = new RegExp(String.raw`(@threenative\/core(?:@|\x60 ))${exactVersion}`, "gu");
   // The animation server ships bundled in core and as its own package; both report one version.
   const animationVersion = versions.get("threenative-animation-mcp");
 
@@ -290,6 +299,33 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
       /("core": ")[^"]+(")/u,
       `$1${coreVersion}$2`,
     ],
+    // The no-build import map, the Zero Build import and the no-install MCP commands copy these pins verbatim
+    // (`scripts/__tests__/agent-guides.spec.ts`).
+    [
+      path.join(repo, "docs/guides/no-build.md"),
+      // The URL form `@threenative/core@x/` and the prose form "`@threenative/core` x".
+      /(@threenative\/core(?:@|` ))\d[^/\s"`]*/gu,
+      `$1${coreVersion}`,
+    ],
+    [path.join(repo, "docs/guides/zero-build.md"), artifactPin, `$1${artifactVersion}`],
+    [path.join(repo, "packages/threenative/README.md"), artifactPin, `$1${artifactVersion}`],
+    [path.join(repo, "packages/threenative/README.md"), corePin, `$1${coreVersion}`],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(@threenative\/core@)\d[^/\s"`]*/gu,
+      `$1${coreVersion}`,
+    ],
+    [path.join(repo, "docs/guides/agents.md"), artifactPin, `$1${artifactVersion}`],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(threenative-engine-mcp@)\d[^/\s"`]*/gu,
+      `$1${engineVersion}`,
+    ],
+    [
+      path.join(repo, "docs/guides/agents.md"),
+      /(@threenative\/terrain@)\d[^/\s"`]*/gu,
+      `$1${terrainVersion}`,
+    ],
     ...(animationVersion === undefined
       ? []
       : ([
@@ -302,6 +338,11 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
             path.join(repo, "packages/animation-mcp/src/index.ts"),
             /(new McpServer\(\{ name: "threenative-animation", version: ")[^"]+(")/u,
             `$1${animationVersion}$2`,
+          ],
+          [
+            path.join(repo, "docs/guides/agents.md"),
+            /(threenative-animation-mcp@)\d[^/\s"`]*/gu,
+            `$1${animationVersion}`,
           ],
         ] satisfies [string, RegExp, string][])),
   ];

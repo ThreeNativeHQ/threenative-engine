@@ -4,5 +4,6 @@
   "blurb": "Mouse look, a weapon in your hands, aim down the sights, reload, and targets that hunt you.",
   "genre": "shooter",
   "aliases": ["counter-strike", "cs", "quake", "fps", "first-person-shooter", "shooter"],
-  "kit": true
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

@@ -3,6 +3,7 @@
 #include "engine/foundation/math/MathUtils.h"
 #include "engine/foundation/math/Matrix.h"
 #include "engine/foundation/math/Vector.h"
+#include "engine/foundation/math/ieee754.h"
 
 #include <cmath>
 
@@ -137,6 +138,51 @@ bool Box3::intersectsPlane(const Plane& plane) const {
         max += plane.normal.z * this->min.z;
     }
     return (min <= -plane.constant && max >= -plane.constant);
+}
+
+namespace {
+
+// three's satForAxes: whether none of the axes separates the box (half-sizes `extents`) from the triangle.
+bool satForAxes(const double* axes, size_t count, const Vector3& v0, const Vector3& v1, const Vector3& v2,
+                const Vector3& extents) {
+    for (size_t i = 0; i + 3 <= count; i += 3) {
+        const Vector3 axis(axes[i], axes[i + 1], axes[i + 2]);
+        const double r = extents.x * std::abs(axis.x) + extents.y * std::abs(axis.y) + extents.z * std::abs(axis.z);
+        const double p0 = v0.dot(axis);
+        const double p1 = v1.dot(axis);
+        const double p2 = v2.dot(axis);
+        const double high = jsMax(jsMax(p0, p1), p2);
+        const double low = jsMin(jsMin(p0, p1), p2);
+        if (jsMax(-high, low) > r) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool Box3::intersectsTriangle(const Triangle& triangle) const {
+    if (isEmpty()) return false;
+    Vector3 center;
+    getCenter(center);
+    Vector3 extents;
+    extents.subVectors(max, center);
+    Vector3 v0, v1, v2, f0, f1, f2;
+    v0.subVectors(triangle.a, center);
+    v1.subVectors(triangle.b, center);
+    v2.subVectors(triangle.c, center);
+    f0.subVectors(v1, v0);
+    f1.subVectors(v2, v1);
+    f2.subVectors(v0, v2);
+    const double edgeAxes[] = {0,    -f0.z, f0.y, 0,    -f1.z, f1.y, 0,    -f2.z, f2.y,
+                               f0.z, 0,     -f0.x, f1.z, 0,     -f1.x, f2.z, 0,     -f2.x,
+                               -f0.y, f0.x, 0,    -f1.y, f1.x,  0,    -f2.y, f2.x,  0};
+    if (!satForAxes(edgeAxes, 27, v0, v1, v2, extents)) return false;
+    const double faceAxes[] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (!satForAxes(faceAxes, 9, v0, v1, v2, extents)) return false;
+    Vector3 normal;
+    normal.crossVectors(f0, f1);
+    const double normalAxis[] = {normal.x, normal.y, normal.z};
+    return satForAxes(normalAxis, 3, v0, v1, v2, extents);
 }
 
 Vector3& Box3::clampPoint(const Vector3& point, Vector3& target) const {
@@ -383,6 +429,30 @@ Vector3& Plane::projectPoint(const Vector3& point, Vector3& target) const {
 bool Plane::intersectsBox(const Box3& box) const { return box.intersectsPlane(*this); }
 
 bool Plane::intersectsSphere(const Sphere& sphere) const { return sphere.intersectsPlane(*this); }
+
+bool Plane::intersectLine(const Line3& line, Vector3& target, bool clampToLine) const {
+    Vector3 direction;
+    line.delta(direction);
+    const double denominator = normal.dot(direction);
+    if (denominator == 0) {
+        // the line is coplanar: its start is the answer, else three answers null
+        if (distanceToPoint(line.start) == 0) {
+            target.copy(line.start);
+            return true;
+        }
+        return false;
+    }
+    const double t = -(line.start.dot(normal) + constant) / denominator;
+    if (clampToLine && (t < 0 || t > 1)) return false;
+    target.copy(line.start).addScaledVector(direction, t);
+    return true;
+}
+
+bool Plane::intersectsLine(const Line3& line) const {
+    const double startSign = distanceToPoint(line.start);
+    const double endSign = distanceToPoint(line.end);
+    return (startSign < 0 && endSign > 0) || (endSign < 0 && startSign > 0);
+}
 
 Vector3& Plane::coplanarPoint(Vector3& target) const {
     return target.copy(normal).multiplyScalar(-constant);
@@ -756,6 +826,276 @@ bool Frustum::intersectsSphere(const Sphere& sphere) const {
     for (const Plane& plane : planes)
         if (plane.distanceToPoint(center) < negRadius) return false;
     return true;
+}
+
+// ---------------------------------------------------------------------------------- Line3
+
+Line3& Line3::set(const Vector3& start, const Vector3& end) {
+    this->start.copy(start);
+    this->end.copy(end);
+    return *this;
+}
+
+Line3& Line3::copy(const Line3& line) {
+    start.copy(line.start);
+    end.copy(line.end);
+    return *this;
+}
+
+Vector3& Line3::getCenter(Vector3& target) const { return target.addVectors(start, end).multiplyScalar(0.5); }
+
+Vector3& Line3::delta(Vector3& target) const { return target.subVectors(end, start); }
+
+double Line3::distanceSq() const { return start.distanceToSquared(end); }
+
+double Line3::distance() const { return start.distanceTo(end); }
+
+Vector3& Line3::at(double t, Vector3& target) const { return delta(target).multiplyScalar(t).add(start); }
+
+double Line3::closestPointToPointParameter(const Vector3& point, bool clampToLine) const {
+    Vector3 startP, startEnd;
+    startP.subVectors(point, start);
+    startEnd.subVectors(end, start);
+    const double startEnd2 = startEnd.dot(startEnd);
+    if (startEnd2 == 0) return 0;
+    double t = startEnd.dot(startP) / startEnd2;
+    if (clampToLine) t = clamp(t, 0, 1);
+    return t;
+}
+
+Vector3& Line3::closestPointToPoint(const Vector3& point, bool clampToLine, Vector3& target) const {
+    const double t = closestPointToPointParameter(point, clampToLine);
+    return delta(target).multiplyScalar(t).add(start);
+}
+
+double Line3::distanceSqToLine3(const Line3& line, Vector3& c1, Vector3& c2) const {
+    // from Real-Time Collision Detection by Christer Ericson, chapter 5.1.9, as three ports it
+    const double epsilon = 1e-8 * 1e-8;  // squared, because it is compared with squared lengths
+    double s = 0, t = 0;
+    const Vector3& p1 = start;
+    const Vector3& p2 = line.start;
+    const Vector3& q1 = end;
+    const Vector3& q2 = line.end;
+    Vector3 d1, d2, r;
+    d1.subVectors(q1, p1);
+    d2.subVectors(q2, p2);
+    r.subVectors(p1, p2);
+    const double a = d1.dot(d1);
+    const double e = d2.dot(d2);
+    const double f = d2.dot(r);
+    if (a <= epsilon && e <= epsilon) {
+        c1.copy(p1);
+        c2.copy(p2);
+        return c1.distanceToSquared(c2);
+    }
+    if (a <= epsilon) {
+        s = 0;
+        t = clamp(f / e, 0, 1);
+    } else {
+        const double c = d1.dot(r);
+        if (e <= epsilon) {
+            t = 0;
+            s = clamp(-c / a, 0, 1);
+        } else {
+            const double b = d1.dot(d2);
+            const double denom = a * e - b * b;
+            s = denom != 0 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+            t = (b * s + f) / e;
+            if (t < 0) {
+                t = 0;
+                s = clamp(-c / a, 0, 1);
+            } else if (t > 1) {
+                t = 1;
+                s = clamp((b - c) / a, 0, 1);
+            }
+        }
+    }
+    c1.copy(p1).addScaledVector(d1, s);
+    c2.copy(p2).addScaledVector(d2, t);
+    return c1.distanceToSquared(c2);
+}
+
+Line3& Line3::applyMatrix4(const Matrix4& matrix) {
+    start.applyMatrix4(matrix);
+    end.applyMatrix4(matrix);
+    return *this;
+}
+
+bool Line3::equals(const Line3& line) const { return line.start.equals(start) && line.end.equals(end); }
+
+// -------------------------------------------------------------------------------- Triangle
+
+Vector3& Triangle::getNormal(const Vector3& a, const Vector3& b, const Vector3& c, Vector3& target) {
+    Vector3 v0;
+    target.subVectors(c, b);
+    v0.subVectors(a, b);
+    target.cross(v0);
+    const double targetLengthSq = target.lengthSq();
+    if (targetLengthSq > 0) return target.multiplyScalar(1 / std::sqrt(targetLengthSq));
+    return target.set(0, 0, 0);
+}
+
+bool Triangle::getBarycoord(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c,
+                            Vector3& target) {
+    Vector3 v0, v1, v2;
+    v0.subVectors(c, a);
+    v1.subVectors(b, a);
+    v2.subVectors(point, a);
+    const double dot00 = v0.dot(v0);
+    const double dot01 = v0.dot(v1);
+    const double dot02 = v0.dot(v2);
+    const double dot11 = v1.dot(v1);
+    const double dot12 = v1.dot(v2);
+    const double denom = dot00 * dot11 - dot01 * dot01;
+    if (denom == 0) {  // collinear or singular triangle
+        target.set(0, 0, 0);
+        return false;
+    }
+    const double invDenom = 1 / denom;
+    const double u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+    const double v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+    target.set(1 - u - v, v, u);
+    return true;
+}
+
+bool Triangle::containsPoint(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c) {
+    Vector3 barycoord;
+    if (!getBarycoord(point, a, b, c, barycoord)) return false;
+    return barycoord.x >= 0 && barycoord.y >= 0 && (barycoord.x + barycoord.y) <= 1;
+}
+
+bool Triangle::isFrontFacing(const Vector3& a, const Vector3& b, const Vector3& c, const Vector3& direction) {
+    Vector3 v0, v1;
+    v0.subVectors(c, b);
+    v1.subVectors(a, b);
+    return v0.cross(v1).dot(direction) < 0;
+}
+
+Triangle& Triangle::set(const Vector3& a, const Vector3& b, const Vector3& c) {
+    this->a.copy(a);
+    this->b.copy(b);
+    this->c.copy(c);
+    return *this;
+}
+
+Triangle& Triangle::copy(const Triangle& triangle) {
+    a.copy(triangle.a);
+    b.copy(triangle.b);
+    c.copy(triangle.c);
+    return *this;
+}
+
+double Triangle::getArea() const {
+    Vector3 v0, v1;
+    v0.subVectors(c, b);
+    v1.subVectors(a, b);
+    return v0.cross(v1).length() * 0.5;
+}
+
+Vector3& Triangle::getMidpoint(Vector3& target) const {
+    return target.addVectors(a, b).add(c).multiplyScalar(1.0 / 3.0);
+}
+
+Vector3& Triangle::getNormal(Vector3& target) const { return getNormal(a, b, c, target); }
+
+Plane& Triangle::getPlane(Plane& target) const { return target.setFromCoplanarPoints(a, b, c); }
+
+bool Triangle::getBarycoord(const Vector3& point, Vector3& target) const {
+    return getBarycoord(point, a, b, c, target);
+}
+
+bool Triangle::containsPoint(const Vector3& point) const { return containsPoint(point, a, b, c); }
+
+bool Triangle::isFrontFacing(const Vector3& direction) const { return isFrontFacing(a, b, c, direction); }
+
+bool Triangle::intersectsBox(const Box3& box) const { return box.intersectsTriangle(*this); }
+
+Vector3& Triangle::closestPointToPoint(const Vector3& p, Vector3& target) const {
+    Vector3 vab, vac, vbc, vap, vbp, vcp;
+    vab.subVectors(b, a);
+    vac.subVectors(c, a);
+    vap.subVectors(p, a);
+    const double d1 = vab.dot(vap);
+    const double d2 = vac.dot(vap);
+    if (d1 <= 0 && d2 <= 0) return target.copy(a);  // vertex region of A
+    vbp.subVectors(p, b);
+    const double d3 = vab.dot(vbp);
+    const double d4 = vac.dot(vbp);
+    if (d3 >= 0 && d4 <= d3) return target.copy(b);  // vertex region of B
+    const double vc = d1 * d4 - d3 * d2;
+    // d1 - d3 is the squared length of AB, so a region with coincident a and b is skipped, as in three
+    if (vc <= 0 && d1 >= 0 && d3 <= 0 && d1 - d3 > 0) {
+        const double v = d1 / (d1 - d3);
+        return target.copy(a).addScaledVector(vab, v);  // edge region of AB
+    }
+    vcp.subVectors(p, c);
+    const double d5 = vab.dot(vcp);
+    const double d6 = vac.dot(vcp);
+    if (d6 >= 0 && d5 <= d6) return target.copy(c);  // vertex region of C
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        const double w = d2 / (d2 - d6);
+        return target.copy(a).addScaledVector(vac, w);  // edge region of AC
+    }
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        vbc.subVectors(c, b);
+        const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return target.copy(b).addScaledVector(vbc, w);  // edge region of BC
+    }
+    const double denom = 1 / (va + vb + vc);  // face region
+    const double v = vb * denom;
+    const double w = vc * denom;
+    return target.copy(a).addScaledVector(vab, v).addScaledVector(vac, w);
+}
+
+bool Triangle::equals(const Triangle& triangle) const {
+    return triangle.a.equals(a) && triangle.b.equals(b) && triangle.c.equals(c);
+}
+
+// ------------------------------------------------------------------ Spherical, Cylindrical
+
+Spherical& Spherical::set(double radius, double phi, double theta) {
+    this->radius = radius;
+    this->phi = phi;
+    this->theta = theta;
+    return *this;
+}
+
+Spherical& Spherical::copy(const Spherical& other) { return set(other.radius, other.phi, other.theta); }
+
+Spherical& Spherical::makeSafe() {
+    const double eps = 0.000001;
+    phi = clamp(phi, eps, PI - eps);
+    return *this;
+}
+
+Spherical& Spherical::setFromCartesianCoords(double x, double y, double z) {
+    radius = std::sqrt(x * x + y * y + z * z);
+    if (radius == 0) {
+        theta = 0;
+        phi = 0;
+    } else {
+        theta = ieee754::atan2(x, z);
+        phi = ieee754::acos(clamp(y / radius, -1, 1));
+    }
+    return *this;
+}
+
+Cylindrical& Cylindrical::set(double radius, double theta, double y) {
+    this->radius = radius;
+    this->theta = theta;
+    this->y = y;
+    return *this;
+}
+
+Cylindrical& Cylindrical::copy(const Cylindrical& other) { return set(other.radius, other.theta, other.y); }
+
+Cylindrical& Cylindrical::setFromCartesianCoords(double x, double y, double z) {
+    radius = std::sqrt(x * x + z * z);
+    theta = ieee754::atan2(x, z);
+    this->y = y;
+    return *this;
 }
 
 bool Frustum::intersectsBox(const Box3& box) const {

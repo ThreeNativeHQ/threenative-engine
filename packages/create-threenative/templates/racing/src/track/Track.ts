@@ -26,12 +26,12 @@ import {
   KERB_WIDTH,
   LINE_AT,
   PLAYER_SLOT,
-  ROAD_LIFT,
   RUNOFF,
   TRACK_WIDTH,
   gridSlot,
   groundHeight,
   lineDistance,
+  tarmacPlaneHeight,
   terrainHeight,
 } from "./circuit.js";
 
@@ -84,19 +84,20 @@ function clamp(value: number, low: number, high: number): number {
 /**
  * A point `offset` metres right of the centreline, on the banked tarmac surface.
  *
+ * `lift` is measured **from the drawn tarmac plane**, which is the centreline's ground height less
+ * `ROAD_LIFT`. So `lift: 0` is the road surface, and that is where the drivable collider is: a
+ * wheel stands on the same plane the asphalt is drawn on, within the few millimetres the drawn
+ * strip is raised to keep it above the collider. Measuring the lift against a *different* plane is
+ * what once put the collider 11.6 cm above the road, and tires floated over every corner.
+ *
  * The height is the **centreline's** ground height tilted by the banking, not the ground height
  * under the point: that is what makes the cross-section a plane pivoting on the crown of the road,
  * which is what `terrainHeight` then cuts and fills the ground to meet.
  */
-function onTrack(
-  station: IStation,
-  offset: number,
-  lift = ROAD_LIFT,
-  target = new Vector3(),
-): Vector3 {
+function onTrack(station: IStation, offset: number, lift: number, target = new Vector3()): Vector3 {
   const { point, right } = station.sample;
   target.set(point.x + right.x * offset, 0, point.z + right.z * offset);
-  target.y = point.y - ROAD_LIFT + lift - offset * station.bank;
+  target.y = tarmacPlaneHeight(point.y, station.bank, offset, lift);
   return target;
 }
 
@@ -332,7 +333,7 @@ function buildRoad(
       looped(
         all.map((station) => {
           const half = drivableHalf(station);
-          return [onTrack(station, -half), onTrack(station, half)];
+          return [onTrack(station, -half, 0), onTrack(station, half, 0)];
         }),
       ),
       tarmacUV,
@@ -384,12 +385,7 @@ function buildRoad(
   ] as const) {
     const edge = new Mesh(
       quadStrip(
-        looped(
-          all.map((station) => [
-            onTrack(station, from, ROAD_LIFT + 0.012),
-            onTrack(station, to, ROAD_LIFT + 0.012),
-          ]),
-        ),
+        looped(all.map((station) => [onTrack(station, from, 0.012), onTrack(station, to, 0.012)])),
         (row, column) => [column, row * 1.1],
       ),
       materials.line,
@@ -677,10 +673,7 @@ function dressCircuit(
   const finishRows = [
     stationAt(lineDistance(LINE_AT.finish) - 3),
     stationAt(lineDistance(LINE_AT.finish)),
-  ].map((station) => [
-    onTrack(station, -HALF, ROAD_LIFT + 0.014),
-    onTrack(station, HALF, ROAD_LIFT + 0.014),
-  ]);
+  ].map((station) => [onTrack(station, -HALF, 0.014), onTrack(station, HALF, 0.014)]);
   const finishLine = new Mesh(
     quadStrip(finishRows, (row, column) => [column * 4, row * 2]),
     materials.checker,

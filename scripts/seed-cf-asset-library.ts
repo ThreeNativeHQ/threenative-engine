@@ -1,6 +1,6 @@
 /**
  * PRD-120 extension: bakes and exports every asset in `@threenative/procedural-environment`'s
- * Asset Library (all 14 bakeable kits + all 4 runtime kits: `stylized`, `dungeon`, `village`,
+ * Asset Library (bakeable kits and four runtime kits: `stylized`, `dungeon`, `village`,
  * `toybox`) into self-contained GLB bytes ready for `POST /ops/asset-cache/public`.
  */
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -10,8 +10,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
-import { dedup, meshopt, quantize, reorder } from "@gltf-transform/functions";
-import { MeshoptEncoder } from "meshoptimizer";
+import {
+  dedup,
+  meshopt,
+  quantize,
+  reorder,
+  simplifyPrimitive,
+  textureCompress,
+  weld,
+} from "@gltf-transform/functions";
+import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import { proceduralEnvironmentSource } from "../packages/procedural-environment/dist/asset-library.js";
 import {
   type IEnvironmentBake,
@@ -21,6 +29,7 @@ import {
   bakeFrontier,
   bakeLogistics,
   bakeMechanism,
+  bakeNarva,
   bakePickup,
   bakeRail,
   bakeRock,
@@ -37,6 +46,7 @@ export const PUBLIC_ASSET_MAX_BYTES = 25 * 1024 * 1024;
 const COMPRESS_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const ASSET_LIBRARY_LICENSE = "MIT";
 export const CARGO_SCENE_SLUG = "cargo-ship-scene";
+const NARVA_DISTRICT_SLUG = "narva-riverside-district";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
@@ -255,7 +265,12 @@ export async function assetLibraryCatalog(): Promise<IAssetLibraryDescriptor[]> 
       biomes: element.biomes ?? [],
       id: element.id,
       kind: element.kind,
-      license: ASSET_LIBRARY_LICENSE,
+      // The district embeds these attributed donors; its original kit parts remain MIT.
+      license: ["narva-car-wreck", "narva-truck-wreck", "narva-riverside-district"].includes(
+        element.id,
+      )
+        ? "CC-BY-4.0"
+        : ASSET_LIBRARY_LICENSE,
       name: element.name,
       prompt: buildPrompt(element),
       runtime,
@@ -270,6 +285,39 @@ async function compressGlb(bytes: Uint8Array): Promise<Uint8Array> {
   const doc = await io.readBinary(bytes);
   await doc.transform(dedup(), quantize(), meshopt({ encoder: MeshoptEncoder }));
   return await io.writeBinary(doc);
+}
+
+/** Keep individual modules intact and spend fewer triangles on their district instances. */
+export async function cookNarvaDistrict(bytes: Uint8Array): Promise<Uint8Array> {
+  const io = await getCompressorIo();
+  const doc = await io.readBinary(bytes);
+  await MeshoptSimplifier.ready;
+  await doc.transform(weld(), dedup());
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const primitive of mesh.listPrimitives()) {
+      const count = primitive.getIndices()?.getCount() ?? 0;
+      if (count < 1500) continue;
+      const surface = primitive.getMaterial()?.getName();
+      const patch = surface === "snow" || surface === "water" || surface === "ground";
+      simplifyPrimitive(primitive, {
+        simplifier: MeshoptSimplifier,
+        ratio: patch ? 0.1 : 0.22,
+        error: surface === "paint" ? 0.015 : 0.006,
+        lockBorder: patch,
+      });
+    }
+  }
+  const sharp = createRequire(
+    new URL("../packages/procedural-environment/package.json", import.meta.url),
+  )("sharp");
+  await doc.transform(
+    dedup(),
+    textureCompress({ encoder: sharp, targetFormat: "webp", resize: [512, 512], quality: 82 }),
+    meshopt({ encoder: MeshoptEncoder, quantizePosition: 13, quantizeTexcoord: 10 }),
+  );
+  const cooked = await io.writeBinary(doc);
+  assertValidSelfContainedGlb(NARVA_DISTRICT_SLUG, cooked);
+  return cooked;
 }
 
 async function compressCargoModule(bytes: Uint8Array): Promise<Uint8Array> {
@@ -423,6 +471,8 @@ async function runBakeDescriptor(
       return item.id === desertCourtyardScene.id
         ? [await bakeDesertCourtyardScene(out)]
         : await bakeDesertCourtyard({ module: item.id, out });
+    case "narva":
+      return await bakeNarva({ module: item.id, out });
     case "tavern":
       return await bakeTavern({ module: item.id, out, seed: 1 });
     default:
@@ -448,8 +498,11 @@ export async function bakeDescriptorBytes(
       if (!first) throw new Error(`${item.slug}: bake returned no outputs`);
       const baked = new Uint8Array(await readFile(first.path));
       const compress =
-        item.id === desertCourtyardScene.id || baked.byteLength > COMPRESS_THRESHOLD_BYTES;
-      if (compress) bytes = await compressGlb(baked);
+        item.kind === "narva" ||
+        item.id === desertCourtyardScene.id ||
+        baked.byteLength > COMPRESS_THRESHOLD_BYTES;
+      if (item.slug === NARVA_DISTRICT_SLUG) bytes = await cookNarvaDistrict(baked);
+      else if (compress) bytes = await compressGlb(baked);
       else if (item.kind === "cargo-ship") bytes = await compressCargoModule(baked);
       else bytes = baked;
     } finally {

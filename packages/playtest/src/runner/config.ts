@@ -1,7 +1,10 @@
 import { readdirSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { IPlaytestPerformanceAssertion } from "../scenario.js";
-import { WEBGPU_BROWSER_ARGS } from "./browser.js";
+import { BROWSER_RECIPES, type BrowserRecipe, recipeBrowserArgs } from "./browser.js";
+
+/** The default recipe a hosted lane exports, so its call sites do not repeat a Chromium detail. */
+export const DEFAULT_RECIPE_ENV = "TN_PLAYTEST_DEFAULT_RECIPE";
 
 export interface IPlaytestServerConfig {
   command: string;
@@ -42,11 +45,31 @@ export interface IStandalonePlaytestConfig {
   captureArtifactScreenshots?: boolean;
   /** `--no-observations`: drop `observations` from the printed and written report. */
   omitObservations?: boolean;
+  /** Keep every observation series in the report instead of slimming it to 64 KB. */
+  fullReport?: boolean;
   /** `--out`: the file that receives the full JSON report. */
   outPath?: string;
   /** `--summary`: print the compact summary instead of the full report. */
   summary?: boolean;
+  /**
+   * `--mode logic`: drive a game's in-process logic host instead of a browser page.
+   *
+   * A tick loop needs no page, no GPU and no WebSocket, and a hosted container has none of the
+   * last two reliably — a three-lap scenario there cost 40 agent-minutes and crashed its device.
+   * The lane proves simulation state only; an assertion needing pixels, the console or a frame
+   * rate fails its capability preflight by name.
+   */
+  mode?: "logic";
+  /** The module `--mode logic` loads: it exports `createLogicHost(options)`. */
+  logicPath?: string;
   browserArgs?: readonly string[];
+  /**
+   * The Chromium recipe this run launched with, from `--browser-recipe` or
+   * {@link DEFAULT_RECIPE_ENV}. Kept on the resolved config because it is what the capture
+   * session accepts: a WebGL software run is a WebGL run, and a WebGPU expectation would reject
+   * the only renderer that lane can have.
+   */
+  browserRecipe?: BrowserRecipe;
   /** Write a Chrome DevTools `.cpuprofile` for this run (browser and desktop targets). */
   cpuProfilePath?: string;
   device?: string;
@@ -106,13 +129,14 @@ export const PLAYTEST_FLAGS = {
   "--artifact": { default: "none (browser and android: with --build-report)", summary: "the built artifact this run exercises, hashed to prove the build report describes it", takesValue: true },
   "--artifacts": { default: "artifacts/playtest", summary: "artifact output directory", takesValue: true },
   "--build-report": { default: "none", summary: "the <artifact>.build-report.json threenative build published; its performanceBudget bounds every scenario, and a stale or foreign report refuses the run", takesValue: true },
-  "--skip-check": { default: "false", summary: "skip an installed project's typecheck and lint scripts, which otherwise run first and fail the run (reported as TN_PLAYTEST_CHECK_SKIPPED)", takesValue: false },
+  "--skip-check": { default: "false", summary: "skip an installed project's typecheck and lint scripts, which otherwise run beside the scenarios and fail the run (reported as TN_PLAYTEST_CHECK_SKIPPED)", takesValue: false },
   "--summary": { default: "false", summary: "print one compact JSON summary (under 4 KB: verdict, movementDelta, failed assertions, top diagnostics, final state, artifact paths) instead of the full report", takesValue: false },
   "--out": { default: "none", summary: "write the full JSON report to this file; stdout then carries only the summary when --summary is set", takesValue: true },
+  "--full-report": { default: "false", summary: "keep every observation series inline; by default a report over 64 KB keeps assertions and diagnostics, collapses repeated TN_ console lines, and moves the largest series to report.full.json", takesValue: false },
   "--no-observations": { default: "false", summary: "drop the per-run observations (often megabytes) from the report", takesValue: false },
   "--no-screenshots": { default: "false", summary: "skip the before/after artifact frames; scenarios that assert on a frame still capture one", takesValue: false },
   "--browser-arg": { allowDashValue: true, default: "none (repeatable)", repeatable: true, summary: "one additional Chromium argument", takesValue: true },
-  "--browser-recipe": { default: "none", summary: "named browser recipe (webgpu, which also launches headed)", takesValue: true },
+  "--browser-recipe": { default: `${DEFAULT_RECIPE_ENV} or none`, summary: "named Chromium recipe: webgpu (headed, needs a GPU) or webgl-software (SwiftShader WebGL, no WebGPU device to lose)", takesValue: true },
   "--cpu-prof": { default: "none", summary: "write a Chrome DevTools .cpuprofile for this run (browser and desktop targets)", takesValue: true },
   "--bundle-id": { default: "dev.threenative.runtime", summary: "iOS application bundle identifier", takesValue: true },
   "--device": { default: "platform default", summary: "Android serial or iOS device identifier", takesValue: true },
@@ -121,6 +145,8 @@ export const PLAYTEST_FLAGS = {
   "--headed": { default: "false", summary: "show the browser window", takesValue: false },
   "--judge-marker-url": { default: "none", summary: "judge-owned loopback marker URL whose POST failures are not network errors", takesValue: true },
   "--live-clock": { default: "false", summary: "measure the game on its own frame clock (browser and desktop targets); a standing scene is unmeasurable on counted ticks", takesValue: false },
+  "--mode": { default: "scenario", summary: "logic runs fixed-step simulation in this process, without launching Chromium", takesValue: true },
+  "--logic": { default: "none (required by --mode logic)", summary: "module exporting createLogicHost(options): the game's own tick, input and observation entry", takesValue: true },
   // `allowDashValue` so a host flag can be passed as one: `--host-arg --ui` is the UI root the
   // overlay serves, and the parser would otherwise read `--ui` as a playtest flag and reject it.
   "--host-arg": { allowDashValue: true, default: "none", repeatable: true, summary: "argument passed to the native desktop host, repeatable", takesValue: true },
@@ -169,6 +195,16 @@ export function formatUsage(): string {
     "                        --text prints either as a human-readable report;",
     "                        --browser-arg extends the WebGPU recipe, repeatable",
     "  init                  create a starter playtest configuration",
+    "  explore --url <url> [--seed <n>] [--ticks <n>] [--subject <id>]",
+    "                        press every bound key with a seeded explorer, pause, retry,",
+    "                        and fail on errors, NaN transforms, a blank or soft frame,",
+    "                        or a subject that never moved or left the camera's sight",
+    "  probe --url <url>     read the running game once: entity ids and transforms,",
+    "                        resource dot-paths and values, InputMap bindings, startup",
+    "                        readiness and recent errors, as JSON for writing a scenario",
+    "  validate <scenario..> parse scenarios only (schema, empty and trivial assertions,",
+    "                        required bridge capabilities); no browser, display or project",
+    "                        check; exits 2 when one is invalid",
     "  perf                  read TN_FRAME_BUDGET / TN_HOST_GAP from one source and report",
     "                        frame, phase and host-gap windows; window 1 is discarded as",
     "                        startup; exits 2 when not enough steady windows arrived",
@@ -272,6 +308,22 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
   if (scenarioPaths.length === 0) {
     throw new PlaytestCliUsageError("No scenario files matched the requested patterns.");
   }
+  const rawMode = flags.get("--mode")?.[0];
+  if (rawMode !== undefined && rawMode !== "scenario" && rawMode !== "logic") {
+    throw new PlaytestCliUsageError(`Unknown mode '${rawMode}'. --mode scenario plays the steps in a browser; --mode logic drives the project's own logic host instead.`);
+  }
+  // `--mode scenario` is the advertised name of the default lane, so it selects nothing: a config
+  // that carried `mode: "scenario"` would name a lane the runner never dispatches on.
+  const logicMode = rawMode === "logic";
+  const logicPath = flags.get("--logic")?.[0];
+  if (logicPath !== undefined && !logicMode) {
+    throw new PlaytestCliUsageError("--logic needs --mode logic: the module is that lane's game entry, and a browser run would silently ignore it.");
+  }
+  // Logic mode is its own lane, not a way to drive a device: it runs no host, so a target would
+  // be a claim this run cannot keep.
+  if (logicMode && target !== "browser") {
+    throw new PlaytestCliUsageError(`--mode logic runs in this process and cannot follow --target ${target}; drop the target or run the scenario on its own lane.`);
+  }
   const appPath = flags.get("--app")?.[0];
   const executable = flags.get("--executable")?.[0];
   if (target === "desktop" && executable === undefined) {
@@ -282,14 +334,25 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     throw new PlaytestCliUsageError(`Unknown iOS transport '${iosTransport}'. Expected 'simulator' or 'device'.`);
   }
   const explicitBrowserArgs = flags.get("--browser-arg") ?? [];
-  const browserRecipe = flags.get("--browser-recipe")?.[0];
-  if (browserRecipe !== undefined && browserRecipe !== "webgpu") {
-    throw new PlaytestCliUsageError(`Unknown browser recipe '${browserRecipe}'. Expected 'webgpu'.`);
+  const hasExplicitBrowserArgs = explicitBrowserArgs.length > 0;
+  const explicitRecipe = flags.get("--browser-recipe")?.[0];
+  const device = flags.get("--device")?.[0];
+  // A logic run launches no browser, so an explicitly typed browser flag names something that
+  // cannot happen: refusing it is the same rule as `--logic` without `--mode logic`. The
+  // container-wide default is not typed by this call site and is ignored instead (see below).
+  if (logicMode && explicitRecipe !== undefined) {
+    throw new PlaytestCliUsageError("--mode logic launches no browser and cannot honor --browser-recipe; remove it.");
   }
-  if (browserRecipe !== undefined && explicitBrowserArgs.length > 0) {
+  if (logicMode && explicitBrowserArgs.length > 0) {
+    throw new PlaytestCliUsageError("--mode logic launches no browser and cannot honor --browser-arg; remove it.");
+  }
+  // Only the two flags conflict: the exported default yields to an explicit `--browser-arg` below.
+  if (explicitRecipe !== undefined && hasExplicitBrowserArgs) {
     throw new PlaytestCliUsageError("Choose --browser-recipe or --browser-arg, not both.");
   }
-  const device = flags.get("--device")?.[0];
+  const browserRecipe = hasExplicitBrowserArgs
+    ? undefined
+    : resolveBrowserRecipe(explicitRecipe, target, device, logicMode);
   const cpuProfilePath = flags.get("--cpu-prof")?.[0];
   const judgeMarkerUrl = flags.get("--judge-marker-url")?.[0];
   if (judgeMarkerUrl !== undefined) {
@@ -351,11 +414,11 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     );
   }
   const browserArgs =
-    explicitBrowserArgs.length > 0
+    hasExplicitBrowserArgs
       ? explicitBrowserArgs
-      : browserRecipe === "webgpu"
-        ? [...WEBGPU_BROWSER_ARGS]
-        : [];
+      : browserRecipe === undefined
+        ? []
+        : [...recipeBrowserArgs(browserRecipe)];
   return {
     ...(flags.get("--adb")?.[0] === undefined ? {} : { adbPath: flags.get("--adb")![0] }),
     ...(artifact === undefined ? {} : { artifactPath: artifact }),
@@ -376,9 +439,11 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     artifactDirectory: resolve(projectPath, flags.get("--artifacts")?.[0] ?? "artifacts/playtest"),
     captureArtifactScreenshots: !argv.includes("--no-screenshots"),
     ...(argv.includes("--no-observations") ? { omitObservations: true } : {}),
+    ...(argv.includes("--full-report") ? { fullReport: true } : {}),
     ...(outFlag === undefined ? {} : { outPath: resolve(projectPath, outFlag) }),
     ...(argv.includes("--summary") ? { summary: true } : {}),
     ...(browserArgs.length === 0 ? {} : { browserArgs }),
+    ...(browserRecipe === undefined ? {} : { browserRecipe: browserRecipe }),
     ...(buildReport === undefined ? {} : { buildReportPath: resolve(projectPath, buildReport) }),
     ...(cpuProfilePath === undefined ? {} : { cpuProfilePath: resolve(projectPath, cpuProfilePath) }),
     ...(device === undefined ? {} : { device }),
@@ -403,6 +468,8 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
     ...(judgeMarkerUrl === undefined ? {} : { judgeMarkerUrl }),
     ...(liveClock ? { liveClock: true } : {}),
     ...(flags.get("--mailbox-root")?.[0] === undefined ? {} : { mailboxRoot: flags.get("--mailbox-root")![0] }),
+    ...(logicPath === undefined ? {} : { logicPath }),
+    ...(logicMode ? { mode: "logic" as const } : {}),
     ...(serverCommand === undefined
       ? effectivePort === undefined ? {} : { port: effectivePort }
       : { port: effectivePort ?? 0 }),
@@ -423,6 +490,37 @@ export function parseStandalonePlaytestArgs(argv: readonly string[], cwd = proce
 }
 
 const SCENARIO_GLOB = /[*?[{]/u;
+
+/**
+ * The recipe this run launches with: the flag, else the lane's exported default.
+ *
+ * A default that named an unknown recipe is refused rather than ignored, because the lane that
+ * exported it believes it is measuring something and would otherwise get the bare browser.
+ * {@link DEFAULT_RECIPE_ENV} deliberately does not reach a device run: those run the device's own
+ * browser and already refuse `--browser-recipe`, so a container-wide default must not fail a lane
+ * that never reads it. It does not reach a logic run either, for the same reason: that lane launches
+ * no browser, so the recipe's Chromium arguments and its headed-launch rule answer a question it
+ * never asked.
+ */
+function resolveBrowserRecipe(
+  flag: string | undefined,
+  target: string,
+  device: string | undefined,
+  logicMode: boolean,
+): BrowserRecipe | undefined {
+  if (flag !== undefined) return requireRecipe(flag, "--browser-recipe");
+  if (logicMode || target !== "browser" || device !== undefined) return undefined;
+  const exported = process.env[DEFAULT_RECIPE_ENV];
+  if (exported === undefined || exported === "") return undefined;
+  return requireRecipe(exported, DEFAULT_RECIPE_ENV);
+}
+
+function requireRecipe(value: string, source: string): BrowserRecipe {
+  if ((BROWSER_RECIPES as readonly string[]).includes(value)) return value as BrowserRecipe;
+  throw new PlaytestCliUsageError(
+    `Unknown browser recipe '${value}' from ${source}. Expected one of: ${BROWSER_RECIPES.join(", ")}.`,
+  );
+}
 
 function expandScenarioPattern(projectPath: string, pattern: string): string[] {
   if (!SCENARIO_GLOB.test(pattern)) return [pattern];

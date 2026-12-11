@@ -7,6 +7,10 @@ const tempCreatorPattern = /\bmkdtemp(?:Sync)?\s*\(/u;
 
 const allowedProductionCreators = new Map<string, string>([
   [
+    "packages/assets/src/cook-cache.ts",
+    "The cook cache stages one entry under its own version root as `.tmp-*`, renames it into the keyed directory, and removes the staging directory in finally.",
+  ],
+  [
     "packages/create-threenative/src/character-assets.ts",
     "The character-asset archive extracts into a sibling scratch directory renamed into the cache and removed in finally.",
   ],
@@ -50,6 +54,14 @@ const allowedProductionCreators = new Map<string, string>([
     "packages/assets/src/watch.ts",
     "The dev watcher stages each changed input through a scratch project removed in finally.",
   ],
+  [
+    "packages/runtime-native/tests/native-engine/player-attribute-source.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-surface-size.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
   ["packages/playtest/src/runner/android.ts", "Android mailbox staging is removed in finally."],
   [
     "packages/engine-mcp/src/references.ts",
@@ -62,6 +74,10 @@ const allowedProductionCreators = new Map<string, string>([
   [
     "packages/playtest/src/runner/captureLock.ts",
     "The holder staging directory is removed immediately after the atomic rename.",
+  ],
+  [
+    "packages/playtest/src/runner/explore.ts",
+    "The generated explore scenario's directory is removed in finally.",
   ],
   ["packages/playtest/src/runner/ios.ts", "iOS device staging is removed in finally."],
   [
@@ -103,6 +119,10 @@ const allowedProductionCreators = new Map<string, string>([
   ["scripts/verify-forest-playtest.ts", "The forest proof gate removes its root in finally."],
   ["scripts/verify-golden-path.ts", "The production golden-path gate removes roots in finally."],
   ["scripts/verify-one-template.ts", "The production template gate owns its cleanup."],
+  [
+    "scripts/engine-page-gate.ts",
+    "Without --out, the engine page gate writes its report, page and logs into a new folder and prints it: that folder is the evidence an operator reads after the run.",
+  ],
   [
     "scripts/verify-one-template-desktop.ts",
     "The native half of that gate, for the same reason: the scaffold it builds is the artifact an operator reads after the run.",

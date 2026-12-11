@@ -1,3 +1,9 @@
+export { DefaultLoadingManager, LoadingManager } from "three/src/loaders/LoadingManager.js";
+
+const loadGltf = globalThis.tn.loadGltf;
+export const __tnLoadGltf = loadGltf && (async (bytes, files) => loadGltf(bytes, files));
+export const __tnHasDecodedImage = undefined;
+
 import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import {
   Material,
@@ -9,7 +15,7 @@ import { definePropertyBinding } from "../../../../three-native/src/property-bin
 import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
 import { AnimationUtils, defineCreateInterpolant } from "../../../../three-native/src/animation-utils.ts";
 import { defineBox2 } from "../../../../three-native/src/box2.ts";
-import { defineTypedBufferAttribute } from "../../../../three-native/src/buffer-attributes.ts";
+import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
 // Identity-preserving imports over the V8 adapter, never upstream Three.js.
@@ -50,6 +56,7 @@ export const {
   DstColorFactor,
   DynamicDrawUsage,
   EquirectangularReflectionMapping,
+  EquirectangularRefractionMapping,
   Euler,
   ExtrudeGeometry,
   Float32BufferAttribute,
@@ -67,6 +74,7 @@ export const {
   Layers,
   Line,
   LineBasicMaterial,
+  LineLoop,
   LineSegments,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -106,9 +114,24 @@ export const {
   PCFSoftShadowMap,
   Path,
   PerspectiveCamera,
+  QuadraticBezierCurve3,
+  Triangle,
+  SplineCurve,
+  Spherical,
+  QuadraticBezierCurve,
+  LineCurve3,
+  LineCurve,
+  Line3,
+  EllipseCurve,
+  Cylindrical,
+  CurvePath,
+  CubicBezierCurve3,
+  CubicBezierCurve,
+  ArcCurve,
   Plane,
   PlaneGeometry,
   PointLight,
+  PolyhedronGeometry,
   Quaternion,
   QuaternionKeyframeTrack,
   RGBAFormat,
@@ -138,14 +161,17 @@ export const {
   StaticDrawUsage,
   SubtractEquation,
   SubtractiveBlending,
+  TetrahedronGeometry,
   TorusGeometry,
   TorusKnotGeometry,
   TubeGeometry,
+  UVMapping,
   UnsignedByteType,
   Vector2,
   Vector3,
   Vector4,
   VectorKeyframeTrack,
+  WireframeGeometry,
   ZeroFactor,
 } = globalThis;
 // three's PropertyBinding statics and console function over the engine class (shared with Wasm).
@@ -236,16 +262,25 @@ export const GridHelper = defineGridHelper(globalThis);
 // shared with the Wasm entry (PRD-784 P5-9).
 export const EdgesGeometry = defineEdgesGeometry(globalThis);
 export const Box2 = defineBox2(globalThis);
+defineUploadCallbacks([
+  globalThis.BufferAttribute,
+  globalThis.Float32BufferAttribute,
+  globalThis.InstancedBufferAttribute,
+]);
+export const Int8BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Int8Array);
 export const Uint8BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Uint8Array);
+export const Uint8ClampedBufferAttribute = defineTypedBufferAttribute(BufferAttribute, Uint8ClampedArray);
+export const Int16BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Int16Array);
 export const Uint16BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Uint16Array);
+export const Int32BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Int32Array);
 export const Uint32BufferAttribute = defineTypedBufferAttribute(BufferAttribute, Uint32Array);
+export const Float16BufferAttribute = defineFloat16BufferAttribute(BufferAttribute);
 export { AnimationUtils };
 // three's track.createInterpolant over the engine tracks (shared with the Wasm entry, PRD-854).
 defineCreateInterpolant(globalThis);
 // three's flags on the engine's layered texture, as the Wasm entry sets them (texture-sources.ts).
 Object.assign(DataArrayTexture.prototype, { isArrayTexture: true, isDataArrayTexture: true });
 // three exports the engine does not provide: refused at use, by name, as on Wasm (unsupportedExport).
-export const LineLoop = unsupportedExport("LineLoop");
 export const WebGLRenderer = unsupportedExport("WebGLRenderer");
 export const CompressedArrayTexture = unsupportedExport("CompressedArrayTexture");
 export const InstancedInterleavedBuffer = unsupportedExport("InstancedInterleavedBuffer");
@@ -287,6 +322,7 @@ for (const name of [
   "Sprite",
   "Line",
   "LineSegments",
+  "LineLoop",
   "Points",
 ]) {
   const prototype = globalThis[name].prototype;
@@ -335,6 +371,9 @@ const geometries = [
   DodecahedronGeometry,
   OctahedronGeometry,
   TorusKnotGeometry,
+  TetrahedronGeometry,
+  PolyhedronGeometry,
+  WireframeGeometry,
   InstancedBufferGeometry,
 ];
 // Adapt wrapper inheritance only; native classes continue to own every scene operation.
@@ -357,7 +396,7 @@ for (const [base, names] of [
       Line,
     ],
   ],
-  [Line, [LineSegments]],
+  [Line, [LineSegments, LineLoop]],
   [Camera, [PerspectiveCamera, OrthographicCamera]],
   [Mesh, [SkinnedMesh, InstancedMesh]],
   [BufferGeometry, geometries],

@@ -464,7 +464,8 @@ const FLOOR_PROPS: Readonly<Record<string, IFloorProp>> = {
     drawDistance: 24,
     files: ["floor-fern-0.glb"],
     kind: "frond",
-    scale: [1.5, 2.2],
+    // The bake's fern is 1.05 m tall: 1.0 to 1.4 m clears the knee-high grass.
+    scale: [1, 1.3],
   },
   litter: {
     density: 1.6,
@@ -478,14 +479,16 @@ const FLOOR_PROPS: Readonly<Record<string, IFloorProp>> = {
     drawDistance: 30,
     files: ["floor-log-0.glb", "floor-log-1.glb"],
     kind: "wood",
-    scale: [1.6, 2.2],
+    // The bake's log is 4.2 m long: deadwood a person steps over, not a felled giant.
+    scale: [1, 1.25],
   },
   stump: {
     density: 0.07,
     drawDistance: 30,
     files: ["floor-stump-0.glb"],
     kind: "wood",
-    scale: [1.5, 2.1],
+    // The bake's stump is 0.78 m across: 1.0 to 1.4 m, the foot of an old tree.
+    scale: [1.3, 1.8],
   },
   twig: {
     density: 0.35,
@@ -520,10 +523,14 @@ function chainsOf(
   material: Material;
 }[] {
   const chains: { geometries: BufferGeometry[]; material: Material }[] = [];
+  model.scene.updateMatrixWorld(true);
   model.scene.traverse((object) => {
     const mesh = object as Mesh;
     if (mesh.isMesh !== true) return;
-    const part = floorPart(mesh, kind);
+    // The cooked GLB is quantized: its size and offset live on the node, and its positions span a
+    // unit box. Bake the node in, or every prop draws two metres wide and stands off the ground.
+    const placed = new Mesh(mesh.geometry.clone().applyMatrix4(mesh.matrixWorld), mesh.material);
+    const part = floorPart(placed, kind);
     chains.push({ geometries: [part.geometry], material: part.material });
   });
   return chains;

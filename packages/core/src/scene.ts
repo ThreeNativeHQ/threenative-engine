@@ -100,6 +100,8 @@ export interface IStartupTimeline {
 }
 
 export interface IStartupStatus {
+  /** Use the host page’s boot cover in place of the scene’s authored loading cover. */
+  useDomCover?(): boolean;
   /** The most recent warm-up accounting, when a warm-up has run. */
   readonly warmup?: {
     readonly attempted?: number;
@@ -239,6 +241,7 @@ export interface ICtx<
   readonly input: InputMap;
   readonly pointer: IPointerEvents3D;
   readonly assets: IAssetLoader;
+  /** Run `callback` once after `delay` seconds of game time, counted in fixed steps. */
   readonly after: (delay: number, callback: () => void) => ScheduleHandle;
   /** Register a callback for the engine-owned phase after physics writes solved transforms. */
   readonly afterPhysics: (callback: AfterPhysicsCallback) => () => void;
@@ -248,8 +251,10 @@ export interface ICtx<
    * draw and therefore dispatches nothing.
    */
   readonly beforeRender: (callback: () => void) => () => void;
+  /** Run `callback` on every fixed step, with that step's `dt` in seconds. */
   readonly every: (callback: (dt: number) => void) => ScheduleHandle;
   readonly state: GameStore<TState>;
+  /** Move numeric `properties` of `target` to their end values over `duration` seconds of game time. */
   readonly tween: <T extends object>(
     target: T,
     properties: { [K in keyof T]?: number },

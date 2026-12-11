@@ -33,6 +33,7 @@ import {
 } from "./score-blind.js";
 import {
   assertWebEngineBuilt,
+  isPackedArchiveOf,
   localPackageEntries,
   workspacePackages,
 } from "./workspace-packages.js";
@@ -392,7 +393,7 @@ export async function packageLocalFramework(root: string): Promise<Record<string
   }
   for (const file of await readdir(packageRoot)) {
     if (!file.endsWith(".tgz")) continue;
-    const key = packages.find(([, prefix]) => file.startsWith(prefix))?.[0];
+    const key = packages.find(([, prefix]) => isPackedArchiveOf(prefix, file))?.[0];
     if (key !== undefined) archives.set(key, path.join(packageRoot, file));
   }
   if (archives.size !== packages.length)

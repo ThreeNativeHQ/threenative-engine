@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "name": "wasm-engine-ktx2-none",
+  "target": "web",
+  "subject": "wasm-ktx2-device",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 1,
+  "artifacts": {
+    "screenshots": false
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "sampled",
+      "waitTicks": 60
+    }
+  ],
+  "assert": {
+    "components": [
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "The page reports its own failure here."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "done",
+        "equals": true
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "software",
+        "equals": false,
+        "allowTrivial": "The adapter is known before any step runs."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "compression",
+        "equals": "none",
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "adapterBc",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "adapterEtc2",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "deviceBc",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "deviceEtc2",
+        "equals": false,
+        "allowTrivial": "Known at load, before any step runs; the arm is fixed by the page URL."
+      },
+      {
+        "entity": "wasm-ktx2-device",
+        "component": "probe",
+        "path": "refusal",
+        "equals": "TN_ASSETS_KTX2_UNSUPPORTED"
+      }
+    ]
+  }
+}

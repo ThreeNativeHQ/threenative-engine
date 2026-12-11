@@ -3,7 +3,7 @@
 //
 // One sun. The sky in `sky.ts` is the fill light — its environment reaches every face the
 // sun misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
-import { Color, DirectionalLight, Object3D, PCFSoftShadowMap, type Scene, Vector3 } from "three";
+import { Color, DirectionalLight, Object3D, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SPAN, TILE } from "../level.js";
 import {
   SUN_ILLUMINANCE,
@@ -40,7 +40,7 @@ export function setupLighting(
   mobile = false,
 ): { key: DirectionalLight } {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   const key = atmosphereSun();
   key.name = "key-light";

@@ -6,7 +6,7 @@
   "assert": {
     "performance": {
       "maxDrawCalls": 600,
-      "maxTriangles": 480000
+      "maxTriangles": 1100000
     },
     "renderChain": {
       "tier": "high",

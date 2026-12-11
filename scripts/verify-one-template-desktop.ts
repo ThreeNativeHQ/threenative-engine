@@ -9,7 +9,7 @@ import * as ts from "typescript";
 import { createProject } from "../packages/create-threenative/src/index.js";
 import { runAsync } from "./lib/exec.js";
 import { packageLocalFramework } from "./visual-gate.js";
-import { localPackageEntries } from "./workspace-packages.js";
+import { isPackedArchiveOf, localPackageEntries } from "./workspace-packages.js";
 
 function files(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -112,7 +112,7 @@ export async function checkArchives(
   const sources: Record<string, string> = {};
   const entries = readdirSync(archives);
   for (const [name, prefix] of localPackageEntries()) {
-    const matches = entries.filter((file) => file.startsWith(prefix) && file.endsWith(".tgz"));
+    const matches = entries.filter((file) => isPackedArchiveOf(prefix, file));
     if (matches.length !== 1)
       throw new Error(`TN_PACKED_COHORT_MISSING: ${name}: ${matches.length} archives`);
     sources[name] = path.resolve(archives, matches[0] as string);

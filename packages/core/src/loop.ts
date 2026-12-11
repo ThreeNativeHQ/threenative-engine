@@ -1,6 +1,7 @@
 import type { FrameBudget, IFramePhaseSample } from "./frame-budget.js";
 import type { PhysicsInterpolation } from "./interpolation.js";
 import type { SpanRecorder } from "./profiling/Spans.js";
+import { type IFrameEvents, currentFrameEvents } from "./profiling/frame-events.js";
 import type { FramePassKind, IRenderPassSample } from "./render-pass-budget.js";
 
 export type AfterPhysicsCallback = (dt: number) => void;
@@ -117,9 +118,25 @@ export interface IRenderPerformanceSample extends IRenderPerformanceMetrics {
   readonly completedAtMs?: number;
   /** Where this frame's milliseconds went. Present whenever a frame budget is installed. */
   readonly phases?: IFramePhaseSample;
+  /** The engine's optimisation events in this frame (`noteFrameEvent`), when it noted any. */
+  readonly events?: ReadonlyArray<{ cause: string; ms: number; objects: number }>;
 }
 
 const MAX_RENDER_PERFORMANCE_SAMPLES = 1_024;
+
+/** A frame's noted events as plain records, rounded to 0.01 ms, for a retained sample. */
+function frameEventList(
+  noted: IFrameEvents,
+): Array<{ cause: string; ms: number; objects: number }> {
+  const list: Array<{ cause: string; ms: number; objects: number }> = [];
+  for (let at = 0; at < noted.count; at += 1)
+    list.push({
+      cause: noted.causes[at] ?? "",
+      ms: Math.round((noted.ms[at] ?? 0) * 100) / 100,
+      objects: noted.objects[at] ?? 0,
+    });
+  return list;
+}
 
 /**
  * One entry per pass kind, summed, for a retained sample.
@@ -564,7 +581,10 @@ export class FixedStepLoop {
           ? {}
           : { triangles: metrics.triangles }),
       };
-      this.#renderPerformanceSamples.push(sample);
+      const noted = currentFrameEvents();
+      this.#renderPerformanceSamples.push(
+        noted.count === 0 ? sample : { ...sample, events: frameEventList(noted) },
+      );
       if (this.#renderPerformanceSamples.length > MAX_RENDER_PERFORMANCE_SAMPLES)
         this.#renderPerformanceSamples.shift();
     }

@@ -1,0 +1,29 @@
+{
+  "name": "hitch-pooled",
+  "schemaVersion": 1,
+  "clock": "wall-clock",
+  "subject": "run with --url <server>/?pool&shared: the sparks are pooled meshes shown and hidden and every box shares one geometry, so a merged town, characters that start moving and 240-spark bursts keep every frame within 2.5x the median frame cost on the wall clock, with every default check passing",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 60,
+  "artifacts": {
+    "screenshots": false,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "gameplay",
+      "waitTicks": 900,
+      "release": true
+    }
+  ],
+  "assert": {
+    "performance": {
+      "maxFrameSpikeRatio": 2.5
+    }
+  }
+}

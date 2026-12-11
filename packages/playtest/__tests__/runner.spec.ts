@@ -345,9 +345,9 @@ test("fixed-step startup races retry without hiding a stopped loop", async () =>
 
   await advanceFixedStep(page, bridge, 10);
 
-  // The first one-tick request retries once; the remaining nine ticks each use one bounded request.
-  expect(attempts).toBe(11);
-  expect(bridge.advance.mock.calls.every((args) => args[0] === 1 && args.length === 1)).toBe(true);
+  // The first batched request retries once and then runs all ten ticks.
+  expect(attempts).toBe(2);
+  expect(bridge.advance.mock.calls.every((args) => args[0] === 10 && args.length === 1)).toBe(true);
   expect(page.evaluate).toHaveBeenCalledTimes(1);
 });
 

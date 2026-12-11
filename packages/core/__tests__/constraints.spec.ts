@@ -69,6 +69,9 @@ describe("core constraints", () => {
           // The automatic caller of `mergeByMaterial`: it reads each mesh's material identity and
           // render flags to decide which meshes share a draw, and constructs or edits no material.
           file !== "auto-batch.ts" &&
+          // TN_POOL_HINT counts geometry and material identities first seen after a scene settled,
+          // in a dev launch. It constructs, configures and reads no material property.
+          file !== "profiling/pool-hint.ts" &&
           // `meshSections` splits an imported mesh by its own material slots and hands each section the
           // game's material instance back; it constructs, configures and reads no material property.
           file !== "world-model-sections.ts" &&
@@ -345,7 +348,9 @@ describe("core constraints", () => {
       )
       .join("\n")
       // "In flight" is a readback queue's depth (`maxInFlight`, `readbackInFlight`), not a light.
-      .replace(/[Ii]n[ -]?[Ff]light/gu, "inQueue");
+      .replace(/[Ii]n[ -]?[Ff]light/gu, "inQueue")
+      // Telemetry filters this diagnostic code without accessing a material.
+      .replaceAll('"TN_NATIVE_MATERIAL_APPROXIMATED"', " ");
 
     expect(source).not.toMatch(/material|light|tonemapping|postprocessing|\.wgsl/iu);
 

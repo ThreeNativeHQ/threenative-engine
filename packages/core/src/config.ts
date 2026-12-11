@@ -305,6 +305,8 @@ export interface IThreeNativePerformanceBudget {
   readonly maxFrameMsP95?: number;
   /** Why this profile cannot hold 60 fps; the harness requires it when `maxFrameMsP95` is above 16.7. */
   readonly maxFrameMsReason?: string;
+  /** Hitch bound: the costliest frame may cost at most this many times the median frame (median floored at 4 ms). */
+  readonly maxFrameSpikeRatio?: number;
   /** Maximum renderer triangle count across every pass combined. */
   readonly maxTriangles?: number;
   /** Frame-budget floor: the median presented frame must sustain at least this many frames a second. */

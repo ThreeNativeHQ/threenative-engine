@@ -263,6 +263,8 @@ async function bundleProject(project, entryPoint, outputPath, target, nativeBack
     brand.engine === undefined
       ? undefined
       : `globalThis.__TN_ENGINE__ = ${JSON.stringify(brand.engine)};`,
+    // A shipped bundle stays silent even when the shell has DEV_MODE set.
+    process.env.NODE_ENV === 'production' ? 'globalThis.__TN_BUILD_ID__ = "native";' : undefined,
   ]
     .filter((line) => line !== undefined)
     .map((line) => `${line}\n`)

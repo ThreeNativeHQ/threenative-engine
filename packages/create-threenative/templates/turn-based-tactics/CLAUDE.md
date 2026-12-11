@@ -9,7 +9,7 @@ A grey-grid battlefield where squad units spend time units to move, turn and cro
 <!-- shared: kit-router -->
 ## Authoring flow
 
-**Two searches are mandatory. Skipping one is a defect.** Before any mechanic, helper or render stage: `engine_search_capabilities` and `engine_capability_detail`. Before any model, texture, HDRI or animation: `asset_search`, provider `threenative` first. Detail for each step: `threenative-capabilities` skill. Do the steps in order. A step with no result records `none: <reason>`. A hook blocks the first new file under `src/` until step 3 ran for the current prompt (`TN_DISCOVERY_GATE=off` opts out; Codex needs `/hooks` trust).
+**Two searches are mandatory. Skipping one is a defect.** Before any mechanic, helper or render stage: `engine_search_capabilities`; `engine_capability_detail` only for omitted symbols. Before any model, texture, HDRI or animation: `asset_search`, provider `threenative` first. Detail: `threenative-capabilities` skill. Do the steps in order. A step with no result records `none: <reason>`. A hook blocks the first new file under `src/` until step 3 ran for the current prompt (`TN_DISCOVERY_GATE=off` opts out; Codex needs `/hooks` trust).
 
 1. **Kit** (new game only): `engine_search_capabilities {situation: "<the whole request>", scope: "request"}` returns the matching starter kit first. This folder is already a kit.
 2. **Mechanics**: per mechanic, `engine_search_references {situation}`, then `engine_reference_detail` on each hit for pinned constants and feel. `engine_watch_reference {query: "<game> <mechanic>"}` returns a contact sheet of real gameplay. Build similar mechanics tuned to this game. Cite `file:line` per `threenative-capabilities`.
@@ -40,7 +40,7 @@ A change to an existing game repeats steps 2-3 for that change, then steps 5-8.
 
 <!-- shared: kit-files -->
 Source in `src/`: `conventions.ts`, `entities/`, `game.ts`, `level.ts`, `main.ts`, `playtest-events.ts`, `render/`, `scenes/`, `state.ts`, `stations.ts`, `tactics/`, `ui/`.
-13 scenarios in `playtests/`; `playtests/survives.playtest.json` is the smoke proof.
+14 scenarios in `playtests/`; `playtests/survives.playtest.json` and `playtests/checkpoint-smoke.playtest.json` are the smoke proofs.
 Exposure policy: `src/render/exposure.ts` (`node_modules/create-threenative/agent-docs/references/auto-exposure.md`).
 Kit notes: `node_modules/create-threenative/agent-docs/references/kit-turn-based-tactics.md`.
 <!-- /shared -->

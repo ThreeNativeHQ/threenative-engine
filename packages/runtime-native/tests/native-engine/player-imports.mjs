@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { makeExternalGltfFixture } from "../../conformance/scenes/shared/gltf-loader-fixtures.js";
 import { bundleNativeEngine } from "../../scripts/bundle-native-engine.mjs";
 import { runComputeGame } from "./compute-harness.mjs";
 
@@ -26,9 +27,37 @@ const constants = ["ACESFilmicToneMapping", "AgXToneMapping", "NeutralToneMappin
   "LessEqualCompare", "GreaterEqualCompare", "CustomToneMapping", "AlwaysDepth", "VSMShadowMap"];
 const names = ["PerspectiveCamera", "Camera", "Object3D", "Mesh", "PlaneGeometry", "MeshStandardMaterial",
   "SkinnedMesh", "CylinderGeometry", "BufferGeometry", "Float32BufferAttribute", "BufferAttribute",
-  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "Vector2", "CatmullRomCurve3", "TubeGeometry", "AnimationClip",
+  "CanvasTexture", "DataTexture", "Texture", "Color", "PropertyBinding", "getConsoleFunction", "setConsoleFunction", "MathUtils", "Scene", "Raycaster", "Vector3", "Euler", "LOD", "MeshBasicMaterial", "DirectionalLight", "OrthographicCamera", "LatheGeometry", "InstancedMesh", "Matrix4", "Vector2", "CatmullRomCurve3", "QuadraticBezierCurve3", "TubeGeometry", "Box3", "Plane", "Line3", "Triangle", "Spherical", "Cylindrical",
+  "LineCurve", "LineCurve3", "QuadraticBezierCurve", "CubicBezierCurve", "CubicBezierCurve3", "EllipseCurve", "ArcCurve", "SplineCurve", "CurvePath", "AnimationClip",
   "QuaternionKeyframeTrack", "VectorKeyframeTrack", "NumberKeyframeTrack", "AudioListener", "PositionalAudio", "Audio", "Shape", "Path", "ShapeGeometry",
-  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineBasicMaterial", ...constants];
+  "ExtrudeGeometry", "SpriteMaterial", "Line", "LineSegments", "LineLoop", "LineBasicMaterial", "Int8BufferAttribute", "Uint8ClampedBufferAttribute", "Int16BufferAttribute", "Uint16BufferAttribute", "Int32BufferAttribute", "Float16BufferAttribute", "TetrahedronGeometry", "PolyhedronGeometry", "WireframeGeometry", ...constants];
+// The value classes and curves the engine binds beside Ray and Plane, answered as plain arrays.
+const probe = (T) => {
+  const v3 = (x, y, z) => new T.Vector3(x, y, z);
+  const v2 = (x, y) => new T.Vector2(x, y);
+  const at = (p) => (p === null ? null : "z" in p ? [p.x, p.y, p.z] : [p.x, p.y]);
+  const line = new T.Line3(v3(1, 2, 3), v3(4, 6, 3));
+  const plane = new T.Plane(v3(0, 1, 0), -1);
+  const triangle = new T.Triangle(v3(0, 0, 0), v3(2, 0, 0), v3(0, 2, 0));
+  const spherical = new T.Spherical().setFromVector3(v3(1, 2, 3));
+  const cylindrical = new T.Cylindrical().setFromVector3(v3(1, 2, 3));
+  const path = new T.CurvePath();
+  path.add(new T.LineCurve(v2(0, 0), v2(2, 0)));
+  path.add(new T.QuadraticBezierCurve(v2(2, 0), v2(3, 1), v2(2, 2)));
+  const curves = [new T.LineCurve(v2(1, 2), v2(5, -3)), new T.QuadraticBezierCurve(v2(0, 0), v2(1, 3), v2(4, 0)),
+    new T.CubicBezierCurve(v2(0, 0), v2(1, 3), v2(3, 3), v2(4, 0)), new T.EllipseCurve(1, 2, 3, 2, 0.2, 4.1, false, 0.5),
+    new T.ArcCurve(1, 1, 2, 0, Math.PI, false), new T.SplineCurve([v2(0, 0), v2(1, 2), v2(3, 1), v2(4, 4)]),
+    new T.LineCurve3(v3(1, 2, 3), v3(-4, 5, 6)), new T.CubicBezierCurve3(v3(0, 0, 0), v3(1, 3, 1), v3(3, 3, -1), v3(4, 0, 2)), path];
+  return [line.distance(), at(line.at(0.25, v3(0, 0, 0))), line.closestPointToPointParameter(v3(2, 2, 2), true),
+    at(plane.intersectLine(new T.Line3(v3(0, 0, 0), v3(0, 3, 0)), v3(0, 0, 0))), plane.intersectsLine(line),
+    triangle.getArea(), at(triangle.getBarycoord(v3(0.5, 0.5, 0), v3(0, 0, 0))), triangle.containsPoint(v3(3, 3, 0)),
+    at(triangle.getInterpolation(v3(0.5, 0.5, 0), v2(1, 0), v2(0, 1), v2(1, 1), v2(0, 0))),
+    at(triangle.closestPointToPoint(v3(3, -1, 0), v3(0, 0, 0))),
+    triangle.intersectsBox(new T.Box3(v3(0.2, 0.2, -1), v3(0.4, 0.4, 1))), triangle.intersectsBox(new T.Box3(v3(5, 5, 5), v3(6, 6, 6))),
+    spherical.radius, spherical.phi, spherical.theta, cylindrical.radius, cylindrical.theta, cylindrical.y,
+    ...curves.map((curve) => [curve.type, at(curve.getPoint(0.5)), curve.getLength(), at(curve.clone().getPoint(0.25))]),
+    at(path.getPoint(0.3)), path.getCurveLengths(), path.curves.length, new T.CurvePath().getPoint(0.5)];
+};
 const panel = (T) => {
   const shape = new T.Shape();
   shape.moveTo(-0.3, -0.2); shape.lineTo(0.25, -0.2); shape.quadraticCurveTo(0.3, -0.2, 0.3, -0.15);
@@ -68,12 +97,51 @@ check(mesh instanceof THREE.Object3D && mesh.isMesh && mesh.isObject3D, "mesh id
 const segments = new THREE.LineSegments();
 check(segments instanceof THREE.Line && segments instanceof THREE.Object3D && segments.isLineSegments && segments.isLine, "line inheritance");
 check(new THREE.SkinnedMesh() instanceof THREE.Mesh, "skinned inheritance");
+const loop = new THREE.LineLoop();
+check(loop instanceof THREE.Line && loop.isLine && loop.isLineLoop && !loop.isLineSegments && loop.type === "LineLoop", "line loop");
+const fields = new THREE.BufferAttribute(new Float32Array(12), 3);
+fields.version = 5;
+fields.needsUpdate = true;
+fields.normalized = true;
+fields.itemSize = 2;
+check(fields.version === 6 && fields.normalized === true && fields.itemSize === 2 && fields.count === 6, "attribute fields take writes");
+const copiedAttribute = new THREE.BufferAttribute(new Float32Array(3), 1).copy(new THREE.Uint16BufferAttribute([1, 2, 3, 4], 2, true));
+check(JSON.stringify(Array.from(copiedAttribute.array)) === "[1,2,3,4]" && copiedAttribute.itemSize === 2 && copiedAttribute.normalized === true && copiedAttribute.count === 2, "attribute copy");
+check(JSON.stringify(Array.from(new THREE.Int8BufferAttribute([-1, 300], 1).array)) === "[-1,44]" &&
+  JSON.stringify(Array.from(new THREE.Uint8ClampedBufferAttribute([300, -5], 1).array)) === "[255,0]" &&
+  new THREE.Int16BufferAttribute([-32768], 1, true).getX(0) === -1 && new THREE.Int32BufferAttribute([-5], 1).getX(0) === -5 &&
+  new THREE.Float16BufferAttribute([15872, 17024], 1).getX(1) === 3.25, "typed attributes");
+check(new THREE.TetrahedronGeometry(1, 0).getAttribute("position").count === 12 &&
+  new THREE.PolyhedronGeometry([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 2, 3, 1, 2, 3]).getAttribute("position").count === 6 &&
+  new THREE.WireframeGeometry(new THREE.TetrahedronGeometry(1, 0)).getAttribute("position").count === 12, "polyhedra and wireframe");
 check(new THREE.CylinderGeometry() instanceof THREE.BufferGeometry, "geometry inheritance");
 const profile = [[0.055, 0], [0.098, 0], [0.103, 0.025], [0.091, 0.18]];
 const lathe = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 6);
 check(lathe instanceof THREE.BufferGeometry && JSON.stringify(Array.from(lathe.getAttribute("position").array)) ===
   ${JSON.stringify(JSON.stringify(Array.from(new three.LatheGeometry([[0.055, 0], [0.098, 0], [0.103, 0.025], [0.091, 0.18]].map(([x, y]) => new three.Vector2(x, y)), 6).attributes.position.array)))}, "lathe geometry");
 const grip = [[0, -0.11, 1.21], [0.02, -0.24, 1.26], [0.06, -0.35, 1.32], [0.085, -0.42, 1.37]];
+const control = new THREE.Vector3(1, 4, 2);
+const quadratic = new THREE.QuadraticBezierCurve3(new THREE.Vector3(), control, new THREE.Vector3(4, 0, 2));
+const quadraticTarget = new THREE.Vector3();
+check(quadratic.isQuadraticBezierCurve3 && quadratic.v1.y === control.y &&
+  quadratic.getPoint(0.5, quadraticTarget) === quadraticTarget &&
+  quadraticTarget.x === 1.5 && quadraticTarget.y === 2 && quadraticTarget.z === 1.5, "quadratic curve points and target");
+quadratic.v1.y = 6;
+check(quadratic.getPoint(0.5).y === 3, "quadratic curve reads edits to its control point");
+quadratic.v1 = new THREE.Vector3(0, 2, 1);
+check(quadratic.getPoint(0.5).y === 1, "quadratic curve accepts a replacement control point");
+check(JSON.stringify(Array.from(new THREE.TubeGeometry(quadratic, 8, 0.2, 4).attributes.position.array)) ===
+  ${JSON.stringify(JSON.stringify(Array.from(new three.TubeGeometry(new three.QuadraticBezierCurve3(new three.Vector3(),
+    new three.Vector3(0, 2, 1), new three.Vector3(4, 0, 2)), 8, 0.2, 4).attributes.position.array)))}, "quadratic tube equals three");
+check(JSON.stringify(Array.from(new THREE.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)) ===
+  ${JSON.stringify(JSON.stringify(Array.from(new three.TubeGeometry(undefined, 8, 0.2, 4).attributes.position.array)))}, "default tube equals three");
+const probe = ${probe.toString()};
+check(JSON.stringify(probe(THREE)) === ${JSON.stringify(JSON.stringify(probe(three)))}, "Line3, Triangle, Spherical, Cylindrical and curves equal three");
+const edge = new THREE.LineCurve(new THREE.Vector2(0, 0), new THREE.Vector2(2, 0));
+const edited = edge.clone();
+edited.v2.x = 9;
+check(edge.getLength() === 2 && edited.getLength() === 9 && new THREE.ArcCurve().type === "ArcCurve" &&
+  new THREE.EllipseCurve().type === "EllipseCurve", "a cloned curve owns its points");
 const gripPoints = grip.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 const curve = new THREE.CatmullRomCurve3(gripPoints, false, "centripetal");
 // With JS math the caller's Vector3s are three's own and the native curve copies them (the value, not the
@@ -167,6 +235,35 @@ check(twinWorld instanceof THREE.Scene && twinWorld !== world && twinWorld.child
   twinWorld.children[0] !== part && twinWorld.children[0].position.y === 2 &&
   twinWorld.children[0].children[0].geometry === plane && twinWorld.children[0].children[0].material === painted, "Object3D clone");
 check(part.clone(false).children.length === 0 && part.clone().children.length === 1, "clone recursion");
+const sourceInstances = new THREE.InstancedMesh(plane, painted, 3);
+sourceInstances.count = 2;
+sourceInstances.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 2, 3));
+sourceInstances.setColorAt(0, new THREE.Color(1, 0, 0));
+sourceInstances.computeBoundingBox();
+sourceInstances.computeBoundingSphere();
+part.add(sourceInstances);
+const clonedInstances = world.clone(true).children[0].children[1];
+check(clonedInstances instanceof THREE.InstancedMesh && clonedInstances.count === 2 &&
+  clonedInstances.geometry === plane && clonedInstances.material === painted &&
+  clonedInstances.instanceMatrix.count === 3 && clonedInstances.instanceMatrix !== sourceInstances.instanceMatrix &&
+  clonedInstances.instanceColor !== sourceInstances.instanceColor, "recursive instanced mesh clone");
+check(clonedInstances.boundingBox !== sourceInstances.boundingBox &&
+  clonedInstances.boundingSphere !== sourceInstances.boundingSphere &&
+  clonedInstances.boundingBox.max.x === sourceInstances.boundingBox.max.x &&
+  clonedInstances.boundingSphere.radius === sourceInstances.boundingSphere.radius, "independent instance bounds");
+const instanceTransform = new THREE.Matrix4();
+const instanceTint = new THREE.Color();
+clonedInstances.getMatrixAt(0, instanceTransform);
+clonedInstances.getColorAt(0, instanceTint);
+check(instanceTransform.elements[12] === 1 && instanceTint.r === 1 && instanceTint.g === 0, "instance values copied");
+clonedInstances.setMatrixAt(0, new THREE.Matrix4());
+clonedInstances.setColorAt(0, new THREE.Color(0, 1, 0));
+sourceInstances.getMatrixAt(0, instanceTransform);
+sourceInstances.getColorAt(0, instanceTint);
+check(instanceTransform.elements[12] === 1 && instanceTint.r === 1 && instanceTint.g === 0, "instance arrays are independent");
+const uncoloredClone = new THREE.InstancedMesh(plane, painted, 1).clone();
+check(uncoloredClone.instanceColor === null && uncoloredClone.boundingBox === null &&
+  uncoloredClone.boundingSphere === null, "clone preserves absent instance color and bounds");
 twin.roughness = 0.95;
 check(painted.roughness !== 0.95, "a clone is independent");
 const sprite = new THREE.SpriteMaterial({ transparent: false });
@@ -889,10 +986,23 @@ function emissiveGlb(strength, required = "KHR_materials_emissive_strength") {
   return glb;
 }
 const emissivePackage = resolve(work, "emissive.tnpk");
+const externalGltf = makeExternalGltfFixture();
+const nestedGltf = structuredClone(externalGltf.document);
+nestedGltf.buffers[0].uri = "../fixture.bin";
+nestedGltf.images[0].uri = "../../shared/images/fixture.png";
+const escapingGltf = structuredClone(externalGltf.document);
+escapingGltf.images[0].uri = "../../shared/images/fixture.png";
 await writeFile(emissivePackage, writeNativePackage([
   { name: "emissive.glb", kind: 6, data: emissiveGlb(2), uploadSize: 0 },
   { name: "default.glb", kind: 6, data: emissiveGlb(undefined), uploadSize: 0 },
   { name: "unknown.glb", kind: 6, data: emissiveGlb(2, "UNKNOWN_required_extension"), uploadSize: 0 },
+  { name: "external/model.gltf", kind: 6, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
+  { name: "external/model.json", kind: 1, data: Buffer.from(JSON.stringify(externalGltf.document)), uploadSize: 0 },
+  { name: "external/fixture.bin", kind: 1, data: externalGltf.binary, uploadSize: 0 },
+  { name: "external/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
+  { name: "external/nested/model.gltf", kind: 6, data: Buffer.from(JSON.stringify(nestedGltf)), uploadSize: 0 },
+  { name: "/external/escaping.gltf", kind: 6, data: Buffer.from(JSON.stringify(escapingGltf)), uploadSize: 0 },
+  { name: "shared/images/fixture.png", kind: 1, data: externalGltf.png, uploadSize: 0 },
 ]));
 await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
@@ -913,6 +1023,27 @@ try {
   try { globalThis.tn.loadAsset("model", "unknown.glb"); } catch (error) { refused = error.message; }
   if (!refused.includes("TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED UNKNOWN_required_extension"))
     throw Error("unknown required extension did not fail by name: " + refused);
+  for (const path of ["external/model.gltf", "external/nested/model.gltf"]) {
+    const external = globalThis.tn.loadAsset("model", path).value;
+    const mesh = external.scene.getObjectByName("ExternalGltfMesh");
+    if (mesh?.geometry.getAttribute("position").count !== 3 || mesh.material.map?.isTexture !== true)
+      throw Error("packaged glTF did not load its external geometry and texture: " + path);
+  }
+  refused = "";
+  try { globalThis.tn.loadAsset("model", "/external/escaping.gltf"); } catch (error) { refused = error.message; }
+  if (!refused.includes("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED"))
+    throw Error("package traversal beyond the root was not refused: " + refused);
+  globalThis.tn.log("PACKAGED_EXTERNAL_GLTF_OK");
+  const bytes = new Uint8Array([0, ...new Uint8Array(globalThis.tn.loadAsset("buffer", "external/model.json").value)]).subarray(1);
+  const files = new Map(["fixture.bin", "fixture.png"].map(uri =>
+    [uri, new Uint8Array(globalThis.tn.loadAsset("buffer", "external/" + uri).value)]));
+  try { globalThis.tn.loadGltf(new Uint8Array(new SharedArrayBuffer(16)), files); }
+  catch (error) { refused = error.message; }
+  if (!refused.includes("non-shared Uint8Array")) throw Error("shared glTF bytes were not refused: " + refused);
+  const raw = globalThis.tn.loadGltf(bytes, files);
+  if (raw.scene !== raw.scenes[0] || !raw.scene.getObjectByName("ExternalGltfMesh")?.material.map?.isTexture)
+    throw Error("raw glTF lost its default scene identity or its staged texture");
+  globalThis.tn.log("RAW_EXTERNAL_GLTF_OK");
   globalThis.tn.log("EMISSIVE_STRENGTH_OK");
 } catch (error) {
   if (${process.argv.includes("--imports-only")} && /TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message))
@@ -926,6 +1057,11 @@ const emissiveRun = spawnSync(resolve(executable), ["--check-game", outfile], { 
   env: { ...process.env, TN_NATIVE_ASSET_PACKAGE: emissivePackage } });
 assert.equal(emissiveRun.status, 0, `${emissiveRun.stdout}\n${emissiveRun.stderr}`);
 assert.match(emissiveRun.stdout, /EMISSIVE_STRENGTH_(OK|UNAVAILABLE)/);
+if (emissiveRun.stdout.includes("EMISSIVE_STRENGTH_OK")) {
+  assert.match(emissiveRun.stdout, /PACKAGED_EXTERNAL_GLTF_OK/);
+  assert.match(emissiveRun.stdout, /RAW_EXTERNAL_GLTF_OK/);
+  console.log("PACKAGED_EXTERNAL_GLTF_OK");
+}
 console.log(emissiveRun.stdout.match(/EMISSIVE_STRENGTH_[^\n]*/)[0]);
 
 // Final loader release must not clear reusable TNPK cache entries: native owns no decoder workers.
@@ -1085,9 +1221,16 @@ pipeline.outputNode = smaa(composed.mul(fall));
 pipeline.render(); pipeline.render();
 // A post-chain frame pushes edited Color/VectorN uniforms, as renderer.render does.
 const tint = uniform(new Color(1, 0, 0)); tint.value.g = 0.5;
-const setUniform = globalThis.tsl.setUniform; let synced = false;
-globalThis.tsl.setUniform = (node, ...lanes) => { synced ||= node === tint && lanes[1] === 0.5; return setUniform(node, ...lanes); };
-pipeline.render(); globalThis.tsl.setUniform = setUniform;
+const { setUniforms } = globalThis.tsl; let synced = false;
+globalThis.tsl.setUniforms = (nodes, counts, lanes) => {
+  const index = nodes.indexOf(tint);
+  if (index >= 0) {
+    const offset = counts.slice(0, index).reduce((total, count) => total + count, 0);
+    synced ||= counts[index] === 3 && lanes[offset] === 1 && lanes[offset + 1] === 0.5 && lanes[offset + 2] === 0;
+  }
+  return setUniforms(nodes, counts, lanes);
+};
+try { pipeline.render(); } finally { globalThis.tsl.setUniforms = setUniforms; }
 check(synced, "RenderPipeline.render syncs edited uniforms");
 let refusedSlot = false;
 try { mrt({ normal: metalness }); } catch (error) { refusedSlot = /TN_NATIVE_MRT_UNSUPPORTED/.test(error.message); }
@@ -1158,13 +1301,15 @@ const accepted = await readFile(outfile, "utf8");
 const pointsEntry = resolve(work, "points.ts");
 const pointsOut = resolve(work, "points.js");
 await writeFile(pointsEntry, [
-  'import { BufferGeometry, Float32BufferAttribute, Points, PointsMaterial, Scene } from "three";',
+  'import { BufferGeometry, Float32BufferAttribute, PerspectiveCamera, Points, PointsMaterial, Scene } from "three";',
   'const geometry = new BufferGeometry();',
   'geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 1, 1, 1], 3));',
   'const cloud = new Points(geometry, new PointsMaterial({ size: 4, sizeAttenuation: true }));',
   'globalThis.tn.__pointsProof = [cloud.isPoints, cloud.material.type, cloud.material.size, cloud.geometry.getAttribute("position").count].join(",");',
   'globalThis.tn.scene = new Scene();',
   'globalThis.tn.scene.add(cloud);',
+  'globalThis.tn.camera = new PerspectiveCamera();',
+  'globalThis.tn.onUpdate(() => {});',
 ].join("\n"));
 await bundleNativeEngine({ entry: pointsEntry, outfile: pointsOut, boot: false });
 const points = spawnSync(resolve(executable), ["--check-game", pointsOut], { encoding: "utf8" });
@@ -1177,8 +1322,8 @@ await writeFile(entry, `import { Scene } from ${JSON.stringify(createRequire(res
 await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UPSTREAM/);
 assert.equal(await readFile(outfile, "utf8"), accepted);
 await assert.rejects(bundleNativeEngine({ entry, outfile: entry, boot: false }), /TN_NATIVE_ENGINE_OUTPUT/);
-await writeFile(entry, 'globalThis.tn.onUpdate(async () => { const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"); globalThis.tn.scene = new GLTFLoader(); });');
-await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UNBOUND: three\/addons\/loaders\/GLTFLoader.js:GLTFLoader/);
+await writeFile(entry, 'globalThis.tn.onUpdate(async () => { const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js"); globalThis.tn.scene = new DRACOLoader(); });');
+await assert.rejects(bundleNativeEngine({ entry, outfile, boot: false }), /TN_NATIVE_ENGINE_UNBOUND: three\/addons\/loaders\/DRACOLoader.js:DRACOLoader/);
 assert.equal(await readFile(outfile, "utf8"), accepted);
 await writeFile(resolve(work, "bad.js"), 'globalThis.tn.__startupError = "deliberate startup failure";');
 const bad = spawnSync(resolve(executable), ["--check-game", resolve(work, "bad.js")], { encoding: "utf8" });

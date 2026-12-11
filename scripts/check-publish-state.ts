@@ -20,6 +20,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,11 @@ const { platformKey, releaseManifestUrl } = (await import(
   readonly platformKey: (platform?: string, arch?: string) => string;
   readonly releaseManifestUrl: (version?: string) => string;
 };
+import {
+  ZERO_BUILD_NOTICES,
+  noticeProblems,
+  sha256Of,
+} from "../packages/core/scripts/build-zero-build.mjs";
 import { rangeFloor } from "./version-range.js";
 import { publicWorkspacePackages, workspacePackages } from "./workspace-packages.js";
 
@@ -628,7 +634,9 @@ export interface ITarballContents {
 
 export type TarballReader = (item: IPublishPackage) => ITarballContents;
 
-const READABLE = /\.(?:mjs|cjs|js|json)$/u;
+// `.txt` for the Zero Build notices, which zeroBuildPackFindings checks against the packed manifest.
+const READABLE = /\.(?:mjs|cjs|js|json|txt)$/u;
+const SCRIPT = /\.(?:mjs|cjs|js)$/u;
 
 /** Packs a package exactly as `pnpm publish` would and reads back what came out. */
 export function pnpmPackReader(): TarballReader {
@@ -658,7 +666,7 @@ export function pnpmPackReader(): TarballReader {
   };
 }
 
-function readPackageTree(root: string): ITarballContents {
+export function readPackageTree(root: string): ITarballContents {
   const entries: string[] = [];
   const text = new Map<string, string>();
   const walk = (directory: string): void => {
@@ -763,6 +771,123 @@ export function missingPackedFiles(
 }
 
 /**
+ * The `threenative` package ships the Zero Build (`dist/threenative.mjs` and its manifest), and
+ * jsDelivr serves it from the tarball. Its tarball must hold both files, and the packed artifact
+ * must be the bytes its packed manifest claims, for this version, with the Three.js patch. The
+ * core tarball must not carry a copy: every `pnpm create threenative` downloads core, and its size
+ * budget (`scripts/check-budgets.ts`) has no room for a second engine.
+ */
+/**
+ * The full-engine folder (PRD-967) in the threenative tarball: every file its manifest lists is
+ * packed, no unlisted file is, each readable file matches its sha256 (a binary .wasm is checked for
+ * presence; its sha256 was taken at build time), and the notices cover the manifest's third party.
+ */
+export function engineFolderPackFindings(
+  item: IPublishPackage,
+  contents: ITarballContents,
+): readonly IPublishFinding[] {
+  if (item.name !== "threenative") return [];
+  const base = "dist/engine/";
+  const manifestPath = `${base}manifest.json`;
+  const problems: string[] = [];
+  const manifestText = contents.text.get(manifestPath);
+  if (manifestText === undefined) problems.push(`${manifestPath} is not in the tarball`);
+  else {
+    let manifest: { version?: unknown; files?: { path?: unknown; sha256?: unknown }[] } = {};
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch {
+      problems.push(`${manifestPath} is not JSON`);
+    }
+    if (manifest.version !== item.version)
+      problems.push(
+        `the engine manifest says ${String(manifest.version)}, the package ${item.version}`,
+      );
+    const listed = new Set<string>();
+    for (const file of manifest.files ?? []) {
+      const packed = `${base}${String(file.path)}`;
+      listed.add(packed);
+      const body = contents.text.get(packed);
+      if (!contents.entries.includes(packed))
+        problems.push(`${file.path} is listed but not packed`);
+      else if (body !== undefined && sha256Of(body) !== file.sha256)
+        problems.push(`${file.path} is not the file the manifest lists`);
+    }
+    for (const entry of contents.entries)
+      if (entry.startsWith(base) && entry !== manifestPath && !listed.has(entry))
+        problems.push(`${entry.slice(base.length)} is packed but not listed`);
+    problems.push(...noticeProblems(manifest, contents.text.get(`${base}${ZERO_BUILD_NOTICES}`)));
+  }
+  return problems.map((problem) => ({
+    detail: `${item.name} engine folder: ${problem}. Run \`pnpm --filter threenative build\` (after \`pnpm wasm:build\`) before packing.`,
+    package: item.name,
+    severity: "fail" as const,
+  }));
+}
+
+export function zeroBuildPackFindings(
+  item: IPublishPackage,
+  contents: ITarballContents,
+): readonly IPublishFinding[] {
+  if (item.name === "@threenative/core") {
+    const stray = contents.entries.filter((file) => file.startsWith("dist/zero-build/"));
+    return stray.length === 0
+      ? []
+      : [
+          {
+            detail: `${item.name} packs the Zero Build (${stray.join(", ")}). It ships in the threenative package only. Delete packages/core/dist/zero-build and rebuild core.`,
+            package: item.name,
+            severity: "fail" as const,
+          },
+        ];
+  }
+  if (item.name !== "threenative") return [];
+  const artifactPath = "dist/threenative.mjs";
+  const manifestPath = "dist/manifest.json";
+  const problems: string[] = [];
+  const artifact = contents.text.get(artifactPath);
+  const manifestText = contents.text.get(manifestPath);
+  if (artifact === undefined) problems.push(`${artifactPath} is not in the tarball`);
+  if (manifestText === undefined) problems.push(`${manifestPath} is not in the tarball`);
+  if (artifact !== undefined && manifestText !== undefined) {
+    let manifest: {
+      version?: unknown;
+      threePatched?: unknown;
+      files?: { path?: unknown; bytes?: unknown; sha256?: unknown }[];
+    } = {};
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch {
+      problems.push(`${manifestPath} is not JSON`);
+    }
+    const bytes = Buffer.from(artifact, "utf8");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const entry = manifest.files?.find((file) => file.path === "threenative.mjs");
+    if (manifest.version !== item.version)
+      problems.push(
+        `the packed manifest says ${String(manifest.version)}, the package ${item.version}`,
+      );
+    if (manifest.threePatched !== true || !artifact.includes("_tnPmremSwaps"))
+      problems.push("the packed artifact lacks the Three.js patch");
+    if (entry?.bytes !== bytes.length || entry?.sha256 !== sha256)
+      problems.push(
+        `the packed artifact is ${bytes.length} B sha256 ${sha256}, the packed manifest says ${String(entry?.bytes)} B ${String(entry?.sha256)}`,
+      );
+    // The artifact bundles third-party code, so its license notices must ship with it, whole.
+    const notices = contents.text.get(`dist/${ZERO_BUILD_NOTICES}`);
+    const noticesEntry = manifest.files?.find((file) => file.path === ZERO_BUILD_NOTICES);
+    if (notices !== undefined && noticesEntry?.sha256 !== sha256Of(notices))
+      problems.push(`dist/${ZERO_BUILD_NOTICES} is not the file the packed manifest lists`);
+    problems.push(...noticeProblems(manifest, notices));
+  }
+  return problems.map((problem) => ({
+    detail: `${item.name} Zero Build: ${problem}. Run \`pnpm --filter threenative build\` before packing.`,
+    package: item.name,
+    severity: "fail" as const,
+  }));
+}
+
+/**
  * The engine player sources share files with the sibling core and three-native packages by relative
  * path. `bundle-native-engine.mjs` resolves those imports to the installed packages, so they are
  * not an installed copy reaching a sibling checkout.
@@ -782,7 +907,7 @@ export async function unresolvableTarballImports(
   const shipped = new Set(contents.entries);
   const findings: IPublishFinding[] = [];
   for (const [file, source] of contents.text) {
-    if (file.endsWith(".json")) continue;
+    if (!SCRIPT.test(file)) continue;
     for (const specifier of await relativeSpecifiers(file, source)) {
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
       if (shipped.has(resolved) || resolvedByEngineBundler(file, specifier)) continue;
@@ -924,6 +1049,8 @@ export async function checkPublishState(
     findings.push(...unresolvedTarballSpecifiers(item, contents));
     findings.push(...(await unresolvableTarballImports(item, contents)));
     findings.push(...missingPackedFiles(item, contents));
+    findings.push(...zeroBuildPackFindings(item, contents));
+    findings.push(...engineFolderPackFindings(item, contents));
   }
   const blocked = findings.some((finding) => finding.severity === "blocked");
   return {

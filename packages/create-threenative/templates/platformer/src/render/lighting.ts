@@ -6,7 +6,7 @@
 // flattens exactly the shadow side the sun was there to make. The low-poly geometry keeps its own
 // separation through `flatShading` and baked vertex mottle, which is why this level reads as
 // facetted without a second light.
-import { Color, DirectionalLight, PCFSoftShadowMap, type Scene, Vector3 } from "three";
+import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
@@ -19,7 +19,7 @@ export interface ILighting {
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ILighting {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // Warm white, matched by eye to the photographed midday sun against its own sky.
   const key = new DirectionalLight(0xfff1e0, 4.2);

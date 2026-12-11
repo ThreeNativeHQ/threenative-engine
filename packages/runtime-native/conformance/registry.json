@@ -1200,6 +1200,34 @@
       "required": true
     },
     {
+      "id": "color-parity",
+      "title": "Fog and light constructor colors and material and light property colors produce linear RGB",
+      "category": "materials",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/color-parity.js",
+      "tolerance": {
+        "pixelMismatchRatio": 0.02,
+        "perceptualDeltaE": 3.0
+      },
+      "desktopGate": false,
+      "required": false
+    },
+    {
+      "id": "scene-environment-mapping",
+      "title": "Scene environment equirectangular, UV-mapped and legacy CubeUV textures light a material",
+      "category": "textures",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/scene-environment-mapping.js",
+      "completionMarker": "TN_CONFORMANCE_ENVIRONMENT_MAPPINGS",
+      "browserRecipe": "webgpu",
+      "tolerance": {
+        "pixelMismatchRatio": 0.04,
+        "perceptualDeltaE": 4.0
+      },
+      "desktopGate": false,
+      "required": false
+    },
+    {
       "id": "63-color-management",
       "title": "color management",
       "category": "rendering",

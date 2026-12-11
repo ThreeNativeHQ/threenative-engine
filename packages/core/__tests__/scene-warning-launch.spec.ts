@@ -21,15 +21,22 @@ const dist = pathToFileURL(path.resolve("packages/core/dist/index.js")).href;
  */
 const GAME = String.raw`
 {
+  let releaseStartup;
   class Empty extends core.Scene {
     static initialState = {};
+    load(ctx) {
+      ctx.startup.hold("test startup", new Promise((resolve) => { releaseStartup = resolve; }));
+    }
   }
   const warned = [];
+  let phase = "startup";
+  let slow = true;
+  let releaseCompile;
   const originals = new Map();
   for (const method of ["debug", "info", "log", "warn"]) {
     originals.set(method, console[method]);
     console[method] = (...args) => {
-      if (method === "warn") warned.push(args.map((arg) => String(arg)).join(" "));
+      if (method === "warn") warned.push({ phase, message: args.map((arg) => String(arg)).join(" ") });
     };
   }
   const canvas = new EventTarget();
@@ -41,12 +48,15 @@ const GAME = String.raw`
   const info = { frame: 0, render: { calls: 3, timestamp: 1.9, triangles: 30_000 } };
   const raw = {
     backend: { getTimestampFrames: (kind) => (kind === "render" ? [info.frame] : undefined) },
+    compileAsync: () => phase === "compile"
+      ? new Promise((resolve) => { releaseCompile = resolve; })
+      : Promise.resolve(),
     domElement: canvas,
     info,
     render: () => {
       info.render.calls += 158;
       info.render.triangles += 287_000;
-      const until = performance.now() + 20;
+      const until = performance.now() + (slow ? 23 : 0);
       while (performance.now() < until) {
         // A render phase longer than the display's own period: the shape the verdict names.
       }
@@ -72,8 +82,26 @@ const GAME = String.raw`
   try {
     await game.start();
     if (frame === undefined) throw new Error("the stub game never asked for a frame");
-    const started = performance.now();
-    for (let index = 1; index <= 6; index += 1) frame(started + index * 16.7);
+    let time = performance.now();
+    const frames = async (count) => {
+      for (let index = 0; index < count; index += 1) {
+        frame(time += 16.7);
+        await new Promise(setImmediate);
+      }
+    };
+    await frames(3);
+    releaseStartup();
+    slow = false;
+    await frames(20);
+    await game.ctx.startup.whenReady();
+    phase = "compile";
+    slow = true;
+    const compiling = game.ctx.renderer.compileAsync(game.ctx.scene, game.ctx.camera);
+    await frames(3);
+    releaseCompile();
+    await compiling;
+    phase = "steady";
+    await frames(3);
   } finally {
     game.stop();
     Object.defineProperty(globalThis, "requestAnimationFrame", {
@@ -92,7 +120,7 @@ const GAME = String.raw`
  * `DEV_MODE` is the one environment flag the native host publishes into a game, so this is the
  * same question a native playtest asks; leaving it out is a production build run from the shell.
  */
-function launch(devMode: string | undefined): readonly string[] {
+function launch(devMode: string | undefined): string[] {
   // The shell's own value must not decide the arm under test, so it is rebuilt rather than patched.
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -106,14 +134,20 @@ function launch(devMode: string | undefined): readonly string[] {
   );
   const line = printed.split("\n").find((entry) => entry.startsWith("LAUNCH "));
   if (line === undefined) throw new Error(`the stub game printed no result:\n${printed}`);
-  return (JSON.parse(line.slice("LAUNCH ".length)) as { warned: readonly string[] }).warned;
+  const { warned } = JSON.parse(line.slice("LAUNCH ".length)) as {
+    warned: Array<{ phase: string; message: string }>;
+  };
+  return warned
+    .filter(({ message }) => message.startsWith(`${SCENE_WARNING}:`))
+    .map(({ phase }) => phase);
 }
 
 describe("scene warning launch", () => {
-  it("prints the scene warning from a debug launch", () => {
+  it("prints scene warnings only during steady-state frames of a debug launch", () => {
     const warned = launch("1");
 
-    expect(warned.some((entry) => entry.startsWith(`${SCENE_WARNING}:`))).toBe(true);
+    expect(warned.length).toBeGreaterThan(0);
+    expect(new Set(warned)).toEqual(new Set(["steady"]));
   });
 
   it("prints nothing from a production launch", () => {

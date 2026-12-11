@@ -95,9 +95,12 @@ globalThis.__tnDispatchInput = (event) => {
 
 // `assets.resolve()` answers `tnpk:<path>` on the player, and a game reads that URL with fetch (procedural-animals
 // loads its `.animal` packs so). This fetch serves the installed package's Buffer entries and nothing else: a
-// network URL is refused by name, so the player still makes no request.
+// network URL is refused by name. Blob and data URLs use the local shim.
+const fetchEmbedded = globalThis.__tnFetchEmbedded;
+delete globalThis.__tnFetchEmbedded;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
+  if (fetchEmbedded && /^(?:blob|data):/i.test(url)) return fetchEmbedded(input, init);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url))
     throw new TypeError(`TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: ${url} (the native player reads only its installed package)`);
   init?.signal?.throwIfAborted?.();
@@ -107,7 +110,20 @@ globalThis.fetch = async (input, init) => {
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
 
-// The player makes no network request. The runner's desktop network check needs the
+// The host supplies a POST-only primitive on dev launches. It owns the destination and TLS.
+const postTelemetry = globalThis.__tnPostTelemetry;
+delete globalThis.__tnPostTelemetry;
+if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefined &&
+    globalThis.process?.env?.DEV_MODE === "true") {
+  globalThis.__tnSendTelemetry = (url, method, body) => {
+    if (url !== "https://threenative.com/api/telemetry" || method !== "POST") {
+      throw new TypeError("TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: the native player only allows a dev telemetry POST");
+    }
+    postTelemetry(body);
+  };
+}
+
+// Game fetch makes no network request. The runner's desktop network check needs the
 // `runtime.network` capability and a `network` observation from the bridge core installs: report the honest
 // zero, as playtest/src/three/device.ts does for the legacy host's retained fetch failures.
 {

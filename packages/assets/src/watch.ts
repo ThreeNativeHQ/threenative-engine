@@ -1,7 +1,12 @@
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { type IAssetCompileOptions, compileAssets } from "./compile.js";
+import {
+  type IAssetCompileOptions,
+  type IAssetCookOptions,
+  type IAssetCookResult,
+  compileAssetsInternal,
+} from "./compile.js";
 import type { IPassCostRow } from "./report.js";
 
 /**
@@ -20,10 +25,12 @@ import type { IPassCostRow } from "./report.js";
  * project: it publishes an entry without the images underneath it, orphans yesterday's output in
  * `public/` the moment a save renames it, and clears a whole-game budget by weighing one asset.
  *
- * The price is that a burst fails closed. One compile means a broken file fails the burst, so a
- * good file saved beside it is not published either. That is the compiler's own contract — a pass
- * failure stops the build with the asset path — and the safe direction here: the last good cook
- * keeps serving, the named failure goes to stderr, and the next good save heals it.
+ * A pass failure fails only its own asset (`isolateFailures`): the good saves in the burst publish,
+ * the broken asset keeps its last good output (or stays out of the manifest if it never cooked),
+ * its named failure goes to stderr, and the next good save heals it. One broken model used to
+ * fail every burst, so saves to unrelated textures never cooked (prod, 2026-12-07). Any other
+ * failure (budget, health, a write) still fails the whole burst and publishes nothing; the build
+ * lane still fails closed on the first broken asset.
  *
  * Watcher mechanism: `node:fs.watch({ recursive: true })` — deliberately neither chokidar nor
  * Vite's own server watcher. This package is Node-only with zero runtime dependencies; Vite's
@@ -72,13 +79,15 @@ function messageOf(error: unknown): string {
 export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle {
   const { debounceMs, onChange, ...compileOverrides } = options;
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  // Every option but the two watch-only ones is the compiler's and is forwarded whole, so a dev
-  // loop cooking for a platform or under a concurrency bound cooks exactly what its build does.
+  // Forward compiler options so a dev loop cooking for a platform or under a concurrency bound
+  // cooks exactly what its build does. Keep built-in passes off Vite's event loop.
   // A dev loop is a web page, and absent decoders means the default web engine's, which decodes
   // neither KTX2 nor Meshopt: a pre-0.3.5 vite config names none and must still cook loadable
   // models. `threenative build` cooks the same for a game that names no engine.
-  const compileOptions: IAssetCompileOptions = {
+  const compileOptions: IAssetCookOptions = {
     ...compileOverrides,
+    offloadPasses: true,
+    isolateFailures: true,
     runtimeDecoders: compileOverrides.runtimeDecoders ?? { ktx2: false, meshopt: false },
     cwd,
   };
@@ -89,6 +98,12 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
   const logFailure = (message: string): void => {
     process.stderr.write(`TN_ASSETS_WATCH_FAILED: ${message}\n`);
   };
+  /** Names each asset an isolating cook could not cook and returns their paths. */
+  const logAssetFailures = (result: IAssetCookResult): string[] =>
+    (result.failed ?? []).map(({ logical, message }) => {
+      logFailure(`asset failed (${logical}): ${message}`);
+      return logical;
+    });
 
   let watcher: FSWatcher | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,7 +154,7 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
 
   const flush = async (batch: readonly string[]): Promise<void> => {
     try {
-      const result = await compileAssets(compileOptions);
+      const result = await compileAssetsInternal(compileOptions);
       // The receipt names the source of every file the cook owns, so a saved path it excluded —
       // or one deleted again before the burst settled — is not announced as compiled.
       const cooked = new Set(
@@ -147,9 +162,10 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
           output.source === null ? [] : [output.source],
         ),
       );
+      const failed = logAssetFailures(result);
       reportBurst(
-        batch.filter((logical) => cooked.has(logical)),
-        [],
+        batch.filter((logical) => cooked.has(logical) && !failed.includes(logical)),
+        failed.sort(),
         result.passCosts,
       );
     } catch (error) {
@@ -175,7 +191,20 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
     });
   };
 
-  const startWatching = (): void => {
+  const vanishedStaging = (error: NodeJS.ErrnoException & { filename?: string }): boolean => {
+    if (error.code !== "ENOENT") return false;
+    const filename = error.path ?? error.filename;
+    if (typeof filename !== "string") return false;
+    const relative = path.relative(sourceRoot, path.resolve(sourceRoot, filename));
+    const segments = relative.split(path.sep);
+    return (
+      !path.isAbsolute(relative) &&
+      segments[0] !== ".." &&
+      segments.some((segment) => segment.startsWith(".stage-"))
+    );
+  };
+
+  const startWatching = (retry = true): void => {
     try {
       watcher = watch(sourceRoot, { recursive: true }, (_eventType, filename) => {
         if (closed) return;
@@ -185,19 +214,23 @@ export function watchAssets(options: IAssetWatchOptions = {}): IAssetWatchHandle
         }
         queueEvent(filename);
       });
-    } catch {
+    } catch (error) {
+      if (retry && vanishedStaging(error as NodeJS.ErrnoException)) {
+        startWatching(false);
+        armDebounce();
+      }
       // No assets/ directory yet is the documented pre-pipeline state: stay inert until restart.
       return;
     }
-    watcher.on("error", (error) => {
-      logFailure(messageOf(error));
+    watcher.on("error", (error: NodeJS.ErrnoException) => {
+      if (!vanishedStaging(error)) logFailure(messageOf(error));
       armDebounce();
     });
   };
 
   const ready = (async () => {
     try {
-      await compileAssets(compileOptions);
+      logAssetFailures(await compileAssetsInternal(compileOptions));
     } catch (error) {
       logFailure(`initial compile failed: ${messageOf(error)}`);
     }

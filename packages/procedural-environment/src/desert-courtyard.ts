@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import {
   BoxGeometry,
   BufferGeometry,
@@ -25,6 +24,7 @@ import type { ReferenceSlot } from "./desert-reference-materials.js";
 import { buildWaterwork, waterworkIds } from "./desert-waterworks.js";
 import {
   type IStaticKitMaterialOptions,
+  readKitScan,
   resolveWoodFinish,
   staticKitTexture,
 } from "./static-kit-materials.js";
@@ -418,7 +418,7 @@ async function scanMaterial(slot: Stone, tint?: string): Promise<MeshStandardMat
   const source = scans[slot];
   const load = async (role: string) =>
     staticKitTexture(
-      await readFile(new URL(`../scans/${source}-${role}.webp`, import.meta.url)),
+      await readKitScan(`${source}-${role}.webp`),
       role === "diff",
       `${source} ${role}`,
     );

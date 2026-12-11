@@ -12,13 +12,13 @@ import {
 } from "./world-tile-budget.js";
 import { refreshEdgeSamples, updateLevelSkirts } from "./world-tile-geometry.js";
 import type { ILevelGeometry, ILodTransition, IResidentTile } from "./world-tiles.js";
-export function levelHeight(
-  position: BufferAttribute,
+function levelHeight(
+  position: ArrayLike<number>,
   resolution: number,
   row: number,
   column: number,
 ): number {
-  const value = position.getY(row * resolution + column);
+  const value = position[(row * resolution + column) * 3 + 1] as number;
   if (!Number.isFinite(value)) throw new Error("TerrainTiles LOD geometry has an invalid height.");
   return value;
 }
@@ -26,6 +26,15 @@ export function levelHeight(
 export function interpolatedLevelHeight(
   level: ILevelGeometry,
   position: BufferAttribute,
+  x: number,
+  z: number,
+): number {
+  return sampledLevelHeight(level, position.array, x, z);
+}
+
+function sampledLevelHeight(
+  level: ILevelGeometry,
+  position: ArrayLike<number>,
   x: number,
   z: number,
 ): number {
@@ -46,9 +55,9 @@ export function interpolatedLevelHeight(
   return upper + (lower - upper) * rowMix;
 }
 
-export function interpolatedLevelNormal(
+function interpolatedLevelNormal(
   level: ILevelGeometry,
-  normal: BufferAttribute,
+  normal: ArrayLike<number>,
   x: number,
   z: number,
   target: Vector3,
@@ -79,22 +88,22 @@ export function interpolatedLevelNormal(
   return target
     .set(
       interpolate(
-        normal.getX(upperLeft),
-        normal.getX(upperRight),
-        normal.getX(lowerLeft),
-        normal.getX(lowerRight),
+        normal[upperLeft * 3] as number,
+        normal[upperRight * 3] as number,
+        normal[lowerLeft * 3] as number,
+        normal[lowerRight * 3] as number,
       ),
       interpolate(
-        normal.getY(upperLeft),
-        normal.getY(upperRight),
-        normal.getY(lowerLeft),
-        normal.getY(lowerRight),
+        normal[upperLeft * 3 + 1] as number,
+        normal[upperRight * 3 + 1] as number,
+        normal[lowerLeft * 3 + 1] as number,
+        normal[lowerRight * 3 + 1] as number,
       ),
       interpolate(
-        normal.getZ(upperLeft),
-        normal.getZ(upperRight),
-        normal.getZ(lowerLeft),
-        normal.getZ(lowerRight),
+        normal[upperLeft * 3 + 2] as number,
+        normal[upperRight * 3 + 2] as number,
+        normal[lowerLeft * 3 + 2] as number,
+        normal[lowerRight * 3 + 2] as number,
       ),
     )
     .normalize();
@@ -126,21 +135,22 @@ export function* buildLodMorphTargets(
       ({ attribute, version }, index) =>
         retained[index]?.attribute === attribute && retained[index]?.version === version,
     );
-  const position = finer.geometry.getAttribute("position");
-  const normal = finer.geometry.getAttribute("normal");
+  // Read each packed source once. Per-vertex attribute methods cross into the owned renderer.
+  const position = finer.geometry.getAttribute("position").array;
+  const normal = finer.geometry.getAttribute("normal").array;
   const positions: BufferAttribute[] = [];
   const normals: BufferAttribute[] = [];
   const coarseNormal = new Vector3();
   const last = finer.resolution - 1;
   for (const [target, coarser] of coarserLevels.entries()) {
     const deltaPosition = boundaryOnly
-      ? (finer.geometry.morphAttributes.position?.[target] as BufferAttribute).clone()
-      : new BufferAttribute(new Float32Array(position.count * 3), 3);
+      ? (finer.geometry.morphAttributes.position?.[target] as BufferAttribute).array.slice()
+      : new Float32Array(position.length);
     const deltaNormal = boundaryOnly
-      ? (finer.geometry.morphAttributes.normal?.[target] as BufferAttribute).clone()
-      : new BufferAttribute(new Float32Array(position.count * 3), 3);
-    const coarsePosition = coarser.geometry.getAttribute("position") as BufferAttribute;
-    const coarseNormals = coarser.geometry.getAttribute("normal") as BufferAttribute;
+      ? (finer.geometry.morphAttributes.normal?.[target] as BufferAttribute).array.slice()
+      : new Float32Array(position.length);
+    const coarsePosition = coarser.geometry.getAttribute("position").array;
+    const coarseNormals = coarser.geometry.getAttribute("normal").array;
     for (let row = 0; row <= last; row += 1) {
       // Mask changes only affect the perimeter when every source buffer is unchanged.
       const columnStep = boundaryOnly && row > 0 && row < last ? last : 1;
@@ -151,22 +161,20 @@ export function* buildLodMorphTargets(
           (row === last && sharedEdges & 2) ||
           (column === 0 && sharedEdges & 4) ||
           (column === last && sharedEdges & 8);
+        const offset = index * 3;
         if (pinned) {
-          deltaPosition.setY(index, 0);
-          deltaNormal.setXYZ(index, 0, 0, 0);
+          deltaPosition[offset + 1] = 0;
+          deltaNormal[offset] = 0;
+          deltaNormal[offset + 1] = 0;
+          deltaNormal[offset + 2] = 0;
         } else {
-          deltaPosition.setY(
-            index,
-            interpolatedLevelHeight(coarser, coarsePosition, column / last, row / last) -
-              position.getY(index),
-          );
+          deltaPosition[offset + 1] =
+            sampledLevelHeight(coarser, coarsePosition, column / last, row / last) -
+            (position[offset + 1] as number);
           interpolatedLevelNormal(coarser, coarseNormals, column / last, row / last, coarseNormal);
-          deltaNormal.setXYZ(
-            index,
-            coarseNormal.x - normal.getX(index),
-            coarseNormal.y - normal.getY(index),
-            coarseNormal.z - normal.getZ(index),
-          );
+          deltaNormal[offset] = coarseNormal.x - (normal[offset] as number);
+          deltaNormal[offset + 1] = coarseNormal.y - (normal[offset + 1] as number);
+          deltaNormal[offset + 2] = coarseNormal.z - (normal[offset + 2] as number);
         }
         if (chunked && (index + 1) % (CONSTRUCTION_CHUNK_SAMPLES / 2) === 0) yield;
       }
@@ -179,12 +187,10 @@ export function* buildLodMorphTargets(
     ];
     for (const [edgeIndex, edge] of edges.entries())
       for (let index = 0; index <= last; index += 1)
-        deltaPosition.setY(
-          finer.resolution ** 2 + edgeIndex * finer.resolution + index,
-          deltaPosition.getY(edge(index)),
-        );
-    positions.push(deltaPosition);
-    normals.push(deltaNormal);
+        deltaPosition[(finer.resolution ** 2 + edgeIndex * finer.resolution + index) * 3 + 1] =
+          deltaPosition[edge(index) * 3 + 1] as number;
+    positions.push(new BufferAttribute(deltaPosition, 3));
+    normals.push(new BufferAttribute(deltaNormal, 3));
   }
   finer.geometry.morphAttributes.position = positions;
   finer.geometry.morphAttributes.normal = normals;
@@ -243,8 +249,8 @@ export function updateLodTransitionGeometry(
   const fromIsFiner = finer === from;
   const position = finer.geometry.getAttribute("position");
   const normalAttribute = finer.geometry.getAttribute("normal");
-  const coarsePosition = coarser.geometry.getAttribute("position") as BufferAttribute;
-  const coarseNormalAttribute = coarser.geometry.getAttribute("normal") as BufferAttribute;
+  const coarsePosition = coarser.geometry.getAttribute("position").array;
+  const coarseNormalAttribute = coarser.geometry.getAttribute("normal").array;
   const minimumX = tile.field.origin.x - tile.field.width / 2;
   const minimumZ = tile.field.origin.z - tile.field.depth / 2;
   const cellWidth = tile.field.width / (finer.resolution - 1);
@@ -260,12 +266,7 @@ export function updateLodTransitionGeometry(
       const normalizedX = column / (finer.resolution - 1);
       const index = row * finer.resolution + column;
       const fineHeight = tile.field.heightAt(x, z);
-      const coarseHeight = interpolatedLevelHeight(
-        coarser,
-        coarsePosition,
-        normalizedX,
-        normalizedZ,
-      );
+      const coarseHeight = sampledLevelHeight(coarser, coarsePosition, normalizedX, normalizedZ);
       const startHeight = fromIsFiner ? fineHeight : coarseHeight;
       const endHeight = fromIsFiner ? coarseHeight : fineHeight;
       position.setY(index, startHeight + (endHeight - startHeight) * progress);
@@ -300,10 +301,10 @@ export function* surfaceHeightChunks(
   level: ILevelGeometry,
   chunked: boolean,
 ): Generator<void, Float32Array> {
-  const position = level.geometry.getAttribute("position");
+  const position = level.geometry.getAttribute("position").array;
   const heights = new Float32Array(level.resolution * level.resolution);
   for (let index = 0; index < heights.length; index += 1) {
-    heights[index] = position.getY(index);
+    heights[index] = position[index * 3 + 1] as number;
     if (chunked && (index + 1) % CONSTRUCTION_CHUNK_SAMPLES === 0) yield;
   }
   return heights;
@@ -343,7 +344,7 @@ export function* surfaceDeltaChunks(
   chunked: boolean,
 ): Generator<void, number> {
   const sampleCount = Math.max(resolution, level.resolution);
-  const position = level.geometry.getAttribute("position") as BufferAttribute;
+  const position = level.geometry.getAttribute("position").array;
   let maximum = 0;
   for (let row = 0; row < sampleCount; row += 1) {
     for (let column = 0; column < sampleCount; column += 1) {
@@ -353,7 +354,7 @@ export function* surfaceDeltaChunks(
         maximum,
         Math.abs(
           interpolatedSamplesHeight(samples, resolution, x, z) -
-            interpolatedLevelHeight(level, position, x, z),
+            sampledLevelHeight(level, position, x, z),
         ),
       );
       if (chunked && (row * sampleCount + column + 1) % CONSTRUCTION_CHUNK_SAMPLES === 0) yield;

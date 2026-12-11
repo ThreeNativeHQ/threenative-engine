@@ -75,22 +75,22 @@ private:
         Call call;
         void* context;
         uint32_t count;
-        uint64_t generation;
+        std::atomic<uint32_t> next{0};
+        std::atomic<uint32_t> busy{0};
+        std::exception_ptr failure{};
     };
     void run(uint32_t count, Call call, void* context);
-    void runItems(const Job& job);
+    void runItems(Job& job);
     void work();
+    /** The first queued job with an unclaimed item, or null. Called under mutex_. */
+    Job* claimable() const;
 
     std::vector<std::thread> threads_;
     std::mutex mutex_;
     std::condition_variable wake_;  // TN_WORKER_ONLY: workers park here; the caller only notifies
-    // The job in flight, or none: a worker joins it while it is here, and the caller clears it at the join.
-    std::vector<Job> pending_;
-    std::exception_ptr failure_;  // the job's first failed item, under mutex_; rethrown on the caller at the join
-    uint64_t generation_ = 0;
+    // Callers own their jobs until every worker that joined has finished.
+    std::vector<Job*> pending_;
     bool stopping_ = false;
-    std::atomic<uint32_t> next_{0};
-    std::atomic<uint32_t> busy_{0};
     inline static std::atomic<uint64_t> runs_{0}, items_{0};
     std::atomic<bool> running_{false};
     inline static thread_local bool inJob_ = false;

@@ -175,6 +175,9 @@ export function playtest<
         }),
       };
       const installation = installThreePlaytestBridge(bridgeOptions);
+      // The action names and the keys that press them, so `probe` and `explore` can drive every
+      // binding the game declared instead of guessing keys.
+      Object.assign(installation.bridge, { _inputBindings: () => ctx.input.bindings() });
       let clockDisposed = false;
       const clockControl = {
         _clockEpoch: 0,

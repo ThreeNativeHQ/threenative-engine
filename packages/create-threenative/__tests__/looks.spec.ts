@@ -459,6 +459,17 @@ describe("starter visual floor", () => {
     expect(play).not.toContain("sculpture");
   });
 
+  it("uses the current PCF shadow map in the kits that select PCF", async () => {
+    for (const kit of await readdir(templatesRoot, { withFileTypes: true })) {
+      if (!kit.isDirectory()) continue;
+      const lighting = await readFile(
+        path.join(templatesRoot, kit.name, "src/render/lighting.ts"),
+        "utf8",
+      );
+      expect(lighting, kit.name).not.toContain("PCFSoftShadowMap");
+    }
+  });
+
   it("should light silhouettes with a rim, not just a key", async () => {
     for (const root of [starter, minimal, platformer]) {
       const lighting = await readFile(path.join(root, "src/render/lighting.ts"), "utf8");
@@ -467,7 +478,7 @@ describe("starter visual floor", () => {
       // job the rim light was doing; `minimal` lights with its sky photograph instead of a rim.
       if (/scene\.environment\s*=/u.test(sky)) expect(sky).toContain("environmentIntensity");
       else expect(lighting).toContain("const rim = new DirectionalLight");
-      expect(lighting).toContain("PCFSoftShadowMap");
+      expect(lighting).toContain("PCFShadowMap");
       expect(lighting).toContain("normalBias");
     }
   });

@@ -1,4 +1,4 @@
-import { readPath, jsonEqual, textValue } from '../assertion-report.js';
+import { readPath, jsonEqual, textValue, stepExpectationPass } from '../assertion-report.js';
 // Extracted verbatim from assertion-evaluators.ts (PRD-182 Phase 2); do not edit semantics here.
 import type { IEvaluationContext } from "./context.js";
 import { classifyAdapter, type IAdapterClassification } from "./adapter-class.js";
@@ -77,14 +77,14 @@ export function emitPerfSignalsWorld(ctx: IEvaluationContext): void {
       });
     }
     if ((assertion.atSteps?.length ?? 0) > 0) {
+      const series = input.report.observations?.resourceSeries ?? [];
       const samples = assertion.atSteps!.map((expected) => {
-        const sample = (input.report.observations?.resourceSeries ?? []).find((candidate) => candidate.label === expected.label);
+        const index = series.findIndex((candidate) => candidate.label === expected.label);
+        const sample = series[index];
         const value = readPath(sample?.snapshots[assertion.id], assertion.path);
-        const pass = sample !== undefined
-          && (!Object.hasOwn(expected, "equals") || jsonEqual(value, expected.equals))
-          && (expected.lte === undefined || (typeof value === "number" && value <= expected.lte))
-          && (expected.textIncludes === undefined || String(textValue(value)).includes(expected.textIncludes));
-        return { expected, pass, value };
+        const previous = index > 0 ? { value: readPath(series[index - 1]!.snapshots[assertion.id], assertion.path) } : undefined;
+        const pass = sample !== undefined && stepExpectationPass(expected, value, previous);
+        return { expected, pass, value, ...(previous === undefined ? {} : { before: previous.value }) };
       });
       const pass = samples.every((sample) => sample.pass);
       assertions.push({ details: { samples }, id: `resource.${assertion.id}.${assertion.path ?? "value"}.atSteps`, pass });

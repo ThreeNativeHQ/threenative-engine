@@ -19,7 +19,11 @@ import {
   validateExposureSettings,
 } from "./exposure-settings.js";
 
-import { rendererEnvironmentBake, rendererFrameGateSkips } from "../renderer.js";
+import {
+  rendererEnvironmentBake,
+  rendererFrameGateSkips,
+  rendererStartupMeterReady,
+} from "../renderer.js";
 import {
   type ColourTexture,
   type Decode,
@@ -179,7 +183,8 @@ export class AutoExposureNode extends Node<"float"> {
     // and then adapts down at the authored rate. A bake draw presents nothing; the first presented
     // frame adopts its measured target, as Unreal forces it on a view's first frame (UE 5.8.3:
     // Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessEyeAdaptation.cpp:723).
-    if (rendererEnvironmentBake(renderer)) return;
+    // The first held draw can still carry the pre-shadow colour. Seed from the next submitted world.
+    if (rendererEnvironmentBake(renderer) || !rendererStartupMeterReady(renderer)) return;
     renderer.getDrawingBufferSize(this.#size);
     // Level 0 meters 4x4 pixels, level 1 averages 16x16. The histogram gathers level 1.
     const sizes = exposureReductionSizes(this.#size.x, this.#size.y).slice(0, 2);

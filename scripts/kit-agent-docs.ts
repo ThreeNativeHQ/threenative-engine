@@ -119,7 +119,7 @@ export async function kitFragments(templateDirectory: string): Promise<Map<strin
     "kit-files",
     [
       `Source in \`src/\`: ${source}.`,
-      `${scenarios} scenarios in \`playtests/\`; \`playtests/survives.playtest.json\` is the smoke proof.`,
+      `${scenarios} scenarios in \`playtests/\`; \`playtests/survives.playtest.json\` and \`playtests/checkpoint-smoke.playtest.json\` are the smoke proofs.`,
       ...(existsSync(path.join(templateDirectory, "src", "render", "exposure.ts"))
         ? [`Exposure policy: \`src/render/exposure.ts\` (\`${REFERENCE_PREFIX}auto-exposure.md\`).`]
         : []),

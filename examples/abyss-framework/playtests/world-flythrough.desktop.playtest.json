@@ -23,8 +23,9 @@
         "component": "residentCells",
         "entity": "world",
         "gte": 1,
-        "changed": true,
-        "allowTrivial": "Residency is already nonzero after warm-up; the load-bearing half is that the count changed as the camera crossed cell boundaries."
+        "lte": 6,
+        "atSteps": [{ "label": "cross-d", "gte": 9 }],
+        "allowTrivial": "The interior ring reaches at least nine cells. At the off-map endpoint it must evict enough cells to leave at most six."
       },
       {
         "component": "maxResidentCells",

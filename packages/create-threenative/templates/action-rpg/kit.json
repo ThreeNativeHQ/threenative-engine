@@ -12,5 +12,6 @@
     "gothic-ii",
     "gothic 2"
   ],
-  "kit": true
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

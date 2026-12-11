@@ -11,23 +11,23 @@ targets could not be built and are named below.
 | `src/audio/` | 1467 | 1300 | 88.62% |
 | `src/canvas/` | 1335 | 1113 | 83.37% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 50569 | 42625 | 84.29% |
+| `src/engine/` | 52714 | 43618 | 82.74% |
 | `src/fs/` | 235 | 189 | 80.43% |
 | `src/http/` | 410 | 377 | 91.95% |
 | `src/js/` | 2838 | 2230 | 78.58% |
-| `src/platform/` | 1541 | 1069 | 69.37% |
+| `src/platform/` | 1617 | 1094 | 67.66% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2441 | 1870 | 76.61% |
+| `src/runtime.cpp` | 2449 | 1877 | 76.64% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 254 | 210 | 82.68% |
-| `src/webgpu/` | 10055 | 7736 | 76.94% |
+| `src/webgpu/` | 10057 | 7725 | 76.81% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **75955** | **62523** | **82.32%** |
+| **TOTAL** | **78186** | **63537** | **81.26%** |
 
-Source digest: `sha256:a127011a45cb1bcce07c1da830f1d47e36f4cebe2bd5acb8b2883ab5c52cd5a0`
+Source digest: `sha256:7d85f286e588ec7e2a5460884b202d4b52f953bc669e3d2aa647820a2a630ead`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -70,6 +70,7 @@ change requires this opt-in command to refresh the record.
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`
 - `src/platform/android_main.cpp`
+- `src/platform/desktop_telemetry.cpp`
 - `src/platform/ps4_main.cpp`
 - `src/platform/surface_android.cpp`
 - `src/platform/surface_metal.mm`

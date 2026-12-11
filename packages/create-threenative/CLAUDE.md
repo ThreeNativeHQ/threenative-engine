@@ -87,7 +87,7 @@ owner-only, `--no-browser`), `logout` (revokes it on the site), `inspect` (a GLB
 `dist/` to Studio, prints the share link last; `.threenative/share.json` keeps the link; `--target desktop --shot <png>` pushes source to the store with a checked `tn-store` and prints the store page last; `.threenative/store.json` keeps the game id). `__tests__/cli.spec.ts`
 derives the list from the real executable. A new command borrows an established CLI's name, never a new word.
 The scaffolder itself takes a target directory plus `inspect <file.glb> [--json]`; its flags stay
-boring: `--template`, `--no-install`, `--minimal` (keeps only `playtests/survives.playtest.json` of the kit's demo playtests), and the `--*-package` overrides CI uses to test against
+boring: `--template`, `--no-install`, `--minimal` (keeps only `playtests/survives.playtest.json` and `playtests/checkpoint-smoke.playtest.json` of the kit's demo playtests), and the `--*-package` overrides CI uses to test against
 local tarballs. `pnpm dev` inside a generated project is a package script, never a CLI command.
 
 The MCP servers reach a generated project through the configs installing `@threenative/core`

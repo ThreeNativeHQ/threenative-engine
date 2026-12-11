@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { renderNotices } from "../../packages/core/scripts/build-zero-build.mjs";
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import {
   type IPublishPackage,
@@ -12,12 +14,14 @@ import {
   type RegistryLookup,
   type TarballReader,
   checkPublishState,
+  engineFolderPackFindings,
   gitSourceCommits,
   missingPackageReadmes,
   missingPackedFiles,
   pnpmPackReader,
   prebuiltReleaseCensus,
   publishSet,
+  readPackageTree,
   relativeSpecifiers,
   satisfiesRange,
   staleInternalPeerRanges,
@@ -25,15 +29,33 @@ import {
   unresolvableTarballImports,
   unresolvedTarballSpecifiers,
   unresolvedTemplateSpecifiers,
+  zeroBuildPackFindings,
 } from "../check-publish-state.js";
 
 const roots: string[] = [];
 
 /** A tarball that ships nothing but a clean manifest, so the fixture's other gates stay in view. */
-const cleanTarballs: TarballReader = (item) => ({
-  entries: ["package.json"],
-  text: new Map([["package.json", JSON.stringify({ name: item.name, version: item.version })]]),
+/** The threenative tarball carries a verified Zero Build (`zeroBuildPackFindings`). */
+const ZERO_BUILD = "export const _tnPmremSwaps = 1;\n";
+const zeroBuildFiles = (version: string): Record<string, string> => ({
+  "dist/threenative.mjs": ZERO_BUILD,
+  "dist/manifest.json": JSON.stringify({
+    version,
+    threePatched: true,
+    files: [
+      {
+        path: "threenative.mjs",
+        bytes: ZERO_BUILD.length,
+        sha256: createHash("sha256").update(ZERO_BUILD).digest("hex"),
+      },
+    ],
+  }),
 });
+const cleanTarballs: TarballReader = (item) =>
+  tarball({
+    "package.json": JSON.stringify({ name: item.name, version: item.version }),
+    ...(item.name === "threenative" ? zeroBuildFiles(item.version) : {}),
+  });
 
 function tarball(files: Record<string, string>): ITarballContents {
   return { entries: Object.keys(files).sort(), text: new Map(Object.entries(files)) };
@@ -857,4 +879,107 @@ describe("acknowledging a missing prebuilt release", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe("blocked");
   });
+});
+
+// npm-dry-run on #882 refused the real threenative tarball: the packed-tree reader read only
+// scripts and JSON, so dist/THIRD-PARTY-NOTICES.txt looked missing to zeroBuildPackFindings.
+describe("readPackageTree", () => {
+  it("reads the notices text and scans only scripts for imports", async () => {
+    const root = await makeTempDir("threenative-packed-tree-");
+    write(root, "dist/THIRD-PARTY-NOTICES.txt", "import x from './absent.js'\n");
+    write(root, "README.md", "# readme\n");
+    const contents = readPackageTree(root);
+    expect(contents.text.get("dist/THIRD-PARTY-NOTICES.txt")).toContain("absent");
+    expect(contents.text.has("README.md")).toBe(false);
+    const item = { ...PACKED, name: "threenative" };
+    expect(await unresolvableTarballImports(item, contents)).toEqual([]);
+  });
+
+  const built = path.resolve(__dirname, "../../packages/threenative");
+  it.skipIf(!fs.existsSync(path.join(built, "dist/THIRD-PARTY-NOTICES.txt")))(
+    "passes the real built threenative package through the packed-tree reader",
+    async () => {
+      const root = await makeTempDir("threenative-packed-real-");
+      for (const file of [
+        "package.json",
+        "dist/threenative.mjs",
+        "dist/manifest.json",
+        "dist/THIRD-PARTY-NOTICES.txt",
+      ])
+        write(root, file, fs.readFileSync(path.join(built, file), "utf8"));
+      const version = JSON.parse(fs.readFileSync(path.join(built, "package.json"), "utf8")).version;
+      const item = { ...PACKED, name: "threenative", version };
+      expect(zeroBuildPackFindings(item, readPackageTree(root))).toEqual([]);
+    },
+  );
+});
+
+// PRD-967: the threenative tarball also carries the full-engine folder, whole and attributed.
+describe("engineFolderPackFindings", () => {
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const three = { name: "three", version: "0.187.0", license: "MIT", licenseFiles: ["LICENSE"] };
+  const threeText = "Copyright © three.js authors\nMIT";
+  const notices = renderNotices("0.3.38", [{ ...three, text: threeText }], ["engine folder"]);
+  const text: Record<string, string> = {
+    "dist/engine/three.mjs": "export const REVISION = '187';\n",
+    "dist/engine/importmap.json": JSON.stringify({ imports: { three: "./three.mjs" } }),
+    "dist/engine/THIRD-PARTY-NOTICES.txt": notices,
+  };
+  const folder = (version = "0.3.38") => {
+    const files = [
+      ...Object.entries(text).map(([file, body]) => ({
+        path: file.slice("dist/engine/".length),
+        bytes: Buffer.byteLength(body),
+        sha256: sha(body),
+      })),
+      { path: "a/engine-x.wasm", bytes: 10, sha256: "0".repeat(64) },
+    ];
+    return {
+      ...text,
+      "dist/engine/a/engine-x.wasm": "<binary>",
+      "dist/engine/manifest.json": JSON.stringify({
+        version,
+        three: three.version,
+        files,
+        thirdParty: [{ ...three, sha256: sha(threeText) }],
+      }),
+    };
+  };
+  const item = { ...PACKED, name: "threenative", version: "0.3.38" };
+  const contents = (files: Record<string, string>): ITarballContents => ({
+    entries: Object.keys(files).sort(),
+    text: new Map(Object.entries(files).filter(([file]) => !file.endsWith(".wasm"))),
+  });
+  const details = (files: Record<string, string>) =>
+    engineFolderPackFindings(item, contents(files))
+      .map((finding) => finding.detail)
+      .join("\n");
+
+  it("accepts a whole, attributed folder", () =>
+    expect(engineFolderPackFindings(item, contents(folder()))).toEqual([]));
+
+  it.each([
+    ["no folder", {}, /dist\/engine\/manifest.json is not in the tarball/u],
+    ["a stale manifest", folder("0.3.37"), /manifest says 0.3.37, the package 0.3.38/u],
+    [
+      "a missing Wasm",
+      (({ "dist/engine/a/engine-x.wasm": _, ...rest }) => rest)(folder()),
+      /a\/engine-x.wasm is listed but not packed/u,
+    ],
+    [
+      "a changed entry",
+      { ...folder(), "dist/engine/three.mjs": "export const REVISION = '999';\n" },
+      /three.mjs is not the file the manifest lists/u,
+    ],
+    [
+      "an unlisted file",
+      { ...folder(), "dist/engine/a/stray.wasm": "<binary>" },
+      /a\/stray.wasm is packed but not listed/u,
+    ],
+    [
+      "notices without three",
+      { ...folder(), "dist/engine/THIRD-PARTY-NOTICES.txt": "Third-party notices\n" },
+      /THIRD-PARTY-NOTICES/u,
+    ],
+  ])("refuses %s", (_name, files, problem) => expect(details(files)).toMatch(problem));
 });

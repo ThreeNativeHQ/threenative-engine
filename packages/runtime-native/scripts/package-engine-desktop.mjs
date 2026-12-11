@@ -129,7 +129,7 @@ export async function packageEngineDesktop(
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output, { recursive: true });
   const outfile = join(output, "game.js");
-  const bundled = await bundle({ entry, outfile, gameName, engine });
+  const bundled = await bundle({ entry, outfile, gameName, engine, production: true });
   await cook({ project, outfile });
   copyFileSync(player, join(output, PLAYER));
   chmodSync(join(output, PLAYER), 0o755);

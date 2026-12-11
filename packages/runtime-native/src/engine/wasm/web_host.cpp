@@ -34,12 +34,15 @@
 #include <set>
 #if TN_WEB_GLTF
 #include "engine/assets/gltf/loader.h"
+#include "engine/foundation/job_pool.h"
 #endif
 
 #include <emscripten/emscripten.h>
 #include <emscripten/console.h>
 
 #ifdef __EMSCRIPTEN_PTHREADS__
+#include <emscripten/threading.h>
+
 // A thread that grows the heap refreshes only its own JS views. The loader thread grows it while the
 // main thread draws, and the facade reads the main thread's HEAPU8, so the main thread refreshes its
 // views when a load ends and once per frame; one length compare when nothing grew.
@@ -71,7 +74,7 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 13;
+constexpr uint32_t kWebHostAbi = 15;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -144,7 +147,12 @@ int refuse(const std::string& message) {
     // Once per distinct refusal, on the console as a frame's refused program is: the throw each call raises
     // reaches the page's caller, which may catch it.
     static std::set<std::string> reported;
-    if (reported.insert(message).second) std::fprintf(stderr, "TN_RENDERER: %s\n", message.c_str());
+    if (reported.insert(message).second) {
+        if (message.starts_with("TN_NATIVE_MATERIAL_APPROXIMATED "))
+            emscripten_console_warn(("TN_RENDERER: " + message).c_str());
+        else
+            std::fprintf(stderr, "TN_RENDERER: %s\n", message.c_str());
+    }
     return 1;
 }
 
@@ -280,7 +288,10 @@ void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringV
         events.post([message = text(message)] { fail("TN_WASM_DEVICE_ERROR: " + message); });
     };
     desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
-    desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView message, void*, void*) {
+    desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
+        // The page's own pagehide destroys the device (browser-renderer.ts): that is not a loss, as the
+        // desktop host already rules (webgpu/context.cpp). Any other reason still fails the host (PRD-966).
+        if (reason == WGPUDeviceLostReason_Destroyed) return;
         events.post([message = text(message)] { fail("TN_WASM_DEVICE_LOST: " + message); });
     };
     wgpuAdapterRequestDevice(adapter, &desc, callback);
@@ -397,6 +408,7 @@ extern "C" void tnw_web_set_presentation_hold(int held) {
     // while the cover held, the forest's frame before the reveal compiled them in a row: 1368 ms of plan, then 2.5 s of
     // GPU wait. Async compiles run in parallel in Chrome's GPU process; field 72 keeps the cover up until they land.
     if ((held || presentationHeld) && renderer) renderer->deferUncompiledDraws(true);
+    if (presentationHeld != (held != 0)) firstPresentedSerial = 0;
     if (renderer) renderer->setPresentationRevealed(held == 0);
     presentationHeld = held != 0;
 }
@@ -426,8 +438,22 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     WGPUTextureView view = nullptr;
     const auto acquire = [&]() -> WGPUTextureView {
         wgpuSurfaceGetCurrentTexture(surface, &frame);
+        if (!wgpuSurfaceTextureStatusIsSuccess(frame.status)) {
+            if (frame.texture) wgpuTextureRelease(frame.texture);
+            frame.texture = nullptr;
+            if (wgpuSurfaceTextureStatusNeedsReconfigure(frame.status) ||
+                frame.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
+                configureWebSurface();
+                return nullptr;
+            }
+            if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) return nullptr;
+            throw std::runtime_error("TN_WASM_SURFACE: canvas acquisition failed (status " +
+                                     std::to_string(frame.status) + ")");
+        }
         if (frame.texture == nullptr) throw std::runtime_error("TN_WASM_SURFACE: no canvas texture");
-        return view = wgpuTextureCreateView(frame.texture, nullptr);
+        view = wgpuTextureCreateView(frame.texture, nullptr);
+        if (view == nullptr) throw std::runtime_error("TN_WASM_SURFACE: no canvas texture view");
+        return view;
     };
     {
         const HostMeter computeMeter(hostComputeMs, !overlay);
@@ -512,7 +538,7 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     }
     const HostMeter diagnosticsMeter(hostTailMs, !overlay);  // the gate's note and the diagnostics below, to the return
     frameGate.submitted(renderer->gpu().submittedSerial(), emscripten_get_now());
-    if (presentedWorld && firstPresentedSerial == 0) firstPresentedSerial = renderer->gpu().submittedSerial();
+    if (presentedWorld && view && firstPresentedSerial == 0) firstPresentedSerial = renderer->gpu().submittedSerial();
     // A refused program or skipped draw, as the V8 player prints it: once each, as a console error,
     // so a page that draws less than its scene says why. TN_POST_NORMAL_SKIPPED is a note, not a fault (the
     // post pass reads a depth-derived normal there), and so is TN_TRAA_VELOCITY_SKIPPED (the draw moves with
@@ -535,7 +561,8 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
     // the refusal once, as refuse() does, and answers 0, so the page counts the frame and its bake check runs. Answering
     // 1 threw from every frame the mesh stayed in, and a warm-up waiting on the bake waited out its timeout (PRD-895).
     const RenderDatabase& drawn = overlay ? overlayDatabase : database;
-    if (!drawn.diagnostics().empty()) refuse(drawn.diagnostics().front());
+    // Every one is named: a later refusal (a failed onBeforeRender behind a refused mesh) stayed silent behind the first.
+    for (const std::string& diagnostic : drawn.diagnostics()) refuse(diagnostic);
     return 0;
 }
 
@@ -566,6 +593,8 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
         // A batched target draw would leave the bake's submission waiting: its work-done never arrives and no later
         // step can observe the packet completing.
         GpuResources::flushSubmits();
+        // The bake skipped what it refuses by name: each named once, as a frame names it, and the bake goes on.
+        for (const std::string& diagnostic : environmentDatabase.diagnostics()) refuse(diagnostic);
         return ready ? 1 : 0;
     } catch (const std::exception& error) {
         // A content refusal (a background this engine cannot draw, a material it refuses) fails this call and keeps
@@ -612,6 +641,7 @@ extern "C" uint32_t tnw_web_compile_async(const tn_handle_t* rootHandle, const t
         compiling.shadowMapEnabled = shadowMap;
         compiling.shadowMapType = shadowMapType;
         compilations[nextCompilation] = compiling.compileAsync(*renderer, *root, *camera, scene, surfaceFormat);
+        for (const std::string& diagnostic : compiling.diagnostics()) refuse(diagnostic);
     } catch (const std::exception& error) {
         refuse(std::string("TN_WASM_COMPILE: ") + error.what());
         return 0;
@@ -696,32 +726,75 @@ extern "C" int tnw_web_clear_target(const tn_handle_t* targetHandle, double r, d
 }
 
 namespace {
-/** readRenderTargetPixelsAsync's pending reads by id: RGBA16Float rows once delivered. */
-struct TargetRead {
-    int status = 0;  // 0 pending, 1 delivered, -1 failed
+struct PendingRead {
+    int status = 0;  // 0 pending, 1 delivered, -1 failed, -2 map aborted (targets only)
     std::vector<uint8_t> bytes;
+};
+
+/** readRenderTargetPixelsAsync's pending reads by id: RGBA16Float rows once delivered. */
+struct TargetRead : PendingRead {
+    std::string error;
+    std::shared_ptr<void> gpu;
 };
 std::map<uint32_t, TargetRead> targetReads;
 uint32_t nextTargetRead = 0;
+
+const char* gpuStatusName(GpuStatus status) {
+    switch (status) {
+        case GpuStatus::Ok: return "Ok";
+        case GpuStatus::InvalidHandle: return "InvalidHandle";
+        case GpuStatus::StaleGeneration: return "StaleGeneration";
+        case GpuStatus::WrongType: return "WrongType";
+        case GpuStatus::OutOfRange: return "OutOfRange";
+        case GpuStatus::DeviceError: return "DeviceError";
+        case GpuStatus::Pending: return "Pending";
+    }
+    return "Unknown";
+}
+
+std::string targetReadError(GpuReadStatus status) {
+    std::string reason = std::string("TN_WASM_READ_TARGET: GpuStatus::") + gpuStatusName(status);
+    switch (status.map) {
+        case WGPUMapAsyncStatus_Success: break;
+        case WGPUMapAsyncStatus_CallbackCancelled: reason += ": WGPUMapAsyncStatus_CallbackCancelled"; break;
+        case WGPUMapAsyncStatus_Error: reason += ": WGPUMapAsyncStatus_Error"; break;
+        case WGPUMapAsyncStatus_Aborted: reason += ": WGPUMapAsyncStatus_Aborted"; break;
+        default: reason += ": WGPUMapAsyncStatus(" + std::to_string(status.map) + ")"; break;
+    }
+    if (!status.message.empty()) reason += ": " + status.message;
+    return reason;
+}
+
+void finishTargetRead(uint32_t id, GpuReadStatus status, std::vector<uint8_t> bytes) {
+    auto found = targetReads.find(id);
+    if (found == targetReads.end()) return;
+    auto& read = found->second;
+    if (status == GpuStatus::Ok) {
+        read.status = 1;
+        read.bytes = std::move(bytes);
+    } else {
+        read.status = status.map == WGPUMapAsyncStatus_Aborted ? -2 : -1;
+        read.error = targetReadError(std::move(status));
+    }
+}
 }  // namespace
 
 /** Starts reading [x, y, w, h] of the target's last render; returns its id, or 0 (tnw_web_error says why). */
 extern "C" uint32_t tnw_web_read_target(const tn_handle_t* targetHandle, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (state != Ready || !renderer) return refuse("TN_WASM_READ_TARGET: device not ready"), 0;
     auto* target = objectAs<RenderTarget>(targetHandle, "RenderTarget");
-    if (target == nullptr) return fail("TN_WASM_READ_TARGET: not a RenderTarget"), 0;
+    if (target == nullptr) return refuse("TN_WASM_READ_TARGET: not a RenderTarget"), 0;
     flushCompute();
     const uint32_t id = ++nextTargetRead;
-    targetReads[id] = {};
-    const GpuStatus started = readRenderTarget(*target, x, y, w, h, [id](GpuStatus status, std::vector<uint8_t> bytes) {
-        auto found = targetReads.find(id);
-        if (found == targetReads.end()) return;
-        found->second.status = status == GpuStatus::Ok ? 1 : -1;
-        found->second.bytes = std::move(bytes);
-    });
+    // Keep the target's GPU table alive while this read is pending, even when disposal replaces it.
+    targetReads[id].gpu = target->gpu;
+    const GpuStatus started = readRenderTarget(*target, x, y, w, h,
+        [id](GpuReadStatus status, std::vector<uint8_t> bytes) {
+            finishTargetRead(id, std::move(status), std::move(bytes));
+        });
     if (started != GpuStatus::Ok) {
         targetReads.erase(id);
-        return fail(started == GpuStatus::InvalidHandle ? "TN_WASM_READ_TARGET: the target never rendered"
-                                                        : "TN_WASM_READ_TARGET: region outside the target"), 0;
+        return refuse(targetReadError(started)), 0;
     }
     return id;
 }
@@ -794,11 +867,8 @@ extern "C" uint32_t tnw_web_read_mrt(const char* name, uint32_t x, uint32_t y, u
     const uint32_t id = ++nextTargetRead;
     targetReads[id] = {};
     const GpuStatus started = renderer->readMrtPixels(name ? name : "", x, y, w, h,
-        [id](GpuStatus status, std::vector<uint8_t> bytes) {
-            auto found = targetReads.find(id);
-            if (found == targetReads.end()) return;
-            found->second.status = status == GpuStatus::Ok ? 1 : -1;
-            found->second.bytes = std::move(bytes);
+        [id](GpuReadStatus status, std::vector<uint8_t> bytes) {
+            finishTargetRead(id, std::move(status), std::move(bytes));
         });
     if (started != GpuStatus::Ok) {
         targetReads.erase(id);
@@ -830,13 +900,18 @@ extern "C" double tnw_web_device_limit(int field) {
  * false answer silently costs MSAA and switches three's depth-texture, MRT-blending and texture paths.
  * Answer about the device, not about the header: compatibility mode is a level a caller opts into, this
  * host never requests one, so every device it creates is a core device (webgpu/bindings.cpp answers the
- * native shim the same way). Any other number names no feature and answers 0.
+ * native shim the same way). 2 = `texture-compression-etc2`, answered for what the engine uploads rather
+ * than for the device: 1 only when its block target is ETC2 RGBA (no BC on the device, as on an ARM GPU), so
+ * KTX2Loader transcodes to blocks the engine takes (three's RGB_ETC2 for an opaque file, uploaded in its own
+ * 8-byte blocks, or RGBA_ETC2_EAC), and a BC device keeps BC7. Any other number names no
+ * feature and answers 0.
  */
 extern "C" int tnw_web_device_feature(int which) {
     if (!renderer) return 0;
     switch (which) {
         case 0: return 1;
         case 1: return renderer->deviceHasFeature(WGPUFeatureName_IndirectFirstInstance) ? 1 : 0;
+        case 2: return compressedTextureTarget().load() == kTextureETC2RGBAFormat ? 1 : 0;
         default: return 0;
     }
 }
@@ -868,14 +943,30 @@ extern "C" int32_t tnw_web_capture_face(const tn_handle_t* rootHandle, double x,
     }
 }
 
-/** The read's state (0 pending, 1 delivered, -1 failed); delivered bytes are copied to `out` and the read ends. */
+/** Read state (0 pending, 1 delivered, -1 failed, -2 map aborted); tnw_web_error names the failed read. */
 extern "C" int tnw_web_read_target_take(uint32_t id, uint8_t* out, uint32_t capacity) {
     auto found = targetReads.find(id);
-    if (found == targetReads.end()) return -1;
-    const int status = found->second.status;
-    if (status == 1 && (out == nullptr || capacity < found->second.bytes.size())) return -1;
-    if (status == 1) std::memcpy(out, found->second.bytes.data(), found->second.bytes.size());
-    if (status != 0) targetReads.erase(found);
+    if (found == targetReads.end()) {
+        if (state != Failed) failure = "TN_WASM_READ_TARGET: unknown read id";
+        return -1;
+    }
+    auto& read = found->second;
+    if (read.status == 0) {
+        if (state != Failed) return 0;
+        targetReads.erase(found);
+        return -1;
+    }
+    const int status = read.status;
+    if (status == 1 && (out == nullptr || capacity < read.bytes.size())) {
+        if (state != Failed) failure = "TN_WASM_READ_TARGET: output buffer is too small";
+        return -1;
+    }
+    if (status == 1) std::memcpy(out, read.bytes.data(), read.bytes.size());
+    if (status < 0 && state != Failed) {
+        // Publish the reason at take, so an intervening frame or another read cannot replace it.
+        failure = read.error.empty() ? "TN_WASM_READ_TARGET: the read failed" : std::move(read.error);
+    }
+    targetReads.erase(found);
     return status;
 }
 
@@ -903,7 +994,7 @@ extern "C" void tnw_web_compute_flush() {
 
 namespace {
 /** getArrayBufferAsync's pending reads by id: the storage buffer's bytes once delivered. */
-std::map<uint32_t, TargetRead> storageReads;
+std::map<uint32_t, PendingRead> storageReads;
 uint32_t nextStorageRead = 0;
 
 std::shared_ptr<BufferAttribute> attributeOf(const tn_handle_t* handle) {
@@ -1014,14 +1105,24 @@ namespace {
 std::string loadFailure;  // why the last tnw_web_load_gltf refused; never fails the host itself
 // The files a model names by relative uri (shared images the cook writes beside it), put there by the
 // page before the load, since the host reads no files of its own.
-std::map<std::string, std::vector<uint8_t>> modelFiles;
+struct GltfFile {
+    std::vector<uint8_t> bytes;
+    std::shared_ptr<TextureSource> resident;
+    bool immutable = false;
+};
+using GltfFiles = std::map<std::string, GltfFile>;
+GltfFiles modelFiles;
 
 #if TN_WEB_GLTF
-gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const std::map<std::string, std::vector<uint8_t>>& files) {
+gltf::LoadResult loadModel(std::span<const uint8_t> bytes, const GltfFiles& files) {
     gltf::LoadOptions options;
     options.readUri = [&files](const std::string& uri) -> std::span<const uint8_t> {
         const auto found = files.find(uri);
-        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second);
+        return found == files.end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(found->second.bytes);
+    };
+    options.immutableUri = [&files](const std::string& uri) {
+        const auto found = files.find(uri);
+        return found != files.end() && found->second.immutable;
     };
     try {
         return gltf::load(bytes, options);
@@ -1071,9 +1172,9 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
  */
 struct GltfJob {
     std::vector<uint8_t> bytes;
-    std::map<std::string, std::vector<uint8_t>> files;
+    GltfFiles files;
     gltf::LoadResult result;
-    std::atomic<bool> done{false};
+    std::atomic<uint32_t> done{0};
 };
 std::map<uint32_t, std::shared_ptr<GltfJob>> gltfJobs;  // main thread only
 uint32_t lastGltfJob = 0;
@@ -1082,25 +1183,26 @@ void runGltfJob(GltfJob& job) {
     job.result = loadModel(job.bytes, job.files);
     job.bytes = {};
     job.files = {};
-    job.done.store(true, std::memory_order_release);
+    job.done.store(1, std::memory_order_release);
+#ifdef __EMSCRIPTEN_PTHREADS__
+    emscripten_futex_wake(&job.done, 1);
+#endif
 }
 
 #ifdef __EMSCRIPTEN_PTHREADS__
-// One loader thread, models in order: a model's own image decodes already fan out over the JobPool,
-// and a second loader would only split those workers. Started on the first load, never joined.
-struct GltfLoaderThread {
+// Bounded model jobs. A model can use the shared fork-join pool; another caller runs its items inline.
+struct GltfLoaderPool {
     std::mutex mutex_;
     std::condition_variable work_;  // TN_WORKER_ONLY: the loader parks here; the main thread only notifies
     std::deque<std::shared_ptr<GltfJob>> pending_;
-    bool stopping_ = false;  // never set: the loader lives as long as the page
+    unsigned workers_ = 0;
 
     void run() {
         for (;;) {
             std::shared_ptr<GltfJob> next;
             {
                 std::unique_lock lock(mutex_);
-                work_.wait(lock, [this] { return stopping_ || !pending_.empty(); }); // TN_WORKER_ONLY: the glTF loader thread's own entry; begin only notifies.
-                if (pending_.empty()) return;
+                work_.wait(lock, [this] { return !pending_.empty(); });  // TN_WORKER_ONLY: a loader thread entry; begin only notifies.
                 next = std::move(pending_.front());
                 pending_.pop_front();
             }
@@ -1110,11 +1212,25 @@ struct GltfLoaderThread {
 };
 
 void queueGltfJob(std::shared_ptr<GltfJob> job) {
-    static GltfLoaderThread* const loader = [] {
-        auto* thread = new GltfLoaderThread();  // never freed: the detached loader outlives every static
-        std::thread([thread] { thread->run(); }).detach();
-        return thread;
+    static GltfLoaderPool* const loader = [] {
+        // Initialize the shared pool on its owner before model threads can ask for it concurrently.
+        (void)JobPool::shared();
+        auto* pool = new GltfLoaderPool();
+        const unsigned count = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+        for (unsigned i = 0; i < count; ++i) {
+            try {
+                std::thread([pool] { pool->run(); }).detach();
+                ++pool->workers_;
+            } catch (const std::system_error&) {
+                break;
+            }
+        }
+        return pool;
     }();
+    if (loader->workers_ == 0) {
+        runGltfJob(*job);
+        return;
+    }
     {
         std::lock_guard lock(loader->mutex_);
         loader->pending_.push_back(std::move(job));
@@ -1129,10 +1245,28 @@ void queueGltfJob(std::shared_ptr<GltfJob> job) { runGltfJob(*job); }
 }
 
 /** Keeps one file for the next tnw_web_load_gltf calls, by the uri the model names it with. */
-extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size) {
+extern "C" int tnw_web_gltf_file(const char* uri, const uint8_t* bytes, uint32_t size, uint32_t immutable) {
     if (!uri || (!bytes && size)) return 1;
-    modelFiles[uri].assign(bytes, bytes + size);
+    GltfFile file;
+    file.immutable = immutable != 0;
+    if (size != 0) file.bytes.assign(bytes, bytes + size);
+#if TN_WEB_GLTF
+    if (size == 0 && file.immutable) {
+        file.resident = gltf::findCookedImage(uri);
+        if (!file.resident) return 2;
+    }
+#endif
+    modelFiles[uri] = std::move(file);
     return 0;
+}
+
+extern "C" int tnw_web_has_decoded_image(const char* uri) {
+#if TN_WEB_GLTF
+    return uri && gltf::findCookedImage(uri) ? 1 : 0;
+#else
+    (void)uri;
+    return 0;
+#endif
 }
 
 /** Drops every file tnw_web_gltf_file kept. */
@@ -1169,7 +1303,7 @@ static int unknownFrameField = 0;
 
 /**
  * tnw_web_load_gltf off the main thread: copies `bytes`, takes every file tnw_web_gltf_file kept, and
- * returns a ticket (0 on bad arguments or a build without cgltf). Poll tnw_web_load_gltf_done, then
+ * returns a ticket (0 on bad arguments or a build without cgltf). Wait for its completion word, then
  * tnw_web_load_gltf_finish shares the model into a context.
  */
 extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size) {
@@ -1184,6 +1318,18 @@ extern "C" uint32_t tnw_web_load_gltf_begin(const uint8_t* bytes, uint32_t size)
 #else
     (void)bytes; (void)size;
     return 0;
+#endif
+}
+
+/** The facade waits on this word with Atomics.waitAsync. It stays live until finish takes the ticket. */
+extern "C" uint32_t* tnw_web_load_gltf_completion(uint32_t ticket) {
+#if TN_WEB_GLTF
+    static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t));
+    const auto found = gltfJobs.find(ticket);
+    return found == gltfJobs.end() ? nullptr : reinterpret_cast<uint32_t*>(&found->second->done);
+#else
+    (void)ticket;
+    return nullptr;
 #endif
 }
 
@@ -1219,6 +1365,10 @@ extern "C" int tnw_web_load_gltf_finish(tn_context_t* context, uint32_t ticket, 
     loadFailure = "TN_WASM_GLTF_UNAVAILABLE: this web engine was built without cgltf";
     return 1;
 #endif
+}
+
+extern "C" double tnw_web_staged_draw_frame(double scene, double camera, double object) {
+    return renderer ? double(renderer->stagedDrawFrame(scene, camera, object)) : 0;
 }
 
 /**
@@ -1273,6 +1423,8 @@ extern "C" double tnw_web_frame(int field) {
         case TN_WEB_FRAME_GPU_SAMPLES: return double(renderer->gpuSamples());
         case TN_WEB_FRAME_GPU_SOURCE_FRAME: return double(renderer->gpuSourceFrame());
         case TN_WEB_FRAME_GPU_TIMER_AVAILABLE: return renderer->gpuTimerAvailable() ? 1 : 0;
+        case TN_WEB_FRAME_UPLOAD_QUEUE_DEPTH: return double(renderer->uploadQueueDepth());
+        case TN_WEB_FRAME_UPLOAD_BYTES_PER_FRAME: return double(renderer->uploadBytesPerFrame());
         // PRD-867: the renderer's device takes BC7 (texture-compression-bc), so a KTX2 transcodes to it.
         case TN_WEB_FRAME_TEXTURE_COMPRESSION_BC: return compressedTextureTarget().load() == kTextureBC7Format ? 1 : 0;
         case TN_WEB_FRAME_GPU_BUSY:
@@ -1359,6 +1511,7 @@ extern "C" double tnw_web_frame(int field) {
         // PRD-762: the levels the virtual shadows still owe a render after the last one, -1 with none. Core's
         // VirtualShadowNode reads it as `deferred`, so a game waiting for its shadow to cover new terrain sees it settle.
         case TN_WEB_FRAME_VIRTUAL_SHADOW_PENDING_LEVELS: return double(renderer->virtualShadowPendingLevels());
+        case TN_WEB_FRAME_VIRTUAL_SHADOW_RENDERED_LEVELS: return double(renderer->lastFrame().virtualShadowRenderedLevels);
         case TN_WEB_FRAME_CPU_METERS_ACTIVE: return Renderer::cpuMeters() ? 1 : 0;  // the stage meters on (the page lists the totals only while they run)
         // 78: the address of the array above, as a number; the page reads 18 doubles from it after each render.
         case TN_WEB_FRAME_STAGE_TOTALS_ADDRESS: return double(reinterpret_cast<uintptr_t>(stageTotals));

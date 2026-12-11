@@ -540,14 +540,15 @@ describe("the engine cost totals", () => {
     expect(count("get Group.__engineCounters")).toBe(crossed);
   });
 
-  it("prints each census with its top crossings and callers only when a playtest asks", () => {
+  it("logs each census with its top crossings and callers only when a playtest asks", () => {
     const run = (asked: boolean) => {
       host[ENGINE_COST_KNOB as "__THREENATIVE_ENGINE_COST__"] = asked;
       host.__THREENATIVE_BRIDGE_CACHE__ = false;
       const clock = { ms: 0 };
       vi.spyOn(performance, "now").mockImplementation(() => clock.ms);
       const lines: string[] = [];
-      vi.spyOn(console, "warn").mockImplementation((line: unknown) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      vi.spyOn(console, "log").mockImplementation((line: unknown) => {
         lines.push(String(line));
       });
       const { Light, collect } = scene(clock);
@@ -558,9 +559,13 @@ describe("the engine cost totals", () => {
         readTwice();
         clock.ms += 16;
       }
+      const warnings = warn.mock.calls.filter(([line]) =>
+        String(line).startsWith(BRIDGE_CENSUS_MARKER),
+      );
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
+      expect(warnings).toEqual([]);
       return lines.filter((line) => line.startsWith(BRIDGE_CENSUS_MARKER));
     };
     expect(run(false)).toEqual([]);

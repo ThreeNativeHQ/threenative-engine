@@ -1748,6 +1748,7 @@ export const PERFORMANCE_BUDGET_KEYS: readonly string[] = [
   "maxDrawCalls",
   "maxFrameMsP95",
   "maxFrameMsReason",
+  "maxFrameSpikeRatio",
   "maxPassDrawCalls",
   "maxPassTriangles",
   "maxPhaseMsP95",
@@ -1820,7 +1821,13 @@ function validatePerformanceBudget(raw: unknown, label: string): PerformanceBudg
     }
     out.maxFrameMsReason = frameReason;
   }
-  for (const key of ["maxDrawCalls", "maxFrameMsP95", "maxTriangles", "minFps"] as const) {
+  for (const key of [
+    "maxDrawCalls",
+    "maxFrameMsP95",
+    "maxFrameSpikeRatio",
+    "maxTriangles",
+    "minFps",
+  ] as const) {
     const value = budget[key];
     if (value === undefined) continue;
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {

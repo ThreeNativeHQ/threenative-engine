@@ -74,6 +74,39 @@ class EmptyScene extends Scene {
 }
 
 describe("IGame", () => {
+  it("starts the manifest before renderer creation and leaves owned-engine KTX2 detection lazy", async () => {
+    const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
+    const detectSupport = vi.spyOn(KTX2Loader.prototype, "detectSupport");
+    const fetchManifest = vi.fn(async () => new Response('{"version":1,"entries":{}}'));
+    vi.stubGlobal("fetch", fetchManifest);
+    const canvas = testCanvas();
+    const atRendererCreation = vi.fn();
+    const game = defineGame({
+      assets: { basePath: "/test-assets", manifest: "packed.json" },
+      renderer: {
+        ...renderer(canvas),
+        webgl2Factory: () => {
+          atRendererCreation(fetchManifest.mock.calls.length);
+          return { ...renderer(canvas).webgl2Factory(), info: { engine: {} } };
+        },
+      },
+      scenes: { test: EmptyScene },
+      start: "test",
+    });
+    try {
+      await game.start();
+      expect(atRendererCreation).toHaveBeenCalledWith(1);
+      expect(fetchManifest).toHaveBeenCalledExactlyOnceWith("/test-assets/packed.json");
+      expect(detectSupport).not.toHaveBeenCalled();
+      await game.ctx?.assets.compressedTextures?.loader;
+      expect(detectSupport).toHaveBeenCalledTimes(1);
+    } finally {
+      game.stop();
+      detectSupport.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("disposes the asset loader's KTX2 decoder pool on stop", async () => {
     const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
     const loaderDispose = vi.spyOn(KTX2Loader.prototype, "dispose");
@@ -1593,6 +1626,134 @@ describe("IGame", () => {
       ui.close();
       if (requestFrame === undefined) Reflect.deleteProperty(globalThis, "requestAnimationFrame");
       else Object.defineProperty(globalThis, "requestAnimationFrame", { value: requestFrame });
+    }
+  });
+
+  it.each([false, true])(
+    "only holds first-use rendering if a scene uses the DOM cover (%s)",
+    async (useCover) => {
+      const canvas = testCanvas();
+      const bootSplash = vi.fn();
+      const compile = vi.fn(() => Promise.resolve());
+      const draw = vi.fn();
+      let frame: FrameRequestCallback | undefined;
+      class TestScene extends Scene {
+        static override readonly initialState = {};
+        override enter(ctx: ICtx): void {
+          if (useCover) ctx.startup.useDomCover?.();
+          ctx.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+        }
+      }
+      const platform: IGamePlatformSource = {
+        bootSplash,
+        input: () => [],
+        mountCanvas: () => undefined,
+        renderer: {
+          createCanvas: () => canvas,
+          hasWebGPU: () => false,
+          observeResize: () => () => undefined,
+          readSize: () => [320, 180],
+        },
+        unmountCanvas: () => undefined,
+        viewport: {
+          observeResize: () => () => undefined,
+          readSize: () => ({ aspect: 16 / 9, height: 180, width: 320 }),
+        },
+      };
+      const game = defineGame({
+        platform,
+        renderer: {
+          ...renderer(canvas),
+          webgl2Factory: () => ({
+            ...renderer(canvas).webgl2Factory(),
+            compileAsync: compile,
+            render: draw,
+          }),
+        },
+        scenes: { test: TestScene },
+        start: "test",
+      });
+      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        frame = callback;
+        return 1;
+      });
+      try {
+        await game.start();
+        expect(frame).toBeDefined();
+        frame?.(16);
+        expect(draw.mock.calls.length > 0).toBe(!useCover);
+        expect(bootSplash).toHaveBeenCalled();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        expect(compile).toHaveBeenCalledTimes(useCover ? 1 : 0);
+      } finally {
+        game.stop();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("lifts the boot splash when the engine reports a startup failure", async () => {
+    // The splash sits above the page; left up, it hides the failure the game reports to the player.
+    const canvas = testCanvas();
+    const bootSplash = vi.fn();
+    let frame: FrameRequestCallback | undefined;
+    const platform: IGamePlatformSource = {
+      bootSplash,
+      input: () => [],
+      mountCanvas: () => undefined,
+      renderer: {
+        createCanvas: () => canvas,
+        hasWebGPU: () => false,
+        observeResize: () => () => undefined,
+        readSize: () => [320, 180],
+      },
+      unmountCanvas: () => undefined,
+      viewport: {
+        observeResize: () => () => undefined,
+        readSize: () => ({ aspect: 16 / 9, height: 180, width: 320 }),
+      },
+    };
+    const base = renderer(canvas);
+    const game = defineGame({
+      platform,
+      renderer: {
+        ...base,
+        webgl2Factory: () => {
+          const raw = base.webgl2Factory();
+          return {
+            ...raw,
+            info: {
+              ...(raw as { info?: object }).info,
+              engine: { startup: { failure: "TN_TEST_DEVICE_LOST" } },
+            },
+          };
+        },
+      },
+      scenes: {
+        test: class extends Scene {
+          static override readonly initialState = {};
+        },
+      },
+      start: "test",
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await game.start().catch(() => undefined);
+      for (
+        let time = 16;
+        time < 200 && !bootSplash.mock.calls.some(([, revealed]) => revealed);
+        time += 16
+      )
+        frame?.(time);
+      expect(bootSplash).toHaveBeenCalledWith(1, true);
+    } finally {
+      errors.mockRestore();
+      game.stop();
+      vi.unstubAllGlobals();
     }
   });
 

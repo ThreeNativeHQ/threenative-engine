@@ -357,8 +357,13 @@ export function readPath(value: unknown, path: string | undefined): unknown {
     return value;
   }
   return path.split(".").reduce<unknown>((current, part) => {
-    if (Array.isArray(current) && /^(0|[1-9]\d*)$/u.test(part)) {
-      return current[Number(part)];
+    if (Array.isArray(current)) {
+      if (/^(0|[1-9]\d*)$/u.test(part)) {
+        return current[Number(part)];
+      }
+      // `length` is the one array property a HUD/resource assertion may read; `map`, `toString`
+      // and every other prototype member stay unreachable.
+      return part === "length" ? current.length : undefined;
     }
     if (!isRecord(current)) {
       return undefined;
@@ -382,6 +387,26 @@ export function parseMovementAxisExpectation(value: string): { axis: MovementAxi
 
 export function axisIndex(axis: MovementAxis): 0 | 1 | 2 {
   return axis === "x" ? 0 : axis === "y" ? 1 : 2;
+}
+
+/**
+ * Whether one labeled sample meets its `atSteps` expectation. `previous` is the sample just before
+ * it; a `changed` expectation with no earlier sample fails, because nothing was compared.
+ */
+export function stepExpectationPass(
+  expected: import("./scenario.js").IPlaytestStepExpectation,
+  value: unknown,
+  previous: { value: unknown } | undefined,
+): boolean {
+  const number = typeof value === "number" ? value : undefined;
+  return (!Object.hasOwn(expected, "equals") || jsonEqual(value, expected.equals))
+    && (!Object.hasOwn(expected, "notEquals") || !jsonEqual(value, expected.notEquals))
+    && (expected.gte === undefined || (number !== undefined && number >= expected.gte))
+    && (expected.gt === undefined || (number !== undefined && number > expected.gt))
+    && (expected.lte === undefined || (number !== undefined && number <= expected.lte))
+    && (expected.lt === undefined || (number !== undefined && number < expected.lt))
+    && (expected.textIncludes === undefined || String(textValue(value)).includes(expected.textIncludes))
+    && (expected.changed === undefined || (previous !== undefined && jsonEqual(previous.value, value) !== expected.changed));
 }
 
 export function textValue(value: unknown): unknown {

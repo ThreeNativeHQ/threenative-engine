@@ -331,7 +331,7 @@ void GpuResources::readInto(WGPUCommandEncoder encoder, WGPUBuffer staging, uint
     WGPUBufferMapCallbackInfo info = {};
     info.mode = WGPUCallbackMode_AllowProcessEvents;
     info.userdata1 = request;
-    info.callback = [](WGPUMapAsyncStatus mapStatus, WGPUStringView, void* userdata, void*) {
+    info.callback = [](WGPUMapAsyncStatus mapStatus, WGPUStringView message, void* userdata, void*) {
         std::unique_ptr<MapRequest> owned(static_cast<MapRequest*>(userdata));
         if (owned->owner.expired()) {
             // The resource table is gone; nothing is left to hand the bytes to.
@@ -339,10 +339,14 @@ void GpuResources::readInto(WGPUCommandEncoder encoder, WGPUBuffer staging, uint
             return;
         }
         EventQueue* events = owned->events;
-        events->post([request = std::shared_ptr<MapRequest>(std::move(owned)), mapStatus]() {
+        // The driver's message is valid only while this callback runs.
+        std::string detail;
+        if (mapStatus != WGPUMapAsyncStatus_Success && message.data)
+            detail = message.length == WGPU_STRLEN ? std::string(message.data) : std::string(message.data, message.length);
+        events->post([request = std::shared_ptr<MapRequest>(std::move(owned)), mapStatus, detail = std::move(detail)]() mutable {
             if (mapStatus != WGPUMapAsyncStatus_Success) {
                 wgpuBufferRelease(request->staging);
-                request->done(GpuStatus::DeviceError, {});
+                request->done({GpuStatus::DeviceError, mapStatus, std::move(detail)}, {});
                 return;
             }
             const auto* bytes = static_cast<const uint8_t*>(
@@ -379,7 +383,7 @@ GpuStatus GpuResources::readBuffer(Handle buffer, uint64_t offset, uint64_t size
     readInto(
         encoder, staging, size,
         [size, finish](const uint8_t* bytes) { (*finish)(GpuStatus::Ok, std::vector<uint8_t>(bytes, bytes + size)); },
-        [finish](GpuStatus failed, std::vector<uint8_t> none) { (*finish)(failed, std::move(none)); });
+        [finish](GpuReadStatus failed, std::vector<uint8_t> none) { (*finish)(std::move(failed), std::move(none)); });
     return GpuStatus::Ok;
 }
 
@@ -417,7 +421,7 @@ bool GpuResources::readBuffers(std::vector<BufferRead>& reads) {
                 bytes += read.size;
             }
         },
-        [callbacks](GpuStatus status, std::vector<uint8_t>) {
+        [callbacks](const GpuReadStatus& status, std::vector<uint8_t>) {
             for (const BufferRead& read : *callbacks) read.done(status, {});
         });
     return true;
@@ -458,7 +462,7 @@ GpuStatus GpuResources::readTexture(Handle texture, ReadbackCallback done) {
             for (uint32_t y = 0; y < height; ++y) std::memcpy(&pixels[uint64_t{y} * row], bytes + uint64_t{y} * paddedRow, row);
             (*finish)(GpuStatus::Ok, std::move(pixels));
         },
-        [finish](GpuStatus failed, std::vector<uint8_t> none) { (*finish)(failed, std::move(none)); });
+        [finish](GpuReadStatus failed, std::vector<uint8_t> none) { (*finish)(std::move(failed), std::move(none)); });
     return GpuStatus::Ok;
 }
 

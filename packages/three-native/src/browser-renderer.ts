@@ -49,6 +49,7 @@ type HostCall =
   | "_tnw_web_compile_status"
   | "_tnw_web_renderer_state"
   | "_tnw_web_frame"
+  | "_tnw_web_staged_draw_frame"
   | "_tnw_web_render_target"
   | "_tnw_web_clear_target"
   | "_tnw_web_read_target"
@@ -75,7 +76,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 13;
+export const WEB_HOST_ABI = 15;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -84,6 +85,7 @@ export const WEB_HOST_ABI = 13;
 const WEB_DEVICE_FEATURES: Readonly<Record<string, number>> = {
   "core-features-and-limits": 0,
   "indirect-first-instance": 1,
+  "texture-compression-etc2": 2,
 };
 
 /** The canvas key the host's surface looks up; Emscripten resolves it before any DOM query. */
@@ -158,11 +160,19 @@ const GPU_MEMORY_EXHAUSTED = /vkAllocateMemory|OUT_OF_DEVICE_MEMORY|out of (?:de
 
 type GpuRequest = (...args: unknown[]) => Promise<unknown>;
 
+interface ICapturedGpuDevice {
+  destroy(): void;
+  pushErrorScope(filter: string): void;
+  popErrorScope(): Promise<unknown>;
+  createBuffer(descriptor: unknown): unknown;
+  readonly queue: { onSubmittedWorkDone(): Promise<void> };
+}
+
 /**
  * Hands `onDevice` the GPUDevice the next `navigator.gpu.requestAdapter` leads to, then returns the
  * restore. Dawn's bindings create the device in JS, and its handle is the only way JS can free it.
  */
-function captureDevice(onDevice: (device: { destroy(): void }) => void): () => void {
+function captureDevice(onDevice: (device: ICapturedGpuDevice) => void): () => void {
   const gpu = (globalThis.navigator as { gpu?: { requestAdapter?: GpuRequest } } | undefined)?.gpu;
   const requestAdapter = gpu?.requestAdapter;
   if (gpu === undefined || typeof requestAdapter !== "function") return () => undefined;
@@ -174,7 +184,7 @@ function captureDevice(onDevice: (device: { destroy(): void }) => void): () => v
     const requestDevice = adapter?.requestDevice;
     if (adapter !== null && typeof requestDevice === "function") {
       adapter.requestDevice = async (...options) => {
-        const device = (await requestDevice.apply(adapter, options)) as { destroy(): void };
+        const device = (await requestDevice.apply(adapter, options)) as ICapturedGpuDevice;
         onDevice(device);
         return device;
       };
@@ -210,7 +220,7 @@ export function defineWebRenderer(
   // The engine's device, as Dawn's bindings received it. A reload left it to the browser to free once
   // it got to the old document; a reload storm stacked them until the GPU ran out of memory. `pagehide`
   // destroys it at once. A page kept in the back-forward cache (`persisted`) keeps it.
-  let gpuDevice: { destroy(): void } | undefined;
+  let gpuDevice: ICapturedGpuDevice | undefined;
   const string = (text: string): number => {
     const bytes = module.lengthBytesUTF8(text) + 1;
     const pointer = module._malloc(bytes) >>> 0;
@@ -275,6 +285,9 @@ export function defineWebRenderer(
         graphKeys: 0,
         programs: 0,
         frameGateSkips: 0,
+        textureUploads: undefined as
+          | { uploadQueueDepth: number; uploadBytesPerFrame: number }
+          | undefined,
         // The last frame's draws and triangles with the shadow passes apart from the main pass (web_host.cpp fields 0, 1, 27
         // and 85). `info.render` adds them, as three's does; core's pass recorder reads this to report `main` and `shadow`.
         frameSplit: { mainDraws: 0, mainTriangles: 0, shadowDraws: 0, shadowTriangles: 0 },
@@ -283,6 +296,7 @@ export function defineWebRenderer(
         // eye adaptation, say the world is ready; a bake step, an overlay, a declined draw or a failed one adds to
         // neither. A shadow draw count is not the same answer.
         startup: {
+          failure: undefined as string | undefined,
           worldSubmissions: 0,
           shadowInputsReady: false,
           // web_host.cpp field 86: the first world frame drawn after the hold came off has finished on the GPU. True
@@ -404,7 +418,7 @@ export function defineWebRenderer(
        */
       hasFeature(name: string): boolean;
       /** Resolves as three's GPUDevice.lost does once the host loses its device; core reports it (TN_DEVICE_LOST). */
-      readonly device: {
+      readonly device: Partial<Omit<ICapturedGpuDevice, "destroy">> & {
         readonly lost: Promise<{ reason: string; message: string }>;
         /** three's GPUDevice.limits: the pair the colour-attachment proofs check, read from the device once. */
         readonly limits: {
@@ -482,10 +496,24 @@ export function defineWebRenderer(
         getTimestampFrames: timestampFrames,
         pipelineCompiles: () => module._tnw_web_frame(WEB_FRAME_FIELD.pipelineCompiles),
         hasFeature(name: string): boolean {
+          if (name === "texture-compression-bc")
+            return module._tnw_web_frame(WEB_FRAME_FIELD.textureCompressionBc) === 1;
           const feature = WEB_DEVICE_FEATURES[name];
           return feature !== undefined && module._tnw_web_device_feature(feature) === 1;
         },
         device: {
+          get pushErrorScope() {
+            return gpuDevice?.pushErrorScope?.bind(gpuDevice);
+          },
+          get popErrorScope() {
+            return gpuDevice?.popErrorScope?.bind(gpuDevice);
+          },
+          get createBuffer() {
+            return gpuDevice?.createBuffer?.bind(gpuDevice);
+          },
+          get queue() {
+            return gpuDevice?.queue;
+          },
           lost: new Promise((resolve) => {
             this.#deviceLost = resolve;
           }),
@@ -664,17 +692,15 @@ export function defineWebRenderer(
     }
 
     /**
-     * three's `hasFeature`, which KTX2Loader.detectSupport reads (PRD-867): the block formats the engine
-     * uploads on this device. BC7 answers from the device; ETC2 answers false until the engine uploads
-     * three's opaque `RGB_ETC2_Format`, which KTX2Loader picks there, so a KTX2 falls back to RGBA instead.
+     * three's `hasFeature`, which KTX2Loader.detectSupport reads (PRD-867): the one block format the engine
+     * uploads on this device. BC answers when its target is BC7; ETC2 when its target is ETC2 RGBA (a
+     * device with no BC, as an ARM GPU); the engine then uploads both of three's ETC2 formats as they are.
+     * ASTC answers false: the engine uploads no ASTC, and every device has BC or ETC2.
      */
     hasFeature(name: string): boolean {
       if (this.#adapter === undefined)
         throw new Error("TN_WASM_RENDERER: hasFeature() before init() finished.");
-      return (
-        name === "texture-compression-bc" &&
-        module._tnw_web_frame(WEB_FRAME_FIELD.textureCompressionBc) === 1
-      );
+      return this.backend.hasFeature(name);
     }
 
     render(scene: unknown, camera: unknown): void {
@@ -747,6 +773,7 @@ export function defineWebRenderer(
       if (!this.#overlay)
         reportVirtualShadowFrame(
           frameField(heap, block, WEB_FRAME_FIELD.virtualShadowPendingLevels),
+          frameField(heap, block, WEB_FRAME_FIELD.virtualShadowRenderedLevels),
         );
       if (
         this.#bakingEnvironment !== undefined &&
@@ -836,6 +863,12 @@ export function defineWebRenderer(
         }
       }
       const engine = this.info.engine;
+      const uploadQueueDepth = frameField(heap, block, WEB_FRAME_FIELD.uploadQueueDepth);
+      const uploadBytesPerFrame = frameField(heap, block, WEB_FRAME_FIELD.uploadBytesPerFrame);
+      engine.textureUploads =
+        Number.isFinite(uploadQueueDepth) && Number.isFinite(uploadBytesPerFrame)
+          ? { uploadQueueDepth, uploadBytesPerFrame }
+          : undefined;
       engine.compiles = frameField(heap, block, WEB_FRAME_FIELD.pipelineCompiles);
       engine.textLookups = frameField(heap, block, WEB_FRAME_FIELD.pipelineLookups);
       engine.bindGroups = frameField(heap, block, WEB_FRAME_FIELD.bindGroupsCreated);
@@ -1008,7 +1041,11 @@ export function defineWebRenderer(
      * page error per frame. A refusal that leaves the host running (a render target's) still throws each time.
      */
     #drawStatus(status: number): void {
-      if (status !== 0) this.#noticeLost();
+      if (status !== 0 && !this.#noticeLost()) {
+        const startup = this.info.engine.startup;
+        if (this.#presentationHeld || !startup.worldPresented)
+          startup.failure ??= module.UTF8ToString(module._tnw_web_error());
+      }
       check(status);
     }
 
@@ -1021,6 +1058,7 @@ export function defineWebRenderer(
       if (this.#lost || module._tnw_web_poll() !== FAILED) return this.#lost;
       this.#lost = true;
       const message = module.UTF8ToString(module._tnw_web_error());
+      this.info.engine.startup.failure ??= message;
       console.error(
         `TN_WASM_RENDERER_LOST: this renderer draws nothing after this call. ${message}`,
       );
@@ -1038,6 +1076,14 @@ export function defineWebRenderer(
     /** WebGPUCapabilities.getMaxAnisotropy, as on the V8 player: WebGPU samplers clamp to 16. */
     getMaxAnisotropy(): number {
       return 16;
+    }
+
+    stagedDrawFrame(
+      scene?: { id: number },
+      camera?: { id: number },
+      mesh?: { id: number },
+    ): number {
+      return module._tnw_web_staged_draw_frame(scene?.id ?? -1, camera?.id ?? -1, mesh?.id ?? -1);
     }
 
     /**
@@ -1279,19 +1325,19 @@ export function defineWebRenderer(
   const take = async (id: number, size: number) => {
     const out = module._malloc(size) >>> 0;
     try {
+      let state: number;
+      let status: number;
       for (;;) {
-        module._tnw_web_poll();
-        const status = module._tnw_web_read_target_take(id, out, size);
-        if (status === 1) return heapFor(module, out + size).slice(out, out + size);
-        // A read the lost device dropped says so, so the caller's report is read as that one loss.
-        if (status < 0)
-          throw new Error(
-            module._tnw_web_poll() === FAILED
-              ? `TN_WASM_READ_TARGET: the read failed: ${module.UTF8ToString(module._tnw_web_error())}`
-              : "TN_WASM_READ_TARGET: the read failed",
-          );
+        state = module._tnw_web_poll();
+        status = module._tnw_web_read_target_take(id, out, size);
+        if (status !== 0 || state === FAILED) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
+      if (status === 1) return heapFor(module, out + size).slice(out, out + size);
+      const reason = module.UTF8ToString(module._tnw_web_error());
+      if (state === FAILED) throw new Error(`TN_WASM_READ_TARGET: ${reason}`);
+      if (status === -2) throw new DOMException(reason, "AbortError");
+      throw new Error(reason);
     } finally {
       module._free(out);
     }

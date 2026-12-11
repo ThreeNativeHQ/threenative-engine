@@ -17,6 +17,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
@@ -61,8 +62,7 @@ void forEachOnce() {
             }
         }
     }
-    // Two callers at once: the second runs its items inline, and each item still runs once. A build
-    // without threads has no second caller to start.
+    // Two callers can share workers without dropping or duplicating any item.
     if constexpr (kThreaded) {
         JobPool pool(3);
         std::atomic<uint32_t> first{0}, second{0};
@@ -73,6 +73,28 @@ void forEachOnce() {
         other.join();
         CHECK(first.load() == 200u * 256u);
         CHECK(second.load() == 200u * 256u);
+
+        std::atomic<bool> firstStarted{false}, secondFinished{false}, secondFailed{false};
+        const uint64_t runsBefore = JobPool::runs();
+        std::thread overlapping([&] {
+            while (!firstStarted.load()) std::this_thread::yield();
+            try {
+                pool.forEach(8, [](uint32_t index) {
+                    if (index == 1) throw std::runtime_error("second job");
+                });
+            } catch (const std::runtime_error& error) {
+                secondFailed.store(std::string_view(error.what()) == "second job");
+            }
+            secondFinished.store(true);
+        });
+        pool.forEach(8, [&](uint32_t index) {
+            if (index != 0) return;
+            firstStarted.store(true);
+            while (!secondFinished.load()) std::this_thread::yield();
+        });
+        overlapping.join();
+        CHECK(JobPool::runs() - runsBefore == 2);
+        CHECK(secondFailed.load());
     }
     std::printf("job pool: every item ran once at 0, 1, 8 and 16 workers, 500 rounds; two callers at once\n");
 }
@@ -413,6 +435,27 @@ void itemFailureReachesTheCaller() {
         pool.forEach(64, [&](uint32_t) { ran.fetch_add(1, std::memory_order_relaxed); });
         CHECK(ran.load() == 64);
     }
+
+    std::atomic<unsigned> wrongCaller{0};
+    const auto dispatch = [&](const char* ownError) {
+        for (unsigned run = 0; run < 4096; ++run) {
+            try {
+                pool.forEach(8, [&](uint32_t i) {
+                    if (i == 0 && ownError) throw std::runtime_error(ownError);
+                });
+                if (ownError) wrongCaller.fetch_add(1, std::memory_order_relaxed);
+            } catch (const std::runtime_error& error) {
+                if (!ownError || std::string_view(error.what()) != ownError)
+                    wrongCaller.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    };
+    std::thread a(dispatch, "caller A");
+    std::thread b(dispatch, "caller B");
+    dispatch(nullptr);
+    a.join();
+    b.join();
+    CHECK(wrongCaller.load() == 0);
 }
 
 // PRD-875 H1: two rigs of one frame write their own rotation. `Euler::setFromQuaternion` held a

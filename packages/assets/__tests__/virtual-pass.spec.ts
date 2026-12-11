@@ -465,8 +465,14 @@ describe("the virtual-geometry pass", () => {
     // quantization folds into the node left them in a space nothing maps from any more, which
     // pruned a whole cliff face out of a view-pruned cut. Float positions are that invariant's
     // price. It comes back down the day the bake records its bounds after the stage instead.
+    //
+    // PRD-956 (#860) made the static stage quantize what it holds back no longer: the plain file
+    // fell from 1,681,588 to 257,664 bytes and the virtual one from 2,479,084 to 1,297,532, so the
+    // ratio rose to 5.04x only because its baseline shrank 6.5x. The ratio moved to 5.5x, and the
+    // virtual file now has its own ceiling, so a payload that grows still fails here.
     expect(summary.payloadBytes / sourceIndexBytes).toBeLessThan(2.5);
-    expect(withVirtual.buffer.byteLength / without.buffer.byteLength).toBeLessThan(4.5);
+    expect(withVirtual.buffer.byteLength / without.buffer.byteLength).toBeLessThan(5.5);
+    expect(withVirtual.buffer.byteLength).toBeLessThan(1_450_000);
   }, 600_000);
 
   it("keeps a clustered primitive's positions in the space its bounds were baked in", async () => {

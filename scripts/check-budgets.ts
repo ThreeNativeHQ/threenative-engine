@@ -34,7 +34,9 @@ const LIMITS = {
   // PR #717 took the single-thread engine to 4,400,217 bytes (+0.65%): workgroup memory and barriers in the
   // shader IR and the TSL accessors the hair-card material reads, for a one-dispatch cape (CPU submission 0.65-0.73
   // to 0.11-0.15 ms) and one-dispatch hair strands (about 5 to 0.4 ms of GPU for 2,000 guides).
-  webEngineBytes: 4_456_448,
+  // PR #877 (PRD-964) took the threaded engine to 4,513,215 bytes (+1.3%): glTF loader threads, the parallel texture
+  // decode and the per-frame upload budget with pending placeholders, so glTF parse and decode leave the main thread.
+  webEngineBytes: 4_521_984,
   proceduralPackedBytes: 6_000_000,
   proceduralUnpackedBytes: 10_000_000,
 } as const;
@@ -567,6 +569,22 @@ export async function createThreenativeTarballErrors(root: string): Promise<stri
   );
 }
 
+/**
+ * PRD-967: the threenative tarball carries the Zero Build file and the full-engine folder. It packed
+ * 4 765 870 B on 2026-12-07, so 5.5 MB is the ceiling: a second engine Wasm (the threads build,
+ * about 1.4 MB packed) or a stray texture fails it. Without the folder the tarball under-reports,
+ * and publish:check refuses that tarball (engineFolderPackFindings).
+ */
+export async function threenativeTarballErrors(root: string): Promise<string[]> {
+  return await packageTarballErrors(
+    root,
+    "threenative",
+    "threenative",
+    "dist/threenative.mjs",
+    5_500_000,
+  );
+}
+
 export async function coreTarballErrors(root: string): Promise<string[]> {
   return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
 }
@@ -620,6 +638,7 @@ export async function enforceBudgets(root: string): Promise<BudgetReport> {
     ...(await terrainTarballErrors(root)),
     ...(await createThreenativeTarballErrors(root)),
     ...(await coreTarballErrors(root)),
+    ...(await threenativeTarballErrors(root)),
     ...(await proceduralTarballErrors(root)),
     ...(await buildMatrixErrors(root)),
     ...(await capabilityManifestErrors(root)),

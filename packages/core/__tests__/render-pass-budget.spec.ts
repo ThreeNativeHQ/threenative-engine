@@ -99,7 +99,7 @@ describe("render pass budget", () => {
       drawsAfterFrame: true,
       info: {
         render: {
-          get drawCalls() {
+          get drawCalls(): number {
             throw new Error("The last completed frame is not a synchronous pass counter");
           },
           triangles: 1,

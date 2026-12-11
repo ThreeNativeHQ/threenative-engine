@@ -1,0 +1,29 @@
+{
+  "name": "hitch-spawn-control",
+  "schemaVersion": 1,
+  "clock": "wall-clock",
+  "subject": "negative control, expected to FAIL only maxFrameSpikeRatio: run with --url <server>/?shared&stall=40, so each burst tick also busy-waits 40 ms; the bound must fail and name that spawn frame and its update phase. The pooled scenario is the passing twin",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 60,
+  "artifacts": {
+    "screenshots": false,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "gameplay",
+      "waitTicks": 900,
+      "release": true
+    }
+  ],
+  "assert": {
+    "performance": {
+      "maxFrameSpikeRatio": 2.5
+    }
+  }
+}

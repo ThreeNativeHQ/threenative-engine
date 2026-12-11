@@ -5,8 +5,8 @@ import type { Renderer } from "three/webgpu";
  * A cold start reads a target the adapt pass has not drawn yet: pipelines compile asynchronously,
  * so the first draws are skipped and the 1x1 target is still all zero. The adapt pass can also draw
  * before the histogram pass has: then its histogram is empty and it writes -1 into luminance. This
- * happens at a cold start and after every reset. Both are "not measured yet": retry on the next
- * frame, and fail only when no measurement arrives. Any other bad value fails at once.
+ * happens at a cold start and after every reset. Retry these and a cancelled GPU map on the next
+ * frame, with a bound so a missing measurement still fails. Any other bad value fails at once.
  */
 const COLD_READS_BEFORE_FAILURE = 120;
 
@@ -25,6 +25,7 @@ export class ExposureReadback {
   }
   invalidate(): void {
     this.#generation++;
+    this.#cold = 0;
     this.#value = { measured: false, applied: this.enabled() };
     this.#lastReport = Number.NEGATIVE_INFINITY;
   }
@@ -36,7 +37,7 @@ export class ExposureReadback {
     this.#generation++;
   }
   report(renderer: Renderer, result: RenderTarget, time: number, interval: number): void {
-    if (this.#pending || time - this.#lastReport < interval) return;
+    if (this.#disposed || this.#pending || time - this.#lastReport < interval) return;
     this.#pending = true;
     this.#lastReport = time;
     const generation = this.#generation;
@@ -82,6 +83,16 @@ export class ExposureReadback {
       })
       .catch((error: unknown) => {
         if (!current()) return;
+        if (
+          typeof DOMException !== "undefined" &&
+          error instanceof DOMException &&
+          error.name === "AbortError" &&
+          ++this.#cold < COLD_READS_BEFORE_FAILURE
+        ) {
+          this.#lastReport = Number.NEGATIVE_INFINITY;
+          return;
+        }
+        this.#cold = 0;
         const observation = {
           measured: false,
           applied: enabled(),

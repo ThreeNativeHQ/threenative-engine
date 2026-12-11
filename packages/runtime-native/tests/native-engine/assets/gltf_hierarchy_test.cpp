@@ -214,6 +214,31 @@ int main() {
         return 1;
     }
     int files = 0, differ = 0;
+    {
+        const std::string model = R"({"asset":{"version":"2.0"},
+          "buffers":[{"uri":"mesh%20data.bin","byteLength":36}],
+          "bufferViews":[{"buffer":0,"byteLength":36}],
+          "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]})";
+        const std::span<const uint8_t> jsonBytes(reinterpret_cast<const uint8_t*>(model.data()), model.size());
+        const float vertices[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        const std::span<const uint8_t> buffer(reinterpret_cast<const uint8_t*>(vertices), sizeof(vertices));
+        gltf::LoadOptions options;
+        options.readUri = [&](const std::string& uri) {
+            return uri == "mesh data.bin" ? buffer : std::span<const uint8_t>{};
+        };
+        const auto loaded = gltf::load(jsonBytes, options);
+        const auto* mesh = loaded.scene && !loaded.scene->children.empty()
+            ? dynamic_cast<Mesh*>(loaded.scene->children[0]) : nullptr;
+        if (!mesh || !mesh->geometry->getAttribute("position")) {
+            std::printf("external buffer: geometry missing (%s)\n", loaded.error.c_str()); ++differ;
+        }
+        options.readUri = [&](const std::string&) { return buffer.first(4); };
+        if (!gltf::load(jsonBytes, options).error.starts_with("TN_NATIVE_GLTF_BUFFER_MISSING")) {
+            std::printf("external buffer: accepted a short payload\n"); ++differ;
+        }
+    }
     // The same loader entry point used by a game, without a GPU or recorded reference.
     const std::string featureJson = R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],
       "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","color":[0.2,0.4,0.8],"intensity":3},
@@ -543,6 +568,27 @@ int main() {
         const Texture* own = mapOf(other);
         if (!map || !own || !own->hasImage() || own->imageSource == map->imageSource) {
             std::printf("image textures: different bytes under one uri shared another file's pixels\n"); ++differ;
+        }
+        const std::string cookedUri = "../shared/images/0123456789abcdef.png.png";
+        std::string cooked = imageBytes;
+        cooked.replace(from, to - from, cookedUri);
+        const auto cookedBytes = std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(cooked.data()), cooked.size());
+        gltf::LoadOptions cookedOptions;
+        cookedOptions.immutableUri = [&](const std::string& uri) { return uri == cookedUri; };
+        cookedOptions.readUri = [&](const std::string&) -> std::span<const uint8_t> { return png; };
+        auto whole = gltf::load(cookedBytes, cookedOptions);
+        const auto lease = gltf::findCookedImage(cookedUri);
+        int reads = 0;
+        cookedOptions.readUri = [&](const std::string&) -> std::span<const uint8_t> { ++reads; return {}; };
+        auto hit = gltf::load(cookedBytes, cookedOptions);
+        const Texture* reused = mapOf(hit);
+        if (!lease || !reused || reused->imageSource != lease || reads != 0 || gltf::findCookedImage("pictures/pixel one.png")) {
+            std::printf("image textures: cooked URI hit missed the resident pixels or read the file again\n"); ++differ;
+        }
+        auto replacement = gltf::load(cookedBytes, otherOptions);
+        const Texture* mutableImage = mapOf(replacement);
+        if (!mutableImage || mutableImage->imageSource == lease || !mutableImage->hasImage()) {
+            std::printf("image textures: a host replacement reused immutable pixels\n"); ++differ;
         }
         auto unread = gltf::load(bytes);
         auto* bare = unread.scene ? dynamic_cast<Mesh*>(unread.scene->children.empty() ? nullptr : unread.scene->children[0]) : nullptr;

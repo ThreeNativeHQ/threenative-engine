@@ -619,7 +619,9 @@ describe("scenario schema boundaries", () => {
     expect(() => validateAssertions({ signals: {} }, "invalid.json")).toThrow(/signals.*array/u);
     expect(() => validateAssertions({ aerodynamics: [{ entity: "plane", torques: [{ axis: "q", label: "turn", sign: "positive" }] }] }, "invalid.json")).toThrow(/axis/u);
     expect(() => validateAssertions({ aerodynamics: [{ entity: "plane", torques: [{ axis: "y", label: "turn", sign: "sideways" }] }] }, "invalid.json")).toThrow(/negative.*positive/u);
-    expect(validateAssertions({ components: [{ atSteps: [{ label: "start" }], component: "Transform", entity: "player" }] }, "valid.json")).toMatchObject({ components: [{ atSteps: [{ label: "start" }] }] });
+    // A labeled step with no comparator passes on any value, so it fails at load (PRD-958).
+    expect(() => validateAssertions({ components: [{ atSteps: [{ label: "start" }], component: "Transform", entity: "player" }] }, "invalid.json")).toThrow(/must set one of equals/u);
+    expect(validateAssertions({ components: [{ atSteps: [{ changed: true, label: "start" }], component: "Transform", entity: "player" }] }, "valid.json")).toMatchObject({ components: [{ atSteps: [{ changed: true, label: "start" }] }] });
   });
 
   it("keeps typed accessor boundaries fail-closed", () => {

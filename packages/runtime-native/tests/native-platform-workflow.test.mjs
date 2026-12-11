@@ -300,7 +300,11 @@ test('desktop platform lanes build and retain executable evidence', () => {
   expect(workflow.indexOf('scripts/workspace-packages.ts --archives')).toBeLessThan(
     workflow.indexOf('pnpm --filter threenative-native-smoke build'),
   );
-  expect(workflow).toContain('pnpm --filter "$package_name" --if-present run build');
+  // Every derived package is one `--filter` of one recursive run, so pnpm builds them
+  // topologically and in parallel instead of one process at a time (run 46504632654 spent 25.5
+  // minutes on this loop on a slow runner).
+  expect(workflow).toContain('filters+=(--filter "$package_name")');
+  expect(workflow).toContain('pnpm -r "${filters[@]}" --if-present run build');
   for (const source of [workflow, releaseWorkflow]) {
     expect(source).toContain('libcurl4-openssl-dev');
     expect(source).toContain('libfontconfig1-dev');

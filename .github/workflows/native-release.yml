@@ -245,10 +245,13 @@ jobs:
       - name: Build native-smoke workspace dependencies
         shell: bash
         run: |
+          filters=()
           while IFS=$'\t' read -r package_name _; do
             [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
+            filters+=(--filter "$package_name")
           done < <(pnpm tsx scripts/workspace-packages.ts --archives)
+          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
+          pnpm -r "${filters[@]}" --if-present run build
       - run: pnpm --filter threenative-native-smoke build
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
@@ -433,10 +436,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build Android proof workspace dependencies
         run: |
+          filters=()
           while IFS=$'\t' read -r package_name _; do
             [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
+            filters+=(--filter "$package_name")
           done < <(pnpm tsx scripts/workspace-packages.ts --archives)
+          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
+          pnpm -r "${filters[@]}" --if-present run build
       - uses: ./.github/actions/android-v8-source
       - run: node packages/runtime-native/scripts/download-deps.mjs --android
       - run: node packages/runtime-native/scripts/download-deps.mjs --only stb
@@ -523,7 +529,11 @@ jobs:
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
       (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
     runs-on: macos-15
-    timeout-minutes: 60
+    # 90, not 60: run 46504632654 hit the job limit while the verifier was still running. Its
+    # runner was about 6x slower than attempt 2 everywhere — checkout 77s against 21s, install 81s
+    # against 7s, the dependency build 25.5min against 4min — so a slow runner plus a 45-minute
+    # verifier has to fit, or the job is cancelled again.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -532,14 +542,23 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # One recursive run: pnpm builds the selected packages topologically and in parallel, instead
+      # of the 17 sequential builds that took 25.5 minutes here and 4 on a warm attempt (run
+      # 46504632654).
       - name: Build iOS proof workspace dependencies
         run: |
+          filters=()
           while IFS=$'\t' read -r package_name _; do
             [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
+            filters+=(--filter "$package_name")
           done < <(pnpm tsx scripts/workspace-packages.ts --archives)
+          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
+          pnpm -r "${filters[@]}" --if-present run build
       - run: rustup target add aarch64-apple-ios-sim
+      # A step timeout fails the step and lets the `!cancelled()` evidence upload below run; the
+      # job's own limit is reported as cancelled, which skipped that upload and kept no log at all.
       - run: node packages/runtime-native/scripts/verify-ios-simulator.mjs
+        timeout-minutes: 45
       - name: Stage the scenario-verified unsigned simulator host
         run: |
           app=$(find packages/runtime-native/build/tn-ios-simulator -name threenative-ios.app -type d -print -quit)

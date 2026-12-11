@@ -9,6 +9,9 @@
 
 #include "engine/abi/bindings.h"
 #include "engine/abi/pooled_shared.h"
+#if TN_GLTF_MIP_STREAMING
+#include "engine/assets/gltf/image_decode.h"
+#endif
 
 #include "engine/foundation/math/Color.h"
 #include "engine/scene/lights.h"
@@ -43,15 +46,12 @@ T* as(void* self) {
 
 Value string(std::string text) { return Value{Value::Kind::String, 0, std::move(text)}; }
 
-/** A light constructor colour: a NUMBER is a hex, exactly as `new Color(hex)` reads it. */
+/** A light constructor colour, defaulting to white like `new Color()`. */
 Color colorArg(const Value& v, Store& store) {
-    if (v.kind == Value::Kind::Number) {
-        Color color;
-        color.setHex(v.number);
-        return color;
-    }
-    if (v.kind == Value::Kind::Ref) return store.ref<Color>(v, "Color");
-    throw Unsupported{"a light colour must be a number (hex) or a Color"};
+    Color color;
+    if (v.kind != Value::Kind::Undefined && v.kind != Value::Kind::Null)
+        setColorRepresentation(color, v, store);
+    return color;
 }
 
 /** Registers `<prefix>.x`/`y`/`z` for a Color field, read and written; `update` bumps a material. */
@@ -80,11 +80,11 @@ Method memberAliasMethod(M Owner::*field, const char* cls) {
     };
 }
 
-/** A whole Color member write (`material.color = ref`) that copies the referenced Color. */
+/** A whole Color member write that preserves the member's identity. */
 template <typename Owner>
 Setter colorSetter(Color Owner::*field, bool update) {
     return [field, update](void* self, const Value& v, Store& store) {
-        as<Owner>(self)->*field = store.ref<Color>(v, "Color");
+        setColorRepresentation(as<Owner>(self)->*field, v, store);
         if (update) as<Material>(self)->needsUpdate();
     };
 }
@@ -134,6 +134,13 @@ void registerMaterialBase(ClassBinding& b) {
     b.getters["type"] = [](void* self) { return string(std::string(as<Material>(self)->typeName())); };
     b.getters["id"] = [](void* self) { return Value::of(double(as<Material>(self)->id)); };
     b.getters["uuid"] = [](void* self) { return string(as<Material>(self)->uuid); };
+    b.getters["version"] = [](void* self) { return Value::of(double(as<Material>(self)->version())); };
+    b.setters["version"] = [](void* self, const Value& v) {
+        const double version = number(v);
+        if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
+            throw Unsupported{"version must be an integer from 0 to 4294967295"};
+        as<Material>(self)->setVersion(static_cast<uint32_t>(version));
+    };
     b.getters["name"] = [](void* self) { return string(as<Material>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};
@@ -803,12 +810,24 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
     };
     b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
     b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
+    b.methods["__tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
+        const double keep = optional(args, 0, 0);
+        if (!(keep >= 1 && keep <= 32) || std::floor(keep) != keep)
+            throw Unsupported{"__tnTrimStreamedMipTail requires a positive mip count"};
+        return Value::of(as<Texture>(self)->trimStreamedMipTail(uint32_t(keep)));
+    };
     b.getters["name"] = [](void* self) { return string(as<Texture>(self)->name); };
     b.setters["name"] = [](void* self, const Value& v) {
         if (v.kind != Value::Kind::String) throw Unsupported{"name must be a string"};
         as<Texture>(self)->name = v.text;
     };
     b.getters["version"] = [](void* self) { return Value::of(double(as<Texture>(self)->version())); };
+    b.setters["version"] = [](void* self, const Value& v) {
+        const double version = number(v);
+        if (!(version >= 0 && version <= 4294967295.0) || version != std::floor(version))
+            throw Unsupported{"version must be an integer from 0 to 4294967295"};
+        as<Texture>(self)->setVersion(static_cast<uint32_t>(version));
+    };
     // three's Texture.dispose(): the renderer frees the GPU copy; the texture stays usable and uploads again.
     b.methods["dispose"] = [](void* self, const Args&, Store&) { as<Texture>(self)->dispose(); return Value{}; };
     // three's Texture extends EventDispatcher and dispatches `dispose`.
@@ -1023,6 +1042,24 @@ void registerMaterialBindings(Registry& classes) {
     registerPointLight(classes["PointLight"]);
     registerSpotLight(classes["SpotLight"]);
     registerHemisphereLight(classes["HemisphereLight"]);
+    // three's setValues(values): each defined key is written through the setter an assignment would use, so a
+    // Color takes `set(value)` and a Vector2 member copies. A key the class does not bind is refused by name,
+    // where three warns and drops it: the same rule the facades' constructor parameters follow.
+    for (auto& [name, binding] : classes) {
+        if (!name.ends_with("Material") || !binding.methods.contains("clone")) continue;
+        binding.methods["setValues"] = [className = name, setters = binding.setters](void* self, const Args& a, Store& store) {
+            if (a.empty() || a.at(0).kind == Value::Kind::Undefined) return Value{Value::Kind::Undefined};
+            if (a.at(0).kind != Value::Kind::Record) throw Unsupported{"setValues takes a parameters object"};
+            for (const auto& [key, value] : a.at(0).fields) {
+                if (value.kind == Value::Kind::Undefined) continue;
+                const auto setter = setters.find(key);
+                if (setter == setters.end())
+                    throw Unsupported{"TN_NATIVE_MATERIAL_PARAMETER: " + className + "." + key + " is not a bound material property"};
+                setter->second(self, value, store);
+            }
+            return Value{Value::Kind::Undefined};
+        };
+    }
 }
 
 void registerTextureBindings(Registry& classes) {
@@ -1037,7 +1074,60 @@ void registerTextureBindings(Registry& classes) {
     registerTextureClass(classes["DataTexture"], true, "DataTexture");
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
-    // three's CompressedTexture (PRD-867): block levels uploaded as they are, BC7 or ETC2 RGBA. The ABI takes
+    // The web glTF facade matches the source index to the retained external KTX2 reader.
+    ClassBinding& streamed = classes["Texture"];
+    streamed.getters["__tnGltfImageIndex"] = [](void* self) { return Value::of(double(as<Texture>(self)->source)); };
+    streamed.getters["__tnResidentMipCount"] = [](void* self) {
+        const auto* texture = as<Texture>(self);
+        return Value::of(double(texture->mipmaps.size() - texture->residentLevel()));
+    };
+    streamed.methods["__tnPrepareStreamedMips"] = [](void* self, const Args& args, Store&) {
+#if TN_GLTF_MIP_STREAMING
+        if (args.size() != 3) throw Unsupported{"__tnPrepareStreamedMips needs width, height and level count"};
+        const auto extent = [](const Value& value) {
+            const double n = number(value);
+            if (!(n >= 1 && n <= 32768) || std::floor(n) != n)
+                throw Unsupported{"__tnPrepareStreamedMips requires positive integer dimensions"};
+            return uint32_t(n);
+        };
+        auto* texture = as<Texture>(self);
+        return Value::of(texture->prepareStreamedMipLayout(extent(args[0]), extent(args[1]), extent(args[2])));
+#else
+        (void)self;
+        (void)args;
+        return Value::of(false);
+#endif
+    };
+    streamed.setters["__tnStreamKtx2Mip"] = [](void* self, const Value& value) {
+#if TN_GLTF_MIP_STREAMING
+        auto* texture = as<Texture>(self);
+        if (texture->imageSource->streamedMipVersion == 0 || value.kind != Value::Kind::Numbers ||
+            value.bytes.size() < 2 || typedArrayElementBytes(value.text) != 1)
+            throw Unsupported{"__tnStreamKtx2Mip needs a byte array of the mip index followed by a single-level KTX2"};
+        const uint32_t level = value.bytes.front();
+        if (level >= texture->mipmaps.size()) throw Unsupported{"Streamed mip index is out of bounds"};
+        if (level >= texture->residentLevel()) return; // A second texture alias already wrote this level.
+        if (level + 1 != texture->residentLevel()) throw Unsupported{"Streamed mips must arrive coarse first"};
+        TextureSource decoded;
+        const auto format = texture->imageSource->mipmapFormat;
+        if (!gltf::decodeImage(reinterpret_cast<const uint8_t*>(value.bytes.data() + 1), value.bytes.size() - 1,
+                               decoded, format) ||
+            decoded.mipmapFormat != format || decoded.mipmaps.size() != 1 ||
+            decoded.width != texture->mipmaps[level].width || decoded.height != texture->mipmaps[level].height)
+            throw Unsupported{"TN_ASSETS_STREAM_FAILED: invalid KTX2 level for the resident texture"};
+        try {
+            texture->writeMipLevel(level, std::move(decoded.mipmaps[0].data));
+        } catch (const std::invalid_argument& refused) {
+            throw Unsupported{refused.what()};
+        }
+#else
+        (void)self;
+        (void)value;
+        throw Unsupported{"TN_ASSETS_STREAM_FAILED: this engine build has no KTX2 decoder"};
+#endif
+    };
+    streamed.settersTakeBytes.insert("__tnStreamKtx2Mip");
+    // three's CompressedTexture (PRD-867): block levels uploaded as they are, BC7, ETC2 RGB or ETC2 RGBA. The ABI takes
     // (levelCount, width, height, format); three's facade turns its `mipmaps` into those and one
     // `mipmaps.N.data = bytes` per level, which is also how a streamed finer level arrives (writeMipLevel).
     {
@@ -1062,7 +1152,7 @@ void registerTextureBindings(Registry& classes) {
         compressed.getters["format"] = [](void* self) { return Value::of(double(as<Texture>(self)->imageSource->mipmapFormat)); };
         compressed.setters["format"] = [](void* self, const Value& v) {
             if (static_cast<uint16_t>(number(v)) != as<Texture>(self)->imageSource->mipmapFormat)
-                throw Unsupported{"CompressedTexture format is fixed by its constructor (BC7 or ETC2 RGBA)"};
+                throw Unsupported{"CompressedTexture format is fixed by its constructor (BC7, ETC2 RGB or ETC2 RGBA)"};
         };
         for (uint32_t level = 0; level < 16; ++level) {  // 16 levels: a full chain of a 32768 px texture
             const std::string path = "mipmaps." + std::to_string(level) + ".data";

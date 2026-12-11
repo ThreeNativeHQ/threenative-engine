@@ -185,6 +185,31 @@ export function isJudgeMarkerRequestFailure(method: string, url: string, judgeMa
   return method === "POST" && judgeMarkerUrl !== undefined && url === judgeMarkerUrl;
 }
 
+/**
+ * A NaN or infinite position, rotation or scale is never a game state: the entity has vanished or
+ * will poison everything it touches. Every run checks the entities its last sample saw and fails
+ * by name, so no scenario has to remember to ask (PRD-958).
+ */
+export function addNonFiniteTransformFailure(
+  report: IStandalonePlaytestReport,
+  snapshot: { entities?: ReadonlyArray<{ id: string; transform?: object }> } | undefined,
+): IStandalonePlaytestReport {
+  const broken = (snapshot?.entities ?? []).filter(({ transform }) =>
+    Object.values(transform ?? {}).some((value) => Array.isArray(value) && value.some((part) => typeof part !== "number" || !Number.isFinite(part))));
+  if (broken.length === 0) return report;
+  const ids = broken.map(({ id }) => id);
+  return {
+    ...report,
+    assertionResults: [...(report.assertionResults ?? []), { details: { entities: ids }, id: "invariants.finiteTransforms", pass: false }],
+    diagnostics: [...report.diagnostics, playtestDiagnostic(
+      "TN_PLAYTEST_TRANSFORM_NON_FINITE",
+      `Entity transform holds NaN or Infinity at the end of the run: ${ids.join(", ")}.`,
+      "Find the update that divides by zero or normalizes a zero vector for these entities; guard it at the source.",
+    )],
+    pass: false,
+  };
+}
+
 export function addPreflightDiagnostic(
   report: IStandalonePlaytestReport,
   diagnostic: IPlaytestDiagnostic | undefined,

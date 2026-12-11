@@ -1,4 +1,4 @@
-import type { Camera, Object3D, Texture } from "three";
+import type { Camera, Material, Object3D, Scene, Texture } from "three";
 import { pmremTexture } from "three/tsl";
 
 import { isAutoBatchSource } from "./auto-batch.js";
@@ -716,6 +716,46 @@ function collectRenderables(root: Object3D): Object3D[] {
     }
   }
   return found;
+}
+
+/** Snapshot first-use inputs before warm-up so changes made while it yields count as dirty. */
+export function observeWarmUpInputs(
+  scene: Scene,
+  compute: () => readonly unknown[],
+): () => boolean {
+  const inputs = () => {
+    const materials = new Map<Material, number>();
+    for (const renderable of collectRenderables(scene)) {
+      const material = (renderable as Object3D & { material: Material | Material[] }).material;
+      for (const surface of Array.isArray(material) ? material : [material])
+        materials.set(surface, surface.version);
+    }
+    const lights = new Set<Object3D>();
+    scene.traverseVisible((object) => {
+      if ((object as Object3D & { isLight?: boolean }).isLight) lights.add(object);
+    });
+    return {
+      materials,
+      lights,
+      nodes: new Set(compute()),
+      environment: scene.environment,
+      fog: scene.fog,
+    };
+  };
+  const before = inputs();
+  return () => {
+    const current = inputs();
+    return (
+      current.environment === before.environment &&
+      current.fog === before.fog &&
+      current.lights.size === before.lights.size &&
+      [...current.lights].every((light) => before.lights.has(light)) &&
+      [...current.materials].every(
+        ([material, version]) => before.materials.get(material) === version,
+      ) &&
+      [...current.nodes].every((node) => before.nodes.has(node))
+    );
+  };
 }
 
 function readPipelineCensus(renderer: IWarmUpRenderer): IPipelineCensus | undefined {

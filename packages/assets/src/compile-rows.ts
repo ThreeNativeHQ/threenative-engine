@@ -371,6 +371,19 @@ export function embeddedTextureRow(value: unknown): IEmbeddedTextureRow | undefi
       ? { transcoderSavings: value.transcoderSavings }
       : {}),
     ...(value.transcoderRequired === true ? { transcoderRequired: true as const } : {}),
+    ...(isRecord(value.budget) &&
+    typeof value.budget.maxTextures === "number" &&
+    typeof value.budget.textures === "number"
+      ? {
+          budget: {
+            ...(typeof value.budget.cappedSize === "number"
+              ? { cappedSize: value.budget.cappedSize }
+              : {}),
+            maxTextures: value.budget.maxTextures,
+            textures: value.budget.textures,
+          },
+        }
+      : {}),
   };
 }
 

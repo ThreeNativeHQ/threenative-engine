@@ -223,6 +223,10 @@
     {
       "name": "BroadcastChannel",
       "reason": "Dev-only worker marker relay (PRD-923, core/src/quiet-markers.ts) checks typeof BroadcastChannel and runs only in a browser DedicatedWorker under a dev launch; the native host has no Dev Dashboard and skips it."
+    },
+    {
+      "name": "DOMException",
+      "reason": "Auto exposure's readback (core/src/look/exposure-readback.ts) tests `typeof DOMException !== \"undefined\"` before `instanceof DOMException`, to tell a browser's aborted GPU map (AbortError) from a real failure; the native host has no DOMException and takes the plain failure path."
     }
   ]
 }

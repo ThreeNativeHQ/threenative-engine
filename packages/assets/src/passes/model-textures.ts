@@ -116,6 +116,16 @@ export interface IEmbeddedTextureSummary {
   /** Images retained at their authored bytes, by name, with the reason each one was not cooked. */
   readonly skippedCompression: Readonly<Record<string, TextureSkipReason>>;
   /**
+   * The texture budget this model exceeded, and what the cook did about it. Absent for a model
+   * within the budget — the number is only recorded when it changed a decision.
+   */
+  readonly budget?: {
+    /** Longest edge every image was capped to, when the budget applied the cap. */
+    readonly cappedSize?: number;
+    readonly maxTextures: number;
+    readonly textures: number;
+  };
+  /**
    * Texture-projection images, keyed like `formats`, valued with the atlas edge the asset MCP
    * marked: the marker kept the authored size and skipped ETC1S, so a flat row stays explained.
    */
@@ -160,6 +170,18 @@ export interface IModelTextureBindings {
 type RootOf = ReturnType<Document["getRoot"]>;
 
 const DEFAULT_MAX_SIZE = 2048;
+
+/**
+ * What a single model may cost before the cook treats it as a background prop.
+ *
+ * A city pack of nine GLBs carried 148 textures between them — sixteen apiece at 2048 px — and a
+ * software-rendered preview spent 55 s compiling them. Nothing about a prop that fills a few
+ * thousand pixels of the frame needs a 2048 px map, so a model past this budget has its images
+ * capped at {@link EMBEDDED_TEXTURE_BUDGET.maxSize} and the cook says so by name. A project that
+ * needs the authored resolution sets `assets.models.textures.maxSize` and the budget steps aside:
+ * a named override always wins over an automatic one.
+ */
+export const EMBEDDED_TEXTURE_BUDGET = { maxSize: 1024, maxTextures: 12 } as const;
 /**
  * Authored size a texture-projection atlas keeps. The marker (glTF `textures[i].extras`
  * `threenative.textureProjection`) says the image is a painted atlas the asset MCP generated:
@@ -420,11 +442,13 @@ export function textureMaxSize(
   texture: Texture,
   maxSize: TextureMaxSize | undefined,
   slots = listTextureSlots(texture),
+  fallback?: number,
 ): number {
   return resolveTextureMaxSize(
     maxSize,
     slots,
-    textureProjectionAtlas(texture) === undefined ? DEFAULT_MAX_SIZE : PROJECTION_MAX_SIZE,
+    fallback ??
+      (textureProjectionAtlas(texture) === undefined ? DEFAULT_MAX_SIZE : PROJECTION_MAX_SIZE),
   );
 }
 
@@ -654,6 +678,13 @@ export async function compressEmbeddedTextures(
   const textures = root.listTextures();
   if (textures.length === 0) return undefined;
   const decoderFree = options.decoderFree === true;
+  const overBudget = textures.length > EMBEDDED_TEXTURE_BUDGET.maxTextures;
+  // The cap never lowers a size the project named: a declared `maxSize` — as a number, or as a
+  // per-slot record — is the project's own decision about those slots. It only fills in where the
+  // project said nothing, so a record naming one slot does not switch the budget off for the rest.
+  const automaticCap =
+    overBudget && typeof options.maxSize !== "number" ? EMBEDDED_TEXTURE_BUDGET.maxSize : undefined;
+  let budgetCapped = false;
   /** A container every runtime of this target reads, so its authored bytes may stay as they are. */
   const retainable = (mime: string): boolean =>
     UNIVERSAL_IMAGE_CONTAINERS.has(mime) || (mime === "image/webp" && options.webp === true);
@@ -757,7 +788,13 @@ export async function compressEmbeddedTextures(
       authoredBasis && readKTX2(image).dataFormatDescriptor[0]?.colorModel === KHR_DF_MODEL_UASTC
         ? "uastc"
         : "etc1s";
-    const maxSize = textureMaxSize(texture, options.maxSize, slots);
+    const projectSize = textureMaxSize(texture, options.maxSize, slots);
+    // A projection atlas keeps its own authored edge: the marker exists to stop that blur.
+    const maxSize =
+      automaticCap === undefined || textureProjectionAtlas(texture) !== undefined
+        ? projectSize
+        : textureMaxSize(texture, options.maxSize, slots, automaticCap);
+    if (maxSize < projectSize) budgetCapped = true;
     let decoded: { data: Uint8Array; height: number; width: number };
     try {
       if (authoredBasis) {
@@ -1070,6 +1107,19 @@ export async function compressEmbeddedTextures(
     ...(transcoderSavings > 0 ? { transcoderSavings } : {}),
     ...(transcoderRequired ? { transcoderRequired: true as const } : {}),
     ...(Object.keys(transcoderByImage).length === 0 ? {} : { transcoderByImage }),
+    ...(overBudget
+      ? {
+          budget: {
+            // The cap is reported when it lowered an image, or when it was in force everywhere
+            // because the project declared nothing; a record that covered every slot reports above.
+            ...(budgetCapped || options.maxSize === undefined
+              ? { cappedSize: EMBEDDED_TEXTURE_BUDGET.maxSize }
+              : {}),
+            maxTextures: EMBEDDED_TEXTURE_BUDGET.maxTextures,
+            textures: textures.length,
+          },
+        }
+      : {}),
   };
 }
 

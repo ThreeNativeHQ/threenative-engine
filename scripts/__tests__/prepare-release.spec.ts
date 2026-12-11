@@ -81,6 +81,10 @@ describe("release preparation", () => {
       "packages/core/mcp/servers.mjs",
       "packages/create-threenative/engine-mcp-tools.json",
       "packages/terrain/src/core/io.ts",
+      "docs/guides/no-build.md",
+      "docs/guides/zero-build.md",
+      "docs/guides/agents.md",
+      "packages/threenative/README.md",
       replay,
     ];
     for (const relative of copied) {
@@ -88,9 +92,11 @@ describe("release preparation", () => {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(path.join(sourceRoot, relative), target);
     }
+    // A different artifact version proves that its pins follow the threenative package, not core.
     const versions = new Map([
       ["@threenative/core", "9.9.9"],
       ["@threenative/terrain", "9.9.9"],
+      ["threenative", "9.9.8"],
       ["threenative-engine-mcp", "9.9.9"],
     ]);
 
@@ -101,6 +107,26 @@ describe("release preparation", () => {
     };
     expect(scenario.assert.world.runtime.core).toBe("9.9.9");
     expect(scenario.assert.movement).toBeDefined();
+    // The copyable import map and no-install commands move with the cohort.
+    const noBuild = fs.readFileSync(path.join(repo, "docs/guides/no-build.md"), "utf8");
+    const agents = fs.readFileSync(path.join(repo, "docs/guides/agents.md"), "utf8");
+    expect(noBuild).toContain("@threenative/core@9.9.9/dist/index.js");
+    expect(noBuild).toContain("`@threenative/core` 9.9.9");
+    expect(noBuild).not.toMatch(/@threenative\/core(?:@|` )(?!9\.9\.9)\d/u);
+    const zeroBuild = fs.readFileSync(path.join(repo, "docs/guides/zero-build.md"), "utf8");
+    expect(zeroBuild).toContain("npm/threenative@9.9.8/dist/threenative.mjs");
+    // The prose pin keeps the full stop that ends its sentence.
+    expect(zeroBuild).toContain("`threenative` 9.9.8. A pinned URL");
+    expect(zeroBuild).not.toMatch(/threenative(?:@|` )(?!9\.9\.8)\d/u);
+    expect(agents).toContain("npm/threenative@9.9.8/dist/threenative.mjs");
+    const readme = fs.readFileSync(path.join(repo, "packages/threenative/README.md"), "utf8");
+    expect(readme).toContain("npm/threenative@9.9.8/dist/threenative.mjs");
+    expect(readme).toContain("@threenative/core@9.9.9/capabilities.json");
+    expect(readme).toContain("`@threenative/core` 9.9.9");
+    expect(readme).not.toMatch(/threenative@(?!9\.9\.8)\d/u);
+    expect(agents).toContain("@threenative/core@9.9.9/capabilities.json");
+    expect(agents).toContain("npx -y threenative-engine-mcp@9.9.9");
+    expect(agents).toContain("@threenative/terrain@9.9.9 terrain");
   });
 
   // PRD-827 AC-2: the animation server had three numbers (servers.mjs 0.1.3, package 0.1.8,
@@ -131,6 +157,10 @@ describe("release preparation", () => {
       "packages/create-threenative/engine-mcp-tools.json",
       "packages/terrain/src/core/io.ts",
       "packages/animation-mcp/src/index.ts",
+      "docs/guides/no-build.md",
+      "docs/guides/zero-build.md",
+      "docs/guides/agents.md",
+      "packages/threenative/README.md",
       "examples/abyss-framework/playtests/replay.playtest.json",
     ];
     for (const relative of copied) {
@@ -143,11 +173,15 @@ describe("release preparation", () => {
       new Map([
         ["@threenative/core", "9.9.9"],
         ["@threenative/terrain", "9.9.9"],
+        ["threenative", "9.9.9"],
         ["threenative-engine-mcp", "9.9.9"],
         ["threenative-animation-mcp", "7.7.7"],
       ]),
     );
     expect(read(repo)).toEqual(["7.7.7", "7.7.7"]);
+    expect(fs.readFileSync(path.join(repo, "docs/guides/agents.md"), "utf8")).toContain(
+      "npx -y threenative-animation-mcp@7.7.7",
+    );
   });
 });
 
@@ -227,6 +261,10 @@ describe("terrain release metadata", () => {
     "packages/core/mcp/servers.mjs",
     "packages/create-threenative/engine-mcp-tools.json",
     terrainIo,
+    "docs/guides/no-build.md",
+    "docs/guides/zero-build.md",
+    "docs/guides/agents.md",
+    "packages/threenative/README.md",
     "examples/abyss-framework/playtests/replay.playtest.json",
   ];
   const cohort = new Map([
@@ -236,6 +274,7 @@ describe("terrain release metadata", () => {
     ["threenative-engine-mcp", "0.3.9"],
     ["threenative-blender-mcp", "0.3.9"],
     ["@threenative/terrain", "0.1.1"],
+    ["threenative", "0.3.9"],
   ]);
 
   async function fixture(files: readonly string[]): Promise<string> {

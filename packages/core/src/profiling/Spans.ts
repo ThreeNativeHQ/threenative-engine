@@ -219,6 +219,13 @@ class Ring {
     return this.#count;
   }
 
+  /** The value pushed last, or `undefined` when the ring is empty. */
+  last(): number | undefined {
+    if (this.#count === 0) return undefined;
+    const capacity = this.#buffer.length;
+    return this.#buffer[(this.#cursor - 1) % capacity];
+  }
+
   summarize(scratch: Float64Array): { mean: number; p50: number; p95: number; max: number } {
     const count = this.#count;
     if (count === 0) return { max: 0, mean: 0, p50: 0, p95: 0 };
@@ -386,6 +393,22 @@ export class SpanRecorder {
     this.#topLevelSeries.push(this.#topLevelMs);
     this.#topLevelMs = 0;
     this.#frames += 1;
+  }
+
+  /**
+   * The last recorded frame's costliest spans, ranked by their own time less their children's
+   * (exclusive time, which adds up; inclusive time does not). Empty when the window holding that
+   * frame was already reported. Read on a hitch only, so it may allocate.
+   */
+  lastFrameTop(limit: number): Array<{ span: string; ms: number; selfMs: number }> {
+    const top: Array<{ span: string; ms: number; selfMs: number }> = [];
+    for (let id = 0; id < SPAN_COUNT; id += 1) {
+      const ms = this.#ownSeries[id]?.last();
+      const selfMs = this.#residualSeries[id]?.last();
+      if (ms === undefined || selfMs === undefined || ms <= 0) continue;
+      top.push({ ms: round(ms), selfMs: round(selfMs), span: SPAN_NAMES[id] ?? String(id) });
+    }
+    return top.sort((a, b) => b.selfMs - a.selfMs).slice(0, limit);
   }
 
   /** The window just closed, or `undefined` when no frame was recorded in it. */

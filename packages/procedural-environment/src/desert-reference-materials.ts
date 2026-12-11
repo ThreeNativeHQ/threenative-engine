@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { DoubleSide, type Group, MeshStandardMaterial, Object3D, type Texture } from "three";
-import { resolveWoodFinish, staticKitTexture } from "./static-kit-materials.js";
+import { readKitScan, resolveWoodFinish, staticKitTexture } from "./static-kit-materials.js";
 import type { StaticKitMesh, XYZ } from "./static-kit-mesh.js";
 
 export interface IReferenceDimensions {
@@ -50,7 +49,7 @@ function scanTexture(scan: string, role: "diff" | "nor_gl") {
   const key = `${scan}-${role}`;
   let pending = textures.get(key);
   if (!pending) {
-    pending = readFile(new URL(`../scans/${key}.webp`, import.meta.url)).then((bytes) =>
+    pending = readKitScan(`${key}.webp`).then((bytes) =>
       staticKitTexture(bytes, role === "diff", key),
     );
     textures.set(key, pending);

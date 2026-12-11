@@ -132,9 +132,11 @@ export interface IBrowserRuntime {
   /** TSL by name (PRD-540), when the module carries `tn_tsl_call`. */
   readonly tsl?: ITslRuntime;
   /** A GLB through the engine's own glTF loader (PRD-540), when the module carries the web host. */
+  hasDecodedImage?(uri: string): boolean;
   loadGltf?(
     bytes: Uint8Array,
     files?: ReadonlyMap<string, Uint8Array>,
+    immutableFiles?: ReadonlySet<string>,
   ): {
     readonly scene: IEngineRef;
     readonly animations: IEngineRef[];
@@ -145,6 +147,7 @@ export interface IBrowserRuntime {
   loadGltfAsync?(
     bytes: Uint8Array,
     files?: ReadonlyMap<string, Uint8Array>,
+    immutableFiles?: ReadonlySet<string>,
   ): Promise<{
     readonly scene: IEngineRef;
     readonly animations: IEngineRef[];
@@ -291,15 +294,17 @@ export function gltfOf(
   abi: TnAbiModule,
   context: number,
   h: Pick<IAbiHelpers, "scoped" | "alloc"> & { keyOf(pointer: number): IEngineRef },
-): Pick<IBrowserRuntime, "loadGltf" | "loadGltfAsync"> {
+): Pick<IBrowserRuntime, "loadGltf" | "loadGltfAsync" | "hasDecodedImage"> {
   // quality-allow: the Emscripten module is read through the exports this call site names, not its full surface.
   const host = abi as unknown as Partial<
     Record<
       | "_tnw_web_load_gltf"
       | "_tnw_web_load_gltf_begin"
+      | "_tnw_web_load_gltf_completion"
       | "_tnw_web_load_gltf_done"
       | "_tnw_web_load_gltf_finish"
       | "_tnw_web_load_error"
+      | "_tnw_web_has_decoded_image"
       | "_tnw_web_gltf_file"
       | "_tnw_web_gltf_files_clear",
       (...args: number[]) => number
@@ -308,15 +313,29 @@ export function gltfOf(
   const {
     _tnw_web_load_gltf: load,
     _tnw_web_load_gltf_begin: begin,
+    _tnw_web_load_gltf_completion: completion,
     _tnw_web_load_gltf_done: done,
     _tnw_web_load_gltf_finish: finish,
     _tnw_web_load_error: error,
     _tnw_web_gltf_file: file,
+    _tnw_web_has_decoded_image: imageResident,
     _tnw_web_gltf_files_clear: clearFiles,
   } = host;
   if (load === undefined || error === undefined) return {};
+  const withName = <T>(uri: string, run: (name: number) => T): T =>
+    h.scoped(() => {
+      const size = abi.lengthBytesUTF8(uri) + 1;
+      const name = h.alloc(size);
+      abi.stringToUTF8(uri, name, size);
+      return run(name);
+    });
+  const hasDecodedImage =
+    imageResident === undefined ? undefined : (uri: string) => withName(uri, imageResident) === 1;
   /** Files the model names by relative uri (shared images), kept for the engine loader's next load. */
-  const stageFiles = (files: ReadonlyMap<string, Uint8Array> | undefined): void => {
+  const stageFiles = (
+    files: ReadonlyMap<string, Uint8Array> | undefined,
+    immutableFiles: ReadonlySet<string> | undefined,
+  ): void => {
     if (files === undefined || files.size === 0) return;
     if (file === undefined || clearFiles === undefined)
       throw new Error(
@@ -325,12 +344,15 @@ export function gltfOf(
     for (const [uri, content] of files) {
       // tnw_web_gltf_file keeps its own copy, so this scratch is dead once it returns. One scope
       // per file frees it at once: the peak is one file, not the sum of all of them.
-      h.scoped(() => {
-        const name = h.alloc(abi.lengthBytesUTF8(uri) + 1);
-        abi.stringToUTF8(uri, name, abi.lengthBytesUTF8(uri) + 1);
-        const copy = h.alloc(Math.max(1, content.byteLength));
-        abi.HEAPU8.set(content, copy);
-        file(name, copy, content.byteLength);
+      withName(uri, (name) => {
+        let copy = 0;
+        if (content.byteLength !== 0) {
+          copy = h.alloc(content.byteLength);
+          abi.HEAPU8.set(content, copy);
+        }
+        const status = file(name, copy, content.byteLength, immutableFiles?.has(uri) ? 1 : 0);
+        if (status === 2) throw new Error("TN_WASM_GLTF_IMAGE_EVICTED");
+        if (status !== 0) throw new Error(`TN_WASM_GLTF_FILE: ${uri}`);
       });
     }
   };
@@ -358,10 +380,10 @@ export function gltfOf(
         capacity = needed;
       }
     });
-  const loadGltf: NonNullable<IBrowserRuntime["loadGltf"]> = (bytes, files) =>
+  const loadGltf: NonNullable<IBrowserRuntime["loadGltf"]> = (bytes, files, immutableFiles) =>
     h.scoped(() => {
       try {
-        stageFiles(files);
+        stageFiles(files, immutableFiles);
         const data = h.alloc(Math.max(1, bytes.byteLength));
         abi.HEAPU8.set(bytes, data);
         return handles((out, capacity, count, scenes) =>
@@ -371,15 +393,23 @@ export function gltfOf(
         clearFiles?.();
       }
     });
-  if (begin === undefined || done === undefined || finish === undefined) return { loadGltf };
+  const { waitAsync } = Atomics as typeof Atomics & {
+    waitAsync?(
+      words: Int32Array,
+      index: number,
+      expected: number,
+    ): { value: string | Promise<string> };
+  };
+  if (begin === undefined || completion === undefined || done === undefined || finish === undefined)
+    return { loadGltf, hasDecodedImage };
   return {
     loadGltf,
-    // PRD-860: the engine parses on its loader thread, so a model that arrives during play costs the
-    // main thread a poll and the hand-over, not the 100-500 ms parse Midway's late fleet froze on.
-    loadGltfAsync: async (bytes, files) => {
+    hasDecodedImage,
+    // A ticket's atomic word wakes the owning browser thread when the engine finishes parsing.
+    loadGltfAsync: async (bytes, files, immutableFiles) => {
       const ticket = h.scoped(() => {
         try {
-          stageFiles(files);
+          stageFiles(files, immutableFiles);
           const data = h.alloc(Math.max(1, bytes.byteLength));
           abi.HEAPU8.set(bytes, data);
           // begin copies the bytes and takes the staged files with it.
@@ -389,16 +419,24 @@ export function gltfOf(
         }
       });
       if (ticket === 0) throw new Error("TN_WASM_GLTF: the engine refused the load");
-      while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, GLTF_POLL_MS));
+      if (done(ticket) === 0) {
+        if (waitAsync === undefined) {
+          // No Atomics.waitAsync (Firefox): poll the ticket; the parse still stays off this thread.
+          while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, 4));
+        } else {
+          const address = completion(ticket);
+          const words = new Int32Array(abi.HEAPU8.buffer);
+          await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
+          if (done(ticket) === 0)
+            throw new Error("TN_WASM_GLTF: premature completion notification");
+        }
+      }
       return handles((out, capacity, count, scenes) =>
         finish(context, ticket, out, capacity, count, scenes),
       );
     },
   };
 }
-
-/** How often a pending engine glTF load is polled: a 4 ms timer costs nothing beside a 100 ms parse. */
-const GLTF_POLL_MS = 4;
 
 /** TSL by name over `tn_tsl_call`, when the module exports it (the product web host does). */
 export function tslOf(

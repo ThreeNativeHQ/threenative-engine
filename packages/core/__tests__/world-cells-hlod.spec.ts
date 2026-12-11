@@ -476,6 +476,34 @@ describe("WorldCells HLOD uses the existing cell admission lifecycle", () => {
     }
     expect(world.stats().hlod.bytes).toBe(0);
   });
+  it("requires a new submission for the staged mesh in the current scene and camera", async () => {
+    const world = await load();
+    const render = renderer();
+    const unrelatedCamera = new PerspectiveCamera();
+    let receiptCamera = unrelatedCamera;
+    let receiptFrame = 8;
+    const stagedDrawFrame: NonNullable<IRendererLike["stagedDrawFrame"]> = (scene, view, mesh) =>
+      scene === undefined
+        ? 8
+        : scene === world.parent && view === receiptCamera && mesh === proxy(world)?.children[0]
+          ? receiptFrame
+          : 0;
+    Object.assign(render, { stagedDrawFrame });
+    try {
+      await pump(world, render);
+      observe(world, render);
+      await pump(world, render, 1);
+      expect(world.stats().hlod).toMatchObject({ compiled: 1, observed: 0, active: 0 });
+      receiptCamera = camera;
+      await pump(world, render, 1);
+      expect(world.stats().hlod.active).toBe(0);
+      receiptFrame++;
+      await pump(world, render, 1);
+      expect(world.stats().hlod).toMatchObject({ observed: 1, active: 1 });
+    } finally {
+      world.dispose();
+    }
+  });
   it("does not substitute a proxy when the backend skipped its zero-count submission", async () => {
     const world = await load();
     const render = renderer();

@@ -30,6 +30,7 @@ import {
   resolveParityProject,
 } from "../conformance/project-mode.mjs";
 import {
+  applyUpstreamReference,
   bundle,
   androidDeviceKind,
   androidDeathExcerpt,
@@ -643,28 +644,62 @@ test("the owned web lane refuses to bundle without the Wasm engine", async () =>
   );
 });
 
+test("owned web bundles workspace core subpaths from the same source as the scene", async () => {
+  const dir = makeTempDirSync("threenative-owned-web-core-");
+  try {
+    for (const name of [
+      "tn-native-engine-web.mjs", "tn-native-engine-web-threads.mjs",
+      "tn-native-engine-web.wasm", "tn-native-engine-web-threads.wasm",
+    ]) writeFileSync(join(dir, name), "");
+    await bundleOwnedWeb(
+      join(root, "conformance/scenes/shared/world-cells-edited-proxy-stream.js"),
+      join(dir, "out.js"),
+      join(dir, "tn-native-engine-web.mjs"),
+    );
+    assert.match(readFileSync(join(dir, "out.js"), "utf8"), /core\/src\/world-load-limiter\.ts/u);
+    assert.doesNotMatch(readFileSync(join(dir, "out.js"), "utf8"), /core\/dist\/world\.js/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a uniform owned web capture fails the row and retains its receipt", () => {
+  const dir = makeTempDirSync("threenative-owned-web-uniform-");
+  try {
+    const image = new PNG({ width: 2, height: 1 });
+    image.data.fill(255);
+    const screenshot = join(dir, "uniform.png");
+    writeFileSync(screenshot, PNG.sync.write(image));
+    const row = { status: "pass", browser: { screenshot } };
+    applyUpstreamReference({ id: "uniform", tolerance: { channelRounding: 0 } }, row, dir);
+    assert.equal(row.status, "fail");
+    assert.match(row.failureReason, /capture is uniform/u);
+    assert.equal(row.browser.screenshot, screenshot);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", () => {
-  // `42-gltf-glb-static` loads through `GLTFLoader`, which the owned engine does not bind: its glTF
-  // path is the C++ cgltf loader, so there is no V8 loader to hand the scene. The legacy lane bundled
-  // it with upstream three and passed; the owned lane must say why it cannot.
   const dir = makeTempDirSync("threenative-owned-conformance-");
   try {
+    const id = projectId({ root: dir });
     const out = join(dir, "owned-report.json");
-    // A row that needs a browser reference is blocked without one; the bundle fails before it is read.
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ threenative: { nativeEntry: "fixture.js" } }));
+    writeFileSync(join(dir, "fixture.js"), 'import { UnboundFixture } from "three"; export default UnboundFixture;\n');
     mkdirSync(join(dir, "web"));
-    writeFileSync(join(dir, "web/42-gltf-glb-static.png"), PNG.sync.write(new PNG({ width: 2, height: 2 })));
+    writeFileSync(join(dir, `web/${id}.png`), PNG.sync.write(new PNG({ width: 2, height: 2 })));
     const proc = run(
-      ["--target", "desktop", "--engine", "threenative", "--only-tests", "42-gltf-glb-static", "--reference", join(dir, "web"), "--out", out],
+      ["--target", "desktop", "--engine", "threenative", "--project", dir, "--reference", join(dir, "web"), "--out", out],
       { THREENATIVE_ENGINE_PLAYER: join(dir, "missing-player") },
       240_000,
     );
-    // 1: a failed row; the 117 rows outside --only-tests are blocked, which the runner also counts.
-    assert.ok([1, 2].includes(proc.status), proc.stderr || proc.stdout);
-    const row = JSON.parse(readFileSync(out, "utf8")).results.find((entry) => entry.id === "42-gltf-glb-static");
+    assert.equal(proc.status, 1, proc.stderr || proc.stdout);
+    const [row] = JSON.parse(readFileSync(out, "utf8")).results;
     assert.equal(row.status, "fail");
     assert.equal(row.native.engine, "threenative");
     assert.equal(row.native.phase, "bundle");
-    assert.match(row.native.error, /TN_NATIVE_ENGINE_UNBOUND: three\/addons\/loaders\/GLTFLoader\.js:GLTFLoader/u);
+    assert.match(row.native.error, /TN_NATIVE_ENGINE_UNBOUND: three:UnboundFixture/u);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

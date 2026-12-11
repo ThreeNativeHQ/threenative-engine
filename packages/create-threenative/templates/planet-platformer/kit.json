@@ -15,5 +15,6 @@
     "gravity-platformer",
     "planet-platformer"
   ],
-  "kit": true
+  "kit": true,
+  "checkpointSmoke": "playtests/checkpoint-smoke.playtest.json"
 }

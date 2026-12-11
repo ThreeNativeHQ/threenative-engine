@@ -979,6 +979,7 @@ function isChained(object: object): boolean {
  * clones included, picks its chain up.
  */
 const streaming = new WeakSet<BufferGeometry>();
+const streamedInstancing = new WeakMap<BufferGeometry, (mesh: InstancedMesh) => void>();
 
 /** A coarse companion's geometry, drawn until {@link upgradeStreamedGeometry} gives it the full model. */
 export function markStreamedGeometry(coarse: BufferGeometry): void {
@@ -995,7 +996,11 @@ export function isStreamedGeometry(geometry: BufferGeometry): boolean {
  * so every mesh holding it (a game's clones, a projection mirror) draws the full model with no
  * object swapped under the game, and it adopts the full chain.
  */
-export function upgradeStreamedGeometry(coarse: BufferGeometry, full: BufferGeometry): void {
+export function upgradeStreamedGeometry(
+  coarse: BufferGeometry,
+  full: BufferGeometry,
+  attachInstances?: (mesh: InstancedMesh) => void,
+): void {
   const attributes = full.attributes as Record<string, BufferAttribute>;
   for (const name of Object.keys(coarse.attributes))
     if (attributes[name] === undefined) coarse.deleteAttribute(name);
@@ -1005,7 +1010,10 @@ export function upgradeStreamedGeometry(coarse: BufferGeometry, full: BufferGeom
   coarse.computeBoundingSphere();
   levelTriangles.delete(coarse);
   const registered = chains.get(full);
-  if (registered !== undefined) chains.set(coarse, registered);
+  if (registered !== undefined) {
+    chains.set(coarse, registered);
+    if (attachInstances !== undefined) streamedInstancing.set(coarse, attachInstances);
+  }
   streaming.delete(coarse);
 }
 
@@ -1020,7 +1028,10 @@ function controllerFor(mesh: Mesh): IModelLodController | undefined {
   const existing = controllers.get(mesh);
   if (existing !== undefined) return existing;
   // A plain instanced draw cannot use the one-object selector. Its batch owns partitioning.
-  if ((mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh === true) return undefined;
+  if (mesh instanceof InstancedMesh) {
+    streamedInstancing.get(mesh.geometry)?.(mesh);
+    return controllers.get(mesh);
+  }
   const registered = chains.get(mesh.geometry);
   if (registered === undefined) return undefined;
   const controller = new ModelLod(

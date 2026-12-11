@@ -155,6 +155,48 @@ void floatItemsMatchElements() {
 
 // A read leaves the source's write count, so the Wasm back end's copy of `attribute.array` stays
 // current: bounds, clone and toNonIndexed read their source; only a write moves the count.
+// Every other array type takes an item read and write in place too, with the element path's numbers: a
+// quantized (Int16/Int8 normalized) mesh's applyMatrix4 paid a validated store write per element, 10x
+// a Float32 mesh's, and one write a item is what the Float32 path costs.
+void typedItemsMatchElements() {
+    const std::vector<double> values = {0, -1, 1, 127, -128, 300, -40000, 65535, 0.5, 7, -8, 9};
+    Matrix4 m;
+    m.set(0.5, 0.25, 0, 3, 0, 0.75, -0.5, 0.1, 0.25, 0, 0.5, -2, 0, 0, 0, 1);
+    for (const Scalar scalar : {Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32, Scalar::F64})
+        for (const bool normalized : {false, true})
+            for (const int itemSize : {3, 4}) {
+                if (scalar == Scalar::F64 && normalized) continue;
+                const auto attribute = BufferAttribute::fromDoubles(scalar, values, itemSize, normalized);
+                const auto reference = BufferAttribute::fromDoubles(scalar, values, itemSize, normalized);
+                const uint64_t items = values.size() / static_cast<uint64_t>(itemSize);
+                Vector3 got;
+                for (uint64_t i = 0; i < items; ++i) {
+                    attribute->getXYZ(i, got);
+                    CHECK(sameNumber(got.x, reference->getX(i)) && sameNumber(got.y, reference->getY(i)) && sameNumber(got.z, reference->getZ(i)));
+                }
+                attribute->getXYZ(items, got);
+                CHECK(std::isnan(got.x) && std::isnan(got.y) && std::isnan(got.z));
+                const uint64_t before = attribute->store->writes();
+                attribute->applyMatrix4(m);
+                CHECK(attribute->store->writes() - before == items);
+                for (uint64_t i = 0; i < items; ++i) {
+                    Vector3 v(reference->getX(i), reference->getY(i), reference->getZ(i));
+                    v.applyMatrix4(m);
+                    reference->setX(i, v.x);
+                    reference->setY(i, v.y);
+                    reference->setZ(i, v.z);
+                }
+                attribute->setXYZ(items, 1, 2, 3);  // past the end: ignored
+                for (uint64_t e = 0; e < values.size(); ++e) {
+                    if (!sameNumber(attribute->raw(e), reference->raw(e)))
+                        std::fprintf(stderr, "scalar %d normalized %d itemSize %d element %llu: %.17g, element path %.17g\n",
+                                     int(scalar), int(normalized), itemSize, static_cast<unsigned long long>(e),
+                                     attribute->raw(e), reference->raw(e));
+                    CHECK(sameNumber(attribute->raw(e), reference->raw(e)));
+                }
+            }
+}
+
 void readsLeaveWrites() {
     BufferGeometry geometry;
     const auto position = BufferAttribute::fromDoubles(Scalar::F32, {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, 3);
@@ -235,5 +277,5 @@ void mergeFrom() {
 
 }  // namespace
 
-TN_TEST_MAIN({"merge_from", mergeFrom}, {"reads_leave_writes", readsLeaveWrites}, {"float_items_match_elements", floatItemsMatchElements}, {"from_doubles_matches_set_raw", fromDoublesMatchesSetRaw}, {"js_numbers", jsNumbers}, {"typed_writes", typedWrites}, {"normalized", normalized},
+TN_TEST_MAIN({"merge_from", mergeFrom}, {"reads_leave_writes", readsLeaveWrites}, {"float_items_match_elements", floatItemsMatchElements}, {"typed_items_match_elements", typedItemsMatchElements}, {"from_doubles_matches_set_raw", fromDoublesMatchesSetRaw}, {"js_numbers", jsNumbers}, {"typed_writes", typedWrites}, {"normalized", normalized},
              {"out_of_range", outOfRange}, {"nan_bounds", nanBounds})

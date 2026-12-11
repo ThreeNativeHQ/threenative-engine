@@ -12,6 +12,7 @@ export type PlaytestCapability =
   | "entity.observe"
   | "entity.setup"
   | "runtime.animation"
+  | "runtime.advanceBatch"
   | "runtime.audio"
   | "runtime.components"
   | "runtime.contacts"
@@ -60,6 +61,7 @@ export const PLAYTEST_CAPABILITY_REGISTRY: readonly IPlaytestCapabilityDescripto
   capability("runtime.contacts", "Samples bounded collision and trigger contacts."),
   capability("runtime.diagnostics", "Captures application runtime errors."),
   capability("runtime.events", "Drains bounded application event observations."),
+  capability("runtime.advanceBatch", "Advances many ticks in one request, sampling every N ticks and stopping on the tick a resource predicate holds."),
   capability("runtime.fixedStep", "Advances an application-owned deterministic tick."),
   capability("runtime.geometry", "Answers one armed per-object geometry capture for the frame it was requested on."),
   capability("runtime.physics", "Samples bounded application-owned physics observations."),

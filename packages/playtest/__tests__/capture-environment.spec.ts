@@ -179,7 +179,7 @@ test("without Xvfb installed a pixel run fails closed naming the cause", async (
       env: {},
       platform: "linux",
     }),
-  ).rejects.toThrow(/Xvfb is not installed/);
+  ).rejects.toThrow(/Xvfb is not installed[\s\S]*"artifacts": \{ "screenshots": false \}/);
 });
 
 /**

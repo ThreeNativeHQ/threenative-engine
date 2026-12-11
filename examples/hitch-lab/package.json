@@ -1,0 +1,24 @@
+{
+  "name": "hitch-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@threenative/playtest": "workspace:*",
+    "@threenative/runtime-native": "workspace:*",
+    "@types/three": "0.187.0",
+    "create-threenative": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "@typescript/native": "catalog:"
+  }
+}

@@ -50,6 +50,7 @@ import {
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
 import { type IResolutionSubrect, ResolutionSubrect } from "./render/resolution-subrect.js";
 
+import { FrameGate } from "./frame-gate.js";
 import { GPU_STALE_FRAME_LIMIT, GpuReadings } from "./gpu-readings.js";
 import type { IStartupImageState } from "./startup-readiness.js";
 import {
@@ -202,6 +203,8 @@ export interface IRendererLike {
    * and a game that cannot warm up without a cast will not warm up.
    */
   compileAsync(scene: Object3D, camera: Camera, targetScene?: Object3D): Promise<void>;
+  /** @internal A zero-range main draw's submitted frame, or the last planned frame with no arguments. */
+  readonly stagedDrawFrame?: (scene?: Object3D, camera?: Camera, mesh?: Object3D) => number;
   /** A warm-up may outlive its caller's timeout; its render targets must remain alive. */
   readonly compiling?: boolean;
   /** Compilation starts, including work that settles entirely between rendered frames. */
@@ -537,6 +540,7 @@ type RendererInstance = IStorageBufferSource & {
     compute?: { timestamp?: number };
   };
   backend?: {
+    gl?: WebGL2RenderingContext | null;
     trackTimestamp?: boolean;
     timestampQueryPool?: Record<string, ITimestampQueryPool | null>;
     /** The backend's own attribute creation, which a compile does not do. */
@@ -560,6 +564,7 @@ type RendererInstance = IStorageBufferSource & {
   domElement: HTMLCanvasElement;
   init?: () => Promise<void>;
   compileAsync?: (scene: Object3D, camera: Camera, targetScene?: Object3D) => Promise<void>;
+  stagedDrawFrame?: IRendererLike["stagedDrawFrame"];
   compute?: (node: unknown) => void;
   getArrayBufferAsync?: (
     attribute: unknown,
@@ -732,8 +737,7 @@ function wrapRenderer(
   let pendingSize: Parameters<IRendererLike["setSize"]> | undefined;
   let timestampFrame = -1;
   let timestampFramesManaged = false;
-  // The world submission count a held startup started at: only a frame drawn after it is this one.
-  let presentationSince = 0;
+  const presentation = { since: 0 };
   const pyramidQueries: string[][] = [];
   let gpuObservation: GpuFrameObservation | undefined;
   let gpuObservationGeneration = 0;
@@ -824,6 +828,25 @@ function wrapRenderer(
         ? undefined
         : stockFramebufferCopy.apply(copyingBackend, args);
   let temporalUpscaleActive = false;
+  // three's WebGPU device has no frame gate of its own (the owned engine reports `frameGateSkips`), so core
+  // runs the same one in front of it. Decided at the first draw that finds a device; WebGL has none.
+  let threeGate: FrameGate | null | undefined;
+  const frameGate = (): FrameGate | null => {
+    if (threeGate !== undefined) return threeGate;
+    if (rendererFrameGateSkips(raw) !== undefined) {
+      threeGate = null;
+      return null;
+    }
+    const queue = (
+      raw as { backend?: { device?: { queue?: { onSubmittedWorkDone?: () => Promise<unknown> } } } }
+    ).backend?.device?.queue;
+    if (typeof queue?.onSubmittedWorkDone !== "function") return null;
+    threeGate = new FrameGate(() => queue.onSubmittedWorkDone?.() ?? Promise.resolve());
+    threeFrameGates.set(raw, threeGate);
+    return threeGate;
+  };
+  // A declined world frame draws no overlay either: an overlay alone would present on a cleared canvas.
+  let worldDeclined = false;
   const renderFrame = (scene: Object3D, camera: Camera): void => {
     const temporal = wrapped.temporalUpscale?.() === true;
     if (temporal !== temporalUpscaleActive) {
@@ -898,6 +921,9 @@ function wrapRenderer(
     mainReadings.note(ms, frame);
   };
   const wrapped: IRendererLike = {
+    ...(typeof raw.stagedDrawFrame === "function"
+      ? { stagedDrawFrame: raw.stagedDrawFrame.bind(raw) }
+      : {}),
     get compileCount() {
       return compileCount;
     },
@@ -1048,11 +1074,13 @@ function wrapRenderer(
       ? {
           setPresentationHeld: (held: boolean): void => {
             // Captured where the hold engages, so a frame drawn before this startup began can never release it.
-            if (held) presentationSince = rendererStartupFrames(raw)?.submissions ?? 0;
+            if (held) presentation.since = rendererStartupFrames(raw)?.submissions ?? 0;
+            if (held) heldWorldPresentations.set(raw, presentation);
+            else heldWorldPresentations.delete(raw);
             (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(held);
           },
           firstWorldFrame: (): IStartupImageState =>
-            rendererFirstWorldFrame(raw, presentationSince),
+            rendererFirstWorldFrame(raw, presentation.since),
         }
       : {}),
     gpuFrameAge: () => {
@@ -1523,11 +1551,15 @@ function wrapRenderer(
         storageBuffers.dispose();
       } finally {
         // A renderer disposed mid-startup takes no hold with it: the next one presents its own first frame.
+        heldWorldPresentations.delete(raw);
         (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(false);
         raw.dispose?.();
       }
     },
     render: (scene, camera) => {
+      const gate = frameGate();
+      worldDeclined = gate?.decline(performance.now()) === true;
+      if (worldDeclined) return;
       // Standalone render callers retain one frame per draw unless they supply beginFrame().
       if (!timestampFramesManaged) setTimestampTracking();
       renderingFrame += 1;
@@ -1536,8 +1568,13 @@ function wrapRenderer(
       } finally {
         renderingFrame -= 1;
       }
+      gate?.submitted(performance.now());
     },
     renderOverlay: (scene, camera) => {
+      if (worldDeclined) {
+        worldDeclined = false;
+        return;
+      }
       renderingFrame += 1;
       try {
         renderOverlayFrame(scene, camera);
@@ -1672,8 +1709,12 @@ const FRAME_GATE_WAIT_MS = 5000;
 export function rendererFrameGateSkips(raw: unknown): number | undefined {
   const info = (raw as { info?: { engine?: { frameGateSkips?: unknown } } } | null)?.info;
   const skips = info?.engine?.frameGateSkips;
-  return typeof skips === "number" && Number.isFinite(skips) ? skips : undefined;
+  if (typeof skips === "number" && Number.isFinite(skips)) return skips;
+  return typeof raw === "object" && raw !== null ? threeFrameGates.get(raw)?.skips : undefined;
 }
+
+/** Core's frame gate in front of three's WebGPU device, per renderer, so the skip count reads like the engine's. */
+const threeFrameGates = new WeakMap<object, FrameGate>();
 
 /**
  * Whether the first world frame drawn after the hold came off has finished on the GPU, so the display shows it.
@@ -1711,6 +1752,13 @@ export function rendererStartupExposureReady(raw: unknown): boolean {
   return typeof probe !== "function" ? true : (probe as () => boolean)() === true;
 }
 
+/** The owned renderer's original failure while startup was trying to present. */
+export function rendererStartupFailure(raw: unknown): string | undefined {
+  const failure = (raw as { info?: { engine?: { startup?: { failure?: unknown } } } } | null)?.info
+    ?.engine?.startup?.failure;
+  return typeof failure === "string" ? failure : undefined;
+}
+
 /**
  * The Wasm engine's startup frame report (`tnw_web_frame` fields 71 and 72): the ordinary world
  * submissions that encoded since the page started drawing, and whether the shadow inputs such a
@@ -1730,6 +1778,19 @@ export function rendererStartupFrames(
   const submissions = startup?.worldSubmissions;
   if (typeof submissions !== "number" || !Number.isFinite(submissions)) return undefined;
   return { shadowInputsReady: startup?.shadowInputsReady === true, submissions };
+}
+
+const heldWorldPresentations = new WeakMap<object, { readonly since: number }>();
+
+/** The held meter's first exposure must use the world after its shadow inputs have drawn. */
+export function rendererStartupMeterReady(raw: object): boolean {
+  const presentation = heldWorldPresentations.get(raw);
+  if (presentation === undefined) return true;
+  const frames = rendererStartupFrames(raw);
+  return (
+    frames === undefined ||
+    (frames.shadowInputsReady && frames.submissions - presentation.since >= 2)
+  );
 }
 
 /**
@@ -1946,7 +2007,7 @@ function createRendererPipelineCensus(
 async function createWebGpuPipelineCensus(
   raw: RendererInstance,
   options: IRendererOptions,
-  adapter: IWebGpuAdapterFacts,
+  adapter: IRendererAdapterFacts,
 ): Promise<PipelineCensus | undefined> {
   return createRendererPipelineCensus(raw, "webgpu", options, adapter.identity);
 }
@@ -1972,7 +2033,7 @@ export function retainedWebGpuAdapters(): ReadonlySet<unknown> {
   return retainedAdapters;
 }
 
-interface IWebGpuAdapterFacts {
+interface IRendererAdapterFacts {
   /** The URI-encoded identity the pipeline census records; absent when the adapter reported none. */
   readonly identity?: string;
   /** The field value that names a CPU rasteriser; absent when none of them does. */
@@ -1981,7 +2042,7 @@ interface IWebGpuAdapterFacts {
   readonly gpuClass?: IGpuClassification;
 }
 
-async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IWebGpuAdapterFacts> {
+async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IRendererAdapterFacts> {
   const gpu = raw.backend?.gpu;
   if (gpu === undefined || typeof gpu.requestAdapter !== "function") return {};
   try {
@@ -2023,6 +2084,21 @@ async function readWebGpuAdapterFacts(raw: RendererInstance): Promise<IWebGpuAda
   } catch {
     return {};
   }
+}
+
+/** Read the context already drawing the game. Browsers can mask the driver name. */
+function readWebGlAdapterFacts(gl?: WebGL2RenderingContext | null): IRendererAdapterFacts {
+  if (gl == null) return {};
+  try {
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    const name: unknown = gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+    if (typeof name === "string" && SOFTWARE_ADAPTER.test(name)) {
+      return { software: name, gpuClass: classifyGpu({ description: name }) };
+    }
+  } catch {
+    // Adapter identity is optional on masked or unavailable WebGL contexts.
+  }
+  return {};
 }
 
 /** The per-stage texture limits worth raising past WebGPU's portable defaults (16 each). */
@@ -2105,7 +2181,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   if (!Number.isFinite(resolutionScale) || resolutionScale <= 0)
     throw new Error("renderer.resolutionScale must be finite and positive.");
   const applied = { height: 1, width: 1 };
-  const canvas = options.canvas ?? source?.createCanvas() ?? newPageCanvas();
+  let canvas = options.canvas ?? source?.createCanvas() ?? newPageCanvas();
   // An intrinsic canvas follows its width/height attributes. Scaling that buffer then changes
   // clientWidth, so ResizeObserver scales it again until it is one pixel. Own the layout only
   // for the browser canvas we created; supplied canvases and platform surfaces own theirs.
@@ -2133,15 +2209,15 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
   let renderer: IRendererLike | undefined;
   // Why WebGPU did not start, when it was tried: the boot failure must name it, or a fault in the
   // WebGPU path (PRD-752: a DOM-only canvas call in a worker) reads as a device without WebGPU.
-  let webgpuFailure: string | undefined;
+  const webEngineFallback = (globalThis as { __tnWebEngineFallback?: unknown })
+    .__tnWebEngineFallback;
+  let webgpuFailure = typeof webEngineFallback === "string" ? webEngineFallback : undefined;
   // The instance the WebGPU attempt built, held outside the try: a start that failed in `init()`
   // keeps it, and a facade that failed still holds the page's one renderer slot until it is released.
   let opening: RendererInstance | undefined;
 
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
-  const webEngineFallback = (globalThis as { __tnWebEngineFallback?: unknown })
-    .__tnWebEngineFallback;
   const hasWebGpuApi = source?.hasWebGPU() ?? "gpu" in (globalThis.navigator ?? {});
   const forceWebGL =
     typeof webEngineFallback === "string" ||
@@ -2150,6 +2226,27 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       options.webgpuFactory === undefined &&
       options.webgl2Factory === undefined);
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
+  const webglContext = (): WebGL2RenderingContext | null | undefined =>
+    canvas.getContext?.("webgl2", { alpha: true, antialias: rendererParameters.antialias });
+  let replacedCanvas: HTMLCanvasElement | undefined;
+  const prepareWebglContext = (): WebGL2RenderingContext | undefined => {
+    const context = webglContext();
+    if (context !== null) return context;
+    if (replacedCanvas === undefined) {
+      const previous = canvas;
+      const replacement =
+        typeof previous.cloneNode === "function"
+          ? (previous.cloneNode(false) as HTMLCanvasElement)
+          : (source?.createCanvas() ?? newPageCanvas());
+      if (replacement !== previous) {
+        canvas = replacement;
+        replacedCanvas = previous;
+        const freshContext = webglContext();
+        if (freshContext != null) return freshContext;
+      }
+    }
+    throw new Error("WebGL2 context unavailable.");
+  };
   const webgpuParameters = forceWebGL
     ? { ...rendererParameters, forceWebGL: true }
     : rendererParameters;
@@ -2162,16 +2259,29 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
     }
     opening = undefined;
     try {
+      const context = forceWebGL ? prepareWebglContext() : undefined;
       const raw = options.webgpuFactory
         ? await options.webgpuFactory(canvas, webgpuParameters)
         : await import("three/webgpu").then(async (webgpu) => {
             // Two Sided Foliage lets the sun through on three's lit node materials too (PRD-643).
             (await import("./render/two-sided-foliage.js")).installFoliageTransmission(webgpu);
-            return new webgpu.WebGPURenderer({
+            const instance = new webgpu.WebGPURenderer({
               canvas,
+              context,
               ...webgpuParameters,
               ...(forceWebGL ? {} : await adapterTextureLimits()),
             });
+            // Three's implicit fallback uses the same canvas even after WebGPU acquired it.
+            const backend = instance as typeof instance & {
+              _getFallback?: (cause: unknown) => unknown;
+            };
+            const fallback = backend._getFallback;
+            if (typeof fallback === "function")
+              backend._getFallback = (cause) => {
+                if (webglContext() === null) throw cause;
+                return fallback.call(instance, cause);
+              };
+            return instance;
           });
       const instance = raw as RendererInstance;
       opening = instance;
@@ -2181,7 +2291,9 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
-      const adapter = webglFallback ? {} : await readWebGpuAdapterFacts(instance);
+      const adapter = webglFallback
+        ? readWebGlAdapterFacts(instance.backend?.gl ?? context)
+        : await readWebGpuAdapterFacts(instance);
       const pipelineCensus = await createWebGpuPipelineCensus(instance, options, adapter);
       installDrawHook(instance, alphaAntialiasing);
       renderer = wrapRenderer(
@@ -2198,6 +2310,8 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
         adapter.gpuClass,
       );
       if (webglFallback) {
+        // Three tags the renderer class; capture needs the backend that actually drew the frame.
+        canvas.setAttribute?.("data-engine", "three.js webgl2");
         report(
           `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${typeof webEngineFallback === "string" ? webEngineFallback : "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
         );
@@ -2227,7 +2341,7 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       const outOfMemory = GPU_MEMORY_EXHAUSTED.test(message);
       if (/^TN_(?:WASM|NATIVE|ABI)_/u.test(message) && !deviceFault.test(message) && !outOfMemory)
         throw error;
-      webgpuFailure = message;
+      if (typeof webEngineFallback !== "string") webgpuFailure = message;
       renderer = undefined;
       if (!outOfMemory) break;
     }
@@ -2235,11 +2349,13 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
 
   if (renderer === undefined) {
     let raw: RendererInstance;
+    let context: WebGL2RenderingContext | undefined;
     try {
+      context = prepareWebglContext();
       raw = (
         options.webgl2Factory
           ? options.webgl2Factory(canvas, rendererParameters)
-          : new (await import("three")).WebGLRenderer({ canvas, ...rendererParameters })
+          : new (await import("three")).WebGLRenderer({ canvas, context, ...rendererParameters })
       ) as RendererInstance;
     } catch (error) {
       // The Wasm facade refuses WebGLRenderer even when the browser supports WebGL2.
@@ -2258,13 +2374,17 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
         : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
-      throw new Error(
-        `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
-        { cause: error },
+      throw Object.assign(
+        new Error(
+          `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
+          { cause: error },
+        ),
+        { code: "TN_NO_RENDERER" as const },
       );
     }
     const alphaAntialiasing = arm(raw);
     const pipelineCensus = createRendererPipelineCensus(raw, "webgl2", options);
+    const adapter = readWebGlAdapterFacts(context);
     installDrawHook(raw, alphaAntialiasing);
     renderer = wrapRenderer(
       raw,
@@ -2276,11 +2396,16 @@ export async function createRenderer(options: IRendererOptions = {}): Promise<IR
       pipelineCensus,
       false,
       gpuTimestampFrameInterval,
+      adapter.software,
+      adapter.gpuClass,
     );
     if (webgpuFailure !== undefined)
       report(`TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${webgpuFailure}`);
+    if (adapter.gpuClass !== undefined)
+      report(`${GPU_CLASS_MARKER}:${JSON.stringify(adapter.gpuClass)}`);
   }
 
+  replacedCanvas?.replaceWith?.(renderer.domElement);
   const resizing = addResizeHandling(renderer, source, state, pixelRatio);
   reapply.resize = resizing.resize;
   const stopResize = resizing.stop;

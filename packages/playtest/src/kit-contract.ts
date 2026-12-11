@@ -263,6 +263,46 @@ export const KIT_CONTRACT_ROWS: readonly IKitContractRow[] = [
 
 export const KIT_CONTRACT_ROW_IDS: readonly string[] = KIT_CONTRACT_ROWS.map(({ id }) => id);
 
+/** Where every kit ships its `checkpoint-smoke` scenario, and the path its `kit.json` names. */
+export const CHECKPOINT_SMOKE_FILE = "playtests/checkpoint-smoke.playtest.json";
+
+/**
+ * The one scenario every kit ships under a fixed name (PRD-958), so an agent asking a kit "does it
+ * still play" never finds none. It is the always-on contract rows in one run: thirty seconds of the
+ * seeded explorer (`explore-clean`), the camera's sight line to the subject (`camera-sees-subject`),
+ * then retry and the state it must reset (`restart-resets`). A row the kit opts out of stays out.
+ */
+export function checkpointSmokeScenario(kit: string, entry: IKitContractEntry): Json {
+  const optedOut = (row: string): boolean => entry.optOut?.[row] !== undefined;
+  const restart = entry.restart !== undefined && !optedOut("restart-resets") ? entry.restart : undefined;
+  return {
+    ...scenario("checkpoint-smoke", entry, [
+      explore(entry, 1800, "explored"),
+      ...(restart === undefined
+        ? []
+        : [
+            { holdTicks: 1, kind: "input", label: "restarted", press: restart.key, release: true },
+            { kind: "wait", label: "settled", release: true, waitTicks: 30 },
+          ]),
+    ], {
+      diagnostics: DIAGNOSTICS,
+      movement: { entity: entry.subject, pathLength: 1 },
+      ...(restart === undefined
+        ? {}
+        : {
+            resources: restart.resets.map(({ equals, id, lte, path }) => ({
+              atSteps: [{ ...(equals === undefined ? {} : { equals }), ...(lte === undefined ? {} : { lte }), label: "settled" }],
+              id,
+              path,
+            })),
+          }),
+      ...(optedOut("camera-sees-subject") ? {} : { sightLine: { entity: entry.subject, maxBlockedRatio: 0.02 } }),
+      visual: [{ region: { height: 540, minSharpness: 0.3, width: 960, x: 160, y: 90 } }],
+    }),
+    name: `${kit}-checkpoint-smoke`,
+  };
+}
+
 export type KitContractVerdict =
   | { readonly kind: "run"; readonly kit: string; readonly row: string; readonly scenario: Json }
   | { readonly kind: "opt-out"; readonly kit: string; readonly reason: string; readonly row: string };

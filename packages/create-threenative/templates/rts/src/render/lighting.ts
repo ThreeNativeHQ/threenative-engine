@@ -9,7 +9,7 @@ import {
   DirectionalLight,
   HemisphereLight,
   Object3D,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   type Scene,
   Vector3,
 } from "three";
@@ -34,7 +34,7 @@ export interface ISun {
 
 export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ISun {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
 
   // Warm white, matched by eye to the photographed midday sun against its own sky.
   // A warm key, a cool sky over warm ground, and a cool rim from behind the camera. Intensities are

@@ -1,4 +1,5 @@
 import { AdditiveBlending, BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, type Vector2, type WebGLRenderer } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { describe, expect, it } from "vitest";
 
 import { evaluateRichPlaytestAssertions } from "../src/index.js";
@@ -28,8 +29,32 @@ function world(...occluders: Mesh[]) {
 }
 
 describe("observeSightLine", () => {
+  it("aims at a meshless subject's own position, not the world origin (PRD-958: first-person player Group)", () => {
+    const scene = new Scene();
+    const subject = new Group();
+    subject.position.set(20, 1, 20);
+    const camera = new PerspectiveCamera();
+    camera.position.set(20, 1.6, 20);
+    // A wall between the subject and the origin: an empty bounds box centres at (0,0,0) and aims through it.
+    scene.add(subject, camera, box("wall", [6, 6, 0.5], [10, 1, 10]));
+    scene.updateMatrixWorld(true);
+    const line = observeSightLine(scene, camera, subject);
+    expect(line).toMatchObject({ blocked: false, blockers: [] });
+    expect(line.distance).toBeCloseTo(0.6, 5);
+  });
+
   it("reports a clear line when only the subject's own body is between the lens and its centre", () => {
     const { camera, scene, subject } = world();
+    expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
+  });
+
+  it("aims at the subject's solid body, not a see-through decal left on the ledge it fell from", () => {
+    // The platformer's contact-shadow blob stays on the last ground while the fox drops into a pit.
+    const { camera, scene, subject } = world(box("ledge", [6, 5, 0.5], [0, 5.5, 2.5]));
+    const blob = box("blob", [0.8, 0.01, 0.8], [0, 10, 0]);
+    blob.material = new MeshBasicMaterial({ depthWrite: false, opacity: 0.3, transparent: true });
+    subject.add(blob);
+    scene.updateMatrixWorld(true);
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: false, blockers: [] });
   });
 
@@ -84,6 +109,14 @@ describe("observeSightLine", () => {
     expect(observeSightLine(panel.scene, panel.camera, panel.subject)).toMatchObject({ blocked: true, blockers: ["panel"] });
   });
 
+  it("does not count a rope merged with the stage's other ropes into one wide mesh (the platformer's rails)", () => {
+    const part = (y: number, z: number) => new BoxGeometry(6, 0.1, 0.1).translate(0, y, z);
+    const rails = new Mesh(mergeGeometries([part(1.25, 2.5), part(0.75, 2.5), part(1.25, -6), part(4, 2.5)]), new MeshBasicMaterial());
+    rails.name = "rails";
+    const merged = world(rails);
+    expect(observeSightLine(merged.scene, merged.camera, merged.subject).blocked).toBe(false);
+  });
+
   it("reports a camera that sits inside a solid", () => {
     const { camera, scene, subject } = world(box("pillar", [4, 4, 4], [0, 1.5, 5]));
     expect(observeSightLine(scene, camera, subject)).toMatchObject({ blocked: true });
@@ -96,6 +129,22 @@ describe("bridge sample", () => {
     const installation = installThreePlaytestBridge({ camera, entities: [{ id: "player", object: subject }], renderer, scene });
     const snapshot = await installation.bridge.sample({ include: ["entities"], sightLine: { entity: "player" } });
     expect(snapshot.sightLine).toMatchObject({ blocked: true, blockers: ["wall"] });
+    installation.dispose();
+  });
+
+  it("answers no sightLine, like no entity, while the subject is unregistered (a scene reload on retry)", async () => {
+    const { camera, scene, subject } = world(box("wall", [6, 6, 0.5], [0, 2, 2.5]));
+    let entities: { id: string; object: typeof subject }[] = [];
+    let tick = 0;
+    const installation = installThreePlaytestBridge({ camera, entities: () => entities, fixedStep: (ticks: number) => { tick += ticks; }, renderer, scene, tick: () => tick });
+    const direct = await installation.bridge.sample({ include: ["entities"], sightLine: { entity: "player" } });
+    expect(direct.sightLine).toBeUndefined();
+    expect(direct.entities).toEqual([]);
+    const batch = await installation.bridge.advance!(20, { sample: { every: 10, offset: 0, request: { entities: ["player"], sightLine: { entity: "player" } } } });
+    expect(batch.samples?.map(({ sightLine }) => sightLine)).toEqual([undefined, undefined]);
+    entities = [{ id: "player", object: subject }];
+    const back = await installation.bridge.sample({ include: ["entities"], sightLine: { entity: "player" } });
+    expect(back.sightLine).toMatchObject({ blocked: true, blockers: ["wall"] });
     installation.dispose();
   });
 });

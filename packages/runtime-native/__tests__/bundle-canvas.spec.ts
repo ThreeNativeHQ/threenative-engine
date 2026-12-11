@@ -115,7 +115,7 @@ export default {
       "--engine-name",
       "threenative",
     ],
-    { cwd: project },
+    { cwd: project, env: { ...process.env, NODE_ENV: "production" } },
   );
 
   const context: Record<string, unknown> = {
@@ -131,6 +131,7 @@ export default {
   // and with a quote in the name escaped, so an event reported from it is not "unknown".
   expect(context.__TN_GAME__).toBe(GAME_NAME);
   expect(context.__TN_ENGINE__).toBe("threenative");
+  expect(context.__TN_BUILD_ID__).toBe("native");
   expect(JSON.parse(String(context.tnThreeIdentity))).toEqual({
     copies: ["project", "project"],
     sharedStack: true,

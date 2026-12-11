@@ -55,13 +55,14 @@ const PACKAGE_SOURCE_FLAGS = {
 } as const;
 
 /** The unscoped workspace packages, keyed by their flag suffix. Scoped packages derive their flag
- * from the package name; these two cannot, so the alias and the name live in one table rather
+ * from the package name; these cannot, so the alias and the name live in one table rather
  * than in a chain of equality checks that a third unscoped package would have to be added to in
  * two places. */
 const UNSCOPED_PACKAGE_FLAG_ALIASES: Readonly<Record<string, string>> = {
   "animation-mcp": "threenative-animation-mcp",
   cli: "create-threenative",
   "engine-mcp": "threenative-engine-mcp",
+  "zero-build": "threenative",
 };
 
 type PackageSourceName = keyof typeof PACKAGE_SOURCE_FLAGS;
@@ -82,7 +83,8 @@ export interface IKitManifest {
 export interface IScaffoldOptions {
   install?: boolean;
   /**
-   * `--minimal` / `--strip-demo-playtests`: keep `playtests/survives.playtest.json` and drop the
+   * `--minimal` / `--strip-demo-playtests`: keep `playtests/survives.playtest.json` and
+   * `playtests/checkpoint-smoke.playtest.json` and drop the
    * kit's other demo scenarios, which a divergent brief only deletes again (thousands of lines).
    */
   minimal?: boolean;
@@ -565,7 +567,7 @@ export function cliHelp(): string {
     "  --template <name>  Choose a template.",
     "  --genre <name>     Choose a kit by its genre or a word its kit.json lists (mario, zelda); unknown words use minimal.",
     "  --no-install       Copy the project without running pnpm install.",
-    "  --minimal          Keep only playtests/survives.playtest.json; drop the kit's other demo",
+    "  --minimal          Keep only playtests/survives and checkpoint-smoke; drop the kit's other demo",
     "                     playtests (alias: --strip-demo-playtests). For a brief that diverges from the kit.",
     "  --help             Show this help.",
     "",
@@ -1302,14 +1304,18 @@ async function discardScaffold(target: string, existedBefore: boolean): Promise<
 
 /** Every `*.playtest.json` under `playtests/` and `native-playtests/` except the survives proof. */
 async function stripDemoPlaytests(target: string): Promise<void> {
-  const keep = path.join(target, "playtests", "survives.playtest.json");
+  const keep = new Set(
+    ["survives.playtest.json", "checkpoint-smoke.playtest.json"].map((name) =>
+      path.join(target, "playtests", name),
+    ),
+  );
   const strip = async (directory: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
       const full = path.join(directory, entry.name);
       if (entry.isDirectory()) {
         await strip(full);
         if ((await readdir(full)).length === 0) await rm(full, { recursive: true });
-      } else if (entry.name.endsWith(".playtest.json") && full !== keep) await rm(full);
+      } else if (entry.name.endsWith(".playtest.json") && !keep.has(full)) await rm(full);
     }
   };
   await strip(path.join(target, "playtests"));

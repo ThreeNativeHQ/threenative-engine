@@ -87,8 +87,9 @@
         "component": "residentCells",
         "entity": "world",
         "gte": 1,
-        "changed": true,
-        "allowTrivial": "Residency is already nonzero after warm-up; the load-bearing half is that the count changed as the camera crossed cell boundaries."
+        "lte": 8,
+        "atSteps": [{ "label": "cross-d", "equals": 16 }],
+        "allowTrivial": "Both endpoints are outside the fixture. The route must reach all 16 cells in the middle and evict at least half by the endpoint."
       },
       {
         "component": "maxResidentCells",
@@ -159,20 +160,23 @@
       {
         "component": "residentTiles",
         "entity": "world",
-        "equals": 49,
-        "allowTrivial": "The recipe's radius holds from the first settled frame; the load-bearing half is that it still holds after the camera crossed the whole fixture and every collider moved with it."
+        "equals": 15,
+        "atSteps": [{ "label": "cross-d", "equals": 25 }],
+        "allowTrivial": "The 256 m terrain overlaps five centered columns at mid-flight and three columns at the endpoint. All five rows stay in the render ring."
       },
       {
         "component": "residentColliders",
         "entity": "world",
-        "equals": 9,
-        "allowTrivial": "The recipe's radius holds from the first settled frame; the load-bearing half is that it still holds after the camera crossed the whole fixture and every collider moved with it."
+        "equals": 3,
+        "atSteps": [{ "label": "cross-d", "equals": 9 }],
+        "allowTrivial": "The 3×3 collider ring fits mid-flight. At the off-map endpoint only one column intersects terrain."
       },
       {
         "component": "bodies",
         "entity": "world",
-        "equals": 9,
-        "allowTrivial": "The recipe's radius holds from the first settled frame; the load-bearing half is that it still holds after the camera crossed the whole fixture and every collider moved with it."
+        "equals": 3,
+        "atSteps": [{ "label": "cross-d", "equals": 9 }],
+        "allowTrivial": "The counting collider factory must track the same live tiles in the interior and at the edge."
       },
       {
         "component": "bodyReachTiles",

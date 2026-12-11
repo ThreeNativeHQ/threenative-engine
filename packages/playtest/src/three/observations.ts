@@ -48,12 +48,39 @@ export function isResourceOnlySample(request: IPlaytestSampleRequest): boolean {
     request.geometry === undefined && request.sceneNodes === undefined && request.sightLine === undefined;
 }
 
-function sampleClock(input: IThreeObservationInput): IPlaytestObservationSnapshot["clock"] {
+function sampleClock(input: Pick<IThreeObservationInput, "clockMode" | "tick">): IPlaytestObservationSnapshot["clock"] {
   return {
     mode: input.clockMode,
     ...(input.tick === undefined ? { timeMs: performance.now() } : { tick: input.tick }),
     // Live observations carry wall time even when the producer also supplies its tick.
     ...(input.clockMode === "wall-clock" ? { timeMs: performance.now() } : {}),
+  };
+}
+
+/**
+ * The witness a batched step records every 10 ticks inside the page: each named entity's world
+ * position and, when asked, the camera's sight line to the subject. Nothing else. The full sample
+ * walks the whole scene, takes its resource census and copies every channel, about 25 ms a call on
+ * the racing kit, and a path sample reads only a position (PRD-958). `getWorldPosition` refreshes
+ * the entity's own ancestors, so the position is the one the full sample reports.
+ */
+export function sampleThreeStepWitness(
+  input: Pick<IThreeObservationInput, "camera" | "clockMode" | "registry" | "scene" | "sightLineSubject" | "tick">,
+  request: IPlaytestSampleRequest,
+): IPlaytestObservationSnapshot {
+  const entities = input.registry.select(request.entities).map(({ id, object }) => {
+    const position = object.getWorldPosition(new Vector3());
+    return { id, transform: { position: [position.x, position.y, position.z] as [number, number, number] }, visible: object.visible };
+  });
+  if (input.sightLineSubject !== undefined) {
+    // A ray test reads every object's world matrix, so the sight line still pays for the walk.
+    input.scene.updateMatrixWorld(true);
+    input.camera.updateMatrixWorld(true);
+  }
+  return {
+    clock: sampleClock(input),
+    entities,
+    ...(input.sightLineSubject === undefined ? {} : { sightLine: observeSightLine(input.scene, input.camera, input.sightLineSubject) }),
   };
 }
 

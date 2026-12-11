@@ -512,6 +512,11 @@ export interface IProjectionScanResult {
   /** Renderables the authored scene holds — what an unoptimized frame would walk and draw. */
   readonly renderables: number;
   readonly seen: IProjectionSeen;
+  /**
+   * Set when `hold` kept a plan the count-based declines (`belowMeshFloor`, `notWorthwhile`) would
+   * have refused: the mirror stays up across a dip instead of being released and rebuilt.
+   */
+  readonly held?: true;
 }
 
 export function createProjectionScanWorkspace(): IProjectionScanWorkspace {
@@ -1432,6 +1437,7 @@ export function scanProjection(
   source: Scene,
   minMeshes: number,
   workspace: IProjectionScanWorkspace,
+  hold = false,
 ): IProjectionScanResult {
   releaseProjectionScanWorkspace(workspace);
   workspace.seen.begin();
@@ -1441,18 +1447,24 @@ export function scanProjection(
   // The floor first: a scene too small to batch declines whatever it carries, and naming a hook or
   // an authored BatchedMesh there reports a decline that removing it would not lift. The walk
   // counts every eligible mesh past a block, so the floor reads the whole scene either way.
+  // A held mirror skips the count-based declines (and only those): every correctness decline below
+  // still refuses, held or not.
+  let held = false;
   if (workspace.eligibleCount + workspace.skinnedCount * SKINNED_FLOOR_WEIGHT < minMeshes) {
-    return {
-      exactLane: workspace.exactLane,
-      exactLaneCount: workspace.exactLaneCount,
-      plan: {
-        action: "decline",
-        reasonCode: "belowMeshFloor",
-        reason: `fewer than ${minMeshes} batchable meshes; the mirror would cost more than it saves`,
-      },
-      renderables: state.renderables,
-      seen: workspace.seen,
-    };
+    // An emptied scene (a level unloading) is not a dip: nothing would come back to the mirror.
+    if (hold && state.renderables > 0) held = true;
+    else
+      return {
+        exactLane: workspace.exactLane,
+        exactLaneCount: workspace.exactLaneCount,
+        plan: {
+          action: "decline",
+          reasonCode: "belowMeshFloor",
+          reason: `fewer than ${minMeshes} batchable meshes; the mirror would cost more than it saves`,
+        },
+        renderables: state.renderables,
+        seen: workspace.seen,
+      };
   }
   if (state.blocked !== undefined) {
     return {
@@ -1470,7 +1482,9 @@ export function scanProjection(
 
   groupEligibleMeshes(workspace, workspace.scanNumber);
   const predictedDraws = predictDraws(workspace);
-  if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO) {
+  if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO && hold && state.renderables > 0)
+    held = true;
+  else if (predictedDraws > state.renderables * WORTHWHILE_DRAW_RATIO) {
     const cause = declineCause(workspace);
     return {
       exactLane: workspace.exactLane,
@@ -1508,5 +1522,6 @@ export function scanProjection(
     },
     renderables: state.renderables,
     seen: workspace.seen,
+    ...(held ? { held: true as const } : {}),
   };
 }

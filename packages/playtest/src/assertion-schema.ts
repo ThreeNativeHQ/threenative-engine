@@ -199,7 +199,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Minimum numeric value.", name: "gte", type: "number" },
       { description: "Maximum numeric value.", name: "lte", type: "number" },
       { description: "Require before and after values to differ or remain equal.", name: "changed", type: "boolean" },
-      { description: "Expected values at named scenario-step samples.", name: "atSteps", type: "Array<{ label: string, equals: json }>" },
+      { description: "Expected values at named scenario-step samples; changed compares with the sample before the label.", name: "atSteps", type: "Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
       { description: "Written reason for a held invariant whose initial value intentionally satisfies the assertion.", name: "allowTrivial", type: "triviality reason" },
     ],
     cardinality: "array",
@@ -224,7 +224,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Substring expected in the observed value.", name: "textIncludes", type: "string" },
       { description: "Require before and after values to differ or remain equal.", name: "changed", type: "boolean" },
       { description: "Require the value assertion after every labeled scenario step.", name: "throughoutSteps", type: "boolean" },
-      { description: "Expected values at named scenario-step samples.", name: "atSteps", type: "Array<{ label: string, equals?: json, lte?: number, textIncludes?: string }>" },
+      { description: "Expected values at named scenario-step samples; changed compares with the sample before the label.", name: "atSteps", type: "Array<{ label: string, equals?: json, notEquals?: json, gt?: number, gte?: number, lt?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
       { description: "Written reason for a held invariant whose initial value intentionally satisfies the assertion.", name: "allowTrivial", type: "triviality reason" },
       { description: "Require at least one alternative path assertion on this resource id.", name: "anyOf", type: "Array<{ path: string, equals?: json, gte?: number, lte?: number, textIncludes?: string, changed?: boolean }>" },
     ],
@@ -351,6 +351,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Maximum nearest-rank 95th-percentile frame time in milliseconds. Unset, the budget is 16.7 ms (one 60 Hz frame, 60 fps) on every tier; a software adapter is unmeasurable and fails closed. On the runner's virtual display the bound judges the engine's own cost (update plus render, or GPU time when larger) and reports the rAF interval as `gated: false`; on a real display (`TN_PLAYTEST_HOST_DISPLAY=1`) the interval and the cost must both hold. A missing CPU split or GPU reading fails closed. `frameBudget` in the `performance.samples` details reports which applied. A value above 16.7 is an override and needs `maxFrameMsReason`.", name: "maxFrameMsP95", type: "number" },
       { description: "Why this scenario cannot hold 60 fps. Required when `maxFrameMsP95` is above 16.7; printed in the report.", name: "maxFrameMsReason", type: "non-empty string" },
       { description: "Minimum sustained frames per second, from the median sampled frame.", name: "minFps", type: "number" },
+      { description: "Hitch bound: the costliest frame after the baseline observation may cost at most this many times the median frame (median floored at 4 ms). Cost is the engine's own callback from each frame's phase split, so a virtual display cannot pace it; no frame is trimmed as an outlier. Fewer than 60 frames or a frame without a phase split fails closed. A failure names the frame, its phases and the engine events it ran.", name: "maxFrameSpikeRatio", type: "number" },
       { description: "Per-phase millisecond ceilings at nearest-rank p95. Phases: hostGap, update, render, overlay, residual.", name: "maxPhaseMsP95", type: "{ [phase]: number }" },
       { description: "Maximum observed renderer draw-call count across every pass combined.", name: "maxDrawCalls", type: "number" },
       { description: "Per-pass draw-call ceilings, keyed by pass kind: main, shadow, reflection, nested. Fails closed when a sampled frame carries no pass split or omits the declared kind.", name: "maxPassDrawCalls", type: "{ [pass: 'main' | 'shadow' | 'reflection' | 'nested']: number }" },
@@ -790,6 +791,11 @@ export function requiredPlaytestCapabilities(
   if (scenario.drawEvery !== undefined) required.add("runtime.fixedStep");
   if (scenario.steps.some((step) => step.waitForResource !== undefined)) {
     required.add("runtime.resources");
+  }
+  // An exact-tick early stop is checked in the page between ticks; a bridge that cannot would overshoot.
+  if (scenario.steps.some((step) => step.untilResource !== undefined)) {
+    required.add("runtime.resources");
+    required.add("runtime.advanceBatch");
   }
   if (scenario.steps.some((step) => step.kind !== "wait" && (step.press !== undefined || step.pointerPosition !== undefined || step.pointers !== undefined))) {
     required.add("browser.input");

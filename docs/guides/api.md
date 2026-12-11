@@ -58,7 +58,7 @@ export class Play extends Scene<GameState> {
 | `input`, `pointer`, `raycast`, `raycastAll` | Read actions and pick objects. Use physics queries for collision shapes. |
 | `assets`, `startup` | Load files and track startup. `startup.hold()` keeps the loading screen up. |
 | `state` | Hold game values that a separate UI reads. |
-| `after`, `every`, `tween` | Schedule work and animate values. |
+| `after`, `every`, `tween` | Schedule work and animate values. Delays and durations are seconds of game time, counted in fixed steps. |
 | `afterPhysics`, `beforeRender` | Follow solved bodies and adjust visuals before drawing. |
 | `entities`, `goto`, `random` | Register entities, switch scenes and make seeded random choices. |
 | `sceneLoad` | A scene change in flight: `progress` runs 0 to 1, is monotonic inside one `goto()`, and is what a level-transition bar reads. During boot it equals `startup.progress`. |

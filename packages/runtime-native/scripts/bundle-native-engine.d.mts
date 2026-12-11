@@ -9,6 +9,8 @@ export function bundleNativeEngine(options: {
   host?: boolean;
   /** The game's name, written to `__TN_GAME__` ahead of every module for error telemetry (PRD-905); omitted writes nothing. */
   gameName?: string;
+  /** Prevents launch environment variables from enabling dev telemetry in the shipped bundle. */
+  production?: boolean;
   /** The renderer engine's name, written to `__TN_ENGINE__` the same way (PRD-905). */
   engine?: string;
 }): Promise<{ outfile: string; bytes: number; profile: { engine: "native"; gameRuntime: "v8" } }>;

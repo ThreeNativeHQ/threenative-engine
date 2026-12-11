@@ -97,6 +97,7 @@ jobs:
       #   @threenative/ueformat
       #   @threenative/ui
       #   create-threenative
+      #   threenative
       #   threenative-animation-mcp
       #   threenative-engine-mcp
       # END GENERATED WORKSPACE PUBLISH SET

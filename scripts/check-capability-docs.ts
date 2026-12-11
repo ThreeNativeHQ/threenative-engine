@@ -68,6 +68,8 @@ export const CAPABILITY_PACKAGE_ALLOWLIST: Readonly<Record<string, string>> = {
     "Build-time Blender process boundary; a game imports no symbol from it.",
   "threenative-engine-mcp":
     "MCP transport implementation; the generated capability manifest is the authoring surface.",
+  threenative:
+    "Generated browser bundle of @threenative/core's main entry; core's capabilities cover it.",
 };
 
 interface IPackageSpec {

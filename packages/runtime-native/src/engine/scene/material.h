@@ -170,6 +170,8 @@ public:
     /** three's Material.dispose(): listeners hear "dispose". The engine frees GPU state when the material is released. */
     void dispose() { Event event{"dispose"}; events.dispatchEvent(event); }
     [[nodiscard]] uint32_t version() const { return version_; }
+    /** three's `material.version = n`: a plain counter a game may set; the renderer compares it. */
+    void setVersion(uint32_t version) { version_ = version; }
 
     mutable std::size_t cachedUniformHash_ = 0;  // projection::detail::uniformHash, valid for one prepare
     mutable uint64_t uniformHashEpoch_ = 0;

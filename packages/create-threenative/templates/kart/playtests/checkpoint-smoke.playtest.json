@@ -1,0 +1,94 @@
+{
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "movement": {
+      "entity": "player",
+      "pathLength": 1
+    },
+    "resources": [
+      {
+        "atSteps": [
+          {
+            "equals": "countdown",
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "phase"
+      },
+      {
+        "atSteps": [
+          {
+            "equals": 1,
+            "label": "settled"
+          }
+        ],
+        "id": "state",
+        "path": "lap"
+      }
+    ],
+    "sightLine": {
+      "entity": "player",
+      "maxBlockedRatio": 0.02
+    },
+    "visual": [
+      {
+        "region": {
+          "height": 540,
+          "minSharpness": 0.3,
+          "width": 960,
+          "x": 160,
+          "y": 90
+        }
+      }
+    ]
+  },
+  "name": "kart-checkpoint-smoke",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "label": "go",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "race"
+      },
+      "timeoutMs": 60000,
+      "release": true
+    },
+    {
+      "kind": "explore",
+      "label": "explored",
+      "move": ["KeyW", "KeyA", "KeyS", "KeyD"],
+      "ticks": 1800,
+      "seed": 1,
+      "actions": ["Space", "KeyE"],
+      "pointer": true
+    },
+    {
+      "holdTicks": 1,
+      "kind": "input",
+      "label": "restarted",
+      "press": "KeyR",
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "release": true,
+      "waitTicks": 30
+    }
+  ],
+  "subject": "player",
+  "target": "web",
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "warmupFrames": 10
+}

@@ -5,11 +5,13 @@ import { assertBudget, measureBudget } from "./budget.js";
 import { BASIS_DIRECTORY, copyBasisTranscoder, resolveBasisTranscoder } from "./compile-basis.js";
 import { resolveLayout, walkSources } from "./compile-layout.js";
 import {
+  AssetSourceVanishedError,
   type IPassCostRecord,
   assertCompletePassCosts,
   assertNoUndeclaredOutputs,
   auxiliaryManifestFields,
   buildPassCostRows,
+  declaredAuxiliaryOutputs,
   hasSourceDirectory,
   outputExists,
   outputNameFor,
@@ -23,6 +25,7 @@ import {
   resolveStaleReceiptOutputs,
   reusableEntry,
   sameEntry,
+  sourceFileSize,
   sourceModelExtensions,
   walkOutputFiles,
   withFreshLodRuntime,
@@ -61,6 +64,13 @@ import type {
 } from "./compile-types.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
 import { formatModelDedupe, groupModelSources } from "./content/model-dedupe.js";
+import {
+  modelCookCache,
+  readModelCook,
+  remoteModelCook,
+  restoreModelCook,
+  writeModelCook,
+} from "./cook-cache.js";
 import type { IAssetHealthInput } from "./health.js";
 import { formatHealthReport, runHealthReport } from "./health.js";
 import { readTextureQuality } from "./image-quality.js";
@@ -79,6 +89,7 @@ import {
   formatModelSizes,
   formatPassCosts,
   formatSkippedCompression,
+  formatTextureBudget,
   formatTextureQualityTotals,
   formatTextureRungs,
   formatTextureSizes,
@@ -185,7 +196,42 @@ function isAccountedSharedImage(value: unknown): value is ISharedImageManifestEn
 export async function compileAssets(
   options: IAssetCompileOptions = {},
 ): Promise<IAssetCompileResult> {
-  if (options.modelTranscoderBytes !== undefined) return compileOnce(options);
+  return compileAssetsInternal(options);
+}
+
+export interface IAssetCookOptions extends IAssetCompileOptions {
+  /** Run worker-compatible passes in a worker even when concurrency is one. */
+  readonly offloadPasses?: boolean;
+  /**
+   * The dev loop's cook: a pass failure fails only its own asset, which keeps its last good
+   * output or stays out of the manifest, and is returned in `failed`. A build leaves this off
+   * and fails closed on the first broken asset.
+   */
+  readonly isolateFailures?: boolean;
+}
+
+/** One asset an isolating cook could not cook, with the pass error that names it. */
+export interface IAssetCookFailure {
+  readonly logical: string;
+  readonly message: string;
+}
+
+export interface IAssetCookResult extends IAssetCompileResult {
+  readonly failed?: readonly IAssetCookFailure[];
+}
+
+export async function compileAssetsInternal(options: IAssetCookOptions): Promise<IAssetCookResult> {
+  // Re-scan once if a collected source disappeared. A fresh scan also elects a new canonical
+  // for any model duplicates and drops any proxy that depended on the vanished file.
+  const cook = async (cookOptions: IAssetCookOptions): Promise<IAssetCookResult> => {
+    try {
+      return await compileOnce(cookOptions);
+    } catch (error) {
+      if (!(error instanceof AssetSourceVanishedError)) throw error;
+      return compileOnce(cookOptions);
+    }
+  };
+  if (options.modelTranscoderBytes !== undefined) return cook(options);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const manifestPath = path.join(resolveLayout(cwd, options).outputRoot, MANIFEST_NAME);
   const charge = async () =>
@@ -193,16 +239,16 @@ export async function compileAssets(
   // The last bake's manifest predicts the decision, so a warm build cooks once.
   const predicted = await charge();
   const used = predicted === "either" ? undefined : predicted;
-  const result = await compileOnce({ ...options, modelTranscoderBytes: used });
+  const result = await cook({ ...options, modelTranscoderBytes: used });
   const decided = await charge();
   if (decided === "either" || decided === used) return result;
   // ponytail: a build whose decision flips cooks its models twice, once; the manifest then
   // carries the decision. Decide inside one cook if cold builds of large projects hurt.
-  const second = await compileOnce({ ...options, modelTranscoderBytes: decided });
+  const second = await cook({ ...options, modelTranscoderBytes: decided });
   return { ...second, written: result.written + second.written };
 }
 
-async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompileResult> {
+async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult> {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const layout = resolveLayout(cwd, options);
   const receiptPath = path.join(layout.outputRoot, RECEIPT_NAME);
@@ -242,8 +288,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   const excludedSet = new Set(excluded);
   const logicals = sources.filter((logical) => !excludedSet.has(logical));
   let excludedBytes = 0;
-  for (const logical of excluded)
-    excludedBytes += (await stat(path.join(layout.sourceRoot, logical))).size;
+  for (const logical of excluded) excludedBytes += await sourceFileSize(layout.sourceRoot, logical);
   console.log(`TN_ASSETS_EXCLUDED: ${excluded.length} file(s), ${excludedBytes} bytes`);
   // The determinism gate's seam: reversed processing order reverses which input's work completes
   // first, so the gate can prove the emitted bytes do not depend on it.
@@ -363,7 +408,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
    * It was unconditional first, and that hung `threenative build` for every project shipping
    * `assets: { models: "none", textures: "none" }` — every template that targets mobile. With both
    * set to "none" the built-in chain is *empty*, and an empty `passSpecs` is what tells the driver
-   * not to create a worker pool at all (`layout.passSpecs.length > 0 && concurrency > 1`). One
+   * not to create a worker pool at all. One
    * unconditional no-op pass flipped that to a pool for a chain that can never do anything, and
    * `threenative build --target web` finished its work and then never exited — 45 minutes to a
    * job timeout in CI, reproduced locally at exit code 124.
@@ -584,45 +629,75 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   // serialisable mirror and runs sequential.
   const concurrency = resolveConcurrency(options.concurrency ?? layout.concurrency);
   const pool =
-    activePassSpecs.length > 0 && concurrency > 1
+    activePassSpecs.length > 0 && (concurrency > 1 || options.offloadPasses === true)
       ? createPassPool(concurrency, activePassSpecs, layout.outputRoot)
       : undefined;
+
+  const cookCacheRoot = process.env.THREENATIVE_COOK_CACHE_DIR;
+  const remoteCook = remoteModelCook(
+    process.env.THREENATIVE_COOK_CACHE_URL,
+    process.env.THREENATIVE_COOK_CACHE_TOKEN,
+  );
 
   /** Publish authored data with the target's vertex layout. */
   const cookOne = async (logical: string): Promise<ICookedModel> => {
     const input = await readSource(logical);
     const terrainWorld = cookedWorlds.has(logical);
+    const configuration = terrainWorld
+      ? terrainConfiguration
+      : passConfigurations[classify(logical)];
     const digest = createHash("sha256")
       .update(input)
-      .update(terrainWorld ? terrainConfiguration : passConfigurations[classify(logical)], "utf8")
-      .digest("hex");
-    // The output name carries the digest of the input bytes and the whole pass configuration,
-    // so a previous entry under that exact name, with every file it declares still on disk, is
-    // this build's answer already: the passes are not run again. A build once applied every
-    // pass to every input and only then compared — minutes of texture encoding per `pnpm dev`
-    // for bytes that already existed.
+      .update(configuration, "utf8")
+      .digest("hex")
+      .slice(0, 8);
+    const names = terrainWorld ? terrainPassNames : passNames;
+    const cache =
+      (cookCacheRoot || remoteCook) &&
+      layout.builtinRegistry &&
+      path.extname(logical).toLowerCase() === ".glb"
+        ? modelCookCache(
+            cookCacheRoot,
+            logical,
+            input,
+            JSON.stringify({
+              configuration,
+              decoders: layout.runtimeDecoderCapabilities,
+              names,
+              platform: options.platform ?? "web",
+              runtime: options.runtimeIdentity ?? null,
+            }),
+          )
+        : undefined;
+    // Prefer the game's existing output and only restore from the shared directory on a miss.
     const previousEntry = previous.entries[logical];
-    const reusable =
+    let reusable =
       previousEntry === undefined
         ? undefined
-        : await reusableEntry(layout.outputRoot, logical, digest.slice(0, 8), previousEntry);
-    if (previousEntry !== undefined && reusable !== undefined) {
-      const reused = withFreshLodRuntime(previousEntry, logical, layout.lod, layout.lodLegacy);
+        : await reusableEntry(layout.outputRoot, logical, digest, previousEntry);
+    let reusedEntry = previousEntry;
+    if (reusable === undefined && cache !== undefined) {
+      const local = await readModelCook(cache, digest);
+      const cached = local ?? (await remoteCook?.read(cache, digest));
+      if (local === undefined && cached !== undefined)
+        await writeModelCook(cache, cached.entry, cached.outputs);
+      if (cached !== undefined) {
+        await recordPendingOutputs(cached.outputs.map((output) => output.path));
+        await restoreModelCook(layout.outputRoot, cached.outputs);
+        reusedEntry = cached.entry;
+        reusable = cached.auxiliary;
+      }
+    }
+    if (reusedEntry !== undefined && reusable !== undefined) {
+      const reused = withFreshLodRuntime(reusedEntry, logical, layout.lod, layout.lodLegacy);
       entries[logical] = reused;
-      // A cache hit never ran the converter, so the GLB the report must measure is the one already
-      // on disk under this entry's output name.
       const measured = needsBlenderImport(logical)
-        ? await readFile(path.join(layout.outputRoot, previousEntry.output))
+        ? await readFile(path.join(layout.outputRoot, reusedEntry.output))
         : input;
       bookkeep(logical, measured, reused, reusable, undefined);
-      recordCachedInputs(costInputs, terrainWorld ? terrainPassNames : passNames);
+      recordCachedInputs(costInputs, names);
       skipped += 1;
-      return {
-        auxiliary: reusable,
-        entry: reused,
-        lightmap: undefined,
-        measured,
-      };
+      return { auxiliary: reusable, entry: reused, lightmap: undefined, measured };
     }
     const applied = terrainWorld
       ? await applyPasses(terrainPasses, input, logical)
@@ -638,7 +713,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
     const created: IAssetManifestEntry = {
       bytes: applied.buffer.length,
       kind: classify(logical),
-      output: outputNameFor(logical, digest.slice(0, 8), applied.extension),
+      output: outputNameFor(logical, digest, applied.extension),
       passes: [...(terrainWorld ? terrainPassNames : passNames)],
       ...auxiliaryFields,
       ...(extensions === undefined ? {} : { extensions }),
@@ -738,6 +813,14 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
         await rm(temporary, { force: true }).catch(() => undefined);
       }
     }
+    if (cache !== undefined) {
+      const outputs = [
+        { buffer: applied.buffer, path: entry.output },
+        ...auxiliaryOutputs.map((output) => ({ buffer: output.buffer, path: output.output })),
+      ];
+      await writeModelCook(cache, entry, outputs);
+      await remoteCook?.write(cache, entry, outputs);
+    }
     written += 1;
     return { auxiliary, entry, lightmap, measured };
   };
@@ -776,7 +859,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
     const entry = withFreshLodRuntime(
       {
         ...cooked.entry,
-        bytesBefore: overlaid?.length ?? (await stat(path.join(layout.sourceRoot, logical))).size,
+        bytesBefore: overlaid?.length ?? (await sourceFileSize(layout.sourceRoot, logical)),
       },
       logical,
       layout.lod,
@@ -795,18 +878,59 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
     ...logicals.filter((logical) => canonicalOf.has(logical)),
   ];
   const runnerCount = Math.min(pool === undefined ? 1 : concurrency, queue.length);
+  const failed: IAssetCookFailure[] = [];
+  /**
+   * An isolating cook's broken asset keeps serving its last good output when every file of it is
+   * still on disk; otherwise it leaves the manifest until a good save cooks it. A pass failure
+   * writes nothing (the chain runs before any output write), so there is nothing to roll back.
+   */
+  const keepLastGoodCook = async (logical: string): Promise<void> => {
+    const last = previous.entries[logical];
+    if (last === undefined) return;
+    const auxiliary = declaredAuxiliaryOutputs(last);
+    const present = await Promise.all(
+      [last.output, ...auxiliary.map((output) => output.path)].map((relative) =>
+        outputExists(path.join(layout.outputRoot, relative)),
+      ),
+    );
+    if (!present.every(Boolean)) return;
+    entries[logical] = last;
+    receiptOutputs.push({
+      bytes: last.bytes,
+      path: last.output,
+      producer: last.passes.join("+"),
+      source: logical,
+    });
+    for (const output of auxiliary) receiptOutputs.push({ ...output, source: logical });
+  };
   try {
-    await Promise.all(
+    // Drain every runner before a retry touches the same pending receipt and output directory.
+    const results = await Promise.allSettled(
       Array.from({ length: runnerCount }, () =>
         (async () => {
           for (;;) {
             const logical = queue.shift();
             if (logical === undefined) return;
-            await processOne(logical);
+            try {
+              await processOne(logical);
+            } catch (error) {
+              if (
+                options.isolateFailures !== true ||
+                !(error instanceof Error) ||
+                !error.message.startsWith("TN_ASSETS_PASS_FAILED:")
+              )
+                throw error;
+              failed.push({ logical, message: error.message });
+              await keepLastGoodCook(logical);
+            }
           }
         })(),
       ),
     );
+    const failures = results.filter((result) => result.status === "rejected");
+    const failure =
+      failures.find(({ reason }) => !(reason instanceof AssetSourceVanishedError)) ?? failures[0];
+    if (failure !== undefined) throw failure.reason;
   } finally {
     await pool?.dispose();
   }
@@ -858,11 +982,14 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
 
   // The report runs unconditionally — it is the one place a user learns why their game is
   // slow. Only declared targets can fail it.
+  // A failed asset recorded no cost: its chain stopped before the driver closed its records.
+  const failedWorlds = failed.filter(({ logical }) => cookedWorlds.has(logical)).length;
   assertCompletePassCosts(
     costInputs,
     (pass) =>
-      (passNames.includes(pass) ? logicals.length - cookedWorlds.size : 0) +
-      (terrainPassNames.includes(pass) ? cookedWorlds.size : 0),
+      (passNames.includes(pass)
+        ? logicals.length - cookedWorlds.size - (failed.length - failedWorlds)
+        : 0) + (terrainPassNames.includes(pass) ? cookedWorlds.size - failedWorlds : 0),
   );
   const passCosts = buildPassCostRows(costInputs);
   const report = await runHealthReport(healthInputs, layout.targets);
@@ -870,6 +997,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
   for (const line of formatAudioSizes(audioRows)) console.log(line);
   for (const line of formatTextureSizes(textureRows)) console.log(line);
   for (const line of formatModelSizes(modelRows)) console.log(line);
+  for (const line of formatTextureBudget(modelRows)) console.log(line);
   const rungs = [
     ...textureRows.map((row) => row.format ?? "none"),
     ...modelRows.flatMap((row) => Object.values(row.embeddedTextures?.formats ?? {})),
@@ -952,6 +1080,7 @@ async function compileOnce(options: IAssetCompileOptions): Promise<IAssetCompile
     skipped,
     skippedCompression,
     written,
+    ...(failed.length === 0 ? {} : { failed }),
   };
   return options.health === true ? { ...shared, report } : shared;
 }

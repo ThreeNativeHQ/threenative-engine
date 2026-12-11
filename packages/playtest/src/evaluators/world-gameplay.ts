@@ -1,4 +1,4 @@
-import { readPath, jsonEqual, trivialAssertionDiagnostic, componentAssertionDiagnostic, axisIndex } from '../assertion-report.js';
+import { readPath, jsonEqual, stepExpectationPass, trivialAssertionDiagnostic, componentAssertionDiagnostic, axisIndex } from '../assertion-report.js';
 // Extracted from assertion-evaluators.ts (PRD-182 Phase 2).
 import type { IEvaluationContext } from "./context.js";
 import { hasFinalComponentExpectation, rejectsTrivialAssertion, componentValueChecks, aerodynamicForceSampleCount, aerodynamicControlValues, aerodynamicTorqueAtLabel, evaluatePathAssertion, evaluateTagCountAssertion, evaluateStateAssertion } from "./helpers.js";
@@ -57,10 +57,14 @@ export function emitWorldGameplay(ctx: IEvaluationContext): void {
         : componentAssertionDiagnostic(assertion, before, after));
     }
     if ((assertion.atSteps?.length ?? 0) > 0) {
+      const series = input.report.observations?.componentSeries ?? [];
+      const read = (index: number) => readPath(series[index]?.snapshots[assertion.entity]?.[assertion.component], assertion.path);
       const samples = assertion.atSteps!.map((expected) => {
-        const sample = (input.report.observations?.componentSeries ?? []).find((candidate) => candidate.label === expected.label);
-        const value = readPath(sample?.snapshots[assertion.entity]?.[assertion.component], assertion.path);
-        return { expected, pass: sample !== undefined && Object.hasOwn(expected, "equals") && jsonEqual(value, expected.equals), value };
+        const index = series.findIndex((candidate) => candidate.label === expected.label);
+        const value = read(index);
+        const previous = index > 0 ? { value: read(index - 1) } : undefined;
+        const pass = index >= 0 && stepExpectationPass(expected, value, previous);
+        return { expected, pass, value, ...(previous === undefined ? {} : { before: previous.value }) };
       });
       const pass = samples.every((sample) => sample.pass);
       assertions.push({ details: { samples }, id: `component.${assertion.entity}.${assertion.component}.${assertion.path ?? "value"}.atSteps`, pass });

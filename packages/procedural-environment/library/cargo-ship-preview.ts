@@ -130,7 +130,10 @@ async function main(): Promise<void> {
 
   const [ship, sky] = await Promise.all([
     loadShip(),
-    new HDRLoader().loadAsync(`${import.meta.env.BASE_URL}kloofendal_overcast_puresky.hdr`),
+    // Poly Haven's CDN serves this CC0 panorama with open CORS; the repository keeps no copy.
+    new HDRLoader().loadAsync(
+      "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_overcast_puresky_1k.hdr",
+    ),
   ]);
   sky.mapping = EquirectangularReflectionMapping;
   scene.environment = sky;
