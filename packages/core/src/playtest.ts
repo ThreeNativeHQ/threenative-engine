@@ -37,10 +37,9 @@ const currentAgent = typeof navigator === "undefined" ? "node" : navigator.userA
  * @constraint install once in the game's plugin list
  * @example const game = defineGame({ plugins: [playtest()] });
  */
-export function playtest<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
->(options: IPlaytestOptions = {}): IGamePluginHooks<TState, TPhysics> {
+export function playtest<TState extends object = Record<string, unknown>, TPhysics = undefined>(
+  options: IPlaytestOptions = {},
+): IGamePluginHooks<TState, TPhysics> {
   let dispose: (() => void) | undefined;
   let attached: Promise<void> | undefined;
   let startSceneEntered: Promise<void> | undefined;
@@ -561,7 +560,7 @@ function runtimeObservation(
     },
   };
 }
-function bridgeEntities<TState extends Record<string, unknown>, TPhysics>(
+function bridgeEntities<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
 ): IThreePlaytestEntity[] {
   return [
@@ -579,7 +578,7 @@ function entityObject(entity: object | undefined): ThreeObject3D | undefined {
   const candidate = roots?.mesh ?? roots?.object ?? roots?.group;
   return candidate instanceof Object3D ? candidate : undefined;
 }
-function gameplayObservations<TState extends Record<string, unknown>, TPhysics>(
+function gameplayObservations<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   contactHistory: IPlaytestContactObservation[],
   seed: number | null,
@@ -674,12 +673,12 @@ interface IContactSource {
   drainContacts(): readonly IContactEvent[];
 }
 
-function gameplayChannels<TState extends Record<string, unknown>, TPhysics>(
+function gameplayChannels<TState extends object, TPhysics>(
   _ctx: ICtx<TState, TPhysics>,
 ): GameplayChannel[] {
   return ["runtime.contacts", "runtime.tags", "runtime.transitions"];
 }
-function drainContacts<TState extends Record<string, unknown>, TPhysics>(
+function drainContacts<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   history: IPlaytestContactObservation[],
   tick: number | undefined,
@@ -750,10 +749,7 @@ export interface IPlaytestTransition {
 
 interface ITransitionWatcher {
   lastTick(): number | undefined;
-  observe<TState extends Record<string, unknown>, TPhysics>(
-    ctx: ICtx<TState, TPhysics>,
-    tick: number,
-  ): void;
+  observe<TState extends object, TPhysics>(ctx: ICtx<TState, TPhysics>, tick: number): void;
   read(): IPlaytestTransition[] | undefined;
   reset(): void;
 }
@@ -853,7 +849,7 @@ function componentObservations(
   return components;
 }
 
-function stateResources<TState extends Record<string, unknown>, TPhysics>(
+function stateResources<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   runtime: IGamePluginRuntime | undefined,
 ) {

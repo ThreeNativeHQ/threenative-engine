@@ -73,6 +73,33 @@ type WritableInputAction = { -readonly [K in keyof IInputAction]: IInputAction[K
 export type InputBindings = Record<string, IInputAction>;
 
 /**
+ * One action's bindings as a player reads them, from `InputMap.describeBindings`. The per-field
+ * lists mirror `IInputAction`; `keyboard`, `gamepad` and `touch` are the one-line labels a
+ * control hint shows for that device, and `""` when the action has nothing on it.
+ */
+export interface IInputBindingDescription {
+  readonly action: string;
+  readonly keys: readonly string[];
+  readonly mouseButtons: readonly string[];
+  readonly buttons: readonly string[];
+  readonly up: readonly string[];
+  readonly down: readonly string[];
+  readonly left: readonly string[];
+  readonly right: readonly string[];
+  /** Keys and mouse, joined with ` / `: `"Space"`, `"↑←↓→ / WASD"`, `"F / Left click"`. */
+  readonly keyboard: string;
+  /** Pad buttons and sticks: `"A"`, `"Left stick"`, `"Right stick ↕"`. */
+  readonly gamepad: string;
+  /** Touch gestures: `"Pinch"`, `"Tap"`. */
+  readonly touch: string;
+}
+
+/** Which pad's button names `describeBindings` prints: Xbox `A`/`RT` or PlayStation `✕`/`R2`. */
+export interface IDescribeBindingsOptions {
+  readonly gamepadStyle?: "playstation" | "xbox";
+}
+
+/**
  * What the browser context menu does over the game surface. `"suppress"` is the default: a
  * right-click binding cannot work while the menu opens on the same press, and a context menu
  * over a game canvas is almost never what anyone wants. `"allow"` restores the browser default.
@@ -215,6 +242,85 @@ function copyBinding(binding: IInputAction): IInputAction {
   if (binding.right !== undefined) copy.right = [...binding.right];
   if (binding.up !== undefined) copy.up = [...binding.up];
   return copy;
+}
+
+const KEY_LABELS = new Map([
+  ["ArrowDown", "↓"],
+  ["ArrowLeft", "←"],
+  ["ArrowRight", "→"],
+  ["ArrowUp", "↑"],
+  ["Escape", "Esc"],
+]);
+const KEY_PREFIXES: readonly (readonly [RegExp, string])[] = [
+  [/^Key([A-Z])$/, "$1"],
+  [/^Digit(\d)$/, "$1"],
+  [/^Numpad(.+)$/, "Num $1"],
+  [/^(Shift|Alt|Meta)(Left|Right)$/, "$1"],
+  [/^Control(Left|Right)$/, "Ctrl"],
+];
+const MOUSE_LABELS = ["Left click", "Middle click", "Right click"];
+/** W3C standard-mapping button indices, as each pad family prints them. */
+const PAD_LABELS = {
+  playstation: ["✕", "○", "□", "△", "L1", "R1", "L2", "R2", "Share", "Options", "L3", "R3"],
+  xbox: ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS"],
+} as const;
+const PAD_SHARED = ["D-pad ↑", "D-pad ↓", "D-pad ←", "D-pad →", "Home"];
+const AXIS_LABELS = ["Left stick ↔", "Left stick ↕", "Right stick ↔", "Right stick ↕"];
+
+function keyLabel(code: string): string {
+  const named = KEY_LABELS.get(code);
+  if (named !== undefined) return named;
+  for (const [pattern, replacement] of KEY_PREFIXES)
+    if (pattern.test(code)) return code.replace(pattern, replacement);
+  return code;
+}
+
+function keyLabels(codes: readonly string[] | undefined): string[] {
+  return [...new Set((codes ?? []).map(keyLabel))];
+}
+
+function describeAction(
+  action: string,
+  binding: IInputAction,
+  style: "playstation" | "xbox",
+): IInputBindingDescription {
+  const keys = keyLabels(binding.keys);
+  const [up, down, left, right] = [binding.up, binding.down, binding.left, binding.right].map(
+    keyLabels,
+  ) as [string[], string[], string[], string[]];
+  // One cluster per index across the four directions: `↑←↓→`, then `WASD`.
+  const clusters: string[] = [];
+  for (let index = 0; index < Math.max(up.length, left.length, down.length, right.length); index++)
+    clusters.push([up[index], left[index], down[index], right[index]].join(""));
+  const mouseButtons = (binding.mouseButtons ?? []).map(
+    (button) => MOUSE_LABELS[button] ?? `Mouse ${button}`,
+  );
+  const mouse = [...mouseButtons];
+  if (binding.scroll === true) mouse.push("Wheel");
+  if (binding.pointerRelative === true) mouse.push("Mouse");
+  if (binding.pointer === true) mouse.push("Click");
+  const buttons = (binding.buttons ?? []).map(
+    (button) => PAD_LABELS[style][button] ?? PAD_SHARED[button - 12] ?? `Button ${button}`,
+  );
+  const sticks = (binding.gamepadAxes ?? []).map((axis) => AXIS_LABELS[axis] ?? `Axis ${axis}`);
+  // `vector("move")` also reads the left stick, whatever the binding says.
+  if (action === "move" && clusters.length > 0) sticks.unshift("Left stick");
+  const touch: string[] = [];
+  if (binding.pinch === true) touch.push("Pinch");
+  if (binding.pointer === true) touch.push("Tap");
+  return {
+    action,
+    buttons,
+    down,
+    gamepad: [...buttons, ...sticks].join(" / "),
+    keyboard: [...clusters, ...keys, ...mouse].join(" / "),
+    keys,
+    left,
+    mouseButtons,
+    right,
+    touch: touch.join(" / "),
+    up,
+  };
 }
 
 function isKeyCodes(value: unknown): value is readonly string[] {
@@ -530,6 +636,32 @@ export class InputMap {
       if (binding !== undefined) copy[name] = copyBinding(binding);
     }
     return copy;
+  }
+
+  /**
+   * The live bindings as a player reads them, so a control hint follows `setBinding` instead of
+   * a hardcoded string. `actions` picks and orders the entries; omitted, every action is described.
+   * An action the game never declared throws `TN_BINDING_UNKNOWN`. The result is plain JSON: publish
+   * it in game state and render it with `<ControlsHint>` from `@threenative/ui`.
+   *
+   * ```ts
+   * ctx.state.set({ controls: ctx.input.describeBindings(["move", "jump"]) }) // "WASD", "Space"
+   * ```
+   */
+  describeBindings(
+    actions: readonly string[] = this.#bindingNames,
+    options: IDescribeBindingsOptions = {},
+  ): IInputBindingDescription[] {
+    const style = options.gamepadStyle ?? "xbox";
+    return actions.map((action) => {
+      const binding = Object.hasOwn(this.#bindings, action) ? this.#bindings[action] : undefined;
+      if (binding === undefined) {
+        throw new RangeError(
+          `TN_BINDING_UNKNOWN: input action "${action}" is not declared in this game's bindings; declare it in defineGame({ input: { ... } }) before describing it.`,
+        );
+      }
+      return describeAction(action, binding, style);
+    });
   }
 
   /**

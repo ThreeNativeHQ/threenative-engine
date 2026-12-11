@@ -122,7 +122,7 @@ function highWater(measure: () => number): { readonly progress: number; reset():
   };
 }
 
-export type IGameStartup<TState extends Record<string, unknown>, TPhysics> = NonNullable<
+export type IGameStartup<TState extends object, TPhysics> = NonNullable<
   Awaited<ReturnType<typeof startGameWorld<TState, TPhysics>>>
 >;
 
@@ -139,7 +139,7 @@ function createRuntimeObservations(): IGameRuntimeObservations {
 
 /** The first phase of `#boot`: everything up to the entered start scene. */
 
-export async function startGameWorld<TState extends Record<string, unknown>, TPhysics>(
+export async function startGameWorld<TState extends object, TPhysics>(
   game: IBootPhase<TState, TPhysics>,
 ) {
   const progress = {
@@ -989,7 +989,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
 }
 
 /** The last phase of `#boot`: the start scene's load and entry, the plugin gates, the release. */
-export async function startScenes<TState extends Record<string, unknown>, TPhysics>(
+export async function startScenes<TState extends object, TPhysics>(
   startup: IGameStartup<TState, TPhysics>,
   frameLoop: IGameFrameLoop,
 ): Promise<void> {

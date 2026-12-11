@@ -46,14 +46,70 @@ interface IStopHandle {
 function useUiLayer(name: string): IUiLayerValue {
   const value = useContext(UiLayerContext);
   if (value === undefined) {
-    throw new Error(`TN_UI_LAYER_MISSING: ${name} must be used inside <UiLayer>.`);
+    throw new Error(
+      `TN_UI_LAYER_MISSING: ${name} must be used inside <UiLayer>. Wrap your component tree in <UiLayer>: createRoot(element).render(<UiLayer><Hud /></UiLayer>).`,
+    );
   }
   return value;
+}
+
+const SAFE_SIDES = ["top", "right", "bottom", "left"] as const;
+
+interface ISafeAreaRoot {
+  readonly style?: {
+    setProperty?: (name: string, value: string) => void;
+    removeProperty?: (name: string) => void;
+  };
+  getAttribute?: (name: string) => string | null;
+}
+
+/**
+ * Publishes `--tn-safe-<side>` on the document root: the larger of the viewport's own safe-area
+ * inset (a notch, a home bar) and the host's, which a host that draws over the page — a studio
+ * toolbar — sets in pixels as `data-tn-safe-<side>` on `<html>`. A page with no root style (a
+ * native compatibility stub, a test) publishes nothing and returns a no-op.
+ */
+function publishSafeArea(): () => void {
+  const root = (globalThis as { document?: { documentElement?: ISafeAreaRoot } }).document
+    ?.documentElement;
+  const style = root?.style;
+  if (typeof style?.setProperty !== "function") return () => undefined;
+  const apply = () => {
+    for (const side of SAFE_SIDES) {
+      const host = Number.parseFloat(root?.getAttribute?.(`data-tn-safe-${side}`) ?? "");
+      const pixels = Number.isFinite(host) && host > 0 ? host : 0;
+      style.setProperty?.(
+        `--tn-safe-${side}`,
+        `max(env(safe-area-inset-${side}, 0px), ${pixels}px)`,
+      );
+    }
+  };
+  apply();
+  // Read off the realm the way the hit-region registry reads it, so a host with no observer
+  // (the native compatibility stub) just publishes once.
+  const Observer = (globalThis as Record<string, unknown>).MutationObserver as
+    | (new (
+        callback: () => void,
+      ) => {
+        observe: (target: unknown, options: unknown) => void;
+        disconnect: () => void;
+      })
+    | undefined;
+  const observer = typeof Observer === "function" ? new Observer(apply) : undefined;
+  observer?.observe(root, {
+    attributeFilter: SAFE_SIDES.map((side) => `data-tn-safe-${side}`),
+    attributes: true,
+  });
+  return () => {
+    observer?.disconnect();
+    for (const side of SAFE_SIDES) style.removeProperty?.(`--tn-safe-${side}`);
+  };
 }
 
 export function UiLayer({ children }: { children: ReactNode }) {
   const [value, setValue] = useState<IUiLayerValue | undefined>(undefined);
   const registryRef = useRef<IStopHandle | undefined>(undefined);
+  useEffect(publishSafeArea, []);
   useEffect(() => {
     const bridge = connectUiBridge({ end: "ui" });
     const mirror = subscribeUiState<Record<string, unknown>>(bridge);
@@ -160,6 +216,16 @@ function useMirrorState<TState extends object, TSelected>(
       return selectorRef.current === undefined ? state : selectorRef.current(state);
     },
     () => undefined,
+  );
+}
+
+/** Whether the game's loading cover is up, for the overlay that draws over it. */
+export function useUiCovered(): boolean {
+  const { mirror } = useUiLayer("useUiCovered");
+  return useSyncExternalStore(
+    (onChange) => mirror.subscribe(onChange),
+    () => mirror.covered(),
+    () => true,
   );
 }
 
