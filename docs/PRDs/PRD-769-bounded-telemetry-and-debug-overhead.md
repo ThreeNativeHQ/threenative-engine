@@ -124,6 +124,24 @@ Phase boxes below are the canonical checklist; evidence accompanies each complet
 - Four production web L1/256 runs before the final extraction of the sort fallback and unit default in on/off/off/on order, 300 warmup and 1,800 measured frames each, gave median on-minus-off costs of +0.260 and +0.633 ms. The p95 differences were −2.265 and +5.130 ms. Maximum closing times over six closures per run were 6.595, 7.895, 21.050 and 73.695 ms. CPU pressure averaged 69.9–72.9% over the preceding minute at each start. These pilots miss the median budget and cannot resolve the p99 threshold. Keep AC-8 open pending a quiet paired comparison.
 - The 30-minute forced-GC churn run on the same pre-extraction build recorded 104,095 frames, 346 windows, 1,780 queries and 1,665,394 rejected observations. From minute 5 to 30 heap rose from 6,818,520 to 6,958,168 bytes (+139,648 bytes). Array buffers held at 377,354 bytes. Maximum debug marker was 4,051 bytes.
 
+**Paired rerun on a805ceab45 and the transform-write fix (2026-12-12)**
+
+- Set 1: 80 production runs against be0ebcb2bc at load 8–20, five rotating trials. The table gives the debug on-minus-off median, p95 and closing p99 in ms.
+
+  | Cell | Median | p95 | Closing p99 | Verdict |
+  | --- | --- | --- | --- | --- |
+  | Desktop L1 | +0.062 | +0.103 | +0.222 | ✅ |
+  | Web L1 | +0.100 | +0.210 | +0.535 | ✅ |
+  | Desktop L2 | +0.145 | +0.847 ± 12.7 | +1.794 ± 5.6 | ✅ median, inconclusive tails |
+  | Web L2 | +1.785 ± 0.305 | +2.265 | +2.170 | ❌ |
+
+- Set 1 off-mode deltas (candidate off minus baseline off) were within budget in every cell. The p95 was +0.175 ms on desktop L2 and +0.325 ± 0.310 ms on web L2, which is noise. The benefit over baseline with debug on was a web L2 median of −0.670 ms and closing p99 of −1.5 to −4.3 ms in every cell.
+- The stored per-frame `stepMs` placed the web L2 cost in the game's transform loop, not the reader or report. Candidate step time was 2.5–3.2 ms with debug off and 4.2–4.9 ms with debug on. Debug mode called `DebugTelemetry.add` twice on every shared transform component write: 12,288 writes a frame at 4,096 cubes. `1004aa1844` counts those writes in integers and records them once per `counters()` read. The bridge-crossings test fails on the old back end and passes on the new one. All 683 three-native tests and typecheck passed.
+- User-space instruction counts per frame for the 4,096-cube write loop, three runs each, which host load does not affect: old back end 10.9–12.5 M off and 20.4–21.3 M on; new back end 12.2–12.4 M off and 13.4–14.0 M on. The fix removes about 83% of the debug write cost.
+- Set 2: the same 80 runs on 1004aa1844 at load 18–57 while other agents' native players shared the GPU. Unchanged off arms moved by up to +10 ms at p95, so set 2 is inconclusive and claims nothing.
+- AC-6 headed web and AC-7 desktop (`mystral`, `TN_DEBUG=1`) smokes rerun on the deferred-report code: three windows each, steady maximum one, zero diagnostics. A 30-minute forced-GC soak on the final reader recorded 108,902 frames, 363 windows and 1,779 queries. Heap grew 88,824 bytes from minute 5 to 30, and array buffers held flat.
+- Remaining for AC-8: rerun web L1 and L2 on 1004aa1844 in a quiet desktop window.
+
 **Earlier checks**
 
 - The [visual review and screenshots](https://github.com/ThreeNativeHQ/threenative-engine/pull/909#issuecomment-7642254225) cover two runs per arm on headed NVIDIA Turing WebGPU at L2/4096, frame 360. Repeating the held pose for 32 draws eliminated baseline drift. Both pairs and overall were NEUTRAL. Scene pixels matched in all four pictures.
