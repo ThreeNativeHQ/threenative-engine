@@ -15,11 +15,12 @@ const USER_DATA = {
   cockpitShell: "Object3D[]",
   parked: "Group[]",
   decor: "Group[]",
+  damageVisuals: "Record<string, Mesh>",
 };
 const table = (key) => "userData" + key[0].toUpperCase() + key.slice(1);
 // ponytail: strong Map keys keep a disposed airframe alive until exit; use a WeakMap once Scriptw lowers one.
 export const MIDWAY_USER_DATA = [
-  'import type { Group, Object3D, Vector3 } from "three";',
+  'import type { Group, Mesh, Object3D, Vector3 } from "three";',
   ...Object.entries(USER_DATA).map(([key, type]) => `export const ${table(key)} = new Map<Object3D, ${type}>();`),
 ].join("\n");
 let userDataUsed = false;
@@ -102,46 +103,9 @@ export function stageMidway(file, edits) {
     if (start < 0 || end < 0) throw new Error("TN_SCRIPTW_MIDWAY jsonSafe");
     edits.push([start, end + 2, "function jsonSafe<T>(value: T): T {\n  return value;\n}"]);
   }
-  // The cockpit takes the player state and its materials as \`any\`. Name the fields they read.
-  if (file.fileName.endsWith("/render/cockpit-detail.ts")) {
-    const standard = "frame olive panel black leather rubber steel red seat edge darkEdge bolt washer slot brass needle canvas darkRed yellow".split(" ");
-    swap("export type CockpitMaterials = Record<string, any> & { textures: Record<string, T.Texture> };", [
-      "export class CockpitMaterials {",
-      "  constructor(readonly textures: Record<string, T.Texture>) {}",
-      ...standard.map((name) => `  ${name}!: T.MeshStandardMaterial;`),
-      "  glass!: T.MeshPhysicalMaterial;",
-      "  lens!: T.MeshPhysicalMaterial;",
-      "  sightGlass!: T.MeshPhysicalMaterial;",
-      "  reticle!: T.MeshBasicMaterial;",
-      "  reticleGlow!: T.MeshBasicMaterial;",
-      "  dials: Record<string, T.MeshStandardMaterial> = {};",
-      "  labels: Record<string, T.MeshStandardMaterial> = {};",
-      "}",
-      "/** Every field an airframe animator or the cockpit gauges read from the flight state. */",
-      "export interface ICockpitState {",
-      ..."rpm throttle elevator controlAileron aileron rudder flapPos gearPos torpedo brakePos wheelAngle ias speed y fuel vy heading trim pitch roll"
-        .split(" ").map((name) => `  readonly ${name}?: number;`),
-      "  readonly airframe?: string;",
-      "  readonly damage?: { readonly engine?: { readonly integrity?: number } };",
-      "}",
-    ].join("\n"));
-    swap("const m: CockpitMaterials = { textures } as CockpitMaterials;", "const m = new CockpitMaterials(textures);");
-    swap("update(p: any): void", "update(p: ICockpitState): void");
-  }
-  // Each animator forwards its state to the cockpit gauges, so it takes the gauges' full state.
-  const animator = (head) => {
-    const start = file.text.indexOf(head);
-    if (start < 0) return;
-    const open = start + head.length - 1;
-    const close = file.text.indexOf("\n  },\n  dt: number,", open);
-    if (close < 0) throw new Error("TN_SCRIPTW_MIDWAY " + head);
-    edits.push([open, close + 4, 'import("./cockpit-detail.js").ICockpitState']);
-  };
-  if (/\/render\/(devastator|imported-aircraft)\.ts$/.test(file.fileName)) {
-    animator("export function animateDevastator(\n  root: T.Group,\n  p: {");
-    animator("export function animateImportedAirframe(\n  root: T.Group,\n  p: {");
-    declaration("interface IDouglasControls {", 'type IDouglasControls = import("./cockpit-detail.js").ICockpitState;');
-  }
+  // Scriptw lowers no WeakSet. The set only remembers warmed hull meshes, which live until the scene exits.
+  if (file.fileName.endsWith("/render/world.ts"))
+    swap("private readonly warmedHulls = new WeakSet<T.Object3D>();", "private readonly warmedHulls = new Set<T.Object3D>();");
   // Scriptw has no garbage-free union field before its first write. The scene assigns the shell's HUD in load();
   // until then it holds the inert HUD the game already ships.
   if (file.fileName.endsWith("/scenes/Midway.ts")) {

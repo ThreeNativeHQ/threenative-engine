@@ -1,5 +1,6 @@
 #include "engine/renderer/presentation.h"
 #include <SDL3/SDL.h>
+#include <filesystem>
 #include "mystral/platform/input.h"
 #include "mystral/platform/window.h"
 #ifdef TN_SCRIPTW_HUD
@@ -7,7 +8,6 @@
 #include "mystral/canvas/canvas2d.h"
 #include <cerrno>
 #include <deque>
-#include <filesystem>
 extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
 static int playerBackdrop(uint8_t* dst, size_t size);
 #endif

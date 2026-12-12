@@ -27,6 +27,8 @@ export function scriptwCatalog(out, three) {
   const entry = (name) => entries.find((e) => e.name === name);
   entry("VectorKeyframeTrack").fields.push({ name: "values", type: "number[]", mutable: false });
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
+  // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
+  entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
   entry("Texture").constructor = [
     arg("canvas", "HTMLCanvasElement | OffscreenCanvas | null"),
@@ -448,6 +450,12 @@ export function finishCatalog(gen) {
     "export class MeshStandardMaterial extends Material {",
     "$&\n  get isMeshPhysicalMaterial(): boolean { return this instanceof MeshPhysicalMaterial; }",
   );
+  const tagged = source;
+  source = source.replace(
+    /get isInstancedBufferAttribute\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/,
+    "get isInstancedBufferAttribute(): boolean { return this instanceof InstancedBufferAttribute; }",
+  );
+  if (source === tagged) throw new Error("TN_SCRIPTW_INSTANCED_TAG");
   // Three exposes these type tags on each instance, like isMesh.
   source = source.replace(
     /get (isMeshBasicMaterial|isMeshStandardMaterial|isMaterial)\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/g,
