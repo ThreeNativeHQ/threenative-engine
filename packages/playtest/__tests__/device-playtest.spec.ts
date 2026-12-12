@@ -96,18 +96,20 @@ test("counted desktop startup renders through the cover without spending gamepla
     const description = await describe();
     return { ...description, capabilities: [...description.capabilities, "runtime.renderOnly"] };
   };
-  const render = vi.fn(() => undefined);
-  moving.bridge.renderOnly = render;
+  const rendered: number[] = [];
+  moving.bridge.renderOnly = () => { rendered.push(moving.tick()); };
   vi.stubEnv("TN_PLAYER_COUNTED_STARTUP", "1");
   try {
-    const result = await runDesktopDevice(new FakeAndroidDriver(moving.bridge), [
-      { waitTicks: 7, release: true },
+    const driver = new PngDriver(moving.bridge, cloudPng());
+    const result = await runDesktopDevice(driver, [
+      { waitTicks: 7, release: true, screenshot: "settled" },
     ]);
     expect(result.pass).toBe(true);
     expect(moving.sampledBeforeStartup).toBe(0);
     expect(moving.tick()).toBe(7);
     expect(moving.sampleRequests.some(({ entities }) => entities === undefined)).toBe(true);
-    expect(render).toHaveBeenCalled();
+    expect(driver.written).toHaveLength(1);
+    expect(rendered.at(-1)).toBe(7);
   } finally {
     vi.unstubAllEnvs();
   }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { discoverTemplateNames } from "../../create-threenative/src/index.js";
@@ -128,4 +129,11 @@ it("rejects missing, duplicate or out-of-order native observations", async () =>
   ])
     expect(() => checkProcess(path, "")).toThrow();
   expect(() => checkProcess("/lib/libm.so.6", "4321 ")).toThrow();
+});
+
+it("keeps counted V8 captures drawing each tick without extra idle frames between advances", () => {
+  const run = readFileSync(new URL("../src/engine/player/run.cpp", import.meta.url), "utf8");
+  expect(run).toContain("if (metrics || countedReplay) game.renderEachTick = true;");
+  expect(run).toContain("countedReplay && runner && drivenTicks > 0 && !endpoint->liveClock()");
+  expect(run).toMatch(/!drivenOnly \|\| mailbox->screenshotRequested\(\)/);
 });

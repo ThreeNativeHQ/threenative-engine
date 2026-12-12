@@ -530,6 +530,8 @@ async function runDevicePlaytestInternal(
       }
       const wantsStepTone = step.label !== undefined && scenario.assert?.tone?.some(({ atStep }) => atStep === step.label) === true;
       if (step.screenshot !== undefined || wantsStepTone) {
+        // Let the desktop overlay consume the newly published state before the capture request.
+        if (countedReplay) await renderOnly();
         const label = step.screenshot === undefined ? `tone-${index}.png` : `${safePart(step.screenshot)}.png`;
         await captureDeviceScreenshot(target, join(config.artifactDirectory, label), tone, label, step.label, renderOnly, scenario.assert?.tone);
       }

@@ -28,6 +28,7 @@ static int playerBackdrop(uint8_t* dst, size_t size);
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include "engine/foundation/flags.h"
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -39,7 +40,7 @@ using namespace tn::engine;
 
 // The two qualification surfaces are fixed for the lifetime of the player.
 extern "C" uint32_t playerSurfaceSize() {
-    const char* mode = std::getenv("TN_SCRIPTW_WINDOW");
+    const char* mode = flags::read<flags::ScriptwWindow>();
     if (!mode) return 128;
     if (!std::strcmp(mode, "1920x1080")) return 1920;
     if (!std::strcmp(mode, "1280x720")) return 1280;
@@ -73,7 +74,7 @@ static thread_local std::vector<std::shared_ptr<animation::AnimationClip>> pendi
 // Read a model's relative uri beside it under TN_PLAYER_ASSETS, as the V8 player does inside TNPK:
 // the cook moves shared images to ../shared. Nothing outside the asset root resolves.
 static std::vector<uint8_t> readBeside(const std::string& model, const std::string& uri) {
-    const char* root = std::getenv("TN_PLAYER_ASSETS");
+    const char* root = flags::read<flags::PlayerAssets>();
     if (!root || uri.empty() || uri.starts_with('/') || uri.find("://") != std::string::npos ||
         uri.find('\\') != std::string::npos) return {};
     const auto separator = model.find_last_of('/');
@@ -128,8 +129,7 @@ extern "C" double playerModelClip(uint32_t index) try {
     return -1;
 }
 
-static bool playerFlag(const char* name, bool fallback = false) {
-    const auto* value = std::getenv(name);
+static bool playerFlag(const char* name, const char* value, bool fallback = false) {
     if (!value || !*value) return fallback;
     if (!std::strcmp(value,"1") || !std::strcmp(value,"on")) return true;
     if (!std::strcmp(value,"0") || !std::strcmp(value,"off")) return false;
@@ -198,8 +198,8 @@ struct FrameMeter {
 static FrameMeter meter;
 extern "C" uint32_t playerBeginFrame(uint32_t frame) try {
     if (!meter.frame) {
-        meter.enabled = playerFlag("TN_PLAYER_METRICS");
-        meter.gpu = meter.enabled && playerFlag("TN_PLAYER_GPU_TIMING");
+        meter.enabled = playerFlag(flags::PlayerMetrics.name, flags::read<flags::PlayerMetrics>());
+        meter.gpu = meter.enabled && playerFlag(flags::PlayerGpuTiming.name, flags::read<flags::PlayerGpuTiming>());
     }
     meter.frame = frame;
     if (meter.enabled) {
@@ -229,7 +229,7 @@ struct Desktop {
         }
     }
     void open() {
-        if (!std::getenv("TN_SCRIPTW_WINDOW")) {
+        if (!flags::read<flags::ScriptwWindow>()) {
 #ifdef TN_SCRIPTW_HUD
             throw std::runtime_error("TN_SCRIPTW_HUD requires a window");
 #endif
@@ -243,7 +243,7 @@ struct Desktop {
         // A capture reads the window, and a window manager fits a display-sized window into its work
         // area (1920x1016 under KWin's panel and title bar). Borderless fullscreen at the display's own
         // size keeps the requested client area. A smaller window already fits.
-        if (const char* hold = std::getenv("TN_SCRIPTW_CAPTURE_FRAME"); hold && *hold) {
+        if (const char* hold = flags::read<flags::ScriptwCaptureFrame>(); hold && *hold) {
             const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
             if (mode && mode->w == static_cast<int>(size) && mode->h == static_cast<int>(playerSurfaceHeight()))
                 flags |= SDL_WINDOW_FULLSCREEN;
@@ -257,12 +257,12 @@ struct Desktop {
         if (!display || !id || !device->initialize() ||
             !device->createSurfaceWithDisplay(display, reinterpret_cast<void*>(static_cast<uintptr_t>(id)),
                                               mystral::webgpu::Context::PLATFORM_XLIB) ||
-            !device->configureSurface(size, playerSurfaceHeight(), playerFlag("TN_PLAYER_VSYNC",true)))
+            !device->configureSurface(size, playerSurfaceHeight(), playerFlag(flags::PlayerVsync.name, flags::read<flags::PlayerVsync>(),true)))
             throw std::runtime_error("TN_SCRIPTW_SURFACE");
         presenter = std::make_unique<Presenter>(*device);
 #ifdef TN_SCRIPTW_HUD
         mystral::platform::setUiOverlayWindow(window);
-        const char* dir = std::getenv("TN_SCRIPTW_UI");
+        const char* dir = flags::read<flags::ScriptwUi>();
         if (!dir || !mystral::platform::attachDesktopCssUi(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
@@ -317,7 +317,7 @@ struct PlayerRenderer {
     RenderDatabase database;
     explicit PlayerRenderer(mystral::webgpu::Context& context)
         : renderer(context.getInstance(), context.getDevice(), context.getQueue(), events) {
-        renderer.setGpuTimer(playerFlag("TN_PLAYER_METRICS") && playerFlag("TN_PLAYER_GPU_TIMING"));
+        renderer.setGpuTimer(playerFlag(flags::PlayerMetrics.name, flags::read<flags::PlayerMetrics>()) && playerFlag(flags::PlayerGpuTiming.name, flags::read<flags::PlayerGpuTiming>()));
     }
 };
 
@@ -768,7 +768,7 @@ extern "C" uint32_t playerHudCaptureBytes() { return hudCaptureBytes; }
 
 static uint32_t saveScenePng(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t height,
                              int64_t timestamp) {
-    const char* home = std::getenv("HOME");
+    const char* home = flags::read<flags::Home>();
     if (!home || *home != '/' || !width || !height || pixels.size() != size_t(width) * height * 4) return 0;
     int length = 0;
     std::unique_ptr<unsigned char, decltype(&std::free)> png(
@@ -962,7 +962,7 @@ static void pumpPlayerEvents(Desktop& app) {
 }
 
 extern "C" int32_t playerLiveKeys(bool captured, uint8_t* out, size_t capacity) try {
-    if (std::getenv("TN_PLAYER_KEYS") || !std::getenv("TN_SCRIPTW_WINDOW")) return 0;
+    if (flags::read<flags::PlayerKeys>() || !flags::read<flags::ScriptwWindow>()) return 0;
     auto& app = desktop();
     if (app.hudActive) pumpPlayerEvents(app);
     else SDL_PumpEvents();
@@ -1045,9 +1045,9 @@ extern "C" uint32_t playerPresent() try {
     first = false;
     // Use the same final blit (including the native HUD) as V8. A window manager can
     // expose an earlier buffer even while this thread waits for a screenshot.
-    if (const char* hold = std::getenv("TN_SCRIPTW_CAPTURE_FRAME"); hold && *hold &&
+    if (const char* hold = flags::read<flags::ScriptwCaptureFrame>(); hold && *hold &&
         (std::string(",") + hold + ",").find("," + std::to_string(meter.frame) + ",") != std::string::npos) {
-        const auto* dir = std::getenv("TN_SCRIPTW_CAPTURE_DIR");
+        const auto* dir = flags::read<flags::ScriptwCaptureDir>();
         if (!dir || !*dir) return 0;
         const auto path = std::filesystem::path(dir) / std::to_string(meter.frame);
         const auto pixels = readPixels(nullptr, 0, 0, frame.width, frame.height, true);

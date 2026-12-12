@@ -442,7 +442,7 @@ it("opens a display-sized capture window fullscreen so the work area cannot shri
     host.indexOf("presenter = std::make_unique"),
   );
   expect(open).toMatch(
-    /getenv\("TN_SCRIPTW_CAPTURE_FRAME"\)[\s\S]*mode->w == [\s\S]*flags \|= SDL_WINDOW_FULLSCREEN;[\s\S]*SDL_CreateWindow\("ThreeNative Scriptw", size, playerSurfaceHeight\(\), flags\)/,
+    /flags::read<flags::ScriptwCaptureFrame>\(\)[\s\S]*mode->w == [\s\S]*flags \|= SDL_WINDOW_FULLSCREEN;[\s\S]*SDL_CreateWindow\("ThreeNative Scriptw", size, playerSurfaceHeight\(\), flags\)/,
   );
 });
 

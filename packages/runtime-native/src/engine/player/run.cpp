@@ -1003,6 +1003,10 @@ struct Session {
     RenderDatabase database{RenderFeatures::native()};
     bool runner = false, initialized = false, readbackInFlight = false, firstFrame = true;
     bool viewFailed = false;
+    bool countedReplay = [] {
+        const char* value = flags::read<flags::PlayerCountedStartup>();
+        return value && std::strcmp(value, "1") == 0;
+    }();
     bool metrics = flags::read<flags::PlayerMetrics>() != nullptr || gameSpan(-1, 0) == 1;
     bool gpuTiming = metrics && flags::read<flags::PlayerGpuTiming>() && std::strcmp(flags::read<flags::PlayerGpuTiming>(), "1") == 0;
     uint64_t previousGpuSamples = 0;
@@ -1061,7 +1065,7 @@ struct Session {
         ProjectedCull::cpuTiming = {metrics ? &threadCpuMs : nullptr};
         animation::AnimationMixer::cpuTiming = {metrics ? &threadCpuMs : nullptr};
         // Benchmarks need one rendered sample per driven simulation tick, not a batch of 600 updates.
-        if (metrics) game.renderEachTick = true;
+        if (metrics || countedReplay) game.renderEachTick = true;
         if (spans) gameSpans = {};
     }
     uint64_t tick() const { return runner ? drivenTicks : clock.tick(); }
@@ -1694,7 +1698,10 @@ int Session::step() {
     // A window's swap/present paces this loop; headless there is no presentation, so draw once per
     // simulation tick instead of as fast as the CPU can submit. Unpaced headless frames pile up in
     // the queue ahead of the next render-target readback and make it wait behind all of them.
-    if (presenter || !hasRendered || tick() != lastRenderedTick) {
+    // Counted replays draw in host.step, including untimed captures. While the runner reads
+    // checkpoints, keep pumping the UI and GPU without advancing render callbacks on a frozen tick.
+    const bool drivenOnly = countedReplay && runner && drivenTicks > 0 && !endpoint->liveClock();
+    if ((presenter && (!drivenOnly || mailbox->screenshotRequested())) || !hasRendered || tick() != lastRenderedTick) {
         renderFrame();
 #if defined(TN_PS4)
         if (++presentedFrames % 100 == 0) {
@@ -1718,6 +1725,7 @@ int Session::step() {
     } else {
         renderer->poll();
         events.drain();
+        if (drivenOnly) SDL_Delay(1);
     }
     return viewFailed ? -1 : 1;
 }
