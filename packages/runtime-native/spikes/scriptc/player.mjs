@@ -413,10 +413,10 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
    const present="const presented = playerPresent();";
    const staged=readFileSync(core,"utf8");
    if(!staged.includes(present))throw new Error("Missing native presentation");
-   const events=interactive?`
-    for(let id=playerHudAction();id>0;id=playerHudAction()){
    const start="  ctx.goto(game.start);";
    if(!staged.includes(start))throw new Error("Missing native start");
+   const events=interactive?`
+    for(let id=playerHudAction();id>0;id=playerHudAction()){
       const action=hudAction(id,playerHudModifiers()${range?",playerHudValue(),playerHudDragging()!==0":""});
       if(action!==undefined && !ctx.canvasLayer.opaque)${weather?"weatherAction(action,relay)":"game.ui.send(action.name,action.payload)"};
     }`:"";
