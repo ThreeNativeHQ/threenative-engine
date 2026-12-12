@@ -2428,7 +2428,8 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
             CameraState state;
             state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
             state.projectionMatrix = toArray(camera.projectionMatrix);
-            batch(items, scene, Renderer::sortDraws(items, state));
+            const auto filter = virtualShadows_ ? Renderer::BatchFilter::Virtual : Renderer::BatchFilter::Standard;
+            batch(items, scene, Renderer::sortDraws(items, state, false, filter));
         }
         batchMeshes(items);
     }
