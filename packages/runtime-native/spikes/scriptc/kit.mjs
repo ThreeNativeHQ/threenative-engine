@@ -1,6 +1,6 @@
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 
@@ -25,6 +25,12 @@ function field(obj, key) {
 function stageScene(file) {
   const edits = [];
   for (const node of file.statements) {
+    // A record conversion snapshots fillAdmitted. Keep the kit's live getter on its class.
+    if(ts.isInterfaceDeclaration(node) && node.name.text==="IBacklightControls"){
+      const lighting=join(dirname(file.fileName),"materialLighting.ts");
+      if(existsSync(lighting) && parse(lighting).statements.some(s=>ts.isClassDeclaration(s) && s.name?.text==="BacklightControls"))
+        edits.push([node.getStart(),node.end,'export type IBacklightControls = import("./materialLighting.js").BacklightControls;']);
+    }
     // The generated Mesh constructor loses inference. Carry the loading factory's result type.
     if(ts.isFunctionDeclaration(node) && node.name?.text==="meshFor" && node.type?.getText()==="Mesh<PlaneGeometry, MeshBasicMaterial>"){
       const first=node.body?.statements[0];

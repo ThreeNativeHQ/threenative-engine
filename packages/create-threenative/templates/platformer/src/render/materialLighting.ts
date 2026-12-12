@@ -9,11 +9,34 @@ import {
   environmentSnapshotCurrent,
 } from "@threenative/core/render/environment";
 // Generated for you. Scene-owned material assignments; no engine appearance hooks.
-import type { Camera, DirectionalLight, Object3D, Scene, Texture } from "three";
-import type { IBacklightControls } from "./backlightMaterial.js";
+import type { Camera, Color, DirectionalLight, Object3D, Scene, Texture, Vector3 } from "three";
 import { type ILightingConvention, createLightingConvention } from "./lighting.js";
 import { createMaterialAssignments } from "./materialAssignments.js";
 import { type IMaterialLightingEnvironment, materialLightingEnabled } from "./quality.js";
+export class BacklightControls {
+  rimGain: number;
+  fillGain: number;
+  readonly fillColor: Color;
+  readonly fillDirection: Vector3;
+  fillAngularSize: number;
+  constructor(
+    readonly key: DirectionalLight,
+    readonly scene: Scene,
+    readonly camera: Camera,
+    settings: ILightingConvention,
+    private readonly admitted: () => boolean,
+  ) {
+    this.rimGain = settings.rimGain;
+    this.fillGain = settings.fillGain;
+    this.fillColor = settings.fillColor;
+    this.fillDirection = settings.fillDirection;
+    this.fillAngularSize = settings.fillAngularSize;
+  }
+  get fillAdmitted(): boolean {
+    return this.admitted();
+  }
+}
+
 interface IMaterialLightingOptions extends IMaterialLightingEnvironment {
   readonly enabled: boolean;
   readonly overrides?: Partial<ILightingConvention>;
@@ -31,34 +54,13 @@ export function createMaterialLighting(
   let fillApproved = false;
   let measured = measureEnvironment(scene, settings.maxSourceTexels);
   let measurementSnapshot = captureEnvironmentSnapshot(scene);
-  const controls: IBacklightControls = {
+  const controls = new BacklightControls(
     key,
     scene,
     camera,
-    get rimGain() {
-      return settings.rimGain;
-    },
-    set rimGain(value) {
-      settings.rimGain = value;
-    },
-    get fillGain() {
-      return settings.fillGain;
-    },
-    set fillGain(value) {
-      settings.fillGain = value;
-    },
-    fillColor: settings.fillColor,
-    fillDirection: settings.fillDirection,
-    get fillAngularSize() {
-      return settings.fillAngularSize;
-    },
-    set fillAngularSize(value) {
-      settings.fillAngularSize = value;
-    },
-    get fillAdmitted() {
-      return enabled && fillApproved && environmentSnapshotCurrent(scene, measurementSnapshot);
-    },
-  };
+    settings,
+    () => enabled && fillApproved && environmentSnapshotCurrent(scene, measurementSnapshot),
+  );
   const assignments = createMaterialAssignments(scene, controls);
   function report() {
     if (!environmentSnapshotCurrent(scene, measurementSnapshot)) {

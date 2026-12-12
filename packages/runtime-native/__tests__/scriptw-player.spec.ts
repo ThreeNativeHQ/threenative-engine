@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -345,7 +345,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
     try {
       const kit = resolve("packages/create-threenative/templates/platformer");
       mkdirSync(join(out, "src/scenes"), { recursive: true });
-      mkdirSync(join(out, "src/render"), { recursive: true });
+      cpSync(join(kit, "src/render"), join(out, "src/render"), { recursive: true });
       writeFileSync(
         join(out, "pixel.png"),
         Buffer.from(
@@ -359,8 +359,6 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         "src/state.ts",
         "src/playtest-events.ts",
         "src/scenes/Boot.ts",
-        "src/render/loading.ts",
-        "src/render/palette.ts",
       ])
         copyFileSync(join(kit, name), join(out, name));
       writeFileSync(
@@ -368,8 +366,9 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         `
 import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
-import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial} from "three";
+import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial,DirectionalLight,MeshPhysicalMaterial,MeshStandardMaterial} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
+import {createMaterialLighting} from "../render/materialLighting.js";
 import {createLoadingScreen} from "../render/loading.js";
 import game from "../game.js";
 import type {GameState} from "../state.js";
@@ -401,6 +400,12 @@ export class Play extends Scene<GameState,IPhysicsContext> {
  }
  override enter(ctx:GameCtx):SceneFrame<GameState,IPhysicsContext>{
   if(disposals!==ctx.state.getState().coins)throw new Error("missed entity disposal "+disposals+" coins "+ctx.state.getState().coins);
+  const standard=new MeshStandardMaterial();
+  const physical=new MeshPhysicalMaterial();
+  if(("isMeshPhysicalMaterial" in standard && standard.isMeshPhysicalMaterial===true) || !("isMeshPhysicalMaterial" in physical && physical.isMeshPhysicalMaterial===true))throw new Error("wrong material tag");
+  const controls=createMaterialLighting(ctx.scene,ctx.camera,new DirectionalLight(),{web:false,rendererKind:ctx.renderer.kind,enabled:true});
+  if(controls.controls.fillAdmitted || controls.debug().enabled)throw new Error("browser lighting on native");
+  controls.dispose();
   const cover=createLoadingScreen(ctx);
   this.finishLoading=cover.finish;
   if(!ctx.canvasLayer.opaque || ctx.canvasLayer.scene.children.length<3)throw new Error("missing launch cover");

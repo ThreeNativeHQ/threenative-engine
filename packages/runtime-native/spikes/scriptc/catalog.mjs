@@ -240,6 +240,10 @@ export function finishCatalog(gen) {
         "set material(value: TMaterial) { pushMeshMaterial(value);",
       ),
   );
+  source = source.replace(
+    "export class MeshStandardMaterial extends Material {",
+    "$&\n  get isMeshPhysicalMaterial(): boolean { return this instanceof MeshPhysicalMaterial; }",
+  );
   // Three exposes these type tags on each instance, like isMesh.
   source = source.replace(
     /get (isMeshBasicMaterial|isMeshStandardMaterial|isMaterial)\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/g,

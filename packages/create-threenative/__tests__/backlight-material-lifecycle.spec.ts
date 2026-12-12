@@ -14,6 +14,8 @@ import {
   Texture,
 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
+import { backlightMaterial as platformerBacklight } from "../templates/platformer/src/render/backlightMaterial.js";
+import { createMaterialLighting as platformerLighting } from "../templates/platformer/src/render/materialLighting.js";
 import { createMaterialLighting } from "../templates/starter/src/render/materialLighting.js";
 import { materialLightingEnabled } from "../templates/starter/src/render/quality.js";
 const desktop = { web: true, rendererKind: "webgpu", mobile: false, software: false };
@@ -518,4 +520,28 @@ test("WebGPU wrapper with a WebGL backend preserves originals and skips sampling
   expect(mesh.material).toBe(original);
   expect(controller.debug().convertedMaterials).toBe(0);
   controller.dispose();
+});
+
+test("Platformer keeps live controls and restores shared materials", () => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  const { scene, camera, key } = world();
+  const original = new MeshStandardMaterial();
+  const mesh = new Mesh(new BoxGeometry(), original);
+  scene.add(mesh);
+  const lighting = platformerLighting(scene, camera, key, { ...desktop, enabled: true });
+  expect(() => platformerBacklight(new MeshPhysicalMaterial(), lighting.controls)).toThrow(
+    "Physical/custom",
+  );
+  expect(mesh.material).not.toBe(original);
+  expect(lighting.controls.fillAdmitted).toBe(true);
+  lighting.controls.rimGain = 0;
+  expect(Reflect.set(lighting.controls, "fillColor", new Color(0))).toBe(true);
+  expect(lighting.report()).toMatchObject({
+    rimGain: 0,
+    analyticFill: { blackColorOverride: true },
+  });
+  scene.environment = new Texture();
+  expect(lighting.controls.fillAdmitted).toBe(false);
+  lighting.dispose();
+  expect(mesh.material).toBe(original);
 });
