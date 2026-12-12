@@ -1311,8 +1311,15 @@ class Registry {
     const named = new Map<string, object>();
     for (const [name, entity] of this.named) {
       // A native handle cannot be spread or read as a dynamic debug record. V8's engine Object3D
-      // enumerates only its transform, so autoFields reports these three arrays there.
-      if (entity instanceof Object3D) {
+      // enumerates only its transform, and a camera its world matrix too (Rain's `player`).
+      if (entity instanceof PerspectiveCamera || entity instanceof OrthographicCamera) {
+        named.set(name, {
+          position: entity.position.toArray(),
+          quaternion: entity.quaternion.toArray(),
+          matrixWorld: entity.matrixWorld.toArray(),
+          scale: entity.scale.toArray(),
+        });
+      } else if (entity instanceof Object3D) {
         named.set(name, {
           position: entity.position.toArray(),
           quaternion: entity.quaternion.toArray(),

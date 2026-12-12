@@ -97,7 +97,15 @@ it("snapshots an Object3D entity with the transform fields V8's engine autoField
     runtime.indexOf("snapshot() {"),
     runtime.indexOf("} else named.set"),
   );
+  // Rain's camera `player`: V8 also reported the camera's matrixWorld.
+  expect(branch).toContain(
+    "entity instanceof PerspectiveCamera || entity instanceof OrthographicCamera",
+  );
   expect([...branch.matchAll(/^\s+(\w+): entity\./gm)].map((m) => m[1])).toEqual([
+    "position",
+    "quaternion",
+    "matrixWorld",
+    "scale",
     "position",
     "quaternion",
     "scale",
@@ -252,6 +260,10 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     const target = readFileSync(join(out, "kit/src/entities/Target.ts"), "utf8");
     expect(target).toContain(
       "const mesh = object;\n      if (mesh instanceof Mesh) mesh.castShadow = false;",
+    );
+    const rifle = readFileSync(join(out, "kit/src/entities/Rifle.ts"), "utf8");
+    expect(rifle).toContain(
+      "const material = mesh instanceof Mesh ? (mesh.material as Material) : undefined;",
     );
   } finally {
     rmSync(out, { recursive: true, force: true });
