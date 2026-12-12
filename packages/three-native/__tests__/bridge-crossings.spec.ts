@@ -21,6 +21,7 @@ import {
   defineBrowserClasses,
   eulerFromQuaternion,
 } from "../src/browser-backend.js";
+import { DebugTelemetry } from "../src/debug-telemetry.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -713,12 +714,18 @@ describe("shared transform write telemetry", () => {
       const { position, quaternion } = object;
       const start = calls.length;
       const now = vi.spyOn(performance, "now");
+      // A game writes every moving transform each frame: the debug count is an integer bump per
+      // write, folded into the totals once per `counters()` read, never a recorded observation each.
+      const add = vi.spyOn(DebugTelemetry.prototype, "add");
       position.set(5, 6, 7);
       position.set(5, 6, 7);
       quaternion.set(1, 2, 3, 4);
       quaternion.set(1, 2, 3, 4);
       expect(now).not.toHaveBeenCalled();
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("sharedTransformWrites");
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("unchangedSharedTransformWrites");
       now.mockRestore();
+      add.mockRestore();
       const writes = calls.slice(start);
       const base = addresses.get(engineKey(object)) ?? 0;
       const values = [

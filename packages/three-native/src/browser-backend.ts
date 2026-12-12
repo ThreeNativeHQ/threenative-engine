@@ -408,24 +408,19 @@ export function defineBrowserClasses(
   const rotations = new WeakMap<object, object>();
   const quaternions = new WeakMap<object, object>();
   const sharedTransforms = debug === undefined ? undefined : new WeakSet<object>();
+  // Every moving transform is written each frame (12 288 writes at 4 096 cubes): a write bumps an
+  // integer, and `counters()` folds both into the debug totals once. Two `add` calls a write cost
+  // the PRD-769 web L2 bench 1.3 ms a frame.
+  let sharedWrites = 0;
+  let unchangedSharedWrites = 0;
   const sharedTransformWrite =
     debug === undefined
       ? undefined
       : (self: object, address: number, value: number): void => {
           if (!sharedTransforms?.has(self)) return;
-          debug.add(
-            "sharedTransformWrites",
-            1,
-            "scene",
-            "browser-backend.ts:shared transform setter",
-          );
+          sharedWrites++;
           if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
-            debug.add(
-              "unchangedSharedTransformWrites",
-              1,
-              "scene",
-              "browser-backend.ts:shared transform setter",
-            );
+            unchangedSharedWrites++;
         };
   // Properties only the object's own setter or methods change: `name` and `type` (read per track and
   // per bone while a game binds animations), an attribute's shape (read per merge), a mesh's
@@ -2127,6 +2122,12 @@ export function defineBrowserClasses(
           "estimated-ms",
         );
         debug.add("bridgeLiveWrappers", 0, "bridge", "browser-backend.ts", "gauge");
+        const setter = "browser-backend.ts:shared transform setter";
+        if (sharedWrites > 0) debug.add("sharedTransformWrites", sharedWrites, "scene", setter);
+        if (unchangedSharedWrites > 0)
+          debug.add("unchangedSharedTransformWrites", unchangedSharedWrites, "scene", setter);
+        sharedWrites = 0;
+        unchangedSharedWrites = 0;
         Object.assign(totals, debug.totals);
         totals.bridgeLiveWrappers = wrappers.size;
         totals.bridgeDroppedObservations = debug.dropped;
