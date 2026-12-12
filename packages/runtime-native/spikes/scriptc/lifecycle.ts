@@ -39,7 +39,7 @@ async function enterScene(
       phase.clear();
       active.exit(ctx);
       game.clearEntities?.();
-      game.physics.exit();
+      game.physics?.exit();
     }
     const name = ctx.next;
     ctx.next = "";
@@ -69,7 +69,7 @@ export async function runGame(
     if (!game.paused) {
       if (active.frame !== undefined) active.frame(ctx, dt);
       else active.update(ctx, dt);
-      game.physics.update(dt);
+      game.physics?.update(dt);
       phase.run(dt);
     }
     game.finishFrame?.();
@@ -91,8 +91,8 @@ export async function runGame(
     phase.clear();
     active.exit(ctx);
     game.clearEntities?.();
-    game.physics.exit();
+    game.physics?.exit();
   }
-  game.physics.dispose();
+  game.physics?.dispose();
   tslRelease();
 }

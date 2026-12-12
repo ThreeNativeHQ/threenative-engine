@@ -14,6 +14,7 @@ import {
   type Camera,
   FloatType,
   type Object3D,
+  PerspectiveCamera,
   type RenderTarget,
   type Vector3,
   Scene as World,
@@ -28,17 +29,21 @@ export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, d
 interface IProbe {
   events: () => { entity: string; name: string }[];
 }
-export function playtest(options: IProbe): IProbe {
+export function playtest(options?: IProbe): IProbe | undefined {
   return options;
 }
 interface IConfig {
   start: string;
   scenes: { name: string; create: () => Scene }[];
-  physics: PhysicsPlugin;
+  physics?: PhysicsPlugin;
   input: IAction[];
-  probe: IProbe;
+  probe: IProbe | undefined;
   initialState: GameState;
-  seed: number;
+  seed?: number;
+  step?: number;
+  autoBatch?: boolean;
+  render?: IThreeNativeConfig["renderer"];
+  camera?: { projection: "perspective"; fov: number; near: number; far: number };
   display?: IThreeNativeConfig["display"];
   renderer?: IThreeNativeConfig["renderer"];
 }
@@ -82,10 +87,12 @@ class Game {
   readonly state: State;
   readonly scenes: IConfig["scenes"];
   readonly start: string;
-  readonly physics: PhysicsPlugin;
-  readonly probe: IProbe;
+  readonly physics: PhysicsPlugin | undefined;
+  readonly probe: IProbe | undefined;
   paused = false;
   constructor(readonly config: IConfig) {
+    if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
+    if (config.autoBatch) throw new Error("TN_PLAYER_AUTO_BATCH");
     this.scenes = config.scenes;
     this.start = config.start;
     this.physics = config.physics;
@@ -98,7 +105,7 @@ class Game {
   finishFrame(): void {
     this.ctx?.renderer.syncShadows();
     this.state.flush();
-    for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+    if (this.probe) for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
   }
   goto(name: string): void {
     if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
@@ -304,10 +311,12 @@ class KitContext extends BaseContext {
     return { distance };
   }
   readonly state: State;
-  readonly physics: IPhysicsContext;
+  readonly physics: IPhysicsContext | undefined;
   constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
     super(register);
-    this.physics = game.physics.physics;
+    const camera = game.config.camera;
+    if (camera) this.camera = new PerspectiveCamera(camera.fov, 1, camera.near, camera.far);
+    this.physics = game.physics?.physics;
     this.state = game.state;
     this.input.bind(game.config.input);
   }

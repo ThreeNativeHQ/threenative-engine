@@ -90,14 +90,16 @@ export function nativeKit(out, entry, packages, lifecycle) {
         c && ts.isCallExpression(c) && c.expression.getText() === "defineGame" && c.typeArguments,
     );
   if (!call) return { game: entry, core: lifecycle };
-  if (call.typeArguments.map((t) => t.getText()).join(",") !== "GameState,IPhysicsContext")
-    throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState and IPhysicsContext`);
+  const types = call.typeArguments.map((t) => t.getText()).join(",");
+  const physics = types === "GameState,IPhysicsContext";
+  if (!physics && types !== "GameState")
+    throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState with optional IPhysicsContext`);
   const config = call.arguments[0];
   const plugins = field(config, "plugins");
   if (
     !ts.isArrayLiteralExpression(plugins) ||
-    plugins.elements.length !== 2 ||
-    plugins.elements[1].expression?.getText() !== "playtest"
+    plugins.elements.length !== (physics ? 2 : 1) ||
+    plugins.elements.at(-1).expression?.getText() !== "playtest"
   )
     return { game: entry, core: lifecycle };
   const scenes = field(config, "scenes");
@@ -109,7 +111,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
     [
       plugins.parent.getStart(),
       plugins.end,
-      `physics:${plugins.elements[0].getText()},probe:${plugins.elements[1].getText()}`,
+      (physics ? `physics:${plugins.elements[0].getText()},` : "") + `probe:${plugins.elements.at(-1).getText()}`,
     ],
     [
       scenes.getStart(),
@@ -119,7 +121,9 @@ export function nativeKit(out, entry, packages, lifecycle) {
     [
       input.getStart(),
       input.end,
-      `[${input.properties.map((p) => `{name:${JSON.stringify(p.name.text)},binding:${p.initializer.getText()}}`)}]`,
+      `[${input.properties.map((p) => ts.isSpreadAssignment(p)
+        ? `...Object.entries(${p.expression.getText()}).map(([name,binding])=>({name,binding}))`
+        : `{name:${JSON.stringify(p.name.text)},binding:${p.initializer.getText()}}`)}]`,
     ],
   ];
   const source = dirname(game.fileName);
@@ -146,9 +150,13 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
-  const state = parse(join(dest, "state.ts")).statements.find((s) => s.name?.text === "GameState");
+  const stateImport = game.statements.find((node) =>
+    node.importClause?.namedBindings?.elements?.some((item) => item.name.text === "GameState"));
+  const stateModule = stateImport?.moduleSpecifier.text;
+  if (!stateModule?.startsWith("./")) throw new Error("TN_PLAYER_CONFIG expected a local GameState import");
+  const state = parse(join(dest, stateModule.replace(/\.js$/, ".ts"))).statements.find((s) => s.name?.text === "GameState");
   if (!state?.type || !ts.isTypeLiteralNode(state.type) || !state.type.members.length)
-    throw new Error("TN_PLAYER_CONFIG expected a GameState record in src/state.ts");
+    throw new Error("TN_PLAYER_CONFIG expected a GameState record");
   const keys = state.type.members.map((m) => {
     if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name))
       throw new Error("TN_PLAYER_STATE " + m.getText());
@@ -158,7 +166,13 @@ export function nativeKit(out, entry, packages, lifecycle) {
   writeFileSync(
     core,
     [
-      readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8").replace(
+      readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8")
+      .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
+      .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")
+      .replace("game.physics?.physics", physics ? "game.physics.physics" : "undefined")
+      .replace("physics?: PhysicsPlugin", physics ? "physics: PhysicsPlugin" : "physics?: PhysicsPlugin")
+      .replace("PhysicsPlugin | undefined", physics ? "PhysicsPlugin" : "PhysicsPlugin | undefined")
+      .replace(
         "/* apply patch */",
         keys
           .map(

@@ -144,6 +144,32 @@ function writeUniform(id: number, v: UniformValue): void {
 export function uniform<V>(value: V, type?: string): UniformNode<string, V> {
   return new UniformNode(makeUniform(value as UniformValue, type).nodeId, value);
 }
+// Match the browser facade's live per-slot uniforms and dynamic index selection.
+class UniformArray {
+  private nodes = new Map<number, TslNode>();
+  constructor(readonly array: UniformValue[]) {}
+  element(index: number | TslNode): TslNode {
+    if (index instanceof TslNode) {
+      let picked = this.element(this.array.length - 1);
+      for (let i = this.array.length - 2; i >= 0; i--)
+        picked = index.equal(i).select(this.element(i), picked);
+      return picked;
+    }
+    if (!Number.isInteger(index) || index < 0 || index >= this.array.length)
+      throw new RangeError("TN_TSL_UNIFORM_ARRAY invalid index");
+    const known = this.nodes.get(index);
+    if (known !== undefined) return known;
+    const node = uniform(this.array[index]).onRenderUpdate(() => this.array[index]);
+    this.nodes.set(index, node);
+    return node;
+  }
+}
+export function uniformArray<Kind extends string>(
+  values: UniformValue[],
+  _type?: Kind,
+): UniformArray {
+  return new UniformArray(values);
+}
 function makeUniform(value: UniformValue, type?: string): TslNode {
   let input: number | TslNode;
   if (typeof value === "number") input = value;

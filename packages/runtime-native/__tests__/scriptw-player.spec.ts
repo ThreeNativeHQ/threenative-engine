@@ -503,3 +503,59 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   },
   180000,
 );
+
+it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
+  "runs a single scene with its own state and no physics plugin",
+  () => {
+    const out = makeTempDirSync("scriptw-no-physics-");
+    try {
+      mkdirSync(join(out, "src/scenes"), { recursive: true });
+      const game = join(out, "src/game.ts");
+      writeFileSync(
+        game,
+        `
+import {defineGame} from "@threenative/core";
+import {playtest} from "@threenative/core/playtest";
+import {Start, type GameState, actions} from "./scenes/Start.js";
+const game=defineGame<GameState>({
+  camera:{projection:"perspective",fov:57,near:0.6,far:95000},
+  input:{...actions,confirm:{keys:["Enter"]}},plugins:[playtest()],
+  scenes:{start:Start},start:"start",step:1/60,autoBatch:false
+});
+export default game;
+`,
+      );
+      writeFileSync(
+        join(out, "src/scenes/Start.ts"),
+        `
+import {Scene,type ICtx} from "@threenative/core";
+import {Mesh,BoxGeometry,MeshBasicMaterial} from "three";
+export type GameState={status:string};
+export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
+export class Start extends Scene<GameState,undefined>{
+ static override readonly initialState:GameState={status:"boot"};
+ override enter(ctx:ICtx<GameState,undefined>):void{
+  if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
+  ctx.camera.position.z=4;
+  ctx.add(new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
+  ctx.state.set({status:"ready"});
+ }
+ override update(ctx:ICtx<GameState,undefined>,dt:number):void{
+  if(!ctx.input.justPressed("go")||!ctx.input.justPressed("confirm"))throw new Error("keys");
+  console.log("no physics "+ctx.state.getState().status+" "+Math.round(dt*60));
+ }
+}
+`,
+      );
+      const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
+      const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
+        encoding: "utf8",
+        env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyG,Enter" },
+      });
+      expect(log).toContain("no physics ready 1");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  },
+  180000,
+);

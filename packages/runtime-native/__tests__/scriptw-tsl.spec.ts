@@ -23,6 +23,15 @@ texture3D, time, uint, uniform, uv, varying, vec2, vec3, vec4,
 add, convertToTexture, getViewPosition, int, ivec2, lightShadowMatrix, linearDepth, logarithmicDepthToViewZ,
 luminance, normalWorld, renderOutput, rtt, saturation, screenSize, screenUV, textureSize, uvec2,
 viewZToOrthographicDepth, viewZToPerspectiveDepth, viewportLinearDepth`.split(/,\s*/u);
+const midway = [
+  "uniformArray",
+  "cameraProjectionMatrix",
+  "cameraWorldMatrix",
+  "oneMinus",
+  "mx_noise_float",
+  "mx_worley_noise_vec2",
+  "pmremTexture",
+];
 it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
   const out = makeTempDirSync("tn-tsl-module-");
   const support = join(out, "support.ts");
@@ -31,7 +40,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
   addTsl(out, ffi);
   const source = readFileSync(support, "utf8");
   expect(new Set(required).size).toBe(89);
-  for (const name of required)
+  for (const name of [...required, ...midway])
     expect(source).toMatch(new RegExp(`export (?:function|const) ${name}\\b`));
   expect(source).toContain("math_clamp(1)");
   expect(ffi.functions.map((f) => f.symbol)).toEqual([
@@ -59,6 +68,11 @@ const d = dot(normalize(positionWorld.sub(cameraPosition)), normalView);
 const ramp = smoothstep(0, 1, min(max(d, shade), 1));
 const light = mix(materialColor, vec3(1), select(clock.greaterThan(0), ramp, float(0)));
 const mist = fog(light, saturate(densityFogFactor(clock)));
+const weights=uniformArray([0.2,0.6,0.8],"float");
+const table=vec4(weights.element(0),weights.element(uint(instanceIndex)),weights.element(2),1);
+const cells=vec4(mx_worley_noise_vec2(positionWorld.xy,float(1)),mx_noise_float(positionWorld),oneMinus(clock));
+const projected=cameraProjectionMatrix.mul(cameraWorldMatrix.mul(vec4(positionWorld,1)));
+const reflection=vec4(pmremTexture(tex,normalWorld,clock).rgb,1);
 const noise = vec4(vec3(mx_fractal_noise_float(positionWorld)), 1);
 const liveNoise = vec4(vec3(mx_fractal_noise_float(positionWorld, 2, clock, clock, clock)), 1);
 const pulse = floor(fract(clamp(abs(cos(sin(time))), 0, 1)));
@@ -102,6 +116,10 @@ const kernel = Fn(() => {
 
 `;
 const roots = [
+  "table",
+  "cells",
+  "projected",
+  "reflection",
   "rgb",
   "mist",
   "noise",
@@ -175,7 +193,7 @@ function referenceShaders(out: string, wasmLibs?: string) {
   );
   const { pass, mrt, output } = definePass(exports as unknown as Parameters<typeof definePass>[0]);
   Object.assign(exports, { pass, mrt, output });
-  const names = required.filter((name) => new RegExp(`\\b${name}\\b`).test(graphs));
+  const names = [...required, ...midway].filter((name) => new RegExp(`\\b${name}\\b`).test(graphs));
   const build = new Function(
     "scene",
     "camera",
@@ -298,8 +316,8 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         fixture,
         `
-import { CatmullRomCurve3, Path, Shape, QuadMesh, Vector3, Color, Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
-import { ${required.join(", ")}, traa, tslSet, tslCompile, tslCompileCompute, tslRelease, tslUpdateReferences } from "three/tsl";
+import { CatmullRomCurve3, Path, Shape, QuadMesh, Vector3, Vector4, Color, Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
+import { ${[...required, ...midway].join(", ")}, traa, tslSet, tslCompile, tslCompileCompute, tslRelease, tslUpdateReferences } from "three/tsl";
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 const material = new MeshBasicNodeMaterial();
 const tex = new Texture();
@@ -322,6 +340,12 @@ clock.value = 0.25;
 let invalidNoise = false;
 try { mx_fractal_noise_float(positionWorld,17); } catch { invalidNoise = true; }
 if (!invalidNoise) throw new Error("accepted invalid octave count");
+const directions=uniformArray<"vec4">([new Vector4(0,1,2,3)],"vec4");
+const firstDirection=directions.element(0);
+if(firstDirection!==directions.element(0))throw new Error("uncached uniform");
+let invalidElement=false;
+try{directions.element(1);}catch{invalidElement=true;}
+if(!invalidElement)throw new Error("out-of-range uniform");
 const density = uniform(0);
 density.onRenderUpdate(() => { density.value = 0.4; });
 const sunDirection = uniform(new Vector3());
