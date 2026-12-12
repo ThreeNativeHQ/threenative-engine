@@ -536,7 +536,7 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
-import {Scene,type ICtx,airDensity} from "@threenative/core";
+import {Scene,type ICtx,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
@@ -546,6 +546,10 @@ export class Start extends Scene<GameState,undefined>{
  static override readonly initialState:GameState={status:"boot"};
  override enter(ctx:ICtx<GameState,undefined>):void{
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
+  if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");
+  const ortho=new T.OrthographicCamera(-1,1,2,-2,0.1,10);
+  ortho.zoom=2;
+  if(lodPixelScale(ortho,128,1)!==64||Math.abs(lodPixelScale(ctx.camera,128,2)-32/Math.tan(57*Math.PI/360))>0.001)throw new Error("lod");
   ctx.camera.position.z=4;
   const raw:T.WebGLRenderer=ctx.renderer.raw;
   raw.setPixelRatio(1);

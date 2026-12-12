@@ -14,6 +14,7 @@ import {
   type Camera,
   FloatType,
   type Object3D,
+  OrthographicCamera,
   PerspectiveCamera,
   type RenderTarget,
   type Vector3,
@@ -243,7 +244,28 @@ export class RawRenderer {
     if (ratio !== 1) throw new Error("TN_PLAYER_FIXED_PIXEL_RATIO");
   }
 }
+// model-lod.ts uses optional structural fields. Native cameras expose typed accessors.
+export function lodPixelScale(camera: Camera, viewportHeight: number, depth: number): number {
+  if (!(viewportHeight > 0)) throw new Error("AutoLOD needs a positive viewport height.");
+  if (camera instanceof OrthographicCamera) {
+    const height = camera.top - camera.bottom;
+    if (!(height > 0)) throw new Error("AutoLOD needs a positive frustum height.");
+    return (viewportHeight * camera.zoom) / height;
+  }
+  if (!(depth > 0)) return Number.POSITIVE_INFINITY;
+  if (!(camera instanceof PerspectiveCamera))
+    throw new Error("AutoLOD needs a perspective camera.");
+  return (viewportHeight * camera.zoom) / (2 * Math.tan((camera.fov * Math.PI) / 360) * depth);
+}
+
 class KitRenderer {
+  // One fixed-size offscreen surface. There is no upscaling pass.
+  temporalUpscale(): boolean {
+    return false;
+  }
+  surface() {
+    return { resolutionScale: 1 };
+  }
   output(mapping: number, exposure: number): void {
     if (!playerOutput(mapping, exposure)) throw new Error("TN_NATIVE_OUTPUT");
     this.raw.toneMapping = mapping;
