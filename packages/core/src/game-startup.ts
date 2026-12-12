@@ -951,7 +951,17 @@ export async function startGameWorld<TState extends object, TPhysics>(
   });
   const devToolsHost = platform === undefined ? hostWindow() : platform.devToolsHost;
   game.cleanup.push(
-    installDevTools(entities, devToolsHost as DevToolsHost | undefined, () => game.geometryCapture),
+    installDevTools(
+      entities,
+      devToolsHost as DevToolsHost | undefined,
+      () => game.geometryCapture,
+      debug
+        ? (selector) => {
+            if (!game.frameBudget) throw new Error("TN_TELEMETRY: no running frame budget");
+            return game.frameBudget.queryTelemetry(selector);
+          }
+        : undefined,
+    ),
   );
   game.scene = new SceneType();
   game.sceneName = bootSceneName;
@@ -1032,6 +1042,9 @@ export async function startScenes<TState extends object, TPhysics>(
       ),
     frameCounts: () => ({ updates: startup.updates, renders: startup.renders }),
     frameBudgetWindow: () => game.frameBudget?.window(),
+    ...(startup.debug && game.frameBudget
+      ? { queryTelemetry: game.frameBudget.queryTelemetry.bind(game.frameBudget) }
+      : {}),
     freezeClock: (settleSteps) => gameLoop.freezeClock(settleSteps),
     // Spend the settling pass once the world's scene is live: this boot runs through a loading scene, so
     // a runtime that settled on its first live frame would settle the loading scene (playtest settle).

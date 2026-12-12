@@ -181,7 +181,7 @@ export async function bindWebEngine(
   (globalThis as { __tnEngineCounters?: () => Record<string, number> }).__tnEngineCounters =
     isWebHostModule(module)
       ? () => {
-          const totals = { ...counters() };
+          const totals = counters();
           // Off, the engine reads no clock and the totals stand at their last value: listing them would report a stale cost.
           if (module._tnw_web_frame(WEB_FRAME_FIELD.cpuMetersActive) !== 0)
             for (const [name, field] of Object.entries(CPU_STAGE_FIELDS))

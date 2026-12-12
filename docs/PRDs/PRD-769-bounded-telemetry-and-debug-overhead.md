@@ -2,14 +2,14 @@
 
 **Status:** PARTIAL
 **Priority:** P1 — bound diagnostic memory and frame cost while making incumbent measurements queryable by agents.
-**Progress:** 0/3 phases; 1/8 checks complete.
+**Progress:** 2/3 phases; 7/8 checks complete.
 **Owner:** Engine maintainers
 **Depends on:** None; preserves PRD-762 contracts already in source. Its unresolved platform qualification remains separate.
 **Complexity:** 6 → MEDIUM; risk override: none. Estimated 6–10 implementation files (+2), bounded-state lifecycle (+2), JS/native build boundary (+2). No new telemetry service.
 
 ## Context
 
-João requested a scalable refactor of existing telemetry/debugging with performance protection, then asked whether to centralize metrics and query through an internal MCP. This is planning-only authorization. Engine layer: shared recording, reporting and inspection affect every game. This is not an Unreal subsystem port and does not alter rendering.
+João requested a scalable refactor of existing telemetry/debugging with performance protection, then asked whether to centralize metrics and query through an internal MCP. Engine layer: shared recording, reporting and inspection affect every game. This is not an Unreal subsystem port and does not alter rendering.
 
 Existing source already provides unified launch switches, counters, spans, frame-budget windows, ranked reports, native counters and playtest assertions. Reuse those mechanisms. [PRD-762](PRD-762-debug-telemetry-covers-every-hot-path.md) owns producer coverage and outstanding qualification; its historical correctness results are not overhead evidence for this refactor.
 
@@ -84,29 +84,29 @@ Phase boxes below are the canonical checklist; evidence accompanies each complet
 ## Execution Phases
 
 ### Phase 1: Bounded state and lifecycle
-**Status:** IN PROGRESS
+**Status:** COMPLETE
 **Files:** `packages/core/src/profiling/debug-telemetry.ts`, `FrameCounters.ts`, `frame-budget.ts`, `game.ts`; only bridge/native producer owners retaining dynamic names; adjacent tests.
 **Implementation:** Census actual producer names and consumers, reproduce growth with failing tests, bound incumbent structures and remove replaced global ownership. Keep compatibility views only for actual callers. Verify scout hypotheses before editing.
 
-- [ ] AC-1 [local]: A million unique observations stay within stated cardinality, string, payload and serialized limits; overflow is observable and missing/dropped required metrics fail assertions. proof: `pnpm exec vitest run packages/core/__tests__/debug-telemetry.spec.ts packages/core/__tests__/frame-budget.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` with boundedness cases — Evidence: pending.
+- [x] AC-1 [local]: A million unique observations stay within stated cardinality, string, payload and serialized limits; overflow is observable and missing/dropped required metrics fail assertions. proof: `pnpm exec vitest run packages/core/__tests__/debug-telemetry.spec.ts packages/core/__tests__/frame-budget.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` with boundedness cases — Three failing bounds cases reproduced. One million dynamic names capped at 128. The reader and frame budget cap series at 384 (3 MiB of 1,024 doubles each). Eight serialized windows use at most 2 MiB UTF-8. The remaining 3 MiB covers base rings, bounded labels, working summaries and hooks. Overflow, resets and invalid labels tested. The combined focused run passed 504/504 across 16 suites.
 - [x] AC-2 [local]: A 100,000-encoder run and 100 Game create/dispose cycles leave bounded cleanup state; disposing one owner preserves another owner's hooks/counters. proof: `pnpm exec vitest run packages/core/__tests__/frame-counters.spec.ts packages/core/__tests__/debug-telemetry.spec.ts` with lifecycle cases. The new tests reproduced unbounded encoder cleanup and broken overlapping owners. The two suites plus spans, spans-coverage and game-frame-budget-surface passed 69/69, including 100,000 encoders and 100 Game starts/stops. Core typecheck passed. Forced GC with 30,000 synthetic encoders retained 5.69 MiB total heap versus 55.36 MiB before. This is separate from AC-8.
 
 ### Phase 2: Query through existing consumers
-**Status:** NOT STARTED
+**Status:** COMPLETE
 **Files:** Game devtools/window installation, frame-budget reporting, `packages/engine-mcp/src/index.ts` and server tests, existing playtest capture writer/evaluator only as needed, debug-surface reference. No new package.
 **Implementation:** Add version/provenance and bounded completed summaries. Invoke queries through the actual MCP tool registration and actual Game devtools installation. Legacy markers and engine-cost assertions are the compatibility oracle.
 
-- [ ] AC-3 [local]: Each launch spelling produces incumbent observations and one debug report/window; off mode adds no debug hooks, and teardown removes owned surfaces. proof: `pnpm exec vitest run packages/core/__tests__/debug-telemetry.spec.ts packages/core/__tests__/game-frame-budget-surface.spec.ts packages/core/__tests__/spans.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` — Evidence: pending.
-- [ ] AC-4 [local]: An actual MCP tool call queries a real AC-6 native-smoke capture, returns filtered observations with correct provenance, and leaves source counters unchanged; the live devtools accessor agrees on the completed window. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/server.spec.ts packages/core/__tests__/game-frame-budget-surface.spec.ts` with integration cases — Evidence: pending.
-- [ ] AC-5 [local]: MCP rejects malformed/oversized input and root escapes; missing/truncated/unsupported observations stay explicit and cannot become passing zeros. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/server.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` with boundary cases — Evidence: pending.
+- [x] AC-3 [local]: Each launch spelling produces incumbent observations and one debug report/window; off mode adds no debug hooks, and teardown removes owned surfaces. proof: `pnpm exec vitest run packages/core/__tests__/debug-telemetry.spec.ts packages/core/__tests__/game-frame-budget-surface.spec.ts packages/core/__tests__/spans.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` — All launch spellings, off mode, overlapping owners, shared probes and disposal passed in the 504-test run.
+- [x] AC-4 [local]: An actual MCP tool call queries a real AC-6 native-smoke capture, returns filtered observations with correct provenance, and leaves source counters unchanged; the live devtools accessor agrees on the completed window. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/server.spec.ts packages/core/__tests__/game-frame-budget-surface.spec.ts` with integration cases — Bundled MCP tools/call read three captured sceneCallbacksCalls means of 1.19, 1 and 1 on web. The Game tests matched the live accessor to completed reports. Repeated playtest queries leave counters and the active window intact.
+- [x] AC-5 [local]: MCP rejects malformed/oversized input and root escapes; missing/truncated/unsupported observations stay explicit and cannot become passing zeros. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/server.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` with boundary cases — Server and evaluator tests passed including file size, root containment, malformed observations, null selectors and incomplete data.
 
 ### Phase 3: Runtime and whole-frame performance proof
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** Native-smoke debug playtest, existing engine-load-test capture/CLI fixtures only where debug selection is missing; scoped package tests/instructions.
 **Implementation:** Extend existing benchmark with a preboot debug-on/off selector. Its phases flag is not a debug-overhead lane. Freeze workload, replay, hardware and targets before comparison. Preserve render settings, timestamp sampling, report cadence and frame pacing.
 
-- [ ] AC-6 [local]: The real native-smoke scenario reaches frames, produces valid engineCost windows and a queryable capture in headed browser WebGPU, with adapter/backend identified. proof: build `@threenative/playtest`; run `node packages/playtest/dist/runner/cli.js examples/native-smoke/playtests/debug-telemetry.playtest.json --url 'http://127.0.0.1:5173/?tnDebug=1' --server-command 'pnpm --filter threenative-native-smoke dev --host 127.0.0.1 --port 5173' --browser-recipe webgpu --headed` — Evidence: pending.
-- [ ] AC-7 [local]: The same native-smoke scenario produces queryable engineCost windows through the owned Linux desktop host. proof: run `examples/native-smoke/playtests/debug-telemetry.playtest.json` with the shipped playtest `--target desktop` runner and `TN_DEBUG=1`; resolve actual executable/bundle paths from the desktop runner contract before execution — Evidence: pending.
+- [x] AC-6 [local]: The real native-smoke scenario reaches frames, produces valid engineCost windows and a queryable capture in headed browser WebGPU, with adapter/backend identified. proof: build `@threenative/playtest`; run `node packages/playtest/dist/runner/cli.js examples/native-smoke/playtests/debug-telemetry.playtest.json --url 'http://127.0.0.1:5173/?tnDebug=1' --server-command 'pnpm --filter threenative-native-smoke dev --host 127.0.0.1 --port 5173' --browser-recipe webgpu --headed` — Headed NVIDIA Turing WebGPU via port 17693, 960 ticks, three windows and steady maximum one. The full report was queried through the bundled MCP.
+- [x] AC-7 [local]: The same native-smoke scenario produces queryable engineCost windows through the owned Linux desktop host. proof: run `examples/native-smoke/playtests/debug-telemetry.playtest.json` with the shipped playtest `--target desktop` runner and `TN_DEBUG=1`; resolve actual executable/bundle paths from the desktop runner contract before execution — Built tn-native-engine-player-v8, bundled native-smoke with the native backend and UI frame gate enabled, and ran TN_DEBUG=1 under Xvfb. Three windows of 961, 411 and 588 frames, steady maximum one, MCP returned three available native/webgpu windows. Desktop now draws each tick for per-frame engine cost assertions.
 - [ ] AC-8 [local]: Matched baseline/candidate runs meet performance bars below, including report-closing frames, high-cardinality load, queries and a 30-minute soak. proof: extend then run `pnpm bench:engines --arm tn-engine-web --production --modes L1,L2 --ladder 256,4096 --warmup 300 --frames 1800 --repeats 5` in each off/on arm; repeat `tn-engine-desktop`, using existing `playtest perf --file` capture parsing — Evidence: pending; debug selection is planned, not an existing option.
 
 **Phase verification:** Run focused affected tests, `pnpm typecheck`, `pnpm lint`, `pnpm check:docs` and native/Wasm build/test targets matching changed producers. One independent review checks real consumer wiring, boundedness and platform claims at a substantive implementation checkpoint; record its verdict in the PR, not as an acceptance box.

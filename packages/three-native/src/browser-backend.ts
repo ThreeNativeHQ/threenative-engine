@@ -2121,7 +2121,10 @@ export function defineBrowserClasses(
           "estimated-ms",
         );
         debug.add("bridgeLiveWrappers", 0, "bridge", "browser-backend.ts", "gauge");
-        Object.assign(totals, debug.totals, { bridgeLiveWrappers: wrappers.size });
+        Object.assign(totals, debug.totals, {
+          bridgeLiveWrappers: wrappers.size,
+          bridgeDroppedObservations: debug.dropped,
+        });
       }
       if (readWord === undefined) return totals;
       if (hierarchyAt !== undefined) totals.hierarchyMoves = readWord(hierarchyAt);

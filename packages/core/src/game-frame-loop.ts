@@ -156,128 +156,133 @@ export function startFrameLoop<TState extends object, TPhysics>(
   const frameBudget =
     game.config.frameBudget === false
       ? undefined
-      : new FrameBudget({
-          ...game.config.frameBudget,
-          simulation: {
-            tick: () => gameLoop.tick(),
-            get step() {
-              return gameLoop.step;
+      : new FrameBudget(
+          {
+            ...game.config.frameBudget,
+            simulation: {
+              tick: () => gameLoop.tick(),
+              get step() {
+                return gameLoop.step;
+              },
+              get clockFrozen() {
+                return gameLoop.clockFrozen;
+              },
             },
-            get clockFrozen() {
-              return gameLoop.clockFrozen;
+            // The scaler reads the same windows the marker reports, so what it acted on and what
+            // the record shows are the same measurement rather than two sampling paths.
+            onWindow: (reported) => {
+              const sink =
+                game.config.frameBudget === false ? undefined : game.config.frameBudget?.report;
+              const reportInfo = sink ?? console.info;
+              const reportWarning = sink ?? console.warn;
+              observeCompilation();
+              const compileObserved = compilingInWindow;
+              compilingInWindow = false;
+              // The display's own rate, read once per window from the cadence the loop already
+              // measured: the host's present counter where there is one, else the median presented
+              // interval, which on the web is the vblank period because rAF is the presentation.
+              measuredRefreshHz =
+                reported.presentedFps ??
+                (reported.presented.p50 > 0 ? 1_000 / reported.presented.p50 : undefined);
+              const target = resolveTargetFps(game.config, getPlatform(), measuredRefreshHz);
+              renderer.noteTargetFps?.(target.targetFps);
+              if (
+                scaler !== undefined &&
+                target.targetFps > 0 &&
+                target.targetFps !== heldTargetFps
+              ) {
+                heldTargetFps = target.targetFps;
+                scaler.retarget(heldTargetFps);
+              }
+              renderer.observeRenderChainBudget?.(reported);
+              game.computeDriven.observeBudget(reported);
+              const projection = game.projection;
+              // Printed every window, projecting or declined. `TN_RENDER_PROJECTION` says once
+              // whether the optimizer engaged; this says, repeatedly, what it is still leaving on
+              // the exact lane and whether the renderer agrees with the plan.
+              if (projection !== undefined) {
+                reportInfo(
+                  formatProjectionWindow(
+                    projection.windowReport,
+                    reported.window,
+                    lastWorldDrawCalls,
+                    game.cameraCull?.report,
+                    game.matrixWorld?.report,
+                  ),
+                );
+              }
+              if (game.config.frameBudget !== false) game.config.frameBudget?.onWindow?.(reported);
+              // The span tree closes on the same window, so the two lines in a log describe the
+              // same frames and a reader can subtract one from the other without a second clock.
+              const spanWindow = spans?.window();
+              if (spanWindow !== undefined) reportInfo(formatSpansWindow(spanWindow));
+              // The scene-shape verdict, on by default in a debug launch, from the census the
+              // frame already took. An agent building a scene of the wrong shape reads it in the
+              // log before a human ever plays the game and calls it slow.
+              const staticCensus = staticTransformCensus();
+              if (staticCensus.roots > 0)
+                reportInfo(`${STATIC_TRANSFORM_MARKER}:${JSON.stringify(staticCensus)}`);
+              const validation = renderListValidator?.report();
+              if (validation !== undefined) reportInfo(formatValidationReport(validation));
+              const steadyState = startupReadiness.ready && !compileObserved;
+              const warning =
+                devMetricsEnabled && steadyState
+                  ? sceneWarning(
+                      reported,
+                      describeSceneShape(reported, game.cameraCull?.report),
+                      target.targetFps,
+                      renderer.gpuClass?.class,
+                    )
+                  : undefined;
+              if (warning !== undefined) reportWarning(formatSceneWarning(warning));
+              const pooled =
+                devMetricsEnabled && steadyState
+                  ? poolHint.check(game.scene, threeScene)
+                  : undefined;
+              if (pooled !== undefined)
+                reportWarning(`${POOL_HINT_MARKER}:${JSON.stringify(pooled)}`);
+              if (scaler === undefined) return;
+              // **Not while the world is still arriving.** The scaler judges the game by closed
+              // frame-budget windows, and the windows that close during a launch are not the game:
+              // they are asset decode, scene construction and first-use compilation. Measured on
+              // sandbox/wildwood, a 46,190-instance forest, the first two windows reported 18.8
+              // and 27.3 fps against a 60 fps budget — a deficit large enough that `#rungsToDrop`
+              // crossed three rungs at once and the buffer went from 1600x900 to 976x549 before
+              // the player had control. It then settled at 0.72, which is 52% of the pixels, and
+              // re-probed 0.85 every thirty seconds, missed, and fell back — so the picture went
+              // soft a few seconds in and never fully recovered. The owner's report was "after a
+              // while everything becomes blurry, and keeps getting worse".
+              //
+              // Readiness is the right gate rather than a frame count or a timer: it is the moment
+              // the framework already defines as "the world is safe to show", it now includes
+              // anything the game held startup for, and a host that never reaches it still gets
+              // there on the bounded fallbacks inside `StartupReadiness`.
+              if (!steadyState) return;
+              const stepped = scaler.observe(reported);
+              if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
+            },
+            // Last, so the engine's own renderer answers this and a game cannot report a
+            // resolution it is not drawing at. The window carries it in both pinned and auto
+            // modes: turning the convention off does not turn its measurement off.
+            readGpuAgeFrames: () => renderer.gpuFrameAge?.(),
+            // The world's own count of what the GPU selected, not `info.render.triangles`' upper
+            // bound over mesh capacity. Absent until the world's first tally lands.
+            readGpuTally: () => startup.gpuTallyProvider?.(),
+            // The resolved budget rides the window rather than a marker of its own, so a harness
+            // reads the target and the frames it was judged against out of one line. It lags the
+            // window by one, because the window is built before this callback runs.
+            readTarget: () => resolveTargetFps(game.config, getPlatform(), measuredRefreshHz),
+            readSurface: () => {
+              observeCompilation();
+              return {
+                ...renderer.surface(),
+                ...(scaler === undefined ? {} : { atFloor: scaler.atFloor }),
+                compiling: compilingInWindow,
+              };
             },
           },
-          // The scaler reads the same windows the marker reports, so what it acted on and what
-          // the record shows are the same measurement rather than two sampling paths.
-          onWindow: (reported) => {
-            const sink =
-              game.config.frameBudget === false ? undefined : game.config.frameBudget?.report;
-            const reportInfo = sink ?? console.info;
-            const reportWarning = sink ?? console.warn;
-            observeCompilation();
-            const compileObserved = compilingInWindow;
-            compilingInWindow = false;
-            // The display's own rate, read once per window from the cadence the loop already
-            // measured: the host's present counter where there is one, else the median presented
-            // interval, which on the web is the vblank period because rAF is the presentation.
-            measuredRefreshHz =
-              reported.presentedFps ??
-              (reported.presented.p50 > 0 ? 1_000 / reported.presented.p50 : undefined);
-            const target = resolveTargetFps(game.config, getPlatform(), measuredRefreshHz);
-            renderer.noteTargetFps?.(target.targetFps);
-            if (
-              scaler !== undefined &&
-              target.targetFps > 0 &&
-              target.targetFps !== heldTargetFps
-            ) {
-              heldTargetFps = target.targetFps;
-              scaler.retarget(heldTargetFps);
-            }
-            renderer.observeRenderChainBudget?.(reported);
-            game.computeDriven.observeBudget(reported);
-            const projection = game.projection;
-            // Printed every window, projecting or declined. `TN_RENDER_PROJECTION` says once
-            // whether the optimizer engaged; this says, repeatedly, what it is still leaving on
-            // the exact lane and whether the renderer agrees with the plan.
-            if (projection !== undefined) {
-              reportInfo(
-                formatProjectionWindow(
-                  projection.windowReport,
-                  reported.window,
-                  lastWorldDrawCalls,
-                  game.cameraCull?.report,
-                  game.matrixWorld?.report,
-                ),
-              );
-            }
-            if (game.config.frameBudget !== false) game.config.frameBudget?.onWindow?.(reported);
-            // The span tree closes on the same window, so the two lines in a log describe the
-            // same frames and a reader can subtract one from the other without a second clock.
-            const spanWindow = spans?.window();
-            if (spanWindow !== undefined) reportInfo(formatSpansWindow(spanWindow));
-            // The scene-shape verdict, on by default in a debug launch, from the census the
-            // frame already took. An agent building a scene of the wrong shape reads it in the
-            // log before a human ever plays the game and calls it slow.
-            const staticCensus = staticTransformCensus();
-            if (staticCensus.roots > 0)
-              reportInfo(`${STATIC_TRANSFORM_MARKER}:${JSON.stringify(staticCensus)}`);
-            const validation = renderListValidator?.report();
-            if (validation !== undefined) reportInfo(formatValidationReport(validation));
-            const steadyState = startupReadiness.ready && !compileObserved;
-            const warning =
-              devMetricsEnabled && steadyState
-                ? sceneWarning(
-                    reported,
-                    describeSceneShape(reported, game.cameraCull?.report),
-                    target.targetFps,
-                    renderer.gpuClass?.class,
-                  )
-                : undefined;
-            if (warning !== undefined) reportWarning(formatSceneWarning(warning));
-            const pooled =
-              devMetricsEnabled && steadyState ? poolHint.check(game.scene, threeScene) : undefined;
-            if (pooled !== undefined)
-              reportWarning(`${POOL_HINT_MARKER}:${JSON.stringify(pooled)}`);
-            if (scaler === undefined) return;
-            // **Not while the world is still arriving.** The scaler judges the game by closed
-            // frame-budget windows, and the windows that close during a launch are not the game:
-            // they are asset decode, scene construction and first-use compilation. Measured on
-            // sandbox/wildwood, a 46,190-instance forest, the first two windows reported 18.8
-            // and 27.3 fps against a 60 fps budget — a deficit large enough that `#rungsToDrop`
-            // crossed three rungs at once and the buffer went from 1600x900 to 976x549 before
-            // the player had control. It then settled at 0.72, which is 52% of the pixels, and
-            // re-probed 0.85 every thirty seconds, missed, and fell back — so the picture went
-            // soft a few seconds in and never fully recovered. The owner's report was "after a
-            // while everything becomes blurry, and keeps getting worse".
-            //
-            // Readiness is the right gate rather than a frame count or a timer: it is the moment
-            // the framework already defines as "the world is safe to show", it now includes
-            // anything the game held startup for, and a host that never reaches it still gets
-            // there on the bounded fallbacks inside `StartupReadiness`.
-            if (!steadyState) return;
-            const stepped = scaler.observe(reported);
-            if (stepped !== undefined) renderer.setResolutionScale(stepped, scaler.scaleSource);
-          },
-          // Last, so the engine's own renderer answers this and a game cannot report a
-          // resolution it is not drawing at. The window carries it in both pinned and auto
-          // modes: turning the convention off does not turn its measurement off.
-          readGpuAgeFrames: () => renderer.gpuFrameAge?.(),
-          // The world's own count of what the GPU selected, not `info.render.triangles`' upper
-          // bound over mesh capacity. Absent until the world's first tally lands.
-          readGpuTally: () => startup.gpuTallyProvider?.(),
-          // The resolved budget rides the window rather than a marker of its own, so a harness
-          // reads the target and the frames it was judged against out of one line. It lags the
-          // window by one, because the window is built before this callback runs.
-          readTarget: () => resolveTargetFps(game.config, getPlatform(), measuredRefreshHz),
-          readSurface: () => {
-            observeCompilation();
-            return {
-              ...renderer.surface(),
-              ...(scaler === undefined ? {} : { atFloor: scaler.atFloor }),
-              compiling: compilingInWindow,
-            };
-          },
-        });
+          { runtime: getPlatform().runtime, backend: renderer.kind },
+        );
   game.frameBudget = frameBudget;
   // Built after the presentation hold goes up: until the reveal (`markRevealed` in game-startup),
   // a window spans startup work, so it must not alert as a hot call in play. A startup that already
@@ -353,6 +358,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
     maxSteps: game.config.maxSteps,
     onBeginFrame: () => {
       debugSession?.activate();
+      engineCounters.activate();
       spanOwner?.activate();
       // The engine owns this requestAnimationFrame loop instead of delegating to Three's
       // setAnimationLoop(). Three's renderer therefore cannot reset its frame counters for us;
@@ -797,6 +803,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
         ...(boundary ?? {}),
         ...(crossings === undefined ? {} : { bridgeCrossings: crossings }),
         ...(engine === undefined ? {} : { engine }),
+        ...(engineCounters.incomplete() ? { engineIncomplete: true } : {}),
         simulationTick: gameLoop.tick(),
       });
       const uiHost = globalThis as { __tnUiCompositeMs?: () => number };

@@ -28,10 +28,16 @@ import {
   countDebug,
   debugHotCalls,
   debugRequested,
+  fitsLabel,
   formatDebugReport,
 } from "./profiling/debug-telemetry.js";
 import { rotateFrameEvents } from "./profiling/frame-events.js";
 import { type IHitchCause, hitchCause } from "./profiling/hitch-cause.js";
+import {
+  type ITelemetrySelector,
+  WINDOW_LIMIT,
+  queryTelemetry,
+} from "./profiling/telemetry-query.js";
 import {
   FRAME_PASS_KINDS,
   type FramePassKind,
@@ -457,6 +463,7 @@ export interface IFrameBudgetWindow {
    * `simulationTick` is not a platform reading — it is the loop's latest fixed-step count, so the
    * object is present whenever `addCounters` carried a tick even with no boundary field measured.
    */
+  readonly engineIncomplete?: boolean;
   readonly counters?: {
     readonly hostCalls?: IFrameBudgetSummary;
     readonly gpuBytes?: IFrameBudgetSummary;
@@ -688,6 +695,8 @@ function round1(value: number): number {
  * exception is `addSimulation`, which reports simulation that ran outside any frame — see it.
  */
 export class FrameBudget {
+  readonly #completed: string[] = [];
+  readonly #identity?: { session: string; runtime: string; backend: string };
   readonly #debug = debugRequested();
   #debugWindowBoundary: number | undefined;
   #taskObserver: PerformanceObserver | undefined;
@@ -734,6 +743,7 @@ export class FrameBudget {
   #bridgeCrossings: Ring;
   #dirtyTransforms: Ring;
   #castersMoving: Ring;
+  #engineIncomplete = false;
   #engine = new Map<string, Ring>();
   /** One ring per name in `STAGE_NAMES`, made on the first `addStages` so a meter-off run allocates none. */
   #stageRings: Ring[] | undefined;
@@ -792,7 +802,11 @@ export class FrameBudget {
   #prevFrameMs: number | undefined;
   readonly #prevPhases = { overlay: 0, render: 0, residual: 0, ui: 0, update: 0 };
 
-  constructor(options: IFrameBudgetOptions = {}) {
+  constructor(
+    options: IFrameBudgetOptions = {},
+    identity = { runtime: "standalone", backend: "unknown" },
+  ) {
+    if (this.#debug) this.#identity = { ...identity, session: `${Date.now()}-${++debugSessions}` };
     this.#simulation = options.simulation;
     this.reportEvery = requirePositiveInteger(
       options.reportEvery,
@@ -887,6 +901,7 @@ export class FrameBudget {
    * @param nowMs the monotonic clock at callback entry.
    */
   dispose(): void {
+    this.#completed.length = 0;
     this.#taskObserver?.disconnect();
     this.#taskObserver = undefined;
   }
@@ -1293,10 +1308,15 @@ export class FrameBudget {
     if (counters?.dirtyTransforms !== undefined)
       this.#dirtyTransforms.push(counters.dirtyTransforms);
     if (counters?.castersMoving !== undefined) this.#castersMoving.push(counters.castersMoving);
+    if (counters?.engineIncomplete) this.#engineIncomplete = true;
     for (const [name, value] of Object.entries(counters?.engine ?? {})) {
       let ring = this.#engine.get(name);
       if (ring === undefined) {
-        ring = new Ring(this.#capacity);
+        if (this.#engine.size >= 384 || !fitsLabel(name)) {
+          this.#engineIncomplete = true;
+          continue;
+        }
+        ring = new Ring(Math.min(1024, this.#capacity));
         this.#engine.set(name, ring);
       }
       ring.push(value);
@@ -1304,6 +1324,11 @@ export class FrameBudget {
     this.#framesInWindow += 1;
     this.#maybeReport();
     return sample;
+  }
+
+  /** Reads only completed debug windows without advancing the recorder. */
+  queryTelemetry(selector: ITelemetrySelector = {}) {
+    return queryTelemetry(this.#completed, selector);
   }
 
   /** Reads the window in progress without disturbing it. */
@@ -1508,6 +1533,7 @@ export class FrameBudget {
         : { targetFps: resolvedTarget.targetFps, targetSource: resolvedTarget.source }),
       ...(overTarget === undefined ? {} : { overTarget }),
       ...(surface === undefined ? {} : { surface }),
+      ...(this.#engineIncomplete ? { engineIncomplete: true } : {}),
       ...(counters === undefined ? {} : { counters }),
       ...(stages === undefined || this.#stageSumRing === undefined
         ? {}
@@ -1642,7 +1668,10 @@ export class FrameBudget {
     const completed = this.window();
     this.#report(`${FRAME_BUDGET_MARKER}:${JSON.stringify(completed)}`);
     if (this.#debug) {
-      this.#report(formatDebugReport(completed));
+      const line = formatDebugReport(completed, this.#identity);
+      if (this.#completed.length === WINDOW_LIMIT) this.#completed.shift();
+      this.#completed.push(line);
+      this.#report(line);
       const hotCalls = this.#windowCovered ? undefined : debugHotCalls(completed);
       if (hotCalls !== undefined) this.#report(hotCalls);
     }
@@ -1667,6 +1696,7 @@ export class FrameBudget {
     this.#dirtyTransforms.reset();
     this.#castersMoving.reset();
     this.#engine.clear();
+    this.#engineIncomplete = false;
     for (const ring of this.#stageRings ?? []) ring.reset();
     this.#stageSumRing?.reset();
     this.#simulationTick = undefined;
@@ -1693,3 +1723,5 @@ export class FrameBudget {
     this.#onWindow?.(completed);
   }
 }
+
+let debugSessions = 0;

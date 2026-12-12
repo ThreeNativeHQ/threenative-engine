@@ -80,6 +80,30 @@ const DRAWS_PER_PASS = 100;
 const PASS_MS = PASS_SETUP_MS + PROJECT_MS + SORT_MS + DRAW_MS * DRAWS_PER_PASS;
 
 describe("span coverage on a scripted render", () => {
+  it("shares raw renderer probes through the last release", () => {
+    const renderer = new FakeRenderer();
+    const original = [
+      renderer.render,
+      renderer._projectObject,
+      renderer._renderObjectDirect,
+      FakeRenderList.prototype.sort,
+    ];
+    const a = installSpanProbes(renderer, sceneRoot());
+    const b = installSpanProbes(renderer, sceneRoot());
+    renderer.render({}, {});
+    a();
+    try {
+      expect(FakeRenderList.prototype.sort).not.toBe(original[3]);
+    } finally {
+      b();
+    }
+    expect([
+      renderer.render,
+      renderer._projectObject,
+      renderer._renderObjectDirect,
+      FakeRenderList.prototype.sort,
+    ]).toEqual(original);
+  });
   it("restores shared scene and render-list prototypes only after the last owner leaves", () => {
     class Root {
       updateMatrixWorld() {}

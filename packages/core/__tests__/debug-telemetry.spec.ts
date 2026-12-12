@@ -562,6 +562,67 @@ describe("one engine debug switch", () => {
     budget.dispose();
   });
 
+  it("flags native rollovers and limits the engine ring table even for a custom host", () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    let total = 19;
+    const read = createEngineCounterReader({ __tnEngineCounters: () => ({ native: total }) });
+    read();
+    total = 1;
+    expect(read()?.native).toBeUndefined();
+    expect(read.incomplete()).toBe(true);
+    total = 3;
+    expect(read()?.native).toBe(2);
+    read.dispose();
+    const lines: string[] = [];
+    const budget = new FrameBudget({ reportEvery: 1, report: (line) => lines.push(line) });
+    const engine = Object.fromEntries(
+      Array.from({ length: 1200 }, (_, index) => [`n${index}${'"'.repeat(240)}`, 1]),
+    );
+    budget.beginFrame(0, 0);
+    budget.addCounters({ engine });
+    budget.endFrame(1);
+    const report = JSON.parse(
+      lines.find((line) => line.startsWith("TN_FRAME_BUDGET:"))?.slice(16) ?? "{}",
+    );
+    expect(report.engineIncomplete).toBe(true);
+    expect(Object.keys(report.counters.engine)).toHaveLength(384);
+    const debug = lines.find((line) => line.startsWith("TN_DEBUG_REPORT:")) ?? "";
+    expect(Buffer.byteLength(debug)).toBeLessThanOrEqual(256 * 1024);
+    expect(JSON.parse(debug.slice(16)).truncated).toBe(true);
+    budget.dispose();
+  });
+  it("bounds a million dynamic observations, leaves stable names available and reports drops", () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    const costs: Record<string, number> = {};
+    vi.stubGlobal("__tnEngineCost", costs);
+    vi.stubGlobal("__tnDebugSources", {});
+    for (let i = 0; i < 1_000_000; i++)
+      countDebug(
+        `assetLoad.${i}?secret=hidden#tokenWallMs`,
+        1,
+        "loading",
+        "asset?secret=hidden",
+        "async-ms",
+      );
+    countDebug("sceneCallbacksCalls", 2, "update", "Scene");
+    countDebug(`assetLoad.${"é".repeat(125)}`, 1, "loading", "asset");
+    countDebug("__proto__", 1, "test", "caller");
+    countDebug("assetLoad.bad", 1, "test", "é".repeat(257));
+    expect(Object.keys(costs)).toHaveLength(129);
+    expect(costs.sceneCallbacksCalls).toBe(2);
+    const lines: string[] = [];
+    const budget = new FrameBudget({ reportEvery: 1, report: (line) => lines.push(line) });
+    drive(budget, { sceneCallbacksCalls: 2 });
+    const line = lines.find((x) => x.startsWith("TN_DEBUG_REPORT:")) ?? "";
+    expect(line).not.toContain("secret");
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(256 * 1024);
+    expect(JSON.parse(line.slice(16))).toMatchObject({
+      dropped: 999875,
+      contentScaled: { incomplete: true },
+    });
+    budget.dispose();
+  }, 30000);
+
   it("keeps 500 per-URL counters out of the frame series and ranks ten of them in the report", () => {
     vi.stubEnv("TN_DEBUG", "1");
     const totals: Record<string, number> = { "bridge:get InstancedMesh.count": 9000 };
@@ -578,8 +639,13 @@ describe("one engine debug switch", () => {
       );
     read(); // the run's baseline, not a frame
     for (let index = 0; index < 500; index += 1)
-      totals[`textureDecode.url-${index}.pngDispatchMs`] =
-        (totals[`textureDecode.url-${index}.pngDispatchMs`] ?? 0) + index;
+      countDebug(
+        `textureDecode.url-${index}.pngDispatchMs`,
+        index,
+        "loading",
+        `url-${index}.png`,
+        "ms",
+      );
     const frame = read() ?? {};
     // One ring per name would grow with the content, so the per-frame series keep none of them.
     expect(
@@ -596,16 +662,16 @@ describe("one engine debug switch", () => {
     expect(report.observations).toEqual({});
     expect(report.contentScaled.basis).toBe("run-total");
     expect(report.contentScaled.top).toHaveLength(10);
-    expect(report.contentScaled.top[0]).toMatchObject({
+    expect(report.contentScaled.byUnit.count[0]).toMatchObject({
       name: "bridge:get InstancedMesh.count",
       total: 9000,
       area: "bridge",
     });
-    expect(report.contentScaled.top[1]).toMatchObject({
-      name: "textureDecode.url-499.pngDispatchMs",
-      total: 500,
+    expect(report.contentScaled.byUnit.ms[0]).toMatchObject({
+      name: "textureDecode.url-126.pngDispatchMs",
+      total: 127,
       unit: "ms",
-      caller: "url-499.png",
+      caller: "url-126.png",
     });
     budget.dispose();
   });

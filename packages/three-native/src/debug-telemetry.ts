@@ -35,11 +35,34 @@ export function debugRequested(): boolean {
   return values.some((value) => value !== "0" && value !== "false");
 }
 
+// Core owns the per-Game admission budget. The standalone bridge keeps its own bounded fallback.
+export function recordDebug(
+  name: string,
+  value: number,
+  area: string,
+  caller: string,
+  unit: string,
+) {
+  return (
+    globalThis as {
+      __tnRecordDebug?: (
+        name: string,
+        value: number,
+        area: string,
+        caller: string,
+        unit: string,
+      ) => boolean;
+    }
+  ).__tnRecordDebug?.(name, value, area, caller, unit);
+}
+
 type DebugSource = { area: string; caller: string; lever?: string; unit?: string };
 
 /** Debug-only cumulative totals; the existing engine counter reader owns windows and reports. */
 export class DebugTelemetry {
-  readonly totals: Record<string, number> = {};
+  readonly totals: Record<string, number> = Object.create(null);
+  #stable = 0;
+  dropped = 0;
   #names = new Map<string, string>();
   #reads = new Map<string, Set<string>>();
   #readCount = 0;
@@ -56,6 +79,25 @@ export class DebugTelemetry {
   ): void {
     if (!Number.isFinite(amount) || amount < 0)
       throw new Error(`TN_DEBUG: invalid ${name} observation.`);
+    if (name.startsWith("bridge:")) {
+      const accepted = recordDebug(name, amount, area, caller, unit ?? "count");
+      if (accepted !== undefined) return;
+    }
+    if (!Object.hasOwn(this.totals, name)) {
+      if (
+        this.#stable >= 512 ||
+        Object.hasOwn(Object.prototype, name) ||
+        name === "prototype" ||
+        name.length > 256 ||
+        caller.length > 512 ||
+        new TextEncoder().encode(name).length > 256 ||
+        new TextEncoder().encode(caller).length > 512
+      ) {
+        this.dropped++;
+        return;
+      }
+      this.#stable++;
+    }
     this.totals[name] = (this.totals[name] ?? 0) + amount;
     const host = globalThis as { __tnDebugSources?: Record<string, DebugSource> };
     host.__tnDebugSources ??= {};
@@ -78,25 +120,43 @@ export class DebugTelemetry {
     this.add(`bridge${kind[0]?.toUpperCase()}${kind.slice(1)}Crossings`);
     const label = `${kind} ${type}.${name}`;
     let counter = this.#names.get(label);
-    if (counter === undefined && this.#names.size < 4096) {
+    if (
+      counter === undefined &&
+      this.#names.size < 128 &&
+      label.length <= 249 &&
+      new TextEncoder().encode(label).length <= 249
+    ) {
       counter = `bridge:${label}`;
       this.#names.set(label, counter);
       this.add(counter, 0, "bridge", callerOf(captureStack()));
     }
     if (counter !== undefined) this.add(counter);
-    else this.add("bridgeOtherNameCrossings");
+    else {
+      this.dropped++;
+      this.add("bridgeOtherNameCrossings");
+    }
     if (kind === "call" || kind === "attributeWrite") {
       this.#readCount -= this.#reads.get(self.key)?.size ?? 0;
       this.#reads.delete(self.key);
-    } else if (kind === "set" && this.#reads.get(self.key)?.delete(name)) this.#readCount--;
+    } else if (kind === "set") {
+      const reads = this.#reads.get(self.key);
+      if (reads?.delete(name)) {
+        this.#readCount--;
+        if (!reads.size) this.#reads.delete(self.key);
+      }
+    }
     if (kind !== "get") return;
+    if (!counter || self.key.length > 64) return;
     const reads = this.#reads.get(self.key);
     if (reads?.has(name)) {
       this.add("bridgeRedundantReads");
       return;
     }
     // Bound retained identities during a pathological frame; crossing totals remain complete.
-    if (this.#readCount >= 65536) return;
+    if (this.#readCount >= 1024) {
+      this.dropped++;
+      return;
+    }
     if (reads === undefined) this.#reads.set(self.key, new Set([name]));
     else reads.add(name);
     this.#readCount++;
@@ -114,13 +174,19 @@ export class DebugTelemetry {
     this.add("bridgeWidenings");
     this.add("bridgeWidenedBytes", encodedBytes);
     const label = `widen ${property}`;
-    if (!this.#names.has(label) && this.#names.size < 4096) {
+    if (
+      !this.#names.has(label) &&
+      this.#names.size < 128 &&
+      label.length <= 249 &&
+      new TextEncoder().encode(label).length <= 249
+    ) {
       const counter = `bridge:${label}`;
       this.#names.set(label, counter);
       this.add(counter, 0, "bridge", callerOf(captureStack()), "encoded bytes");
     }
     const counter = this.#names.get(label);
     if (counter !== undefined) this.add(counter, encodedBytes);
+    else this.dropped++;
   }
 }
 

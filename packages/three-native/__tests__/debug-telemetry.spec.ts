@@ -131,6 +131,7 @@ describe("web engine debug telemetry", () => {
     debug.crossing("get", self, "count", "InstancedMesh");
     for (let i = 0; i < 995; i++) debug.crossing("call", self, `setMatrixAt${i}`, "InstancedMesh");
     expect(debug.totals).toMatchObject({
+      bridgeOtherNameCrossings: 869,
       bridgeCrossings: 1000,
       bridgeRedundantReads: 1,
       bridgeGetCrossings: 4,
@@ -141,7 +142,7 @@ describe("web engine debug telemetry", () => {
       {};
     expect(sources["bridge:get InstancedMesh.count"]?.caller).toContain("debug-telemetry.spec");
     expect(Object.keys(debug.totals).filter((name) => name.startsWith("bridge:"))).toHaveLength(
-      997,
+      128,
     );
   });
 

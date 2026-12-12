@@ -1,4 +1,10 @@
-import { countDebug, debugRequested, isContentScaled, ownDiagnostic } from "./debug-telemetry.js";
+import {
+  countDebug,
+  debugRequested,
+  fitsLabel,
+  isContentScaled,
+  ownDiagnostic,
+} from "./debug-telemetry.js";
 
 /**
  * Host-boundary counters, default-off, on the frame budget's own record.
@@ -51,6 +57,7 @@ export interface IFrameCounters {
    * engine's own totals, and `globalThis.__tnEngineCost`, differenced per frame. Absent unless a
    * playtest asked for them.
    */
+  readonly engineIncomplete?: boolean;
   readonly engine?: Readonly<Record<string, number>>;
   /** The loop's fixed-step count at the frame's end; absent when the caller did not feed one. */
   readonly simulationTick?: number;
@@ -382,40 +389,54 @@ export function createEngineCounterReader(
   host: IEngineCounterHost = globalThis as IEngineCounterHost,
 ) {
   const debug = debugRequested();
-  let last: Record<string, number> | undefined;
-  const read = (): Record<string, number> => ({
-    ...host.__tnEngineCost,
-    ...host.__tnEngineCounters?.(),
-  });
+  const last = new Map<string, number>();
+  let started = false;
+  let incomplete = false;
   let hook: ReturnType<typeof ownDiagnostic> | undefined;
-  const sample = (): Record<string, number> | undefined => {
-    if (!debug && host.__THREENATIVE_ENGINE_COST__ !== true) return undefined;
-    hook ??= ownDiagnostic(host, "__tnEngineCounterRebase", () => {
-      if (last !== undefined) last = read();
-    });
-    const totals = read();
-    const previous = last;
-    last = totals;
-    if (previous === undefined) return undefined;
-    const frame: Record<string, number> = {};
-    // A name first counted this frame started from zero after the baseline.
-    for (const [name, total] of Object.entries(totals)) {
-      if (!Number.isFinite(total) || total < 0)
-        throw new Error(`TN_DEBUG: invalid ${name} counter.`);
-      // One name per asset URL or bridged property would add a ring per item the scene loads; the
-      // report ranks the run's largest ten of them instead (`isContentScaled`).
-      if (isContentScaled(name)) continue;
-      frame[name] =
-        debug && host.__tnDebugSources?.[name]?.unit === "gauge"
-          ? total
-          : Math.max(0, total - (previous[name] ?? 0));
+  const read = (emit: boolean) => {
+    const frame: Record<string, number> = Object.create(null);
+    const backend = host.__tnEngineCounters?.();
+    for (const bag of [host.__tnEngineCost, backend]) {
+      if (!bag) continue;
+      for (const name in bag) {
+        if (
+          !Object.hasOwn(bag, name) ||
+          (bag !== backend && backend && Object.hasOwn(backend, name)) ||
+          isContentScaled(name)
+        )
+          continue;
+        const total = bag[name];
+        if (total === undefined || !Number.isFinite(total) || total < 0)
+          throw new Error(`TN_DEBUG: invalid ${name} counter.`);
+        const previous = last.get(name);
+        if (previous === undefined && (last.size >= 384 || !fitsLabel(name))) {
+          incomplete = true;
+          continue;
+        }
+        last.set(name, total);
+        if (!emit) continue;
+        if (debug && host.__tnDebugSources?.[name]?.unit === "gauge") frame[name] = total;
+        else if (previous !== undefined && total < previous) incomplete = true;
+        else frame[name] = total - (previous ?? 0);
+      }
     }
+    return emit ? frame : undefined;
+  };
+  const sample = () => {
+    if (!debug && host.__THREENATIVE_ENGINE_COST__ !== true) return undefined;
+    hook ??= ownDiagnostic(host, "__tnEngineCounterRebase", () => read(false));
+    incomplete = false;
+    const frame = read(started);
+    started = true;
     return frame;
   };
   return Object.assign(sample, {
+    activate: () => hook?.activate(),
+    incomplete: () => incomplete,
     dispose() {
       hook?.dispose();
-      last = undefined;
+      last.clear();
+      started = false;
     },
   });
 }

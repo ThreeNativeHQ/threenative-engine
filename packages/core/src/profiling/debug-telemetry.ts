@@ -55,6 +55,7 @@ export function ownDiagnostic(host: object, key: PropertyKey, value: unknown) {
 }
 
 export function startDebugSession() {
+  const record = ownDiagnostic(globalThis, "__tnRecordDebug", countDebug);
   const costs = ownDiagnostic(globalThis, "__tnEngineCost", Object.create(null));
   const sources = ownDiagnostic(globalThis, "__tnDebugSources", Object.create(null));
   return {
@@ -63,6 +64,7 @@ export function startDebugSession() {
       sources.activate();
     },
     dispose() {
+      record.dispose();
       costs.dispose();
       sources.dispose();
     },
@@ -91,21 +93,80 @@ export function debugRequested(): boolean {
   return readLaunchFlag({ environment: "TN_DEBUG", global: DEBUG_GLOBAL, query: "tnDebug" });
 }
 
+// Per Game, keyed by the compatibility bag so a stopped Game cannot keep its labels alive.
+const admissions = new WeakMap<object, { stable: number; dynamic: number; dropped: number }>();
+const dynamicLabel =
+  /^(?:bridge:|uniformCallback:|(?:assetDispatch|assetLoad|textureDecode|plugins|beforeUpdate|beforeRender)\.)/u;
+export function fitsLabel(text: string, limit = 256) {
+  if (!text || text.length > limit || Object.hasOwn(Object.prototype, text) || text === "prototype")
+    return false;
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    if (point < 32) return false;
+    bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+    if (bytes > limit) return false;
+  }
+  return true;
+}
+export function droppedObservations() {
+  const bag = (globalThis as IDebugHost).__tnEngineCost;
+  return bag ? (admissions.get(bag)?.dropped ?? 0) : 0;
+}
+function admission(bag: Record<string, number>) {
+  let state = admissions.get(bag);
+  if (!state) {
+    state = { stable: 0, dynamic: 0, dropped: 0 };
+    for (const key in bag)
+      if (Object.hasOwn(bag, key)) state[dynamicLabel.test(key) ? "dynamic" : "stable"]++;
+    admissions.set(bag, state);
+  }
+  return state;
+}
+
 /** Debug-only producers call this; the existing engine-cost reader owns the per-frame difference. */
 export function countDebug(
-  name: string,
+  rawName: string,
   value: number,
   area: string,
-  caller: string,
+  rawCaller: string,
   unit = "count",
-): void {
+): boolean {
   if (!Number.isFinite(value) || value < 0)
-    throw new Error(`TN_DEBUG: invalid ${name} observation.`);
+    throw new Error("TN_DEBUG: invalid counter observation.");
   const host = globalThis as IDebugHost;
-  host.__tnEngineCost ??= {};
-  host.__tnDebugSources ??= {};
-  host.__tnEngineCost[name] = (host.__tnEngineCost[name] ?? 0) + value;
-  host.__tnDebugSources[name] ??= { area, caller, unit };
+  host.__tnEngineCost ??= Object.create(null) as Record<string, number>;
+  const bag = host.__tnEngineCost;
+  let name = rawName;
+  if (name.includes("?") || name.includes("#")) {
+    const suffix = /(DispatchMs|WallMs|Calls|Ms)$/u.exec(name)?.[0] ?? "";
+    name = name.split(/[?#]/u, 1)[0] + suffix;
+  }
+  if (Object.hasOwn(bag, name)) {
+    const sum = (bag[name] ?? 0) + value;
+    if (!Number.isFinite(sum)) throw new Error("TN_DEBUG: counter overflow.");
+    bag[name] = sum;
+    return true;
+  }
+  const state = admission(bag);
+  const dynamic = dynamicLabel.test(name);
+  const caller = rawCaller.split(/[?#]/u, 1)[0] ?? "";
+  if (
+    (dynamic ? state.dynamic >= 128 : state.stable >= 384) ||
+    !fitsLabel(name) ||
+    !fitsLabel(caller, 512) ||
+    !fitsLabel(area, 64) ||
+    !fitsLabel(unit, 32)
+  ) {
+    state.dropped++;
+    return false;
+  }
+  state[dynamic ? "dynamic" : "stable"]++;
+  bag[name] = value;
+  host.__tnDebugSources ??= Object.create(null) as Record<string, IDebugSource>;
+  const sources = host.__tnDebugSources;
+  sources[name] = { area, caller, unit };
+  return true;
 }
 
 /** Call only from an installed debug branch; preserves thrown errors and records their cost. */
@@ -189,7 +250,10 @@ function leverOf(area: string): string | undefined {
 }
 
 /** One report from the budget's own completed window; counts remain counts, including unknown cost. */
-export function formatDebugReport(window: IFrameBudgetWindow): string {
+export function formatDebugReport(
+  window: IFrameBudgetWindow,
+  identity?: { session: string; runtime: string; backend: string },
+): string {
   const interval =
     window.presented.samples > 0 && window.presented.mean > 0 ? window.presented.mean : undefined;
   const engine = window.counters?.engine ?? {};
@@ -330,9 +394,54 @@ export function formatDebugReport(window: IFrameBudgetWindow): string {
       return total > 0;
     })
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, CONTENT_SCALED_LIMIT)
     .map(([name, total]) => ({ name, total, ...sourceOf(name) }));
-  return `TN_DEBUG_REPORT:${JSON.stringify({ window: window.window, frames: window.frames, durationMs: durationMs ?? null, intervalMs: interval ?? null, offenders, findings, observations, contentScaled: { basis: "run-total", top: contentScaled }, longTasks: window.longTasks, gpu: window.gpu, passes: window.passes })}`;
+  const byUnit: Record<string, typeof contentScaled> = Object.create(null);
+  for (const row of contentScaled) {
+    const unit = row.unit ?? "count";
+    byUnit[unit] ??= [];
+    const group = byUnit[unit];
+    if (group.length < CONTENT_SCALED_LIMIT) group.push(row);
+  }
+  const dropped = droppedObservations() + (total("bridgeDroppedObservations") ?? 0);
+  // Keep the legacy flat list, with independent ranks inside each unit.
+  const top = Object.values(byUnit).flat().slice(0, CONTENT_SCALED_LIMIT);
+  const report = {
+    schemaVersion: 1,
+    ...identity,
+    window: window.window,
+    frames: window.frames,
+    durationMs: durationMs ?? null,
+    intervalMs: interval ?? null,
+    offenders,
+    findings,
+    observations,
+    contentScaled: {
+      basis: "run-total",
+      top,
+      byUnit,
+      incomplete: dropped > 0 || window.engineIncomplete === true,
+    },
+    dropped,
+    ...(window.engineIncomplete ? { incomplete: true } : {}),
+    longTasks: window.longTasks,
+    gpu: window.gpu,
+    passes: window.passes,
+  };
+  const line = `TN_DEBUG_REPORT:${JSON.stringify(report)}`;
+  if (line.length <= 65536 || new TextEncoder().encode(line).length <= 256 * 1024) return line;
+  return `TN_DEBUG_REPORT:${JSON.stringify({
+    schemaVersion: 1,
+    ...identity,
+    window: window.window,
+    frames: window.frames,
+    durationMs: durationMs ?? null,
+    observations: {},
+    offenders: [],
+    findings: [],
+    dropped,
+    truncated: true,
+    contentScaled: { basis: "run-total", top: [], incomplete: true },
+  })}`;
 }
 
 /** A single slow named callback exceeds the interval the loop actually observed. Debug-only. */

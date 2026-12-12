@@ -97,19 +97,7 @@ export interface ISpanProbeTarget {
   _renderObjectDirect?(...args: unknown[]): void;
 }
 
-/**
- * Wraps the renderer's own render path so each part of a frame lands in its own span.
- *
- * Every wrapper is an own property on the instance, so it is the object the frame actually uses and
- * uninstalling restores the prototype's method. Three's private methods are read defensively: a
- * renderer whose internals have moved loses that span rather than throwing, and the span simply
- * does not appear in the report — an absent measurement, never a fabricated zero.
- *
- * The recursion guards matter: `_projectObject` calls itself once per child, so only the outermost
- * call opens a span, and `render` is deliberately not guarded because a nested render *is* the
- * shadow and reflection passes.
- */
-export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () => void {
+function rendererProbes(target: ISpanProbeTarget) {
   const restore: (() => void)[] = [];
   const previousRender = target.render;
   let renderDepth = 0;
@@ -124,9 +112,9 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
       endSpan(id);
     }
   };
-  const installedrender = target.render;
+  const installedRender = target.render;
   restore.push(() => {
-    if (target.render === installedrender) target.render = previousRender;
+    if (target.render === installedRender) target.render = previousRender;
   });
 
   const projectObject = target._projectObject;
@@ -177,6 +165,36 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
     });
   }
 
+  return restore;
+}
+
+const renderers = new WeakMap<ISpanProbeTarget, { restore: (() => void)[]; owners: number }>();
+/**
+ * Wraps the renderer's own render path so each part of a frame lands in its own span.
+ *
+ * Every wrapper is an own property on the instance, so it is the object the frame actually uses and
+ * uninstalling restores the prototype's method. Three's private methods are read defensively: a
+ * renderer whose internals have moved loses that span rather than throwing, and the span simply
+ * does not appear in the report — an absent measurement, never a fabricated zero.
+ *
+ * The recursion guards matter: `_projectObject` calls itself once per child, so only the outermost
+ * call opens a span, and `render` is deliberately not guarded because a nested render *is* the
+ * shadow and reflection passes.
+ */
+export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () => void {
+  let hooks = renderers.get(target);
+  if (!hooks) {
+    hooks = { restore: rendererProbes(target), owners: 0 };
+    renderers.set(target, hooks);
+  }
+  hooks.owners++;
+  const restore = [
+    () => {
+      if (--hooks.owners !== 0) return;
+      renderers.delete(target);
+      for (const release of hooks.restore.reverse()) release();
+    },
+  ];
   // The walk is patched on the scene's own prototype, not on the root object, because the render
   // phase walks more than one scene: the game's, the projection's mirror, and each shadow and
   // reflection pass's. All of them are Scenes, and a per-object patch would open a span per child

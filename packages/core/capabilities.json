@@ -2571,7 +2571,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+6 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+        "+7 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
       ],
       "signature": "export function describeSceneShape( window: IFrameBudgetWindow, cull: IRenderCameraCullReport | undefined, ): ISceneShape | undefined { … }",
       "situations": [
@@ -3255,6 +3255,7 @@
         "options.readPresentCount?: () => number | undefined",
         "options.readGpuAgeFrames?: () => number | undefined",
         "options.readGpuTally?: () => | { readonly instances: number; readonly triangles: number } | undefined",
+        "identity: { runtime: string; backend: string; }",
         "reportEvery: number",
         "minFrames: number",
         "hitchMs: number",
@@ -3275,6 +3276,7 @@
         "addRenderPasses(passes: readonly IRenderPassSample[]): void",
         "addStages(stages: IFrameStageSample): void",
         "endFrame(nowMs: number, wantSample = true): IFramePhaseSample | undefined",
+        "queryTelemetry(selector: ITelemetrySelector = {})",
         "window(): IFrameBudgetWindow",
         "lastRenderMs: number | undefined"
       ],
@@ -5612,7 +5614,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+8 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+        "+9 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
       ],
       "signature": "export function sceneWarning( window: IFrameBudgetWindow, shape: ISceneShape | undefined, declaredTargetFps: number | undefined, gpuClass?: string, ): ISceneWarning | undefined { … }",
       "situations": [
@@ -18515,7 +18517,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+5 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
+        "+6 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
       ],
       "signature": "export function observeWindow(window: IFrameBudgetWindow): void { … }",
       "situations": ["read the engine's own closed frame window into the run's report"],

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { realpathSync, statSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync, appendFileSync, mkdtempSync, renameSync, readdirSync } from 'fs';
+import { realpathSync, statSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync, appendFileSync, lstatSync, openSync, constants, fstatSync, readSync, closeSync, mkdtempSync, renameSync, readdirSync } from 'fs';
 import path from 'path';
 import { createInterface } from 'readline';
 import { fileURLToPath } from 'url';
@@ -9,6 +9,219 @@ import os from 'os';
 import { promisify } from 'util';
 import { gunzipSync } from 'zlib';
 
+// ../core/src/profiling/telemetry-query.ts
+var DEBUG_MARKER = "TN_DEBUG_REPORT:";
+var WINDOW_LIMIT = 8;
+var MAX_BYTES = 256 * 1024;
+function check(condition, why) {
+  if (!condition) throw new Error(`TN_TELEMETRY: ${why}`);
+}
+function record(value) {
+  check(value !== null && typeof value === "object" && !Array.isArray(value), "expected object");
+  return value;
+}
+function label(value, bytes = 256) {
+  check(
+    typeof value === "string" && value.length > 0 && value.length <= bytes && new TextEncoder().encode(value).length <= bytes && !/[\r\n?#]/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== "prototype",
+    "invalid label"
+  );
+  return value;
+}
+function number(value) {
+  check(typeof value === "number" && Number.isFinite(value) && value >= 0, "invalid measurement");
+  return value;
+}
+function integer(value, max) {
+  check(
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= max,
+    "invalid range"
+  );
+  return value;
+}
+function rows(value) {
+  check(Array.isArray(value) && value.length <= 512, "invalid rows");
+  return value.map(record);
+}
+function unitOf(value) {
+  const unit = label(value, 32);
+  check(
+    [
+      "ms",
+      "estimated-ms",
+      "async-ms",
+      "gauge",
+      "count",
+      "bytes",
+      "estimated-bytes",
+      "encoded bytes"
+    ].includes(unit),
+    "unsupported unit"
+  );
+  return unit;
+}
+function summary(item, frames) {
+  const samples = integer(item.samples, Math.min(1024, frames));
+  const mean = number(item.mean), max = number(item.max), p95 = number(item.p95);
+  const p50 = item.p50 === void 0 ? void 0 : number(item.p50);
+  const p99 = item.p99 === void 0 ? void 0 : number(item.p99);
+  check(
+    mean <= max && p95 <= max && (p50 === void 0 || p50 <= p95) && (p99 === void 0 || p95 <= p99 && p99 <= max),
+    "inconsistent measurement"
+  );
+  return { samples, mean, max, p50, p95, p99 };
+}
+function decode(line2) {
+  check(
+    line2.startsWith(DEBUG_MARKER) && line2.length <= MAX_BYTES && new TextEncoder().encode(line2).length <= MAX_BYTES,
+    "invalid window size"
+  );
+  const data = record(JSON.parse(line2.slice(DEBUG_MARKER.length)));
+  check(data.schemaVersion === 1, "unsupported schema version");
+  const session = label(data.session);
+  const runtime = label(data.runtime);
+  const backend = label(data.backend);
+  const window = integer(data.window, Number.MAX_SAFE_INTEGER);
+  const frames = integer(data.frames, Number.MAX_SAFE_INTEGER);
+  const durationMs = data.durationMs === null ? null : number(data.durationMs);
+  const dropped = number(data.dropped);
+  check(Number.isSafeInteger(dropped), "invalid drop count");
+  for (const flag of [data.truncated, data.incomplete])
+    check(flag === void 0 || typeof flag === "boolean", "invalid availability");
+  const observations = Object.entries(record(data.observations)).map(([name, value]) => {
+    const item = record(value);
+    const unit = unitOf(item.unit);
+    return {
+      name: label(name),
+      area: label(item.area, 64),
+      caller: label(item.caller, 512),
+      unit,
+      ...summary(item, frames),
+      basis: unit.startsWith("estimated") ? "estimated" : "measured",
+      kind: unit === "async-ms" ? "async-wall" : unit.endsWith("ms") ? "cpu" : unit === "gauge" ? "gauge" : "counter"
+    };
+  });
+  check(observations.length <= 512, "too many observations");
+  const gpu = data.gpu === void 0 ? void 0 : {
+    name: "gpu",
+    area: "gpu",
+    unit: "ms",
+    basis: "gpu-execution",
+    ...summary(record(data.gpu), frames)
+  };
+  const content = data.contentScaled === void 0 ? {} : record(data.contentScaled);
+  const totals = Object.entries(record(content.byUnit ?? {})).flatMap(([unit, group]) => {
+    const values = rows(group);
+    check(values.length <= 10, "invalid ranking");
+    return values.map((item) => {
+      check(unit === unitOf(item.unit), "inconsistent ranking units");
+      return {
+        name: label(item.name),
+        area: label(item.area, 64),
+        caller: label(item.caller, 512),
+        unit,
+        total: number(item.total),
+        basis: "run-total"
+      };
+    });
+  });
+  const offenders = rows(data.offenders).map((item) => ({
+    name: label(item.name),
+    area: label(item.area, 64),
+    caller: label(item.caller, 512),
+    ms: number(item.ms),
+    basis: label(item.basis)
+  }));
+  const findings = rows(data.findings).map((item) => ({
+    code: label(item.code),
+    caller: label(item.caller, 512),
+    ...item.ratio === void 0 ? {} : { ratio: number(item.ratio) },
+    ...item.perFrame === void 0 ? {} : { perFrame: number(item.perFrame) }
+  }));
+  return {
+    gpu,
+    totals,
+    session,
+    runtime,
+    backend,
+    window,
+    frames,
+    durationMs,
+    dropped,
+    truncated: data.truncated === true,
+    incomplete: data.incomplete === true,
+    observations,
+    offenders,
+    findings
+  };
+}
+function queryTelemetry(lines, selector = {}, capture) {
+  check(
+    Object.keys(record(selector)).every(
+      (key) => ["session", "recent", "area", "name", "limit"].includes(key)
+    ),
+    "unknown selector"
+  );
+  const limit = integer(selector.limit === void 0 ? 20 : selector.limit, 100);
+  const recent = integer(selector.recent === void 0 ? 1 : selector.recent, WINDOW_LIMIT);
+  for (const field of [selector.session, selector.area, selector.name])
+    if (field !== void 0) label(field);
+  check(lines.length > 0, "no completed window");
+  const decoded = lines.map(decode);
+  const session = selector.session ?? decoded.at(-1)?.session;
+  const selected = decoded.filter((row) => row.session === session);
+  const latest = selected.at(-1);
+  check(latest, "unknown session");
+  const matches = (row) => (selector.area === void 0 || selector.area === row.area) && (selector.name === void 0 || selector.name === row.name);
+  const windows = selected.slice(-recent).map((row, index, all) => {
+    const previous = all[index - 1];
+    check(
+      row.runtime === latest.runtime && row.backend === latest.backend && (!previous || previous.window < row.window),
+      "inconsistent window history"
+    );
+    const old = new Map(previous?.observations.map((item) => [item.name, item]));
+    const matching = row.observations.filter(matches);
+    const observations = matching.slice(0, limit).map((item) => {
+      const prior = old.get(item.name);
+      return {
+        ...item,
+        ...prior && prior.unit === item.unit && !previous?.incomplete && !row.incomplete ? { change: item.mean - prior.mean } : {}
+      };
+    });
+    const gpu = row.gpu && matches(row.gpu) ? row.gpu : void 0;
+    const totals = row.totals.filter(matches);
+    const offenders = row.offenders.filter(matches);
+    const findings = row.findings.filter(
+      (f) => !selector.name && !selector.area || matching.some((item) => item.caller === f.caller)
+    );
+    return {
+      window: row.window,
+      durationMs: row.durationMs,
+      frames: row.frames,
+      dropped: row.dropped,
+      gpu,
+      totals: totals.slice(0, limit),
+      truncated: row.truncated || totals.length > limit || matching.length > limit || offenders.length > limit || findings.length > limit,
+      availability: row.incomplete || row.truncated ? "incomplete" : observations.length || offenders.length || gpu || totals.length ? "available" : "missing",
+      observations,
+      offenders: offenders.slice(0, limit),
+      findings: findings.slice(0, limit)
+    };
+  });
+  const answer = {
+    schemaVersion: 1,
+    provenance: capture === void 0 ? "live" : "captured",
+    capture,
+    session,
+    runtime: latest.runtime,
+    backend: latest.backend,
+    windows
+  };
+  check(
+    new TextEncoder().encode(JSON.stringify(answer)).length <= MAX_BYTES,
+    "response exceeds 256 KiB, narrow the selectors"
+  );
+  return answer;
+}
 var DEFAULT_REFERENCES_URL = "https://github.com/ThreeNativeHQ/threenative-reverse-engineer-mcp/releases/latest/download/";
 var FETCH_TIMEOUT_MS = 5e3;
 var GAME_FETCH_TIMEOUT_MS = 3e4;
@@ -30,7 +243,7 @@ function localReferencesDir(cwd = process.cwd()) {
 function fail(where, reason) {
   throw new Error(`TN_REFERENCES_MALFORMED: ${where}: ${reason}`);
 }
-function record(value, where, keys) {
+function record2(value, where, keys) {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     fail(where, "expected an object");
   const unknown = Object.keys(value).filter((key) => !keys.includes(key));
@@ -73,7 +286,7 @@ function prose(value, where) {
   return result;
 }
 function validateStub(value, where) {
-  const stub = record(value, where, [
+  const stub = record2(value, where, [
     "id",
     "game",
     "kind",
@@ -94,10 +307,10 @@ function validateStub(value, where) {
   };
 }
 function validateReferenceIndex(value, where = "index") {
-  const index = record(value, where, ["version", "games", "stubs"]);
+  const index = record2(value, where, ["version", "games", "stubs"]);
   if (index.version !== 1) fail(`${where}.version`, "expected 1");
   const games = list(index.games, `${where}.games`, (entry, at) => {
-    const game = record(entry, at, [
+    const game = record2(entry, at, [
       "id",
       "title",
       "platform",
@@ -131,7 +344,7 @@ function validateReferenceIndex(value, where = "index") {
   return { games, stubs, version: 1 };
 }
 function validateNode(value, where) {
-  const node = record(value, where, [
+  const node = record2(value, where, [
     "id",
     "name",
     "purpose",
@@ -143,7 +356,7 @@ function validateNode(value, where) {
   return {
     dependsOn: texts(node.dependsOn, `${where}.dependsOn`),
     functions: list(node.functions, `${where}.functions`, (entry, at) => {
-      const fn = record(entry, at, ["name", "path", "lines"]);
+      const fn = record2(entry, at, ["name", "path", "lines"]);
       if (!Array.isArray(fn.lines) || fn.lines.length !== 2)
         fail(`${at}.lines`, "expected [from, to]");
       const from = line(fn.lines[0], `${at}.lines[0]`);
@@ -163,7 +376,7 @@ function validateNode(value, where) {
   };
 }
 function validateCard(value, where) {
-  const card = record(value, where, [
+  const card = record2(value, where, [
     "id",
     "node",
     "name",
@@ -175,7 +388,7 @@ function validateCard(value, where) {
     "tags"
   ]);
   const sources = list(card.sources, `${where}.sources`, (entry, at) => {
-    const source = record(entry, at, ["path", "line"]);
+    const source = record2(entry, at, ["path", "line"]);
     return { line: line(source.line, `${at}.line`), path: sourcePath(source.path, `${at}.path`) };
   });
   if (sources.length === 0) fail(`${where}.sources`, "expected at least one source");
@@ -183,7 +396,7 @@ function validateCard(value, where) {
     behavior: prose(card.behavior, `${where}.behavior`),
     capabilities: texts(card.capabilities, `${where}.capabilities`),
     constants: list(card.constants, `${where}.constants`, (entry, at) => {
-      const constant = record(entry, at, ["name", "value", "unit", "source"]);
+      const constant = record2(entry, at, ["name", "value", "unit", "source"]);
       if ((typeof constant.value !== "number" || !Number.isFinite(constant.value)) && typeof constant.value !== "string")
         fail(`${at}.value`, "expected a number or a string");
       const source = text(constant.source, `${at}.source`);
@@ -213,7 +426,7 @@ function unique(ids, where) {
   }
 }
 function validateReferenceGame(value, where = "game") {
-  const game = record(value, where, ["version", "id", "title", "repo", "sha", "nodes", "cards"]);
+  const game = record2(value, where, ["version", "id", "title", "repo", "sha", "nodes", "cards"]);
   if (game.version !== 1) fail(`${where}.version`, "expected 1");
   const nodes = list(game.nodes, `${where}.nodes`, validateNode);
   const cards = list(game.cards, `${where}.cards`, validateCard);
@@ -386,7 +599,7 @@ function shellQuote(value) {
 }
 var CONTRIBUTION_REPO = "ThreeNativeHQ/threenative-reverse-engineer-mcp";
 function saveReferenceGame(value, cwd = process.cwd()) {
-  const incoming = record(value, "reference", [
+  const incoming = record2(value, "reference", [
     "version",
     "id",
     "title",
@@ -489,7 +702,8 @@ var ENGINE_MCP_TOOL_NAMES = [
   "engine_search_references",
   "engine_reference_detail",
   "engine_save_reference",
-  "engine_watch_reference"
+  "engine_watch_reference",
+  "engine_query_telemetry"
 ];
 var DEFAULT_MANIFEST_FILE = "capabilities.json";
 var STOP_WORDS = /* @__PURE__ */ new Set([
@@ -731,8 +945,8 @@ function tokens(value) {
   }
   return cached;
 }
-function lexicalIndex(rows, fieldsOf, boosts) {
-  const fields = rows.map(
+function lexicalIndex(rows2, fieldsOf, boosts) {
+  const fields = rows2.map(
     (row) => fieldsOf(row).map((phrases) => phrases.map((text2) => ({ text: text2, words: tokens(text2) })))
   );
   const lengths = boosts.map((_, field) => {
@@ -759,7 +973,7 @@ function lexicalIndex(rows, fieldsOf, boosts) {
   });
   const idf = /* @__PURE__ */ new Map();
   for (const [word, df] of frequency) {
-    idf.set(word, Math.log1p((rows.length - df + 0.5) / (df + 0.5)));
+    idf.set(word, Math.log1p((rows2.length - df + 0.5) / (df + 0.5)));
   }
   return { documents, idf };
 }
@@ -917,14 +1131,14 @@ function capabilityScore(query, entry, nameInfo, fields, scope) {
   const name = bestField(fields[0], query);
   const alias = bestField(fields[1], query, true);
   const situation = bestField(fields[2], query);
-  const summary = bestField(fields[3], query);
+  const summary2 = bestField(fields[3], query);
   const anchoredName = name !== void 0 && (name.count > 1 || name.phrase.words[0] === query.words[0] && (situation?.count ?? 0) > 1);
   const lexical = bm25f(
     query,
-    [anchoredName ? name : void 0, alias, situation, summary],
+    [anchoredName ? name : void 0, alias, situation, summary2],
     query.clauseQueries
   );
-  const distinctive = alias?.distinctive && entry.situations.length > 0 || situation?.distinctive || summary?.distinctive;
+  const distinctive = alias?.distinctive && entry.situations.length > 0 || situation?.distinctive || summary2?.distinctive;
   const score = distinctive && explicit ? lexical : weakMatch(lexical);
   if (symbol !== void 0 && explicit && symbol.score > score) {
     return { ...symbol, matchedSituation: entry.symbol };
@@ -1271,6 +1485,27 @@ var TOOL_DEFINITIONS = [
       },
       required: ["query"]
     }
+  },
+  {
+    name: "engine_query_telemetry",
+    description: "Read completed TN_DEBUG_REPORT windows from a saved playtest report under this project. Only captured measurements are returned. No game is started.",
+    annotations: { destructiveHint: false, readOnlyHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["capture"],
+      properties: {
+        capture: {
+          type: "string",
+          description: "Relative path to a full playtest JSON report (up to 8 MiB)"
+        },
+        session: { type: "string", description: "Session id, defaults to the most recent" },
+        recent: { type: "number", description: "Number of recent windows, 1 to 8" },
+        area: { type: "string", description: "Exact subsystem name" },
+        name: { type: "string", description: "Exact observation name" },
+        limit: { type: "number", description: "Results per window, default 20 and maximum 100" }
+      }
+    }
   }
 ];
 function toolDefinitions() {
@@ -1363,9 +1598,9 @@ async function searchReferences(situation, limit = 5) {
   const query = lexicalQuery(tokens(situation), idf);
   const scored = candidates.map((stub, index) => {
     const matches = documents[index]?.map((field) => bestField(field, query)) ?? [];
-    const [name, title, tag, summary] = matches;
+    const [name, title, tag, summary2] = matches;
     const score = bm25f(query, matches);
-    const content = [name, tag, summary].reduce(
+    const content = [name, tag, summary2].reduce(
       (best, match) => match !== void 0 && (best === void 0 || match.score > best.score) ? match : best,
       void 0
     );
@@ -1413,9 +1648,57 @@ function searchSituation(tool, argumentsValue) {
   const hint = query === void 0 ? "" : " Pass 'situation' instead of 'query'.";
   throw new Error(`${tool} requires a string 'situation' argument with text.${hint}`);
 }
+function readTelemetryCapture(args) {
+  const { capture, ...selector } = args;
+  if (typeof capture !== "string" || !capture.endsWith(".json") || capture.length > 512 || path.isAbsolute(capture) || /[?#:\\]/u.test(capture))
+    throw new Error("Expected a relative playtest capture.json path");
+  const root = realpathSync(process.cwd());
+  let file = root;
+  for (const part of capture.split("/")) {
+    if (!part || part === ".." || part === ".") throw new Error("Invalid capture path");
+    file = path.join(file, part);
+    if (lstatSync(file).isSymbolicLink()) throw new Error("Capture symlinks are unsupported");
+  }
+  const stat = lstatSync(file);
+  const max = 8 * 1024 * 1024;
+  if (!stat.isFile() || stat.size > max || !stat.size)
+    throw new Error("Expected a regular capture file of 1 byte to 8 MiB");
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let report;
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size || realpathSync(file) !== file)
+      throw new Error("Capture changed during open");
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const n = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (!n) throw new Error("Truncated capture");
+      offset += n;
+    }
+    if (fstatSync(fd).size !== stat.size) throw new Error("Capture changed during read");
+    try {
+      report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
+    } catch {
+      throw new Error("Malformed capture JSON");
+    }
+  } finally {
+    closeSync(fd);
+  }
+  if (!isRecord(report) || !isRecord(report.observations) || !Array.isArray(report.observations.console))
+    throw new Error("Expected a full playtest report with console observations");
+  const lines = [];
+  for (const row of report.observations.console) {
+    if (!isRecord(row) || typeof row.text !== "string")
+      throw new Error("Malformed console observation");
+    if (row.text.startsWith(DEBUG_MARKER)) lines.push(row.text);
+  }
+  return queryTelemetry(lines.slice(-WINDOW_LIMIT), selector, capture);
+}
 async function handleToolCall(params, manifestFile) {
   const name = params.name;
   const argumentsValue = isRecord(params.arguments) ? params.arguments : {};
+  if (name === "engine_query_telemetry") return toolText(readTelemetryCapture(argumentsValue));
   if (name === "engine_search_capabilities") {
     const situation = searchSituation(name, argumentsValue);
     const scope = argumentsValue.scope === void 0 ? "mechanic" : argumentsValue.scope;
