@@ -303,7 +303,9 @@ export function activePasses(lines){
     for(const {name,width,height,segment} of row.passes){
       if(typeof name!=="string"||!name.trim()||![width,height,segment].every(n=>Number.isSafeInteger(n)&&n>=0))
         throw new Error("TN_REPLAY_PASSES");
-      passes.add(JSON.stringify([name,segment,width,height]));
+      // The segment names the renderer whose timer owns the pass, not the pass: a Scriptw sibling
+      // that draws the sun's shadow for the contact pass books it as "other" (2), V8's main renderer as 0.
+      passes.add(JSON.stringify([name,width,height]));
     }
   }
   if(!passes.size)throw new Error("TN_REPLAY_PASSES");

@@ -236,9 +236,13 @@ it("uses the camera.main entity orientation when requested and retains unobserve
 it("compares resolved pass names and dimensions without comparing GPU durations", async () => {
   // @ts-expect-error Native replay harness has no declarations.
   const { activePasses } = await import("../spikes/scriptc/comparison.mjs");
-  const trace = (name: string, ms: number) =>
-    `TN_GPU_PASSES:${JSON.stringify({ ms, passes: [{ name, width: 800, height: 600, segment: 0 }] })}`;
+  const trace = (name: string, ms: number, segment = 0, width = 800) =>
+    `TN_GPU_PASSES:${JSON.stringify({ ms, passes: [{ name, width, height: 600, segment }] })}`;
   expect(activePasses([trace("sky", 2), trace("sky", 3)])).toEqual(activePasses([trace("sky", 5)]));
+  expect(activePasses([trace("shadow", 2, 0)])).toEqual(activePasses([trace("shadow", 2, 2)]));
+  expect(activePasses([trace("post", 2, 2, 120)])).not.toEqual(
+    activePasses([trace("post", 2, 2, 240)]),
+  );
   expect(activePasses([trace("sky", 2)])).not.toEqual(activePasses([trace("shadow", 2)]));
   expect(() => activePasses([])).toThrow("TN_REPLAY_PASSES");
   expect(() => activePasses([trace("", 2)])).toThrow("TN_REPLAY_PASSES");
