@@ -18,7 +18,7 @@ stop rule in [PRD-505](PRD-505-n05a-the-language-corpus-compiles-on-linux-x64.md
 | N05c | [PRD-507 — The same corpus runs on Android arm64](PRD-507-n05c-the-same-corpus-runs-on-android-arm64.md) | N05a |
 | Spike | [PRD-974 — scriptc compiles game logic over the engine ABI](../../BLOCKED/requires-public-column-abi/PRD-974-scriptc-compiles-game-logic-over-the-engine-abi.md) | None; informs N05a and N05b. **Verdict 2026-12-11: park.** The scriptw fork runs a game with no JS engine on our engine (same world matrices as V8, cycles reclaimed), but game code is 1.7 to 2.1x slower than V8 and no kit compiles (22 of 129 files). Reopen after the public column ABI and the catalog gaps land. |
 | N05d | [PRD-975 — Give scriptw public engine bindings for game code](PRD-975-scriptw-public-engine-bindings.md) | None. Uses the PRD-974 findings. |
-| N05e | [PRD-976 — Compare scriptw on three kits and Stress Lab](PRD-976-scriptw-kits-and-stress-lab.md) | N05d for compiled runs. |
+| N05e | [PRD-976 — Can Scriptw ship all 37 kits without JavaScript on Linux?](PRD-976-scriptw-kits-and-stress-lab.md) | N05d for compiled runs. |
 
 ```mermaid
 flowchart LR
