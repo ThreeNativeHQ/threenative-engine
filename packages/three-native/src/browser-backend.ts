@@ -824,12 +824,14 @@ export function defineBrowserClasses(
         out[key] = hitField(key, (value as Record<string, EngineValue>)[key] as EngineValue);
     return out;
   };
-  /** Whether every argument after the first crosses as itself: a number, flag, string or nothing. */
-  const scalarTail = (args: readonly unknown[]): boolean => {
+  // The rest array belongs to this call. Reuse it instead of mapping a second array per object.
+  const scalarArgs = (args: unknown[], target: IEngineRef): args is EngineValue[] => {
     for (let i = 1; i < args.length; i++) {
       const kind = typeof args[i];
-      if (kind === "object" || kind === "function") return false;
+      if (kind === "undefined") args[i] = null;
+      else if (kind !== "number" && kind !== "boolean" && kind !== "string") return false;
     }
+    args[0] = target;
     return true;
   };
   // GroundSnap and Billboard3D call these once per object per frame with one engine object and
@@ -837,16 +839,16 @@ export function defineBrowserClasses(
   // the generic wrapper's bookkeeping. Any other argument shape takes the generic path.
   const scalarHook = (method: string, generic: EngineMethod): EngineMethod =>
     function (this: object, ...args: unknown[]) {
-      const target = (args[0] as Partial<IWrapped> | null | undefined)?.[REF];
-      if (!caching || target === undefined || !scalarTail(args)) return generic.apply(this, args);
+      const owner = args[0] as Partial<IWrapped> | null | undefined;
+      const target = owner?.[REF];
+      if (!caching || target === undefined || !scalarArgs(args, target))
+        return generic.apply(this, args);
       if (glueCounting) methodCalls += 1;
       if (pending.size > 0 || dirty.size > 0) writeBack();
-      hold(args[0] as object); // as toEngine does for a wrapper passed into the engine
-      const engineArgs = args.map((arg, i) =>
-        i === 0 ? target : ((arg as EngineValue | undefined) ?? null),
-      );
-      const result = runtime.invoke(refOf(this), method, engineArgs);
-      return isRef(result) ? wrap(result) : result;
+      hold(owner as object);
+      const self = refOf(this);
+      const result = runtime.invoke(self, method, args);
+      return result === self ? this : fromEngine(result);
     };
   // three's instancing idiom recomposes a helper Object3D once an instance a frame (`dummy.updateMatrix()`
   // before `setMatrixAt`). It is transform-only (the kept labels stay), takes nothing and lends nothing,

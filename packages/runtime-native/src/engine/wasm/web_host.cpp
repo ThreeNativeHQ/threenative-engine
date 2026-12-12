@@ -515,10 +515,12 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
             if (submission != 0) {
                 ++worldSubmissions;
                 presentedWorld = !presentationHeld;
-                // Every active atlas walked, so only a held frame asks: nothing reads this field once the cover is gone.
+                // After startup the next exposure pass must also skip an incomplete tier switch.
                 // A held frame planned while a pipeline compiled skipped the draws that need it: not the first image.
                 if (presentationHeld)
                     shadowInputsReady = renderer->virtualShadowsInitialized() && renderer->pipelinesCompiling() == 0;
+                else
+                    shadowInputsReady = renderer->postInputsReady();
             }
         }
     } catch (const std::exception& error) {

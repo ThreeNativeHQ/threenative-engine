@@ -693,6 +693,7 @@ public:
     void setPresentationRevealed(bool on) { revealed_ = on; }
     /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer (RenderDatabase's idle precache runs then). */
     bool precachesAfterReveal() const { return deferUncompiled_ && revealed_; }
+    bool postInputsReady() const { return !switchingPost_; }
     /** Pipelines still compiling off the queue: a frame planned while one is pending skipped the draws that need it. */
     size_t pipelinesCompiling() { return pipelines_->pending(); }
     /** The multisampling the game asks for. A traa() effect in the post graph replaces it: see sampleCount(). */
@@ -702,12 +703,14 @@ public:
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
 
-    /** The submission order, shared with batching so palette slots follow the exact draws. */
+    /** Batch orders preserve the submission order of eligible draws and every transparent separator. */
+    enum class BatchFilter { None, Standard, Virtual };
     /** stateFirst (PRD-754): opaque draws order by program state, not depth, so a camera turn keeps the order and
      *  the recorded bundle; it holds only when every opaque draw writes depth and colour (then order cannot change
      *  a pixel but at exactly equal depth), else the frame keeps three's depth order. */
     static std::vector<std::pair<double, const DrawItem*>> sortDraws(std::span<const DrawItem> items,
-                                                                  const CameraState& camera, bool stateFirst = false);
+                                                                  const CameraState& camera, bool stateFirst = false,
+                                                                  BatchFilter filter = BatchFilter::None);
 
     /**
      * Draws one frame and returns its render ID (every render call gets its own, from 1). Items are
@@ -1442,6 +1445,7 @@ private:
     // see setPresentationRevealed(). Both players announce it when they create the renderer; one nobody announced to
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
+    bool switchingPost_ = false;
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;

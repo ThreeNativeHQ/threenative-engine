@@ -307,6 +307,7 @@ export function defineWebRenderer(
         // is still unlit, so these pixels are not the view's first frame: core's eye adaptation holds
         // its history rather than adopting this bake's black target.
         environmentBake: false,
+        postInputsPending: false,
         // The temporal pass, read from the engine each frame. `active` is false until a traa() effect is in the post
         // graph, so a graph that never reached the engine shows here as a pass that never ran.
         temporal: {
@@ -917,8 +918,11 @@ export function defineWebRenderer(
       passes.recordMs = frameField(heap, block, WEB_FRAME_FIELD.recordMs);
       passes.shadowEncodeMs = frameField(heap, block, WEB_FRAME_FIELD.shadowEncodeMs);
       passes.shadowRecorded = frameField(heap, block, WEB_FRAME_FIELD.shadowRecorded);
-      // The startup's own report, read only while the cover is up so a held frame sees the one it just made. After
-      // the release nothing reads it, so a steady frame pays no host call for it and the last values stand.
+      // The next meter samples this world. An overlay cannot make an incomplete world ready.
+      if (!this.#overlay)
+        engine.postInputsPending =
+          !this.#presentationHeld &&
+          frameField(heap, block, WEB_FRAME_FIELD.shadowInputsReady) === 0;
       if (this.#presentationHeld) {
         engine.startup.worldSubmissions = frameField(heap, block, WEB_FRAME_FIELD.worldSubmissions);
         engine.startup.shadowInputsReady =

@@ -574,6 +574,43 @@ describe("per-crossing glue on the Wasm bridge", () => {
   }
   const self: IEngineRef = { key: "5:0:1:1", type: 5 };
 
+  it("reuses the receiver only for a complete handle match", () => {
+    const answer = [5, 1, 1];
+    const { runtime } = answering(answer);
+    expect(runtime.invoke(self, "rotateX", [0])).toBe(self);
+    for (const [word, value] of [
+      [0, 65541],
+      [0, 6],
+      [1, 2],
+      [2, 2],
+    ] as const) {
+      answer[word] = value;
+      expect(runtime.invoke(self, "clone", [])).not.toBe(self);
+      answer[word] = word === 0 ? 5 : 1;
+    }
+  });
+
+  it("decodes a record with a literal __proto__ key and detached numeric lanes", () => {
+    const { module } = growableModule();
+    const v = new DataView(module.HEAPU8.buffer);
+    module.UTF8ToString = () => "__proto__";
+    module._tn_invoke = (_h, _name, _args, _count, out) => {
+      v.setUint32(out, 7, true);
+      v.setBigUint64(out + 40, 1n, true);
+      v.setUint32(out + 48, 128, true);
+      v.setUint32(128, 3, true);
+      v.setUint32(184, 5, true);
+      v.setBigUint64(184 + 40, 2n, true);
+      v.setUint32(184 + 48, 256, true);
+      return 0;
+    };
+    module.HEAPF64.set([3, 7], 32);
+    const record = createWasmRuntime(module).invoke(self, "read", []);
+    module.HEAPF64.fill(0, 32, 34);
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+    expect(record).toStrictEqual({ ["__proto__"]: [3, 7] });
+  });
+
   it("hands every call zeroed output and diagnostic slots, before and after the memory grows", () => {
     const { runtime, grow, scratch } = answering([5, 7, 9]);
     runtime.invoke(self, "updateMatrixWorld", []);
