@@ -1,10 +1,5 @@
 import type { Vector3 } from "three";
-import { FOX_FEEL } from "../entities/Fox.js";
-
-type RespawnTarget = {
-  body: { teleport(p: Vector3): void; velocity: { set(x: number, y: number, z: number): void } };
-  mesh: { position: Vector3 };
-};
+import { FOX_FEEL, type Fox } from "../entities/Fox.js";
 
 /**
  * Hearts, the invulnerability window, and the ordered points a fall puts the fox back at.
@@ -53,7 +48,7 @@ export class Checkpoints {
     }
   }
 
-  hurt(target: RespawnTarget, fromX: number): boolean {
+  hurt(target: Fox, fromX: number): boolean {
     if (this.#invulnerable > 0 || this.hearts <= 0) return false;
     this.hearts -= 1;
     this.#invulnerable = FOX_FEEL.invulnerabilityTime;
@@ -63,7 +58,7 @@ export class Checkpoints {
     return true;
   }
 
-  respawn(target: RespawnTarget): void {
+  respawn(target: Fox): void {
     const point = this.points[this.currentIndex];
     if (point === undefined) throw new Error(`Missing checkpoint ${this.currentIndex}.`);
     target.body.velocity.set(0, 0, 0);

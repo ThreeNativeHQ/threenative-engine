@@ -211,7 +211,7 @@ export class Fox {
         this.#body === undefined ? 0 : Math.hypot(this.#body.velocity.x, this.#body.velocity.z),
       standingSwing: this.standingSwing,
       state: this.state,
-      velocity: this.#body?.velocity.toArray() ?? [0, 0, 0],
+      velocity: this.#body === undefined ? [0, 0, 0] : this.#body.velocity.toArray(),
     };
   }
 

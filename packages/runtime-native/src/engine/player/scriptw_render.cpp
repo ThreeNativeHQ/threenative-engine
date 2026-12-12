@@ -64,12 +64,12 @@ static PlayerRenderer& playerRenderer() {
     return state;
 }
 
-// Read with enabled=2 and type=0. Bit zero records enabled, the other bits retain the filter even when off.
 extern "C" uint32_t playerShadows(uint32_t enabled, uint32_t type) try {
     auto& database = playerRenderer().database;
-    if (enabled <= 1) database.shadowMapEnabled = enabled;
-    if (type == 1 || type == 2) database.shadowMapType = type;
-    return database.shadowMapType * 2 + database.shadowMapEnabled;
+    if (enabled > 1 || (type != 1 && type != 2)) return 0;
+    database.shadowMapEnabled = enabled;
+    database.shadowMapType = type;
+    return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_SHADOWS: %s\n", error.what());
     return 0;

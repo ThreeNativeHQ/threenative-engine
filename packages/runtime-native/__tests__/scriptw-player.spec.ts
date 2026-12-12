@@ -389,7 +389,8 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
-  const shadows=ctx.renderer.raw.shadowMap;
+  const raw=ctx.renderer.raw as {shadowMap:{enabled:boolean;type:number}};
+  const shadows=raw.shadowMap;
   shadows.enabled=true;
   shadows.type=2;
   if(!shadows.enabled || shadows.type!==2)throw new Error("lost shadow settings");

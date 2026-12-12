@@ -81,6 +81,7 @@ class Game {
     this.ctx?.entities.clear();
   }
   finishFrame(): void {
+    this.ctx?.renderer.syncShadows();
     this.state.flush();
     for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
   }
@@ -128,30 +129,18 @@ declare function playerAdapter(): number;
 declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 
-class ShadowMap {
-  private settings(enabled: number, type: number): number {
-    const settings = playerShadows(enabled, type);
-    if (!settings) throw new Error("TN_PLAYER_SHADOWS");
-    return settings;
-  }
-  get enabled(): boolean {
-    return (this.settings(2, 0) & 1) !== 0;
-  }
-  set enabled(value: boolean) {
-    this.settings(value ? 1 : 0, 0);
-  }
-  get type(): number {
-    return this.settings(2, 0) >> 1;
-  }
-  set type(value: number) {
-    if (value !== 1 && value !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
-    this.settings(2, value);
-  }
-}
-
 class KitRenderer {
   readonly kind = "webgpu";
-  readonly raw = { shadowMap: new ShadowMap() };
+  readonly raw = { shadowMap: { enabled: false, type: 1 } };
+  private appliedShadows = 0;
+  syncShadows(): void {
+    const { enabled, type } = this.raw.shadowMap;
+    if (type !== 1 && type !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
+    const key = type * 2 + (enabled ? 1 : 0);
+    if (key === this.appliedShadows) return;
+    if (!playerShadows(enabled ? 1 : 0, type)) throw new Error("TN_PLAYER_SHADOWS");
+    this.appliedShadows = key;
+  }
   readonly softwareAdapter: string | undefined;
   readonly gpuClass?: { class: string };
   constructor() {
@@ -160,6 +149,7 @@ class KitRenderer {
     this.softwareAdapter = adapter === 2 ? "cpu" : undefined;
   }
   async compileAsync(scene: import("three").Scene, camera: Camera): Promise<void> {
+    this.syncShadows();
     if (!playerCompile(scene.handle.id, camera.handle.id)) throw new Error("TN_PLAYER_COMPILE");
   }
 }
