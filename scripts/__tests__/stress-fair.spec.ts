@@ -70,6 +70,19 @@ describe("stress-fair (PRD-770)", () => {
     expect(stub.now()).toBe(10_000 + 60_000 + 0);
   });
 
+  it("restarts the quiet hold for an external benchmark even at low load", async () => {
+    const stub = clock([2]);
+    const load = await waitQuiet({
+      ...stub,
+      holdMs: 10000,
+      check: () => {
+        if (stub.now() === 5000) throw new Error("oha running");
+      },
+    });
+    expect(load).toBe(2);
+    expect(stub.now()).toBe(20000);
+  });
+
   it("restarts the 60 s hold when the load spikes, and times out inside the lock", async () => {
     const spike = clock([3, 3, 3, 3, 3, 3, 13, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
     await waitQuiet({ ...spike, pollMs: 5000 });
@@ -355,7 +368,8 @@ describe("StressLab Extended matched blocks", () => {
         scaleSource: "pinned",
         drawingBufferWidth: 1280,
         drawingBufferHeight: 720,
-        targetFps: 0,
+        targetFps: 60,
+        targetSource: "display",
       })),
       report: { ...baseline, windows: 10, seconds: 50 },
     }));

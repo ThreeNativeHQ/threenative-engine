@@ -93,9 +93,12 @@ available. A qualification run must fail closed if one arm is missing, even when
 Pin the A/A observations before trying optimizations.
 
 **Measurement setup, 2026-12-11.** Engine `2916fd93bc`, sandbox `f2a76a0` with
-`display.maxFps: 0` and `renderer.resolutionScale: 1` pinned in the isolated copy.
+`renderer.resolutionScale: 1` pinned in the isolated copy. The first copy set
+`display.maxFps: 0`, which the sandbox quality policy rejected on startup. Discarded
+that build and restored the default target. The uncapped Chromium flags control
+presentation. The high tier and full drawing buffer stay pinned.
 Both Wasm variants and the production web build passed. Artifact SHA-256
-`ea4e1cb00216128299159429e71c1a1923ad0a75ff83d654d8e6fca8e77513b7`.
+`1d45a2e77ff0cc32b9d5485a152bfc35f92c22407a33470f11006f4c2bd37003`.
 Serve the shipped COOP and COEP headers. Without them the isolation worker reloaded
 the page on Iris, invalidating the script fingerprint. That block was rejected.
 The host probe rejected 18.8 unrelated CPU cores on RTX and a 99°C Iris sample with
@@ -103,7 +106,7 @@ The host probe rejected 18.8 unrelated CPU cores on RTX and a 99°C Iris sample 
 five-second process samples, flags two or more unrelated busy cores, 10% other GPU
 use, competing benchmarks and thermal limits. Intel RC6 residency bounds idle GPU
 activity. The desktop uses NVIDIA process utilization and the Ryzen temperature sensor.
-61 focused tests passed. No throughput result qualifies yet.
+62 focused tests passed, including quiet timer reset for competing work below load 12. No throughput result qualifies yet.
 
 Add `--qualify aa` to both baseline commands above, with unique tags per block.
 Read saved runs without measuring again using

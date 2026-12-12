@@ -9,18 +9,22 @@ const gt = "/sys/class/drm/card0/gt/gt0";
 export const rc6 = join(gt, "rc6_residency_ms");
 export const intelHost = existsSync(rc6) && !existsSync("/dev/nvidia0");
 
+function readStat(pid) {
+  try {
+    return read(`/proc/${pid}/stat`);
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes(error.code)) return undefined;
+    throw error;
+  }
+}
+
 function processes(group) {
   const own = new Set();
   const others = new Map();
   const competitors = [];
   for (const pid of readdirSync("/proc").filter((name) => /^\d+$/u.test(name))) {
-    let stat;
-    try {
-      stat = read(`/proc/${pid}/stat`);
-    } catch (error) {
-      if (["ENOENT", "ESRCH"].includes(error.code)) continue;
-      throw error;
-    }
+    const stat = readStat(pid);
+    if (!stat) continue;
     const name = stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")"));
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     if (fields[0] === "Z") continue;
@@ -31,7 +35,7 @@ function processes(group) {
         competitors.push(name);
     }
   }
-  if (!own.size) throw new Error("measurement browser exited");
+  if (group !== undefined && !own.size) throw new Error("measurement browser exited");
   return { own, others, competitors };
 }
 
@@ -155,4 +159,17 @@ function checkHostSample(sample, initialEvents) {
     throw new Error(`thermal limit: ${JSON.stringify(sample)}`);
   if (competitors?.length !== 0 || cpuCores >= 2 || gpuPercent >= 10)
     throw new Error(`competing workload: ${JSON.stringify(sample)}`);
+}
+
+// No browser exists during the quiet hold. Check all processes, including the
+// first observation, and compare subsequent throttle and usage deltas.
+export function quietHostCheck() {
+  const sample = hostSampler();
+  let previous;
+  return () => {
+    const current = sample();
+    const initial = previous?.thermalEvents ?? current.thermalEvents;
+    previous = current;
+    checkHostSample(current, initial);
+  };
 }

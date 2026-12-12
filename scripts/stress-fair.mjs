@@ -33,7 +33,7 @@ import {
   writeLedger,
 } from "./stress-loop.mjs";
 
-import { checkHostSamples, hostSampler, intelHost, rc6 } from "./stress-host.mjs";
+import { checkHostSamples, hostSampler, intelHost, quietHostCheck, rc6 } from "./stress-host.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = process.env.TN_STRESS_DIR ?? join(homedir(), ".cache/tmp-tn/stress-loop");
 const SLOT = process.env.TN_GPU_SLOT ?? join(homedir(), ".cache/tmp-tn/gpu-measure.owner");
@@ -84,6 +84,7 @@ export async function waitQuiet({
   wait = sleep,
   now = Date.now,
   quiet = QUIET_LOAD,
+  check,
   holdMs = 60_000,
   pollMs = 5000,
   timeoutMs = 20 * 60_000,
@@ -93,12 +94,19 @@ export async function waitQuiet({
   let quietSince;
   for (;;) {
     const load = read();
-    if (load < quiet) quietSince ??= now();
-    else quietSince = undefined;
+    if (load < quiet) {
+      try {
+        check?.();
+        quietSince ??= now();
+      } catch (error) {
+        log(error.message);
+        quietSince = undefined;
+      }
+    } else quietSince = undefined;
     if (quietSince !== undefined && now() - quietSince >= holdMs) return load;
     if (now() - start >= timeoutMs)
       throw new Error(
-        `host load stayed at or above ${quiet} (last ${load}) for ${Math.round(timeoutMs / 60_000)} min; lock released`,
+        `host failed quiet check below ${quiet} (last load ${load}) for ${Math.round(timeoutMs / 60_000)} min; lock released`,
       );
     log(`load ${load}, waiting for ${holdMs / 1000} s under ${quiet}`);
     await wait(pollMs);
@@ -552,7 +560,10 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group }
             name: holdout,
             viewport: "1280x720",
           });
-    if (!report?.metrics) throw new Error(`no __TN_STRESS__ report on ${arm.url}`);
+    if (!report?.metrics) {
+      const detail = await page.evaluate(() => document.body.innerText.slice(0, 300));
+      throw new Error(`no __TN_STRESS__ report on ${arm.url}: ${detail}`);
+    }
     if (pass === "uncapped") {
       const starts = await page.evaluate(() => globalThis.__TN_FRAME_STARTS__);
       report.metrics = {
@@ -583,7 +594,11 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group }
         ? {
             host,
             surfaces: await page.evaluate(() =>
-              globalThis.__TN_BUDGET__.map(({ surface, targetFps }) => ({ ...surface, targetFps })),
+              globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
+                ...surface,
+                targetFps,
+                targetSource,
+              })),
             ),
           }
         : {}),
@@ -677,7 +692,8 @@ function fixedSurface(surface) {
     surface.scaleSource === "pinned" &&
     surface.drawingBufferWidth === 1280 &&
     surface.drawingBufferHeight === 720 &&
-    surface.targetFps === 0
+    (surface.targetFps === 0 ||
+      (["display", "fallback"].includes(surface.targetSource) && surface.targetFps > 0))
   );
 }
 
@@ -972,6 +988,7 @@ async function measurePass(pass, options, order, { open, log }) {
         group,
         commit: arm.commit ?? options.commit,
       }).catch((error) => {
+        if (options.qualify) throw error;
         log(`${pass} ${arm.engine} ${arm.variant}: run failed, left out: ${error.message}`);
       });
       if (run === undefined) continue;
@@ -1057,7 +1074,11 @@ export async function runFair(argv, { ledgerPath }) {
     process.once(signal, () => cleanup().finally(() => process.exit(130)));
   try {
     log(`waiting for load < ${QUIET_LOAD} for 60 s`);
-    await waitQuiet({ timeoutMs: options.quietTimeoutMin * 60_000, log });
+    await waitQuiet({
+      timeoutMs: options.quietTimeoutMin * 60_000,
+      log,
+      check: options.qualify ? quietHostCheck() : undefined,
+    });
     mkdirSync(options.outDir, { recursive: true });
     const rows = [];
     for (const pass of options.passes)
