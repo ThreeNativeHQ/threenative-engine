@@ -330,6 +330,8 @@ const sky = uniform(new Color()).onRenderUpdate(() => new Color(0xff0000));
 tslUpdateReferences();
 if (density.value !== 0.4 || sky.value.g !== 0) throw new Error("missed uniform update");
 sun.shadow.bias = 0.005;
+sun.shadow.mapSize.set(1024,512);
+if(sun.shadow.mapSize.x!==1024 || sun.shadow.mapSize.y!==512)throw new Error("shadow map dimensions");
 tslUpdateReferences();
 traa(worldPass.getTextureNode(), worldPass.getTextureNode("depth"), worldPass.getTextureNode("velocity"), camera);
 renderOutput(saturation(vec4(normalWorld, 1), luminance(t)));

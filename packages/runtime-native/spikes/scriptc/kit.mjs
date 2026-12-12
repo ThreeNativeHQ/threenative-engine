@@ -25,6 +25,18 @@ function field(obj, key) {
 function stageScene(file) {
   const edits = [];
   for (const node of file.statements) {
+    // Only the production collector injects this global. The standalone player uses
+    // the actual adapter and any explicit tier supplied by the game.
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "setupPost") {
+      for (const statement of node.body?.statements ?? []) {
+        if (!ts.isVariableStatement(statement)) continue;
+        for (const declaration of statement.declarationList.declarations) {
+          const value = declaration.initializer;
+          if (value?.getText() === "(globalThis as ProfileGlobals).__THREENATIVE_PROFILE__?.hostedSoftware === true")
+            edits.push([value.getStart(), value.end, "false"]);
+        }
+      }
+    }
     // A record conversion snapshots fillAdmitted. Keep the kit's live getter on its class.
     if(ts.isInterfaceDeclaration(node) && node.name.text==="IBacklightControls"){
       const lighting=join(dirname(file.fileName),"materialLighting.ts");

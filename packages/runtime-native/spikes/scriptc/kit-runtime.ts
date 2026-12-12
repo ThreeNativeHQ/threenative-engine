@@ -1,7 +1,15 @@
+import { type IWorldEnvironmentOptions, qualityPreset } from "@threenative/core";
 import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import {
+  ACESFilmicToneMapping,
+  AgXToneMapping,
+  type DirectionalLight,
+  NeutralToneMapping,
+  NoToneMapping,
+} from "three";
 import {
   type Camera,
   FloatType,
@@ -145,7 +153,76 @@ declare function playerReadTarget(
   height: number,
   out: Uint8Array,
 ): number;
+declare function playerOutput(mapping: number, exposure: number): number;
+export type OutputRenderer = KitRenderer;
+
+// Direct output follows WorldEnvironment.apply when there are no node passes.
+export class WorldEnvironment {
+  constructor(private readonly options: IWorldEnvironmentOptions = {}) {}
+  apply(
+    renderer: KitRenderer,
+    _scene: import("three").Scene,
+    _camera: Camera,
+    _target: { godraysLight?: DirectionalLight } = {},
+  ) {
+    const o = this.options;
+    const preset = qualityPreset(
+      o.renderChainTier === "low" ? "low" : o.renderChainTier === "medium" ? "medium" : "high",
+    );
+    if (o.autoExposureEnabled ?? preset.autoExposureEnabled)
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED autoExposure");
+    if (o.localExposureEnabled ?? preset.localExposureEnabled)
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED localExposure");
+    if (o.bloomEnabled ?? preset.bloomEnabled) throw new Error("TN_NATIVE_POST_UNSUPPORTED bloom");
+    if (
+      (o.vignetteAmount ?? preset.vignetteAmount ?? 0) > 0 ||
+      (o.gtaoEnabled ?? preset.gtaoEnabled) ||
+      (o.finalGatherMethod ?? preset.finalGatherMethod) !== "none" ||
+      o.ssgiEnabled ||
+      (o.ssrEnabled ?? preset.ssrEnabled ?? true) ||
+      o.godraysEnabled ||
+      o.sharpenEnabled ||
+      o.motionBlurEnabled ||
+      o.temporalAA ||
+      o.authoredStageNames?.length
+    )
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
+    const mode = o.tonemapMode ?? preset.tonemapMode ?? "filmic";
+    if (mode === "filmic")
+      console.warn(
+        'TN_TONEMAP {"requested":"filmic","applied":"aces","reason":"renderer:no-node-library"}',
+      );
+    const mapping =
+      mode === "aces" || mode === "filmic"
+        ? ACESFilmicToneMapping
+        : mode === "neutral"
+          ? NeutralToneMapping
+          : mode === "agx"
+            ? AgXToneMapping
+            : mode === "none"
+              ? NoToneMapping
+              : -1;
+    const previous = renderer.raw.toneMapping;
+    const exposure = renderer.raw.toneMappingExposure;
+    renderer.output(mapping, o.exposure ?? preset.exposure ?? 1);
+    console.info("TN_WORLD_ENVIRONMENT direct");
+    let active = true;
+    return {
+      stages: [] as string[],
+      dropped: [] as { name: string; reason: string }[],
+      dispose: () => {
+        if (active) renderer.output(previous, exposure);
+        active = false;
+      },
+    };
+  }
+}
 class KitRenderer {
+  output(mapping: number, exposure: number): void {
+    if (!playerOutput(mapping, exposure)) throw new Error("TN_NATIVE_OUTPUT");
+    this.raw.toneMapping = mapping;
+    this.raw.toneMappingExposure = exposure;
+  }
   renderTarget(target: RenderTarget, root: Object3D, camera: Camera): void {
     this.syncShadows();
     root.updateMatrixWorld();
@@ -182,7 +259,7 @@ class KitRenderer {
     return pixels;
   }
   readonly kind = "webgpu";
-  readonly raw = { shadowMap: { enabled: false, type: 1 } };
+  readonly raw = { toneMapping: 0, toneMappingExposure: 1, shadowMap: { enabled: false, type: 1 } };
   private appliedShadows = 0;
   syncShadows(): void {
     const { enabled, type } = this.raw.shadowMap;

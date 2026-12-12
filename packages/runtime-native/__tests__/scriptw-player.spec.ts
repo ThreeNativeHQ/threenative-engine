@@ -364,7 +364,8 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         join(out, "src/scenes/Play.ts"),
         `
-import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
+import {setupPost} from "../render/postprocessing.js";
+import {Scene, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
 import {vec4,vec2,texture} from "three/tsl";
@@ -390,6 +391,13 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
+  const direct=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,exposure:1.5,tonemapMode:"aces"});
+  const applied=direct.apply(ctx.renderer,ctx.scene,ctx.camera);
+  if(ctx.renderer.raw.toneMappingExposure!==1.5 || ctx.renderer.raw.toneMapping!==4)throw new Error("missing output state");
+  let refused=false;
+  try{setupPost(ctx.renderer,ctx.scene,ctx.camera,{tier:"low"});}catch{refused=true;}
+  if(!refused)throw new Error("missing live passes must fail");
+  applied.dispose();
   const first=new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
   const target=new RenderTarget(2,2,{type:FloatType,depthBuffer:false});
   const pass=new NodeMaterial();

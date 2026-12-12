@@ -188,3 +188,15 @@ extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double came
     std::fprintf(stderr, "TN_NATIVE_RENDER_TARGET: %s\n", error.what());
     return 0;
 }
+
+extern "C" uint32_t playerOutput(double mapping, double exposure) try {
+    std::string refusal;
+    const auto state = outputStateOf(mapping, exposure, "srgb", refusal);
+    if (!state)
+        throw std::runtime_error(refusal);
+    playerRenderer().renderer.setOutput(*state);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_OUTPUT: %s\n", error.what());
+    return 0;
+}

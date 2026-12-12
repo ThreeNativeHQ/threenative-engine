@@ -429,6 +429,22 @@ void registerAmbientLight(ClassBinding& b) {
     registerLightBase(b);
 }
 
+template <typename Size>
+void shadowMapSize(ClassBinding& b, const std::string& prefix, Size sizeOf) {
+    for (const char* axis : {"x", "y", "width", "height"}) {
+        const bool first = axis[0] == 'x' || axis[0] == 'w';
+        const std::string path = prefix + axis;
+        b.getters[path] = [first, sizeOf](void* self) {
+            const Vector2& size = sizeOf(self);
+            return Value::of(first ? size.x : size.y);
+        };
+        b.setters[path] = [first, sizeOf](void* self, const Value& v) {
+            Vector2& size = sizeOf(self);
+            (first ? size.x : size.y) = tn::binding::number(v);
+        };
+    }
+}
+
 // `light.shadow` by path: its numbers, the map size and the shadow camera's own numbers, which the
 // renderer re-projects every frame it draws the map (the spot camera's fov, aspect and far are
 // SpotLightShadow.updateMatrices' to set, so only near and far are bound there).
@@ -447,18 +463,7 @@ void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const 
              {"bias", &LightShadow::bias}, {"normalBias", &LightShadow::normalBias}, {"radius", &LightShadow::radius},
              {"intensity", &LightShadow::intensity}, {"focus", &LightShadow::focus}})
         number(std::string("shadow.") + name, field);
-    for (const char* axis : {"x", "y", "width", "height"}) {
-        const bool first = axis[0] == 'x' || axis[0] == 'w';
-        const std::string path = std::string("shadow.mapSize.") + axis;
-        b.getters[path] = [first](void* self) {
-            const Vector2& size = as<L>(self)->shadow.mapSize;
-            return Value::of(first ? size.x : size.y);
-        };
-        b.setters[path] = [first](void* self, const Value& v) {
-            Vector2& size = as<L>(self)->shadow.mapSize;
-            (first ? size.x : size.y) = tn::binding::number(v);
-        };
-    }
+    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return as<L>(self)->shadow.mapSize; });
     for (std::size_t i = 0; i < cameraNames.size(); ++i) {
         const std::string path = std::string("shadow.camera.") + cameraNames[i];
         double C::*field = cameraFields[i];
@@ -663,6 +668,7 @@ void registerLightShadow(ClassBinding& b, bool spot) {
         b.getters[name] = [field](void* self) { return Value::of(as<LightShadow>(self)->*field); };
         b.setters[name] = [field](void* self, const Value& v) { as<LightShadow>(self)->*field = number(v); };
     }
+    shadowMapSize(b, "mapSize.", [](void* self) -> Vector2& { return as<LightShadow>(self)->mapSize; });
     fixedMember(b, "mapSize", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->mapSize, "Vector2");
     });

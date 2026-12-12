@@ -8,7 +8,7 @@ import {buildPhysics,physicsEntry} from "./physics.mjs";
 import {buildRenderer} from "./render.mjs";
 
 // Keep the renderer implementation out of the player when importing its public option types.
-function coreEntry(out,packages) {
+function coreEntry(out,packages,typed) {
  if(process.platform!=="linux") throw new Error("Scriptw player requires the Linux headless host");
  const source=(name)=> {
   const path=join(packages,"core/src",`${name}.ts`);
@@ -131,7 +131,7 @@ function coreEntry(out,packages) {
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
   `export interface IWorldEnvironmentOptions { ${fields.join("\n")} }`,
-  'export type { OutputRenderer, ChainStage } from "core-types";',
+  typed ? 'export type { ChainStage } from "core-types";' : 'export type { OutputRenderer, ChainStage } from "core-types";',
   ...[...platform,...types,...settings,...quality].map(s=>s.getText()),
  ].join("\n"));
  return path;
@@ -146,7 +146,7 @@ export function playerEntry(out,sourceGame,ffi,frames){
  const game=kit.game;
  const addons=join(packages,"three-native/src/addons");
  const paths={
-  "@threenative/core":[coreEntry(out,packages)],
+  "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
   "player-context":[join(packages,"core/src/scriptw.ts")],
