@@ -30,10 +30,11 @@ async function enterScene(
   ctx: ICtx,
   current: Scene | null,
   phase: IAfterPhysicsPhase,
+  once = false,
 ): Promise<Scene> {
   let active = current;
   let transitions = 0;
-  while (ctx.next !== "") {
+  while (ctx.next !== "" && !(once && active !== current)) {
     if (++transitions > game.scenes.length) throw new Error("TN_PLAYER_TRANSITION_CYCLE");
     if (active !== null) {
       active.frame = undefined;
@@ -137,7 +138,9 @@ export async function runGame(
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
-    active = await enterScene(game, ctx, active, phase);
+    // Playtest.describe() settles once the start scene has entered. A start scene that only
+    // redirects settles before the next scene loads, as on V8, where that load is asynchronous.
+    if (settle === 0 || active === null) active = await enterScene(game, ctx, active, phase, settle > 0);
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
     // simulation ticks. Only then do render-only warmup and the scripted input begin.
     if (settle > 0 || frame > warmup) {

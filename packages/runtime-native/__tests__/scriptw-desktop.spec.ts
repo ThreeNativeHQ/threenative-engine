@@ -104,6 +104,18 @@ it("snapshots an Object3D entity with the transform fields V8's engine autoField
   ]);
 });
 
+it("settles on a redirecting start scene before the next scene loads, as V8 does", () => {
+  // Racing starts in Boot, which only calls goto("race"): V8 spent its 60 settle ticks on Boot.
+  const lifecycle = readFileSync(
+    resolve(import.meta.dirname, "../spikes/scriptc/lifecycle.ts"),
+    "utf8",
+  );
+  expect(lifecycle).toContain('while (ctx.next !== "" && !(once && active !== current))');
+  expect(lifecycle).toContain(
+    "if (settle === 0 || active === null) active = await enterScene(game, ctx, active, phase, settle > 0);",
+  );
+});
+
 it("mirrors the children of a natively cloned Object3D", () => {
   // Collectathon clones each walker model: without the mirror a traversal saw 236 of V8's 440 nodes.
   const parts = readFileSync(resolve(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");
