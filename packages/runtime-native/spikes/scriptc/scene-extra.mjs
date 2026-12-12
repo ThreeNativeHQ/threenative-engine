@@ -278,7 +278,7 @@ function stageMeshBaseTraversal(file,edits) {
     (retyped && ["ownMaterial","this.#bodyMeshes.push"].includes(callee));
   let based=false;
   function stageCallback(body) {
-    const casts=[], tests=[], root=new Map(), ranges=new Map(), escaped=new Set();
+    const casts=[]; const tests=[]; const root=new Map(); const ranges=new Map(); const escaped=new Set();
     body.statements.forEach((statement,i)=>{
       const next=body.statements[i+1];
       const d=ts.isVariableStatement(statement) && statement.declarationList.declarations.length===1 &&
@@ -286,7 +286,7 @@ function stageMeshBaseTraversal(file,edits) {
       const init=d?.initializer;
       if (!init || !ts.isAsExpression(init) || init.type.getText()!=="Mesh" || !ts.isIdentifier(init.expression) ||
           !ts.isIdentifier(d.name) || !next || !ts.isIfStatement(next)) return;
-      const name=d.name.text, c=next.expression;
+      const name=d.name.text; const c=next.expression;
       const exits=isTrue(c,ts.SyntaxKind.ExclamationEqualsEqualsToken) && ts.isReturnStatement(next.thenStatement);
       if ((!exits && !isTrue(c,ts.SyntaxKind.EqualsEqualsEqualsToken)) || c.left.expression.text!==name) return;
       casts.push({name,init,c,exits});
@@ -328,7 +328,7 @@ function stageMeshBaseTraversal(file,edits) {
     (function rename(node) {
       if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && root.has(node.expression.text) &&
           ["material","geometry"].includes(node.name.text)) {
-        const name=node.expression.text, range=ranges.get(name);
+        const name=node.expression.text; const range=ranges.get(name);
         const slot=node.name.text+(base(name) ? MESH_SLOT : "");
         // A child that is not a mesh has no material, which JavaScript reads as undefined.
         if (range && (node.getStart()<range[0] || node.end>range[1])) {
@@ -357,7 +357,7 @@ function stageMeshBaseTraversal(file,edits) {
   edits.push([0,0,MESH_BASE_IMPORT+"\n"]);
   // A soldier's body list holds the SkinnedMesh children its traversal found.
   const swapAll=(from,to,find,replace,[type,retyped]=["",""])=>{
-    const a=file.text.indexOf(from), b=file.text.indexOf(to,a);
+    const a=file.text.indexOf(from); const b=file.text.indexOf(to,a);
     if (a>=0 && b>a) edits.push([a,b,file.text.slice(a,b).replaceAll(find,replace).replace(type,retyped)]);
   };
   if (retyped) {
