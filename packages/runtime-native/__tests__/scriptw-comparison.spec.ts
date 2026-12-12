@@ -7,7 +7,7 @@ import { compareCheckpoints } from "../spikes/scriptc/comparison.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as captures from "../spikes/scriptc/replay-captures.mjs";
 // @ts-expect-error The spike has no declarations.
-import { captureReplay } from "../spikes/scriptc/replay-desktop.mjs";
+import { captureReplay, gameplayAssertions, unjudged } from "../spikes/scriptc/replay-desktop.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as native from "../spikes/scriptc/replay-player.mjs";
 // @ts-expect-error The spike has no declarations.
@@ -173,6 +173,16 @@ it("records component, scale, bounds, and visibility differences", () => {
   player.bounds = { x: 0, y: 0, width: 1, height: Number.NaN };
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/bounds/);
 });
+it("accepts single-precision projection noise in bounds but not a shifted box", () => {
+  const { v8, scriptw, last } = pair();
+  // Action RPG frame 60: native float32 world matrices moved the player box by 4e-5 px.
+  last.poses.player.bounds.height += 4e-5;
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(true);
+  last.poses.player.bounds.y -= 0.01;
+  expect(compareCheckpoints(v8, scriptw).differences.map((d: { path: string }) => d.path)).toEqual([
+    "poses.player.bounds.y",
+  ]);
+});
 it("only claims scene and camera orientation when observed", () => {
   const { v8, scriptw, last } = pair();
   const initial = compareCheckpoints(v8, scriptw);
@@ -309,4 +319,32 @@ it("relaunches both arms twice without timing and reports drift against the orig
     vi.restoreAllMocks();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("judges replay parity on gameplay assertions and the fields V8 observes", () => {
+  const row = (id: string, pass: boolean) => ({ id, pass });
+  // A loaded shared host misses the frame budget; that belongs to the timed comparison.
+  expect(
+    gameplayAssertions({
+      assertionResults: [row("performance.maxFrameMsP95", false), row("diagnostics", true)],
+    }),
+  ).toBe(true);
+  expect(
+    gameplayAssertions({
+      assertionResults: [row("performance.maxDrawCalls", false), row("diagnostics", true)],
+    }),
+  ).toBe(false);
+  expect(() => gameplayAssertions({ assertionResults: [row("performance.minFps", true)] })).toThrow(
+    "TN_REPLAY_ASSERTIONS",
+  );
+  expect(
+    unjudged([
+      "HUD pixels",
+      "physics body internals",
+      "event order and payload",
+      "scene.name",
+      "camera.roll",
+      "poses.extra",
+    ]),
+  ).toEqual(["camera.roll", "poses.extra"]);
 });

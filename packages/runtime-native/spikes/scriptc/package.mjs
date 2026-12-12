@@ -33,12 +33,13 @@ export async function packageHud(sourceGame) {
       if(!existsSync(join(root,"src/ui/GameUi.tsx"))||!existsSync(join(root,"src/ui/Hud.tsx")))
         throw new Error("TN_HUD_UNSUPPORTED separate native UI");
       const {stageHud}=await import("./hud.mjs");
-      return (out,game)=>stageHud(out,game,true);
+      // V8 loads no web view for a native renderer, so its UI never announces ready.
+      return (out,game)=>({...stageHud(out,game,true),web:false});
     }
     return undefined;
   }
   const {stageHud}=await import("./hud.mjs");
-  return (out,game)=>stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx")));
+  return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))),web:true});
 }
 
 export async function packagePlayer(out, sourceGame, binary, hud) {

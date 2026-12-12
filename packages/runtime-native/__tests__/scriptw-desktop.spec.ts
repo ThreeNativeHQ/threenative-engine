@@ -160,7 +160,11 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
       await createProject({ target, template, install: false });
       const hud = packageHud(join(target, "src/game.ts"));
       if (template === "minimal") expect(await hud).toBeUndefined();
-      else expect(typeof (await hud)).toBe("function");
+      // Only a web UI announces ready to the game, as V8's web view does while loading.
+      else {
+        const staged = mkdtempSync(join(out, "hud-"));
+        expect((await hud)(staged, join(target, "src/game.ts")).web).toBe(template !== "rts");
+      }
     }
   } finally {
     rmSync(out, { recursive: true, force: true });

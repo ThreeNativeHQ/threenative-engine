@@ -155,6 +155,9 @@ function compareRotation(path, a, b, compare) {
   );
 }
 
+// Native world matrices are single precision; V8 three composes them in doubles.
+// Projected boxes agree to about 4e-5 px. A thousandth of a pixel stays far below any visible change.
+const boundsPixels = 1e-3;
 function compareBounds(path, a, b, record) {
   for (const box of [a, b]) {
     if (box === undefined) continue;
@@ -166,7 +169,10 @@ function compareBounds(path, a, b, record) {
       path,
     );
   }
-  compareState(a, b, path, record);
+  if (a && b) {
+    for (const key of ["x", "y", "width", "height"])
+      if (Math.abs(a[key] - b[key]) > boundsPixels) record(`${path}.${key}`, a[key], b[key]);
+  } else compareState(a, b, path, record);
 }
 
 function compareComponents(a, b, record, uncompared) {

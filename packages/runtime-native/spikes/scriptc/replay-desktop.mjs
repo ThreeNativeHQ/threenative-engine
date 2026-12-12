@@ -16,6 +16,18 @@ export function packageRecords(manifest,pin){
   return new Map(manifest.records.map(r=>[r.name,r]));
 }
 
+// Frame time on a shared host belongs to the timed comparison, not to replay parity.
+const timing=new Set(["performance.maxFrameMsP95","performance.minFps","performance.maxFrameSpikeRatio"]);
+export function gameplayAssertions(report){
+  const rows=report?.assertionResults;
+  if(!Array.isArray(rows)||!rows.some(r=>!timing.has(r.id)))throw new Error("TN_REPLAY_ASSERTIONS");
+  return rows.every(r=>r.pass===true||timing.has(r.id));
+}
+// The visual judge reads the HUD pixels. V8 observes neither the scene name nor
+// physics internals and event payloads, which the comparison reports as counts.
+const judged=new Set(["render passes","HUD pixels","physics body internals","event order and payload","scene.name"]);
+export const unjudged=fields=>fields.filter(field=>!judged.has(field));
+
 // The judge gets two new processes per arm. No screenshot hold contributes
 // to the pass trace, scenario timing assertions or benchmark.
 export async function captureReplay({dir,project,out,plan,sha256,player,env,captures,control}){
@@ -71,7 +83,7 @@ export async function replayDesktop({out,suite,pin,lab}){
         const control=await replayV8({project,out:work,plan,player,env});
         players[id]={launcher:control.launcher,resources:hash(dirname(control.launcher))};
         row.v8=control.sha256;
-        row.assertions=control.report.pass;
+        row.assertions=gameplayAssertions(control.report);
         outcome.frames=plan.checkpoints.map(c=>c.frame);
         outcome.inputs={v8:control.checkpoints,scriptw:native.checkpoints,passes:[control.passes,native.passes],report:control.report};
         row.captures=join(captureRoot,id);
@@ -90,7 +102,7 @@ export async function replayDesktop({out,suite,pin,lab}){
           result.pass=false;
           row.differences.push({path:"render passes",v8:a.filter(x=>!b.includes(x)),scriptw:b.filter(x=>!a.includes(x))});
         }
-        row.uncompared=result.uncompared.filter(field=>field!=="render passes");
+        row.uncompared=unjudged(result.uncompared);
         if(row.captureDrift.length||!result.pass||!result.changed||!row.assertions||row.uncompared.length)
           throw new Error("TN_REPLAY_INCOMPLETE_PARITY");
         passed++;
