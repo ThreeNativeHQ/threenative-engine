@@ -45,7 +45,12 @@ export function buildRenderer(out, hud=false, audio=false) {
     const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
     fn("playerAudioDecode",["bytes"],"u32");
     fn("playerAudioBus",[],"u32");
-    fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool"],"u32");
+    fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool","f64","bool","f64","f64"],"u32");
+    fn("playerAudioTime",[],"f64");
+    fn("playerAudioDuration",["u32"],"f64");
+    fn("playerAudioTarget",["u32","f64","f64","f64"]);
+    fn("playerAudioPosition",["u32","f64","f64","f64"]);
+    fn("playerAudioListener",Array(9).fill("f64"));
     fn("playerAudioLevel",["u32","f64","f64"]);
     fn("playerAudioGain",["u32","f64","f64"]);
     fn("playerAudioCompress",["u32",...Array(5).fill("f64")]);

@@ -47,7 +47,12 @@ async function enterScene(
     active = createScene(game, name);
     if (active === null) throw new Error(`TN_PLAYER_SCENE ${name}`);
     ctx.scene = new World();
-    await active.load(ctx);
+    sceneLoading(true);
+    try {
+      await active.load(ctx);
+    } finally {
+      sceneLoading(false);
+    }
     active.frame = active.enter(ctx);
     if (!ctx.next) ctx.sceneLoad.progress = 1;
   }
@@ -177,6 +182,7 @@ export async function runGame(
     const presented = playerPresent();
     if (presented === 3) break;
     if (!presented) throw new Error("TN_PLAYER_PRESENT");
+    flushAnimationFrames(playerClock() * 1000);
     ctx.startup.presented();
     // Run startup callbacks while the first scene and its physics world are still live.
     if (frame === 1) {

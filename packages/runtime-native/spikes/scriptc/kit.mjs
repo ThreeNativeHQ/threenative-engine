@@ -8,6 +8,7 @@ import ts from "typescript";
 import {stageSnowSurface} from "./world.mjs";
 import { stageFlight } from "./flight.mjs";
 import { stageSceneExtras } from "./scene-extra.mjs";
+import { MIDWAY_USER_DATA, midwayUserDataUsed, stageMidway } from "./midway.mjs";
 
 function parse(path) {
   return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
@@ -169,6 +170,11 @@ function assetBuilders(entry, packages) {
             !layouts.get(declarationOf(h.types[0].expression))?.includes(s)) continue;
         edits.push([h.getStart(),h.end,""]);
         if (!s.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)) edits.push([s.getStart(),s.getStart(),"export "]);
+        // An optional interface method the class omits stays readable on the class union.
+        const own = new Set(s.members.map(m=>m.name?.getText()));
+        const absent = declarationOf(h.types[0].expression).members.filter(m=>ts.isMethodSignature(m) && m.questionToken && !own.has(m.name.getText()))
+          .map(m=>`\n  readonly ${m.name.getText()}?: (${m.parameters.map(p=>p.getText()).join(", ")}) => ${m.type?.getText() ?? "void"} = undefined;`);
+        if (absent.length) edits.push([s.members.pos,s.members.pos,absent.join("")]);
       }
     }
     const projections = new Set();
@@ -461,6 +467,7 @@ function stageScene(file, assets) {
   stageFlight(file,edits);
   stageSnowSurface(file,edits);
   stageSceneExtras(file,edits);
+  stageMidway(file,edits);
   if (file.fileName.endsWith("/render/army.ts")) {
     const declaration=file.text.indexOf("let camera: Camera;");
     const quad=file.text.indexOf("const quad =");
@@ -737,6 +744,13 @@ export function nativeKit(out, entry, packages, lifecycle) {
       }
       code='import type {Audio,AudioBuffer} from "player-audio";\n'+edit(code,imports);
     }
+    // Web Audio's ambient AudioBuffer and AudioParam types name the player's audio classes.
+    const ambient=["AudioBuffer","AudioParam"].filter(name=>new RegExp(`\\b${name}\\b`).test(code) &&
+      !new RegExp(`(?:import[^;]*[{,\\s]${name}\\b[^;]*from|(?:class|interface|type)\\s+${name}\\b)`).test(code));
+    if(ambient.length){
+      audio=true;
+      code=`import type {${ambient.join(",")}} from "player-audio";\n`+code;
+    }
     if(/\.(?:after|tween)\s*\(/u.test(code))timers=true;
     writeFileSync(target,lowerSnow(file,stagePost(file,code,adaptiveTier)));
     for (const item of file.statements) {
@@ -751,6 +765,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
     }
   }
   stage(game);
+  if (midwayUserDataUsed()) writeFileSync(join(dest, "midway-user-data.ts"), MIDWAY_USER_DATA);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
   const context = join(out,"context.ts");
   const sound = audio ? `
@@ -859,7 +874,7 @@ export class NativePicker {
       pointer?'import {NativePicker, PointerEvents3D} from "./pointer.js";':"",
       ...configTypes.statements.filter(s=>["IPerspectiveCameraConfig","IOrthogonalCameraConfig","CameraConfig"].includes(s.name?.text)).map(s=>s.getText()),
       ...camera.statements.filter(s=>["positiveCameraValue","validateCameraConfig","createCamera"].includes(s.name?.text)).map(s=>s.getText()),
-      audio?'export {AudioBus} from "player-audio"; import {playerAudioClose,playerAudioPaused} from "player-audio";':"",
+      audio?'export {AudioBus} from "player-audio"; import {playerAudioClose,playerAudioPaused,updateAudio} from "player-audio";':"",
       `const PLAYER_RAPIER = ${JSON.stringify(rapier)};`,
       ...wire.statements.filter(s=>["IReplayRecording","IReplayRecordingSample","ReplayPointer"].includes(s.name?.text)).map(s=>s.getText()),
       ...replay.statements.filter(s=>["Pointer","sameKeys","samePointer","IReplayOptions"].includes(s.name?.text)).map(s=>s.getText()),
@@ -905,6 +920,7 @@ export class NativePicker {
           .replace("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
           .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
           .replace("ctx.scene.updateMatrixWorld();","ctx.autoBatch?.update(ctx.time); $&")
+          .replace("ctx.scene.updateMatrixWorld();", audio?"$& updateAudio();":"$&")
           .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
           .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);","tslUpdateReferences(ctx.camera,ctx.scene,frame+waited,ctx.renderer.quadRenderer);")
           .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")

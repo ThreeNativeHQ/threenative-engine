@@ -9,6 +9,7 @@ struct Voice {
     std::unique_ptr<GainNode> gain;
     std::unique_ptr<AudioBufferSourceNode> source;
     std::unique_ptr<BiquadFilterNode> filter;
+    std::unique_ptr<PannerNode> panner;
     double rate;
     bool paused;
 };
@@ -66,14 +67,27 @@ extern "C" uint32_t playerAudioDecode(const uint8_t* bytes, size_t size) {
     m.buffers.emplace(++m.next, std::move(buffer));
     return m.next;
 }
-extern "C" uint32_t playerAudioPlay(uint32_t bus, uint32_t buffer, bool loop, double volume, double rate, double lowpass, bool paused) {
+extern "C" uint32_t playerAudioPlay(uint32_t bus, uint32_t buffer, bool loop, double volume, double rate, double lowpass, bool paused,
+                                    double fade, bool positional, double refDistance, double rolloff) {
     auto& m = mixer();
     if (!m.buses.contains(bus) || !m.buffers.contains(buffer)) return 0;
     m.collect();
-    Voice v{bus, m.context.createGain(), m.context.createBufferSource(), nullptr, rate, paused};
-    v.gain->gain().setValue(volume);
-    if (m.compressors.contains(bus)) v.gain->connect(m.compressors.at(bus).get());
-    else v.gain->connect(m.buses.at(bus).get());
+    Voice v{bus, m.context.createGain(), m.context.createBufferSource(), nullptr, nullptr, rate, paused};
+    // As core's AudioBus: a fade ramps the voice in from silence, otherwise it starts at volume.
+    if (fade > 0) {
+        const auto now = m.context.currentTime();
+        v.gain->gain().setValueAtTime(0, now);
+        v.gain->gain().linearRampToValueAtTime(volume, now + fade);
+    } else v.gain->gain().setValue(volume);
+    AudioNode* out = m.compressors.contains(bus) ? static_cast<AudioNode*>(m.compressors.at(bus).get()) : m.buses.at(bus).get();
+    if (positional) {
+        // three's PositionalAudio: gain into a panner, inverse distance model.
+        v.panner = m.context.createPanner();
+        v.panner->setRefDistance(static_cast<float>(refDistance));
+        v.panner->setRolloffFactor(static_cast<float>(rolloff));
+        v.panner->connect(out);
+        v.gain->connect(v.panner.get());
+    } else v.gain->connect(out);
     if (lowpass > 0 && lowpass < 20000) {
         v.filter = m.context.createBiquadFilter();
         v.filter->frequency().setValue(lowpass);
@@ -91,6 +105,28 @@ extern "C" void playerAudioGain(uint32_t voice, double volume, double tau) {
     auto& m = mixer();
     if (auto v = m.voices.find(voice); v != m.voices.end())
         v->second.gain->gain().setTargetAtTime(volume, m.context.currentTime(), tau);
+}
+extern "C" double playerAudioDuration(uint32_t buffer) {
+    auto& m = mixer();
+    auto found = m.buffers.find(buffer);
+    return found == m.buffers.end() ? -1 : found->second->duration();
+}
+extern "C" double playerAudioTime() { return mixer().context.currentTime(); }
+extern "C" void playerAudioTarget(uint32_t voice, double value, double start, double tau) {
+    auto& m = mixer();
+    if (auto v = m.voices.find(voice); v != m.voices.end())
+        v->second.gain->gain().setTargetAtTime(value, start, tau);
+}
+extern "C" void playerAudioPosition(uint32_t voice, double x, double y, double z) {
+    auto& m = mixer();
+    if (auto v = m.voices.find(voice); v != m.voices.end() && v->second.panner)
+        v->second.panner->setPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+}
+extern "C" void playerAudioListener(double x, double y, double z, double fx, double fy, double fz, double ux, double uy, double uz) {
+    auto& c = mixer().context;
+    c.setListenerPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    c.setListenerOrientation(static_cast<float>(fx), static_cast<float>(fy), static_cast<float>(fz),
+                             static_cast<float>(ux), static_cast<float>(uy), static_cast<float>(uz));
 }
 extern "C" void playerAudioRate(uint32_t voice, double rate) {
     auto& m = mixer();

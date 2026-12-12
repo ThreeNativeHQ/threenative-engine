@@ -13,7 +13,7 @@ export function stageWater(out,source) {
  if(!validation.includes("const minSize"))throw new Error("Missing native WaterSurface3D setup");
  writeFileSync(join(out,"water.ts"),[
   'import {type Camera, Object3D, PerspectiveCamera, Quaternion, Vector3} from "three";',
-  'import {clamp,screenUV,vec2,reflectorNode} from "three/tsl";',
+  'import {cameraFar,cameraNear,clamp,float,linearDepth,reflectorNode,screenUV,select,vec2,viewportDepthTexture,viewportLinearDepth,viewportSharedTexture} from "three/tsl";',
   'import type {TslNode} from "three/webgpu";',
   ...water.filter(s=>["IWaterReflectionOptions","IWaterSurfaceOptions","UP","FORWARD","FACING_UP","finite"].includes(s.name?.text??s.declarationList?.declarations[0].name.text)).map(s=>s.getText()),
   `export class WaterSurface3D {
@@ -38,6 +38,7 @@ export function stageWater(out,source) {
    if(automatic||refreshInterval>1)console.info("TN_WATER_REFLECTION_NATIVE interval "+refreshInterval+" minimum "+(automatic?minSize:0));
   }
   reflectionCameraFor(_camera:Camera):Camera|undefined{return this.#reflector===undefined?undefined:this.#camera;}
+  ${["refractionAt","thicknessAt"].map(member).join("\n").replaceAll(/ as unknown as Node<"\w+">/g,"").replaceAll(/Node<"\w+">/g,"TslNode")}
   ${member("reflectionAt").replaceAll(/Node<"vec[23]">/g,"TslNode").replaceAll(" as unknown as TslNode","").replace("screenUV.flipX()","vec2(screenUV.x.oneMinus(),screenUV.y)")}
   }`
  ].join("\n"));

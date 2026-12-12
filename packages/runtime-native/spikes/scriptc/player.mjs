@@ -346,8 +346,8 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  writeFileSync(join(out,"wave-field.ts"),waves);
  const world=source("look/world-environment");
  const options=world.find(s=>s.name?.text==="IWorldEnvironmentOptions");
- // Callback graphs and mapped grading types have no static layout in Scriptw 0.5.1.
- const unsupported=new Set(["authoredStages","colorGrade","filmicCurve","giVisualize"]);
+ // Callback graphs have no static layout in Scriptw 0.5.1. Typed kits name the grade fields (filmic.mjs).
+ const unsupported=new Set(["authoredStages",...(typed?[]:["colorGrade"]),"filmicCurve","giVisualize"]);
  const fields=options.members.filter(m=>!unsupported.has(m.name.text)).map(m=>m.getText());
  // The fixed surface can build a final, scene-linear stage after the built-in graph.
  fields.push("readonly authoredStages?: () => readonly {readonly name: string;after?:string;before?:string;afterOutputTransform?:boolean;build?:(input:unknown,context:{tier:ChainTier})=>unknown;dispose?:()=>void}[];");
@@ -356,7 +356,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  const path=join(out,"core.ts");
  writeFileSync(path,[
   'export * from "player-lifecycle";',
-  typed?'export * from "./tracers.js";export {softCircleDataTexture} from "./particles.js";':"",
+  typed?'export * from "./tracers.js";export {softCircleDataTexture} from "./particles.js";import type {ColorGradeOptions} from "./filmic.js";':"",
   tileFields?'export * from "./grass-field.js"; export * from "./scatter-field.js";':"",
   'export * from "player-random";',
   'export * from "player-flight";',
@@ -364,6 +364,8 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   'export * from "player-shake";',
   'export * from "./pose.js";',
   'export { WaveField } from "./wave-field.js";',
+  'export { RippleField, type IRippleFieldFlow, type IRippleFieldOptions } from "player-ripple";',
+  'export { onLaunchFailure, type ILaunchFailure } from "player-launch";',
   'export * from "player-instances";',
   'export * from "./streaming.js";',
   'export { SpringArm3D, type SpringArmProbe, FollowCamera3D } from "player-arm";',
@@ -471,6 +473,9 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
  writeFileSync(join(out,"hdr.ts"),readFileSync(hdr,"utf8")
   .replace('"./data-utils.js"',JSON.stringify(join(packages,"three-native/src/addons/data-utils.js")))
   .replace("const end = bytes.indexOf(0x0a, pos);","let end = pos;\n    while (end < bytes.length && bytes[end] !== 0x0a) end++;\n    if (end === bytes.length) end = -1;"));
+ // The player has no Web Storage. Keep the option's two-method shape for callers that pass one.
+ writeFileSync(join(out,"launch.ts"),readFileSync(join(packages,"core/src/launch-diagnostics.ts"),"utf8")
+  .replaceAll('Pick<Storage, "getItem" | "setItem">',"{ getItem(key: string): string | null; setItem(key: string, value: string): void }"));
  writeFileSync(join(out,"hdr-loader.ts"),`import {Assets} from "player-context";
  import {DataTexture,LinearFilter,LinearSRGBColorSpace,HalfFloatType,RGBAFormat} from "three";
  import {parseHDR} from "player-hdr";
@@ -492,6 +497,9 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
    }
  }`);
  const paths={
+  "player-ripple":[join(packages,"core/src/ripple-field.ts")],
+  "player-launch":[join(out,"launch.ts")],
+  "player-browser":[join(packages,"runtime-native/spikes/scriptc/browser.ts")],
   "player-hdr":[join(out,"hdr.ts")],
   "three/addons/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
   "three/examples/jsm/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
@@ -549,6 +557,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
  const entry=join(out,"player.ts");
  if(!Number.isSafeInteger(frames)||frames<=0)throw new Error("Expected positive frame count");
  writeFileSync(entry,`
+import "player-browser";
 import game from ${JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`)};
 import {runGame} from "@threenative/core";
 declare function playerRender(scene:number,camera:number):number;

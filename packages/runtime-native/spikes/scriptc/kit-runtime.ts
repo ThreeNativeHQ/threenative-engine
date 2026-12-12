@@ -99,7 +99,7 @@ import {
   reduceExposure,
   validateExposureSettings,
 } from "./exposure.js";
-import { nativeFilmic } from "./filmic.js";
+import { COLOR_GRADE, type IColorGrade, nativeFilmic, resolveColorGrade } from "./filmic.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
 import { SpectralOcean } from "./ocean.js";
@@ -482,8 +482,11 @@ export class WorldEnvironment {
       const build = last.build;
       meter.finishWith((input) => build(input, { tier: o.renderChainTier ?? "high" }));
     }
+    if (mode !== "filmic" && o.colorGrade !== undefined)
+      console.warn(`TN_TONEMAP_OPTIONS_IGNORED: filmicCurve and colorGrade need tonemapMode: "filmic", got '${mode}'.`);
+    const grade = resolveColorGrade(o.colorGrade);
     const previousMeter = renderer.meter;
-    renderer.output(mapping, meter ? 1 : fixed);
+    renderer.output(mapping, meter ? 1 : fixed, grade);
     renderer.meter = meter;
     console.info(`TN_WORLD_ENVIRONMENT ${meter ? stages.join(" ") : "direct"}`);
     let active = true;
@@ -1004,8 +1007,8 @@ export class KitRenderer {
       drawingBufferHeight: playerSurfaceHeight(),
     };
   }
-  output(mapping: number, exposure: number): void {
-    const custom = mapping === CustomToneMapping ? nativeFilmic().nodeId : 0;
+  output(mapping: number, exposure: number, grade: IColorGrade = COLOR_GRADE): void {
+    const custom = mapping === CustomToneMapping ? nativeFilmic(grade).nodeId : 0;
     if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
     this.raw.toneMapping = mapping;
     this.raw.toneMappingExposure = exposure;

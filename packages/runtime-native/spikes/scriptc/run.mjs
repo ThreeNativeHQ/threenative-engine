@@ -123,6 +123,29 @@ export function decodeModel(bytes:Uint8Array):GLTF {
   return {scene,animations};
 }
 `);
+  if (player) {
+    // three's canvas accepts context attributes and a typed attribute takes an element count.
+    const bindings = join(gen, "bindings.ts");
+    const text = readFileSync(bindings, "utf8");
+    const patched = text
+      .replaceAll('getContext(kind: "2d"): CanvasRenderingContext2D | null {', 'getContext(kind: "2d", _attributes?: { willReadFrequently?: boolean }): CanvasRenderingContext2D | null {')
+      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{\n  constructor\(array: )/, "$1number | ")
+      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{[\s\S]*?constructor\(array\?: )/, "$1number | ")
+      // three infers Mesh<TGeometry, TMaterial> from the constructor arguments.
+      .replace("return new Mesh(undefined, undefined, made); }\n  constructor(geometry?: BufferGeometry, material?: Material | Material[], made?: Handle) {",
+        "return new Mesh(undefined, undefined, made); }\n  constructor(geometry?: TGeometry, material?: TMaterial, made?: Handle) {")
+      // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
+      .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))
+      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)');
+    if (patched === text) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
+    writeFileSync(bindings, patched);
+    // three returns a Vector3Tuple from toArray(); the generated math fills the same array.
+    const math = join(gen, "support.ts");
+    const vector = readFileSync(math, "utf8");
+    const tuple = vector.replace(/(export class Vector3 extends SmallValue \{[\s\S]*?)toArray\(\): number\[\];/, "$1toArray(): [number, number, number];");
+    if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+    writeFileSync(math, tuple);
+  }
   const objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
     const object = join(gen, `${i}.o`);
     execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);

@@ -5,8 +5,8 @@ import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
 const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "step sign cross setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const methods = "step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
@@ -106,7 +106,7 @@ declare function scriptTslRelease(node:number):number;
 const tslEncoder = new TextEncoder();
 const tslEmpty = new Uint8Array(0);
 const tslNodes: number[] = [];
-type TslArg = TslNode | number | string | EngineObject;
+type TslArg = TslNode | number | string | EngineObject | Vector2 | Vector3 | Vector4 | Color;
 export type ComputeNode = TslNode;
 const customNodes:TslNode[] = [];
 export class TslNode {
@@ -144,7 +144,16 @@ export class TslNode {
   ${map(swizzles, n => `get ${n}():TslNode { return tslCall("swizzle:${n}", this.nodeId, []); }`)}
 }
 export class Node<T extends string = string> extends TslNode {}
-function tslCall(name:string, receiver:number, args:TslArg[]):TslNode {
+// Three wraps a math value argument in a constant node of the same type.
+function tslConstant(arg:TslArg):TslNode | number | string | EngineObject {
+  return arg instanceof Vector2 ? tslCall("vec2", 0, [arg.x, arg.y])
+    : arg instanceof Vector3 ? tslCall("vec3", 0, [arg.x, arg.y, arg.z])
+    : arg instanceof Vector4 ? tslCall("vec4", 0, [arg.x, arg.y, arg.z, arg.w])
+    : arg instanceof Color ? tslCall("color", 0, [arg.r, arg.g, arg.b])
+    : arg;
+}
+function tslCall(name:string, receiver:number, values:TslArg[]):TslNode {
+  const args = values.map(tslConstant);
   for (const arg of args) {
     const ok = typeof arg === "number" ? scriptTslPush(1, arg, tslEmpty)
       : typeof arg === "string" ? scriptTslPush(2, 0, tslEncoder.encode(arg))
