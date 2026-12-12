@@ -1,3 +1,4 @@
+import { stageFlightModel } from "./flight.mjs";
 import {stageAutoBatch} from "./auto-batch.mjs";
 import {stageOcean} from "./ocean.mjs";
 import { stageEdges } from "./edges.mjs";
@@ -22,6 +23,7 @@ import {buildRenderer} from "./render.mjs";
 
 // Keep the renderer implementation out of the player when importing its public option types.
 function coreEntry(out,packages,typed,spells,tileFields) {
+ writeFileSync(join(out,"flight.ts"),stageFlightModel(readFileSync(join(packages,"core/src/flight.ts"),"utf8")));
  if(process.platform!=="linux") throw new Error("Scriptw player requires the Linux headless host");
  const source=(name)=> {
   const path=join(packages,"core/src",`${name}.ts`);
@@ -200,7 +202,13 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    .replace("renderable as InstancedMesh","object as InstancedMesh")
    .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
+  merge.find(s=>s.name?.text==="floatCopy").getText().replace("BufferAttribute | InterleavedBufferAttribute","BufferAttribute"),
   `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
+  // A game may catch this and fall back to a proxy. Keep the failure visible to the replay.
+  function mergeFailed(message:string):never {
+    console.log(message);
+    throw new Error(message);
+  }
   export function mergeGeometries(parts:readonly BufferGeometry[],useGroups=false):BufferGeometry {
     if(!parts.length)throw new Error("TN_NATIVE_MERGE_EMPTY");
     const first=parts[0]!;
@@ -220,7 +228,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
       ids[i]=part.handle.id;
     }
     if(!playerMerge(result.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0,color?1:0))
-      throw new Error("TN_NATIVE_MERGE_FAILED");
+      mergeFailed("TN_NATIVE_MERGE_FAILED");
     if(useGroups)for(let i=0;i<parts.length;i++){
       const part=parts[i]!;
       const count=part.index?.count??part.getAttribute("position").count;
@@ -249,6 +257,13 @@ function coreEntry(out,packages,typed,spells,tileFields) {
         provenance.push(...readAssetProvenance(source.userData));
         const placed=!indexed && source.index!==null ? source.toNonIndexed() : source.clone();
         temp.push(placed);
+        // Cooked meshes use normalized integer channels. Decode before applying a placement
+        // so translation cannot clamp to the storage range, and merge like channels.
+        for(const name of ["position","normal","uv"]){
+          if(name==="normal"&&!normal || name==="uv"&&!uv)continue;
+          const attr=placed.getAttribute(name);
+          if(attr.normalized)placed.setAttribute(name,floatCopy(attr));
+        }
         const matrix=part.matrix;
         if(matrix!==undefined)placed.applyMatrix4(matrix);
         if(color){
@@ -260,7 +275,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
         ids[i]=placed.handle.id;
       }
       if(!playerMerge(out.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0,color?1:0))
-        throw new Error("TN_NATIVE_MERGE_FAILED "+options.label);
+        mergeFailed("TN_NATIVE_MERGE_FAILED "+options.label);
       if(!normal)out.computeVertexNormals();
       writeAssetProvenance(out.userData,provenance);
       return out;
@@ -437,8 +452,9 @@ const hudEncoder=new TextEncoder();
 `+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(enter,
     // V8's web UI mounts after the first scene has loaded and announces ready then, so the
     // announcement follows the scene's initial state instead of being overwritten by it.
-    web?`${enter}\n    if (!game.ui.connected) {\n      game.ui.connected = true;\n      game.ui.send(UI_READY_INTENT);\n    }`:enter).replace(present,`${weatherTick}if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
-    ${present}${events}`));
+    web?`${enter}\n    if (!game.ui.connected) {\n      game.ui.connected = true;\n      game.ui.send(UI_READY_INTENT);\n    }`:enter).replace(present,`${weatherTick}${events}
+    if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
+    ${present}`));
  }
  const game=kit.game;
  // Three's Matrix4.setPosition accepts one Vector3 or three coordinates.
@@ -516,7 +532,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "player-context":[kit.context ?? join(packages,"core/src/scriptw.ts")],
   "player-config":[join(packages,"core/src/config.ts")],
   "player-random":[join(out,"random.ts")],
-  "player-flight":[join(packages,"core/src/flight.ts")],
+  "player-flight":[join(out,"flight.ts")],
   "player-path":[join(packages,"core/src/path-follow.ts")],
   "player-shake":[join(packages,"core/src/camera-shake.ts")],
   "player-instances":[join(out,"instances.ts")],

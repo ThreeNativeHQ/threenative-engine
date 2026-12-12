@@ -46,6 +46,9 @@ it("writes a uniform edited in place before a quad drawn inside a node's updateB
   let updates = 0;
   const seen: number[][] = [];
   class Sky extends Node {
+    constructor() {
+      super("vec3");
+    }
     updateBeforeType = "frame";
     sun = uniform(new Vector3()).onRenderUpdate(() => {
       updates++;
@@ -61,7 +64,7 @@ it("writes a uniform edited in place before a quad drawn inside a node's updateB
       quad.render(frame.renderer);
     }
   }
-  const sky = new Sky("vec3");
+  const sky = new Sky();
   expect(sky.nodeId).toBeGreaterThan(0); // building the node registers it for the per-frame update
   const sun = sky.sun.nodeId;
   const renderer = {

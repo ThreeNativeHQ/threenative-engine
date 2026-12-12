@@ -33,6 +33,7 @@ export function readPlayerReplay(lines,plan){
   const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
   const vector=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
   for(const line of lines){
+    if(line.startsWith("TN_NATIVE_MERGE_FAILED"))throw new Error(line);
     if(line===presented&&!started){started=true;continue;}
     if(!/^(?:TN_PLAYER_(?:SCENE_)?CHECKPOINT |frame \d+ presented$)/.test(line))continue;
     if(!started||done)throw new Error("TN_REPLAY_ORDER");

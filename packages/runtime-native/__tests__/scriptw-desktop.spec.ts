@@ -16,17 +16,18 @@ import { expect, it } from "vitest";
 import { createProject, discoverTemplateNames } from "../../create-threenative/src/index.js";
 // @ts-expect-error The spike generator has no declarations.
 import { deriveMeshSubclasses, stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
-// @ts-expect-error The spike generator has no declarations.
 import {
   compileFailure,
   desktopCases,
   desktopMode,
   labRevision,
+  // @ts-expect-error The spike generator has no declarations.
 } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { rigSource } from "../spikes/scriptc/rig.mjs";
+// @ts-expect-error The spike generator has no declarations.
 import { finishMeshBaseTraversal, stageSceneExtras } from "../spikes/scriptc/scene-extra.mjs";
 
 it("separates diagnostic binaries from complete desktop package inspections", () => {

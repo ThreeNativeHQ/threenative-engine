@@ -62,6 +62,17 @@ function stageUserData(file, edits) {
   edits.push([0, 0, `import { ${[...used].map(table).join(", ")} } from "${path}";\n`]);
 }
 
+// Restore the player's required-field checks at reads after sharing its mutable record layout.
+// Inspect the declaration, since the same field on a non-player can genuinely be absent.
+export function stagePlayerRead(node,checker,edits){
+  const field=checker.getSymbolAtLocation(node.name)?.valueDeclaration;
+  if (!field || !ts.isPropertySignature(field) || field.parent.name?.text!=="IPlayer") return;
+  const parent=node.parent;
+  if (ts.isNonNullExpression(parent) ||
+      (ts.isBinaryExpression(parent) && parent.left===node && parent.operatorToken.kind===ts.SyntaxKind.EqualsToken)) return;
+  edits.push([node.end,node.end,"!"]);
+}
+
 export function stageMidway(file, edits) {
   stageUserData(file, edits);
   const swap = (text, replacement) => {
@@ -78,8 +89,23 @@ export function stageMidway(file, edits) {
     if (end < 0) throw new Error(`TN_SCRIPTW_MIDWAY ${head}`);
     edits.push([start, end + 2, replacement]);
   };
+  // Width conversions allocate a copy in Scriptw. The player refines existing fields,
+  // so share the base layout and keep updates visible to the scene and flight model.
+  if (file.fileName.endsWith("/sim/entities.ts"))
+    declaration("export interface IPlayer extends IAircraft {", "export type IPlayer = IAircraft;");
+  // Scriptw checks structural assertions at runtime, even inside a type guard.
+  if (file.fileName.endsWith("/sim/damage.ts"))
+    swap("const record = target as ShipDamage;", 'if (!("capacity" in target)) return false; const record = target;');
+  // JS comparisons with absent timestamps are false. A non-null assertion traps before the comparison.
+  if (file.fileName.endsWith("/sim/battle.ts")) {
+    swap("flags.lastAttack!", "(flags.lastAttack ?? 0)");
+    swap("s.rejoinUntil!", "(s.rejoinUntil ?? 0)");
+  }
   // The bus interfaces are structural only so Node tests can pass a fake. The player bus is the one implementation.
   if (/\/src\/(audio|speech)\.ts$/.test(file.fileName)) {
+    // A missing numeric map entry loses its undefined tag at a specialized numeric call.
+    swap('this.#play(cue, Math.max(0, 1 - d / (FALLOFF[cue] ?? 1)), own === undefined ? "" : "own:", own);',
+      'const attenuation = Math.max(0, 1 - d / (FALLOFF[cue] ?? 1)); if (own === undefined) this.#play(cue, attenuation); else this.#play(cue, attenuation, "own:", own);');
     declaration("interface IVoice {", 'type IVoice = import("player-audio").Audio;');
     declaration("export interface IAudioTarget {", 'export type IAudioTarget = import("player-audio").AudioBus;');
     declaration("export interface ISpeechBus {", 'export type ISpeechBus = import("player-audio").AudioBus;');
@@ -98,6 +124,7 @@ export function stageMidway(file, edits) {
   if (file.fileName.endsWith("/ui/bridge.ts"))
     swap("const { deckNotice, ...rest } = view;\n        const next = deckNotice === undefined ? rest : { ...rest, deckNotice };", "const next = { ...view };");
   if (file.fileName.endsWith("/ui/state.ts")) {
+    swap("playerView(b.player)", "playerView(b.player as IPlayerView)");
     const start = file.text.indexOf("function jsonSafe<T>(value: T): T {");
     const end = file.text.indexOf("\n}\n", start);
     if (start < 0 || end < 0) throw new Error("TN_SCRIPTW_MIDWAY jsonSafe");

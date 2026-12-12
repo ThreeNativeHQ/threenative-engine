@@ -92,3 +92,12 @@ export function stageFlight(file, edits) {
   }
   visit(file);
 }
+
+// Scriptw copies a wider record when passing it to an IFlightState parameter.
+// Carry the model's concrete type through the helpers that mutate that state.
+export function stageFlightModel(source) {
+  return source.replace(
+    /function (setAttitude|initFlight|updateActuators|advanceQuaternion|stepFlight|stepDeck)\((\s*)state: IFlightState,/g,
+    "function $1<T extends IFlightState>($2state: T,",
+  );
+}

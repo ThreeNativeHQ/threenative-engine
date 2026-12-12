@@ -284,6 +284,13 @@ class Play extends Scene {
   if(merged.index!==null || merged.getAttribute("position").count!==72||colors.getX(0)!==1||colors.getZ(36)!==1||
      merged.getAttribute("uv").count!==72||merged.getAttribute("normal").count!==72||
      merged.getAttribute("position").getX(0)!==2.5||source.getAttribute("position").getX(0)!==0.5)throw new Error("merge data");
+  const packed=new BoxGeometry();
+  const count=packed.getAttribute("position").count;
+  packed.setAttribute("position",new BufferAttribute(new Int16Array(3*count).fill(32767),3,true));
+  packed.setAttribute("uv",new BufferAttribute(new Uint16Array(2*count).fill(65535),2,true));
+  const decoded=mergeParts([{geometry:packed,matrix:translated},{geometry:source}],{label:"cooked",preserve:["uv"]});
+  if(decoded.getAttribute("position").getX(0)!==3||decoded.getAttribute("uv").getY(0)!==1||
+     packed.getAttribute("position").getX(0)!==1)throw new Error("merge cooked");
   const indexed=mergeParts([{geometry:source}],{label:"indexed"});
   if(indexed.index?.count!==36||indexed.hasAttribute("uv")||!indexed.hasAttribute("normal"))throw new Error("merge indexed");
   let denied=false;try{mergeParts([],{label:"empty"});}catch{denied=true;}

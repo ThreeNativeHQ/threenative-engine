@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
+// @ts-expect-error The spike generator has no declarations.
+import { MIDWAY_USER_DATA, stageMidway } from "../spikes/scriptc/midway.mjs";
 
 // The page and engine surface Midway Open Pacific reaches beyond the starter kits.
 it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
@@ -153,7 +155,6 @@ export class Start extends Scene<GameState,undefined>{
 
 it("moves Midway's game-class userData into typed side tables", async () => {
   const ts = (await import("typescript")).default;
-  const { stageMidway, MIDWAY_USER_DATA } = await import("../spikes/scriptc/midway.mjs");
   const text = `root.userData.pilotRig = pilot.player;
 if (root.userData.crew) root.userData.crew[0].visible = false;
 const station = mesh?.userData.rearStation;
@@ -174,4 +175,82 @@ root.userData.speed = 3;`;
   expect(staged).toContain("root.userData.speed = 3;");
   expect(staged).toContain('from "../midway-user-data.js";');
   expect(MIDWAY_USER_DATA).toContain("export const userDataPilotRig = new Map<Object3D,");
+});
+
+it("checks the union discriminator before a structural assertion can trap in Scriptw", async () => {
+  const ts = (await import("typescript")).default;
+  const text = `export function isShipDamage(target: IAircraft | ShipDamage): target is ShipDamage {
+  const record = target as ShipDamage;
+  return typeof record.capacity === "object" && record.capacity !== null;
+}`;
+  const file = ts.createSourceFile("/game/src/sim/damage.ts", text, ts.ScriptTarget.Latest, true);
+  const edits: [number, number, string][] = [];
+  stageMidway(file, edits);
+  const staged = edits.reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  expect(staged).toContain('if (!("capacity" in target)) return false;');
+  expect(staged).toContain("record.capacity !== null");
+});
+
+it("treats an unset Midway timer as inactive before a numeric comparison", async () => {
+  const ts = (await import("typescript")).default;
+  const text = "return [flags.lastAttack! > 0, s.rejoinUntil! > now];";
+  const file = ts.createSourceFile("/game/src/sim/battle.ts", text, ts.ScriptTarget.Latest, true);
+  const edits: [number, number, string][] = [];
+  stageMidway(file, edits);
+  const staged = edits
+    .sort((a, b) => b[0] - a[0])
+    .reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  const timers = new Function("flags", "s", "now", staged);
+  expect(timers({}, {}, 0)).toEqual([false, false]);
+  expect(timers({ lastAttack: 1 }, { rejoinUntil: 2 }, 1)).toEqual([true, true]);
+});
+
+it("keeps one mutable player record at native aircraft call sites", async () => {
+  const ts = (await import("typescript")).default;
+  const text = "export interface IPlayer extends IAircraft {\n  loadout: string;\n}\n";
+  const file = ts.createSourceFile("/game/src/sim/entities.ts", text, ts.ScriptTarget.Latest, true);
+  const edits: [number, number, string][] = [];
+  stageMidway(file, edits);
+  const staged = edits.reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  expect(staged).toContain("export type IPlayer = IAircraft;");
+});
+
+it("paints a HUD action before exposing its new state to the next pointer", () => {
+  const player = readFileSync(new URL("../spikes/scriptc/player.mjs", import.meta.url), "utf8");
+  const post = player.slice(
+    player.indexOf(".replace(present,"),
+    player.indexOf("const game=kit.game"),
+  );
+  expect(post).toMatch(
+    /\$\{events\}[\s\S]*renderHud\(ctx\.state\.getState\(\)[\s\S]*\$\{present\}/,
+  );
+});
+
+it("preserves the extended record type through every flight state write", async () => {
+  // @ts-expect-error The spike has no declarations.
+  const { stageFlightModel } = await import("../spikes/scriptc/flight.mjs");
+  const model = stageFlightModel(readFileSync(resolve("packages/core/src/flight.ts"), "utf8"));
+  for (const name of [
+    "setAttitude",
+    "initFlight",
+    "updateActuators",
+    "advanceQuaternion",
+    "stepDeck",
+    "stepFlight",
+  ]) {
+    expect(model).toMatch(new RegExp(`function ${name}<T extends IFlightState>\\(\\s*state: T,`));
+  }
+  expect(model).toContain("function gearClearance(state: IFlightState)");
+});
+
+it("omits a missing volume override before Scriptw specializes the call to a number", async () => {
+  const ts = (await import("typescript")).default;
+  const text =
+    'this.#play(cue, Math.max(0, 1 - d / (FALLOFF[cue] ?? 1)), own === undefined ? "" : "own:", own);';
+  const file = ts.createSourceFile("/game/src/audio.ts", text, ts.ScriptTarget.Latest, true);
+  const edits: [number, number, string][] = [];
+  stageMidway(file, edits);
+  const staged = edits.reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  expect(staged).toContain("if (own === undefined) this.#play(cue, attenuation);");
+  expect(staged).toContain('else this.#play(cue, attenuation, "own:", own);');
 });

@@ -108,6 +108,9 @@ it("rejects missing, duplicate or out-of-order native observations", async () =>
     "frame 721 presented",
   ];
   expect(readPlayerReplay(rows, plan)).toHaveLength(3);
+  expect(() => readPlayerReplay(["TN_NATIVE_MERGE_FAILED proxy", ...rows], plan)).toThrow(
+    /TN_NATIVE_MERGE_FAILED proxy/,
+  );
   for (const bad of [
     rows.slice(1),
     rows.slice(0, -1),

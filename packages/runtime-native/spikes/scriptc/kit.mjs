@@ -8,7 +8,7 @@ import ts from "typescript";
 import {stageSnowSurface} from "./world.mjs";
 import { stageFlight } from "./flight.mjs";
 import { stageSceneExtras } from "./scene-extra.mjs";
-import { MIDWAY_USER_DATA, midwayUserDataUsed, stageMidway } from "./midway.mjs";
+import { MIDWAY_USER_DATA, midwayUserDataUsed, stageMidway, stagePlayerRead } from "./midway.mjs";
 
 function parse(path) {
   return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
@@ -177,6 +177,7 @@ function assetBuilders(entry, packages) {
         if (absent.length) edits.push([s.members.pos,s.members.pos,absent.join("")]);
       }
     }
+    const playerSource = /\/(sim\/battle|scenes\/Midway)\.ts$/.test(file.fileName);
     const projections = new Set();
     function readsCoordinatesOnly(fn,parameter,forwarded=false) {
       if(!fn.body || !ts.isIdentifier(parameter.name))return false;
@@ -202,6 +203,7 @@ function assetBuilders(entry, packages) {
     }
     function visit(node) {
       ts.forEachChild(node, visit);
+      if (playerSource && ts.isPropertyAccessExpression(node)) stagePlayerRead(node,checker,edits);
       // A clock alias cannot carry the browser Performance object through Scriptw.
       // The player clock is monotonic in seconds. Preserve now()'s milliseconds.
       if(ts.isConditionalExpression(node) && node.getText()==='typeof performance === "undefined" ? Date : performance'){
