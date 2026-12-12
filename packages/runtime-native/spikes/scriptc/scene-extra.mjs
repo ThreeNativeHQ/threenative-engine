@@ -65,8 +65,17 @@ export function stageSceneExtras(file,edits) {
     edits.push([m.index,m.index+m[0].length,`(${g}.hasAttribute("${name}")?${g}.getAttribute("${name}").array:new Float32Array(0))`]);
   }
 
-  swap("const mesh = object as Mesh;\n    if (mesh.isMesh !== true) return;",
-    "if (!(object instanceof Mesh)) return; const mesh = object;");
+  // Scriptw asserts a downcast, so a cast before its isMesh test aborts on a
+  // Group or a bone. Test the class first; instanceof narrows the same name.
+  if (/import \{[^}]*(?<!type )\bMesh\b[^}]*\} from "three"/.test(file.text)) {
+    for (const m of file.text.matchAll(/const (\w+) = (\w+) as Mesh;(\s*)if \(\1\.isMesh (!==|===) true\)( return;)?/g)) {
+      const [text,mesh,object,space,op,exit]=m;
+      if (op === "!==" && !exit) continue;
+      edits.push([m.index,m.index+text.length,op === "!=="
+        ? `if (!(${object} instanceof Mesh)) return;${space}const ${mesh} = ${object};`
+        : `const ${mesh} = ${object};${space}if (${mesh} instanceof Mesh)`]);
+    }
+  }
   if(file.text.includes("buildWoodlandFloor(ctx.assets, vale)")){
     swap("buildWoodlandFloor(ctx.assets, vale)", "buildWoodlandFloor({model:(path:string)=>ctx.assets.model<{scene:import('three').Object3D}>(path)},vale)");
     swap("warmUnculled(ctx, grass)", "warmUnculled({beforeRender:(fn:()=>void)=>{ctx.beforeRender(fn);}},grass)");

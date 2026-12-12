@@ -550,6 +550,16 @@ function stageScene(file, assets) {
       edits.push([entry.name.end,entry.name.end,": "+value.type.getText()],
         [value.expression.expression.end,value.end,""]);
     }
+    // Scriptw gives Partial<Record<K, V>> a slot per key, and converting an
+    // Object.fromEntries map with fewer keys aborts. A keyed table reads undefined.
+    if (ts.isVariableStatement(node)) for(const entry of node.declarationList.declarations) {
+      const type=entry.type;
+      if (!type || !ts.isTypeReferenceNode(type) || type.typeName.getText()!=="Partial") continue;
+      const record=type.typeArguments?.[0];
+      if (!record || !ts.isTypeReferenceNode(record) || record.typeName.getText()!=="Record" ||
+          !file.text.includes(entry.name.getText()+" = Object.fromEntries(")) continue;
+      edits.push([type.getStart(),type.end,`{ [key: string]: ${record.typeArguments[1].getText()} | undefined }`]);
+    }
     // Only the production collector injects this global. The standalone player uses
     // the actual adapter and any explicit tier supplied by the game.
     if (ts.isFunctionDeclaration(node) && (node.name?.text === "setupPost" || node.name?.text === "postTier")) {
