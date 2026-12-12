@@ -110,6 +110,16 @@ activity. The desktop uses NVIDIA process utilization and the Ryzen temperature 
 throttle counter during quiet holds. With `fuser` selecting GPU clients first, four live
 samples took 31–37 ms each and the counter stayed at 4,093,563. No throughput result qualifies yet.
 
+Rejected Iris run `aa-1797039828-abba` served JS `d734f93c7e29`, Wasm `9cdb9a03fc42`
+on `intel / gen-12lp`. The 12 steady windows had all 21 layers at 1280×720 and scale 1.
+Load peaked at 3.30, but CPU temperature reached 100°C and package throttle events
+rose 2,215. The observed 20.34 drawn FPS, GPU p50 48.17 ms, shadow 21.63 ms and
+main 10.37 ms are diagnostic only. The next attempt pins the laptop benchmark process
+to CPUs 8–15 for the whole block. Keep the same affinity for every paired arm.
+The runner now reads the existing GPU segment ring after the timed interval for
+separate sun, lamp, main and other pass medians. 63 tests passed including missing
+segment rejection.
+
 Add `--qualify aa` to both baseline commands above, with unique tags per block.
 Read saved runs without measuring again using
 `pnpm stress:loop fair "$A" "$B" --compare aa-abba,aa-baab` with the actual tags.

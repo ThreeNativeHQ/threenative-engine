@@ -495,3 +495,17 @@ describe("Extended host samples", () => {
     expect(() => checkHostSamples([])).toThrow();
   });
 });
+
+it("splits measured sun, lamp, main and remaining GPU passes without filling missing timestamps", async () => {
+  const { gpuSegments } = await import(new URL("../stress-fair.mjs", import.meta.url).href);
+  const sample = [45, 14, 11, 9, 2, 1, 8];
+  expect(gpuSegments([sample, [55, 16, 13, 11, 3, 2, 10], sample])).toEqual({
+    sunMs: 14,
+    lampMs: 8,
+    mainMs: 11,
+    otherMs: 12,
+    samples: 3,
+  });
+  expect(() => gpuSegments([sample.slice(0, 6)])).toThrow();
+  expect(() => gpuSegments([])).toThrow();
+});

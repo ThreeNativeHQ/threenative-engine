@@ -593,6 +593,7 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group }
       ...(qualify
         ? {
             host,
+            gpuPasses: gpuSegments(await page.evaluate(() => globalThis.__tnGpuSegments)),
             surfaces: await page.evaluate(() =>
               globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
                 ...surface,
@@ -785,9 +786,28 @@ export function validateBlock(arms, runs, mode, baseline) {
 
 const median = (values) => {
   const sorted = values.toSorted((a, b) => a - b);
-  const mid = sorted.length / 2;
-  return (sorted[mid - 1] + sorted[mid]) / 2;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
+
+// Read the lab's existing GPU timestamp ring only after the timing window closes.
+// The other passes, output and gather belong to the same frame, so sum before taking p50.
+export function gpuSegments(samples) {
+  if (
+    !samples?.length ||
+    samples.some(
+      (frame) => frame.length !== 7 || frame.some((value) => !Number.isFinite(value) || value < 0),
+    )
+  )
+    throw new Error("incomplete GPU pass timestamps");
+  return {
+    samples: samples.length,
+    sunMs: median(samples.map((row) => row[1])),
+    lampMs: median(samples.map((row) => row[6])),
+    mainMs: median(samples.map((row) => row[2])),
+    otherMs: median(samples.map((row) => row[3] + row[4] + row[5])),
+  };
+}
 
 function pairedMetric(key, values, budget) {
   const aa = values.slice(0, 8);
