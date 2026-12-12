@@ -1,4 +1,4 @@
-# PRD-976 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
+# PRD-977 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
 
 **Status:** NOT STARTED
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
