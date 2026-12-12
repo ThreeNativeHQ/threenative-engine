@@ -276,7 +276,7 @@ function requireRuntimeCanvas(): HTMLCanvasElement {
 }
 
 const runtimeCanvas = requireRuntimeCanvas();
-runtimeCanvas.style.touchAction = "none";
+if (runtimeCanvas.style) runtimeCanvas.style.touchAction = "none";
 
 const networkingGame = createNetworkingGame<ISmokeState>(__TN_NETWORKING_CONFIG__);
 
@@ -357,6 +357,12 @@ class NativeSmoke extends Scene<ISmokeState> {
 
   #startWorkerProofIfReady(ctx: ICtx<ISmokeState>): void {
     if (this.#workerProof !== undefined || status.frames !== 9) return;
+    // The owned V8 player exposes the URL shim without the legacy host's worker bindings.
+    // Leave workerComplete false so a worker-specific assertion still fails on this host.
+    if (isNative() && !("__tnNativeWorkerCreate" in globalThis)) {
+      ctx.state.set({ workerIdentity: "unavailable" });
+      return;
+    }
     this.#workerProof = startWorkerProof(status.frames, (result) => {
       ctx.state.set({
         workerCallbacksAfterTerminate: result.callbacksAfterTerminate,

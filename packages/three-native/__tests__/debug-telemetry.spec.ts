@@ -13,6 +13,56 @@ afterEach(() => {
 });
 
 describe("web engine debug telemetry", () => {
+  it("keeps credentials out of standalone bridge metadata", () => {
+    const meter = new DebugTelemetry();
+    const sources = {};
+    vi.stubGlobal("__tnDebugSources", sources);
+    meter.add("bridge:test", 1, "bridge", "https://user:private@cdn.example/data");
+    expect(sources).toEqual({});
+    expect(meter.dropped).toBe(1);
+  });
+
+  it("folds hot crossings into exact totals on read, without a full add per crossing", () => {
+    vi.stubGlobal("__tnDebugSources", {});
+    vi.stubGlobal("__tnRecordDebug", undefined);
+    const meter = new DebugTelemetry();
+    const self = { key: "1:0:1:1", type: 3 };
+    meter.crossing("call", self, "updateMatrix", "Object3D");
+    const add = vi.spyOn(meter, "add");
+    for (let i = 0; i < 4096; i++) meter.crossing("call", self, "updateMatrix", "Object3D");
+    expect(add).not.toHaveBeenCalled();
+    expect(meter.totals).toMatchObject({
+      bridgeCrossings: 4097,
+      bridgeCallCrossings: 4097,
+      "bridge:call Object3D.updateMatrix": 4097,
+    });
+    expect(add.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("names a crossing from its engine type id once known, behind an own observation mark", () => {
+    vi.stubGlobal("__tnDebugSources", {});
+    vi.stubGlobal("__tnRecordDebug", undefined);
+    vi.stubGlobal("__tnPlaytestObserving", undefined);
+    Reflect.deleteProperty(globalThis, "__tnPlaytestObserving");
+    const meter = new DebugTelemetry();
+    // An absent mark is a missed global lookup on every crossing; debug keeps an own 0.
+    expect(Object.hasOwn(globalThis, "__tnPlaytestObserving")).toBe(true);
+    const names = new Map<number, string>();
+    meter.typeName = (type) => names.get(type);
+    const self = { key: "1:0:1:1", type: 3 };
+    meter.crossing("call", self, "updateMatrix");
+    names.set(3, "Object3D");
+    meter.crossing("call", self, "updateMatrix");
+    meter.crossing("call", self, "updateMatrix");
+    (globalThis as Record<string, unknown>).__tnPlaytestObserving = 1;
+    meter.crossing("call", self, "updateMatrix");
+    expect(meter.totals).toMatchObject({
+      bridgeCrossings: 3,
+      "bridge:call 3.updateMatrix": 1,
+      "bridge:call Object3D.updateMatrix": 2,
+    });
+  });
+
   it("accepts the three launch seams and stays off by default", () => {
     vi.stubEnv("TN_DEBUG", "0");
     vi.stubGlobal("location", { search: "" });
@@ -131,6 +181,7 @@ describe("web engine debug telemetry", () => {
     debug.crossing("get", self, "count", "InstancedMesh");
     for (let i = 0; i < 995; i++) debug.crossing("call", self, `setMatrixAt${i}`, "InstancedMesh");
     expect(debug.totals).toMatchObject({
+      bridgeOtherNameCrossings: 869,
       bridgeCrossings: 1000,
       bridgeRedundantReads: 1,
       bridgeGetCrossings: 4,
@@ -141,7 +192,7 @@ describe("web engine debug telemetry", () => {
       {};
     expect(sources["bridge:get InstancedMesh.count"]?.caller).toContain("debug-telemetry.spec");
     expect(Object.keys(debug.totals).filter((name) => name.startsWith("bridge:"))).toHaveLength(
-      997,
+      128,
     );
   });
 

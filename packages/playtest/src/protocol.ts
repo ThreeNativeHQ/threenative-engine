@@ -231,6 +231,7 @@ export interface IPlaytestGeometryCaptureRequest {
 }
 
 export interface IPlaytestSampleRequest {
+  telemetry?: { session?: string; recent?: number; area?: string; name?: string; limit?: number };
   entities?: readonly string[];
   geometry?: IPlaytestGeometryCaptureRequest;
   include?: readonly string[];
@@ -611,6 +612,7 @@ export interface IPlaytestObservationSnapshot {
   performance?: IPlaytestPerformanceObservation;
   /** Bounded shader/pipeline creation capture supplied by the engine when diagnostics are enabled. */
   pipelineCensus?: JsonValue;
+  telemetry?: JsonValue;
   renderChain?: IPlaytestRenderChainObservation;
   runtimeDiagnosticsSeries?: IPlaytestRuntimeDiagnosticsSample[];
   resources?: Record<string, JsonValue>;

@@ -43,6 +43,10 @@ function evaluate(lines: string[], engineCost: Record<string, unknown> = BOUNDS)
 }
 
 describe("engineCost", () => {
+  it("rejects a reset counter even when another frame in the same window supplied a zero",()=>{
+    const partial=line(1,{crossings:0,redundantReads:0}).replace('"counters":','"engineIncomplete":true,"counters":');
+    expect(evaluate([partial]).cost.some(row=>!row.pass)).toBe(true);
+  });
   it("bounds debug telemetry by name from actual frame-budget output", () => {
     const lines: string[] = [];
     const budget = new FrameBudget({ report: (text) => lines.push(text), reportEvery: 2 });

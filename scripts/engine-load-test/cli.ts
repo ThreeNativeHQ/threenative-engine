@@ -63,6 +63,7 @@ const DEFAULT_LANE_MANIFEST = path.join(repoRoot, "scripts/performance-regressio
 const execFileAsync = promisify(execFile);
 
 interface ILadderOptions {
+  debug?: boolean;
   axes: IWorkloadAxes;
   frames: number;
   height: number;
@@ -80,7 +81,18 @@ function flag(name: string): string | undefined {
 }
 
 function ladderOptions(): ILadderOptions {
+  const debug = flag("debug");
+  if (
+    process.argv.includes("--debug") &&
+    ((debug !== "off" && debug !== "on") ||
+      !["tn-engine-web", "tn-engine-desktop"].includes(flag("arm") ?? ""))
+  )
+    throw new BenchError(
+      "TN_BENCH_DEBUG",
+      "--debug on|off requires --arm tn-engine-web or tn-engine-desktop",
+    );
   return {
+    ...(debug === undefined ? {} : { debug: debug === "on" }),
     // Every axis is optional; unset ones resolve to the PRD-117 scene so `positionHash` and the
     // Godot port stay equivalent until an axis is deliberately moved.
     axes: parseAxesRecord({
@@ -140,6 +152,7 @@ function query(options: ILadderOptions): string {
   if (process.env.TN_BENCH_CROSSINGS === "1") params.set("crossings", "1");
   // The named override that forces core's JS mirror where the host batches the scene, as on the engine player.
   if (process.env.TN_BENCH_PROJECTION === "js") params.set("projection", "js");
+  if (options.debug !== undefined) params.set("tnDebug", options.debug ? "1" : "0");
   return params.toString();
 }
 
@@ -726,7 +739,7 @@ async function runProductComparison(): Promise<void> {
 
 function printUsage(): void {
   process.stdout.write(
-    "usage: pnpm bench:engines --arm <tn-web|tn-engine-web|plain-three-webgpu|godot-web|tn-desktop|tn-engine-desktop|godot-desktop|tn-android|godot-android> [--production] [--required-baseline --lane id] [--lanes path] [--out name] [--skip-baseline] [--allow-emulator] [--source-sha sha --frames N --warmup N --repeats N --ladder a,b --modes L1,L2,R1..R5 --width N --height N] [--geometry shared|unique --material shared|unique --hierarchy-depth N --visible-fraction 0..1 --mutation-rate 0..1 --shadow-caster-share 0..1 --passes N]\n       pnpm bench:engines --pair tn-desktop,tn-engine-desktop [--rounds N --tag name --dir name] (same flags as --arm; fails unless both arms drew the same scene)\n       pnpm bench:engines --pair tn-web,tn-engine-web --production [--allow-software] [--rounds N --tag name --dir name]\n       pnpm bench:engines --compare [--left tn-web --right godot-web] [--doc path.md]\n       pnpm bench:engines --check-report path.json [--required-baseline --lanes path]\n       pnpm bench:engines --regression --input report.json [--lanes path --lane id] [--policy policy.json] [--out summary.json]\n       pnpm bench:engines --regression-collection --target <web|desktop|android|ios> [--device id] [--prebuilt-artifact path] [--out path]\n       pnpm bench:engines --cpu-setup\n       pnpm bench:engines --cpu --source <absolute checkout path> --name <result name>\n       pnpm bench:engines --cpu-compare --baseline <absolute saved-run dir> --candidate <absolute saved-run dir> [--control <name>]\n",
+    "usage: pnpm bench:engines --arm <tn-web|tn-engine-web|plain-three-webgpu|godot-web|tn-desktop|tn-engine-desktop|godot-desktop|tn-android|godot-android> [--production] [--debug on|off] [--required-baseline --lane id] [--lanes path] [--out name] [--skip-baseline] [--allow-emulator] [--source-sha sha --frames N --warmup N --repeats N --ladder a,b --modes L1,L2,R1..R5 --width N --height N] [--geometry shared|unique --material shared|unique --hierarchy-depth N --visible-fraction 0..1 --mutation-rate 0..1 --shadow-caster-share 0..1 --passes N]\n       pnpm bench:engines --pair tn-desktop,tn-engine-desktop [--rounds N --tag name --dir name] (same flags as --arm; fails unless both arms drew the same scene)\n       pnpm bench:engines --pair tn-web,tn-engine-web --production [--allow-software] [--rounds N --tag name --dir name]\n       pnpm bench:engines --compare [--left tn-web --right godot-web] [--doc path.md]\n       pnpm bench:engines --check-report path.json [--required-baseline --lanes path]\n       pnpm bench:engines --regression --input report.json [--lanes path --lane id] [--policy policy.json] [--out summary.json]\n       pnpm bench:engines --regression-collection --target <web|desktop|android|ios> [--device id] [--prebuilt-artifact path] [--out path]\n       pnpm bench:engines --cpu-setup\n       pnpm bench:engines --cpu --source <absolute checkout path> --name <result name>\n       pnpm bench:engines --cpu-compare --baseline <absolute saved-run dir> --candidate <absolute saved-run dir> [--control <name>]\n",
   );
 }
 

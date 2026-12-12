@@ -48,6 +48,7 @@ export function engineDefines(
         shadowCasterShare: String(options.axes.shadowCasterShare),
         visibleFraction: String(options.axes.visibleFraction),
       },
+      debug: options.debug,
       frames: options.frames,
       height: options.height,
       ladder: options.ladder.split(",").map(Number),
@@ -70,6 +71,7 @@ export function engineEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     ...env,
+    ...(options.debug === undefined ? {} : { TN_DEBUG: options.debug ? "1" : "0" }),
     TN_PLAYER_HEIGHT: String(options.height),
     TN_PLAYER_VSYNC: env.TN_BENCH_VSYNC === "on" ? "1" : "0",
     TN_PLAYER_WIDTH: String(options.width),
@@ -131,6 +133,8 @@ export async function runTnEngineDesktop(
     env,
     onLine: (line: string) => {
       if (line.includes("threenative-native-engine ready")) surface = line;
+      if (options.debug !== undefined && /TN_(BENCH_DEBUG|FRAME_BUDGET|DEBUG_REPORT):/.test(line))
+        process.stderr.write(`${line}\n`);
       recorder.line(line);
     },
     onStart: (group: number) => {

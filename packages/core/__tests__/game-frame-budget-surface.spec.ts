@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FRAME_BUDGET_MARKER } from "../src/frame-budget.js";
-import { defineGame } from "../src/game.js";
+import { type IGamePluginRuntime, defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
 
 class EmptySceneForReporting extends Scene {
@@ -24,6 +24,111 @@ function testCanvas(): HTMLCanvasElement {
  * only place this can be wired — and it must be wired whether the scale was pinned or chosen.
  */
 describe("the frame budget names the surface the game's own loop drew", () => {
+  it.each(["environment", "query", "global", "off"])(
+    "queries only completed Game debug windows (%s)",
+    async (mode) => {
+      vi.stubEnv("TN_DEBUG", mode === "environment" ? "1" : "0");
+      vi.stubGlobal("location", { search: mode === "query" ? "?tnDebug=1" : "" });
+      vi.stubGlobal("__THREENATIVE_DEBUG__", mode === "global");
+      let frame: ((now: number) => void) | undefined;
+      vi.stubGlobal("requestAnimationFrame", (cb: (now: number) => void) => {
+        frame = cb;
+        return 1;
+      });
+      vi.stubGlobal("cancelAnimationFrame", () => undefined);
+      const canvas = testCanvas();
+      const devToolsHost: { __THREENATIVE__?: Partial<IGamePluginRuntime> } = {};
+      let runtime: IGamePluginRuntime | undefined;
+      const lines: string[] = [];
+      const game = defineGame({
+        platform: {
+          devToolsHost,
+          input: () => [],
+          mountCanvas: () => undefined,
+          unmountCanvas: () => undefined,
+          renderer: {
+            createCanvas: () => canvas,
+            hasWebGPU: () => false,
+            observeResize: () => () => undefined,
+            readSize: () => [320, 180],
+          },
+          viewport: {
+            observeResize: () => () => undefined,
+            readSize: () => ({ aspect: 16 / 9, width: 320, height: 180 }),
+          },
+        },
+        frameBudget: { reportEvery: 1, report: (line) => lines.push(line) },
+        renderer: {
+          canvas,
+          preferWebGPU: false,
+          webgl2Factory: () => ({
+            domElement: canvas,
+            render: () => undefined,
+            setSize: () => undefined,
+          }),
+        },
+        plugins: [
+          {
+            setup(_ctx, r) {
+              runtime = r;
+              return undefined;
+            },
+          },
+        ],
+        scenes: { test: EmptySceneForReporting },
+        start: "test",
+      });
+      try {
+        await game.start();
+        expect(runtime).toBeDefined();
+        if (mode !== "off") expect(() => runtime?.queryTelemetry?.({})).toThrow(/window/);
+        const now = performance.now();
+        for (let i = 0; i < 13; i++) frame?.(now + i * 17);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const reports = lines.filter((l) => l.startsWith("TN_DEBUG_REPORT:"));
+        if (mode === "off") {
+          expect(runtime?.queryTelemetry).toBeUndefined();
+          expect(reports).toHaveLength(0);
+          return;
+        }
+        expect(reports.length).toBeGreaterThan(8);
+        expect(reports.length).toBe(lines.filter((l) => l.startsWith("TN_FRAME_BUDGET:")).length);
+        const latest = JSON.parse(reports.at(-1)?.slice(16) ?? "{}");
+        const parse = vi.spyOn(JSON, "parse");
+        try {
+          const last = runtime?.queryTelemetry?.({ name: "sceneCallbacksCalls" });
+          const reads = parse.mock.calls.length;
+          expect(last?.windows[0]?.window).toBe(latest.window);
+          expect(reads).toBe(1);
+        } finally {
+          parse.mockRestore();
+        }
+        const query = { recent: 8, name: "sceneCallbacksCalls" };
+        const before = runtime?.frameBudgetWindow?.();
+        const result = runtime?.queryTelemetry?.(query);
+        expect(result?.windows).toHaveLength(8);
+        expect(result?.windows.at(-1)).toMatchObject({
+          window: latest.window,
+          observations: [
+            expect.objectContaining({
+              name: query.name,
+              mean: latest.observations.sceneCallbacksCalls.mean,
+            }),
+          ],
+        });
+        expect(devToolsHost.__THREENATIVE__?.queryTelemetry?.(query)).toEqual(result);
+        expect(runtime?.queryTelemetry?.(query)).toEqual(result);
+        expect(runtime?.frameBudgetWindow?.()).toEqual(before);
+        expect(() => runtime?.queryTelemetry?.({ session: "stale" })).toThrow(/session/);
+      } finally {
+        game.stop();
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+      }
+      expect(devToolsHost.__THREENATIVE__?.queryTelemetry).toBeUndefined();
+      expect(() => runtime?.queryTelemetry?.({})).toThrow();
+    },
+  );
   it.each([true, false])(
     "routes window telemetry to the configured sink (custom: %s)",
     async (custom) => {
