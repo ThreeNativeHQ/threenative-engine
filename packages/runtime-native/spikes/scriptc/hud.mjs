@@ -662,10 +662,10 @@ export function stageHud(out, sourceGame, wholeUi=false) {
           return [p.name.text,expression(n.arguments[i])];
         })),expression);
       }
-      // Scriptw requires an explicit locale. Resolve the build host's
-      // default and let the compiler reject unsupported locale data.
+      // The V8 player links no ICU, so a bare toLocaleString() prints the number as String() does
+      // on every build host; the build host's locale would group digits V8 never groups.
       if(ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==="toLocaleString"&&!n.arguments.length)
-        return "("+expression(n.expression.expression)+").toLocaleString("+quote(Intl.NumberFormat().resolvedOptions().locale)+")";
+        return "String("+expression(n.expression.expression)+")";
       if(ts.isPropertyAccessExpression(n.expression)&&["startsWith","toLocaleString","toUpperCase","toFixed","padStart","toString","repeat","join","split","slice","replace"].includes(n.expression.name.text))
         return "("+expression(n.expression.expression)+")."+n.expression.name.text+"("+n.arguments.map(expression).join(",")+")";
       if(fields.has(callee)&&n.arguments.length===1&&ts.isStringLiteral(n.arguments[0])&&/^[a-zA-Z_$][\w$]*$/u.test(n.arguments[0].text))

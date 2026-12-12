@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -888,6 +888,14 @@ it.each(cases)(
         throw error;
       },
     });
+    // The reference is the V8 player, which links no ICU: a bare toLocaleString() prints String().
+    const localized = Number.prototype.toLocaleString;
+    vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (
+      this: number,
+      ...args: Parameters<typeof localized>
+    ) {
+      return args.length ? localized.apply(this, args) : String(this);
+    });
     try {
       let previous: number[] = [];
       for (const patch of changes) {
@@ -933,6 +941,7 @@ it.each(cases)(
       }
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
       react.dispose();
     }
   },
@@ -1174,3 +1183,14 @@ it("preserves narrowing for optional helper results in composed racing panels", 
   );
   expect(result).toBe("");
 }, 30000);
+
+it("prints a bare toLocaleString() as the ICU-free V8 player does, on any build-host locale", () => {
+  const out = makeTempDirSync("scriptw-rts-");
+  const kit = resolve("packages/create-threenative/templates/rts");
+  symlinkSync(resolve("node_modules"), join(out, "node_modules"), "junction");
+  symlinkSync(kit, join(out, "kit"), "junction");
+  stageHud(out, join(kit, "src/game.ts"), true);
+  const hud = readFileSync(join(out, "hud.ts"), "utf8");
+  expect(hud).not.toContain("toLocaleString(");
+  expect(readFileSync(join(kit, "src/ui/Hud.tsx"), "utf8")).toContain("state.ore.toLocaleString()");
+});
