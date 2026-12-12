@@ -108,9 +108,13 @@ root.userData.speed = 3;`;
   const file = ts.createSourceFile("/game/src/render/world.ts", text, ts.ScriptTarget.Latest, true);
   const edits: [number, number, string][] = [];
   stageMidway(file, edits);
-  const staged = edits.sort((a, b) => b[0] - a[0]).reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  const staged = edits
+    .sort((a, b) => b[0] - a[0])
+    .reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
   expect(staged).toContain("userDataPilotRig.set(root, pilot.player);");
-  expect(staged).toContain("if (userDataCrew.get(root)) userDataCrew.get(root)![0].visible = false;");
+  expect(staged).toContain(
+    "if (userDataCrew.get(root)) userDataCrew.get(root)![0].visible = false;",
+  );
   expect(staged).toContain("(mesh == null ? undefined : userDataRearStation.get(mesh))");
   expect(staged).toContain("userDataPropeller.get(root)!.visible = true;");
   expect(staged).toContain("root.userData.speed = 3;");

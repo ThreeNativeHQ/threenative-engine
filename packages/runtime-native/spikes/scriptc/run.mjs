@@ -129,7 +129,7 @@ export function decodeModel(bytes:Uint8Array):GLTF {
     const text = readFileSync(bindings, "utf8");
     const patched = text
       .replaceAll('getContext(kind: "2d"): CanvasRenderingContext2D | null {', 'getContext(kind: "2d", _attributes?: { willReadFrequently?: boolean }): CanvasRenderingContext2D | null {')
-      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{\n  constructor\(array: )/, "$1number | ")
+      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{\n {2}constructor\(array: )/, "$1number | ")
       .replace(/(export class Float32BufferAttribute extends BufferAttribute \{[\s\S]*?constructor\(array\?: )/, "$1number | ")
       // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
       .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))

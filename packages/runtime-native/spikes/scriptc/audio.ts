@@ -122,7 +122,8 @@ export class Audio {
   }
   tick(time: number): void {
     const rate = this.source.playbackRate;
-    if (rate.value !== 1 || rate.at(time) !== 1) playerAudioRate(this.id, rate.at(time) * this.pitch);
+    if (rate.value !== 1 || rate.at(time) !== 1)
+      playerAudioRate(this.id, rate.at(time) * this.pitch);
   }
   get isPlaying(): boolean {
     return playerAudioCount(this.bus, this.id) === 1;
@@ -263,7 +264,17 @@ export class AudioBus {
     this.camera.matrixWorld.decompose(listenerAt, listenerTurn, listenerScale);
     forward.set(0, 0, -1).applyQuaternion(listenerTurn);
     up.set(0, 1, 0).applyQuaternion(listenerTurn);
-    playerAudioListener(listenerAt.x, listenerAt.y, listenerAt.z, forward.x, forward.y, forward.z, up.x, up.y, up.z);
+    playerAudioListener(
+      listenerAt.x,
+      listenerAt.y,
+      listenerAt.z,
+      forward.x,
+      forward.y,
+      forward.z,
+      up.x,
+      up.y,
+      up.z,
+    );
     const now = playerAudioTime();
     for (const voice of this.live) {
       this.place(voice);
@@ -290,7 +301,11 @@ export class AudioBus {
   }
   /** A cue at a world point or riding an object. A point is read in the camera parent's space,
    * or the camera's own when it has no parent, exactly as core's AudioBus parents the voice. */
-  playAt(buffer: AudioBuffer, source: Object3D | { x: number; y: number; z: number }, options: IAudioOptions = {}): Audio {
+  playAt(
+    buffer: AudioBuffer,
+    source: Object3D | { x: number; y: number; z: number },
+    options: IAudioOptions = {},
+  ): Audio {
     const voice = this.start(buffer, options, true);
     if (source instanceof Object3D) voice.anchor = source;
     else {
@@ -311,12 +326,25 @@ export class AudioBus {
     const lowpass = options.lowpassHz ?? 20000;
     if (!Number.isFinite(lowpass) || lowpass <= 0) throw new RangeError("TN_AUDIO_LOWPASS");
     const fade = options.fade ?? 0;
-    if (!Number.isFinite(fade) || fade < 0) throw new RangeError("fade must be finite and non-negative.");
+    if (!Number.isFinite(fade) || fade < 0)
+      throw new RangeError("fade must be finite and non-negative.");
     const refDistance = options.refDistance ?? 1;
     const rolloff = options.rolloffFactor ?? 1;
     if (!(refDistance >= 0) || !(rolloff >= 0)) throw new RangeError("TN_AUDIO_FALLOFF");
     const loop = options.loop ?? false;
-    const id = playerAudioPlay(this.id, buffer.id, loop, volume, pitch, lowpass, this.held, fade, positional, refDistance, rolloff);
+    const id = playerAudioPlay(
+      this.id,
+      buffer.id,
+      loop,
+      volume,
+      pitch,
+      lowpass,
+      this.held,
+      fade,
+      positional,
+      refDistance,
+      rolloff,
+    );
     if (!id) throw new Error("TN_PLAYER_AUDIO_SOURCE");
     if (options.cue) console.log(`TN_AUDIO_CUE ${options.cue}`);
     if (this.held) this.pending.add(id);
@@ -327,9 +355,11 @@ export class AudioBus {
   }
   /** Oldest one-shot first, as core's AudioBus; looping voices are exempt. */
   private enforceCeiling(): void {
-    if (!this.held) this.live = this.live.filter((voice) => playerAudioCount(this.id, voice.id) === 1);
+    if (!this.held)
+      this.live = this.live.filter((voice) => playerAudioCount(this.id, voice.id) === 1);
     for (let i = 0; i < this.live.length && this.live.length > this.maxVoices; ) {
-      const voice = this.live[i]!;
+      const voice = this.live[i];
+      if (voice === undefined) break;
       if (voice.looping) {
         i++;
         continue;

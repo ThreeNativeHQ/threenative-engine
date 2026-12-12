@@ -483,7 +483,9 @@ export class WorldEnvironment {
       meter.finishWith((input) => build(input, { tier: o.renderChainTier ?? "high" }));
     }
     if (mode !== "filmic" && o.colorGrade !== undefined)
-      console.warn(`TN_TONEMAP_OPTIONS_IGNORED: filmicCurve and colorGrade need tonemapMode: "filmic", got '${mode}'.`);
+      console.warn(
+        `TN_TONEMAP_OPTIONS_IGNORED: filmicCurve and colorGrade need tonemapMode: "filmic", got '${mode}'.`,
+      );
     const grade = resolveColorGrade(o.colorGrade);
     const previousMeter = renderer.meter;
     renderer.output(mapping, meter ? 1 : fixed, grade);
