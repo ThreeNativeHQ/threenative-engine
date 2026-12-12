@@ -2466,6 +2466,7 @@ fn root_box_css(width: u32, height: u32) -> String {
 /// the same substitution (see `vendor/PATCHES.md`), so both sides measure one face.
 const UA_CSS: &str = "button { box-sizing: border-box; border-width: 2px; border-style: outset; \
      font: 400 13.3333px Arial; }
+     :where([data-tn-interactive]){pointer-events:auto}
      dialog:not([open]){display:none}
      select{display:inline-block;position:relative;white-space:nowrap}
      select > option{display:none;pointer-events:none}

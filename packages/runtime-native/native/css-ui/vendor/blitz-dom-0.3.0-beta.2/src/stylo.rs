@@ -1279,7 +1279,22 @@ impl<'dom> DomTraversal<BlitzNode<'dom>> for RecalcStyle<'_> {
         if let Some(el) = node.as_element() {
             // let mut data = el.mutate_data().unwrap();
             let mut data = unsafe { el.ensure_data() };
+            use style::values::specified::box_::DisplayInside;
+            // SVG images and anonymous flex/grid text boxes cache inherited
+            // colors during construction. Repaint alone keeps the old value.
+            let old_color = data.styles.get_primary().and_then(|style| {
+                let svg = el.element_data().is_some_and(|e| e.name.local == local_name!("svg"));
+                let wraps_text = matches!(style.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid)
+                    && el.children.iter().any(|id| el.with(*id).is_text_node());
+                (svg || wraps_text).then(|| style.clone_color())
+            });
             recalc_style_at(self, traversal_data, context, el, &mut data, note_child);
+
+            if let (Some(old), Some(style)) = (old_color, data.styles.get_primary()) {
+                if style.clone_color() != old {
+                    data.damage.insert(crate::layout::damage::CONSTRUCT_BOX);
+                }
+            }
 
             sync_pseudo_element_styles(el, &data, &self.nodes_needing_style_image_flush);
 

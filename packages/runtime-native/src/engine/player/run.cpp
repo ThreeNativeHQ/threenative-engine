@@ -1409,7 +1409,8 @@ int Session::initialize() {
 #if defined(__ANDROID__)
                 mystral::webgpu::paceToPresentationCap();
 #endif
-                if (firstFrame) {
+                if (firstFrame && presented) {
+                    firstFrame = false;
                     startupStage("first-present-ready");
                     std::printf("TN_PLAYER_FIRST_PRESENT: runtime %s\n", game.gameRuntime.c_str());
                     std::fflush(stdout);
@@ -1419,7 +1420,6 @@ int Session::initialize() {
                         {"readyMs", json::Value::makeNumber(readyMs)},
                         {"firstFrameMs", json::Value::makeNumber(elapsed(frameBegin))}})).c_str());
                 }
-                firstFrame = false;
             }
             if (metrics) presentMs = elapsed(presentBegin);
         }

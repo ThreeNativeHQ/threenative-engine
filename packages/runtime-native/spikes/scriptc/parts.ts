@@ -12,6 +12,33 @@ class Camera {
 }
 
 class Object3D {
+  __autoBatchMerged = false;
+  __tnGuardWatch(sources: readonly Object3D[], ancestors: readonly Object3D[]): number {
+    pushObjects(sources);
+    pushObjects(ancestors);
+    invoke(this.handle, "__tnGuardWatch", 2);
+    return resultNumber();
+  }
+  __tnGuardCheck(limit: number): number[] {
+    pushNumber(limit);
+    invoke(this.handle, "__tnGuardCheck", 1);
+    return resultNumbers();
+  }
+  __tnGuardCheckAncestors(): number[] {
+    invoke(this.handle, "__tnGuardCheckAncestors", 0);
+    return resultNumbers();
+  }
+  set __tnBatchHidden(enabled: boolean) {
+    pushBool(enabled);
+    set(this.handle, "__tnBatchHidden");
+  }
+  get __hasRenderHook(): boolean {
+    return (
+      this._onBeforeRender !== null ||
+      this._customDepthMaterial !== null ||
+      this._customDistanceMaterial !== null
+    );
+  }
   set __alwaysRender(enabled: boolean) {
     pushBool(enabled);
     set(this.handle, "__alwaysRender");

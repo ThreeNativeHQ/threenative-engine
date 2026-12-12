@@ -496,7 +496,7 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
 }
 
 /** Waits for the GPU slot other sessions share (as measure.sh does), then takes it. Returns the release function. */
-async function takeSlot(minutes, log) {
+export async function takeSlot(minutes, log) {
   while (existsSync(SLOT)) {
     const [owner, start, held] = readFileSync(SLOT, "utf8").trim().split(" ");
     if (Date.now() > Date.parse(start) + Number(held) * 60_000) break;
@@ -546,7 +546,11 @@ function parseArgs(argv) {
 }
 
 /** Re-runs the command under both locks. `-o` keeps the lock fd out of the browser, `-w` ends a too-long queue. */
-function runLocked(argv, { lockWait }) {
+export function runLocked(
+  argv,
+  { lockWait },
+  command = [join(ROOT, "scripts/stress-loop.mjs"), "fair"],
+) {
   const wait = String(lockWait);
   const run = spawnSync(
     "flock",
@@ -560,14 +564,7 @@ function runLocked(argv, { lockWait }) {
       "-w",
       wait,
       join(DIR, "build.lock"),
-    ].concat([
-      process.execPath,
-      join(ROOT, "scripts/stress-loop.mjs"),
-      "fair",
-      ...argv,
-      "--locked",
-      "1",
-    ]),
+    ].concat([process.execPath, ...command, ...argv, "--locked", "1"]),
     { stdio: "inherit" },
   );
   process.exit(run.status ?? 1);

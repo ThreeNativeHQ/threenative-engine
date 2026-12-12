@@ -841,7 +841,7 @@ export class NativePicker {
     this.ndc.set(2*options.screen.x/this.size.width-1,1-2*options.screen.y/this.size.height);
     this.ray.setFromCamera(this.ndc,this.camera);
     for(const target of options.targets) target.updateWorldMatrix(true,true);
-    return this.ray.intersectObjects(options.targets,true);
+    return this.ray.intersectObjects(options.targets,true).filter(hit=>!hit.object.__autoBatchMerged);
   }
   dispatch(events:PointerEvents3D, buttons:number, position:Vector2, edges:PointerEdges) {
     this.pointers.set(1,{id:1,buttons,position});
@@ -892,7 +892,7 @@ export class NativePicker {
           "class Scene { static readonly initialState: GameState | undefined = undefined;",
         ),
       ...loop.statements
-        .filter((s) => ["enterScene", "runGame", "playerPresent", "playerLaunchOption", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
+        .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerLaunchOption", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
           .replace("checkpoint++;", "captureScene(ctx,active.name,frame); checkpoint++;")
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
@@ -900,6 +900,9 @@ export class NativePicker {
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
           // Startup audio callbacks must run before a short headless loop can tear the scene down.
           .replace("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
+          .replace("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
+          .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
+          .replace("ctx.scene.updateMatrixWorld();","ctx.autoBatch?.update(ctx.time); $&")
           .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
           .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);","tslUpdateReferences(ctx.camera,ctx.scene,frame+waited,ctx.renderer.quadRenderer);")
           .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")

@@ -197,6 +197,8 @@ Run `node "$runner" --inspect desktop --suite all` with a fresh `SPIKE_OUT/relea
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
+**Linux link coverage.** The full diagnostic run linked 36/38. Starter and Stress Lab both linked separately after removing a duplicate clock declaration. Both passed package inspection. Starter presented 838 frames. A subsequent clean run lost generated declarations during a concurrent core build. Portal Puzzle and Puzzle both linked on retry with the same generated sources. A single complete suite receipt remains open.
+
 #### Phase 2: Play the packaged games
 
 **Status:** IN PROGRESS
@@ -229,11 +231,15 @@ Roguelike passed binary and resource inspection. With scripted input at 1920×10
 
 - [ ] All applications pass runtime inspection and replay against V8. proof: `node "$runner" --replay desktop --suite all` and PR #907 captures (AC-2, AC-3).
 
+**Native replay checks.** Platformer presented 721 frames. Restoring automatic batching closed a ten-object difference. Object counts matched V8 at 767, 783 and 743 at frames 60, 120 and 721. Camera position, player pose and 20 published gameplay fields matched. Scriptw completed 960 frames in both lab presets with 120/300 and 300/800 crowd/body counts. These runs predate the expanded scene checks. Rain and Snow responded to live slider, preset and pause input. The full visual review and all-kit comparison remain open.
+
 #### Phase 3: Decide whether to replace V8
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** Runtime `spikes/scriptc/run.mjs`, `scripts/stress-fair.mjs` and playtest performance parser.
 **Implementation:** Start V8 noise checks independently. Rank only matched, parity-qualified pairs. Apply the decision rule to all five cases.
+
+**Timing harness.** The cold launch probes reached first presentation on both players. The builds differed and host load exceeded the limit. Two V8 Platformer replays produced 1,322 measured frames. No qualifying window or adoption verdict yet.
 
 **Timing excluded.** Ryzen 9 5900X, RTX 2080, driver 620.73.04. The perf parser accepted both lab logs and marked absolute results invalid under host load (40.98 at parse time). The measurement and build locks were held by another run when checked. No noise floor, paired window, frame saving or regression estimate is qualified.
 

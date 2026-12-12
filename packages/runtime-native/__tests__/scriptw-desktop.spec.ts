@@ -23,6 +23,9 @@ it("separates diagnostic binaries from complete desktop package inspections", ()
   const suite = ["desktop", "--suite", "all"];
   expect(desktopMode(["--build", ...suite])).toBe("desktop");
   expect(desktopMode(["--inspect", ...suite])).toBe("release");
+  expect(desktopMode(["--replay", ...suite])).toBe("replay");
+  for (const mode of ["baseline", "assess"])
+    expect(desktopMode([`--${mode}`, "desktop", "--suite", "timed"])).toBe(mode);
   expect(() => desktopMode(["--inspect", "desktop", "--suite", "starter"])).toThrow();
   expect(() => desktopMode(["--inspect", ...suite, "--compile-only"])).toThrow();
   expect(() => desktopMode(["--inspect", "web", "--suite", "all"])).toThrow();
@@ -156,8 +159,7 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
       const target = join(out, template);
       await createProject({ target, template, install: false });
       const hud = packageHud(join(target, "src/game.ts"));
-      if (template === "rts") await expect(hud).rejects.toThrow("TN_HUD_UNSUPPORTED");
-      else if (template === "minimal") expect(await hud).toBeUndefined();
+      if (template === "minimal") expect(await hud).toBeUndefined();
       else expect(typeof (await hud)).toBe("function");
     }
   } finally {
@@ -175,6 +177,8 @@ it.runIf(process.platform === "linux")(
       const target = join(out, "portal-puzzle");
       await createProject({ target, template: "portal-puzzle", install: false });
       writeFileSync(join(target, "src/ui/Hud.tsx"), "// A table of scores\n", { flag: "a" });
+      const stylesheet = join(target, "src/style.css");
+      writeFileSync(stylesheet, readFileSync(stylesheet, "utf8").replace('@source "./";', ""));
       const entry = join(target, "src/game.ts");
       const modified = statSync(target).mtimeMs;
       const style = readFileSync(join(target, "src/style.css"), "utf8");
@@ -246,3 +250,14 @@ it("specializes empty placement arrays once and traverses every native mesh", as
     rmSync(out, { recursive: true, force: true });
   }
 }, 30000);
+
+it("requires the complete inspected package set at the same source and compiler pins", async () => {
+  // @ts-expect-error The spike has no declarations.
+  const { packageRecords } = await import("../spikes/scriptc/replay-desktop.mjs");
+  const pin = { names: ["a", "b"], compiler: "fixed", spike: "1" };
+  const records = [{ name: "b" }, { name: "a" }];
+  expect(packageRecords({ pin, records }, pin).size).toBe(2);
+  expect(() => packageRecords({ pin, records }, { ...pin, spike: "2" })).toThrow();
+  expect(() => packageRecords({ pin, records: [records[0], records[0]] }, pin)).toThrow();
+  expect(() => packageRecords({ pin, records: records.slice(1) }, pin)).toThrow();
+});

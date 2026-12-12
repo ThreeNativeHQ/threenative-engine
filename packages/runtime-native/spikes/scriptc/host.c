@@ -45,7 +45,8 @@ int32_t playerInput(uint8_t* out, size_t length) {
 int32_t playerLaunchOption(uint32_t which, uint8_t* out, size_t length) {
     const char* value = getenv(which == 0 ? "TN_PLAYER_FRAMES" :
                                which == 1 ? "TN_PLAYER_CHECKPOINTS" :
-                               which == 2 ? "TN_PLAYER_WARMUP" : "TN_PLAYER_WAIT_STATE");
+                               which == 2 ? "TN_PLAYER_WARMUP" :
+                               which == 3 ? "TN_PLAYER_WAIT_STATE" : "TN_PLAYER_CLOCK");
     if (value && !*value) return -1;
     return copyOption(value, out, length);
 }

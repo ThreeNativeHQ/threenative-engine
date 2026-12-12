@@ -540,6 +540,22 @@ fn remove_frees_the_whole_subtree() {
 
 #[test]
 fn mounting_and_disposing_repeatedly_releases_every_node() {
+    // LIVE counts the entire process, including other tests' concurrent frame buffers.
+    // Run this one check alone without changing the allocator or its leak threshold.
+    if std::env::var_os("TN_CSS_HEAP_CHILD").is_none() {
+        let thread = std::thread::current();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread.name().unwrap()])
+            .env("TN_CSS_HEAP_CHILD", "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && report.contains("1 passed"),
+            "{report}"
+        );
+        return;
+    }
     // A HUD is mounted and disposed over and over (a menu opens, a panel closes), so a removed
     // subtree must leave nothing behind. Read three ways, because a leak in any of them is the
     // same bug: the document's node tree and our two id maps by count, and the heap by bytes.
@@ -634,7 +650,75 @@ fn nested_colour_filters_preserve_clip_and_opacity_layers() {
     assert!(ui.render());
     let offset = 4 * (480 * 30 + 30);
     let center = &ui.pixels()[offset..offset + 4];
-    assert!((28..=36).contains(&center[0]), "nested brightness: {center:?}");
+    assert!(
+        (28..=36).contains(&center[0]),
+        "nested brightness: {center:?}"
+    );
     assert!((124..=132).contains(&center[3]));
     assert_eq!(ui.pixels()[offset + 4 * 40 + 3], 0);
+}
+
+#[test]
+fn marked_control_accepts_input_through_a_passive_hud() {
+    let mut ui = ui();
+    ui.post(
+        r##"{"ops":[
+        {"op":"create","id":1,"tag":"div"},
+        {"op":"attr","id":1,"name":"style","value":"position:absolute;inset:0;pointer-events:none"},
+        {"op":"append","parent":0,"child":1},
+        {"op":"create","id":2,"tag":"button"},
+        {"op":"attr","id":2,"name":"data-tn-interactive","value":"true"},
+        {"op":"attr","id":2,"name":"style","value":"width:80px;height:64px"},
+        {"op":"listen","id":2,"event":"click"},
+        {"op":"append","parent":1,"child":2}
+    ]}"##,
+    )
+    .unwrap();
+    assert!(ui.hit_test(0.08, 0.1));
+    assert!(!ui.hit_test(0.5, 0.5));
+    ui.post(r##"{"ops":[{"op":"attr","id":2,"name":"style","value":"width:80px;height:64px;pointer-events:none"}]}"##).unwrap();
+    assert!(!ui.hit_test(0.08, 0.1));
+}
+
+#[test]
+fn flex_label_and_icon_inherit_changed_color() {
+    let mut ui = ui();
+    ui.set_sheet("label","button{display:flex;transition:color 100ms linear;color:red;background:none;border:0;padding:0;font-size:28px} .current{color:blue}");
+    ui.post(
+        r##"{"ops":[
+        {"op":"create","id":1,"tag":"button"},
+        {"op":"append","parent":0,"child":1},
+        {"op":"create","id":2,"tag":"svg"},
+        {"op":"attr","id":2,"name":"style","value":"width:24px;height:24px"},
+        {"op":"attr","id":2,"name":"fill","value":"currentColor"},
+        {"op":"append","parent":1,"child":2},
+        {"op":"create","id":3,"tag":"circle"},
+        {"op":"attr","id":3,"name":"cx","value":"12"},
+        {"op":"attr","id":3,"name":"cy","value":"12"},
+        {"op":"attr","id":3,"name":"r","value":"10"},
+        {"op":"append","parent":2,"child":3},
+        {"op":"text","id":4,"text":"Sky"},
+        {"op":"append","parent":1,"child":4}
+    ]}"##,
+    )
+    .unwrap();
+    let colors = |ui: &CssUi| {
+        let mut pixels = [0u8; 4];
+        for (i, pixel) in ui.pixels().chunks_exact(4).enumerate() {
+            let offset = if i % 480 < 24 { 0 } else { 2 };
+            pixels[offset] = pixels[offset].max(pixel[0]);
+            pixels[offset + 1] = pixels[offset + 1].max(pixel[2]);
+        }
+        pixels
+    };
+    assert!(ui.render());
+    assert_eq!(colors(&ui), [255, 0, 255, 0]);
+    ui.post(r##"{"ops":[{"op":"attr","id":1,"name":"class","value":"current"}]}"##)
+        .unwrap();
+    assert!(ui.render());
+    for ms in [50., 150., 250.] {
+        ui.set_time(ms);
+        ui.render();
+    }
+    assert_eq!(colors(&ui), [0, 255, 0, 255]);
 }

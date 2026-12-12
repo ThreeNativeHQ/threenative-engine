@@ -12,6 +12,7 @@ it.each([
 ])("schedules %s draws separately from simulation ticks", async (kit, key) => {
   const { scenario, frames, checkpoints, env } = await load(kit);
   expect(env.TN_SCRIPTW_WINDOW).toBe("1920x1080");
+  expect(env.TN_PLAYER_CLOCK).toBe("fixed-step");
   expect(env.TN_PLAYER_WARMUP).toBe("60");
   expect(frames).toBe(721);
   expect(env.TN_PLAYER_FRAMES).toBe("721");
@@ -84,4 +85,43 @@ it("waits for the first live state without assigning a guessed number of neutral
       steps: [{ ...wait, waitForResource: { id: "hud", path: "loaded", equals: true } }, ...steps],
     }),
   ).toThrow(/TN_REPLAY_UNSUPPORTED.*waitForResource/);
+});
+
+it("rejects missing, duplicate or out-of-order native observations", async () => {
+  // @ts-expect-error The spike has no declarations.
+  const { readPlayerReplay, checkProcess } = await import("../spikes/scriptc/replay-player.mjs");
+  const plan = await load("platformer");
+  const rows = [
+    "TN_SCRIPTW_PRESENT 1920x1080",
+    ...[60, 120, 721].flatMap((frame) => [
+      `TN_PLAYER_CHECKPOINT ${JSON.stringify({ frame, state: { coins: 1 } })}`,
+      `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({
+        frame,
+        scene: "play",
+        nodes: 3,
+        camera: { position: [1, 2, 3], rotation: [0, 0, 0, 1] },
+        entities: {},
+        poses: {},
+      })}`,
+    ]),
+    "frame 721 presented",
+  ];
+  expect(readPlayerReplay(rows, plan)).toHaveLength(3);
+  for (const bad of [
+    rows.slice(1),
+    rows.slice(0, -1),
+    [...rows.slice(0, 2), ...rows.slice(3)],
+    [...rows.slice(0, 3), rows[1], ...rows.slice(3)],
+    [...rows].reverse(),
+  ])
+    expect(() => readPlayerReplay(bad, plan)).toThrow();
+  expect(() => checkProcess("/lib/libm.so.6", "")).not.toThrow();
+  for (const path of [
+    "/a/libnode.so.123",
+    "/a/libv8.so.1",
+    "/b/libwebkit2gtk-4.0.so",
+    "/a/libcef.so",
+  ])
+    expect(() => checkProcess(path, "")).toThrow();
+  expect(() => checkProcess("/lib/libm.so.6", "4321 ")).toThrow();
 });

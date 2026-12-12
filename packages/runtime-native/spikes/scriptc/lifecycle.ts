@@ -1,5 +1,5 @@
 import type { PhysicsPlugin } from "@threenative/physics";
-import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { FROZEN_SETTLE_STEPS, type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
 import { type Camera, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { ICtx, type Scene } from "../../../core/src/scriptw.js";
@@ -11,7 +11,7 @@ interface IGame {
   scenes: Scene[];
   physics: PhysicsPlugin;
   paused?: boolean;
-  state?: { getPublishedState(): object };
+  state?: { flush?(): void; getPublishedState(): object };
   finishFrame?: () => void;
   clearEntities?: () => void;
 }
@@ -54,6 +54,7 @@ async function enterScene(
   if (active === null) throw new Error("TN_PLAYER_START");
   return active;
 }
+declare function playerBeginFrame(frame: number): number;
 declare function playerPresent(): number;
 declare function playerClock(): number;
 declare function playerLaunchOption(which: number, out: Uint8Array): number;
@@ -112,6 +113,9 @@ export async function runGame(
   const draws = launchTicks(2);
   const warmup = draws.length ? (draws[0] as number) : 0;
   if (draws.length > 1 || warmup >= frames) throw new Error("TN_PLAYER_WARMUP");
+  const clock = launchText(4, "TN_PLAYER_CLOCK");
+  if (clock && clock !== "fixed-step") throw new Error("TN_PLAYER_CLOCK");
+  let settle = clock === "fixed-step" ? FROZEN_SETTLE_STEPS : 0;
   const wait = launchWait(warmup);
   let waiting = wait !== undefined;
   let waited = 0;
@@ -125,12 +129,15 @@ export async function runGame(
   let active: Scene | null = null;
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
+    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
     active = await enterScene(game, ctx, active, phase);
-    // Match desktop deviceRunner warmup. Present the scene without spending simulation ticks.
-    if (frame > warmup) {
-      if (waiting && wait !== undefined) {
+    // As in Playtest.describe(), settle after scene entry with neutral, unrendered
+    // simulation ticks. Only then do render-only warmup and the scripted input begin.
+    if (settle > 0 || frame > warmup) {
+      if (settle === 0 && waiting && wait !== undefined) {
         const now = playerClock();
         if (!waited) waitStart = now;
+        game.state?.flush?.();
         const state = game.state?.getPublishedState() as Record<string, unknown> | undefined;
         if (state === undefined) throw new Error("TN_PLAYER_WAIT_STATE");
         if ((now - waitStart) * 1000 > wait.timeout) throw new Error("TN_PLAYER_WAIT_TIMEOUT");
@@ -139,13 +146,18 @@ export async function runGame(
           console.log(`TN_PLAYER_WAIT_READY ${JSON.stringify({ waited, state })}`);
         }
       }
-      ctx.input.waitingForState = waiting;
+      ctx.input.waitingForState = settle > 0 || waiting;
       ctx.tick();
       if (!game.paused) {
         if (active.frame !== undefined) active.frame(ctx, dt);
         else active.update(ctx, dt);
         game.physics?.update(dt);
         phase.run(dt);
+      }
+      if (settle > 0) {
+        settle--;
+        frame--;
+        continue;
       }
     }
     active.render(ctx);
@@ -176,6 +188,8 @@ export async function runGame(
       continue;
     }
     if (checkpoint < checkpoints.length && checkpoints[checkpoint] === frame) {
+      // Match the V8 playtest resource sampler, including render-only warmup.
+      game.state?.flush?.();
       const state = game.state?.getPublishedState();
       if (state === undefined) throw new Error("TN_PLAYER_CHECKPOINT_STATE");
       console.log(`TN_PLAYER_CHECKPOINT ${JSON.stringify({ frame, state })}`);

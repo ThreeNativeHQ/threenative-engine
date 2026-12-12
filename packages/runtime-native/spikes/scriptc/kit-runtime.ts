@@ -9,15 +9,33 @@ import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { snapshotEntities } from "player-entities";
 import { refreshStaticTransforms } from "player-instances";
-import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { FROZEN_SETTLE_STEPS, type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
 import { createRandom } from "player-random";
 import {
   ACESFilmicToneMapping,
   AgXToneMapping,
+  AmbientLight,
+  Box3,
+  CanvasTexture,
+  Color,
+  CompressedTexture,
+  CubeTexture,
   CustomToneMapping,
-  type DirectionalLight,
+  Data3DTexture,
+  DataArrayTexture,
+  DataTexture,
+  DepthTexture,
+  DirectionalLight,
+  FogExp2,
+  HemisphereLight,
+  Line,
   NeutralToneMapping,
   NoToneMapping,
+  PointLight,
+  Points,
+  Quaternion,
+  SpotLight,
+  Sprite,
 } from "three";
 import {
   type BufferGeometry,
@@ -25,13 +43,13 @@ import {
   FloatType,
   HalfFloatType,
   type Material,
-  type Mesh,
+  Mesh,
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
   RenderTarget,
-  type Vector3,
+  Vector3,
   Scene as World,
 } from "three";
 import {
@@ -56,7 +74,15 @@ import {
   vec4,
 } from "three/tsl";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
-import { NodeMaterial, type PassNode, QuadMesh, TslNode } from "three/webgpu";
+import {
+  NodeMaterial,
+  type PassNode,
+  QuadMesh,
+  Storage3DTexture,
+  StorageTexture,
+  TslNode,
+} from "three/webgpu";
+import { AutoBatch, type IAutoBatchConfig } from "./auto-batch.js";
 import { BloomPass, vignetteMask } from "./bloom.js";
 import { AO_MULTIBOUNCE_FIT, UNREAL_AO_MULTIBOUNCE_ALBEDO, UNREAL_AO_REACH_PX } from "./contact.js";
 import {
@@ -167,7 +193,7 @@ interface IConfig {
   seed?: number;
   maxSteps?: number;
   step?: number;
-  autoBatch?: boolean;
+  autoBatch?: boolean | IAutoBatchConfig;
   render?: IThreeNativeConfig["renderer"];
   camera?: CameraConfig;
   stateFlushMs?: number;
@@ -229,7 +255,6 @@ class Game {
     )
       throw new Error("TN_PLAYER_MAX_STEPS");
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
-    if (config.autoBatch) throw new Error("TN_PLAYER_AUTO_BATCH");
     this.random = createRandom(config.seed);
     // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
     config.recorder?.setup(config.seed, config.physics !== undefined);
@@ -339,6 +364,14 @@ function playerViewport(ctx: BaseContext) {
   };
 }
 declare function playerAdapter(): number;
+declare function playerAdapterField(field: number, buffer: Uint8Array): number;
+function adapterField(field: number): string {
+  const count = playerAdapterField(field, new Uint8Array(0));
+  if (count < 0) throw new Error("TN_PLAYER_ADAPTER_FIELD");
+  const bytes = new Uint8Array(count);
+  if (playerAdapterField(field, bytes) !== count) throw new Error("TN_PLAYER_ADAPTER_FIELD");
+  return new TextDecoder().decode(bytes);
+}
 declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 
@@ -1024,11 +1057,23 @@ export class KitRenderer {
     this.appliedShadows = key;
   }
   readonly softwareAdapter: string | undefined;
-  readonly gpuClass?: { class: string };
+  readonly gpuClass: { class: string; fields: { vendor: string; architecture: string } };
   constructor(private readonly startup: BaseContext["startup"]) {
     const adapter = playerAdapter();
     if (!adapter) throw new Error("TN_PLAYER_ADAPTER");
     this.softwareAdapter = adapter === 2 ? "cpu" : undefined;
+    this.gpuClass = {
+      class:
+        adapter === 2
+          ? "software"
+          : adapter === 3
+            ? "discrete"
+            : adapter === 4
+              ? "integrated"
+              : "unknown",
+      fields: { vendor: adapterField(0), architecture: adapterField(1) },
+    };
+    console.log(`TN_GPU_CLASS:${JSON.stringify(this.gpuClass)}`);
   }
   async compileAsync(scene: import("three").Scene, camera: Camera): Promise<void> {
     this.syncShadows();
@@ -1054,6 +1099,15 @@ class KitContext extends BaseContext {
   // The native player draws the solved tick, with no fractional remainder.
   readonly alpha = 1;
   readonly entities = new Registry();
+  autoBatch?: AutoBatch;
+  settleBatches(config: IConfig["autoBatch"]): void {
+    this.autoBatch = new AutoBatch(this.scene, {
+      enabled: config !== false,
+      entities: this.entities.named,
+      guard: typeof config === "object" ? config.guard : undefined,
+    });
+    this.autoBatch.settleNow();
+  }
   readonly interpolation: PhysicsInterpolation;
   interpolate(object: Object3D): () => void {
     return this.interpolation.track(object);
@@ -1071,7 +1125,9 @@ class KitContext extends BaseContext {
     this.worldRay.set(ray.origin, ray.direction);
     this.worldRay.far = ray.far;
     const targets = Array.isArray(ray.targets) ? ray.targets : [ray.targets];
-    return this.worldRay.intersectObjects(targets, true)[0];
+    return this.worldRay
+      .intersectObjects(targets, true)
+      .find((hit) => !hit.object.__autoBatchMerged);
   }
   readonly state: State;
   readonly physics: IPhysicsContext | undefined;
@@ -1106,19 +1162,100 @@ class KitContext extends BaseContext {
   }
 }
 
+function sceneBackground(world: World): string {
+  const value = world.background;
+  if (value === null) return "none";
+  if (value instanceof Color) return `color:#${value.getHexString()}`;
+  // A texture's .type is a numeric pixel format, not its constructor.
+  if (value instanceof DataTexture) return "DataTexture";
+  if (value instanceof CanvasTexture) return "CanvasTexture";
+  if (value instanceof CubeTexture) return "CubeTexture";
+  if (value instanceof DepthTexture) return "DepthTexture";
+  if (value instanceof Data3DTexture) return "Data3DTexture";
+  if (value instanceof DataArrayTexture) return "DataArrayTexture";
+  if (value instanceof StorageTexture) return "StorageTexture";
+  if (value instanceof Storage3DTexture) return "Storage3DTexture";
+  if (value instanceof CompressedTexture) return "CompressedTexture";
+  return "Texture";
+}
+
 function captureScene(ctx: KitContext, scene: string, frame: number): void {
+  // Mirror playtest/three's observeSceneResources walk, including its caps.
+  const world = ctx.scene;
   let nodes = 0;
-  ctx.scene.traverse(() => {
+  let truncated = false;
+  const materials: Record<string, number> = {};
+  const counted = new Set<string>();
+  const lights: { color: string; intensity: number; type: string; visible: boolean }[] = [];
+  function count(material: Material): void {
+    const id = material.uuid;
+    if (counted.has(id)) return;
+    counted.add(id);
+    const name = material.type;
+    materials[name] = (materials[name] ?? 0) + 1;
+  }
+  world.traverse((object) => {
     nodes++;
+    if (nodes > 20000) {
+      truncated = true;
+      return;
+    }
+    if (
+      object instanceof DirectionalLight ||
+      object instanceof PointLight ||
+      object instanceof AmbientLight ||
+      object instanceof HemisphereLight ||
+      object instanceof SpotLight
+    ) {
+      if (lights.length === 64) truncated = true;
+      else
+        lights.push({
+          color: `#${object.color.getHexString()}`,
+          intensity: object.intensity,
+          type: object.type,
+          visible: object.visible,
+        });
+    } else if (object instanceof Mesh) {
+      const slots = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of slots) count(material);
+    } else if (object instanceof Line || object instanceof Points || object instanceof Sprite)
+      count(object.material);
   });
+  const background = sceneBackground(world);
+  const mist = world.fog;
+  const fog =
+    mist === null
+      ? undefined
+      : mist instanceof FogExp2
+        ? { type: "exponential", color: `#${mist.color.getHexString()}`, density: mist.density }
+        : {
+            type: "linear",
+            color: `#${mist.color.getHexString()}`,
+            near: mist.near,
+            far: mist.far,
+          };
+  const bounds = new Box3().setFromObject(world);
+  const worldExtent = bounds.isEmpty()
+    ? undefined
+    : { min: bounds.min.toArray(), max: bounds.max.toArray() };
   const camera = ctx.camera;
-  const position = camera.position.toArray();
-  const q = camera.quaternion;
+  const position = camera.getWorldPosition(new Vector3()).toArray();
+  const q = camera.getWorldQuaternion(new Quaternion());
   const rotation = [q.x, q.y, q.z, q.w];
+  const type = camera.type;
+  const near =
+    camera instanceof PerspectiveCamera || camera instanceof OrthographicCamera
+      ? camera.near
+      : undefined;
+  const far =
+    camera instanceof PerspectiveCamera || camera instanceof OrthographicCamera
+      ? camera.far
+      : undefined;
+  const fov = camera instanceof PerspectiveCamera ? camera.fov : undefined;
   const entities = ctx.entities.snapshot();
   const poses = ctx.entities.poses();
   console.log(
-    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, camera: { position, rotation }, entities, poses })}`,
+    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, background, lights, materials, truncated, fog, worldExtent, camera: { position, rotation, type, near, far, fov }, entities, poses })}`,
   );
 }
 
@@ -1138,7 +1275,7 @@ class Registry {
   snapshot() {
     return snapshotEntities(this.named);
   }
-  private named = new Map<string, object>();
+  readonly named = new Map<string, object>();
   // Capture the concrete entity in add. Scriptw loses its methods after a read through object.
   private cleanup = new Map<object, () => void>();
   add<T extends object>(name: string, entity: T): T {

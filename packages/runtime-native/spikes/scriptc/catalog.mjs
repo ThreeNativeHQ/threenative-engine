@@ -171,6 +171,18 @@ export class Mesh$1 extends MeshBase {`);
 // A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve
 // the concrete constructors and use the common geometry accessor at the guard.
 export function stageMeshTraversal(gen) {
+  // MeshBase is generated locally after the public Three.js export check.
+  for(const name of ["instances","auto-batch"]) {
+    const file=join(gen,"../"+name+".ts");
+    if(!existsSync(file))continue;
+    const code=readFileSync(file,"utf8").replace("Mesh as MeshBase,","MeshBase,");
+    writeFileSync(file,name==="auto-batch"?code
+      .replaceAll("mesh.material","mesh.meshMaterial")
+      .replaceAll("mesh.geometry","mesh.meshGeometry")
+      .replaceAll("merged.geometry","merged.meshGeometry"):code
+      .replace("const material=object.material;","const material=object.meshMaterial;")
+      .replace("const geometry=object.geometry;","const geometry=object.meshGeometry;"));
+  }
   for (const [name, guard] of [
     ["course", "if (!(object instanceof Mesh)) return;\n    const geometry = object.geometry as BufferGeometry;"],
     ["touch-controls", "if (child instanceof Mesh) child.geometry.dispose();"],
@@ -253,13 +265,17 @@ export function stageKitMeshes(gen) {
         .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));
     }
   }
-  const surface = join(gen, "../kit/src/render/surface.ts");
-  if(existsSync(surface)){
-    const code=readFileSync(surface,"utf8");
-    if(code.includes("function untexturedSurfaces(")) writeFileSync(surface,
+  for (const [file, functionName, slots] of [
+    ["kit/src/render/surface.ts", "untexturedSurfaces", "[object.material]"],
+    ["kit-runtime.ts", "captureScene", "Array.isArray(object.material) ? object.material : [object.material]"],
+  ]) {
+    const target = join(gen, "..", file);
+    if (!existsSync(target)) continue;
+    const code = readFileSync(target, "utf8");
+    if (code.includes(`function ${functionName}(`)) writeFileSync(target,
       'import { MeshBase } from "three";\n'+code
       .replace("object instanceof Mesh","object instanceof MeshBase")
-      .replace("[object.material]","object.materialSlots()"));
+      .replace(slots,"object.materialSlots()"));
   }
   const rig = join(gen, "../kit/src/entities/Player.ts");
   if (existsSync(rig)) {

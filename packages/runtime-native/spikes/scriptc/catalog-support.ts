@@ -1,6 +1,7 @@
 import type {
   Bone as ScriptwBone,
   NumberKeyframeTrack as ScriptwNumberTrack,
+  Object3D as ScriptwObject,
   QuaternionKeyframeTrack as ScriptwQuaternionTrack,
   VectorKeyframeTrack as ScriptwVectorTrack,
 } from "./bindings.js";
@@ -9,6 +10,10 @@ import { Lent, pushAllLent } from "./runtime.js";
 
 export function pushBones(bones: ScriptwBone[]): void {
   pushAllLent(bones.map((bone) => new Lent(bone.handle.id, 0, null)));
+}
+
+export function pushObjects(objects: readonly ScriptwObject[]): void {
+  pushAllLent(objects.map((object) => new Lent(object.handle.id, 0, null)));
 }
 
 export function pushMaterials(materials: ScriptwMaterial[]): void {

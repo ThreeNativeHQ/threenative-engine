@@ -4,6 +4,11 @@
 #include "mystral/platform/window.h"
 #ifdef TN_SCRIPTW_HUD
 #include "mystral/platform/ui_overlay.h"
+#include "mystral/canvas/canvas2d.h"
+#include <cerrno>
+#include <filesystem>
+extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
+static int playerBackdrop(uint8_t* dst, size_t size);
 #endif
 // The in-process player resolves handles just as the V8 and Wasm hosts do.
 // The generated scriptw module sees only its numeric object IDs.
@@ -15,6 +20,9 @@
 #include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
 
+#include <algorithm>
+#include <numeric>
+#include <vector>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
@@ -92,9 +100,96 @@ extern "C" double playerModelClip(uint32_t index) try {
     return -1;
 }
 
+static bool playerFlag(const char* name, bool fallback = false) {
+    const auto* value = std::getenv(name);
+    if (!value || !*value) return fallback;
+    if (!std::strcmp(value,"1") || !std::strcmp(value,"on")) return true;
+    if (!std::strcmp(value,"0") || !std::strcmp(value,"off")) return false;
+    throw std::runtime_error(name);
+}
+
+// Same span as the desktop host: wall time includes present, thread CPU excludes it.
+struct FrameMeter {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start, previous;
+    uint64_t gpuSamples = 0;
+    double cpuStart = 0;
+    uint32_t frame = 0;
+    bool enabled = false;
+    bool gpu = false;
+    uint32_t window = 0;
+    std::vector<double> intervals, durations, gpuMs;
+
+    static void distribution(const char* name, std::vector<double>& values) {
+        std::sort(values.begin(), values.end());
+        const double mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+        const auto percentile = [&](double p){ return values[std::ceil(values.size()*p)-1]; };
+        std::printf(",\"%s\":{\"samples\":%zu,\"mean\":%.6f,\"p50\":%.6f,\"p95\":%.6f,\"p99\":%.6f}",
+            name, values.size(), mean, percentile(.50), percentile(.95), percentile(.99));
+        values.clear();
+    }
+
+    void budget() {
+        if (durations.size() != 300) return;
+        const double elapsed = std::accumulate(intervals.begin(), intervals.end(), 0.0);
+        const auto hitches = std::count_if(intervals.begin(), intervals.end(), [](double ms){return ms >= 2000;});
+        std::printf("TN_FRAME_BUDGET:{\"window\":%u,\"frames\":%zu,\"presents\":%zu,"
+                    "\"fps\":%.6f,\"presentedFps\":%.6f,\"hitches\":%lld",
+                    ++window, durations.size(), durations.size(), 1000*intervals.size()/elapsed,
+                    1000*intervals.size()/elapsed, static_cast<long long>(hitches));
+        distribution("frame", durations);
+        distribution("presented", intervals);
+        if (!gpuMs.empty()) distribution("gpu", gpuMs);
+        std::puts("}");
+    }
+
+    static double cpu() {
+        timespec ts{};
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)) throw std::runtime_error("TN_THREAD_CLOCK");
+        return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+    }
+    void finish(Clock::time_point swap, double cpuEnd, Renderer& renderer) {
+        const auto now = Clock::now();
+        const auto samples = renderer.gpuSamples();
+        const auto ms = [](auto d){ return std::chrono::duration<double,std::milli>(d).count(); };
+        std::printf("TN_PLAYER_FRAME:{\"frame\":%u,\"frameMs\":%.6f,\"cpuFrameMs\":%.6f,"
+                    "\"cpuFrameCpuMs\":%.6f,\"presentedMs\":%.6f,\"gpuTiming\":{"
+                    "\"enabled\":%s,\"fresh\":%s,\"elapsedMs\":%.6f}}\n",
+                    frame, ms(now-start), ms(swap-start), cpuEnd-cpuStart,
+                    previous == Clock::time_point{} ? 0 : ms(now-previous),
+                    gpu ? "true" : "false", samples>gpuSamples ? "true" : "false",
+                    samples ? renderer.lastGpuMs() : 0);
+        durations.push_back(ms(now-start));
+        if (previous != Clock::time_point{}) intervals.push_back(ms(now-previous));
+        if (gpu && samples>gpuSamples) gpuMs.push_back(renderer.lastGpuMs());
+        budget();
+        previous = now;
+        gpuSamples = samples;
+    }
+};
+static FrameMeter meter;
+extern "C" uint32_t playerBeginFrame(uint32_t frame) try {
+    if (!meter.frame) {
+        meter.enabled = playerFlag("TN_PLAYER_METRICS");
+        meter.gpu = meter.enabled && playerFlag("TN_PLAYER_GPU_TIMING");
+    }
+    meter.frame = frame;
+    if (meter.enabled) {
+        meter.start = FrameMeter::Clock::now();
+        meter.cpuStart = FrameMeter::cpu();
+    }
+    return 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr,"TN_SCRIPTW_METRICS: %s\n",e.what());
+    return 0;
+}
+
 struct Desktop {
     SDL_Window* window = nullptr;
     bool hudActive = false;
+    bool hudPress = false;
+    bool hudRightPress = false;
+    bool quit = false;
     std::unique_ptr<mystral::webgpu::Context> device = std::make_unique<mystral::webgpu::Context>();
     std::unique_ptr<Presenter> presenter;
     ~Desktop() {
@@ -124,7 +219,7 @@ struct Desktop {
         if (!display || !id || !device->initialize() ||
             !device->createSurfaceWithDisplay(display, reinterpret_cast<void*>(static_cast<uintptr_t>(id)),
                                               mystral::webgpu::Context::PLATFORM_XLIB) ||
-            !device->configureSurface(size, playerSurfaceHeight(), true))
+            !device->configureSurface(size, playerSurfaceHeight(), playerFlag("TN_PLAYER_VSYNC",true)))
             throw std::runtime_error("TN_SCRIPTW_SURFACE");
         presenter = std::make_unique<Presenter>(*device);
 #ifdef TN_SCRIPTW_HUD
@@ -132,6 +227,8 @@ struct Desktop {
         const char* dir = std::getenv("TN_SCRIPTW_UI");
         if (!dir || !mystral::platform::attachDesktopCssUi(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+        if (tn_css_ui_backdrop(playerBackdrop) != 1)
+            throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
 #endif
     }
 };
@@ -145,12 +242,29 @@ static Desktop& desktop() {
     return *state;
 }
 static mystral::webgpu::Context& playerDevice() { return *desktop().device; }
+static std::string adapterFields[2];
+extern "C" int32_t playerAdapterField(uint32_t field, uint8_t* out, size_t capacity) {
+    if (field >= 2) return -1;
+    const auto& text = adapterFields[field];
+    if (text.size() > INT32_MAX) return -1;
+    if (capacity >= text.size() && !text.empty()) std::memcpy(out, text.data(), text.size());
+    return static_cast<int32_t>(text.size());
+}
 extern "C" uint32_t playerAdapter() try {
     WGPUAdapterInfo info = {};
     if (wgpuAdapterGetInfo(playerDevice().getAdapter(), &info) != WGPUStatus_Success) return 0;
-    const bool software = info.adapterType == WGPUAdapterType_CPU;
+    const auto type = info.adapterType;
+    const auto text = [](WGPUStringView view) {
+        if (!view.data) return std::string{};
+        return view.length == WGPU_STRLEN ? std::string(view.data) : std::string(view.data,view.length);
+    };
+    adapterFields[0] = text(info.vendor);
+    adapterFields[1] = text(info.architecture);
     wgpuAdapterInfoFreeMembers(info);
-    return software ? 2 : 1;
+    if (type == WGPUAdapterType_CPU) return 2;
+    if (type == WGPUAdapterType_DiscreteGPU) return 3;
+    if (type == WGPUAdapterType_IntegratedGPU) return 4;
+    return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_ADAPTER: %s\n", error.what());
     return 0;
@@ -164,7 +278,9 @@ struct PlayerRenderer {
     Renderer renderer;
     RenderDatabase database;
     explicit PlayerRenderer(mystral::webgpu::Context& context)
-        : renderer(context.getInstance(), context.getDevice(), context.getQueue(), events) {}
+        : renderer(context.getInstance(), context.getDevice(), context.getQueue(), events) {
+        renderer.setGpuTimer(playerFlag("TN_PLAYER_METRICS") && playerFlag("TN_PLAYER_GPU_TIMING"));
+    }
 };
 
 static PlayerRenderer& playerRenderer() {
@@ -542,15 +658,161 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
 }
 
 #ifdef TN_SCRIPTW_HUD
+// Read the resolved game texture before UI composition. The CSS painter
+// requests it at most once per frame and only for a live backdrop blur.
+static int playerBackdrop(uint8_t* dst, size_t size) try {
+    const auto width = playerSurfaceSize(), height = playerSurfaceHeight();
+    if (!dst || size != size_t(width) * height * 4) return 0;
+    const auto pixels = readPixels(nullptr, 0, 0, width, height);
+    if (pixels.size() != size) return 0;
+    std::memcpy(dst, pixels.data(), size);
+    static bool first = true;
+    if (first) std::printf("TN_SCRIPTW_BACKDROP %ux%u\n", width, height);
+    first = false;
+    return 1;
+} catch (...) {
+    return 0;
+}
+
 // The CSS document is thread-local. Release it before C++ static destruction.
 extern "C" void playerHudClose() {
     mystral::platform::detachDesktopUiOverlay();
     mystral::platform::setUiOverlayWindow(nullptr);
 }
 
+static double hudValue = NAN;
+static bool hudDragging = false;
+extern "C" double playerHudValue() { return hudValue; }
+extern "C" uint32_t playerHudDragging() { return hudDragging; }
+
+// The resolved, display-encoded scene is still separate from the CSS overlay
+// until blitTo(). Encode only on demand, with the same stb writer as Mailbox.
+extern "C" unsigned char* stbi_write_png_to_mem(const unsigned char*, int, int, int, int, int*);
+static uint32_t hudCaptureBytes = 0;
+extern "C" uint32_t playerHudCaptureBytes() { return hudCaptureBytes; }
+
+static uint32_t saveScenePng(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t height,
+                             int64_t timestamp) {
+    const char* home = std::getenv("HOME");
+    if (!home || *home != '/' || !width || !height || pixels.size() != size_t(width) * height * 4) return 0;
+    int length = 0;
+    std::unique_ptr<unsigned char, decltype(&std::free)> png(
+        stbi_write_png_to_mem(pixels.data(), width * 4, width, height, 4, &length), &std::free);
+    constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (!png || length < 8 || std::memcmp(png.get(), signature, sizeof(signature))) return 0;
+
+    // Verify the encoded image itself. Alpha variation alone is not a scene.
+    std::vector<uint8_t> decoded;
+    uint32_t w, h;
+    if (!gltf::decodeImage(png.get(), length, w, h, decoded) || w != width || h != height) return 0;
+    size_t offset = 4;
+    while (offset < decoded.size() && !std::memcmp(decoded.data(), decoded.data() + offset, 3)) offset += 4;
+    if (offset >= decoded.size()) return 0;
+
+    const auto downloads = std::filesystem::path(home) / "Downloads";
+    std::filesystem::create_directories(downloads);
+    const auto stem = "scene-" + std::to_string(timestamp);
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        const auto path = downloads / (stem + (attempt ? "-" + std::to_string(attempt) : "") + ".png");
+        auto* file = std::fopen(path.c_str(), "wbx");
+        if (!file) {
+            if (errno == EEXIST) continue;
+            return 0;
+        }
+        const auto written = std::fwrite(png.get(), 1, length, file);
+        if (std::fclose(file) != 0 || written != size_t(length)) {
+            std::remove(path.c_str());
+            return 0;
+        }
+        std::printf("TN_SCRIPTW_CAPTURE %ux%u %d bytes %s\n", width, height, length, path.c_str());
+        return length;
+    }
+    return 0;
+}
+
+extern "C" uint32_t playerHudCapture() try {
+    hudCaptureBytes = 0;
+    const auto width = playerSurfaceSize(), height = playerSurfaceHeight();
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    hudCaptureBytes = saveScenePng(readPixels(nullptr, 0, 0, width, height), width, height,
+                                   std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+    return hudCaptureBytes != 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_CAPTURE: %s\n", error.what());
+    return 0;
+}
+
+extern "C" uint32_t playerHudModifiers() {
+    const SDL_Keymod mods = SDL_GetModState();
+    return ((mods & SDL_KMOD_CTRL) ? 1u : 0u) | ((mods & SDL_KMOD_SHIFT) ? 2u : 0u);
+}
+extern "C" uint32_t playerHudFullscreen() {
+    return (SDL_GetWindowFlags(desktop().window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+extern "C" int32_t playerHudSetFullscreen(bool enabled) {
+    auto& app = desktop();
+    if (!SDL_SetWindowFullscreen(app.window, enabled) || !SDL_SyncWindow(app.window)) return -1;
+    int w, h;
+    if (!SDL_GetWindowSizeInPixels(app.window, &w, &h) || w <= 0 || h <= 0 ||
+        !app.presenter->resize(w, h)) return -1;
+    return static_cast<int32_t>(playerHudFullscreen());
+}
+
+extern "C" int tn_css_ui_canvas(uint32_t id, uint32_t width, uint32_t height, const uint8_t* pixels, size_t size);
+extern "C" int tn_css_ui_canvas_pointer(uint32_t kind, float x, float y, uint32_t button);
+
+// A first paint and its CSS element can arrive together. Hold each raster
+// until the batch has mounted the element in the CSS document.
+using HudCanvas = std::pair<uint32_t, mystral::canvas::ImageData>;
+static std::vector<HudCanvas> pendingHudCanvases;
+extern "C" uint32_t playerHudCanvas(uint32_t id, double handle) try {
+    auto* object = tn::abi::objectOf(bind_handle(handle));
+    if (!id || !object || (object->cls != "OffscreenCanvas" && object->cls != "HTMLCanvasElement")) return 0;
+    auto* canvas = static_cast<mystral::canvas::Canvas2DContext*>(object->ptr.get());
+    pendingHudCanvases.emplace_back(id, canvas->getImageData(0, 0, canvas->getWidth(), canvas->getHeight()));
+    return 1;
+} catch (...) {
+    return 0;
+}
+static double hudPointX, hudPointY;
+static unsigned hudButton;
+extern "C" double playerHudPointX() { return hudPointX; }
+extern "C" double playerHudPointY() { return hudPointY; }
+extern "C" uint32_t playerHudButton() { return hudButton; }
+
+// The CSS host queues one event for each listener along the bubble path.
+// Its event wire format starts with type and id, before the optional dispatch.
+extern "C" uint32_t playerHudAction() {
+    std::string event;
+    unsigned id;
+    hudValue = NAN;
+    hudDragging = false;
+    while (mystral::platform::takeUiMessage(event)) {
+        if (std::sscanf(event.c_str(), R"({"type":"canvas","id":%u,"x":%lf,"y":%lf,"button":%u})",
+                        &id, &hudPointX, &hudPointY, &hudButton) == 4) return id;
+        char phase[6] = {};
+        double value;
+        if (std::sscanf(event.c_str(), R"({"type":"change","id":%u,"value":%lf,"dragging":%5[a-z]})",
+                        &id, &value, phase) == 3 && std::isfinite(value) &&
+            (!std::strcmp(phase, "true") || !std::strcmp(phase, "false"))) {
+            hudValue = value;
+            hudDragging = !std::strcmp(phase, "true");
+            return id;
+        }
+        if (std::sscanf(event.c_str(), R"({"type":"click","id":%u)", &id) == 1 ||
+            std::sscanf(event.c_str(), R"({"type":"pointerdown","id":%u)", &id) == 1) return id;
+    }
+    return 0;
+}
+
 extern "C" uint32_t playerHud(const uint8_t* bytes, size_t length) try {
     if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
     if (!mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length))) return 0;
+    std::vector<HudCanvas> uploads;
+    uploads.swap(pendingHudCanvases);
+    for (const auto& [id, image] : uploads) {
+        if (tn_css_ui_canvas(id, image.width, image.height, image.data.data(), image.data.size()) != 1) return 0;
+    }
     desktop().hudActive = true;
     return 1;
 } catch (const std::exception& error) {
@@ -566,16 +828,68 @@ void mystral::platform::getWindowSize(int* width, int* height) {
 
 // Event deltas last one tick. Buttons and position are sampled alongside the held keys.
 static float wheel = 0;
+static void pumpPlayerEvents(Desktop& app) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT) app.quit = true;
+#ifdef TN_SCRIPTW_HUD
+        if (app.hudActive && !SDL_GetWindowRelativeMouseMode(app.window)) {
+            using mystral::platform::uiOverlayRoutePointer;
+            int width, height;
+            if (!SDL_GetWindowSize(app.window, &width, &height) || width <= 0 || height <= 0) continue;
+            const float w = static_cast<float>(width), h = static_cast<float>(height);
+            if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                if (tn_css_ui_canvas_pointer(1, event.motion.x / w, event.motion.y / h, 0) == 1) continue;
+                uiOverlayRoutePointer("pointermove", event.motion.x / w, event.motion.y / h,
+                                      event.motion.state & SDL_BUTTON_LMASK, 1);
+            } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                       && (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)) {
+                const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                const bool right = event.button.button == SDL_BUTTON_RIGHT;
+                const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, event.button.x / w, event.button.y / h,
+                                                             right ? 2 : 0) == 1;
+                if (right) {
+                    app.hudRightPress = down && canvas;
+                    continue;
+                }
+                const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup",
+                    event.button.x / w, event.button.y / h, down, 1);
+                app.hudPress = down && owned;
+            } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                uiOverlayRoutePointer("pointercancel", 0, 0, 0, 1);
+                tn_css_ui_canvas_pointer(3, 0, 0, 0);
+                app.hudPress = app.hudRightPress = false;
+            }
+        }
+#endif
+        // Same units as the host DOM wheel mapping and core InputMap.
+        if (event.type == SDL_EVENT_MOUSE_WHEEL) wheel += event.wheel.y * 1.2f;
+    }
+}
+
 extern "C" int32_t playerLiveKeys(bool captured, uint8_t* out, size_t capacity) try {
     if (std::getenv("TN_PLAYER_KEYS") || !std::getenv("TN_SCRIPTW_WINDOW")) return 0;
-    SDL_PumpEvents();
+    auto& app = desktop();
+    if (app.hudActive) pumpPlayerEvents(app);
+    else SDL_PumpEvents();
     auto* window = SDL_GetKeyboardFocus();
     if (window && SDL_GetWindowRelativeMouseMode(window) != captured &&
         !SDL_SetWindowRelativeMouseMode(window, captured))
         throw std::runtime_error(SDL_GetError());
     float x, y, dx, dy;
-    const auto buttons = SDL_GetMouseState(&x, &y);
+    auto buttons = SDL_GetMouseState(&x, &y);
+    if (app.hudPress) buttons &= ~SDL_BUTTON_LMASK;
+    if (app.hudRightPress) buttons &= ~SDL_BUTTON_RMASK;
     SDL_GetRelativeMouseState(&dx, &dy);
+#ifdef TN_SCRIPTW_HUD
+    // Fullscreen changes the window, while the player and CSS canvas remain
+    // in the configured coordinate system.
+    int width, height;
+    if (SDL_GetWindowSize(app.window, &width, &height) && width > 0 && height > 0) {
+        x *= static_cast<float>(playerSurfaceSize()) / width;
+        y *= static_cast<float>(playerSurfaceHeight()) / height;
+    }
+#endif
     const int length = std::snprintf(reinterpret_cast<char*>(out), capacity,
         "MouseX=%g,MouseY=%g,MouseDX=%g,MouseDY=%g,Scroll=%g%s%s%s%s%s",
         x, y, dx, dy, wheel,
@@ -606,12 +920,8 @@ extern "C" int32_t playerLiveKeys(bool captured, uint8_t* out, size_t capacity) 
 extern "C" uint32_t playerPresent() try {
     auto& app = desktop();
     if (!app.presenter) return 1;
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT) return 3;
-        // Same units as the host DOM wheel mapping and core InputMap.
-        if (event.type == SDL_EVENT_MOUSE_WHEEL) wheel += event.wheel.y * 1.2f;
-    }
+    pumpPlayerEvents(app);
+    if (app.quit) return 3;
     Presenter::Frame frame;
 #ifdef TN_SCRIPTW_HUD
     if (app.hudActive) {
@@ -624,10 +934,26 @@ extern "C" uint32_t playerPresent() try {
     if (!app.presenter->begin(frame)) return 0;
     playerRenderer().renderer.blitTo(app.device->getQueue(), frame.color,
         static_cast<WGPUTextureFormat>(app.device->getPreferredFormat()));
+    const auto swap = meter.enabled ? FrameMeter::Clock::now() : FrameMeter::Clock::time_point{};
+    const double cpuEnd = meter.enabled ? FrameMeter::cpu() : 0;
     if (!app.presenter->present()) return 0;
+    if (meter.enabled) meter.finish(swap,cpuEnd,playerRenderer().renderer);
     static bool first = true;
-    if (first) std::printf("TN_SCRIPTW_PRESENT %ux%u\n", frame.width, frame.height);
+    if (first) {
+        std::printf("TN_SCRIPTW_PRESENT %ux%u\n", frame.width, frame.height);
+        std::fflush(stdout);
+    }
     first = false;
+    // A separate, untimed replay can hold a completed window for the capture host.
+    // Never capture the desktop or bypass the native HUD with a target readback.
+    if (const char* hold = std::getenv("TN_SCRIPTW_CAPTURE_FRAME"); hold && *hold &&
+        (std::string(",") + hold + ",").find("," + std::to_string(meter.frame) + ",") != std::string::npos) {
+        const auto id = SDL_GetNumberProperty(SDL_GetWindowProperties(app.window),
+            SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+        std::printf("TN_SCRIPTW_WINDOW_READY %u %llu\n", meter.frame, static_cast<unsigned long long>(id));
+        std::fflush(stdout);
+        if (std::getchar() != '\n') throw std::runtime_error("TN_SCRIPTW_CAPTURE_ACK");
+    }
     return 2;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_PRESENT_FAILED: %s\n", error.what());

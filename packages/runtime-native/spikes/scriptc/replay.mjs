@@ -106,6 +106,8 @@ export function planReplay(scenario) {
   if (frames > 2147483647) unsupported(scenario, "frame limit");
   const env = {
     TN_SCRIPTW_WINDOW: size,
+    // Both diagnostic arms drive counted ticks, even when the source asks for a wall-clock profile.
+    TN_PLAYER_CLOCK: "fixed-step",
     ...(barrier ? { TN_PLAYER_WAIT_STATE: barrier } : {}),
     TN_PLAYER_FRAMES: String(frames),
     ...(warmupFrames ? { TN_PLAYER_WARMUP: String(warmupFrames) } : {}),

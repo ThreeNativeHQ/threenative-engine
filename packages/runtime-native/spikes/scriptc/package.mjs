@@ -29,10 +29,16 @@ export async function packageHud(sourceGame) {
   }
   if(config.ui.renderer==="native"){
     // A configured native game can still have a separate UI. Do not omit it.
-    if(existsSync(join(root,"src/ui"))) throw new Error("TN_HUD_UNSUPPORTED separate native UI");
+    if(existsSync(join(root,"src/ui"))){
+      if(!existsSync(join(root,"src/ui/GameUi.tsx"))||!existsSync(join(root,"src/ui/Hud.tsx")))
+        throw new Error("TN_HUD_UNSUPPORTED separate native UI");
+      const {stageHud}=await import("./hud.mjs");
+      return (out,game)=>stageHud(out,game,true);
+    }
     return undefined;
   }
-  return (await import("./hud.mjs")).stageHud;
+  const {stageHud}=await import("./hud.mjs");
+  return (out,game)=>stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx")));
 }
 
 export async function packagePlayer(out, sourceGame, binary, hud) {
@@ -43,7 +49,8 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
     mkdirSync(target);
     if(hud){
       const {buildUi,extractUiStylesheets}=await tsImport("../../../create-threenative/src/build.ts",import.meta.url);
-      for(const path of ["src","index.html","vite.config.ts","tailwind.config.ts","package.json"])
+      for(const dir of ["assets","public"])if(existsSync(join(root,dir)))symlinkSync(join(root,dir),join(work,dir));
+      for(const path of ["src","index.html","vite.config.ts","threenative.config.ts","tailwind.config.ts","package.json"])
         cpSync(join(root,path),join(work,path),{recursive:true});
       // This workspace example installs the kits' UI and Vite dependencies.
       // Keep Vite's .vite-temp in scratch even for installed projects.
@@ -63,12 +70,12 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       });
       writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
       const style=readFileSync(sheet,"utf8")
-        .replace('@import "tailwindcss";','@import "tailwindcss" source(none);')
-        .replace('@source "./";','@source "./ui-classes.txt";');
+        .replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
+        .replace('@source "./";',"");
       writeFileSync(sheet,style);
       const ui=await buildUi(work,{ui:{renderer:"native-css"}});
       const styles=join(work,"ui-css");
-      await extractUiStylesheets(ui,styles,work);
+      await extractUiStylesheets(ui,styles,work,"scriptw");
       cpSync(styles,join(target,"ui"),{recursive:true});
     }
     for (const dir of ["assets","public"]) {

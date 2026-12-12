@@ -1,7 +1,7 @@
 // PRD-976. Keep diagnostic builds separate from the inspected windowed packages.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { openSync, closeSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { openSync, writeFileSync, closeSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tsImport } from "tsx/esm/api";
@@ -20,7 +20,7 @@ export function desktopCases(names) {
 function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
-function hash(root) {
+export function hash(root) {
   const digest = createHash("sha256");
   function visit(relative) {
     const path = join(root, relative);
@@ -40,10 +40,11 @@ function hash(root) {
 
 export function desktopMode(args) {
   const [action, target, suite, selection] = args;
-  if (args.length !== 4 || !["--build", "--inspect"].includes(action) ||
+  if(args.length===4&&["--baseline","--assess"].includes(action)&&target==="desktop"&&suite==="--suite"&&selection==="timed")return action.slice(2);
+  if (args.length !== 4 || !["--build", "--inspect","--replay"].includes(action) ||
       target !== "desktop" || suite !== "--suite" || selection !== "all")
-    throw new Error("Expected --build or --inspect desktop --suite all");
-  return action === "--inspect" ? "release" : "desktop";
+    throw new Error("Expected --build, --inspect or --replay desktop --suite all");
+  return action==="--replay"?"replay":action === "--inspect" ? "release" : "desktop";
 }
 
 export function compileFailure(lines, code) {
@@ -100,7 +101,7 @@ function labRevision(lab) {
   return revision;
 }
 
-export async function buildDesktop(out, src, mode="desktop") {
+export async function buildDesktop(out, src, mode="desktop",locked=false) {
   const release=mode==="release";
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const primary = dirname(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"));
@@ -116,20 +117,25 @@ export async function buildDesktop(out, src, mode="desktop") {
     throw new Error("expected clean Scriptw 1372cc9");
   mkdirSync(out, { recursive: true });
   const suite = resolve(out,mode);
+
+  const pin = {
+    names, compiler, engine: git(root, "rev-parse", "HEAD"),
+    backend: "llvm", canvas: true, numbered: true, conditions: ["wasmgc"],
+    spike: hash(dirname(fileURLToPath(import.meta.url))),
+  };
+  console.log(JSON.stringify({...pin,mode}));
+  if(mode==="baseline"||mode==="assess"){
+    labRevision(lab);
+    const {benchmark}=await import("./benchmark.mjs");
+    return benchmark({out,suite,mode,pin,lab,locked});
+  }
   mkdirSync(suite);
-  console.log(
-    JSON.stringify({
-      names,
-      mode,
-      compiler,
-      engine: git(root, "rev-parse", "HEAD"),
-      backend: "llvm",
-      canvas: true,
-      numbered: true,
-      conditions: ["wasmgc"],
-      spike: hash(dirname(fileURLToPath(import.meta.url))),
-    }),
-  );
+  if(mode==="replay"){
+    const { replayDesktop }=await import("./replay-desktop.mjs");
+    labRevision(lab);
+    return replayDesktop({out,suite,pin,lab});
+  }
+  const records=[];
   let failures = 0;
   const queue = [...names];
   async function worker() {
@@ -152,10 +158,12 @@ export async function buildDesktop(out, src, mode="desktop") {
         row.failure = error.message.split("\n")[0];
         failures++;
       }
+      records.push(row);
       console.log(JSON.stringify(row));
     }
   }
   await Promise.all([worker(), worker()]);
+  if(release&&!failures)writeFileSync(join(suite,"packages.json"),JSON.stringify({pin,records}),{flag:"wx"});
   console.log(release
     ? `Inspected ${names.length - failures}/${names.length} Linux packages`
     : `Linked ${names.length - failures}/${names.length} diagnostic players`);

@@ -515,8 +515,10 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   // two boxes into its own target before any resolve or canvas draw.
   const totals=ctx.renderer.raw.info.render;
   const split=ctx.renderer.info.engine.frameSplit;
-  if(totals.drawCalls!==2 || totals.calls!==totals.drawCalls ||
-     totals.triangles!==(this.disposeMeter?24:13) || split.mainDraws!==totals.drawCalls ||
+  // The metered pass combines like draws. Both paths submit 48 additional triangles,
+  // including the collapsed range of the merged buffer.
+  if(totals.drawCalls!==(this.disposeMeter?2:5) || totals.calls!==totals.drawCalls ||
+     totals.triangles!==(this.disposeMeter?72:61) || split.mainDraws!==totals.drawCalls ||
      split.mainTriangles!==totals.triangles || split.shadowDraws!==0 || split.shadowTriangles!==0)
     throw new Error("wrong world draw counters "+totals.drawCalls+" "+totals.triangles);
   this.disposeMeter?.();
@@ -839,7 +841,12 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   this.finishLoading=cover.finish;
   if(!ctx.canvasLayer.opaque || ctx.canvasLayer.scene.children.length<3)throw new Error("missing launch cover");
   ctx.entities.add("tracker",new Tracker());
-  const box=ctx.entities.add("box",new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
+  const staticMaterial=new MeshBasicMaterial();
+  const moving=ctx.add(new Mesh(new BoxGeometry(),staticMaterial));
+  const stable=ctx.add(new Mesh(new BoxGeometry(),staticMaterial));
+  const exempt=ctx.add(new Mesh(new BoxGeometry(),staticMaterial));
+  exempt.userData.batch="off";
+  const box=ctx.entities.add("box",new Mesh(new BoxGeometry(),staticMaterial));
   if(ctx.entities.get("box")!==box)throw new Error("missing entity");
   let refused=false;
   try{ctx.entities.add("box",box);}catch{refused=true;}
@@ -862,6 +869,9 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   }
   return (frame,dt)=>{
    const coins=frame.state.getState().coins;
+   const merged=frame.scene.children.filter(o=>o.userData.autoBatch===2);
+   if(merged.length!==1 || !stable.visible || !moving.visible)throw new Error("missing automatic merge");
+   moving.position.x=2;
    cover.update();
    if(frame.sceneLoad.progress!==1 || frame.startup.progress!==coins || frame.canvasLayer.opaque!==(coins===0))throw new Error("wrong launch handoff");
    const move=frame.input.vector("move");
@@ -901,6 +911,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
           encoding: "utf8",
         }),
       ).toContain("JS_FREE_OK");
+      expect(log).toMatch(/TN_AUTO_BATCH:.*"event":"restored".*"given":1/);
       expect(log).toMatch(
         /coins 1 dt 1[\s\S]*before draw 0[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*coins 2 dt 1[\s\S]*event player landed[\s\S]*before draw 1[\s\S]*frame 2 pixels [1-9]\d*/,
       );

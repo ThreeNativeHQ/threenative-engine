@@ -5,7 +5,7 @@
 // SPIKE_OUT, never into the repository.
 //
 //   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
-//   node run.mjs --build desktop --suite all  (diagnostics) or --inspect desktop --suite all  (windowed packages)
+//   node run.mjs --build desktop --suite all  (diagnostics) or --inspect desktop --suite all  (windowed packages), then --replay desktop --suite all
 //   node run.mjs --player <project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
 //   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
 // At launch TN_PLAYER_FRAMES overrides the baked limit. TN_PLAYER_CHECKPOINTS=1,60 logs
@@ -36,10 +36,11 @@ const flag = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 
-if (args.includes("--build") || args.includes("--inspect") || args.includes("--suite")) {
+if (args.includes("--build") || args.includes("--replay") || args.includes("--inspect") || args.includes("--suite")) {
   const { buildDesktop, desktopMode } = await import("./desktop.mjs");
-  const mode = desktopMode(args);
-  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC"),mode) ? 0 : 1;
+  const locked = ["--baseline","--assess"].includes(args[0]) && args.at(-2)==="--locked" && args.at(-1)==="1";
+  const mode = desktopMode(locked?args.slice(0,-2):args);
+  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC"),mode,locked) ? 0 : 1;
   process.exit(process.exitCode);
 }
 const player = flag("--player", null);

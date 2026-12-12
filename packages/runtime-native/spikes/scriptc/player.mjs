@@ -1,3 +1,4 @@
+import {stageAutoBatch} from "./auto-batch.mjs";
 import {stageOcean} from "./ocean.mjs";
 import { stageEdges } from "./edges.mjs";
 import {stageScreen} from "./screen.mjs";
@@ -48,8 +49,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
      .replace(/override (receiveShadow|castShadow): boolean;/g,"")
      .replace("override dispose():","dispose():")
      .replace("mesh.dispose();","mesh.instanceMatrix.dispose();"));
- const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
- writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
+ const coreLoop=source("loop");
+ const settle=coreLoop.find(s=>s.declarationList?.declarations[0].name.text==="FROZEN_SETTLE_STEPS");
+ const loop=coreLoop.filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
+ writeFileSync(join(out,"loop.ts"),[`export ${settle.getText()}`,...loop.map(s=>s.getText())].join("\n"));
  // Kits use the callable part of IRandom. Scriptw cannot attach properties to a closure.
  const random=source("random").find(s=>s.name?.text==="createRandom");
  const steps=random.body.statements;
@@ -115,7 +118,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     result.setIndex`);
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
-  'import {BufferAttribute,BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  'import {BufferAttribute,BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
   ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
@@ -152,6 +155,21 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   }`,
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
   ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
+   // A batch can include all native generic mesh specializations. Keep the common base.
+   .replace("sources: readonly Mesh[]",`sources: readonly MeshBase[]`)
+   .replace("readonly sources: Mesh[]",`readonly sources: MeshBase[]`)
+   .replace("source: Mesh,",`source: MeshBase,`)
+   .replace("interface IMergeByMaterialOptions {",`interface IMergeByMaterialOptions { readonly batchMembers?: Set<MeshBase>;`)
+   .replace("root.traverse((object) => {",`root.traverse((object) => {
+    if (options.batchMembers !== undefined) {
+      if (!(object instanceof MeshBase) || !options.batchMembers.has(object)) return;
+      const material=object.material;
+      if(Array.isArray(material))throw new Error("TN_AUTO_BATCH_MATERIAL");
+      const geometry=object.geometry;
+      add(material,{geometry,matrix:toRoot.clone().multiply(object.matrixWorld)},trianglesOf(geometry),object);
+      return;
+    }
+    `)
    // Scriptw checks a downcast at runtime. Narrow the object before reading mesh members.
    .replace(/const renderable = object as Mesh & .*?;\s*if \(!renderable.isMesh \|\| renderable.isSkinnedMesh\) return;/,
     "if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return; const renderable = object;")
@@ -221,6 +239,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
+   stageAutoBatch(out,source);
    stageScreen(out,source);
    stageParticles(out,source);
    writeFileSync(join(out,"tracers.ts"),source("tracers").map(s=>s.getText()).join("\n"));
@@ -339,18 +358,45 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
  const core=kit.core;
  if (hud) {
    if (!kit.context) throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
-   hud(out,resolve(sourceGame));
+   const {interactive,range,weather}=hud(out,resolve(sourceGame));
+   if(range){
+     ffi.functions.push({name:"playerHudValue",symbol:"playerHudValue",params:[],returns:"f64"});
+     ffi.functions.push({name:"playerHudDragging",symbol:"playerHudDragging",params:[],returns:"u32"});
+   }
+   if(weather)for(const name of ["playerHudCapture","playerHudCaptureBytes"])ffi.functions.push({name,symbol:name,params:[],returns:"u32"});
+   const weatherTick=weather?'const relay=(name:string,payload?:unknown)=>game.ui.send(name,payload);weatherFrame(ctx.state.getState(),frame*dt*1000,ctx.input.raw.keys.has("Escape"),ctx.input.raw.keys.has("KeyP"),ctx.input.raw.keys.has("KeyF"),relay);':"";
+   const timing=range?',frame*dt*1000,ctx.input.raw.keys.has("Escape")':"";
+   if(interactive)ffi.functions.push({name:"playerHudAction",symbol:"playerHudAction",params:[],returns:"u32"});
+   ffi.functions.push({name:"playerHudFullscreen",symbol:"playerHudFullscreen",params:[],returns:"u32"});
+   ffi.functions.push({name:"playerHudSetFullscreen",symbol:"playerHudSetFullscreen",params:["bool"],returns:"i32"});
+   ffi.functions.push({name:"playerHudCanvas",symbol:"playerHudCanvas",params:["u32","f64"],returns:"u32"});
+   ffi.functions.push({name:"playerHudPointX",symbol:"playerHudPointX",params:[],returns:"f64"});
+   ffi.functions.push({name:"playerHudPointY",symbol:"playerHudPointY",params:[],returns:"f64"});
+   ffi.functions.push({name:"playerHudButton",symbol:"playerHudButton",params:[],returns:"u32"});
+   ffi.functions.push({name:"playerHudModifiers",symbol:"playerHudModifiers",params:[],returns:"u32"});
    ffi.functions.push({name:"playerHud",symbol:"playerHud",params:["bytes"],returns:"u32"});
    ffi.functions.push({name:"playerHudClose",symbol:"playerHudClose",params:[],returns:"void"});
    const present="const presented = playerPresent();";
    const staged=readFileSync(core,"utf8");
    if(!staged.includes(present))throw new Error("Missing native presentation");
-   writeFileSync(core, `import {renderHud} from "./hud.js";
+   const events=interactive?`
+    for(let id=playerHudAction();id>0;id=playerHudAction()){
+      const action=hudAction(id,playerHudModifiers()${range?",playerHudValue(),playerHudDragging()!==0":""});
+      if(action!==undefined && !ctx.canvasLayer.opaque)${weather?"weatherAction(action,relay)":"game.ui.send(action.name,action.payload)"};
+    }`:"";
+   writeFileSync(core, `import {UI_READY_INTENT} from "@threenative/core/ui-layer";
+import {renderHud${weather?",weatherFrame,weatherAction":""}${interactive?",hudAction":""}} from "./hud.js";
+${interactive?"declare function playerHudAction():number;declare function playerHudModifiers():number;":""}
+${range?"declare function playerHudValue():number; declare function playerHudDragging():number;":""}
 declare function playerHud(batch:Uint8Array):number;
 declare function playerHudClose():void;
 const hudEncoder=new TextEncoder();
-`+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(present,`if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState()))))throw new Error("TN_SCRIPTW_HUD_POST");
-    ${present}`));
+`+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(present,`${weatherTick}if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
+    ${present}
+    if(presented===2&&!ctx.canvasLayer.opaque&&!game.ui.connected){
+      game.ui.connected=true;
+      game.ui.send(UI_READY_INTENT);
+    }${events}`));
  }
  const game=kit.game;
  // Three's Matrix4.setPosition accepts one Vector3 or three coordinates.

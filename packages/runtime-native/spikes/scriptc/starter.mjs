@@ -76,7 +76,6 @@ export function stageControls(out,packages,core,context,timers=false){
   let text=readFileSync(core,"utf8");
   text=`${randomGenerator}\nexport * from "./extras.js";
 export type {IInputBindingDescription} from "./context.js";
-declare function playerClock():number;
 ${text
   .replaceAll("readonly random: () => number;","readonly random: () => number;readonly randomState:()=>number;")
   .replace("this.random = createRandom(config.seed);","const tracked=trackedRandom(config.seed);this.random=tracked.draw;this.randomState=tracked.state;")
