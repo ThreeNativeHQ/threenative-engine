@@ -46,11 +46,13 @@ T argument(const Value& v) {
 template <typename... T>
 Method draw(void (Canvas::*method)(T...)) {
     return [method](void* self, const Args& args, Store&) {
-        if (args.size() < sizeof...(T)) throw Unsupported{"missing canvas arguments"};
         if (args.size() > sizeof...(T) && args.at(sizeof...(T)).kind != Value::Kind::Undefined)
             throw Unsupported{"extra canvas parameter is unsupported"};
+        // The shim drops trailing undefined arguments (arc's optional flag). A missing one reads as
+        // undefined: a flag defaults to false and a missing number still throws.
+        const Value missing = Value::undefined();
         [&]<size_t... I>(std::index_sequence<I...>) {
-            (static_cast<Canvas*>(self)->*method)(argument<T>(args[I])...);
+            (static_cast<Canvas*>(self)->*method)(argument<T>(I < args.size() ? args[I] : missing)...);
         }(std::index_sequence_for<T...>{});
         return Value{};
     };

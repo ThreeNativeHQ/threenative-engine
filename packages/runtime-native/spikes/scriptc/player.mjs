@@ -564,7 +564,8 @@ import "player-browser";
 import game from ${JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`)};
 import {runGame} from "@threenative/core";
 declare function playerRender(scene:number,camera:number):number;
-runGame(game,${frames},(scene,camera)=>playerRender(scene.handle.id,camera.handle.id));
+// The frame budget ends the run, as a closed page: a game timer (a HUD publish interval) must not hold it open.
+runGame(game,${frames},(scene,camera)=>playerRender(scene.handle.id,camera.handle.id)).then(()=>process.exit(0));
 `);
  return {entry,paths};
 }

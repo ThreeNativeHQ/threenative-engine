@@ -23,7 +23,7 @@ export default game;`,
       writeFileSync(
         join(out, "src/scene.ts"),
         `import {AudioBus,RippleField,Scene,WorldEnvironment,onLaunchFailure,type ICtx} from "@threenative/core";
-import {BoxGeometry,Float32BufferAttribute,Group,InstancedBufferAttribute,Mesh,MeshBasicMaterial,Vector3,type Camera,type Object3D,type WebGLRenderer} from "three";
+import {BoxGeometry,Euler,Float32BufferAttribute,Group,InstancedBufferAttribute,Mesh,MeshBasicMaterial,RenderTarget,Vector3,type Camera,type Object3D,type WebGLRenderer} from "three";
 import type {Node} from "three/webgpu";
 import {vec3} from "three/tsl";
 export type GameState={running:boolean};
@@ -46,8 +46,31 @@ export class Start extends Scene<GameState,undefined>{
    view.render!(ctx.scene,ctx.camera);
    console.log("raw warm");
   }
+  // Midway's stand-in mean colour renders into an RGBA8 target and reads it back.
+  const raw=(ctx.renderer.raw as WebGLRenderer) as unknown as {render?:(scene:Object3D,camera:Camera)=>void;getRenderTarget?:()=>RenderTarget|null;setRenderTarget?:(target:RenderTarget|null)=>void;readRenderTargetPixelsAsync?:(target:RenderTarget,x:number,y:number,w:number,h:number)=>Promise<Uint8Array>};
+  if(raw.render&&raw.getRenderTarget&&raw.setRenderTarget&&raw.readRenderTargetPixelsAsync){
+   const target=new RenderTarget(4,4);
+   ctx.camera.position.z=3;
+   const before=raw.getRenderTarget!();
+   raw.setRenderTarget!(target);
+   raw.render!(ctx.scene,ctx.camera);
+   raw.setRenderTarget!(before);
+   const pixels=await raw.readRenderTargetPixelsAsync!(target,0,0,4,4);
+   let lit=0;
+   for(let i=0;i<pixels.length;i+=4)if(pixels[i+2]!>200)lit++;
+   console.log("target "+pixels.length+" "+(lit>0)+" "+(raw.getRenderTarget!()===before));
+  }
+  ctx.scene.backgroundRotation.copy(new Euler(0,1,0,"YXZ"));
+  console.log("rotation "+ctx.scene.backgroundRotation.order);
   ctx.scene.remove(probe);
+  // A held startup must reveal before a counted replay's first tick, as the V8 runner's render-only pump.
+  let draws=0;
+  ctx.startup.hold("probe",new Promise<void>((done)=>{const off=ctx.beforeRender(()=>{if(++draws===1)this.settled=this.ticks;if(draws<3)return;off();done();});}),45000);
+  void ctx.startup.whenReady().then(()=>console.log("held ticks "+(this.ticks-this.settled)));
  }
+ private ticks=0;
+ private settled=-1;
+ override update(_ctx:ICtx<GameState,undefined>,_dt:number):void{this.ticks++;}
  override enter(ctx:ICtx<GameState,undefined>):undefined{
   ctx.camera.position.z=3;
   const box=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:"#20ff44"}));
@@ -55,6 +78,16 @@ export class Start extends Scene<GameState,undefined>{
   new WorldEnvironment({colorGrade:{global:{contrast:[1,1,1,1.12],saturation:[1,1,1,1.15]}}}).apply(ctx.renderer,ctx.scene,ctx.camera);
   const uv=new Float32BufferAttribute(6,2);
   const canvas=document.createElement("canvas");
+  // The shim drops trailing undefined arguments: arc's anticlockwise flag arrives absent.
+  document.createElement("canvas").getContext("2d")!.arc(8,8,4,0,Math.PI*2);
+  const parent=new Group();
+  parent.position.set(30,0,0);
+  parent.updateMatrixWorld();
+  const child=new Group();
+  child.matrixWorld.multiplyMatrices(parent.matrixWorld,child.matrix);
+  console.log("world "+child.matrixWorld.elements[12]);
+  // A game interval must not hold the player open past its frame budget.
+  setInterval(()=>undefined,1000);
   const field=new RippleField({resolution:16,size:32,speed:4,damping:.3,foamHalfLife:2,current:{x:0,z:0},step:1/60,maxSteps:4});
   const off=onLaunchFailure(()=>undefined);
   off();
@@ -94,6 +127,7 @@ export class Start extends Scene<GameState,undefined>{
             ...process.env,
             SPIKE_OUT: out,
             TN_PLAYER_ASSETS: join(racing, "assets"),
+            TN_PLAYER_CLOCK: "fixed-step",
             SDL_AUDIO_DRIVER: "disk",
             SDL_AUDIO_DISK_OUTPUT_FILE: join(out, "mix.raw"),
           },
@@ -105,6 +139,10 @@ export class Start extends Scene<GameState,undefined>{
       expect(log).toContain("page 1 3 true true true");
       // Two voices: the looping music is exempt from the ceiling, the oldest one-shot is retired.
       expect(log).toContain("audio true 2 0.25 1.5 true");
+      expect(log).toContain("target 64 true true");
+      expect(log).toContain("rotation YXZ");
+      expect(log).toContain("world 30");
+      expect(log).toContain("held ticks 0");
       expect(log).toContain("frame 3 pixels");
     } finally {
       rmSync(out, { recursive: true, force: true });

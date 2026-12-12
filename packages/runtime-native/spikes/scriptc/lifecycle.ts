@@ -194,6 +194,19 @@ export async function runGame(
     // Run startup callbacks while the first scene and its physics world are still live.
     if (frame === 1) {
       await ctx.startup.whenFrameworkReady();
+      // A counted replay reveals the game before its first scripted tick, as the V8 runner's
+      // render-only startup pump: a game that holds startup (Midway's warm passes) draws, ticks nothing.
+      while (clock === "fixed-step" && ctx.startup.phase !== "ready") {
+        await new Promise<void>((done) => setTimeout(done, 0));
+        if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
+        game.beforeRender?.();
+        ctx.scene.updateMatrixWorld();
+        // A loading frame may draw nothing (the warm passes hide their roots); the counted frames still must.
+        render(ctx.scene, ctx.camera);
+        if (!playerPresent()) throw new Error("TN_PLAYER_PRESENT");
+        flushAnimationFrames(playerClock() * 1000);
+        ctx.startup.presented();
+      }
       if (ctx.startup.phase === "ready") await ctx.startup.whenReady();
     }
     if (waiting && frame > warmup) {

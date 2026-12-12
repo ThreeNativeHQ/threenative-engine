@@ -49,6 +49,7 @@ import {
   PerspectiveCamera,
   Raycaster,
   RenderTarget,
+  UnsignedByteType,
   Vector3,
   Scene as World,
 } from "three";
@@ -583,8 +584,58 @@ export class RawRenderer {
    */
   render(scene: Object3D, camera: Camera): void {
     this.syncShadows();
+    // core-webgpu.mjs defineRenderTargets: render() draws into the set target at the call.
+    const target = this.target;
+    if (target) {
+      scene.updateMatrixWorld();
+      camera.updateMatrixWorld();
+      if (!playerDrawTarget(target.handle.id, scene.handle.id, camera.handle.id))
+        throw new Error("TN_NATIVE_RENDER_TARGET");
+      return;
+    }
     if (!playerCompileIn(scene.handle.id, camera.handle.id, scene.handle.id))
       throw new Error("TN_PLAYER_COMPILE");
+  }
+  private target: RenderTarget | null = null;
+  getRenderTarget(): RenderTarget | null {
+    return this.target;
+  }
+  setRenderTarget(target: RenderTarget | null): void {
+    this.target = target;
+  }
+  /**
+   * three-native render-target.ts pixelsOfType for an RGBA8 target: the engine's half rows, each
+   * channel clamped to [0, 1] and rounded as the target stores it. Not an async method (see compileAsync).
+   */
+  readRenderTargetPixelsAsync(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<Uint8Array> {
+    const count = width * height * 4;
+    if (target.texture.type !== UnsignedByteType || !Number.isInteger(count) || count < 4)
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
+    const halves = new Uint16Array(count);
+    if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(halves.buffer)))
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
+    const pixels = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const bits = halves[i];
+      const exponent = (bits >> 10) & 31;
+      const mantissa = bits & 1023;
+      const value =
+        bits & 0x8000
+          ? 0
+          : exponent === 0
+            ? mantissa * 2 ** -24
+            : exponent === 31
+              ? 1
+              : (mantissa + 1024) * 2 ** (exponent - 25);
+      pixels[i] = Math.round(Math.min(1, value) * 255);
+    }
+    return Promise.resolve(pixels);
   }
 }
 // model-lod.ts uses optional structural fields. Native cameras expose typed accessors.

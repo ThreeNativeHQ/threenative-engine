@@ -440,8 +440,9 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
 extern "C" uint32_t playerReadTarget(double id, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t* out,
                                      size_t length) try {
     auto* target = targetOf(id);
-    if (!target || !target->texture->isFloat() || !out || !length || width > 16384 || height > 16384 ||
-        size_t(width) * height * 4 * sizeof(float) != length)
+    // FloatType reads float32 rows; every other type reads the engine's half rows (render_target_pass.h).
+    if (!target || !out || !length || width > 16384 || height > 16384 ||
+        size_t(width) * height * 4 * (target->texture->isFloat() ? sizeof(float) : 2) != length)
         return 0;
     const auto bytes = readPixels(target, x, y, width, height);
     if (bytes.size() != length)
