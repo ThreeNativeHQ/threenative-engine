@@ -58,9 +58,67 @@ function specializeNamespace(file, edits) {
   }
 }
 
-function stageScene(file) {
+// A generic function cannot live in an LLVM field (SC2005). Specialize direct
+// calls from the original builder's return type. A passed-around memo needs
+// one concrete signature throughout the game, or we must refuse the build.
+function nativeMemo(checker, node, name) {
+  const fn = node.arguments[1];
+  const build = checker.getTypeAtLocation(fn).getCallSignatures()[0];
+  const result = build?.getReturnType();
+  const record = result && checker.getAwaitedType(result);
+  const fail = () => { throw new Error("TN_PLAYER_MEMO_TYPE " + node.getSourceFile().fileName + " " + node.getText()); };
+  if (!record?.getProperties().length) fail();
+  const fields = record.getProperties().map((field) => {
+    const type = checker.getTypeOfSymbolAtLocation(field,fn).symbol?.name;
+    if (!/^(?:Float32|Float64|Int8|Int16|Int32|Uint8|Uint8Clamped|Uint16|Uint32)Array$/.test(type)) fail();
+    return JSON.stringify(field.name) + ":" + type;
+  });
+  const shape = "{" + fields.join(";") + "}";
+  const value = result === record ? shape : "Promise<" + shape + ">";
+  return `readonly ${name} = async (key:string, build:()=>${value}):Promise<${shape}> => {
+    if (!key) throw new Error("TN_ASSET_MEMO_INVALID key");
+    const data = ${result === record ? "" : "await "}build();
+    console.info("TN_ASSET_MEMO native rebuild " + key);
+    return data;
+  };`;
+}
+
+function assetBuilders(entry, packages) {
+  let program;
+  const builders = new Map();
+  function specialize(file, edits) {
+    if (!/\bmemo\b/.test(file.text)) return;
+    program ??= ts.createProgram([entry], {
+      strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+      paths: { "@threenative/core": [join(packages, "core/dist/index.d.ts")] },
+    });
+    const checker = program.getTypeChecker();
+    const original = program.getSourceFile(file.fileName);
+    if (!original) throw new Error("TN_PLAYER_MEMO_SOURCE " + file.fileName);
+    function visit(node) {
+      ts.forEachChild(node, visit);
+      if (!ts.isCallExpression(node)) return;
+      const callee = node.expression;
+      const direct = ts.isPropertyAccessExpression(callee) && callee.name.text === "memo";
+      if (!direct && !ts.isIdentifier(callee)) return;
+      if (checker.getResolvedSignature(node)?.declaration?.parent?.name?.text !== "AssetMemo") return;
+      const name = direct ? "memo" + builders.size : "memo";
+      const code = nativeMemo(checker, node, name);
+      if (builders.has(name) && builders.get(name) !== code)
+        throw new Error("TN_PLAYER_MEMO_CONFLICT " + file.fileName);
+      builders.set(name, code);
+      if (direct) edits.push([callee.name.getStart(), callee.name.end, name]);
+    }
+    visit(original);
+  }
+  return { specialize, builders };
+}
+
+function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
+  assets.specialize(file,edits);
   for (const node of file.statements) {
     // Only the production collector injects this global. The standalone player uses
     // the actual adapter and any explicit tier supplied by the game.
@@ -167,13 +225,14 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const root = join(out, "kit");
   const dest = join(root, "src");
   mkdirSync(dest, { recursive: true });
+  const assets = assetBuilders(game.fileName, packages);
   const visited = new Set();
   function stage(file) {
     if (visited.has(file.fileName)) return;
     visited.add(file.fileName);
     const target = join(dest, file.fileName.slice(source.length + 1));
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, file === game ? edit(game.text, edits) : stageScene(file));
+    writeFileSync(target, file === game ? edit(game.text, edits) : stageScene(file, assets));
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
       if (!path?.startsWith(".")) continue;
@@ -185,6 +244,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
   }
   stage(game);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
+  const context = join(out,"context.ts");
+  writeFileSync(context, scriptw.text.replace("class Assets {", "export class Assets {\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   const stateImport = game.statements.find((node) =>
@@ -229,5 +290,5 @@ export function nativeKit(out, entry, packages, lifecycle) {
         .map((s) => s.getText()),
     ].join("\n"),
   );
-  return { game: join(dest, "game.ts"), core };
+  return { game: join(dest, "game.ts"), core, context };
 }

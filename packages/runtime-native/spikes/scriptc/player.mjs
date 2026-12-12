@@ -154,7 +154,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "player-lifecycle":[core],
-  "player-context":[join(packages,"core/src/scriptw.ts")],
+  "player-context":[kit.context ?? join(packages,"core/src/scriptw.ts")],
   "player-config":[join(packages,"core/src/config.ts")],
   "player-random":[join(out,"random.ts")],
   "player-flight":[join(packages,"core/src/flight.ts")],

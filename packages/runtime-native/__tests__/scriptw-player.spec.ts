@@ -536,14 +536,30 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
-import {Scene,type ICtx,airDensity,lodPixelScale} from "@threenative/core";
+import {Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
+interface IPlanting { trees:Float64Array; }
+async function plant(memo:IAssetLoader["memo"]|undefined, offset:number):Promise<number> {
+ if(!memo)throw new Error("missing asset builder");
+ const planting:IPlanting=await memo("planting",()=>({trees:new Float64Array([offset,3])}));
+ return planting.trees[0] ?? -1;
+}
 export type GameState={status:string};
 export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
 export class Start extends Scene<GameState,undefined>{
  static override readonly initialState:GameState={status:"boot"};
+ override async load(ctx:ICtx<GameState,undefined>):Promise<void>{
+  const sky=await ctx.assets.memo("sky",()=>({pixels:new Uint8Array([42]),light:new Float32Array([0.5])}));
+  if(sky.pixels[0]!==42||sky.light[0]!==0.5)throw new Error("sky pixels");
+  const batch=await ctx.assets.memo("async",async()=>({data:new Uint16Array([65535])}));
+  if(batch.data[0]!==65535)throw new Error("async build");
+  if(await plant(ctx.assets.memo,7)!==7||await plant(ctx.assets.memo,9)!==9)throw new Error("stale native memo");
+  let rejected=false;
+  try{await ctx.assets.memo("",()=>({pixels:new Uint8Array([1])}));}catch{rejected=true;}
+  if(!rejected)throw new Error("empty memo key");
+ }
  override enter(ctx:ICtx<GameState,undefined>):void{
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
   if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");

@@ -23,6 +23,7 @@ import {
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import type { GameState } from "./kit/src/state.js";
 export type { IThreeNativeConfig } from "player-config";
+export type { Assets as IAssetLoader } from "player-context";
 export { afterPhysics } from "player-loop";
 export type ICtx<S = GameState, P = IPhysicsContext> = KitContext;
 export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, dt: number) => void;
