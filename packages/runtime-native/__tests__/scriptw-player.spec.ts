@@ -366,6 +366,8 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         `
 import {Scene, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
+import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
+import {vec4,vec2,texture} from "three/tsl";
 import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial,DirectionalLight,MeshPhysicalMaterial,MeshStandardMaterial} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
 import {createMaterialLighting} from "../render/materialLighting.js";
@@ -388,6 +390,26 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
+  const first=new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
+  const target=new RenderTarget(2,2,{type:FloatType,depthBuffer:false});
+  const pass=new NodeMaterial();
+  pass.fragmentNode=vec4(0.5,1,4,1);
+  const quad=new QuadMesh(pass);
+  ctx.renderer.renderTarget(first,quad.mesh,quad.camera);
+  const second=new NodeMaterial();
+  second.fragmentNode=texture(first.texture,vec2(0.5)).mul(vec4(0.5,0.5,0.5,1));
+  quad.material=second;
+  ctx.renderer.renderTarget(target,quad.mesh,quad.camera);
+  const hdr=await ctx.renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
+  if(hdr.length!==4||hdr[0]!==0.25||hdr[1]!==0.5||hdr[2]!==2||hdr[3]!==1)throw new Error("bad HDR pixel "+hdr[0]+" "+hdr[1]+" "+hdr[2]+" "+hdr[3]);
+  let badRead=false;
+  try{await ctx.renderer.readRenderTargetPixelsAsync(target,2,0,1,1);}catch{badRead=true;}
+  if(!badRead)throw new Error("read beyond target");
+  target.dispose();
+  first.dispose();
+  second.dispose();
+  quad.mesh.geometry.dispose();
+  pass.dispose();
   const raw=ctx.renderer.raw as {shadowMap:{enabled:boolean;type:number}};
   const shadows=raw.shadowMap;
   shadows.enabled=true;

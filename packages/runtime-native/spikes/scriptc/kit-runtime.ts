@@ -2,7 +2,14 @@ import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
-import { type Camera, type Object3D, type Vector3, Scene as World } from "three";
+import {
+  type Camera,
+  FloatType,
+  type Object3D,
+  type RenderTarget,
+  type Vector3,
+  Scene as World,
+} from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import type { GameState } from "./kit/src/state.js";
 export type { IThreeNativeConfig } from "player-config";
@@ -129,7 +136,51 @@ declare function playerAdapter(): number;
 declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 
+declare function playerDrawTarget(target: number, root: number, camera: number): number;
+declare function playerReadTarget(
+  target: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  out: Uint8Array,
+): number;
 class KitRenderer {
+  renderTarget(target: RenderTarget, root: Object3D, camera: Camera): void {
+    this.syncShadows();
+    root.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    if (!playerDrawTarget(target.handle.id, root.handle.id, camera.handle.id))
+      throw new Error("TN_NATIVE_RENDER_TARGET");
+  }
+  async readRenderTargetPixelsAsync(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<Float32Array> {
+    if (
+      target.texture.type !== FloatType ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      x < 0 ||
+      y < 0 ||
+      width < 1 ||
+      height < 1 ||
+      width > 16384 ||
+      height > 16384 ||
+      x + width > target.width ||
+      y + height > target.height
+    )
+      throw new Error("TN_NATIVE_READ_TARGET");
+    const pixels = new Float32Array(width * height * 4);
+    if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(pixels.buffer)))
+      throw new Error("TN_NATIVE_READ_TARGET");
+    return pixels;
+  }
   readonly kind = "webgpu";
   readonly raw = { shadowMap: { enabled: false, type: 1 } };
   private appliedShadows = 0;

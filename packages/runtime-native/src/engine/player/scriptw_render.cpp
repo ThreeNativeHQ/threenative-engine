@@ -3,10 +3,12 @@
 #include "engine/abi/abi_internal.h"
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/renderer/render_database.h"
+#include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <thread>
 
@@ -75,7 +77,52 @@ extern "C" uint32_t playerShadows(uint32_t enabled, uint32_t type) try {
     return 0;
 }
 
-static uint32_t draw(double sceneId, double cameraId, bool warmup) try {
+static RenderTarget* targetOf(double id) {
+    auto* object = tn::abi::objectOf(bind_handle(id));
+    return object && object->cls == "RenderTarget" ? static_cast<RenderTarget*>(object->ptr.get()) : nullptr;
+}
+
+static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    auto& [events, renderer, database] = playerRenderer();
+    struct Capture {
+        bool done = false;
+        std::vector<uint8_t> pixels;
+    };
+    auto capture = std::make_shared<Capture>();
+    auto done = [capture](GpuStatus status, std::vector<uint8_t> bytes) {
+        if (status == GpuStatus::Ok)
+            capture->pixels = std::move(bytes);
+        capture->done = true;
+    };
+    const auto status = target ? readRenderTarget(*target, x, y, width, height, done) : renderer.readPixels(done);
+    if (status != GpuStatus::Ok)
+        return {};
+    for (int i = 0; i < 4000 && !capture->done; ++i) {
+        renderer.poll();
+        events.drain();
+        if (!capture->done)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return std::move(capture->pixels);
+}
+
+extern "C" uint32_t playerReadTarget(double id, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t* out,
+                                     size_t length) try {
+    auto* target = targetOf(id);
+    if (!target || !target->texture->isFloat() || !out || !length || width > 16384 || height > 16384 ||
+        size_t(width) * height * 4 * sizeof(float) != length)
+        return 0;
+    const auto bytes = readPixels(target, x, y, width, height);
+    if (bytes.size() != length)
+        return 0;
+    std::memcpy(out, bytes.data(), length);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_READ_TARGET: %s\n", error.what());
+    return 0;
+}
+
+static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget* target = nullptr) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
     auto* camera = tn::abi::objectOf(bind_handle(cameraId));
     if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera ||
@@ -85,6 +132,14 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup) try {
     const uint32_t size = playerSurfaceSize();
     auto& [events, renderer, database] = playerRenderer();
     renderer.setSize(size, size);
+    if (target) {
+        const auto refused =
+            renderToTarget(renderer, *target, *static_cast<Object3D*>(scene->ptr.get()),
+                           *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1}, database.shadowMapEnabled);
+        if (!refused.empty())
+            throw std::runtime_error(refused.front());
+        return 1;
+    }
     if (warmup) {
         auto pipelines = database.compileAsync(renderer, *static_cast<Object3D*>(scene->ptr.get()),
                                                *static_cast<Camera*>(camera->ptr.get()));
@@ -97,7 +152,8 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup) try {
                     throw std::runtime_error("pipeline warmup timed out");
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
-            pipeline->get();
+            if (!pipeline->get())
+                throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: async creation returned null");
         }
         return 1;
     }
@@ -106,24 +162,7 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup) try {
         !renderer.lastFrame().draws)
         return 0;
 
-    struct Capture {
-        bool done = false;
-        std::vector<uint8_t> pixels;
-    };
-    auto capture = std::make_shared<Capture>();
-    if (renderer.readPixels([capture](GpuStatus status, std::vector<uint8_t> bytes) {
-            if (status == GpuStatus::Ok)
-                capture->pixels = std::move(bytes);
-            capture->done = true;
-        }) != GpuStatus::Ok)
-        return 0;
-    for (int i = 0; i < 4000 && !capture->done; ++i) {
-        renderer.poll();
-        events.drain();
-        if (!capture->done)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    const auto& pixels = capture->pixels;
+    const auto pixels = readPixels(nullptr, 0, 0, size, size);
     if (pixels.size() != size * size * 4)
         return 0;
     // A clear-only frame has a checksum too. Require visible variation for this first-tick probe.
@@ -141,3 +180,11 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup) try {
 
 extern "C" uint32_t playerCompile(double sceneId, double cameraId) { return draw(sceneId, cameraId, true); }
 extern "C" uint32_t playerRender(double sceneId, double cameraId) { return draw(sceneId, cameraId, false); }
+
+extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {
+    auto* target = targetOf(targetId);
+    return target ? draw(rootId, cameraId, false, target) : 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_RENDER_TARGET: %s\n", error.what());
+    return 0;
+}
