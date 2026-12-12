@@ -565,7 +565,8 @@ export function defineBrowserClasses(
   // list, so a kept answer is never stale. The table is replaced when the counter moves, so a kept
   // array never holds a removed subtree alive past the next read or safe point.
   let hierarchyAt: number | undefined;
-  let engineCountersAt: readonly (readonly [string, number])[] = [];
+  // Output name, address and divisor, resolved once so a frame builds no strings.
+  let engineCountersAt: readonly (readonly [string, number, number])[] = [];
   let keptVersion = -1;
   let kept = new WeakMap<object, Record<string, unknown>>();
   const readWord = source.readWord;
@@ -988,7 +989,12 @@ export function defineBrowserClasses(
             engineCountersAt = String(runtime.get(refOf(this), "__engineCounters"))
               .split(",")
               .map((entry) => entry.split("@"))
-              .map(([counter, address]) => [String(counter), Number(address)] as const);
+              .map(([counter, address]) => {
+                const name = String(counter);
+                return name.endsWith("Micros")
+                  ? ([`${name.slice(0, -6)}Ms`, Number(address), 1000] as const)
+                  : ([name, Number(address), 1] as const);
+              });
         }
         if (materialClass) defineOwn(this, own);
         if (parameters !== undefined) setValues(this, name, parameters);
@@ -2121,15 +2127,14 @@ export function defineBrowserClasses(
           "estimated-ms",
         );
         debug.add("bridgeLiveWrappers", 0, "bridge", "browser-backend.ts", "gauge");
-        Object.assign(totals, debug.totals, {
-          bridgeLiveWrappers: wrappers.size,
-          bridgeDroppedObservations: debug.dropped,
-        });
+        Object.assign(totals, debug.totals);
+        totals.bridgeLiveWrappers = wrappers.size;
+        totals.bridgeDroppedObservations = debug.dropped;
       }
       if (readWord === undefined) return totals;
       if (hierarchyAt !== undefined) totals.hierarchyMoves = readWord(hierarchyAt);
       // Debug uses coherent 64-bit totals; off retains the original single-word census.
-      for (const [counter, address] of engineCountersAt) {
+      for (const [counter, address, divisor] of engineCountersAt) {
         let value: number;
         if (debug === undefined) value = readWord(address) >>> 0;
         else {
@@ -2143,8 +2148,7 @@ export function defineBrowserClasses(
           } while (before !== high);
           value = high * 0x100000000 + low;
         }
-        if (counter.endsWith("Micros")) totals[`${counter.slice(0, -6)}Ms`] = value / 1000;
-        else totals[counter] = value;
+        totals[counter] = value / divisor;
       }
       return totals;
     },

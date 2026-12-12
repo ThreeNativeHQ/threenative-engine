@@ -670,19 +670,46 @@ class Ring {
   #sortedSummary(scratch: Float64Array): IFrameBudgetSummary {
     const count = this.#count;
     scratch.set(this.#buffer.subarray(0, count));
-    const view = scratch.subarray(0, count);
-    view.sort();
-    const rank = (fraction: number): number =>
-      round(view[Math.min(count - 1, Math.ceil(fraction * count) - 1)] ?? 0);
+    // Exact ranks by selection, ascending so each search starts past the previous rank.
+    const rank = (fraction: number) =>
+      Math.max(0, Math.min(count - 1, Math.ceil(fraction * count) - 1));
+    const p50 = select(scratch, 0, count - 1, rank(0.5));
+    const p95 = select(scratch, rank(0.5), count - 1, rank(0.95));
+    const p99 = select(scratch, rank(0.95), count - 1, rank(0.99));
+    const max = select(scratch, rank(0.99), count - 1, count - 1);
     return {
-      max: round(view[count - 1] ?? 0),
+      max: round(max),
       mean: round(this.#total / count),
-      p50: rank(0.5),
-      p95: rank(0.95),
-      p99: rank(0.99),
+      p50: round(p50),
+      p95: round(p95),
+      p99: round(p99),
       samples: count,
     };
   }
+}
+
+/** The value a sort would put at `k`, with `[left, right]` partitioned around it (Hoare selection). */
+function select(values: Float64Array, left: number, right: number, k: number): number {
+  let low = left;
+  let high = right;
+  while (low < high) {
+    const pivot = values[(low + high) >>> 1] ?? 0;
+    let i = low;
+    let j = high;
+    while (i <= j) {
+      while ((values[i] ?? 0) < pivot) i++;
+      while ((values[j] ?? 0) > pivot) j--;
+      if (i <= j) {
+        const swap = values[i] ?? 0;
+        values[i++] = values[j] ?? 0;
+        values[j--] = swap;
+      }
+    }
+    if (k <= j) high = j;
+    else if (k >= i) low = i;
+    else break;
+  }
+  return values[k] ?? 0;
 }
 
 /**
@@ -727,6 +754,7 @@ function round1(value: number): number {
  */
 export class FrameBudget {
   readonly #completed: string[] = [];
+  #pendingDebugReport: (() => void) | undefined;
   readonly #identity?: { session: string; runtime: string; backend: string };
   readonly #debug = debugRequested();
   readonly #inferred = this.#debug ? new Map<string, IDebugSource>() : undefined;
@@ -935,6 +963,7 @@ export class FrameBudget {
    * @param nowMs the monotonic clock at callback entry.
    */
   dispose(): void {
+    this.#flushDebugReport();
     this.#completed.length = 0;
     this.#inferred?.clear();
     this.#engine.clear();
@@ -1372,7 +1401,13 @@ export class FrameBudget {
 
   /** Reads only completed debug windows without advancing the recorder. */
   queryTelemetry(selector: ITelemetrySelector = {}) {
+    this.#flushDebugReport();
     return queryTelemetry(this.#completed, selector);
+  }
+
+  /** Emits the last closed window's debug report now, if its task has not run yet. */
+  #flushDebugReport(): void {
+    this.#pendingDebugReport?.();
   }
 
   /** Reads the window in progress without disturbing it. */
@@ -1711,12 +1746,23 @@ export class FrameBudget {
     const completed = this.window();
     this.#report(`${FRAME_BUDGET_MARKER}:${JSON.stringify(completed)}`);
     if (this.#debug) {
-      const line = formatDebugReport(completed, this.#identity, this.#inferred);
-      if (this.#completed.length === WINDOW_LIMIT) this.#completed.shift();
-      this.#completed.push(line);
-      this.#report(line);
-      const hotCalls = this.#windowCovered ? undefined : debugHotCalls(completed);
-      if (hotCalls !== undefined) this.#report(hotCalls);
+      // The ranked report leaves the closing frame: it runs in the next task, so a capture
+      // consumer never delays a present. One report is pending at most, and a read flushes it.
+      this.#flushDebugReport();
+      const covered = this.#windowCovered;
+      const emit = () => {
+        this.#pendingDebugReport = undefined;
+        const line = formatDebugReport(completed, this.#identity, this.#inferred);
+        if (this.#completed.length === WINDOW_LIMIT) this.#completed.shift();
+        this.#completed.push(line);
+        this.#report(line);
+        const hotCalls = covered ? undefined : debugHotCalls(completed);
+        if (hotCalls !== undefined) this.#report(hotCalls);
+      };
+      this.#pendingDebugReport = emit;
+      if (typeof setTimeout === "function")
+        setTimeout(() => this.#pendingDebugReport === emit && emit(), 0);
+      else emit();
     }
     this.#windowIndex += 1;
     if (this.#debug) this.#debugWindowBoundary = this.#lastFrameEnd;

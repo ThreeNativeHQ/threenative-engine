@@ -17,6 +17,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The ranked report runs in the task after the closing frame. */
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 function drive(budget: FrameBudget, engine: Record<string, number>): void {
   for (let f = 0; f < 4; f++) {
     budget.beginFrame(f * 16, f * 16);
@@ -28,7 +31,7 @@ function drive(budget: FrameBudget, engine: Record<string, number>): void {
 }
 
 describe("one engine debug switch", () => {
-  it("derives message and byte rates from the budget window's measured duration", () => {
+  it("derives message and byte rates from the budget window's measured duration", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnDebugSources", {
       workerMessages: { area: "worker", caller: "worker.postMessage", unit: "count" },
@@ -37,6 +40,7 @@ describe("one engine debug switch", () => {
     const lines: string[] = [];
     const budget = new FrameBudget({ reportEvery: 2, report: (line) => lines.push(line) });
     drive(budget, { workerMessages: 2, workerBytes: 128 });
+    await nextTask();
     const report = JSON.parse(
       String(lines.filter((line) => line.startsWith("TN_DEBUG_REPORT:")).at(-1)).slice(
         "TN_DEBUG_REPORT:".length,
@@ -67,7 +71,7 @@ describe("one engine debug switch", () => {
     expect(reports[1].observations.workerMessages.perSecond).toBe(62.5);
     budget.dispose();
   });
-  it("leaves whole-window rates unavailable when the summary ring truncated observations", () => {
+  it("leaves whole-window rates unavailable when the summary ring truncated observations", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnDebugSources", {
       workerMessages: { area: "worker", caller: "worker.postMessage", unit: "count" },
@@ -83,6 +87,7 @@ describe("one engine debug switch", () => {
       budget.addCounters({ engine: { workerMessages: 1 } });
       budget.endFrame(frame * 16 + 1);
     }
+    await nextTask();
     const report = JSON.parse(
       String(lines.filter((line) => line.startsWith("TN_DEBUG_REPORT:")).at(-1)).slice(
         "TN_DEBUG_REPORT:".length,
@@ -92,13 +97,14 @@ describe("one engine debug switch", () => {
     expect(report.observations.workerMessages.perSecond).toBeNull();
     budget.dispose();
   });
-  it("reports an unavailable first-frame interval without interrupting the game", () => {
+  it("reports an unavailable first-frame interval without interrupting the game", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     const lines: string[] = [];
     const budget = new FrameBudget({ reportEvery: 1, report: (line) => lines.push(line) });
     budget.beginFrame(0, 0);
     budget.addCounters({ engine: { sceneCallbacksMs: 2 } });
     expect(() => budget.endFrame(3)).not.toThrow();
+    await nextTask();
     const report = JSON.parse(
       String(lines.find((line) => line.startsWith("TN_DEBUG_REPORT:"))).slice(
         "TN_DEBUG_REPORT:".length,
@@ -170,7 +176,7 @@ describe("one engine debug switch", () => {
     );
     budget.dispose();
   });
-  it("puts incumbent nested spans into engineCost totals and warns only on callbacks over the observed interval", () => {
+  it("puts incumbent nested spans into engineCost totals and warns only on callbacks over the observed interval", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnEngineCost", {});
     const spans = new SpanRecorder();
@@ -187,11 +193,12 @@ describe("one engine debug switch", () => {
     const lines: string[] = [];
     const budget = new FrameBudget({ reportEvery: 2, report: (line) => lines.push(line) });
     drive(budget, { sceneCallbacksMs: 48 });
+    await nextTask();
     expect(lines.filter((line) => line.startsWith("TN_HOT_CALL:"))).toHaveLength(2);
     budget.dispose();
   });
 
-  it("keeps hot calls from a window that began behind the presentation cover out of the report", () => {
+  it("keeps hot calls from a window that began behind the presentation cover out of the report", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnEngineCost", {});
     vi.stubGlobal("__tnDebugSources", {
@@ -201,6 +208,7 @@ describe("one engine debug switch", () => {
     const budget = new FrameBudget({ reportEvery: 2, report: (line) => lines.push(line) });
     budget.markCovered();
     drive(budget, { sceneCallbacksMs: 48 });
+    await nextTask();
     expect(lines.filter((line) => line.startsWith("TN_HOT_CALL:"))).toHaveLength(0);
     expect(lines.filter((line) => line.startsWith("TN_FRAME_BUDGET:"))).toHaveLength(2);
     budget.markRevealed();
@@ -211,6 +219,7 @@ describe("one engine debug switch", () => {
       budget.addCounters({ engine: { sceneCallbacksMs: 48 } });
       budget.endFrame(f * 16 + 7);
     }
+    await nextTask();
     expect(lines.filter((line) => line.startsWith("TN_HOT_CALL:"))).toHaveLength(1);
     budget.dispose();
   });
@@ -499,7 +508,7 @@ describe("one engine debug switch", () => {
     expect(read()).toMatchObject({ bridgeGets: 995 });
   });
 
-  it("ranks measured and estimated costs in exactly one report per budget window", () => {
+  it("ranks measured and estimated costs in exactly one report per budget window", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnDebugSources", {
       armyMs: { area: "update", caller: "army.sync (/game/army.ts:42)", unit: "ms" },
@@ -512,6 +521,7 @@ describe("one engine debug switch", () => {
     const lines: string[] = [];
     const budget = new FrameBudget({ reportEvery: 2, report: (line) => lines.push(line) });
     drive(budget, { armyMs: 3, bridgeCrossingMs: 1, bridgeWidenedBytes: 401408 });
+    await nextTask();
     const reports = lines.filter((line) => line.startsWith("TN_DEBUG_REPORT:"));
     expect(reports).toHaveLength(2);
     const report = JSON.parse(String(reports[0]).slice("TN_DEBUG_REPORT:".length));
@@ -562,7 +572,7 @@ describe("one engine debug switch", () => {
     budget.dispose();
   });
 
-  it("flags native rollovers and limits the engine ring table even for a custom host", () => {
+  it("flags native rollovers and limits the engine ring table even for a custom host", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     let total = 19;
     const read = createEngineCounterReader({ __tnEngineCounters: () => ({ native: total }) });
@@ -586,6 +596,7 @@ describe("one engine debug switch", () => {
     );
     expect(report.engineIncomplete).toBe(true);
     expect(Object.keys(report.counters.engine)).toHaveLength(384);
+    await nextTask();
     const debug = lines.find((line) => line.startsWith("TN_DEBUG_REPORT:")) ?? "";
     expect(Buffer.byteLength(debug)).toBeLessThanOrEqual(256 * 1024);
     expect(JSON.parse(debug.slice(16)).truncated).toBe(true);
@@ -601,7 +612,7 @@ describe("one engine debug switch", () => {
     expect(costs).toEqual({});
   });
 
-  it("reuses counter storage across disjoint windows without keeping stale series", () => {
+  it("reuses counter storage across disjoint windows without keeping stale series", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     const lines: string[] = [];
     const budget = new FrameBudget({
@@ -626,6 +637,7 @@ describe("one engine debug switch", () => {
         budget.endFrame(f * 16 + 1);
       }
     }
+    await nextTask();
     const second = JSON.parse(
       lines.filter((l) => l.startsWith("TN_DEBUG_REPORT:"))[1]?.slice(16) ?? "{}",
     );
@@ -655,6 +667,53 @@ describe("one engine debug switch", () => {
     expect(engine?.inverse).toMatchObject({ mean: 2.85, p50: 3, p95: 3, p99: 3, max: 3 });
     expect(sorts).not.toHaveBeenCalled();
     budget.dispose();
+  });
+
+  it("selects the sorted ranks of a wrapped timing ring without sorting it", () => {
+    const budget = new FrameBudget({ reportEvery: 1000, capacity: 300, report: () => {} });
+    let seed = 7;
+    const values: number[] = [];
+    for (let f = 0; f < 437; f++) {
+      seed = (seed * 16807) % 2147483647;
+      const ms = f % 9 === 0 ? 4 : (seed % 1000) / 100;
+      values.push(ms);
+      budget.beginFrame(f * 16, f * 16);
+      budget.addCounters({ engine: { workMs: ms } });
+      budget.endFrame(f * 16 + 1);
+    }
+    const sorts = vi.spyOn(Float64Array.prototype, "sort");
+    const sorted = values.slice(-300).sort((a, b) => a - b);
+    const at = (fraction: number) =>
+      Math.round((sorted[Math.ceil(fraction * 300) - 1] ?? 0) * 100) / 100;
+    expect(budget.window().counters?.engine?.workMs).toMatchObject({
+      samples: 300,
+      p50: at(0.5),
+      p95: at(0.95),
+      p99: at(0.99),
+      max: at(1),
+    });
+    expect(sorts).not.toHaveBeenCalled();
+    budget.dispose();
+  });
+
+  it("formats the ranked report after the closing frame, once, and a query or dispose flushes it", async () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    const lines: string[] = [];
+    const budget = new FrameBudget({ reportEvery: 2, report: (line) => lines.push(line) });
+    const reports = () => lines.filter((line) => line.startsWith("TN_DEBUG_REPORT:"));
+    drive(budget, { workMs: 2 });
+    expect(lines.filter((line) => line.startsWith("TN_FRAME_BUDGET:"))).toHaveLength(2);
+    expect(reports()).toHaveLength(1);
+    expect(budget.queryTelemetry().windows.at(-1)?.window).toBe(2);
+    expect(reports()).toHaveLength(2);
+    await nextTask();
+    expect(reports()).toHaveLength(2);
+    drive(budget, { workMs: 2 });
+    expect(reports()).toHaveLength(3);
+    budget.dispose();
+    expect(reports()).toHaveLength(4);
+    await nextTask();
+    expect(reports()).toHaveLength(4);
   });
 
   it("bounds a million dynamic observations, leaves stable names available and reports drops", () => {

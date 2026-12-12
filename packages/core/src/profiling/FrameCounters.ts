@@ -335,10 +335,18 @@ export class FrameCounters {
  * host without it answers `undefined` and the field stays absent rather than reading zero.
  */
 function readHeapBytes(): number | undefined {
+  // Blink answers from a cache refreshed at most every 50 ms (longer without the precise flag), and
+  // each read builds a MemoryInfo object, so a read inside that interval only repeats the last one.
+  const now = performance.now();
+  if (now - heapReadAt < 50) return heapBytes;
+  heapReadAt = now;
   const perf = globalThis.performance as { memory?: { usedJSHeapSize?: unknown } } | undefined;
   const used = perf?.memory?.usedJSHeapSize;
-  return typeof used === "number" && Number.isFinite(used) ? used : undefined;
+  heapBytes = typeof used === "number" && Number.isFinite(used) ? used : undefined;
+  return heapBytes;
 }
+let heapReadAt = Number.NEGATIVE_INFINITY;
+let heapBytes: number | undefined;
 
 /**
  * The web back end's running count of JS->Wasm crossings, when the engine publishes one.
@@ -389,7 +397,10 @@ export function createEngineCounterReader(
   host: IEngineCounterHost = globalThis as IEngineCounterHost,
 ) {
   const debug = debugRequested();
-  const last = new Map<string, number>();
+  // One slot per admitted name, so a frame costs one lookup per name. A content-scaled name is
+  // remembered as skipped up to a bound, then classified again each frame.
+  const slots = new Map<string, { total: number; gauge: boolean } | null>();
+  let admitted = 0;
   let started = false;
   let incomplete = false;
   let hook: ReturnType<typeof ownDiagnostic> | undefined;
@@ -401,23 +412,35 @@ export function createEngineCounterReader(
       for (const name in bag) {
         if (
           !Object.hasOwn(bag, name) ||
-          (bag !== backend && backend && Object.hasOwn(backend, name)) ||
-          isContentScaled(name)
+          (bag !== backend && backend && Object.hasOwn(backend, name))
         )
           continue;
+        let slot = slots.get(name);
+        if (slot === null) continue;
         const total = bag[name];
         if (total === undefined || !Number.isFinite(total) || total < 0)
           throw new Error(`TN_DEBUG: invalid ${name} counter.`);
-        const previous = last.get(name);
-        if (previous === undefined && (last.size >= 384 || !fitsLabel(name))) {
-          incomplete = true;
+        if (slot === undefined) {
+          if (isContentScaled(name)) {
+            if (slots.size < 1024) slots.set(name, null);
+            continue;
+          }
+          if (admitted >= 384 || !fitsLabel(name)) {
+            incomplete = true;
+            continue;
+          }
+          admitted++;
+          slot = { total, gauge: debug && host.__tnDebugSources?.[name]?.unit === "gauge" };
+          slots.set(name, slot);
+          if (emit) frame[name] = total;
           continue;
         }
-        last.set(name, total);
+        const previous = slot.total;
+        slot.total = total;
         if (!emit) continue;
-        if (debug && host.__tnDebugSources?.[name]?.unit === "gauge") frame[name] = total;
-        else if (previous !== undefined && total < previous) incomplete = true;
-        else frame[name] = total - (previous ?? 0);
+        if (slot.gauge) frame[name] = total;
+        else if (total < previous) incomplete = true;
+        else frame[name] = total - previous;
       }
     }
     return emit ? frame : undefined;
@@ -435,7 +458,8 @@ export function createEngineCounterReader(
     incomplete: () => incomplete,
     dispose() {
       hook?.dispose();
-      last.clear();
+      slots.clear();
+      admitted = 0;
       started = false;
     },
   });

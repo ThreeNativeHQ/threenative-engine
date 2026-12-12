@@ -84,6 +84,7 @@ describe("the frame budget names the surface the game's own loop drew", () => {
         if (mode !== "off") expect(() => runtime?.queryTelemetry?.({})).toThrow(/window/);
         const now = performance.now();
         for (let i = 0; i < 13; i++) frame?.(now + i * 17);
+        await new Promise((resolve) => setTimeout(resolve, 0));
         const reports = lines.filter((l) => l.startsWith("TN_DEBUG_REPORT:"));
         if (mode === "off") {
           expect(runtime?.queryTelemetry).toBeUndefined();

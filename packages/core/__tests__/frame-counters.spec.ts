@@ -203,6 +203,29 @@ describe("FrameCounters", () => {
     counters?.uninstall();
   });
 
+  it("reads the platform heap at most once per 50 ms, the interval Blink refreshes it", () => {
+    let now = 1e9;
+    let heap = 1_000;
+    let reads = 0;
+    vi.stubGlobal("performance", {
+      now: () => now,
+      get memory() {
+        reads += 1;
+        return { usedJSHeapSize: heap };
+      },
+    });
+    const counters = FrameCounters.install(fakeDevice());
+    counters?.read();
+    heap = 1_400;
+    now += 16;
+    expect(counters?.read().jsAllocBytes).toBe(0);
+    expect(reads).toBe(1);
+    now += 50;
+    expect(counters?.read().jsAllocBytes).toBe(400);
+    expect(reads).toBe(2);
+    counters?.uninstall();
+  });
+
   it("answers undefined for a renderer with no device, rather than counting nothing", () => {
     expect(FrameCounters.install(undefined)).toBeUndefined();
     expect(FrameCounters.install({})).toBeUndefined();
