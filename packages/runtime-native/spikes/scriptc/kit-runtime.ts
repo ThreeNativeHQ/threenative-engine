@@ -147,10 +147,23 @@ declare function playerRayDistance(
   target: number,
 ): number;
 declare function playerSurfaceSize(): number;
-function headlessViewport() {
+function headlessViewport(ctx: BaseContext) {
   const width = playerSurfaceSize();
   const height = width;
-  return { size: { width, height }, safeArea: { width, height, x: 0, y: 0 } };
+  const size = { width, height, aspect: width / height };
+  const safeArea = { width, height, x: 0, y: 0 };
+  return {
+    size,
+    safeArea,
+    resize: () => {
+      const edge = playerSurfaceSize();
+      size.width = safeArea.width = edge;
+      size.height = safeArea.height = edge;
+      size.aspect = size.width / size.height;
+      ctx.camera.aspect = size.aspect;
+      ctx.camera.updateProjectionMatrix();
+    },
+  };
 }
 declare function playerAdapter(): number;
 declare function playerShadows(enabled: number, type: number): number;
@@ -345,7 +358,7 @@ class KitContext extends BaseContext {
     };
   }
   readonly renderer = new KitRenderer();
-  readonly viewport = headlessViewport();
+  readonly viewport = headlessViewport(this);
   readonly entities = new Registry();
   raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):
     | { distance: number }

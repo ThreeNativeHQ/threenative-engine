@@ -549,7 +549,7 @@ import {playtest} from "@threenative/core/playtest";
 import {Start, type GameState, actions} from "./scenes/Start.js";
 const game=defineGame<GameState>({
   camera:{projection:"perspective",fov:57,near:0.6,far:95000},
-  input:{...actions,confirm:{keys:["Enter"]}},plugins:[playtest()],
+  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0]},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[playtest()],
   scenes:{start:Start},start:"start",step:1/60,autoBatch:false
 });
 export default game;
@@ -558,7 +558,7 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
-import {Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
+import {attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
@@ -583,6 +583,9 @@ export class Start extends Scene<GameState,undefined>{
   if(!rejected)throw new Error("empty memo key");
  }
  override enter(ctx:ICtx<GameState,undefined>):void{
+  ctx.camera.aspect=4;
+  ctx.viewport.resize();
+  if(ctx.camera.aspect!==ctx.viewport.size.width/ctx.viewport.size.height)throw new Error("resize");
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
   if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");
   const ortho=new T.OrthographicCamera(-1,1,2,-2,0.1,10);
@@ -625,6 +628,24 @@ export class Start extends Scene<GameState,undefined>{
   tracks[0].name=".y";
   if(clip.tracks[0].name!==".y")throw new Error("track alias");
   const bone=new T.Bone();
+  const model=new T.Mesh(new T.BoxGeometry(1,2,1),new T.MeshBasicMaterial());
+  const factor=normaliseToMetres(model,{axis:"height",metres:4});
+  model.position.y=4;
+  const snap=new GroundSnap(model,{enabled:false});
+  snap.apply(model,0,0.25);
+  console.log("measured "+factor+" "+snap.clearance+" "+model.position.y);
+  snap.enabled=true;
+  snap.maxRate=2;
+  snap.apply(model,0,0.25);
+  console.log("rate "+snap.clearance+" "+model.position.y);
+  snap.apply(model,5,0.25);
+  console.log("ground "+snap.clearance+" "+model.position.y+" "+snap.audit());
+  bone.name="joint";
+  model.add(bone);
+  const marker=new T.Group();
+  attachToBone(model,"joint",marker);
+  const rig=new T.Skeleton([bone]);
+  console.log("rig "+skeletonBones(model).join(",")+" "+marker.scale.x+" "+(rig.bones[0]===bone));
   const skin=new T.SkinnedMesh(box.geometry,new T.MeshBasicMaterial());
   const instances=new T.InstancedMesh(box.geometry,new T.MeshBasicMaterial(),1);
   const tex=new T.Texture();
@@ -634,6 +655,7 @@ export class Start extends Scene<GameState,undefined>{
  }
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{
   if(!ctx.input.justPressed("go")||!ctx.input.justPressed("confirm"))throw new Error("keys");
+  if(!ctx.input.justPressed("click")||ctx.input.pressed("pad")||!ctx.input.justPressed("padOne"))throw new Error("button routing");
   console.log("no physics "+ctx.state.getState().status+" "+Math.round(dt*60));
  }
 }
@@ -642,8 +664,12 @@ export class Start extends Scene<GameState,undefined>{
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
       const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
         encoding: "utf8",
-        env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyG,Enter" },
+        env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1" },
       });
+      expect(log).toContain("measured 2 2 4");
+      expect(log).toContain("rate 1.5 3.5");
+      expect(log).toContain("ground 0 7 0");
+      expect(log).toContain("rig joint 0.5 true");
       expect(log).toContain("no physics ready 1");
     } finally {
       rmSync(out, { recursive: true, force: true });

@@ -431,3 +431,16 @@ class AnimationClip {
     return tracks;
   }
 }
+
+class Skeleton {
+  get bones(): Bone[] {
+    get(this.handle, "bones");
+    const bones: Bone[] = [];
+    for (const id of resultObjects()) {
+      const bone = adoptObject3D(id);
+      if (!(bone instanceof Bone)) throw new Error("Skeleton contains an unbound bone");
+      bones.push(bone);
+    }
+    return bones;
+  }
+}

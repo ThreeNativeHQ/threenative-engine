@@ -1,3 +1,4 @@
+import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
 import {appendFileSync,readFileSync,writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
@@ -14,6 +15,7 @@ function coreEntry(out,packages,typed) {
   const path=join(packages,"core/src",`${name}.ts`);
   return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
  };
+ stagePose(out,source);
  const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
  writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
  // Kits use the callable part of IRandom. Scriptw cannot attach properties to a closure.
@@ -139,6 +141,7 @@ function coreEntry(out,packages,typed) {
   'export * from "player-lifecycle";',
   'export * from "player-random";',
   'export * from "player-flight";',
+  'export * from "./pose.js";',
   'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
   'export { SpringArm3D, type SpringArmProbe } from "player-arm";',

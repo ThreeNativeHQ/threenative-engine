@@ -43,6 +43,7 @@ export interface IAction {
   binding: {
     keys?: string[];
     buttons?: number[];
+    mouseButtons?: number[];
     left?: string[];
     right?: string[];
     up?: string[];
@@ -51,7 +52,7 @@ export interface IAction {
   };
 }
 class Input {
-  // This headless player accepts keys only.
+  // The replay stream keeps keyboard, mouse and pad codes distinct.
   readonly raw = {
     pointer: { captured: false },
     pointers: new Map<number, { position: Vector2 }>(),
@@ -65,7 +66,17 @@ class Input {
     this.vectors.clear();
     this.held.clear();
     this.edges.clear();
-    this.actions = actions;
+    this.actions = actions.map(({ name, binding }) => ({
+      name,
+      binding: {
+        ...binding,
+        keys: [
+          ...(binding.keys ?? []),
+          ...(binding.mouseButtons ?? []).map((button) => `Mouse${button}`),
+          ...(binding.buttons ?? []).map((button) => `Gamepad${button}`),
+        ],
+      },
+    }));
     for (const { name, binding } of actions) {
       if (binding.left || binding.right || binding.up || binding.down)
         this.vectors.set(name, new Vector2());

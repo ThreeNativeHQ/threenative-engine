@@ -146,7 +146,9 @@ Run with a fresh `SPIKE_OUT`, Node 24.22.1, built workspace dependencies, the cl
 | Race incompatible with Scene, orthogonal camera rejected, Prop rejected by user data type | kart, rts, shooter respectively |
 | Unbound Audio.setPlaybackRate, frameGroup, fwidth, EdgesGeometry | racing, rain, snow, survival-crafting respectively |
 
-Start PRD-975 with the shared character bindings. GroundSnap alone accounts for 20 first errors, with additional missing skeletal, asset and animation APIs behind it. Address Renderer and PassNode next for the lab and starter. Counts are upper bounds on first errors removed. No compiler change or performance gain follows from these diagnostics. This run moved four explicit undefined physics contexts, one imported physics alias and two kits using previously unbound TSL operations past their original errors.
+The initial run identified shared character bindings. GroundSnap accounted for 20 first errors, with additional missing skeletal, asset and animation APIs behind it. Address Renderer and PassNode next for the lab and starter. Counts are upper bounds on first errors removed. No compiler change or performance gain follows from these diagnostics. This run moved four explicit undefined physics contexts, one imported physics alias and two kits using previously unbound TSL operations past their original errors.
+
+**Character follow-up.** The Linux player now stages the core grounding, scale and bone helpers. A native frame verified a 2× height adjustment, disabled snap, rate-limited clearance of 1.5, final clearance of 0 and audit error of 0. The single-scene test exercised viewport resize and distinct mouse and gamepad actions. Farming fell from nine diagnostics to three (SkeletalMesh3D, an untyped callback and Assets.model). Minimal also passed its previous GroundSnap error. Neither linked.
 
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
