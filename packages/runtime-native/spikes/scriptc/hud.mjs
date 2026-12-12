@@ -7,10 +7,10 @@ import { CSS_UI_MESSAGE, CSS_UI_SVG_ATTRIBUTES, CSS_UI_TAGS } from "../../../cor
 
 // TypeScript owns JSX whitespace, entities and fragments. Lower only the
 // read-only host tree, leaving expressions in the game for Scriptw to compile.
-export function stageHud(out, sourceGame, wholeUi=false) {
+export function stageHud(out, sourceGame, requestedWholeUi=false) {
   const ui=join(dirname(sourceGame),"ui");const file=join(ui,existsSync(join(ui,"Hud.tsx"))?"Hud.tsx":"GameUi.tsx");
   const weather=weatherHud(ui,readFileSync(file,"utf8"));
-  wholeUi=wholeUi&&!weather&&file!==join(ui,"GameUi.tsx");
+  const wholeUi=requestedWholeUi&&!weather&&file!==join(ui,"GameUi.tsx");
   function parse(path) {
   const file=path;
   const result=ts.transpileModule((weather&&path===join(ui,"Hud.tsx")?weather.source:readFileSync(file,"utf8")),{
