@@ -22,7 +22,8 @@ export function buildHost(out) {
   return {
     functions: [
       fn("playerClock", [], "f64"),
-      fn("playerInput", ["bytes"], "bool"),
+      fn("playerDebugFlag", ["bytes"], "i32"),
+      fn("playerInput", ["mutable-bytes"], "i32"),
       fn("playerLoad", ["bytes"], "pointer"),
       fn("playerPoll", ["pointer"], "i32"),
       fn("playerCopy", ["pointer", "mutable-bytes"], "bool"),

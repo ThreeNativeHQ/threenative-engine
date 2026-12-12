@@ -3,11 +3,13 @@
 #include "engine/abi/abi_internal.h"
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/assets/gltf/loader.h"
+#include "engine/renderer/compute.h"
 #include "engine/renderer/render_database.h"
 #include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -106,6 +108,17 @@ struct PlayerRenderer {
 static PlayerRenderer& playerRenderer() {
     static PlayerRenderer state(playerDevice());
     return state;
+}
+
+extern "C" uint32_t playerCompute(double id) try {
+    if (!(id >= 1 && id <= 9007199254740991. && id == std::floor(id))) return 0;
+    auto node = tn::abi::tslNode(tn_context(), static_cast<uint64_t>(id));
+    if (!node) return 0;
+    playerRenderer().renderer.dispatchCompute(ComputeDispatch::of(node));
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_COMPUTE: %s\n", error.what());
+    return 0;
 }
 
 extern "C" uint32_t playerShadows(uint32_t enabled, uint32_t type) try {
@@ -231,14 +244,89 @@ extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double came
     return 0;
 }
 
-extern "C" uint32_t playerOutput(double mapping, double exposure) try {
+extern "C" uint32_t playerOutput(double mapping, double exposure, double customId) try {
     std::string refusal;
-    const auto state = outputStateOf(mapping, exposure, "srgb", refusal);
+    if (!(customId >= 0 && customId <= 9007199254740991. && customId == std::floor(customId))) return 0;
+    auto custom = customId ? tn::abi::tslNode(tn_context(), static_cast<uint64_t>(customId)) : nullptr;
+    if ((customId && !custom) || (mapping != 5 && customId)) return 0;
+    const auto state = outputStateOf(mapping, exposure, "srgb", refusal, custom);
     if (!state)
         throw std::runtime_error(refusal);
     playerRenderer().renderer.setOutput(*state);
     return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_OUTPUT: %s\n", error.what());
+    return 0;
+}
+
+// A render target's ordinary sibling skips output. Run the scene post graph on
+// an output-capable sibling instead, borrowing the HDR target for this draw.
+extern "C" uint32_t playerDrawPost(double targetId, double rootId, double cameraId,
+                                   double graphId, uint32_t samples) try {
+    auto& main = playerRenderer();
+    struct Post {
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        shader::graph::Node graph;
+        Post(Renderer& owner, shader::graph::Node node)
+            : renderer(owner.sibling()), database(owner.features()), graph(std::move(node)) {
+            renderer->setPostGraph(graph);
+        }
+    };
+    // Adaptation swaps between two graphs bound to different history targets.
+    static std::unique_ptr<Post> current, previous;
+    if (!graphId && !targetId && !rootId && !cameraId && !samples) {
+        current.reset();
+        previous.reset();
+        return 1;
+    }
+    if (!(graphId >= 1 && graphId <= 9007199254740991. && graphId == std::floor(graphId)) ||
+        (samples != 0 && samples != 1 && samples != 4)) return 0;
+    auto graph = tn::abi::tslNode(tn_context(), static_cast<uint64_t>(graphId));
+    auto* target = targetOf(targetId);
+    auto* root = tn::abi::objectOf(bind_handle(rootId));
+    auto* camera = tn::abi::objectOf(bind_handle(cameraId));
+    if (!graph || !target || !target->texture || target->texture->type != kTextureHalfFloatType ||
+        target->texture->format != kTextureRGBAFormat || target->layers > 1 || !target->more.empty() ||
+        !root || !tn::binding::isObject3DClass(root->cls) || !camera ||
+        (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera")) return 0;
+    if (!current || current->graph != graph) {
+        if (previous && previous->graph == graph) current.swap(previous);
+        else {
+            auto next = std::make_unique<Post>(main.renderer, graph);
+            previous = std::move(current);
+            current = std::move(next);
+        }
+    }
+    auto& renderer = *current->renderer;
+    auto& database = current->database;
+    database.shadowMapEnabled = main.database.shadowMapEnabled;
+    database.shadowMapType = main.database.shadowMapType;
+    renderer.setSampleCount(samples ? samples : 1);
+    renderer.setSize(target->width, target->height);
+    // The sibling has its own PMREM cache. Advance its bake before presenting.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!database.prepareEnvironments(renderer, *static_cast<Object3D*>(root->ptr.get()),
+                                         *static_cast<Camera*>(camera->ptr.get()))) {
+        renderer.poll();
+        main.events.drain();
+        if (std::chrono::steady_clock::now() >= deadline)
+            throw std::runtime_error("post environment bake timed out");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    auto view = renderTargetView(main.renderer, *target);
+    if (!view) return 0;
+    Renderer::PresentScope output(renderer, view, WGPUTextureFormat_RGBA16Float);
+    const bool drawn = database.render(renderer, *static_cast<Object3D*>(root->ptr.get()),
+                                       *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
+    if (!database.diagnostics().empty()) throw std::runtime_error(database.diagnostics().front());
+    for (const auto& diagnostic : renderer.diagnostics()) {
+        // Transparent draws use depth-derived normals. Keep the renderer's note visible.
+        if (!diagnostic.starts_with("TN_POST_NORMAL_SKIPPED: ")) throw std::runtime_error(diagnostic);
+        std::fprintf(stdout, "%s\n", diagnostic.c_str());
+    }
+    return drawn;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());
     return 0;
 }

@@ -84,6 +84,8 @@ export async function runGame(
     } else if (layer.scene.children.length) throw new Error("TN_PLAYER_TRANSPARENT_OVERLAY");
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     ctx.startup.presented();
+    // Run startup callbacks while the first scene and its physics world are still live.
+    if (frame === 1) await ctx.startup.whenReady();
     console.log(`frame ${frame} pixels ${pixels}`);
   }
   if (active !== null) {

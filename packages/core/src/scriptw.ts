@@ -4,7 +4,16 @@ import { OrthographicCamera, PerspectiveCamera, Texture, Vector2, Scene as World
 declare function playerDecodeImage(id: number, bytes: Uint8Array): number;
 declare function playerSurfaceSize(): number;
 declare function playerClock(): number;
-declare function playerInput(key: Uint8Array): boolean;
+declare function playerInput(out: Uint8Array): number;
+
+// One comma-separated TN_PLAYER_KEYS snapshot per tick. Hold the final snapshot.
+function inputFrames(): string[] {
+  const size = playerInput(new Uint8Array(0));
+  if (size < 0) throw new Error("TN_PLAYER_INPUT");
+  const bytes = new Uint8Array(size);
+  if (size !== playerInput(bytes)) throw new Error("TN_PLAYER_INPUT");
+  return new TextDecoder().decode(bytes).split(";");
+}
 declare function playerLoad(path: Uint8Array): bigint;
 declare function playerPoll(asset: bigint): number;
 declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
@@ -51,6 +60,9 @@ export interface IAction {
     up?: string[];
     down?: string[];
     pointerRelative?: boolean;
+    gamepadAxes?: number[];
+    pinch?: boolean;
+    scroll?: boolean;
   };
 }
 interface IPointerEdge {
@@ -61,19 +73,25 @@ interface IPointerEdge {
 class Input {
   // The replay stream keeps keyboard, mouse and pad codes distinct.
   readonly raw = {
+    keys: new Set<string>(),
     pointer: { captured: false, down: false, buttons: 0, position: new Vector2() },
     pointers: new Map<number, { position: Vector2; pointerType?: string }>(),
     pointerEdges: new Map<number, IPointerEdge[]>(),
   };
   private actions: IAction[] = [];
-  private encoded = new Map<string, Uint8Array>();
+  private frames = inputFrames();
+  private frame = 0;
+  private codes = new Set<string>();
+  private samples = new Map<string, number>();
   private held = new Set<string>();
   private edges = new Set<string>();
+  private released = new Set<string>();
   private vectors = new Map<string, Vector2>();
   bind(actions: IAction[]): void {
     this.vectors.clear();
     this.held.clear();
     this.edges.clear();
+    this.released.clear();
     this.actions = actions.map(({ name, binding }) => ({
       name,
       binding: {
@@ -90,15 +108,51 @@ class Input {
         this.vectors.set(name, new Vector2());
     }
   }
-  private key(key: string): boolean {
-    let bytes = this.encoded.get(key);
-    if (!bytes) {
-      bytes = encoder.encode(key);
-      this.encoded.set(key, bytes);
+  private sample(): void {
+    const line = this.frames[this.frame] ?? "";
+    if (this.frame + 1 < this.frames.length) this.frame++;
+    this.codes.clear();
+    this.raw.keys.clear();
+    this.samples.clear();
+    for (const code of line.split(",")) {
+      if (!code) continue;
+      this.readCode(code);
     }
-    return playerInput(bytes);
+    const position = this.raw.pointer.position;
+    position.set(
+      this.samples.get("MouseX") ?? position.x,
+      this.samples.get("MouseY") ?? position.y,
+    );
   }
-  private axis(positive: string[] | undefined, negative: string[] | undefined): number {
+  private readCode(code: string): void {
+    const at = code.indexOf("=");
+    if (at >= 0) {
+      const name = code.slice(0, at);
+      const value = Number(code.slice(at + 1));
+      if (!name || at + 1 === code.length || !Number.isFinite(value))
+        throw new Error(`TN_PLAYER_INPUT ${code}`);
+      this.samples.set(name, value);
+    } else {
+      this.codes.add(code);
+      if (!code.startsWith("Mouse") && !code.startsWith("Gamepad")) this.raw.keys.add(code);
+    }
+  }
+  private key(key: string): boolean {
+    return this.codes.has(key);
+  }
+  axis(name: string): number {
+    for (const action of this.actions) {
+      if (name !== action.name) continue;
+      const b = action.binding;
+      let value = b.scroll ? (this.samples.get("Scroll") ?? 0) : 0;
+      if (b.pinch) value += this.samples.get("Pinch") ?? 0;
+      if (b.gamepadAxes)
+        for (const index of b.gamepadAxes) value += this.samples.get(`GamepadAxis${index}`) ?? 0;
+      return Math.max(-1, Math.min(1, value));
+    }
+    return 0;
+  }
+  private direction(positive: string[] | undefined, negative: string[] | undefined): number {
     return (this.down(positive) ? 1 : 0) - (this.down(negative) ? 1 : 0);
   }
   private down(keys: string[] | undefined): boolean {
@@ -128,21 +182,26 @@ class Input {
     }
   }
   tick(): void {
+    this.sample();
     this.tickPointer();
     this.edges.clear();
+    this.released.clear();
     for (const action of this.actions) {
       const b = action.binding;
       const name = action.name;
       if (this.down(b.keys)) {
         if (!this.held.has(name)) this.edges.add(name);
         this.held.add(name);
-      } else this.held.delete(name);
+      } else if (this.held.delete(name)) this.released.add(name);
       const v = this.vectors.get(name);
-      if (v) v.set(this.axis(b.right, b.left), this.axis(b.up, b.down)).clampLength(0, 1);
+      if (v) v.set(this.direction(b.right, b.left), this.direction(b.up, b.down)).clampLength(0, 1);
     }
   }
   vector(name: string): Vector2 {
     return this.vectors.get(name) ?? new Vector2();
+  }
+  justReleased(name: string): boolean {
+    return this.released.has(name);
   }
   justPressed(name: string): boolean {
     return this.edges.has(name);

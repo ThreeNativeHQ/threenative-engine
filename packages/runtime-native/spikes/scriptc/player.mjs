@@ -1,6 +1,9 @@
+import {stageParticles} from "./particles.mjs";
+import {stageFilmic} from "./filmic.mjs";
 import {stageBloom} from "./bloom.mjs";
 import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
+import {stageWorld} from "./world.mjs";
 import {appendFileSync,readFileSync,writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -17,6 +20,13 @@ function coreEntry(out,packages,typed) {
   return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
  };
  stagePose(out,source);
+ // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
+ writeFileSync(join(out,"entity-snapshot.ts"),source("entity-snapshot").map(s=>s.getText()).join("\n")
+   .replace(/result\[name\] = \{[\s\S]*?\};/,`const copy: Record<string,unknown> = {};
+     for(const key of Object.keys(fields))copy[key]=fields[key];
+     if(Array.isArray(tags) && tags.every((tag)=>typeof tag === "string"))copy.tags=[...tags];
+     result[name]=copy;`));
+ writeFileSync(join(out,"world.ts"),stageWorld(source));
  const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
  writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
  // Kits use the callable part of IRandom. Scriptw cannot attach properties to a closure.
@@ -180,7 +190,12 @@ function coreEntry(out,packages,typed) {
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
+   stageParticles(out,source);
    stageBloom(out,source);
+   stageFilmic(out,source);
+   // Use the same screen-space reach and Jimenez fit as core's indirect AO composite.
+   writeFileSync(join(out,"contact.ts"),[...source("look/ao-multibounce"),...source("look/ao-reach")]
+     .filter(s=>s.declarationList && s.getText().startsWith("export const ")).map(s=>s.getText()).join("\n"));
    // Use the same histogram, adaptation curve and policy as core. TSL nodes
    // have one LLVM layout and native Loop accepts the end node directly.
    const graph=source("look/exposure-graph").filter(s=>s.moduleSpecifier?.text!=="./exposure-settings.js");
@@ -261,6 +276,13 @@ function coreEntry(out,packages,typed) {
   'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
   'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
+  source("debug").find(s=>s.name?.text==="envName").getText(),
+  `declare function playerDebugFlag(key:Uint8Array):number;
+  export function debugFlag(name:string):boolean {
+    const flag=playerDebugFlag(new TextEncoder().encode(envName(name)));
+    if(flag<0)throw new Error("TN_PLAYER_DEBUG_FLAG "+name);
+    return flag===1;
+  }`,
   // Same descriptor as the headless Linux host in v8_main.cpp.
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
@@ -294,6 +316,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
  const paths={
   "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
+  "@threenative/core/world":[join(out,"world.ts")],
   "player-lifecycle":[core],
   "player-context":[kit.context ?? join(packages,"core/src/scriptw.ts")],
   "player-config":[join(packages,"core/src/config.ts")],
@@ -304,6 +327,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "player-instances":[join(out,"instances.ts")],
   "player-arm":[join(out,"spring-arm.ts")],
   "player-report":[join(packages,"core/src/report-once.ts")],
+  "player-entities":[join(out,"entity-snapshot.ts")],
   "player-loop":[join(out,"loop.ts")],
   "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],

@@ -233,3 +233,12 @@ double playerRayDistance(double x, double y, double z, double dx, double dy, dou
     }
     return checked(tn_object_release(caster, &d), &d) ? distance : -2;
 }
+
+double script_tsl_effect(double id, const uint8_t* name, size_t length, double value) {
+    if (!valid_id(id) || !length || name[length - 1] || memchr(name, 0, length - 1) || !isfinite(value))
+        return 0;
+    uint64_t node = (uint64_t)id;
+    tn_diagnostic_t d = {0};
+    double result = 0;
+    return checked(tn_tsl_effect_parameter(tn_context(), &node, (const char*)name, &value, &result, &d), &d);
+}

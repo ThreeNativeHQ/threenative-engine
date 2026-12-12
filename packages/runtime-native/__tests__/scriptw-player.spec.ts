@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import { createRandom } from "../../core/src/random.js";
+import { parseReplayRecording } from "../../core/src/replay-protocol.js";
 
 it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
   "loads a game, switches scenes and reuses the native device across frames",
@@ -399,12 +400,16 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         join(out, "src/scenes/Play.ts"),
         `
+import {GPUParticles3D} from "@threenative/core";
+import {Fn,instanceIndex,vec3} from "three/tsl";
+import {SpriteNodeMaterial,type StorageBufferNode} from "three/webgpu";
 import {setupPost} from "../render/postprocessing.js";
 import {Scene, WaveField, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
-import {vec4,vec2,texture,textureLoad,screenCoordinate,ivec2,uniform,frameGroup} from "three/tsl";
-import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial,DirectionalLight,MeshPhysicalMaterial,MeshStandardMaterial} from "three";
+declare function playerDrawPost(target:number,root:number,camera:number,graph:number,samples:number):number;
+import {postTexture,ao,denoise,pipelineOutput,effectParameter,vec4,vec2,texture,textureLoad,screenCoordinate,ivec2,uniform,frameGroup} from "three/tsl";
+import {AmbientLight,CustomToneMapping,Scene as PostWorld,PerspectiveCamera,Vector3,Mesh,BoxGeometry,MeshBasicMaterial,DirectionalLight,MeshPhysicalMaterial,MeshStandardMaterial,SkinnedMesh,InstancedMesh} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
 import {createMaterialLighting} from "../render/materialLighting.js";
 import {createLoadingScreen} from "../render/loading.js";
@@ -426,23 +431,111 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
+  {
+  const view=new PerspectiveCamera(50,1,0.1,100);
+  view.position.z=4;
+  const material=new SpriteNodeMaterial({toneMapped:false});
+  material.scaleNode=vec2(0.6);
+  material.colorNode=vec4(1,0,0,1);
+  const start=({positions}:{positions:StorageBufferNode<"vec3">})=>Fn(()=>{positions.element(instanceIndex).assign(vec3(-1,0,0));})().compute(1);
+  const process=({positions}:{positions:StorageBufferNode<"vec3">})=>Fn(()=>{positions.element(instanceIndex).assign(vec3(1,0,0));})().compute(1);
+  const emitter=ctx.add(new GPUParticles3D({amount:1,material,start,process}));
+  const target=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  for(let i=0;i<3;i++){
+    if(i===1)emitter.process();
+    if(i===2)emitter.restart();
+    ctx.renderer.renderTarget(target,ctx.scene,view);
+    const pixels=await ctx.renderer.readRenderTargetPixelsAsync(target,0,0,128,128);
+    let sum=0;let x=0;
+    for(let j=0;j<pixels.length;j+=4){sum+=pixels[j];x+=pixels[j]*((j/4)%128);}
+    if(!(sum>0&&(i===1?x/sum>70:x/sum<58))) throw new Error("wrong particle position");
+  }
+  emitter.removeFromParent();
+  emitter.detach();
+  target.dispose();
+  material.dispose();
+  }
   const direct=new WorldEnvironment({authoredStages:()=>[],renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,exposure:1.5,tonemapMode:"aces"});
   const applied=direct.apply(ctx.renderer,ctx.scene,ctx.camera);
   if(ctx.renderer.raw.toneMappingExposure!==1.5 || ctx.renderer.raw.toneMapping!==4)throw new Error("missing output state");
   const low=setupPost(ctx.renderer,ctx.scene,ctx.camera,{tier:"low"});
   if(low.tier!=="low")throw new Error("wrong tier");
+  if(Number(ctx.renderer.raw.toneMapping)!==CustomToneMapping)throw new Error("filmic mapping missing");
   low.dispose();
-  let refused=false;
-  try{
-    new WorldEnvironment({renderChainTier:"low",bloomEnabled:true,unrealBloomEnabled:false}).apply(ctx.renderer,ctx.scene,ctx.camera);
-  }catch{refused=true;}
-  if(!refused)throw new Error("unsupported stock bloom must fail");
   applied.dispose();
+  {
+  const world=new PostWorld();
+  const view=new PerspectiveCamera(50,1,0.1,100);
+  view.position.z=4;
+  const sums:number[]=[];
+  world.add(new AmbientLight(0xffffff,1));
+  const block=new Mesh(new BoxGeometry(),new MeshStandardMaterial({color:0xffffff}));
+  const back=new Mesh(new BoxGeometry(9,9,0.25),new MeshStandardMaterial({color:0xffffff}));
+  back.position.z=0.24;
+  world.add(block); world.add(back);
+  const output=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  for(let i=0;i<5;i++){
+    const post=new WorldEnvironment({renderChainTier:"high",finalGatherMethod:"none",ssrEnabled:false,
+    gtaoResolutionScale:0.5,gtaoScale:4,gtaoRadius:1,autoExposureEnabled:false,exposure:1,localExposureEnabled:false,
+    gtaoEnabled:i<3,gtaoMultiBounceAlbedo:i===0?0:0.5,bloomEnabled:i>=2,unrealBloomEnabled:false,
+    bloomStrength:0.5,bloomThreshold:i===3?0.1:0.85,bloomRadius:0.42,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,world,view);
+    const meter=ctx.renderer.meter;
+    if(!meter)throw new Error("no meter");
+    world.updateMatrixWorld();view.updateMatrixWorld();
+    ctx.renderer.renderTarget(meter.input,world,view);
+    meter.draw(ctx.renderer,(world,camera)=>{ctx.renderer.renderTarget(output,world,camera);return 1;});
+    const pixels=await ctx.renderer.readRenderTargetPixelsAsync(output,0,0,128,128);
+    let sum=0;
+    for(let j=0;j<pixels.length;j+=4)sum+=pixels[j];
+    sums.push(sum);
+    post.dispose();
+  }
+  if(!(sums[1]>sums[0]&&sums[4]>sums[1]))throw new Error("lost indirect AO or multi-bounce");
+  if(!(sums[3]>sums[4]&&sums[2]<sums[4]))throw new Error("lost stock bloom threshold or occlusion");
+  output.dispose();
+  }
   let stageRefused=false;
   try{
     new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,tonemapMode:"aces",authoredStages:()=>[{name:"custom"}]}).apply(ctx.renderer,ctx.scene,ctx.camera);
   }catch{stageRefused=true;}
   if(!stageRefused)throw new Error("dropped authored stage");
+  {
+  const world=new PostWorld();
+  const view=new PerspectiveCamera(50,1,0.1,100);
+  view.position.z=4;
+  const block=new Mesh(new BoxGeometry(),new MeshBasicMaterial());
+  world.add(block);
+  const back=new Mesh(new BoxGeometry(7,7,0.25),new MeshBasicMaterial());
+  back.position.z=-0.65;world.add(back);
+  const depth=postTexture("depth"), normal=postTexture("normal");
+  const raw=ao(depth,null,view);
+  effectParameter(raw,"radius",0.35);
+  effectParameter(raw,"samples",16);
+  const filtered=denoise(raw,depth,normal,view);
+  effectParameter(filtered,"resolutionScale",1);
+  const graph=pipelineOutput(vec4(filtered.r,postTexture("scene").g.mul(3),postTexture("emissive").b.add(postTexture("translucent").b),0.5),0);
+  const target=new RenderTarget(128,128,{type:HalfFloatType,depthBuffer:false});
+  const copy=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  const mat=new NodeMaterial();mat.fragmentNode=texture(target.texture);
+  const quad=new QuadMesh(mat);
+  let occluded=0;
+  for(let i=0;i<4;i++){
+   block.visible=i%2===0;
+   world.updateMatrixWorld();view.updateMatrixWorld();
+   if(!playerDrawPost(target.handle.id,world.handle.id,view.handle.id,graph.nodeId,i>=2?4:0))throw new Error("draw post failed");
+   ctx.renderer.renderTarget(copy,quad.mesh,quad.camera);
+   const pixels=await ctx.renderer.readRenderTargetPixelsAsync(copy,0,0,128,128);
+   let sum=0;
+   for(let j=0;j<pixels.length;j+=4)sum+=pixels[j];
+   if(pixels[1]!==3||pixels[3]!==0.5||!(sum>0&&sum<128*128))throw new Error("lost HDR post output");
+   if(i%2===0)occluded=sum;
+   else if(!(occluded<sum))throw new Error("AO ignored live scene");
+   console.log("post "+i+" ao "+sum+" green "+pixels[1]+" blue "+pixels[2]+" alpha "+pixels[3]);
+  }
+  block.visible=true;
+  playerDrawPost(0,0,0,0,0);
+  target.dispose();copy.dispose();mat.dispose();quad.mesh.geometry.dispose();
+  }
   const first=new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
   const target=new RenderTarget(2,2,{type:FloatType,depthBuffer:false});
   const pass=new NodeMaterial();
@@ -547,6 +640,16 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(("isMeshPhysicalMaterial" in standard && standard.isMeshPhysicalMaterial===true) || !("isMeshPhysicalMaterial" in physical && physical.isMeshPhysicalMaterial===true))throw new Error("wrong material tag");
   const controls=createMaterialLighting(ctx.scene,ctx.camera,new DirectionalLight(),{web:false,rendererKind:ctx.renderer.kind,enabled:true});
   if(controls.controls.fillAdmitted || controls.debug().enabled)throw new Error("browser lighting on native");
+  const skin=new SkinnedMesh(new BoxGeometry(),standard);
+  const batch=new InstancedMesh(new BoxGeometry(),physical,1);
+  const before=controls.debug().enrolledMeshes;
+  controls.enroll(skin);
+  controls.enroll(batch);
+  controls.enroll(skin);
+  if(controls.debug().enrolledMeshes!==before+2)throw new Error("lost mesh across specializations");
+  controls.release(skin);
+  controls.release(batch);
+  if(controls.debug().enrolledMeshes!==before || skin.material!==standard || batch.material!==physical)throw new Error("lost mesh assignment");
   controls.dispose();
   const initialCoins=ctx.state.getState().coins;
   const remove=ctx.beforeRender(()=>{throw new Error("removed callback");});
@@ -634,12 +737,13 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       writeFileSync(
         game,
         `
-import {defineGame} from "@threenative/core";
+import {debugFlag,defineGame,replay} from "@threenative/core";
 import {playtest} from "@threenative/core/playtest";
 import {Start, type GameState, actions} from "./scenes/Start.js";
+if(!debugFlag("stress")||!debugFlag("freeCam")||debugFlag("plainShadow")||debugFlag("noLods")||debugFlag("missingFlag976"))throw new Error("native debug flags");
 const game=defineGame<GameState>({
   camera:{projection:"perspective",fov:57,near:0.6,far:95000},
-  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0],strictMouseButtons:true},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[playtest()],
+  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0],strictMouseButtons:true},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[replay(),playtest()],
   scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false
 });
 export default game;
@@ -654,6 +758,7 @@ import {type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransform
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
 import {AnimationPlayer,SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
+import {AdmissionBudget,Heightfield} from "@threenative/core/world";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
 interface IPlanting { trees:Float64Array; }
@@ -666,6 +771,11 @@ export type GameState={status:string};
 export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
 export class Start extends Scene<GameState,undefined>{
  static override readonly initialState:GameState={status:"boot"};
+ private started=false;
+ override exit(ctx:ICtx<GameState,undefined>):void{
+  if(!this.started)throw new Error("scene exited before startup callbacks");
+  super.exit(ctx);
+ }
  override async load(ctx:ICtx<GameState,undefined>):Promise<void>{
   const asset=await ctx.assets.model<{scene:T.Object3D,animations:readonly T.AnimationClip[]}>("mannequin.glb");
   let bones=0;
@@ -725,9 +835,22 @@ export class Start extends Scene<GameState,undefined>{
   if(!rejected)throw new Error("empty memo key");
  }
  override enter(ctx:ICtx<GameState,undefined>):void{
+  let now=0;
+  const budget=new AdmissionBudget(2,()=>now);
+  if(!budget.admit(()=>{now+=3;}) || budget.admit(()=>{now++;}) || budget.spentMs!==3)throw new Error("admission");
+  const field=Heightfield.fromSampler({columns:3,rows:2,width:2,depth:1,origin:{x:1,z:0.5},sampleHeight:(x,z)=>x+2*z});
+  const terrain=field.toGeometry();
+  if(field.heightAt(0.5,0.5)!==1.5 || field.normalAt(1,0.5).y<0.4 || terrain.getIndex()?.count!==12 || terrain.getAttribute("position").getY(5)!==4)throw new Error("terrain");
+  terrain.dispose();
+  ctx.entities.add("probe",{x:42});
+  const entities=ctx.entities.snapshot();
+  if(!Object.keys(entities).includes("probe") || entities.probe?.x!==42)throw new Error("snapshot");
+  ctx.entities.remove("probe");
+  if(Object.keys(ctx.entities.snapshot()).includes("probe"))throw new Error("removed probe");
   const input:InputMap=ctx.input;
   if(input!==ctx.input||ctx.random()!==${createRandom(42)()})throw new Error("typed game inputs");
   if(ctx.startup.compileSettled)throw new Error("premature compile");
+  void ctx.startup.whenReady().then(()=>{this.started=true;});
   const rounded=new RoundedBoxGeometry(1,1,1,2,0.1);
   if(!rounded.hasAttribute("position"))throw new Error("rounded box");
   const draw:IRandom=createRandom(42);
@@ -737,6 +860,8 @@ export class Start extends Scene<GameState,undefined>{
   combined.dispose();
   const cube=new T.BoxGeometry(1,1,1);
   cube.deleteAttribute("normal");cube.deleteAttribute("uv");
+  const vertex=new T.Vector3().fromBufferAttribute(cube.getAttribute("position"),0);
+  if(Math.abs(vertex.x)!==0.5||Math.abs(vertex.y)!==0.5||Math.abs(vertex.z)!==0.5)throw new Error("buffer coordinates");
   const welded=mergeVertices(cube);
   if(welded.getAttribute("position").count!==8||welded.index?.count!==36)throw new Error("vertex weld");
   welded.dispose();cube.dispose();
@@ -751,6 +876,17 @@ export class Start extends Scene<GameState,undefined>{
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
   if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");
   const ortho=new T.OrthographicCamera(-1,1,2,-2,0.1,10);
+  if(!ortho.isOrthographicCamera||ortho.isPerspectiveCamera||!ctx.camera.isPerspectiveCamera||ctx.camera.isOrthographicCamera)throw new Error("camera type");
+  const light=new T.PointLight();
+  if(!light.isPointLight||ortho.isPointLight)throw new Error("light type");
+  const walk=new T.Scene();
+  const hidden=new T.Group();
+  hidden.visible=false;
+  hidden.add(new T.PointLight());
+  walk.add(hidden,light);
+  const seen:T.Object3D[]=[];
+  walk.traverseVisible(node=>seen.push(node));
+  if(seen.length!==2||seen[0]!==walk||seen[1]!==light)throw new Error("visible traversal");
   ortho.zoom=2;
   if(lodPixelScale(ortho,128,1)!==64||Math.abs(lodPixelScale(ctx.camera,128,2)-32/Math.tan(57*Math.PI/360))>0.001)throw new Error("lod");
   ctx.camera.position.z=4;
@@ -810,6 +946,16 @@ export class Start extends Scene<GameState,undefined>{
   console.log("rig "+skeletonBones(model).join(",")+" "+marker.scale.x+" "+(rig.bones[0]===bone));
   const skin=new T.SkinnedMesh(box.geometry,new T.MeshBasicMaterial());
   const instances=new T.InstancedMesh(box.geometry,new T.MeshBasicMaterial(),1);
+  const volume=new T.Data3DTexture(new Uint8Array([1,2,3,4,5,6,7,8]),1,1,2);
+  if(volume.unpackAlignment!==1)throw new Error("default volume alignment");
+  const versionBeforeUpload=volume.version;
+  volume.unpackAlignment=1;
+  volume.needsUpdate=true;
+  console.log("volume "+(volume.version-versionBeforeUpload)+" "+volume.uploadedPixels().join(","));
+  let rejected=false;
+  try{volume.unpackAlignment=8;volume.needsUpdate=true;}catch{rejected=true;}
+  if(!rejected)throw new Error("padded volume accepted");
+  volume.dispose();
   const tex=new T.Texture();
   if(!bone.isBone||!skin.isSkinnedMesh||!instances.isInstancedMesh||!tex.isTexture||box.isBone||box.isSkinnedMesh||box.isInstancedMesh)throw new Error("wrong type tag");
   tex.dispose();
@@ -833,9 +979,24 @@ export class Start extends Scene<GameState,undefined>{
           ...process.env,
           SPIKE_OUT: out,
           TN_PLAYER_ASSETS: resolve("examples/abyss-framework/assets"),
-          TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1",
+          TN_DEBUG_STRESS: "1",
+          TN_DEBUG_FREE_CAM: "yes",
+          TN_DEBUG_PLAIN_SHADOW: "false",
+          TN_DEBUG_NO_LODS: "0",
+          TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1,MouseX=12,MouseY=8",
         },
       });
+      const recording = parseReplayRecording(
+        JSON.parse(log.match(/^TN_REPLAY (.+)$/m)?.[1] ?? "null"),
+      );
+      expect(recording).toMatchObject({
+        seed: 42,
+        randomState: 42,
+        ticks: 1,
+        input: [{ keys: ["Enter", "KeyG"], pointer: [12, 8, 1, 128, 128], tick: 0 }],
+        runtime: { agent: "scriptw-linux", rapier: null, step: 1 / 60 },
+      });
+      expect(log).toContain("volume 1 1,2,3,4,5,6,7,8");
       expect(log).toContain("mannequin 65 7 Idle_Loop");
       expect(log).toContain("played Idle_Loop 1");
       expect(log).toContain("measured 2 2 4");

@@ -291,7 +291,11 @@ export function physicsEntry(out) {
     path,
     text
       .replace(/(from|to):\s*IVector/g, "$1: Vector3 | IVector")
-      .replace("teleport(position: IVector)", "teleport(position: Vector3 | IVector)")
+      .replaceAll("teleport(position: IVector", "teleport(position: Vector3 | IVector")
+      .replace("resetVehicle(id: number, p: IVector", "resetVehicle(id: number, p: Vector3 | IVector")
+      .replaceAll("position?: IVector;", "position?: Vector3 | IVector;")
+      .replace("position?: InitialPosition;", "position?: Vector3 | InitialPosition;")
+      .replace("position: source.position, rotation:", "position: {x:source.position.x, y:source.position.y,z:source.position.z}, rotation:")
       .replace(
         "setBodyTransform(this.body.id, position)",
         "setBodyTransform(this.body.id, {x:position.x,y:position.y,z:position.z})",

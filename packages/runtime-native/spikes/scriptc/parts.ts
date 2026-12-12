@@ -1,6 +1,15 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
 class Object3D {
+  get isOrthographicCamera(): boolean {
+    return this instanceof OrthographicCamera;
+  }
+  get isPerspectiveCamera(): boolean {
+    return this instanceof PerspectiveCamera;
+  }
+  get isPointLight(): boolean {
+    return this instanceof PointLight;
+  }
   get isBone(): boolean {
     return this instanceof Bone;
   }
@@ -74,6 +83,11 @@ class Object3D {
     if (this.parent !== null) this.parent.remove(this);
     else invoke(this.handle, "removeFromParent", 0);
     return this;
+  }
+  traverseVisible(visit: (object: Object3D) => void): void {
+    if (!this.visible) return;
+    visit(this);
+    for (const child of this.children) child.traverseVisible(visit);
   }
   traverse(visit: (object: Object3D) => void): void {
     visit(this);
@@ -157,6 +171,9 @@ class BufferGeometry {
 }
 
 class BufferAttribute {
+  override itemNumber(item: number, at: number): number {
+    return this.getComponent(item, at);
+  }
   get array(): Float32Array {
     get(this.handle, "array");
     return new Float32Array(resultNumbers());
@@ -271,6 +288,30 @@ class DataTexture extends Texture {
       pushTexturePixels(data);
       set(this.handle, "image.data");
     }
+    super.needsUpdate = value;
+  }
+}
+
+class Data3DTexture extends Texture {
+  private _unpackAlignment = 1;
+  get unpackAlignment(): number {
+    return this._unpackAlignment;
+  }
+  set unpackAlignment(value: number) {
+    if (value !== 1 && value !== 2 && value !== 4 && value !== 8)
+      throw new RangeError("TN_NATIVE_TEXTURE_INVALID unpackAlignment");
+    this._unpackAlignment = value;
+  }
+  override set needsUpdate(value: boolean) {
+    // Native volumes use tightly packed RGBA rows. Only odd-width RGBA8 rows
+    // can require padding, and the upload path has no row-stride argument.
+    if (
+      value &&
+      this.unpackAlignment === 8 &&
+      this.type === UnsignedByteType &&
+      this.pixelImage().width % 2 !== 0
+    )
+      throw new RangeError("TN_NATIVE_TEXTURE_UNSUPPORTED padded Data3DTexture rows");
     super.needsUpdate = value;
   }
 }

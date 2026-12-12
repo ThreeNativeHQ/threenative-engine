@@ -92,7 +92,7 @@ Report startup and size trade-offs separately. Otherwise **keep V8** and name th
 A verified loss is a valid verdict. A compile failure or JS dependency rules out adoption today but supplies no timing.
 Continue independent cases. Leave incomplete proof open and label missing measurements unverified.
 
-**2026-12-11 decision so far — keep V8.** Platformer reached high quality and stopped at `TN_NATIVE_POST_UNSUPPORTED autoExposure`. The native spike also explicitly refuses local exposure, bloom and the other active passes in `kit-runtime.ts`. Preserve them. The V8 UI build for Platformer emitted JavaScript. Reusing that overlay would fail the whole-application rule. No paired timing or visual verdict is available.
+**2026-12-11 decision so far — keep V8.** The initial Platformer probe stopped at auto exposure. Native exposure, bloom and contact shadows have since reached GPU probes. Several other render stages still refuse to run. The V8 UI build for Platformer emitted JavaScript. Reusing that overlay would fail the whole-application rule. No paired timing or visual verdict is available.
 
 ## Non-Goals
 
@@ -166,6 +166,14 @@ All three Linux player tests passed, including an independent moving head bone, 
 
 **Native bindings.** Focused probes exercised seeded range and pick, geometry merging, mouse edges, mixed vector and record coordinates, Rapier shape hits and wheel state, paths and camera shake. The native mixer produced a weighted foot position of 0.172 and a 2× stride rate. Repeated track access now retains the clip's wrappers. Animation scheduling and external warp tracking remain unqualified.
 
+**Fourth full matrix at `8c49146e83`.** All 38 entries visited. The previous seven plus Metroidvania, Military Shooter, Portal Puzzle, Puzzle and Roguelike linked (12/38). Separate staging probes linked Board Party, Car Combat, Flight and Rail Shooter. They do not count toward this revision. Starter and Stress Lab still fail in temporal rendering bindings.
+
+**Focused checks.** Flight's live glider and belt views passed both touchdown checks and all 60 sampled motion values matched the source simulation. Rail Shooter interpolated position and yaw at fractional ticks. Rain's unmodified noise generator produced 1,048,576 matching bytes in the native volume texture and its material drew a frame. These checks cover components only.
+
+**Structural types.** Squad Commander, Survival Horror, Tomb Explorer and Turn-Based Tactics linked in targeted probes after specializing mutable positions, traversal and target types and expanding fixed tracer tuples. This brings cumulative diagnostic links to 20 across revisions. A shared mesh material slot fixed the generic class trap during Arena Fighter enrollment. Farming and Survival Horror then exposed a second trap in ground measurement.
+
+**Particle and world probes.** Runner and Open World also linked in isolation, bringing the cumulative count to 22 across revisions. A closed-form GPU sprite moved from x=36 to 91 and back to 36 on restart. The Runner dust kernels drew three frames. Spawn-driven particles remain unsupported. A separate world probe exercised the core admission budget, static heightfield mesh and normals and entity snapshots. The synchronous scene loader regression passed for Kart. These are diagnostic checks only.
+
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
@@ -182,6 +190,10 @@ All three Linux player tests passed, including an independent moving head bone, 
 **V8 control probes.** Built Platformer, Collectathon, Shooter and the lab with `env -u THREENATIVE_ENGINE_PLAYER pnpm build --target desktop`. Used local workspace links in disposable scaffolds and the lab copy because its old tarball paths were absent. Removed the unused procedural-animals dependency from the copy. The first three used the prebuilt player. Platformer reported a startup stall, Collectathon exceeded the p95 budget and both recorded console errors. Desktop declined Shooter’s visual assertion. A separate capture attempt timed out after 180 seconds. None counts as parity.
 
 The original packaged host omitted both lab switches. The rebuilt V8 player (SHA-256 `50f7f122ab422f5ca87fc8fd02fef783b2af5e29a6327a064d92094648acec4a`) passed both switch checks. Launched the repackaged lab with the two requested environments. Verified the running executable and game.js path through /proc, native V8 profile, wall clock, first present, startup ready and published stress reports at 1280×720. Both reported all eight base layers at load 1, seed 90210, real 120 crowd and 300 bodies, max 300 and 800. Camera parity and HUD interaction remain unverified.
+
+**Scriptw diagnostic player.** Roguelike submitted its GPU sky but the first contact pass returned false before the sibling renderer had finished filtering the environment. Polling that bake with a 30-second deadline allowed three frames and clean termination in an isolated probe with ACES fallback. A separate native filmic probe returned RGBA (182, 182, 182, 255) at 2× exposure for mid-grey. A five-tick native recording replayed through the core driver with seed 90210, key and pointer releases and 2× pointer scaling. No packaged replay, HUD or visual verdict follows from these tests.
+
+**Native frame readback.** Roguelike, Puzzle, Arena Fighter and Turn-Based Tactics each completed three frames. The Puzzle startup callback now creates crates before teardown. Transparent draws report their depth-derived normals without failing presentation. I inspected the 128×128 readbacks for the first three games. The repeated first checksum 3754689238 in Roguelike and Arena Fighter was the loading bar. Subsequent captures showed a dungeon, two fighters and the Puzzle board with crates. Binary and public resource inspection passed for Roguelike, Puzzle, Arena Fighter and Farming. Farming initially aborted during ground measurement. A shared geometry slot and native skin matrix refresh then produced three frames with the farmer visible on the field. The rebuilt binary passed inspection again. Survival Horror and Tomb Explorer also completed three frames with native skin updates. These probes have no interactive HUD or matched V8 captures.
 
 - [ ] All applications pass runtime inspection and replay against V8. proof: `node "$runner" --replay desktop --suite all` and PR #907 captures (AC-2, AC-3).
 

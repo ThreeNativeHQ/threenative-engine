@@ -126,9 +126,51 @@ export function buildCanvas(runtime, gen, ffi) {
   });
 }
 
+// Scriptw gives each Mesh<G, M> specialization a distinct runtime class.
+// Traversal needs one live slot for geometry and one for material.
+function stageMesh(source) {
+  let block = source;
+  const slots = [];
+  for (const [name, type, base] of [
+    ["geometry", "TGeometry", "BufferGeometry"],
+    ["material", "TMaterial", "Material | Material[]"],
+  ]) {
+    const start = block.indexOf("  private _"+name+":");
+    const setter = block.indexOf("  set "+name+"(", start);
+    const end = block.indexOf("}", setter);
+    if (start < 0 || setter < 0 || end < 0) throw new Error("Missing generated Mesh."+name);
+    const slot = block.slice(start,end+1);
+    const shared = "mesh"+name[0].toUpperCase()+name.slice(1);
+    slots.push(slot.replaceAll(type,base).replace("private _","protected _").replaceAll(" "+name+"("," "+shared+"("));
+    block = block.replace(slot, `  get ${name}(): ${type} { return this.${shared} as ${type}; }
+  set ${name}(value: ${type}) { this.${shared} = value; }`);
+  }
+  return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
+${slots.join("\n")}
+}
+export class Mesh$1 extends MeshBase {`);
+}
+
 // scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
 // and expose the record and material-array overloads on the generated consumer.
 export function finishCatalog(gen) {
+  // Validate the public Three API first. Only generated bindings expose MeshBase.
+  const pose = join(gen, "../pose.ts");
+  if (existsSync(pose)) {
+    writeFileSync(pose, readFileSync(pose, "utf8")
+      .replace(",Mesh,Object3D", ",MeshBase as Mesh,Object3D")
+      .replaceAll("mesh.geometry", "mesh.meshGeometry"));
+  }
+  const assignments = join(gen, "../kit/src/render/materialAssignments.ts");
+  if (existsSync(assignments)) {
+    const scene = readFileSync(assignments, "utf8");
+    if (scene.includes("function createMaterialAssignments(")) {
+      writeFileSync(assignments, scene
+        .replace("Material, Mesh, MeshStandardMaterial", "Material, MeshBase as Mesh, MeshStandardMaterial")
+        .replaceAll('Mesh["material"]', 'Mesh["meshMaterial"]')
+        .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));
+    }
+  }
   const path = join(gen, "bindings.ts");
   let source = readFileSync(path, "utf8");
   function section(start, stop, edit) {
@@ -238,8 +280,11 @@ export function finishCatalog(gen) {
       .replaceAll("tracks?: number[]", "tracks?: (NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack)[]")
       .replace("pushNumbers(tracks);", "if (tracks === undefined) pushUndefined(); else pushTracks(tracks);"),
   );
+  section("function makeSprite(", "\n}\n\n", (block) =>
+    block.replaceAll(": SpriteMaterial", ": SpriteMaterial | SpriteNodeMaterial"),
+  );
   section("function makeMesh(", "\n}\n\n", (block) =>
-    block
+    stageMesh(block
       .replace("material?: Material", "material?: Material | Material[]")
       .replace(
         "TMaterial extends Material = Material",
@@ -266,7 +311,7 @@ export function finishCatalog(gen) {
       .replace(
         "set material(value: TMaterial) { pushObject(value);",
         "set material(value: TMaterial) { pushMeshMaterial(value);",
-      ),
+      )),
   );
   source = source.replace(
     "export class MeshStandardMaterial extends Material {",

@@ -5,8 +5,8 @@ import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
 const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const functions = "bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const methods = "setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
@@ -39,6 +39,7 @@ export function addTsl(out, ffi, entry) {
     call: ["bytes", "f64"],
     set: ["f64", "bytes", "f64"],
     compute: ["f64", "bytes"],
+    effect: ["f64", "bytes", "f64"],
     uniform: ["f64", "u32", "f64", "f64", "f64", "f64"],
     release: ["f64"],
     frames: ["f64","u32","mutable-bytes"],
@@ -220,9 +221,28 @@ export class PassNode {
   getTextureNode(name:string = "output"):TslNode {
     if (name !== "output" && name !== "depth" && name !== "velocity" && !(name === "normal" && this.slots !== null))
       throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
-    if (!scriptTslPush(3, 0, tslEncoder.encode(name === "output" ? "scene" : name))) throw new Error("TN_TSL_ARGUMENT texture");
-    return tslCall("texture", 0, []);
+    return postTexture(name === "output" ? "scene" : name);
   }
+}
+declare function scriptTslEffect(node:number,name:Uint8Array,value:number):number;
+export function effectParameter(node:TslNode, name:string, value:number):void {
+  if(!scriptTslEffect(node.nodeId,tslEncoder.encode(name+"\\0"),value)) throw new Error("TN_TSL_EFFECT_PARAMETER "+name);
+}
+export function postTexture(name:string):TslNode {
+  if (name !== "scene" && name !== "depth" && name !== "normal" && name !== "emissive" && name !== "indirectDiffuse" && name !== "albedo" && name !== "translucent" && name !== "velocity")
+    throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED "+name);
+  if (!scriptTslPush(3, 0, tslEncoder.encode(name))) throw new Error("TN_TSL_ARGUMENT texture");
+  return tslCall("texture", 0, []);
+}
+export function pipelineOutput(node:TslNode, transform:number):TslNode {
+  return tslCall("pipelineOutput",0,[node,transform]);
+}
+// Native effects use the live render camera. A non-node normal selects depth reconstruction.
+export function ao(depth:TslNode, normal:TslNode|null, camera:Camera):TslNode {
+  return tslCall("ao",0,[depth,normal??0,camera]);
+}
+export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera):TslNode {
+  return tslCall("denoise",0,[input,depth,normal??0,camera]);
 }
 export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(scene, camera); }
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.
@@ -283,5 +303,9 @@ export function Loop(end:number | TslNode, body:(index:{i:TslNode})=>void):TslNo
   // scriptw has no Object.assign lowering or constructor-valued arguments.
   appendFileSync(support, renderer.replace("export function defineRendererUtils(Color: new () => object)", "function defineRendererUtils()")
     .replace(/for \(const key of \[([\s\S]*?)\] as const\)\s*Object.assign.*;/u, (_, list) => JSON.parse(`[${list.replace(/,\s*$/, "")}]`).map(k => `state.${k} = renderer.${k};`).join("\n")));
-  appendFileSync(support, readFileSync(new URL("tsl-support.ts", import.meta.url)));
+  const quad = readFileSync(new URL("tsl-support.ts", import.meta.url),"utf8");
+  appendFileSync(support, ffi.functions.some(f=>f.name==="playerDrawTarget")
+    ? quad.replace("interface IQuadRenderer extends IRendererStateSurface {",
+       "interface IQuadRenderer { getRenderTarget():RenderTarget|null;setRenderTarget(target:RenderTarget|null):void;")
+    : quad);
 }

@@ -188,6 +188,7 @@ void bindCanvas(Registry& classes) {
         if (args.empty() || args[0].kind != Value::Kind::Ref) return plain(args, store);
         return fromCanvas(args, store);
     };
+    classes["Data3DTexture"].getters["image.data"] =
     base.getters["image.data"] = t.getters["image.data"] = [](void* p) {
         const auto& bytes = static_cast<Texture*>(p)->data;
         return Value::list({bytes.begin(), bytes.end()});

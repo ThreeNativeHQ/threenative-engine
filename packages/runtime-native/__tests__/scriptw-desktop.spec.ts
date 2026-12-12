@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { discoverTemplateNames } from "../../create-threenative/src/index.js";
+import { createProject, discoverTemplateNames } from "../../create-threenative/src/index.js";
 // @ts-expect-error The spike generator has no declarations.
 import { desktopCases } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
@@ -27,6 +27,24 @@ it("specializes an explicit undefined physics context without installing physics
     );
     expect(readFileSync(kit.game, "utf8")).toContain("probe:playtest(");
     expect(readFileSync(kit.game, "utf8")).not.toContain("physics:");
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+it("keeps synchronous scene loaders compatible with the awaited native lifecycle", async () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-kit-"));
+  try {
+    const target = join(out, "kart");
+    await createProject({ target, template: "kart", install: false });
+    nativeKit(
+      out,
+      join(target, "src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    const race = readFileSync(join(out, "kit/src/scenes/Race.ts"), "utf8");
+    expect(race).toContain("override async load(ctx: GameCtx): Promise<void>");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

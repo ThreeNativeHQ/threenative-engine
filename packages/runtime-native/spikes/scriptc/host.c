@@ -21,19 +21,22 @@ double playerClock(void) {
     return now.tv_sec + 1e-9 * now.tv_nsec;
 }
 
-bool playerInput(const uint8_t* key, size_t length) {
-    if (!length)
-        return false;
+int32_t playerDebugFlag(const uint8_t* key, size_t length) {
+    if (length <= 9 || memcmp(key, "TN_DEBUG_", 9) || memchr(key, 0, length) || memchr(key, '=', length))
+        return -1;
+    char* name = strndup((const char*)key, length);
+    if (!name) return -1;
+    const char* value = getenv(name);
+    free(name);
+    return value && *value && strcmp(value, "0") && strcmp(value, "false");
+}
+
+int32_t playerInput(uint8_t* out, size_t length) {
     const char* keys = getenv("TN_PLAYER_KEYS");
-    while (keys && *keys) {
-        size_t size = strcspn(keys, ",");
-        if (length == size && !memcmp(keys, key, size))
-            return true;
-        keys += size;
-        if (*keys)
-            ++keys;
-    }
-    return false;
+    size_t size = keys ? strlen(keys) : 0;
+    if (size > INT32_MAX) return -1;
+    if (size && length == size) memcpy(out, keys, size);
+    return (int32_t)size;
 }
 
 typedef struct {

@@ -1,8 +1,9 @@
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import ts from "typescript";
+import { stageFlight } from "./flight.mjs";
 
 function parse(path) {
   return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
@@ -85,9 +86,10 @@ function nativeMemo(checker, node, name) {
 
 function assetBuilders(entry, packages) {
   let program;
+  let layouts;
   const builders = new Map();
   function specialize(file, edits) {
-    if (!/\b(memo|range|pick|Vector2|Vector3)\b/.test(file.text)) return;
+    if (!/\b(memo|range|pick|Vector2|Vector3|implements|interface|InstancedBatch)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
       strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -97,6 +99,71 @@ function assetBuilders(entry, packages) {
     const original = program.getSourceFile(file.fileName);
     if (!original) throw new Error("TN_PLAYER_MEMO_SOURCE " + file.fileName);
     const helpers = new Set();
+    const concrete = new Set();
+    // Resolve classes by symbol, so unrelated interfaces sharing a name stay separate.
+    const declarationOf = node => {
+      const symbol = checker.getSymbolAtLocation(node);
+      return (symbol?.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)?.declarations?.[0];
+    };
+    if (!layouts) {
+      layouts = new Map();
+      for (const file of program.getSourceFiles()) {
+        if (file.isDeclarationFile || !file.fileName.startsWith(dirname(entry)+"/")) continue;
+        for (const c of file.statements) {
+          if (!ts.isClassDeclaration(c) || !c.name || c.typeParameters) continue;
+          const clause = c.heritageClauses?.find(h => h.token === ts.SyntaxKind.ImplementsKeyword);
+          if (clause?.types.length !== 1) continue;
+          const d = declarationOf(clause.types[0].expression);
+          if (!d || !ts.isInterfaceDeclaration(d) || d.typeParameters || d.heritageClauses ||
+              !d.members.some(ts.isMethodSignature) || dirname(d.getSourceFile().fileName) !== dirname(file.fileName)) continue;
+          if (!layouts.has(d)) layouts.set(d, []);
+          layouts.get(d).push(c);
+        }
+      }
+      for (const [d, classes] of layouts) if (classes.length < 2) layouts.delete(d);
+      // A readonly interface used for arrays of one concrete class needs to
+      // preserve identity and live getters when a caller keeps a member.
+      const concreteArrays = new Map();
+      function findClasses(node) {
+        if (ts.isCallExpression(node)) {
+          const params=checker.getResolvedSignature(node)?.declaration?.parameters;
+          node.arguments.forEach((arg,i)=>{
+            const param=params?.[i];
+            if (!param?.type || !ts.isTypeOperatorNode(param.type) || !ts.isArrayTypeNode(param.type.type)) return;
+            const d=checker.getTypeAtLocation(param).getNumberIndexType()?.symbol?.declarations?.[0];
+            if (!d || !ts.isInterfaceDeclaration(d) || d.typeParameters || d.heritageClauses || d.members.length<2 || layouts.has(d) ||
+                !d.getSourceFile().fileName.startsWith(dirname(entry)+"/") ||
+                !d.members.every(m=>ts.isPropertySignature(m)&&m.modifiers?.some(t=>t.kind===ts.SyntaxKind.ReadonlyKeyword))) return;
+            const c=checker.getTypeAtLocation(arg).getNumberIndexType()?.symbol?.declarations?.[0];
+            if (d===c) return;
+            if (!concreteArrays.has(d)) concreteArrays.set(d,new Set());
+            concreteArrays.get(d).add(c);
+          });
+        }
+        ts.forEachChild(node,findClasses);
+      }
+      for (const file of program.getSourceFiles()) if (!file.isDeclarationFile && file.fileName.startsWith(dirname(entry)+"/")) findClasses(file);
+      for (const [d,classes] of concreteArrays) {
+        const [c]=classes;
+        if(classes.size===1 && c && ts.isClassDeclaration(c) && c.name && !c.typeParameters &&
+           c.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword) &&
+           dirname(c.getSourceFile().fileName)===dirname(d.getSourceFile().fileName)) layouts.set(d,[c]);
+      }
+    }
+    // Keep getters and method receivers live across heterogeneous array spreads.
+    for (const s of original.statements) {
+      const classes = layouts.get(s);
+      if (classes) {
+        const arms = classes.map(c => 'import("./'+basename(c.getSourceFile().fileName, ".ts")+'.js").'+c.name.text);
+        edits.push([s.getStart(),s.end,"export type "+s.name.text+" = "+arms.join(" | ")+";"]);
+      }
+      if (ts.isClassDeclaration(s)) for (const h of s.heritageClauses ?? []) {
+        if (h.token !== ts.SyntaxKind.ImplementsKeyword || h.types.length !== 1 ||
+            !layouts.get(declarationOf(h.types[0].expression))?.includes(s)) continue;
+        edits.push([h.getStart(),h.end,""]);
+        if (!s.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)) edits.push([s.getStart(),s.getStart(),"export "]);
+      }
+    }
     const projections = new Set();
     function readsCoordinatesOnly(fn,parameter) {
       if(!fn.body || !ts.isIdentifier(parameter.name))return false;
@@ -107,6 +174,7 @@ function assetBuilders(entry, packages) {
           // Only accept numeric operands. Writes or passing the object through
           // would change behaviour if the caller projected a copy.
           const op=field.parent;
+          if(ts.isCallExpression(op)&&op.expression.getText()==="Math.abs")return false;
           return !(ts.isBinaryExpression(op) && op.operatorToken.kind>=ts.SyntaxKind.FirstBinaryOperator &&
             op.operatorToken.kind<ts.SyntaxKind.FirstAssignment);
         }
@@ -116,8 +184,60 @@ function assetBuilders(entry, packages) {
     }
     function visit(node) {
       ts.forEachChild(node, visit);
+      if (ts.isArrayLiteralExpression(node)) {
+        const expected = checker.getContextualType(node);
+        const shape = expected?.aliasSymbol?.declarations?.[0];
+        // Scriptw has a single tuple width. Materialize a missing final
+        // coordinate as undefined so the original destructuring default runs.
+        if (shape && ts.isTypeAliasDeclaration(shape) && shape.getSourceFile() === original &&
+            !shape.modifiers && ts.isTypeOperatorNode(shape.type) && ts.isTupleTypeNode(shape.type.type)) {
+          const fields = shape.type.type.elements;
+          const last = fields.at(-1);
+          if (last?.questionToken && ts.isNamedTupleMember(last) && !fields.slice(0,-1).some(m=>m.questionToken)) {
+            if (!concrete.has(shape)) {
+              concrete.add(shape);
+              edits.push([last.questionToken.getStart(),last.questionToken.end,""],[last.type.end,last.type.end," | undefined"]);
+            }
+            if (node.elements.length===fields.length-1) {
+              const pos = node.elements.end;
+              edits.push([pos,pos,node.elements.hasTrailingComma ? "undefined" : ",undefined"]);
+            }
+          }
+        }
+        if (node.elements.some(ts.isSpreadElement)) {
+          const type = expected?.getNumberIndexType();
+          if (layouts.has(type?.symbol?.declarations?.[0])) for (const spread of node.elements) {
+            if (!ts.isSpreadElement(spread) || checker.getTypeAtLocation(spread.expression).getNumberIndexType()?.symbol === type.symbol) continue;
+            edits.push([spread.expression.getStart(),spread.expression.getStart(),"("],
+              [spread.end,spread.end,").map((item):"+checker.typeToString(type,node)+"=>item)"]);
+          }
+        }
+      }
+      if (ts.isReturnStatement(node) && node.expression && ts.isCallExpression(node.expression) &&
+          ts.isPropertyAccessExpression(node.expression.expression) && node.expression.expression.name.text==="build" &&
+          checker.getTypeAtLocation(node.expression.expression.expression).symbol?.name==="InstancedBatch") {
+        const fn=node.parent.parent;
+        if(ts.isFunctionDeclaration(fn)&&fn.type?.getText()==="Mesh | undefined" &&
+           fn.body.statements.filter(ts.isReturnStatement).length===1)
+          edits.push([fn.type.getStart(),fn.type.end,'import("three").InstancedMesh | undefined']);
+      }
       if (!ts.isCallExpression(node)) return;
       const callee = node.expression;
+      // A spread of fixed numeric triples has six scalar arguments in the
+      // tracer ABI. Evaluate each readonly tuple only at its original call.
+      if (ts.isPropertyAccessExpression(callee) && callee.name.text === "aim" &&
+          node.arguments.length === 2 && node.arguments.every(arg => {
+            if (!ts.isSpreadElement(arg) || !ts.isPropertyAccessExpression(arg.expression) ||
+                !ts.isIdentifier(arg.expression.expression)) return false;
+            const tuple = checker.getTypeAtLocation(arg.expression);
+            return checker.isTupleType(tuple) && tuple.target.readonly &&
+              tuple.target.fixedLength === 3 && tuple.target.minLength === 3;
+          })) {
+        for (const arg of node.arguments) {
+          const tuple = arg.expression.getText();
+          edits.push([arg.getStart(),arg.end,[0,1,2].map(i=>tuple+"["+i+"]").join(",")]);
+        }
+      }
       // LLVM cannot pass a vector handle where a local function reads a
       // coordinate record. Only copy coordinates known to be read-only here.
       const declaration=checker.getResolvedSignature(node)?.declaration;
@@ -200,9 +320,43 @@ function stageTarget(enter, edits) {
           }\n`],[target.getStart(),target.end,`new PlayerTarget(player,${position.initializer.getText()},${hit.initializer.getText()})`]);
 }
 
+// Specialize structural parameters at the declaration. Copying coordinates
+// would lose collision corrections and copying a mesh would lose its identity.
+function stageHandles(file, edits) {
+  for (const fn of file.statements) {
+    if (ts.isInterfaceDeclaration(fn) && fn.name.text === "ITarget" &&
+        fn.members.length === 1 && fn.members[0].getText() === "readonly mesh: Object3D;" &&
+        existsSync(join(dirname(file.fileName),"Zombie.ts")) &&
+        file.statements.some(s => ts.isClassDeclaration(s) && s.name?.text === "Survivor")) {
+      edits.push([fn.getStart(),fn.end,'export type ITarget = import("./Zombie.js").Zombie;']);
+    }
+    if (!ts.isFunctionDeclaration(fn) || !fn.body) continue;
+    const type = fn.parameters[0]?.type;
+    if (!type) continue;
+    const shape = type.getText();
+    const name = fn.name?.text;
+    if (name === "pushOutOfRocks" && shape === "{ x: number; z: number }")
+      edits.push([type.getStart(),type.end,'import("three").Vector3']);
+    if (name === "dress" && shape === "{ traverse: (visit: (object: unknown) => void) => void }") {
+      edits.push([type.getStart(),type.end,'import("three").Object3D']);
+      // Narrow after the traversal reaches a skin. The root group is not a mesh.
+      const cast = "const mesh = object as Mesh & { isSkinnedMesh?: boolean };";
+      const pos = file.text.indexOf(cast, fn.body.getStart());
+      if (pos >= 0 && pos < fn.body.end) edits.push(
+        [0,0,'import {SkinnedMesh as PlayerSkin} from "three";\n'],
+        [pos,pos+cast.length,"if (!(object instanceof PlayerSkin)) return; const mesh=object;"],
+      );
+    }
+    if (name === "mark" && shape === "RingGeometry | PlaneGeometry")
+      edits.push([type.getStart(),type.end,'import("three").BufferGeometry']);
+  }
+}
+
 function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
+  stageFlight(file,edits);
+  stageHandles(file,edits);
   assets.specialize(file,edits);
   const sunShape="{ color: { setRGB(r: number, g: number, b: number): unknown } }";
   const slot=file.text.indexOf(sunShape);
@@ -214,6 +368,13 @@ function stageScene(file, assets) {
       "controls = new BacklightControls(key,scene,camera,settings,()=>"+predicate+")"]);
   }
   if (file.text.includes("class GpuSkyNode extends Node")) {
+    // Each native offscreen draw already uses an isolated renderer. Only
+    // the selected target is shared across the sky's nested quad passes.
+    const reset = /RendererUtils\.resetRendererState\(\s*renderer,\s*RendererUtils\.saveRendererState\(renderer\),?\s*\)/.exec(file.text);
+    const restore = "RendererUtils.restoreRendererState(renderer, state)";
+    const end = file.text.indexOf(restore);
+    if (reset && end>=0) edits.push([reset.index,reset.index+reset[0].length,"renderer.getRenderTarget()"],
+      [end,end+restore.length,"renderer.setRenderTarget(state)"]);
     // Keep the Node base class. TSL expressions return its non-generic base.
     function specialize(node) {
       if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Node")
@@ -268,10 +429,25 @@ function stageScene(file, assets) {
       if(host?.getText()==="ILoadingHost") edits.push([host.getStart(),host.end,'import("@threenative/core").ICtx']);
     }
     if (!ts.isClassDeclaration(node)) continue;
+    // A debug record can be spread into the next probe. Keep its inferred
+    // fields instead of asking LLVM to spread an unknown dictionary.
+    for (const method of node.members) {
+      if (!ts.isMethodDeclaration(method) || method.name.getText()!=="debug" ||
+          method.type?.getText()!=="Record<string, unknown>" || !method.body) continue;
+      const last=method.body.statements.at(-1);
+      if(last && ts.isReturnStatement(last) && last.expression && ts.isObjectLiteralExpression(last.expression))
+        edits.push([method.type.pos-1,method.type.end,""]);
+    }
     const base = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0];
     if (base?.expression.getText() !== "Scene" || !base.typeArguments) continue;
     edits.push([base.expression.end, base.end, ""]);
+    // The lifecycle awaits every load. Give synchronous scene overrides the
+    // promise signature of the native base without delaying their body.
+    const load = node.members.find((m) => ts.isMethodDeclaration(m) && m.name.getText() === "load");
+    if (load?.body && load.type?.kind === ts.SyntaxKind.VoidKeyword) {
+      edits.push([load.name.getStart(), load.name.getStart(), "async "], [load.type.getStart(), load.type.end, "Promise<void>"]);
+    }
     const enter = node.members.find((m) => m.name?.text === "enter");
     if (enter?.type && enter.body) {
       if (file.text.includes("new Sentry(")) stageTarget(enter,edits);
@@ -323,27 +499,31 @@ export function nativeKit(out, entry, packages, lifecycle) {
     throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState with optional IPhysicsContext`);
   const config = call.arguments[0];
   const plugins = field(config, "plugins");
+  const recorder = ts.isArrayLiteralExpression(plugins) && plugins.elements.at(-2)?.expression?.getText()==="replay"
+    ? plugins.elements.at(-2) : undefined;
   if (
     !ts.isArrayLiteralExpression(plugins) ||
-    plugins.elements.length !== (physics ? 2 : 1) ||
+    plugins.elements.length !== (physics ? 2 : 1) + (recorder ? 1 : 0) ||
     plugins.elements.at(-1).expression?.getText() !== "playtest"
   )
     return { game: entry, core: lifecycle };
   const scenes = field(config, "scenes");
   const start = field(config, "start");
-  const initial = field(scenes, start.text);
+  const initial = ts.isConditionalExpression(start)
+    ? `(${start.condition.getText()} ? ${field(scenes,start.whenTrue.text).getText()}.initialState : ${field(scenes,start.whenFalse.text).getText()}.initialState)`
+    : `${field(scenes, start.text).getText()}.initialState`;
   const input = field(config, "input");
   const edits = [
     [call.expression.end, config.getStart(), "("],
     [
       plugins.parent.getStart(),
       plugins.end,
-      (physics ? `physics:${plugins.elements[0].getText()},` : "") + `probe:${plugins.elements.at(-1).getText()}`,
+      (physics ? `physics:${plugins.elements[0].getText()},` : "") + (recorder ? `recorder:${recorder.getText()},` : "") + `probe:${plugins.elements.at(-1).getText()}`,
     ],
     [
       scenes.getStart(),
       scenes.end,
-      `[${scenes.properties.map((p) => `{name:${JSON.stringify(p.name.text)},create:()=>new ${p.initializer.getText()}(${JSON.stringify(p.name.text)})}`)}],initialState:${initial.getText()}.initialState`,
+      `[${scenes.properties.map((p) => `{name:${JSON.stringify(p.name.text)},create:()=>new ${p.initializer.getText()}(${JSON.stringify(p.name.text)})}`)}],initialState:${initial}`,
     ],
     [
       input.getStart(),
@@ -380,6 +560,31 @@ export function nativeKit(out, entry, packages, lifecycle) {
   writeFileSync(context, 'import {decodeModel} from "./gen/bindings.js";\n' + scriptw.text.replace("class Assets {", "export class Assets {\nasync model<T>(path:string):Promise<T>{return decodeModel(await this.load(path)) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
+  // Reuse core's portable transform history. The linked player has no JS
+  // engine-hook discovery or debug profiler.
+  const interpolation = parse(join(packages, "core/src/interpolation.ts"));
+  const members = interpolation.statements.find(s => s.name?.text === "PhysicsInterpolation").members;
+  const method = name => members.find(m => m.name?.getText() === name);
+  const tick = name => method(name).body.statements.at(-1).expression.arguments.at(-1).body.getText();
+  const draw = method("render").body.statements.at(-1);
+  const loopBody = block => block.statements[0].expression.arguments.at(-1).body.getText();
+  writeFileSync(join(out, "interpolation.ts"), [
+    'import {Object3D,Quaternion,Vector3} from "three";',
+    interpolation.statements.find(s=>s.name?.text==="ITransformHistory").getText(),
+    "export class PhysicsInterpolation {",
+    "constructor(readonly enabled:boolean){}",
+    "readonly #objects = new Map<Object3D,ITransformHistory>();",
+    ...["track","reset","clear"].map(name=>method(name).getText()
+      .replace(/^.*(?:#membership|#owner|first engine-backed object).*$/gm, "")),
+    "beginTick()"+tick("beginTick"),"endTick()"+tick("endTick"),
+    "render(alpha:number, draw:()=>number):number {",
+    method("render").body.statements[0].getText(),
+    "if (!this.enabled || alpha === 1) return draw();",
+    "const histories = [...this.#objects.values()];",
+    "try {", loopBody(draw.tryBlock), "return draw(); } finally {",
+    loopBody(draw.finallyBlock).replace("recompose(history.object);","history.object.updateMatrix();"),
+    "} } }",
+  ].join("\n"));
   const stateImport = game.statements.find((node) =>
     node.importClause?.namedBindings?.elements?.some((item) => item.name.text === "GameState"));
   const stateModule = stateImport?.moduleSpecifier.text;
@@ -392,12 +597,22 @@ export function nativeKit(out, entry, packages, lifecycle) {
       throw new Error("TN_PLAYER_STATE " + m.getText());
     return m.name.text;
   });
+  const replay = parse(join(packages, "core/src/replay.ts"));
+  const wire = parse(join(packages,"core/src/replay-protocol.ts"));
+  const version = readFileSync(join(packages, "core/src/version.ts"),"utf8");
+  const rapier = readFileSync(new URL("physics.c", import.meta.url),"utf8")
+    .match(/strcmp\(tn_physics_version\(\), "([^"]+)"/u)?.[1];
+  if (!rapier) throw new Error("TN_PLAYER_REPLAY missing native Rapier version");
   const core = join(out, "kit-runtime.ts");
   writeFileSync(
     core,
     [
       parse(join(packages, "core/src/playtest.ts")).statements.find((s) =>
         s.declarationList?.declarations[0].name.text === "PLAYTEST_RUNNER_EXPECTED_GLOBAL").getText(),
+      version,
+      `const PLAYER_RAPIER = ${JSON.stringify(rapier)};`,
+      ...wire.statements.filter(s=>["IReplayRecording","IReplayRecordingSample","ReplayPointer"].includes(s.name?.text)).map(s=>s.getText()),
+      ...replay.statements.filter(s=>["Pointer","sameKeys","samePointer","IReplayOptions"].includes(s.name?.text)).map(s=>s.getText()),
       readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8")
       .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
       .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")
@@ -421,8 +636,14 @@ export function nativeKit(out, entry, packages, lifecycle) {
         ),
       ...loop.statements
         .filter((s) => ["enterScene", "runGame"].includes(s.name?.text))
-        .map((s) => s.getText().replace("let pixels = render(ctx.scene, ctx.camera);",
-          "let pixels = ctx.renderer.draw(ctx.scene, ctx.camera, render);")),
+        .map((s) => s.getText()
+          .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
+          .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
+          .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame);","tslUpdateReferences(ctx.camera,ctx.scene,frame,ctx.renderer.quadRenderer);")
+          .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")
+          // Headless frames land on the solved tick, with no fractional remainder.
+          .replace("let pixels = render(ctx.scene, ctx.camera);",
+          "let pixels = ctx.interpolation.render(1, () => ctx.renderer.draw(ctx.scene, ctx.camera, render));")),
     ].join("\n"),
   );
   return { game: join(dest, "game.ts"), core, context };

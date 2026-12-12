@@ -75,7 +75,7 @@ export function stagePose(out, source) {
  import {Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
  function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
  function syncSkinBindings(root:Object3D):void{
- root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.bindMatrixInverse.copy(mesh.matrixWorld).invert()});
+ root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});
  }
  function preciseMinimumY(meshes:readonly Object3D[]):number {
    const box=new Box3();

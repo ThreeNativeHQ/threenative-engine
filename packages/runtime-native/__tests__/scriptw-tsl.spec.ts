@@ -55,6 +55,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
     "script_tsl_call",
     "script_tsl_set",
     "script_tsl_compute",
+    "script_tsl_effect",
     "script_tsl_uniform",
     "script_tsl_release",
     "script_tsl_frames",

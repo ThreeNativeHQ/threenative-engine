@@ -32,10 +32,12 @@ export function buildRenderer(out) {
   execFileSync("ar", ["rcs", glue, object]);
   return {
     functions: [
+      { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
       {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes"],returns:"f64"},
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
-      {name:"playerOutput",symbol:"playerOutput",params:["f64","f64"],returns:"u32"},
+      {name:"playerOutput",symbol:"playerOutput",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},
+      {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},
       {name:"playerReadTarget",symbol:"playerReadTarget",params:["f64","u32","u32","u32","u32","mutable-bytes"],returns:"u32"},
       {name:"playerDecodeImage",symbol:"playerDecodeImage",params:["f64","bytes"],returns:"u32"},
       { name: "playerAdapter", symbol: "playerAdapter", params: [], returns: "u32" },

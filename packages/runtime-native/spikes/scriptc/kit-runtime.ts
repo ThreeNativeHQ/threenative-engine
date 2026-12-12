@@ -7,19 +7,25 @@ import {
 import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
+import { snapshotEntities } from "player-entities";
 import { refreshStaticTransforms } from "player-instances";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
 import { createRandom } from "player-random";
 import {
   ACESFilmicToneMapping,
   AgXToneMapping,
+  CustomToneMapping,
   type DirectionalLight,
   NeutralToneMapping,
   NoToneMapping,
 } from "three";
 import {
+  type BufferGeometry,
   type Camera,
   FloatType,
+  HalfFloatType,
+  type Material,
+  type Mesh,
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
@@ -27,10 +33,28 @@ import {
   type Vector3,
   Scene as World,
 } from "three";
-import { float, ivec2, texture, textureLoad, vec2, vec4 } from "three/tsl";
+import {
+  ao,
+  convertToTexture,
+  denoise,
+  effectParameter,
+  float,
+  ivec2,
+  max,
+  min,
+  pipelineOutput,
+  postTexture,
+  bloom as stockBloom,
+  texture,
+  textureLoad,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { NodeMaterial, QuadMesh, type TslNode } from "three/webgpu";
 import { BloomPass, vignetteMask } from "./bloom.js";
+import { AO_MULTIBOUNCE_FIT, UNREAL_AO_MULTIBOUNCE_ALBEDO, UNREAL_AO_REACH_PX } from "./contact.js";
 import {
   adaptExposure,
   applyExposure,
@@ -45,7 +69,11 @@ import {
   reduceExposure,
   validateExposureSettings,
 } from "./exposure.js";
+import { nativeFilmic } from "./filmic.js";
+import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
+import { GPUParticles3D } from "./particles.js";
+export { GPUParticles3D };
 import { LocalExposureNode } from "./local.js";
 export type { IThreeNativeConfig } from "player-config";
 export type { Assets as IAssetLoader } from "player-context";
@@ -59,10 +87,65 @@ interface IProbe {
 export function playtest(options?: IProbe): IProbe | undefined {
   return options;
 }
+class Replay {
+  private previousKeys: string[] = [];
+  private previousPointer: Pointer = [0, 0, 0, 1, 1];
+  private samples: IReplayRecordingSample[] = [];
+  private ticks = 0;
+  private seed: number | undefined;
+  private rapier: string | null = null;
+  constructor(private readonly portable: boolean) {}
+  setup(seed: number | undefined, physics: boolean): void {
+    if (seed === undefined) throw new Error("TN_REPLAY_UNSEEDED: replay requires a seed");
+    this.seed = seed;
+    this.rapier = physics ? PLAYER_RAPIER : null;
+    const size = playerSurfaceSize();
+    this.previousPointer = [0, 0, 0, size, size];
+    this.previousKeys = [];
+    this.samples = [];
+    this.ticks = 0;
+  }
+  beforeUpdate(ctx: KitContext): void {
+    const keys = [...ctx.input.raw.keys].sort();
+    const { position, buttons } = ctx.input.raw.pointer;
+    const { width, height } = ctx.viewport.size;
+    const pointer: Pointer = [position.x, position.y, buttons, width, height];
+    const pointerChanged = !samePointer(this.previousPointer, pointer);
+    if (pointerChanged || !sameKeys(this.previousKeys, keys)) {
+      this.samples.push({ keys, pointer: pointerChanged ? pointer : undefined, tick: this.ticks });
+      this.previousKeys = keys;
+      this.previousPointer = pointer;
+    }
+    this.ticks++;
+  }
+  get recording(): IReplayRecording | undefined {
+    const seed = this.seed;
+    if (seed === undefined) return undefined;
+    return {
+      input: [...this.samples],
+      ticks: this.ticks,
+      version: 1,
+      seed,
+      randomState: seed >>> 0,
+      runtime: {
+        agent: "scriptw-linux",
+        core: CORE_VERSION,
+        portable: this.portable,
+        rapier: this.rapier,
+        step: 1 / 60,
+      },
+    };
+  }
+}
+export function replay(options: IReplayOptions = {}): Replay {
+  return new Replay(options.portable === true);
+}
 interface IConfig {
+  recorder?: Replay;
   start: string;
   scenes: { name: string; create: () => Scene }[];
   physics?: PhysicsPlugin;
+  physicsInterpolation?: boolean;
   input: IAction[];
   probe: IProbe | undefined;
   initialState: GameState;
@@ -124,6 +207,8 @@ class Game {
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
     if (config.autoBatch) throw new Error("TN_PLAYER_AUTO_BATCH");
     this.random = createRandom(config.seed);
+    // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
+    config.recorder?.setup(config.seed, config.physics !== undefined);
     this.scenes = config.scenes;
     this.start = config.start;
     this.physics = config.physics;
@@ -131,10 +216,23 @@ class Game {
     this.probe = config.probe;
   }
   clearEntities(): void {
+    if (this.ctx) {
+      for (const emitter of this.ctx.particles) emitter.detach();
+      this.ctx.particles.clear();
+    }
     this.ctx?.renderCallbacks.clear();
     this.ctx?.entities.clear();
+    this.ctx?.interpolation.clear();
   }
   finishFrame(): void {
+    if (this.ctx) {
+      for (const emitter of [...this.ctx.particles]) {
+        if (emitter.released || emitter.parent === null) {
+          this.ctx.particles.delete(emitter);
+          emitter.detach();
+        } else emitter.process();
+      }
+    }
     this.ctx?.renderer.syncShadows();
     this.state.flush();
     if (this.probe) for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
@@ -207,7 +305,7 @@ declare function playerReadTarget(
   height: number,
   out: Uint8Array,
 ): number;
-declare function playerOutput(mapping: number, exposure: number): number;
+declare function playerOutput(mapping: number, exposure: number, custom: number): number;
 export type OutputRenderer = KitRenderer;
 
 // Direct output follows WorldEnvironment.apply when there are no node passes.
@@ -225,16 +323,15 @@ export class WorldEnvironment {
     );
     const auto = o.autoExposureEnabled ?? preset.autoExposureEnabled ?? false;
     const local = o.localExposureEnabled ?? preset.localExposureEnabled ?? false;
-    if (local && !auto) throw new Error("TN_NATIVE_POST_UNSUPPORTED localExposure");
+    const contact = o.gtaoEnabled ?? preset.gtaoEnabled ?? false;
     const bloom = o.bloomEnabled ?? preset.bloomEnabled ?? false;
-    if (bloom && !(o.unrealBloomEnabled ?? preset.unrealBloomEnabled))
-      throw new Error("TN_NATIVE_POST_UNSUPPORTED stockBloom");
+    const stock = bloom && !(o.unrealBloomEnabled ?? preset.unrealBloomEnabled);
     const vignette = o.vignetteAmount ?? preset.vignetteAmount ?? 0;
     if (!Number.isFinite(vignette)) throw new Error("Invalid vignette");
     if (
-      (o.gtaoEnabled ?? preset.gtaoEnabled) ||
-      (o.finalGatherMethod ?? preset.finalGatherMethod) !== "none" ||
-      o.ssgiEnabled ||
+      // A scene installs its own irradiance field. Only the screen probe tier schedules a post gather.
+      (o.ssgiEnabled ??
+        (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather") ||
       (o.ssrEnabled ?? preset.ssrEnabled ?? true) ||
       o.godraysEnabled ||
       o.sharpenEnabled ||
@@ -248,26 +345,25 @@ export class WorldEnvironment {
       if (stages.length) throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
     }
     const mode = o.tonemapMode ?? preset.tonemapMode ?? "filmic";
-    if (mode === "filmic")
-      console.warn(
-        'TN_TONEMAP {"requested":"filmic","applied":"aces","reason":"renderer:no-node-library"}',
-      );
     const mapping =
-      mode === "aces" || mode === "filmic"
-        ? ACESFilmicToneMapping
-        : mode === "neutral"
-          ? NeutralToneMapping
-          : mode === "agx"
-            ? AgXToneMapping
-            : mode === "none"
-              ? NoToneMapping
-              : -1;
+      mode === "filmic"
+        ? CustomToneMapping
+        : mode === "aces"
+          ? ACESFilmicToneMapping
+          : mode === "neutral"
+            ? NeutralToneMapping
+            : mode === "agx"
+              ? AgXToneMapping
+              : mode === "none"
+                ? NoToneMapping
+                : -1;
     const previous = renderer.raw.toneMapping;
     const exposure = renderer.raw.toneMappingExposure;
     const fixed = o.exposure ?? preset.exposure ?? 1;
     const stages: string[] = [];
     if (auto) stages.push("autoExposure");
     if (local) stages.push("localExposure");
+    if (contact) stages.push("ambientOcclusion");
     if (bloom) stages.push("bloom");
     if (vignette > 0) stages.push("vignette");
     const meter =
@@ -278,8 +374,11 @@ export class WorldEnvironment {
             fixed,
             local,
             auto,
-            bloom,
+            bloom && !stock,
             vignette,
+            contact || stock
+              ? new ContactPass(_scene, _camera, o, preset, contact, stock)
+              : undefined,
           )
         : undefined;
     const previousMeter = renderer.meter;
@@ -331,6 +430,133 @@ export function lodPixelScale(camera: Camera, viewportHeight: number, depth: num
   return (viewportHeight * camera.zoom) / (2 * Math.tan((camera.fov * Math.PI) / 360) * depth);
 }
 
+declare function playerDrawPost(
+  target: number,
+  root: number,
+  camera: number,
+  graph: number,
+  samples: number,
+): number;
+
+// The meter needs unoccluded HDR. Render the scene with its depth, normals and
+// emission in the native post graph after the meter has resolved the frame's gain.
+class ContactPass {
+  readonly output = new RenderTarget(playerSurfaceSize(), playerSurfaceSize(), {
+    type: HalfFloatType,
+    depthBuffer: false,
+  });
+  private readonly occlusion: TslNode | undefined;
+  private readonly indirect: boolean;
+  private readonly cap: number;
+  private readonly stock: { strength: number; radius: number; threshold: number } | undefined;
+  private readonly graphs: TslNode[] = [];
+  private readonly samples: number;
+  constructor(
+    private readonly root: World,
+    private readonly camera: Camera,
+    o: IWorldEnvironmentOptions,
+    preset: IWorldEnvironmentOptions,
+    enabled: boolean,
+    stock: boolean,
+  ) {
+    this.samples = o.samples ?? preset.samples ?? 0;
+    this.indirect = o.gtaoIndirectOnly ?? preset.gtaoIndirectOnly ?? true;
+    this.cap =
+      o.gtaoMultiBounceAlbedo ?? preset.gtaoMultiBounceAlbedo ?? UNREAL_AO_MULTIBOUNCE_ALBEDO;
+    this.stock = stock
+      ? {
+          strength: o.bloomStrength ?? preset.bloomStrength ?? 0.7,
+          radius: o.bloomRadius ?? preset.bloomRadius ?? 0.5,
+          threshold: o.bloomThreshold ?? preset.bloomThreshold ?? 0.2,
+        }
+      : undefined;
+    if (!enabled) return;
+    const scale = o.gtaoResolutionScale ?? preset.gtaoResolutionScale ?? 1;
+    const depth = postTexture("depth");
+    const contact = ao(depth, null, camera);
+    const radius = o.gtaoRadius ?? preset.gtaoRadius;
+    if (radius === undefined) {
+      const reach = o.gtaoReachPx ?? preset.gtaoReachPx ?? UNREAL_AO_REACH_PX;
+      effectParameter(contact, "reachPx", reach * scale);
+    } else {
+      if (!(radius > 0 && Number.isFinite(radius))) throw new Error("Invalid AO radius");
+      effectParameter(contact, "radius", radius);
+    }
+    effectParameter(contact, "scale", o.gtaoScale ?? preset.gtaoScale ?? 1);
+    effectParameter(contact, "samples", o.gtaoSamples ?? preset.gtaoSamples ?? 16);
+    effectParameter(
+      contact,
+      "distanceExponent",
+      o.gtaoDistanceExponent ?? preset.gtaoDistanceExponent ?? 1,
+    );
+    effectParameter(
+      contact,
+      "distanceFallOff",
+      o.gtaoDistanceFalloff ?? preset.gtaoDistanceFalloff ?? 1,
+    );
+    effectParameter(contact, "thickness", o.gtaoThickness ?? preset.gtaoThickness ?? 1);
+    effectParameter(contact, "resolutionScale", scale);
+    const filterRadius = o.gtaoDenoiseRadius ?? preset.gtaoDenoiseRadius;
+    if ((o.denoiseEnabled ?? preset.denoiseEnabled ?? true) && filterRadius !== 0) {
+      const filtered = denoise(contact, depth, postTexture("normal"), camera);
+      if (filterRadius !== undefined) effectParameter(filtered, "radius", filterRadius);
+      effectParameter(filtered, "resolutionScale", scale);
+      this.occlusion = filtered.r;
+    } else this.occlusion = contact.r;
+  }
+  private bounce(factor: TslNode): TslNode {
+    // PassNode stores the 3-bit metalness level in the surface normal's alpha.
+    const alpha = postTexture("normal").a;
+    const metal = alpha.greaterThan(0.125).select(alpha.mul(0.5).floor().div(7), 0);
+    const base = min(postTexture("albedo").rgb.mul(metal.oneMinus()), this.cap);
+    const a = base.mul(AO_MULTIBOUNCE_FIT.a[0]).add(AO_MULTIBOUNCE_FIT.a[1]);
+    const b = base.mul(AO_MULTIBOUNCE_FIT.b[0]).add(AO_MULTIBOUNCE_FIT.b[1]);
+    const c = base.mul(AO_MULTIBOUNCE_FIT.c[0]).add(AO_MULTIBOUNCE_FIT.c[1]);
+    return max(vec3(factor), a.mul(factor).add(b).mul(factor).add(c).mul(factor));
+  }
+  private composite(input: TslNode, gain: TslNode, frameGain: TslNode, factor: TslNode): TslNode {
+    const translucent = postTexture("translucent").rgb.mul(gain);
+    const emitted = postTexture("emissive").rgb.mul(gain).add(translucent);
+    const lit = input
+      .mul(vec4(factor, factor, factor, 1))
+      .add(vec4(emitted.mul(factor.oneMinus()), 0));
+    if (!this.indirect) return lit;
+    const keeps = this.cap > 0 ? this.bounce(factor) : factor;
+    const indirect = postTexture("indirectDiffuse").rgb.mul(frameGain);
+    const opaque = input.rgb.sub(translucent);
+    return vec4(max(opaque.sub(indirect.mul(keeps.oneMinus())).add(translucent), lit.rgb), input.a);
+  }
+  add(gain: TslNode, frameGain: TslNode): TslNode {
+    const input = applyExposure(postTexture("scene"), frameGain);
+    const colour = this.occlusion ? this.composite(input, gain, frameGain, this.occlusion) : input;
+    const stock = this.stock;
+    // Auxiliary targets are allocated for effect inputs. Stock bloom already requests this resolve.
+    const lit = stock
+      ? colour.add(stockBloom(colour, stock.strength, stock.radius, stock.threshold))
+      : convertToTexture(colour);
+    this.graphs.push(pipelineOutput(lit, 0));
+    return texture(this.output.texture);
+  }
+  draw(index: number): void {
+    const graph = this.graphs[index];
+    if (
+      !graph ||
+      !playerDrawPost(
+        this.output.handle.id,
+        this.root.handle.id,
+        this.camera.handle.id,
+        graph.nodeId,
+        this.samples,
+      )
+    )
+      throw new Error("TN_NATIVE_CONTACT_PASS");
+  }
+  dispose(): void {
+    playerDrawPost(0, 0, 0, 0, 0);
+    this.output.dispose();
+  }
+}
+
 // The headless surface and step are fixed. Build both history directions
 // once, so no draw samples its own output or needs a texture rebind.
 class ExposurePass {
@@ -364,6 +590,7 @@ class ExposurePass {
     auto: boolean,
     bloom: boolean,
     vignette: number,
+    private readonly contact: ContactPass | undefined,
   ) {
     if (auto) validateExposureSettings(policy);
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
@@ -376,10 +603,10 @@ class ExposurePass {
     this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
     const gains = auto ? this.exposure(colour, side, policy, fixed) : [float(fixed)];
     for (const globalGain of gains) {
-      const exposed = applyExposure(
-        colour,
-        this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain,
-      );
+      const frameGain = this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain;
+      const exposed = this.contact
+        ? this.contact.add(globalGain, frameGain)
+        : applyExposure(colour, frameGain);
       this.resolve.push(this.material(this.bloom ? exposed : finish(exposed)));
     }
     this.quad.material.dispose();
@@ -447,6 +674,7 @@ class ExposurePass {
       this.quad.material = material;
       renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
     });
+    this.contact?.draw(this.index);
     this.quad.material = this.resolve[this.index] as NodeMaterial;
     if (this.bloom && this.composite) {
       renderer.renderTarget(this.bloom.input, this.quad.mesh, this.quad.camera);
@@ -464,6 +692,7 @@ class ExposurePass {
     return render(this.scene, this.quad.camera);
   }
   dispose(): void {
+    this.contact?.dispose();
     this.local?.dispose();
     this.bloom?.dispose();
     this.composite?.dispose();
@@ -479,6 +708,17 @@ class ExposurePass {
   }
 }
 class KitRenderer {
+  private quadTarget: RenderTarget | null = null;
+  readonly quadRenderer = {
+    getRenderTarget: (): RenderTarget | null => this.quadTarget,
+    setRenderTarget: (target: RenderTarget | null): void => {
+      this.quadTarget = target;
+    },
+    render: (mesh: Mesh<BufferGeometry, Material>, camera: Camera): void => {
+      if (!this.quadTarget) throw new Error("TN_NATIVE_QUAD_TARGET");
+      this.renderTarget(this.quadTarget, mesh, camera);
+    },
+  };
   meter: ExposurePass | undefined;
   draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
     refreshStaticTransforms();
@@ -495,7 +735,8 @@ class KitRenderer {
     return { resolutionScale: 1 };
   }
   output(mapping: number, exposure: number): void {
-    if (!playerOutput(mapping, exposure)) throw new Error("TN_NATIVE_OUTPUT");
+    const custom = mapping === CustomToneMapping ? nativeFilmic().nodeId : 0;
+    if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
     this.raw.toneMapping = mapping;
     this.raw.toneMappingExposure = exposure;
   }
@@ -572,6 +813,13 @@ class KitContext extends BaseContext {
   readonly renderer = new KitRenderer(this.startup);
   readonly viewport = headlessViewport(this);
   readonly entities = new Registry();
+  readonly interpolation: PhysicsInterpolation;
+  interpolate(object: Object3D): () => void {
+    return this.interpolation.track(object);
+  }
+  resetInterpolation(object: Object3D): void {
+    this.interpolation.reset(object);
+  }
   raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):
     | { distance: number }
     | undefined {
@@ -597,16 +845,28 @@ class KitContext extends BaseContext {
     if (camera) this.camera = new PerspectiveCamera(camera.fov, 1, camera.near, camera.far);
     this.random = game.random;
     this.physics = game.physics?.physics;
+    this.interpolation = new PhysicsInterpolation(game.config.physicsInterpolation ?? true);
     this.state = game.state;
     this.input.bind(game.config.input);
   }
+  readonly particles = new Set<GPUParticles3D>();
+  private attach(object: Object3D): void {
+    if (object instanceof GPUParticles3D && !this.particles.has(object)) {
+      object.restart();
+      this.particles.add(object);
+    }
+  }
   add<T extends Object3D>(object: T): T {
+    this.attach(object);
     this.scene.add(object);
     return object;
   }
 }
 
 class Registry {
+  snapshot() {
+    return snapshotEntities(this.named);
+  }
   private named = new Map<string, object>();
   // Capture the concrete entity in add. Scriptw loses its methods after a read through object.
   private cleanup = new Map<object, () => void>();
@@ -621,6 +881,14 @@ class Registry {
   }
   get<T extends object = object>(name: string): T | undefined {
     return this.named.get(name) as T | undefined;
+  }
+  remove(name: string): void {
+    const entity = this.named.get(name);
+    if (entity === undefined) return;
+    this.named.delete(name);
+    const dispose = this.cleanup.get(entity);
+    if (![...this.named.values()].includes(entity)) this.cleanup.delete(entity);
+    dispose?.();
   }
   clear(): void {
     const callbacks = [...this.cleanup.values()];
