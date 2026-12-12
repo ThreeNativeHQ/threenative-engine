@@ -116,15 +116,21 @@ it("snapshots an Object3D entity with the transform fields V8's engine autoField
   ]);
 });
 
-it("settles on a redirecting start scene before the next scene loads, as V8 does", () => {
-  // Racing starts in Boot, which only calls goto("race"): V8 spent its 60 settle ticks on Boot.
+it("settles a redirecting start scene on the destination's loaded world before its enter, as V8 does", () => {
+  // V8 Racing: 60 physics steps had settled the cars and the race clock still read 0, so no scene
+  // frame ran. Snow's props settled the same way. A direct start scene keeps its frame in the settle.
   const lifecycle = readFileSync(
     resolve(import.meta.dirname, "../spikes/scriptc/lifecycle.ts"),
     "utf8",
   );
-  expect(lifecycle).toContain('while (ctx.next !== "" && !(once && active !== current))');
-  expect(lifecycle).toContain(
-    "if (settle === 0 || active === null) active = await enterScene(game, ctx, active, phase, settle > 0);",
+  expect(lifecycle).toMatch(
+    /if \(settling && transitions > 1\) \{\s+held\.scene = active;\s+return active;/,
+  );
+  expect(lifecycle).toMatch(
+    /if \(active !== held\.scene\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
+  );
+  expect(lifecycle).toMatch(
+    /if \(active !== null && active === held\.scene\) \{\s+held\.scene = null;\s+active\.frame = active\.enter\(ctx\);/,
   );
 });
 
@@ -419,6 +425,21 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
     rmSync(out, { recursive: true, force: true });
   }
 }, 30000);
+
+it("opens a display-sized capture window fullscreen so the work area cannot shrink it", () => {
+  // KWin fitted the 1920x1080 capture window to 1920x1016; `import -window` then saved that size.
+  const host = readFileSync(
+    resolve(import.meta.dirname, "../src/engine/player/scriptw_render.cpp"),
+    "utf8",
+  );
+  const open = host.slice(
+    host.indexOf("void open() {"),
+    host.indexOf("presenter = std::make_unique"),
+  );
+  expect(open).toMatch(
+    /getenv\("TN_SCRIPTW_CAPTURE_FRAME"\)[\s\S]*mode->w == [\s\S]*flags \|= SDL_WINDOW_FULLSCREEN;[\s\S]*SDL_CreateWindow\("ThreeNative Scriptw", size, playerSurfaceHeight\(\), flags\)/,
+  );
+});
 
 it("passes each model path to the native decoder so cooked shared images resolve", () => {
   // The cook moves embedded images to `shared/images/`; without the path the model has no images.
