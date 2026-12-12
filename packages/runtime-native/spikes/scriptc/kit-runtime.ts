@@ -298,7 +298,7 @@ class Game {
         if (emitter.released || emitter.parent === null) {
           this.ctx.particles.delete(emitter);
           emitter.detach();
-        } else emitter.process();
+        } else emitter.process(this.ctx.camera, this.ctx.time);
       }
     }
     this.ctx?.renderer.syncShadows();

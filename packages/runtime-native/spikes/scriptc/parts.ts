@@ -24,6 +24,14 @@ class Object3D {
     invoke(this.handle, "__tnGuardCheck", 1);
     return resultNumbers();
   }
+  // Engine-internal (PRD-828): GPUParticles3D's view test in one call, as V8 takes it.
+  __boundsInView(camera: Camera, bounds: Box3, padding: number): boolean {
+    pushObject(camera);
+    pushObject(bounds);
+    pushNumber(padding);
+    invoke(this.handle, "__boundsInView", 3);
+    return resultBool();
+  }
   __tnGuardCheckAncestors(): number[] {
     invoke(this.handle, "__tnGuardCheckAncestors", 0);
     return resultNumbers();

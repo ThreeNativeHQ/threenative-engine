@@ -21,7 +21,18 @@ export function stageParticles(out, source) {
   if (start < 0 || end <= start) throw new Error("Missing GPUParticles3D buffers");
   const members = part("GPUParticles3D").members;
   const member = name => members.find(m => m.name?.getText()===name).getText();
-  const fields = ["#spawn", "#lifetime", "#maxPerFrame", "#cursor", "#spawnedThisFrame", "#seed", "#clamped", "#spawned", "#recycledLive", "#warned", "#queued", "#log"];
+  const fields = ["#spawn", "#lifetime", "#maxPerFrame", "#cursor", "#spawnedThisFrame", "#seed", "#clamped", "#spawned", "#recycledLive", "#warned", "#queued", "#log",
+    "#boundsOverride", "#measuredBounds", "#padding", "#onCull", "#graceSeconds", "#boundsEveryFrames", "#partials", "#reduce", "#readback", "#frame", "#lastMeasure", "#lands", "#outsideSince", "#authoredVisible", "#hiddenByCull", "#yielded", "#state", "#reason", "#transitions"];
+  const lanes = particles.find((s) => ts.isVariableStatement(s) && s.declarationList.declarations[0].name.getText() === "LANES");
+  // Scriptw's Loop has no stride: walk the same lane-strided slots as ceil(amount / LANES) guarded steps.
+  const strided = /Loop\(\{ start: instanceIndex, end: amount, type: "uint", update: LANES \}, \(\{ i \}\) => \{([\s\S]*?)\n\s*\}\);/;
+  const reduce = setup.find((s) => s.startsWith("if (options.bounds === undefined) {"))?.replace(strided,
+    (_, body) => `Loop(Math.ceil(amount / LANES), ({ i: step }) => {
+          const i = instanceIndex.add(uint(step).mul(LANES));
+          If(i.lessThan(amount), () => {${body}
+          });
+        });`);
+  if (!lanes || !reduce?.includes("Math.ceil(amount / LANES)")) throw new Error("Missing GPUParticles3D bounds reduction");
   const emit = member("emitParticle").replace("this.#released", "this.released")
     .replace("this.#renderer === undefined", "!this.attached")
     .replaceAll("this.#renderer.compute(", "dispatch(");
@@ -29,8 +40,9 @@ export function stageParticles(out, source) {
   writeFileSync(
     join(out, "particles.ts"),
     [
-      'import { DataTexture, RGBAFormat, UnsignedByteType, Sprite, Vector3, Matrix4, type UniformNode, type Box3, type SpriteNodeMaterial, type StorageBufferNode, type ComputeNode, type TslNode } from "three/webgpu";',
-      'import { time, deltaTime, instancedArray, If, Fn, instanceIndex, uint, uniform } from "three/tsl";',
+      'import { Box3, DataTexture, RGBAFormat, UnsignedByteType, Sprite, Vector3, Matrix4, type Camera, type UniformNode, type SpriteNodeMaterial, type StorageBufferNode, type ComputeNode, type TslNode } from "three/webgpu";',
+      'import { time, deltaTime, instancedArray, If, Fn, Loop, instanceIndex, uint, uniform, vec3, vec4, min, max } from "three/tsl";',
+      'import { GPUReadback } from "./gpu-readback.js";',
       'import { reportMarkerOnce } from "player-report";',
       source("textures").find(s=>s.name?.text==="softCircleDataTexture").getText(),
       "let sharedSoftSprite: DataTexture | undefined; let softSpriteReported=false;",
@@ -51,6 +63,8 @@ export function stageParticles(out, source) {
         .replace("return void target.set(0, 0, 0);", "target.set(0, 0, 0); else")
         .replace(/}$/, "  uniformNode.value = target;\n}"),
       particles.find(s => ts.isVariableStatement(s) && s.declarationList.declarations[0].name.getText()==="DEAD_BIRTH").getText(),
+      lanes.getText(),
+      part("foldBounds").getText(),
       `declare function playerCompute(node: number): number;
 function dispatch(node: ComputeNode): void {
   if (!playerCompute(node.nodeId)) throw new Error("TN_NATIVE_PARTICLES_DISPATCH");
@@ -74,10 +88,12 @@ export class GPUParticles3D extends Sprite {
   constructor(options: IGPUParticles3DOptions) {
     super(options.material);
     ${setup[0]}
-    if (options.bounds !== undefined || options.padding !== undefined ||
-        options.graceSeconds !== undefined || options.boundsEveryFrames !== undefined || (options.onCull ?? "pause") !== "pause")
-      throw new Error("TN_PARTICLES_UNSUPPORTED culling");
-    ${setup.slice(setup.findIndex(s => s.startsWith("if (options.lifetime")), setup.findIndex(s => s.startsWith("const boundsEveryFrames"))).join("\n")}
+    ${setup.slice(setup.findIndex(s => s.startsWith("if (options.lifetime")), setup.findIndex(s => s.startsWith("super("))).join("\n")}
+    this.#boundsOverride = options.bounds;
+    this.#padding = options.padding;
+    this.#onCull = options.onCull ?? "pause";
+    this.graceSeconds = options.graceSeconds ?? 1;
+    this.#boundsEveryFrames = boundsEveryFrames;
     this.#maxPerFrame = maxPerFrame;
     this.#lifetime = options.lifetime;
     this.amount = options.amount;
@@ -91,7 +107,17 @@ export class GPUParticles3D extends Sprite {
       this.startNode = options.start(this.buffers);
       this.processNode = options.process(this.buffers, { time, delta: deltaTime });
     } else throw new Error("TN_NATIVE_PARTICLES_BIRTHS");
+    ${reduce}
     applySoftSprite(options.material,options.softSprite);
+  }
+  ${member("measuredBounds")}
+  ${member("cull")}
+  /** Seconds outside view before culling; Infinity disables it at runtime. */
+  get graceSeconds(): number { return this.#graceSeconds; }
+  set graceSeconds(value: number) {
+    if ((!Number.isFinite(value) && value !== Number.POSITIVE_INFINITY) || value < 0)
+      throw new Error("GPUParticles3D.graceSeconds must be non-negative.");
+    this.#graceSeconds = value;
   }
   restart(): void {
     if (this.released) throw new Error("TN_NATIVE_PARTICLES_START");
@@ -102,16 +128,71 @@ export class GPUParticles3D extends Sprite {
       this.#spawnedThisFrame = 0;
       this.#log = [];
     }
+    // Restarted positions invalidate old bounds, including a pending copy.
+    this.#readback?.dispose();
+    this.#readback = this.#partials === undefined ? undefined : new GPUReadback({ attribute: this.#partials.value, everyFrames: 1 });
+    this.#measuredBounds = undefined;
+    this.#lands = 0;
+    this.#outsideSince = undefined;
+    this.#lastMeasure = this.#frame - this.#boundsEveryFrames;
     this.attached = true;
     const queued = this.#queued;
     this.#queued = [];
     for (const request of queued) this.emitParticle(request);
   }
-  process(): void {
+  // Core's cull and bounds measurement. The view test is the engine's own call, as on V8 (PRD-828).
+  process(camera?: Camera, simulatedSeconds?: number): void {
     if (this.released || !this.emitting) return;
+    let readback = this.#readback;
+    if (readback !== undefined && readback.stats.lands !== this.#lands) {
+      this.#lands = readback.stats.lands;
+      this.#measuredBounds = readback.data === undefined ? undefined : foldBounds(readback.data);
+    }
+    let reason: "outside-view" | "over-budget" | undefined;
+    const authored = this.#hiddenByCull ? this.#authoredVisible : this.visible;
+    if (camera !== undefined && !this.castShadow && authored) {
+      const bounds = this.measuredBounds;
+      if (bounds !== undefined && this.#graceSeconds !== Number.POSITIVE_INFINITY) {
+        if (this.__boundsInView(camera, bounds, this.#padding ?? Number.NaN)) this.#outsideSince = undefined;
+        else {
+          const now = simulatedSeconds ?? 0;
+          this.#outsideSince ??= now;
+          if (now - this.#outsideSince >= this.#graceSeconds) reason = "outside-view";
+        }
+      } else this.#outsideSince = undefined;
+      reason ??= this.#yielded ? "over-budget" : undefined;
+    } else this.#outsideSince = undefined;
+    const state = reason === undefined ? "running" : this.#onCull === "clear" ? "cleared" : "paused";
+    if (state !== this.#state) {
+      this.#transitions += 1;
+      if (state === "running" && this.#onCull === "clear") this.restart();
+      this.#state = state;
+      readback = this.#readback;
+    }
+    this.#reason = reason;
+    if (reason !== undefined) {
+      if (!this.#hiddenByCull) {
+        this.#authoredVisible = this.visible;
+        this.#hiddenByCull = true;
+        this.visible = false;
+      }
+      return;
+    }
+    if (this.#hiddenByCull) {
+      this.#hiddenByCull = false;
+      this.visible = this.#authoredVisible;
+    }
     if (!playerCompute(this.processNode.nodeId)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
     this.#spawnedThisFrame = 0;
     this.dispatches++;
+    this.#frame += 1;
+    if (readback !== undefined && this.#reduce !== undefined && !readback.pending &&
+        !(readback.stats.failures > 0 && readback.stats.lands === 0) &&
+        this.#frame - this.#lastMeasure >= this.#boundsEveryFrames) {
+      this.#lastMeasure = this.#frame;
+      dispatch(this.#reduce);
+      readback.request();
+    }
   }
   detach(): void {
     if (this.released) return;
@@ -124,6 +205,9 @@ export class GPUParticles3D extends Sprite {
     }
     this.startNode?.dispose();
     this.processNode.dispose();
+    this.#reduce?.dispose();
+    this.#readback?.dispose();
+    this.#partials?.value.dispose();
     this.buffers.positions.value.dispose();
     this.buffers.velocities.value.dispose();
   }
