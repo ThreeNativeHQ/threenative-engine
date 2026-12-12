@@ -2237,6 +2237,15 @@ void registerRaycaster(ClassBinding& b) {
             for (const auto& v : refsOf(a.at(0))) objects.push_back(&objectArg(store, v));
         return intersections(store, as<Raycaster>(self)->intersectObjects(objects, boolean(a, 1, true)));
     };
+    // The static player binds a numeric span and only exposes distance and point.
+    b.methods["__tnIntersectionPoints"] = [](void* self, const Args& a, Store& store) {
+        const auto hits = as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true));
+        std::vector<double> points;
+        points.reserve(4 * hits.size());
+        for (const auto& hit : hits)
+            points.insert(points.end(), {hit.distance, hit.point.x, hit.point.y, hit.point.z});
+        return Value::list(std::move(points));
+    };
     b.methods["__tnIntersectObject"] = [](void* self, const Args& a, Store& store) {
         return flatIntersections(store, as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true)));
     };

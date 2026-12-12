@@ -224,6 +224,22 @@ export class WorldEnvironment {
     };
   }
 }
+// The same WebGPU sampler limit and fixed backing size as core-webgpu.mjs.
+export class RawRenderer {
+  toneMapping = 0;
+  toneMappingExposure = 1;
+  outputColorSpace = "srgb";
+  readonly shadowMap = { enabled: false, type: 1 };
+  getMaxAnisotropy(): number {
+    return 16;
+  }
+  getPixelRatio(): number {
+    return 1;
+  }
+  setPixelRatio(ratio: number): void {
+    if (ratio !== 1) throw new Error("TN_PLAYER_FIXED_PIXEL_RATIO");
+  }
+}
 class KitRenderer {
   output(mapping: number, exposure: number): void {
     if (!playerOutput(mapping, exposure)) throw new Error("TN_NATIVE_OUTPUT");
@@ -266,9 +282,10 @@ class KitRenderer {
     return pixels;
   }
   readonly kind = "webgpu";
-  readonly raw = { toneMapping: 0, toneMappingExposure: 1, shadowMap: { enabled: false, type: 1 } };
+  readonly raw = new RawRenderer();
   private appliedShadows = 0;
   syncShadows(): void {
+    if (this.raw.outputColorSpace !== "srgb") throw new Error("TN_PLAYER_COLOR_SPACE");
     const { enabled, type } = this.raw.shadowMap;
     if (type !== 1 && type !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
     const key = type * 2 + (enabled ? 1 : 0);

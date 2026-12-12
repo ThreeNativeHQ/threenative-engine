@@ -15,3 +15,38 @@ export function pushTracks(
 ): void {
   pushAllLent(tracks.map((track) => new Lent(track.handle.id, 0, null)));
 }
+
+export class ScriptGradient {
+  constructor(
+    readonly owner: number,
+    readonly index: number,
+    private readonly stop: (offset: number, color: string) => void,
+  ) {}
+  addColorStop(offset: number, color: string): void {
+    if (!(offset >= 0 && offset <= 1)) throw new RangeError("TN_CANVAS_GRADIENT_OFFSET");
+    this.stop(offset, color);
+  }
+}
+export class ScriptImageData {
+  readonly data: Uint8ClampedArray;
+  constructor(
+    readonly width: number,
+    readonly height: number,
+    pixels?: number[],
+  ) {
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < 1 ||
+      height < 1 ||
+      width > 8192 ||
+      height > 8192
+    )
+      throw new RangeError("TN_CANVAS_IMAGE_SIZE");
+    this.data =
+      pixels === undefined
+        ? new Uint8ClampedArray(width * height * 4)
+        : new Uint8ClampedArray(pixels);
+    if (this.data.length !== width * height * 4) throw new Error("TN_CANVAS_IMAGE_LENGTH");
+  }
+}

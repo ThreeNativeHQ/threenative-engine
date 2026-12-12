@@ -1,5 +1,5 @@
 import {nativeKit} from "./kit.mjs";
-import {readFileSync,writeFileSync} from "node:fs";
+import {appendFileSync,readFileSync,writeFileSync} from "node:fs";
 import {relative,resolve,join} from "node:path";
 import {fileURLToPath} from "node:url";
 import ts from "typescript";
@@ -144,6 +144,10 @@ export function playerEntry(out,sourceGame,ffi,frames){
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
  const game=kit.game;
+ if(game!==sourceGame) appendFileSync(join(out,"support.ts"),`
+export type WebGPURenderer = import("player-lifecycle").RawRenderer;
+export type WebGLRenderer = import("player-lifecycle").RawRenderer;
+`);
  const addons=join(packages,"three-native/src/addons");
  const paths={
   "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame)],

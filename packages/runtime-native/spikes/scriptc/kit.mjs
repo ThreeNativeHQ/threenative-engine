@@ -22,8 +22,45 @@ function field(obj, key) {
   return value;
 }
 
+// A module namespace has no runtime object in Scriptw. Inline a private helper's
+// first parameter only when every call passes the same Three namespace.
+function specializeNamespace(file, edits) {
+  if (!file.text.includes("typeof ") || !file.text.includes("import * as")) return;
+  const program = ts.createProgram([file.fileName], {noResolve:true,noLib:true,types:[]});
+  const source = program.getSourceFile(file.fileName);
+  const checker = program.getTypeChecker();
+  const symbol = node => checker.getSymbolAtLocation(node);
+  for (const fn of source.statements) {
+    if (!ts.isFunctionDeclaration(fn) || !fn.name || !fn.body || fn.modifiers?.length) continue;
+    const param = fn.parameters[0];
+    if (!param?.type || !ts.isTypeQueryNode(param.type) || !ts.isIdentifier(param.name)) continue;
+    const ref = param.type.exprName;
+    const ns = symbol(ref)?.declarations?.[0];
+    if (!ns || !ts.isNamespaceImport(ns) || ns.parent.parent.moduleSpecifier.text !== "three") continue;
+    const changes = [[param.getStart(),fn.parameters[1]?.getStart() ?? param.end,""]];
+    let safe = true;
+    function visit(n) {
+      if (ts.isIdentifier(n) && n!==fn.name && n.text===fn.name.text && symbol(n)===symbol(fn.name)) {
+        const call=n.parent;
+        if (!ts.isCallExpression(call) || call.expression!==n || !call.arguments.length ||
+          symbol(call.arguments[0])!==symbol(ref)) safe=false;
+        else changes.push([call.arguments[0].getStart(),call.arguments[1]?.getStart() ?? call.arguments[0].end,""]);
+      }
+      if (ts.isIdentifier(n) && n!==param.name && n.text===param.name.text && symbol(n)===symbol(param.name)) {
+        if (!ts.isPropertyAccessExpression(n.parent) || n.parent.expression!==n ||
+          checker.resolveName(ref.text,n,ts.SymbolFlags.Alias,false)!==symbol(ref)) safe=false;
+        else changes.push([n.getStart(),n.end,ref.text]);
+      }
+      ts.forEachChild(n,visit);
+    }
+    visit(source);
+    if(safe) edits.push(...changes);
+  }
+}
+
 function stageScene(file) {
   const edits = [];
+  specializeNamespace(file,edits);
   for (const node of file.statements) {
     // Only the production collector injects this global. The standalone player uses
     // the actual adapter and any explicit tier supplied by the game.

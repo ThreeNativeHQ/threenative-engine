@@ -529,7 +529,9 @@ export default game;
         join(out, "src/scenes/Start.ts"),
         `
 import {Scene,type ICtx} from "@threenative/core";
-import {Mesh,BoxGeometry,MeshBasicMaterial} from "three";
+import * as T from "three";
+import type {WebGPURenderer} from "three/webgpu";
+function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
 export type GameState={status:string};
 export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
 export class Start extends Scene<GameState,undefined>{
@@ -537,7 +539,43 @@ export class Start extends Scene<GameState,undefined>{
  override enter(ctx:ICtx<GameState,undefined>):void{
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
   ctx.camera.position.z=4;
-  ctx.add(new Mesh(new BoxGeometry(),new MeshBasicMaterial()));
+  const raw:T.WebGLRenderer=ctx.renderer.raw;
+  raw.setPixelRatio(1);
+  if((ctx.renderer.raw as WebGPURenderer).getMaxAnisotropy()!==16)throw new Error("adapter");
+  ctx.add(makeBox(T,1));
+  const canvas=document.createElement("canvas");
+  canvas.width=8; canvas.height=8;
+  const c=canvas.getContext("2d");
+  if(!c)throw new Error("canvas");
+  const linear=c.createLinearGradient(0,0,8,0);
+  linear.addColorStop(0,"#ff0000");linear.addColorStop(1,"#0000ff");
+  c.fillStyle=linear;c.fillRect(0,0,8,8);
+  const row=c.getImageData(0,0,8,1).data;
+  if(row[0]<220||row[30]<220)throw new Error("linear gradient");
+  const radial=c.createRadialGradient(4,4,0,4,4,4);
+  radial.addColorStop(0,"#ffffff");radial.addColorStop(1,"#000000");
+  c.fillStyle=radial;c.fillRect(0,0,8,8);
+  if(c.getImageData(4,4,1,1).data[0]<190||c.getImageData(0,0,1,1).data[0]>5)throw new Error("radial gradient");
+  const image=c.createImageData(1,1);image.data[1]=300;image.data[3]=255;
+  c.putImageData(image,1,1);
+  const read=c.getImageData(1,1,1,1).data;
+  if(read[0]!==0||read[1]!==255||read[3]!==255)throw new Error("pixel upload");
+  const box=makeBox(T,1);
+  const group=new T.Group();group.add(box);group.updateMatrixWorld(true);
+  const ray=new T.Raycaster(new T.Vector3(0,0,4),new T.Vector3(0,0,-1));
+  const hits=ray.intersectObject(group,true);
+  if(ray.intersectObject(group,false).length!==0||hits.length===0||hits[0].distance!==3.5||hits[0].point.z!==0.5)throw new Error("ray hit");
+  const clip=new T.AnimationClip("test",1,[new T.NumberKeyframeTrack(".x",[0,1],[0,1]),new T.VectorKeyframeTrack(".position",[0],[0,1,2]),new T.QuaternionKeyframeTrack(".quaternion",[0],[0,0,0,1])]);
+  const tracks=clip.tracks;
+  if(tracks.length!==3||!(tracks[0] instanceof T.NumberKeyframeTrack)||!(tracks[1] instanceof T.VectorKeyframeTrack)||!(tracks[2] instanceof T.QuaternionKeyframeTrack))throw new Error("track types");
+  tracks[0].name=".y";
+  if(clip.tracks[0].name!==".y")throw new Error("track alias");
+  const bone=new T.Bone();
+  const skin=new T.SkinnedMesh(box.geometry,new T.MeshBasicMaterial());
+  const instances=new T.InstancedMesh(box.geometry,new T.MeshBasicMaterial(),1);
+  const tex=new T.Texture();
+  if(!bone.isBone||!skin.isSkinnedMesh||!instances.isInstancedMesh||!tex.isTexture||box.isBone||box.isSkinnedMesh||box.isInstancedMesh)throw new Error("wrong type tag");
+  tex.dispose();
   ctx.state.set({status:"ready"});
  }
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{

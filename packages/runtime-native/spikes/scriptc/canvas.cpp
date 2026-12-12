@@ -66,6 +66,19 @@ void property(ClassBinding& b, const char* name, void (Canvas::*set)(T), R (Canv
     };
 }
 
+int coordinate(const Value& v) {
+    const double n = number(v);
+    if (!(n >= -16777216 && n <= 16777216)) throw Unsupported{"invalid canvas coordinate"};
+    return int(n);
+}
+
+auto gradient(void* p, const Value& v) {
+    const int index = coordinate(v);
+    auto result = static_cast<Canvas*>(p)->getGradient(index);
+    if (!result || index != number(v)) throw Unsupported{"invalid canvas gradient"};
+    return result;
+}
+
 void bindCanvas(Registry& classes) {
     for (const char* name : {"HTMLCanvasElement", "OffscreenCanvas"}) {
         auto& b = classes[name];
@@ -99,6 +112,41 @@ void bindCanvas(Registry& classes) {
     property(b, "lineCap", &Canvas::setLineCap, &Canvas::getLineCap);
     property(b, "lineJoin", &Canvas::setLineJoin, &Canvas::getLineJoin);
     property(b, "globalAlpha", &Canvas::setGlobalAlpha, &Canvas::getGlobalAlpha);
+    b.methods["createLinearGradient"] = [](void* p, const Args& a, Store&) {
+        return Value::of(double(static_cast<Canvas*>(p)->createLinearGradient(
+            number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)))));
+    };
+    b.methods["createRadialGradient"] = [](void* p, const Args& a, Store&) {
+        if (!(number(a.at(2)) >= 0 && number(a.at(5)) >= 0)) throw Unsupported{"invalid canvas radius"};
+        return Value::of(double(static_cast<Canvas*>(p)->createRadialGradient(
+            number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)), number(a.at(4)), number(a.at(5)))));
+    };
+    b.methods["addColorStop"] = [](void* p, const Args& a, Store&) {
+        if (!gradient(p, a.at(0))->addColorStop(number(a.at(1)), a.at(2).text))
+            throw Unsupported{"invalid canvas color stop"};
+        return Value{};
+    };
+    b.methods["fillGradient"] = [](void* p, const Args& a, Store&) {
+        static_cast<Canvas*>(p)->setGradient(false, gradient(p, a.at(0)));
+        return Value{};
+    };
+    b.methods["getImageData"] = [](void* p, const Args& a, Store&) {
+        const auto pixels = static_cast<Canvas*>(p)->getImageData(coordinate(a.at(0)), coordinate(a.at(1)),
+                                                                  extent(a.at(2)), extent(a.at(3)));
+        return Value::list({pixels.data.begin(), pixels.data.end()});
+    };
+    b.methods["putImageData"] = [](void* p, const Args& a, Store&) {
+        mystral::canvas::ImageData pixels{extent(a.at(2)), extent(a.at(3)), {}};
+        const auto& data = a.at(4).numbers;
+        if (data.size() != size_t(pixels.width) * pixels.height * 4) throw Unsupported{"invalid pixel count"};
+        pixels.data.reserve(data.size());
+        for (const double byte : data) {
+            if (!(byte >= 0 && byte <= 255)) throw Unsupported{"invalid pixel byte"};
+            pixels.data.push_back(static_cast<uint8_t>(byte));
+        }
+        static_cast<Canvas*>(p)->putImageData(pixels, coordinate(a.at(0)), coordinate(a.at(1)));
+        return Value{};
+    };
     b.methods["clearRect"] = draw(&Canvas::clearRect);
     b.methods["fillRect"] = draw(&Canvas::fillRect);
     b.methods["strokeRect"] = draw(&Canvas::strokeRect);

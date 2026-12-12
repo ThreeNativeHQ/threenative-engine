@@ -1,6 +1,15 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
 class Object3D {
+  get isBone(): boolean {
+    return this instanceof Bone;
+  }
+  get isSkinnedMesh(): boolean {
+    return this instanceof SkinnedMesh;
+  }
+  get isInstancedMesh(): boolean {
+    return this instanceof InstancedMesh;
+  }
   userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
   parent: Object3D | null = null;
   readonly children: Object3D[] = [];
@@ -131,6 +140,9 @@ class BufferAttribute {
 }
 
 class Texture {
+  get isTexture(): true {
+    return true;
+  }
   private readonly _image: { width: number; height: number; data: TexturePixels } = {
     width: 0,
     height: 0,
@@ -270,5 +282,111 @@ class CurvePath {
     const length = resultNumber();
     // The engine returns zero for both an empty path and a zero-length segment.
     return length === 0 && this.getCurveLengths().length === 0 ? undefined : length;
+  }
+}
+
+class CanvasRenderingContext2D {
+  createImageData(width: number, height: number): ScriptImageData {
+    return new ScriptImageData(width, height);
+  }
+  getImageData(x: number, y: number, width: number, height: number): ScriptImageData {
+    pushNumber(x);
+    pushNumber(y);
+    pushNumber(width);
+    pushNumber(height);
+    invoke(this.handle, "getImageData", 4);
+    return new ScriptImageData(width, height, resultNumbers());
+  }
+  putImageData(image: ScriptImageData, x: number, y: number): void {
+    pushNumber(x);
+    pushNumber(y);
+    pushNumber(image.width);
+    pushNumber(image.height);
+    pushNumbers(Array.from(image.data));
+    invoke(this.handle, "putImageData", 5);
+  }
+  private gradient(index: number): ScriptGradient {
+    return new ScriptGradient(this.handle.id, index, (offset, color) => {
+      pushNumber(index);
+      pushNumber(offset);
+      pushText(color);
+      invoke(this.handle, "addColorStop", 3);
+    });
+  }
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): ScriptGradient {
+    pushNumber(x0);
+    pushNumber(y0);
+    pushNumber(x1);
+    pushNumber(y1);
+    invoke(this.handle, "createLinearGradient", 4);
+    return this.gradient(resultNumber());
+  }
+  createRadialGradient(
+    x0: number,
+    y0: number,
+    r0: number,
+    x1: number,
+    y1: number,
+    r1: number,
+  ): ScriptGradient {
+    pushNumber(x0);
+    pushNumber(y0);
+    pushNumber(r0);
+    pushNumber(x1);
+    pushNumber(y1);
+    pushNumber(r1);
+    invoke(this.handle, "createRadialGradient", 6);
+    return this.gradient(resultNumber());
+  }
+  get fillStyle(): string {
+    get(this.handle, "fillStyle");
+    return resultText();
+  }
+  set fillStyle(value: string | ScriptGradient) {
+    if (typeof value === "string") {
+      pushText(value);
+      set(this.handle, "fillStyle");
+    } else {
+      if (value.owner !== this.handle.id) throw new Error("TN_CANVAS_GRADIENT_OWNER");
+      pushNumber(value.index);
+      invoke(this.handle, "fillGradient", 1);
+    }
+  }
+}
+
+class Raycaster {
+  intersectObject(object: Object3D, recursive = true): { distance: number; point: Vector3 }[] {
+    pushObject(object);
+    pushBool(recursive);
+    invoke(this.handle, "__tnIntersectionPoints", 2);
+    const data = resultNumbers();
+    if (data.length % 4 !== 0) throw new Error("TN_NATIVE_INTERSECTION_SIZE");
+    const hits: { distance: number; point: Vector3 }[] = [];
+    for (let i = 0; i < data.length; i += 4)
+      hits.push({ distance: data[i], point: new Vector3(data[i + 1], data[i + 2], data[i + 3]) });
+    return hits;
+  }
+}
+
+class AnimationClip {
+  get tracks(): (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[] {
+    get(this.handle, "tracks");
+    const ids = resultObjects();
+    const tracks: (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[] = [];
+    for (const id of ids) {
+      const handle = handleOf(id);
+      get(handle, "ValueTypeName");
+      const kind = resultText();
+      if (kind === "number")
+        tracks.push(new NumberKeyframeTrack(undefined, undefined, undefined, undefined, handle));
+      else if (kind === "vector")
+        tracks.push(new VectorKeyframeTrack(undefined, undefined, undefined, undefined, handle));
+      else if (kind === "quaternion")
+        tracks.push(
+          new QuaternionKeyframeTrack(undefined, undefined, undefined, undefined, handle),
+        );
+      else throw new Error(`TN_NATIVE_TRACK_TYPE ${kind}`);
+    }
+    return tracks;
   }
 }
