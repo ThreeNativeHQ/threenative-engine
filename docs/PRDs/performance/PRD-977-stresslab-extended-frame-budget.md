@@ -1,6 +1,6 @@
 # PRD-977 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-11
@@ -85,14 +85,14 @@ pnpm stress:loop fair "$B" "$A" --passes uncapped --settle 75 --no-record --tag 
 
 #### Phase 0: Establish repeatable measurements
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 Extend `scripts/stress-fair.mjs` and its existing tests. Keep ordinary measurement mode
 available. A qualification run must fail closed if one arm is missing, even when
 `poolRuns` can still produce a mean. Test the failure with one noisy middle run.
 Pin the A/A observations before trying optimizations.
 
-- [ ] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block.
+- [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of AC-2.
 - [ ] AC-2 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
 
 #### Phase 1: Reduce the cost of a complete frame

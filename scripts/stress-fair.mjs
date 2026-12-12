@@ -23,6 +23,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   ENGINES,
   LOAD_VOID,
@@ -288,6 +289,8 @@ export function identifyBuild(modules, scripts, commit) {
   return {
     kind: modules.length ? "wasm" : "js",
     sha256: sha12(...bodies(modules), ...bodies(scripts)),
+    wasmSha256: modules.length ? sha12(...bodies(modules)) : null,
+    jsSha256: scripts.length ? sha12(...bodies(scripts)) : null,
     commit,
   };
 }
@@ -548,6 +551,145 @@ async function takeSlot(minutes, log) {
   };
 }
 
+function checkArms(arms, mode) {
+  const [a, b] = arms;
+  if (
+    !["aa", "ab"].includes(mode) ||
+    arms.length !== 2 ||
+    a.url === b.url ||
+    arms.some(
+      (arm) =>
+        arm.engine !== "threenative-wasm" ||
+        arm.variant !== a.variant ||
+        !/^systems&extended&uncapped(?:&load=0\.1|&max)?$/u.test(arm.variant) ||
+        new URL(arm.url).search !== `?stress&${arm.variant}`,
+    )
+  )
+    throw new Error("--qualify aa|ab requires two distinct matching Extended URLs");
+}
+
+function extendedWorkload(variant, baseline) {
+  const light = variant.endsWith("&load=0.1");
+  const max = variant.endsWith("&max");
+  const counts = { ...baseline.counts };
+  if (light)
+    for (const key of [
+      "trees",
+      "rocks",
+      "houses",
+      "props",
+      "crowd",
+      "bodies",
+      "frozen",
+      "lodProps",
+      "grounded",
+      "rays",
+      "billboards",
+      "characters",
+      "transparent",
+      "dynamicBatch",
+    ])
+      counts[key] = Math.round(counts[key] / 10);
+  if (max)
+    Object.assign(counts, {
+      trees: 12000,
+      rocks: 18000,
+      houses: 300,
+      props: 1500,
+      crowd: 300,
+      bodies: 800,
+      frozen: 1800,
+      lodProps: 1500,
+      grounded: 300,
+      rays: 300,
+      billboards: 300,
+      particles: 96000,
+      lights: 32,
+    });
+  return { counts, layers: baseline.layers, preset: max ? "max" : light ? "realx0.1" : "real" };
+}
+
+function checkReport(run, first, expected, fail) {
+  const { report } = run;
+  if (
+    !run.adapterInfo?.trim() ||
+    run.adapterInfo !== first.adapterInfo ||
+    report.adapter !== first.report.adapter ||
+    !report.adapter ||
+    report.adapter === "unknown" ||
+    run.dpr !== 1 ||
+    report.viewport !== "1280x720"
+  )
+    fail("adapter or viewport mismatch");
+  if (
+    report.preset !== expected.preset ||
+    !isDeepStrictEqual(report.layers, expected.layers) ||
+    !isDeepStrictEqual(report.counts, expected.counts)
+  )
+    fail("workload differs from Extended");
+  if (
+    !Number.isInteger(report.windows) ||
+    report.windows < 10 ||
+    !Number.isFinite(report.seconds) ||
+    report.seconds < 49.9
+  )
+    fail("short measurement");
+}
+function checkMetrics(report, fail) {
+  for (const key of [
+    "fps",
+    "frameP50Ms",
+    "frameP95Ms",
+    "frameP99Ms",
+    "renderP50Ms",
+    "gpuP50Ms",
+    "gpuP95Ms",
+    "presentedP95Ms",
+    "presentedP99Ms",
+  ])
+    if (!Number.isFinite(report.metrics?.[key]) || report.metrics[key] <= 0) fail(`missing ${key}`);
+}
+
+// Check the original sequence before poolRuns can discard a void or average away a mismatch.
+export function validateBlock(arms, runs, mode, baseline) {
+  checkArms(arms, mode);
+  const order = abba(arms);
+  if (runs.length !== order.length) throw new Error("incomplete ABBA block");
+  const expected = extendedWorkload(arms[0].variant, baseline);
+  const builds = new Map();
+  for (const [index, run] of runs.entries()) {
+    const { report, load, build } = run;
+    const fail = (reason) => {
+      throw new Error(`ABBA run ${index + 1}: ${reason}`);
+    };
+    if (
+      run.url !== order[index].url ||
+      run.pass !== "uncapped" ||
+      run.engine !== order[index].engine
+    )
+      fail("wrong arm or pass");
+    if (
+      !load?.length ||
+      load.some((value) => !Number.isFinite(value) || value < 0 || value > LOAD_VOID)
+    )
+      fail("missing or excessive load");
+    checkReport(run, runs[0], expected, fail);
+    checkMetrics(report, fail);
+    if (
+      build?.kind !== "wasm" ||
+      !build.commit ||
+      ![build.sha256, build.wasmSha256, build.jsSha256].every((hash) =>
+        /^[a-f0-9]{12}$/u.test(hash),
+      ) ||
+      (builds.has(run.url) && !isDeepStrictEqual(build, builds.get(run.url)))
+    )
+      fail("missing or changed build");
+    builds.set(run.url, build);
+  }
+  if ((runs[0].build.sha256 === runs[1].build.sha256) !== (mode === "aa"))
+    throw new Error(`wrong fingerprints for ${mode}`);
+}
+
 function parseArgs(argv) {
   const flags = {};
   const specs = [];
@@ -556,12 +698,30 @@ function parseArgs(argv) {
     else if (argv[i].startsWith("--")) flags[argv[i].slice(2)] = argv[++i];
     else specs.push(argv[i]);
   }
+  return parseOptions(flags, specs);
+}
+
+function parseOptions(flags, specs) {
   const passes = (flags.passes ?? "vsync,uncapped").split(",");
   if (passes.some((pass) => !(pass in PASSES)))
     throw new Error(`--passes must list ${Object.keys(PASSES).join(", ")}`);
   if (specs.length === 0) throw new Error("fair needs at least one <engine>=<url> arm");
+  const arms = specs.map(parseArm);
+  if (Object.hasOwn(flags, "qualify")) {
+    checkArms(arms, flags.qualify);
+    if (flags.qualify === "ab" && (!flags.commit || !flags["second-commit"]))
+      throw new Error("A/B requires --commit and --second-commit in URL order");
+    if (flags.passes !== "uncapped" || !flags["no-record"])
+      throw new Error("--qualify requires --passes uncapped --no-record");
+  }
+  return fairOptions(arms, passes, flags);
+}
+
+function fairOptions(arms, passes, flags) {
   return {
-    arms: specs.map(parseArm),
+    arms,
+    qualify: flags.qualify,
+    secondCommit: flags["second-commit"],
     passes,
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
@@ -628,6 +788,7 @@ async function measurePass(pass, options, order, { open, log }) {
   const { browser, close } = await launchBrowser({ pass, browser: options.browser });
   open.push(close);
   const runs = new Map();
+  const sequence = [];
   try {
     for (const arm of order) {
       // One bad arm must not throw away the minutes the other arms already measured (and the queue wait before them).
@@ -635,7 +796,7 @@ async function measurePass(pass, options, order, { open, log }) {
       const run = await measureArm(browser, arm, {
         pass,
         settle: options.settle,
-        commit: options.commit,
+        commit: arm === options.arms[1] ? (options.secondCommit ?? options.commit) : options.commit,
       }).catch((error) => {
         log(`${pass} ${arm.engine} ${arm.variant}: run failed, left out: ${error.message}`);
       });
@@ -646,6 +807,7 @@ async function measurePass(pass, options, order, { open, log }) {
         `${pass} ${arm.engine} ${arm.variant}: fps ${fps} frame p50 ${frameP50Ms} gpu p95 ${gpuP95Ms} load peak ${peak}${peak > LOAD_VOID ? " VOID" : ""}`,
       );
       saveRun(options, pass, run);
+      sequence.push(run);
       // By URL: two arms of one engine and the same flag keys are still two arms.
       runs.set(arm.url, [...(runs.get(arm.url) ?? []), run]);
     }
@@ -653,6 +815,7 @@ async function measurePass(pass, options, order, { open, log }) {
     open.pop();
     await close();
   }
+  if (options.qualify) validateBlock(options.arms, sequence, options.qualify, options.baseline);
   const rows = [];
   for (const [url, list] of runs) {
     const pooled = poolRuns(list);
@@ -689,6 +852,9 @@ function recordRows(rows, options, ledgerPath, log) {
 
 export async function runFair(argv, { ledgerPath }) {
   const options = parseArgs(argv);
+  if (options.qualify)
+    options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
+  mkdirSync(DIR, { recursive: true });
   if (!options.locked) runLocked(argv, options);
   const log = (message) => console.log(`fair: ${message}`);
   const order = abba(options.arms);

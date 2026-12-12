@@ -1,10 +1,11 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 
 const {
   abba,
+  validateBlock,
   closeStrayPages,
   fileName,
   parseArm,
@@ -161,7 +162,7 @@ describe("stress-fair (PRD-770)", () => {
     await expect(waitGpuIdle({ ...clockOf, read: () => 30, timeoutMs: 60_000 })).rejects.toThrow(
       /GPU stayed at or above 10%.*run refused/u,
     );
-    expect(() =>
+    await expect(() =>
       waitGpuIdle({
         ...clockOf,
         read: () => {
@@ -315,5 +316,72 @@ describe("stress-fair (PRD-770)", () => {
     it("fails closed when the window holds no intervals", () => {
       expect(() => presentedFromStarts([5], 60)).toThrow(/frame intervals/u);
     });
+  });
+});
+
+describe("StressLab Extended matched blocks", () => {
+  const arms = [4173, 4174].map((port) =>
+    parseArm(
+      `threenative-wasm=http://127.0.0.1:${port}/main.html?stress&systems&extended&uncapped`,
+    ),
+  );
+  const runs = () =>
+    abba(arms).map((arm: (typeof arms)[number]) => ({
+      ...arm,
+      pass: "uncapped",
+      dpr: 1,
+      adapterInfo: "nvidia / turing",
+      load: [3, 4],
+      build: {
+        kind: "wasm",
+        sha256: "cf9757043d71",
+        wasmSha256: "aaaa1111bbbb",
+        jsSha256: "cccc3333dddd",
+        commit: "2916fd93bc",
+      },
+      report: { ...baseline, windows: 10, seconds: 50 },
+    }));
+  const baseline = JSON.parse(readFileSync("docs/stress-loop/ledger.json", "utf8")).iterations.find(
+    (row: { id: number }) => row.id === 415,
+  );
+  it("accepts a complete A/A and requires different A/B payloads", () => {
+    const block = runs();
+    expect(() => validateBlock(arms, block, "aa", baseline)).not.toThrow();
+    expect(() => validateBlock(arms, block, "ab", baseline)).toThrow(/fingerprint/u);
+    for (const run of block.slice(1, 3)) run.build.sha256 = "abcdef012345";
+    expect(() => validateBlock(arms, block, "ab", baseline)).not.toThrow();
+    expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/fingerprint/u);
+  });
+  it("rejects the whole block for one noisy or missing middle run before pooling", () => {
+    const block = runs();
+    block[1].load = [3, 19, 2];
+    expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/load/u);
+    block.splice(1, 1);
+    expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/incomplete/u);
+  });
+  it("rejects drift and missing observations", () => {
+    for (const change of [
+      { load: [] },
+      { adapterInfo: "intel" },
+      { dpr: 2 },
+      { pass: "vsync" },
+      { build: {} },
+    ]) {
+      const block = runs();
+      Object.assign(block[2], change);
+      expect(() => validateBlock(arms, block, "aa", baseline)).toThrow();
+    }
+    for (const change of [
+      { layers: [] },
+      { counts: {} },
+      { windows: 9 },
+      { seconds: 41 },
+      { preset: "adaptive" },
+      { metrics: {} },
+    ]) {
+      const block = runs();
+      Object.assign(block[1].report, change);
+      expect(() => validateBlock(arms, block, "aa", baseline)).toThrow();
+    }
   });
 });
