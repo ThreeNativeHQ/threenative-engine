@@ -144,6 +144,8 @@ export class TslNode {
   ${map(swizzles, n => `get ${n}():TslNode { return tslCall("swizzle:${n}", this.nodeId, []); }`)}
 }
 export class Node<T extends string = string> extends TslNode {}
+// three types a node by its value kind. The player has one node class, so a type-only Node is this alias (kit.mjs).
+export type TslNodeOf<_T extends string = string> = TslNode;
 // Three wraps a math value argument in a constant node of the same type.
 function tslConstant(arg:TslArg):TslNode | number | string | EngineObject {
   return arg instanceof Vector2 ? tslCall("vec2", 0, [arg.x, arg.y])

@@ -23,7 +23,8 @@ export default game;`,
       writeFileSync(
         join(out, "src/scene.ts"),
         `import {AudioBus,RippleField,Scene,WorldEnvironment,onLaunchFailure,type ICtx} from "@threenative/core";
-import {BoxGeometry,Float32BufferAttribute,Group,Mesh,MeshBasicMaterial,Vector3} from "three";
+import {BoxGeometry,Float32BufferAttribute,Group,InstancedBufferAttribute,Mesh,MeshBasicMaterial,Vector3,type Camera,type Object3D,type WebGLRenderer} from "three";
+import type {Node} from "three/webgpu";
 import {vec3} from "three/tsl";
 export type GameState={running:boolean};
 type Buffers=Map<string,AudioBuffer>;
@@ -36,6 +37,16 @@ export class Start extends Scene<GameState,undefined>{
   await new Promise<void>((done)=>requestAnimationFrame(()=>setTimeout(done,0)));
   this.buffers.set("engine",await ctx.assets.audio("engine-loop.wav"));
   console.log("loaded after frame callback");
+  // Midway warms pipelines through the raw renderer's optional methods, as on the V8 player.
+  const probe=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:"#2040ff"}));
+  ctx.scene.add(probe);
+  const view=(ctx.renderer.raw as WebGLRenderer) as unknown as {compileAsync?:(root:Object3D,camera:Camera,scene:Object3D)=>Promise<void>;render?:(scene:Object3D,camera:Camera)=>void};
+  if(typeof view.compileAsync==="function"&&typeof view.render==="function"){
+   await view.compileAsync!(probe,ctx.camera,ctx.scene);
+   view.render!(ctx.scene,ctx.camera);
+   console.log("raw warm");
+  }
+  ctx.scene.remove(probe);
  }
  override enter(ctx:ICtx<GameState,undefined>):undefined{
   ctx.camera.position.z=3;
@@ -48,6 +59,9 @@ export class Start extends Scene<GameState,undefined>{
   const off=onLaunchFailure(()=>undefined);
   off();
   const node=vec3(new Vector3(1,2,3)).log();
+  const height:Node<"float">=node.ba.x;
+  const instanced=new InstancedBufferAttribute(new Float32Array(3),3);
+  console.log("nodes "+(height!==undefined)+" "+instanced.isInstancedBufferAttribute+" "+uv.isInstancedBufferAttribute);
   console.log("page "+devicePixelRatio+" "+uv.count+" "+(canvas.getContext("2d",{willReadFrequently:true})!==null)+" "+(field!==undefined)+" "+(node!==undefined));
   const buffer=this.buffers.get("engine");
   if(!buffer)throw new Error("missing buffer");
@@ -86,6 +100,8 @@ export class Start extends Scene<GameState,undefined>{
         },
       );
       expect(log).toContain("loaded after frame callback");
+      expect(log).toContain("raw warm");
+      expect(log).toContain("nodes true true false");
       expect(log).toContain("page 1 3 true true true");
       // Two voices: the looping music is exempt from the ceiling, the oldest one-shot is retired.
       expect(log).toContain("audio true 2 0.25 1.5 true");

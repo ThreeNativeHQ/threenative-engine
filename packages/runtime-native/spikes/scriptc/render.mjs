@@ -95,6 +95,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name: "playerAdapterField", symbol: "playerAdapterField", params: ["u32","mutable-bytes"], returns: "i32" },
       { name: "playerShadows", symbol: "playerShadows", params: ["u32", "u32"], returns: "u32" },
       { name: "playerCompile", symbol: "playerCompile", params: ["f64", "f64"], returns: "u32" },
+      { name: "playerCompileIn", symbol: "playerCompileIn", params: ["f64", "f64", "f64"], returns: "u32" },
       { name: "playerSurfaceHeight", symbol: "playerSurfaceHeight", params: [], returns: "u32" },
       { name: "playerBeginFrame", symbol: "playerBeginFrame", params: ["u32"], returns: "u32" },
       { name: "playerPresent", symbol: "playerPresent", params: [], returns: "u32" },

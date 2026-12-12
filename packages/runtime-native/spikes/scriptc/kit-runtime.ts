@@ -378,6 +378,7 @@ function adapterField(field: number): string {
 }
 declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
+declare function playerCompileIn(root: number, camera: number, scene: number): number;
 
 declare function playerDrawTarget(target: number, root: number, camera: number): number;
 declare function playerReadTarget(
@@ -557,6 +558,32 @@ export class RawRenderer {
   }
   setPixelRatio(ratio: number): void {
     if (ratio !== 1) throw new Error("TN_PLAYER_FIXED_PIXEL_RATIO");
+  }
+  private appliedShadows = 0;
+  syncShadows(): void {
+    if (this.outputColorSpace !== "srgb") throw new Error("TN_PLAYER_COLOR_SPACE");
+    const { enabled, type } = this.shadowMap;
+    if (type !== 1 && type !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
+    const key = type * 2 + (enabled ? 1 : 0);
+    if (key === this.appliedShadows) return;
+    if (!playerShadows(enabled ? 1 : 0, type)) throw new Error("TN_PLAYER_SHADOWS");
+    this.appliedShadows = key;
+  }
+  /** core-webgpu.mjs compileAsync: the pipelines the draw of `root` takes, lit by `scene`. */
+  // Not an async method: a game reads it through a structural view, and Scriptw looks up no async method there.
+  compileAsync(root: Object3D, camera: Camera, scene: Object3D = root): Promise<void> {
+    this.syncShadows();
+    if (!playerCompileIn(root.handle.id, camera.handle.id, scene.handle.id))
+      return Promise.reject(new Error("TN_PLAYER_COMPILE"));
+    return Promise.resolve();
+  }
+  /**
+   * core-webgpu.mjs render publishes the view for the frame's draw, and the frame's own render replaces it, so
+   * what a game's extra render leaves behind is the pipelines that view needs. The player compiles them.
+   */
+  render(scene: Object3D, camera: Camera): void {
+    this.syncShadows();
+    if (!playerCompileIn(scene.handle.id, camera.handle.id, scene.handle.id)) throw new Error("TN_PLAYER_COMPILE");
   }
 }
 // model-lod.ts uses optional structural fields. Native cameras expose typed accessors.
@@ -1055,15 +1082,8 @@ export class KitRenderer {
   readonly kind = "webgpu";
   readonly raw = new RawRenderer();
   readonly info = this.raw.info;
-  private appliedShadows = 0;
   syncShadows(): void {
-    if (this.raw.outputColorSpace !== "srgb") throw new Error("TN_PLAYER_COLOR_SPACE");
-    const { enabled, type } = this.raw.shadowMap;
-    if (type !== 1 && type !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
-    const key = type * 2 + (enabled ? 1 : 0);
-    if (key === this.appliedShadows) return;
-    if (!playerShadows(enabled ? 1 : 0, type)) throw new Error("TN_PLAYER_SHADOWS");
-    this.appliedShadows = key;
+    this.raw.syncShadows();
   }
   readonly softwareAdapter: string | undefined;
   readonly gpuClass: { class: string; fields: { vendor: string; architecture: string } };

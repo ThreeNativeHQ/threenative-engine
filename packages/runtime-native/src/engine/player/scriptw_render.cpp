@@ -453,7 +453,8 @@ extern "C" uint32_t playerReadTarget(double id, uint32_t x, uint32_t y, uint32_t
     return 0;
 }
 
-static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget* target = nullptr) try {
+static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget* target = nullptr,
+                     double targetSceneId = 0) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
     auto* camera = tn::abi::objectOf(bind_handle(cameraId));
     if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera ||
@@ -481,8 +482,11 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         return 1;
     }
     if (warmup) {
+        auto* lit = targetSceneId == 0 ? scene : tn::abi::objectOf(bind_handle(targetSceneId));
+        if (!lit || !tn::binding::isObject3DClass(lit->cls)) return 0;
         auto pipelines = database.compileAsync(renderer, *static_cast<Object3D*>(scene->ptr.get()),
-                                               *static_cast<Camera*>(camera->ptr.get()));
+                                               *static_cast<Camera*>(camera->ptr.get()),
+                                               static_cast<Object3D*>(lit->ptr.get()));
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         for (const auto& pipeline : pipelines) {
             while (!pipeline->ready()) {
@@ -520,6 +524,10 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
 }
 
 extern "C" uint32_t playerCompile(double sceneId, double cameraId) { return draw(sceneId, cameraId, true); }
+// three's compileAsync(root, camera, targetScene): the pipelines root's draw takes under targetScene's lights.
+extern "C" uint32_t playerCompileIn(double rootId, double cameraId, double sceneId) {
+    return draw(rootId, cameraId, true, nullptr, sceneId);
+}
 extern "C" uint32_t playerRender(double sceneId, double cameraId) { return draw(sceneId, cameraId, false); }
 
 extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {

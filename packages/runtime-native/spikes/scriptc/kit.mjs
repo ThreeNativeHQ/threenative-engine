@@ -461,8 +461,21 @@ function stageHandles(file, edits) {
   }
 }
 
+// A game types TSL values as three's Node<kind>, and every TSL call returns the player's one node class.
+// A type-only Node import names that class (TslNodeOf); a value import still extends Node.
+function stageNodeTypes(file, edits) {
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "three/webgpu") continue;
+    const clause = statement.importClause;
+    if (!clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+    for (const element of clause.namedBindings.elements)
+      if (element.name.text === "Node" && !element.propertyName && (element.isTypeOnly || clause.isTypeOnly))
+        edits.push([element.name.getStart(file), element.name.end, "TslNodeOf as Node"]);
+  }
+}
 function stageScene(file, assets) {
   const edits = [];
+  stageNodeTypes(file,edits);
   specializeNamespace(file,edits);
   stageFlight(file,edits);
   stageSnowSurface(file,edits);
