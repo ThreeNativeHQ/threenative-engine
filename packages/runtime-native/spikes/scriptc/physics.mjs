@@ -73,6 +73,7 @@ export function buildPhysics(out) {
         "tn_physics_set_body_linear_velocity",
       ),
       fn("physicsRemove", ["pointer", "u32"], "bool", "tn_physics_remove_body"),
+      fn("physicsAreas", ["pointer", "mutable-bytes"], "i32"),
       fn("physicsDrain", ["pointer", "mutable-bytes"], "i32"),
       fn("physicsStep", ["pointer", "f32", "bytes"], "bool"),
       fn("physicsTransforms", ["pointer", "mutable-bytes"], "i32"),
@@ -129,7 +130,28 @@ export function physicsEntry(out) {
       null,
       bodySkip.filter((x) => x !== "buoyancy"),
     ),
-    select("RigidBody3D", null, bodySkip),
+    select(
+      "RigidBody3D",
+      null,
+      bodySkip.filter((name) => name !== "syncToPhysics"),
+    ),
+    select("Area3D", [
+      "AreaEvent",
+      "AreaHandler",
+      "IAreaContact",
+      "IArea3DOptions",
+      "Area3D",
+      "MAX_CONTACT_LOG",
+    ])
+      .replace(
+        "Object.assign(this.#position, resolveInitialTransform(options, { x: 0, y: 0, z: 0 }).position);",
+        "this.#position = {...(options.position ?? this.#position)};",
+      )
+      .replace(
+        "Object.assign(this.#position, position);",
+        "this.#position.x=position.x; this.#position.y=position.y; this.#position.z=position.z;",
+      )
+      .replace("ReadonlyMap<number, PhysicsBody3D>", "Map<number, PhysicsBody3D>"),
   ]
     .join("\n")
     .replaceAll("readonly world?: IPhysicsWorldHandle | unknown;", "")

@@ -142,6 +142,9 @@ function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
   assets.specialize(file,edits);
+  const sunShape="{ color: { setRGB(r: number, g: number, b: number): unknown } }";
+  const slot=file.text.indexOf(sunShape);
+  if (slot>=0 && file.text.includes("sunLight")) edits.push([slot,slot+sunShape.length,'import("three").DirectionalLight']);
   const live=controlsClass(file);
   if (live) {
     const [controls,definition,predicate]=live;

@@ -51,6 +51,7 @@ declare function physicsCharacter(
   layers: number,
   pushes: boolean,
 ): boolean;
+declare function physicsAreas(world: bigint, out: Uint8Array): number;
 declare function physicsDrain(world: bigint, events: Uint8Array): number;
 declare function physicsStep(world: bigint, dt: number, input: Uint8Array): boolean;
 declare function physicsTransforms(world: bigint, out: Uint8Array): number;
@@ -87,6 +88,7 @@ interface IRay {
   hitFromInside?: boolean;
 }
 interface IRayHit {
+  body: { id: number };
   position: IVector;
   normal: IVector;
   distance: number;
@@ -95,6 +97,7 @@ const empty = new Uint8Array(0);
 export class ScriptwSimulation {
   private world: bigint;
   private nextId = 0;
+  private areaPairs = new Uint32Array(32);
   private eventBytes = new Uint8Array(64 * 4 * 4);
   private validId(id: number): boolean {
     return Number.isInteger(id) && id >= 0 && id < this.nextId;
@@ -240,6 +243,7 @@ export class ScriptwSimulation {
     if (hit < 0) throw new Error("TN_NATIVE_PHYSICS_INVALID: ray");
     if (!hit) return undefined;
     return {
+      body: { id: out[0] as number },
       position: { x: out[1] as number, y: out[2] as number, z: out[3] as number },
       normal: { x: out[4] as number, y: out[5] as number, z: out[6] as number },
       distance: out[7] as number,
@@ -258,6 +262,14 @@ export class ScriptwSimulation {
       this.eventBytes = new Uint8Array(this.eventBytes.length * 2);
     }
     throw new Error("TN_NATIVE_PHYSICS_INVALID: collision event capacity");
+  }
+  readAreaIntersections(): Uint32Array {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const pairs = physicsAreas(this.world, new Uint8Array(this.areaPairs.buffer));
+      if (pairs >= 0) return this.areaPairs.subarray(0, pairs * 2);
+      this.areaPairs = new Uint32Array(this.areaPairs.length * 2);
+    }
+    throw new Error("TN_NATIVE_PHYSICS_INVALID: area intersection capacity");
   }
   readVisibleTransforms(out: Float32Array): number {
     return count(

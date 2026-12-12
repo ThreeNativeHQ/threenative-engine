@@ -13,9 +13,12 @@ interface IState {
   groundCollider?: number;
   groundNormal: IVector;
 }
-type PhysicsNode = CharacterBody3D | RigidBody3D;
+export type IPhysicsBodyHandle = IBody;
+export type PhysicsBody3D = CharacterBody3D | RigidBody3D;
+type PhysicsNode = PhysicsBody3D | Area3D;
 export class IPhysicsContext {
   readonly directSpaceState: ScriptwSimulation;
+  private areas: Area3D[] = [];
   private nodes: PhysicsNode[] = [];
   private states = new Float32Array(0);
   private transforms = new Float32Array(0);
@@ -63,6 +66,14 @@ export class IPhysicsContext {
       o.oneWayLayers,
       o.pushesDynamicBodies ?? false,
     );
+  }
+  addArea(area: Area3D): void {
+    this.areas.push(area);
+    this.add(area);
+  }
+  removeArea(area: Area3D): void {
+    this.remove(area);
+    this.areas.splice(this.areas.indexOf(area), 1);
   }
   add(node: PhysicsNode): void {
     this.nodes.push(node);
@@ -118,7 +129,7 @@ export class IPhysicsContext {
     }
     let k = 0;
     for (const node of this.nodes)
-      if (node instanceof CharacterBody3D || node.type === "kinematic") {
+      if (node instanceof Area3D || node instanceof CharacterBody3D || node.type === "kinematic") {
         node.writeKinematic(this.motion, k);
         k += 8;
       }
@@ -130,8 +141,31 @@ export class IPhysicsContext {
     for (let i = 0; i < n; i++) {
       const node = this.nodes[i] as PhysicsNode;
       if (node.body.id !== this.transforms[i * 8]) throw new Error("TN_SCRIPTW_BODY_ORDER");
-      if (node instanceof CharacterBody3D || node.type !== "fixed")
+      if (node instanceof Area3D || node instanceof CharacterBody3D || node.type !== "fixed")
         node.applyTransform(this.transforms, i * 8);
+    }
+    if (this.areas.length) this.reconcileAreas();
+  }
+  private reconcileAreas(): void {
+    const pairs = this.directSpaceState.readAreaIntersections();
+    const bodies = new Map<number, PhysicsBody3D>();
+    const inside = new Map<number, Map<number, PhysicsBody3D>>();
+    for (const node of this.nodes) {
+      if (node instanceof Area3D) inside.set(node.body.id, new Map<number, PhysicsBody3D>());
+      else bodies.set(node.body.id, node);
+    }
+    for (let i = 0; i < pairs.length; i += 2) {
+      const area = inside.get(pairs[i] as number);
+      const id = pairs[i + 1] as number;
+      const body = bodies.get(id);
+      if (!area || !body) throw new Error("TN_SCRIPTW_AREA_BODY");
+      area.set(id, body);
+    }
+    // Handlers may dispose or register an area during notification.
+    for (const area of [...this.areas]) {
+      const current = inside.get(area.body.id);
+      if (!current) throw new Error("TN_SCRIPTW_AREA_MISSING");
+      area.reconcileIntersections(current);
     }
   }
   exit(): void {

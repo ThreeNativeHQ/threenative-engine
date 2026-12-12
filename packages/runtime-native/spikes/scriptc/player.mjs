@@ -163,6 +163,7 @@ export function playerEntry(out,sourceGame,ffi,frames){
  const core=kit.core;
  const game=kit.game;
  if(game!==sourceGame) appendFileSync(join(out,"support.ts"),`
+export type Renderer = import("player-lifecycle").RawRenderer;
 export type WebGPURenderer = import("player-lifecycle").RawRenderer;
 export type WebGLRenderer = import("player-lifecycle").RawRenderer;
 `);
@@ -183,6 +184,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],
   "three/addons/utils/BufferGeometryUtils.js":[join(addons,"buffer-geometry-utils.ts")],
+  "three/addons/geometries/RoundedBoxGeometry.js":[join(out,"gen/bindings.ts")],
   "three/addons/geometries/DecalGeometry.js":[join(addons,"decal-geometry.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
  };

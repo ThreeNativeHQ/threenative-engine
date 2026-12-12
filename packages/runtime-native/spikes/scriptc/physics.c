@@ -96,3 +96,7 @@ int32_t physicsContacts(TnPhysicsSimulation* world, uint32_t target, const uint3
 int32_t physicsDrain(TnPhysicsSimulation* world, uint32_t* events, size_t bytes) {
     return tn_physics_drain_collision_events(world, events, bytes / sizeof(uint32_t));
 }
+
+int32_t physicsAreas(TnPhysicsSimulation* world, uint32_t* pairs, size_t bytes) {
+    return tn_physics_read_area_intersections(world, pairs, bytes / sizeof(uint32_t));
+}

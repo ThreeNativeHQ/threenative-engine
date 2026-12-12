@@ -3,6 +3,7 @@ import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { createRandom } from "player-random";
 import {
   ACESFilmicToneMapping,
   AgXToneMapping,
@@ -63,7 +64,8 @@ class State {
   getPublishedState(): GameState {
     return this.published;
   }
-  set(patch: Partial<GameState>): void {
+  set(value: Partial<GameState> | ((state: GameState) => Partial<GameState>)): void {
+    const patch = typeof value === "function" ? value(this.current) : value;
     /* apply patch */
   }
   flush(): void {
@@ -83,7 +85,9 @@ class IntentChannel {
     for (const listener of this.listeners) listener(name);
   }
 }
+export type InputMap = BaseContext["input"];
 class Game {
+  readonly random: () => number;
   ctx: KitContext | undefined;
   readonly ui = new IntentChannel();
   readonly state: State;
@@ -95,6 +99,7 @@ class Game {
   constructor(readonly config: IConfig) {
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
     if (config.autoBatch) throw new Error("TN_PLAYER_AUTO_BATCH");
+    this.random = createRandom(config.seed);
     this.scenes = config.scenes;
     this.start = config.start;
     this.physics = config.physics;
@@ -338,7 +343,7 @@ class KitRenderer {
   }
   readonly softwareAdapter: string | undefined;
   readonly gpuClass?: { class: string };
-  constructor() {
+  constructor(private readonly startup: BaseContext["startup"]) {
     const adapter = playerAdapter();
     if (!adapter) throw new Error("TN_PLAYER_ADAPTER");
     this.softwareAdapter = adapter === 2 ? "cpu" : undefined;
@@ -346,6 +351,7 @@ class KitRenderer {
   async compileAsync(scene: import("three").Scene, camera: Camera): Promise<void> {
     this.syncShadows();
     if (!playerCompile(scene.handle.id, camera.handle.id)) throw new Error("TN_PLAYER_COMPILE");
+    this.startup.compileSettled = true;
   }
 }
 
@@ -357,7 +363,8 @@ class KitContext extends BaseContext {
       this.renderCallbacks.delete(callback);
     };
   }
-  readonly renderer = new KitRenderer();
+  readonly random: () => number;
+  readonly renderer = new KitRenderer(this.startup);
   readonly viewport = headlessViewport(this);
   readonly entities = new Registry();
   raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):
@@ -383,6 +390,7 @@ class KitContext extends BaseContext {
     super(register);
     const camera = game.config.camera;
     if (camera) this.camera = new PerspectiveCamera(camera.fov, 1, camera.near, camera.far);
+    this.random = game.random;
     this.physics = game.physics?.physics;
     this.state = game.state;
     this.input.bind(game.config.input);

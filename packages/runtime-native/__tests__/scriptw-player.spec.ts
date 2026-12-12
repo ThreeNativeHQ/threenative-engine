@@ -70,7 +70,7 @@ import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
 import { mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { rapier, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
+import { rapier, Area3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
 import { Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
@@ -130,8 +130,15 @@ class Boot extends Scene {
   block.position.set(-3,3,0);
   const body=new RigidBody3D({physics:world,object:block,shape:CollisionShape3D.box(1,1,1),mass:1,type:"dynamic"});
   body.linearVelocity={x:1,y:0,z:0};
+  const area=new Area3D({physics:world,position:{x:0,y:1,z:0},shape:CollisionShape3D.box(0.5,2,1),collisionMask:2});
+  let entries=0;
+  let exits=0;
+  area.on("bodyEntered",node=>{if(node===hero)entries++;});
+  area.on("bodyExited",node=>{if(node===hero)exits++;});
   hero.velocity.x=1;
   for(let i=0;i<60;i++){hero.moveAndSlide(1/60);physics.update(1/60);}
+  if(entries!==1||exits!==1||area.drainContacts().length!==2)throw new Error("area transitions");
+  area.dispose();
   if(!hero.grounded || Math.abs(actor.position.y-0.51)>0.02 || Math.abs(actor.position.x-1)>0.02 || block.position.x<=-3)
     throw new Error("scriptw physics pose mismatch");
   const hit=world.directSpaceState.intersectRay({collisionMask:1,from:new Vector3(0,3,0),to:new Vector3(0,-1,0)});
@@ -368,7 +375,7 @@ import {setupPost} from "../render/postprocessing.js";
 import {Scene, WaveField, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
-import {vec4,vec2,texture} from "three/tsl";
+import {vec4,vec2,texture,textureLoad,screenCoordinate,ivec2,uniform,frameGroup} from "three/tsl";
 import {Vector3,Mesh,BoxGeometry,MeshBasicMaterial,DirectionalLight,MeshPhysicalMaterial,MeshStandardMaterial} from "three";
 import {emitPlaytestEvent} from "../playtest-events.js";
 import {createMaterialLighting} from "../render/materialLighting.js";
@@ -406,11 +413,11 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const first=new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
   const target=new RenderTarget(2,2,{type:FloatType,depthBuffer:false});
   const pass=new NodeMaterial();
-  pass.fragmentNode=vec4(0.5,1,4,1);
+  pass.fragmentNode=vec4(uniform(0.5).setGroup(frameGroup),1,4,1);
   const quad=new QuadMesh(pass);
   ctx.renderer.renderTarget(first,quad.mesh,quad.camera);
   const second=new NodeMaterial();
-  second.fragmentNode=texture(first.texture,vec2(0.5)).mul(vec4(0.5,0.5,0.5,1));
+  second.fragmentNode=textureLoad(texture(first.texture),ivec2(screenCoordinate.xy)).mul(vec4(0.5,0.5,0.5,1));
   quad.material=second;
   ctx.renderer.renderTarget(target,quad.mesh,quad.camera);
   const hdr=await ctx.renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
@@ -550,7 +557,7 @@ import {Start, type GameState, actions} from "./scenes/Start.js";
 const game=defineGame<GameState>({
   camera:{projection:"perspective",fov:57,near:0.6,far:95000},
   input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0]},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[playtest()],
-  scenes:{start:Start},start:"start",step:1/60,autoBatch:false
+  scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false
 });
 export default game;
 `,
@@ -558,6 +565,8 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
+import type {InputMap} from "@threenative/core";
+import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
 import {SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
@@ -609,6 +618,12 @@ export class Start extends Scene<GameState,undefined>{
   if(!rejected)throw new Error("empty memo key");
  }
  override enter(ctx:ICtx<GameState,undefined>):void{
+  const input:InputMap=ctx.input;
+  if(input!==ctx.input||ctx.random()!==${createRandom(42)()})throw new Error("typed game inputs");
+  if(ctx.startup.compileSettled)throw new Error("premature compile");
+  const rounded=new RoundedBoxGeometry(1,1,1,2,0.1);
+  if(!rounded.hasAttribute("position"))throw new Error("rounded box");
+  rounded.dispose();
   ctx.camera.aspect=4;
   ctx.viewport.resize();
   if(ctx.camera.aspect!==ctx.viewport.size.width/ctx.viewport.size.height)throw new Error("resize");
@@ -677,7 +692,7 @@ export class Start extends Scene<GameState,undefined>{
   const tex=new T.Texture();
   if(!bone.isBone||!skin.isSkinnedMesh||!instances.isInstancedMesh||!tex.isTexture||box.isBone||box.isSkinnedMesh||box.isInstancedMesh)throw new Error("wrong type tag");
   tex.dispose();
-  ctx.state.set({status:"ready"});
+  ctx.state.set((previous)=>({status:previous.status==="boot"?"ready":"wrong"}));
  }
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{
   if(!ctx.input.justPressed("go")||!ctx.input.justPressed("confirm"))throw new Error("keys");

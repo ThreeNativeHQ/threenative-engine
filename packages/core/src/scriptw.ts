@@ -122,6 +122,7 @@ class Input {
 }
 export type SceneFrame = (ctx: ICtx, dt: number) => void;
 class Startup {
+  compileSettled = false;
   readonly warmup?: { status: "complete" | "incomplete" | "unavailable" };
   useDomCover(): boolean {
     return false;
@@ -135,6 +136,7 @@ class Startup {
     return this.ready;
   }
   presented(): void {
+    this.compileSettled = true;
     if (this.progress === 1) return;
     this.progress = 1;
     this.complete?.();

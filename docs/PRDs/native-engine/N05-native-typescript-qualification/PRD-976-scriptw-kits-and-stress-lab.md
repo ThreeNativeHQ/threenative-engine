@@ -156,6 +156,10 @@ The initial run identified shared character bindings. GroundSnap accounted for 2
 
 All three Linux player tests passed, including an independent moving head bone, an unchanged source rig and a crossfade. The player stages single-clip transitions only. Stride retiming, weighted blends and scheduling remain unqualified. Four desktop tests and the root type check passed. One TSL test failed to link against the UI build's image decoder. Both TSL tests passed with the intended core-only archives.
 
+**Second full matrix.** The same 38 sources linked Farming and Platformer (2/38). Targeted follow-ups also linked Arena Fighter, Minimal, Platform Fighter and Rhythm. Each of those four passed binary and public-resource inspection and reached the same auto-exposure refusal before presentation. The targeted runs used staged compiler changes, including incremental builds for Arena Fighter and Minimal. A fresh matrix is required for a combined count.
+
+**Shared kit support.** Native Rapier sensor pairs now feed the shared Area3D implementation. A moving capsule produced one entry and one exit. A seed-42 input fixture exercised the shared random stream, rounded geometry and functional state updates. The HDR test sampled a texture by screen coordinate with a frame-group uniform and read the expected float pixel. These fixtures do not establish parity for the real scenes.
+
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 

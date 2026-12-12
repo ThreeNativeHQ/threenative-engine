@@ -4,8 +4,8 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const functions = "div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
 const methods = "dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "rg zy x y z w xy xz yz xyz rgb r g b a";
 
@@ -122,6 +122,7 @@ export class TslNode {
   setup(builder:NodeBuilder):TslNode { throw new Error("TN_NATIVE_TEMPNODE_SETUP"); }
   updateBefore(frame:NodeFrame):undefined { throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE"); }
   dispose():void { this.id = -1; const index = customNodes.indexOf(this); if (index >= 0) customNodes.splice(index,1); }
+  setGroup(group:TslNode):this { tslCall("setGroup", this.nodeId, [group]); return this; }
   get(name:string):TslNode { return tslCall("struct:get", this.nodeId, [name]); }
   ${map(methods, n => `${n}(...args:TslArg[]):TslNode { return tslCall("${n}", this.nodeId, args); }`)}
   ${map(swizzles, n => `get ${n}():TslNode { return tslCall("swizzle:${n}", this.nodeId, []); }`)}
@@ -212,7 +213,7 @@ export function mrt(slots:ISceneMrt):ISceneMrt {
   if (slots.output !== output || slots.normal !== normalView) throw new Error("TN_NATIVE_MRT_UNSUPPORTED");
   return slots;
 }
-class TslPass {
+export class PassNode {
   private slots:ISceneMrt | null = null;
   constructor(readonly scene:Scene, readonly camera:Camera) {}
   setMRT(layout:ISceneMrt):void { this.slots = layout; }
@@ -223,7 +224,7 @@ class TslPass {
     return tslCall("texture", 0, []);
   }
 }
-export function pass(scene:Scene, camera:Camera):TslPass { return new TslPass(scene, camera); }
+export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(scene, camera); }
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.
 export function context():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_CONTEXT"); }
 export function velocity():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); }
