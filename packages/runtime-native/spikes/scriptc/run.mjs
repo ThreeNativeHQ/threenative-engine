@@ -18,7 +18,7 @@
 // --fast turns on the generator's numbered calls and leased Object3D transforms.
 import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -62,14 +62,17 @@ function generate(out,entry,fast,{churn,paths,link}) {
   const template = tsl || player ? join(out, "tsl-parts.ts") : join(here, "parts.ts");
   const setters = Array.from({length:16}, (_, i) =>
     `if (level === ${i}) set(this.handle, "mipmaps.${i}.data");`).join("\n        else ");
-  writeFileSync(parts, readFileSync(template, "utf8").replace("/* mip level setters */", setters));
+  const hooks = churn || player;
+  const source = readFileSync(template, "utf8").replace("/* mip level setters */", setters);
+  // Standalone shaders have no callback storage or automatic mesh batching.
+  writeFileSync(parts, hooks ? source : source.replace(/get __hasRenderHook\(\): boolean \{[^}]*\}/u, ""));
   const absolute = {
     ...config,
     link,
     catalog: scriptwCatalog(out, three),
     engine: { ...config.engine, header: join(include, "threenative/abi/tn_abi.h"), numbered: fast },
     memory: fast ? config.memory : {},
-    ...(churn || player ? { callbacks: ["onBeforeRender"], flush: ["Object3D.updateMatrixWorld"] } : {}),
+    ...(hooks ? { callbacks: ["onBeforeRender"], flush: ["Object3D.updateMatrixWorld"] } : {}),
     support: join(out, "support.ts"),
     parts,
     ffi: join(out, "engine.ffi.json"),
@@ -98,6 +101,10 @@ async function buildScriptw(fast, churn) {
     libraries: [join(gen, "libengine.a"), ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`))],
     system_libraries: ["stdc++", "m", "pthread"],
   };
+  // Full desktop material bindings can decode streamed mips. Core-only archives omit that API.
+  if (!player && existsSync(join(libs, "libtn_engine_gltf.a"))) {
+    ffi.libraries.push(...["libtn_engine_gltf.a", "libtn_engine_basisu.a", "libwebp-build/libwebp.a", "libwebp-build/libsharpyuv.a"].map(name => join(libs, name)));
+  }
   const game = player ? (await import("./player.mjs")).playerEntry(out, player, ffi, frames,hud) : null;
   if (tsl || player) (await import("./tsl.mjs")).addTsl(out, ffi, tsl ?? player);
   const canvas = args.includes("--canvas") ? buildCanvas(runtimeNative, gen, ffi) : [];
