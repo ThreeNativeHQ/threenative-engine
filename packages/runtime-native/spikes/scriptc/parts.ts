@@ -74,6 +74,17 @@ class Object3D {
       | null
       | undefined;
   } = {};
+  // The engine clones the subtree natively. Mirror the copy's children, or a traversal (and
+  // every count or pose read through it) sees a childless copy of a built model.
+  clone(recursive?: boolean): this {
+    pushBool(recursive);
+    invoke(this.handle, "clone", 1);
+    const answer = resultObject();
+    if (answer === 0) throw new Error("Object3D.clone answered nothing");
+    const copy = this.around(handleOf(answer)) as this;
+    if (recursive !== false) copy.readModelChildren();
+    return copy;
+  }
   // Native GLB objects already have parents. Mirror the edges without re-adding them.
   readModelChildren(): void {
     get(this.handle, "children");

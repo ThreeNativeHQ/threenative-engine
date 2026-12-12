@@ -104,6 +104,16 @@ it("snapshots an Object3D entity with the transform fields V8's engine autoField
   ]);
 });
 
+it("mirrors the children of a natively cloned Object3D", () => {
+  // Collectathon clones each walker model: without the mirror a traversal saw 236 of V8's 440 nodes.
+  const parts = readFileSync(resolve(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");
+  const object3d = parts.slice(parts.indexOf("class Object3D {"));
+  const clone = object3d.slice(object3d.indexOf("clone(recursive?: boolean): this {"));
+  expect(clone.slice(0, clone.indexOf("\n  }\n"))).toMatch(
+    /invoke\(this\.handle, "clone", 1\)[\s\S]*if \(recursive !== false\) copy\.readModelChildren\(\);/,
+  );
+});
+
 it("finds the native start in a kit whose plugin hooks run before it", async () => {
   // @ts-expect-error The spike generator has no declarations.
   const { nativeStart } = await import("../spikes/scriptc/player.mjs");
@@ -204,6 +214,33 @@ it("keeps the start marker the HUD package stages around in a kit with plugin ho
     expect(core).toContain("for(const plugin of game.config.hooks)");
     // player.mjs inserts the web HUD's ready intent before exactly this line.
     expect(core).toContain("\n  ctx.goto(game.start);");
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+it("stages a partial record built by Object.fromEntries as a keyed table, so an absent key reads undefined", () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-kit-"));
+  try {
+    nativeKit(
+      out,
+      resolve("packages/create-threenative/templates/shooter/src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    const surface = readFileSync(join(out, "kit/src/render/surface.ts"), "utf8");
+    // Scriptw gives Partial<Record<Surface, Texture>> a slot per key and aborts converting a map with fewer keys.
+    expect(surface).toContain("let normals: { [key: string]: Texture | undefined } = {};");
+    expect(surface).toContain("const NORMALS: Partial<Record<Surface, string>> = {");
+    // Scriptw asserts a downcast, so a traversal tests the class before it treats a child as a mesh.
+    for (const name of ["Breakables", "Target", "Enemy", "Rifle"]) {
+      const entity = readFileSync(join(out, `kit/src/entities/${name}.ts`), "utf8");
+      expect(entity).not.toMatch(/= \w+ as Mesh;/);
+    }
+    const target = readFileSync(join(out, "kit/src/entities/Target.ts"), "utf8");
+    expect(target).toContain(
+      "const mesh = object;\n      if (mesh instanceof Mesh) mesh.castShadow = false;",
+    );
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
