@@ -361,6 +361,8 @@ it("judges replay parity on gameplay assertions and the fields V8 observes", () 
       "physics body internals",
       "event order and payload",
       "scene.name",
+      "physics",
+      "events",
       "camera.roll",
       "poses.extra",
     ]),

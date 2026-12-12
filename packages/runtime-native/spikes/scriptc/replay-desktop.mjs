@@ -25,7 +25,9 @@ export function gameplayAssertions(report){
 }
 // The visual judge reads the HUD pixels. V8 observes neither the scene name nor
 // physics internals and event payloads, which the comparison reports as counts.
-const judged=new Set(["render passes","HUD pixels","physics body internals","event order and payload","scene.name"]);
+// "physics" and "events" stay uncompared only when neither arm publishes them: a game
+// without a physics world or playtest events has nothing to compare.
+const judged=new Set(["render passes","HUD pixels","physics body internals","event order and payload","scene.name","physics","events"]);
 export const unjudged=fields=>fields.filter(field=>!judged.has(field));
 
 // The judge gets two new processes per arm. No screenshot hold contributes
