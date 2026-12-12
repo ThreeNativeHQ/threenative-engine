@@ -1,0 +1,117 @@
+import {stageStress} from "./stress.mjs";
+import {readFileSync,writeFileSync,existsSync} from "node:fs";
+import {join} from "node:path";
+import ts from "typescript";
+function stageTimers(out,core,source){
+  const schedule=source("schedule").replace(/export type ScheduleHandle[\s\S]*?export interface ITweenOptions/,`
+    export interface ScheduleHandle { cancel():void; }
+    export interface ITweenOptions`)
+    .replace(/function createHandle[\s\S]*?export class Scheduler/,"export class Scheduler")
+    .replaceAll("IScheduleEntry & { handle: ScheduleHandle }","IScheduleEntry")
+    .replace("handle: undefined as never,","").replaceAll("return entry.handle;","return {cancel:entry.cancel};")
+    .replace("let resolve!: () => void;", "")
+    .replace("let settled = false;", "let resolve: () => void;let settled = false;")
+    .replace("entry.handle = createHandle(entry.cancel, () => entry.active);","")
+    .replace(/tween<T extends object>\([\s\S]*?if \(duration === 0\)/,`
+    tween(target:Vector3|Euler, properties:{x?:number;y?:number;z?:number}, duration:number,options?:ITweenOptions):Promise<void>{
+      assertDelay(duration,"duration");
+      const ease=options?.ease;
+      const x=target.x,y=target.y,z=target.z;
+      const tx=properties.x,ty=properties.y,tz=properties.z;
+      if((tx!==undefined&&(!Number.isFinite(x)||!Number.isFinite(tx)))||
+         (ty!==undefined&&(!Number.isFinite(y)||!Number.isFinite(ty)))||
+         (tz!==undefined&&(!Number.isFinite(z)||!Number.isFinite(tz))))throw new TypeError("Tween needs finite coordinates.");
+      const apply=(weight:number)=>{
+       if(tx!==undefined)target.x=weight===1?tx:x+(tx-x)*weight;
+       if(ty!==undefined)target.y=weight===1?ty:y+(ty-y)*weight;
+       if(tz!==undefined)target.z=weight===1?tz:z+(tz-z)*weight;
+      };
+      if (duration===0)`)
+    .replaceAll('for (const { end, key } of values) (target as Record<string, unknown>)[key] = end;','apply(1);')
+    .replace(/for \(const \{ end, key, start \} of values\) \{[\s\S]*?\n {6}}/,"apply(easedProgress);");
+  writeFileSync(join(out,"scheduler.ts"),`import {Vector3,Euler} from "three";\n${schedule}`);
+  writeFileSync(core,`import {Scheduler,type ITweenOptions} from "./scheduler.js";\n${readFileSync(core,"utf8")
+  .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
+      readonly scheduler=new Scheduler();
+      every(fn:(dt:number)=>void){return this.scheduler.every(fn);}
+      after(delay:number,fn:()=>void){return this.scheduler.after(delay,fn);}
+      tween(target:Vector3|import("three").Euler,to:{x?:number;y?:number;z?:number},seconds:number,opts?:ITweenOptions){return this.scheduler.tween(target,to,seconds,opts);}
+`)
+  .replace("this.ctx?.renderCallbacks.clear();","this.ctx?.scheduler.clear();this.ctx?.renderCallbacks.clear();")
+  .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")
+  .replace("active.frame = active.enter(ctx);","ctx.scheduler.tick(0);active.frame = active.enter(ctx);")}`
+  );
+}
+export function stageControls(out,packages,core,context,timers=false){
+  const source=name=>readFileSync(join(packages,`core/src/${name}.ts`),"utf8");
+  const adaptive=existsSync(join(out,"kit/src/render/adaptiveQuality.ts"));
+  if(timers||adaptive)stageTimers(out,core,source);
+  if(!adaptive)return;
+  const parse=name=>ts.createSourceFile(`${name}.ts`,source(name),ts.ScriptTarget.Latest,true);
+  const random=parse("random").statements.find(s=>s.name?.text==="createRandom");
+  const draw=random.body.statements.find(s=>s.declarationList?.declarations[0].name.text==="random");
+  const randomGenerator=`function trackedRandom(seed?:number) {
+    ${random.body.statements.slice(0,random.body.statements.indexOf(draw)).map(s=>s.getText()).join("\n")}
+    return {draw:${draw.declarationList.declarations[0].initializer.expression.getText()},
+      state:()=>{if(!deterministic)throw new Error("state is unavailable on an unseeded random.");return state;}};
+  }`;
+  const input=parse("input");
+  const names=["IInputBindingDescription","IDescribeBindingsOptions","IInputAction","KEY_LABELS","KEY_PREFIXES","MOUSE_LABELS","PAD_LABELS","PAD_SHARED","AXIS_LABELS","keyLabel","keyLabels","describeAction"];
+  const controls=input.statements.filter(s=>names.includes(s.name?.text??s.declarationList?.declarations[0].name.text)).map(s=>s.getText()).join("\n");
+  const describe=input.statements.find(s=>s.name?.text==="InputMap").members.find(s=>s.name?.getText()==="describeBindings").getText()
+    .replace("this.#bindingNames","this.descriptions.map(a=>a.name)")
+    .replace("Object.hasOwn(this.#bindings, action) ? this.#bindings[action] : undefined","this.descriptions.find(a=>a.name===action)?.binding");
+  writeFileSync(context,`${controls}\n${readFileSync(context,"utf8")
+    .replace("bind(actions: IAction[]): void {",`private descriptions: IAction[]=[];\n${describe}\n bind(actions: IAction[]): void {this.descriptions=actions;`)}`);
+  const one=source("animation-blend").split("function cross(")[0];
+  const target=source("target-fps").replace('from "./platform.js"','from "@threenative/core"');
+  const standard=source("render/rough-diffuse").split("export function useRoughDiffuse(")[1]
+    .replace("installRoughDiffuse();","")
+    .replace("const material = (object as Partial<Mesh>).material;","if(!(object instanceof Mesh))return;const material=object.material;")
+    .replace("!isStandard(each)","!(each instanceof MeshStandardMaterial || each instanceof MeshStandardNodeMaterial || each instanceof MeshPhysicalMaterial || each instanceof MeshPhysicalNodeMaterial)");
+  writeFileSync(join(out,"extras.ts"),[one,target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
+  const budget=source("frame-budget");
+  const period=budget.match(/const DEFAULT_REPORT_EVERY = (\d+);/)[1];
+  const round=budget.match(/function round\(value: number\): number \{[^}]*\}/)[0];
+  let text=readFileSync(core,"utf8");
+  text=`${randomGenerator}\nexport * from "./extras.js";
+export type {IInputBindingDescription} from "./context.js";
+${text
+  .replaceAll("readonly random: () => number;","readonly random: () => number;readonly randomState:()=>number;")
+  .replace("this.random = createRandom(config.seed);","const tracked=trackedRandom(config.seed);this.random=tracked.draw;this.randomState=tracked.state;")
+  .replace("this.random = game.random;","this.random = game.random;this.randomState=game.randomState;")
+  .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
+      raycastMany(ray:{origin:Vector3;direction:Vector3;far:number;targets:import("three").Mesh[]}){
+        let best:{distance:number}|undefined;
+        for(const target of ray.targets){
+          const hit=this.raycast({origin:ray.origin,direction:ray.direction,far:ray.far,targets:target});
+          if(hit!==undefined && (best===undefined||hit.distance<best.distance))best=hit;
+        }
+        return best;
+      }`)
+  .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","active.render();")
+  .replace("class Scene {", "class Scene { applicationPaused(_ctx:ICtx):void{} applicationResumed(_ctx:ICtx):void{}")
+  .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:import("./kit/src/render/adaptiveQuality.js").IQualityWindow)=>void};`)
+  .replace("  const dt = 1 / 60;",`  const dt = 1 / 60;
+  const frameMs:number[]=[]; const intervals:number[]=[];
+  let window=0; let prior=0;
+  ${round}
+  const reportEvery=${period};`)
+  .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
+  .replace("ctx.startup.presented();",`ctx.startup.presented();
+  if(game.config.frameBudget){
+    const endTime=playerClock();
+    if(prior>0)intervals.push((startTime-prior)*1000);
+    prior=startTime;
+    frameMs.push((endTime-startTime)*1000);
+    if(frameMs.length===reportEvery){
+       const mean=round(intervals.reduce((n,x)=>n+x,0)/intervals.length);
+       const rank=(samples:number[])=>round(samples[Math.ceil(0.95*samples.length)-1]??0);
+       frameMs.sort((a,b)=>a-b); intervals.sort((a,b)=>a-b);
+       game.config.frameBudget.onWindow({window:++window,frames:reportEvery,fps:mean===0?0:round(1000/mean),presented:{p95:rank(intervals)},frame:{p95:rank(frameMs)}});
+       frameMs.length=0;intervals.length=0;
+    }
+  }`)}`;
+  writeFileSync(core,text);
+  if(existsSync(join(out,"kit/src/scenes/Stress.ts")))stageStress(out,core,source);
+}

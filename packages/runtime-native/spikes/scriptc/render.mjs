@@ -1,0 +1,124 @@
+// Linux headless renderer, configured with -DTN_ENGINE_ONLY=ON. The player already links core.
+import { execFileSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const runtime = fileURLToPath(new URL("../../", import.meta.url));
+
+export function buildRenderer(out, hud=false, audio=false) {
+  const libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
+  const root = join(runtime, "third_party/dawn");
+  const sdl = join(runtime,"third_party/sdl3");
+  const version = readdirSync(sdl).filter(name=>name.startsWith("SDL3-"));
+  if (version.length !== 1) throw new Error("Expected the pinned Linux SDL dependency");
+  const dawn = readdirSync(root).filter((name) => /^Dawn-.*-ubuntu-.*-Release$/.test(name));
+  if (dawn.length !== 1) throw new Error("Expected the pinned Linux Dawn dependency");
+  const object = join(out, "render.o");
+  const glue = join(out, hud ? "librender-ui.a" : "librender.a");
+  const flags = [
+    "-std=c++20",
+    "-DNDEBUG",
+    "-DMYSTRAL_WEBGPU_DAWN",
+    "-O2",
+    "-I",
+    join(runtime, "src"),
+    "-I",
+    join(runtime, "include"),
+    "-isystem",
+    join(root, dawn[0], "include"),
+    "-isystem", join(sdl,version[0],"include"),
+    "-c",
+  ];
+  const input = join(out,"input.o");
+  execFileSync("clang++",[...flags,join(runtime,"src/platform/input.cpp"),"-o",input]);
+  const objects = [object,input];
+  const extra = [];
+  const sound=[];
+  if(audio){
+    for(const source of ["src/audio/audio_context.cpp","spikes/scriptc/audio.cpp","src/audio/vorbis_impl.c"]){
+      const object=join(out,source.split("/").at(-1)+".o");
+      if(source.endsWith(".cpp"))execFileSync("clang++",[...flags,join(runtime,source),"-o",object]);
+      else execFileSync("clang",["-O2","-I",join(runtime,"third_party/stb"),"-c",join(runtime,source),"-o",object]);
+      objects.push(object);
+    }
+    const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
+    fn("playerAudioDecode",["bytes"],"u32");
+    fn("playerAudioBus",[],"u32");
+    fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool","f64","bool","f64","f64"],"u32");
+    fn("playerAudioTime",[],"f64");
+    fn("playerAudioDuration",["u32"],"f64");
+    fn("playerAudioTarget",["u32","f64","f64","f64"]);
+    fn("playerAudioPosition",["u32","f64","f64","f64"]);
+    fn("playerAudioListener",Array(9).fill("f64"));
+    fn("playerAudioLevel",["u32","f64","f64"]);
+    fn("playerAudioGain",["u32","f64","f64"]);
+    fn("playerAudioCompress",["u32",...Array(5).fill("f64")]);
+    fn("playerAudioCount",["u32","u32"],"u32");
+    fn("playerAudioHold",["u32","bool"]);
+    fn("playerAudioStop",["u32","u32"],"bool");
+    fn("playerAudioRate",["u32","f64"]);
+    fn("playerAudioDispose",["u32"]);
+    fn("playerAudioPaused",["bool"]);
+    fn("playerAudioClose",[]);
+  }
+  if (hud) {
+    flags.push("-DTN_SCRIPTW_HUD", "-DTN_ENABLE_CSS_UI=1");
+    const overlay = join(out,"overlay.o");
+    execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
+    objects.push(overlay);
+    extra.push(join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a"));
+  }
+  execFileSync("clang++", [...flags,join(runtime,"src/engine/player/scriptw_render.cpp"),"-o",object]);
+  execFileSync("ar", ["rcs", glue, ...objects]);
+  return {
+    functions: [
+      ...sound,
+      { name:"playerLiveKeys",symbol:"playerLiveKeys",params:["bool","mutable-bytes"],returns:"i32" },
+      { name:"playerGpuStorageRead", symbol:"playerGpuStorageRead", params:["f64"], returns:"pointer" },
+      { name:"playerGpuStoragePoll", symbol:"playerGpuStoragePoll", params:["pointer","mutable-bytes"], returns:"i32" },
+      { name:"playerGpuStorageDrop", symbol:"playerGpuStorageDrop", params:["pointer"], returns:"void" },
+      { name:"playerGpuStorageRelease", symbol:"playerGpuStorageRelease", params:["f64"], returns:"void" },
+      { name:"playerComputeBatch", symbol:"playerComputeBatch", params:["bytes"], returns:"u32" },
+      { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
+      {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes","bytes"],returns:"f64"},
+      {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
+      {name:"playerOutput",symbol:"playerOutput",params:["f64","f64","f64"],returns:"u32"},
+      {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},
+      {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},
+      {name:"playerReadTarget",symbol:"playerReadTarget",params:["f64","u32","u32","u32","u32","mutable-bytes"],returns:"u32"},
+      {name:"playerVirtualShadow",symbol:"playerVirtualShadow",params:["f64","f64","bytes"],returns:"u32"},
+      {name:"playerRecordWorld",symbol:"playerRecordWorld",params:["f64"],returns:"u32"},
+      {name:"playerWorldCounter",symbol:"playerWorldCounter",params:["u32"],returns:"f64"},
+      {name:"playerDecodeImage",symbol:"playerDecodeImage",params:["f64","bytes"],returns:"u32"},
+      { name: "playerAdapter", symbol: "playerAdapter", params: [], returns: "u32" },
+      { name: "playerAdapterField", symbol: "playerAdapterField", params: ["u32","mutable-bytes"], returns: "i32" },
+      { name: "playerShadows", symbol: "playerShadows", params: ["u32", "u32"], returns: "u32" },
+      { name: "playerCompile", symbol: "playerCompile", params: ["f64", "f64"], returns: "u32" },
+      { name: "playerCompileIn", symbol: "playerCompileIn", params: ["f64", "f64", "f64"], returns: "u32" },
+      { name: "playerSurfaceHeight", symbol: "playerSurfaceHeight", params: [], returns: "u32" },
+      { name: "playerBeginFrame", symbol: "playerBeginFrame", params: ["u32"], returns: "u32" },
+      { name: "playerPresent", symbol: "playerPresent", params: [], returns: "u32" },
+      { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
+      { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
+    ],
+    libraries: [
+      glue, ...extra,
+      ...[
+        "engine_renderer",
+        "host_services",
+        "engine_graph",
+        "engine_probes",
+        "engine_assets",
+        "engine_gltf",
+        "engine_meshopt",
+        "engine_basisu",
+      ].map((name) => join(libs, `libtn_${name}.a`)),
+      join(libs,"libwebp-build/libwebp.a"),
+      join(libs,"libwebp-build/libsharpyuv.a"),
+      join(libs, "sdl3-build/libSDL3.a"),
+      join(root, dawn[0], "lib64/libwebgpu_dawn.a"),
+    ],
+    system_libraries: ["dl", "pthread", "stdc++", "m"],
+  };
+}

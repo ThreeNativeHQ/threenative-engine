@@ -1,0 +1,126 @@
+// Linux diagnostic package. The native CSS host gets only the active styles,
+// while the authored HUD and game share the Scriptw executable.
+import {execFileSync} from "node:child_process";
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {dirname,join,relative,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import ts from "typescript";
+import {tsImport} from "tsx/esm/api";
+
+function linkEntries(source, destination) {
+  for (const name of readdirSync(source)) {
+    if (!name.startsWith(".")) symlinkSync(join(source,name),join(destination,name));
+  }
+}
+
+export async function packageHud(sourceGame) {
+  const root=resolve(sourceGame,"../..");
+  const {loadConfig}=await tsImport("../../../create-threenative/src/config.ts",import.meta.url);
+  // loadConfig generates an ESM file beside the config. Keep the original
+  // scaffold read-only while preserving its relative imports.
+  const mirror=mkdtempSync(join(tmpdir(),"tn-scriptw-config-"));
+  let config;
+  try {
+    linkEntries(root,mirror);
+    config=await loadConfig(mirror);
+  } finally {
+    rmSync(mirror,{recursive:true,force:true});
+  }
+  if(config.ui.renderer==="native"){
+    // A configured native game can still have a separate UI. Do not omit it.
+    if(existsSync(join(root,"src/ui"))){
+      if(!existsSync(join(root,"src/ui/GameUi.tsx"))||!existsSync(join(root,"src/ui/Hud.tsx")))
+        throw new Error("TN_HUD_UNSUPPORTED separate native UI");
+      const {stageHud}=await import("./hud.mjs");
+      // V8 loads no web view for a native renderer, so its UI never announces ready.
+      return (out,game)=>({...stageHud(out,game,true),web:false});
+    }
+    return undefined;
+  }
+  const {stageHud}=await import("./hud.mjs");
+  return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))),web:true});
+}
+
+// The V8 desktop package reads the cook's output (meshopt, quantized, flattened), never the
+// authored files, so a measured skinned box differs between the two. Stage the same cooked
+// bytes under their source names. The scaffold stays read-only.
+export async function stageCookedAssets(root,cook,target){
+  if(!existsSync(join(root,"assets")))return;
+  mkdirSync(cook);
+  for(const name of ["assets","public","threenative.config.ts"])
+    if(existsSync(join(root,name)))cpSync(join(root,name),join(cook,name),{recursive:true});
+  const {cookNativeEngineAssets}=await import("../../scripts/bundle-native-engine.mjs");
+  await cookNativeEngineAssets({project:cook,outfile:join(cook,"bundle","game.js")});
+  const output=join(cook,"public");
+  const {entries}=JSON.parse(readFileSync(join(output,"assets.manifest.json"),"utf8"));
+  const stage=(from,to)=>{
+    if(relative(target,to).startsWith(".."))throw new Error(`TN_SCRIPTW_ASSET_ESCAPES: ${from}`);
+    mkdirSync(dirname(to),{recursive:true});
+    cpSync(join(output,from),to);
+  };
+  for(const [name,entry] of Object.entries(entries)){
+    stage(entry.output,join(target,name));
+    // A model names its shared images relative to its cooked file; keep that path beside its source name.
+    for(const image of entry.sharedImages??[])
+      stage(image.output,join(target,dirname(name),relative(dirname(entry.output),image.output)));
+  }
+}
+
+export async function packagePlayer(out, sourceGame, binary, hud) {
+  const root=resolve(sourceGame,"../..");
+  const work=mkdtempSync(join(out,"styles-"));
+  const target=join(out,"linux");
+  try {
+    mkdirSync(target);
+    if(hud){
+      const {buildUi,extractUiStylesheets}=await tsImport("../../../create-threenative/src/build.ts",import.meta.url);
+      for(const dir of ["assets","public"])if(existsSync(join(root,dir)))symlinkSync(join(root,dir),join(work,dir));
+      for(const path of ["src","index.html","vite.config.ts","threenative.config.ts","tailwind.config.ts","package.json"])
+        cpSync(join(root,path),join(work,path),{recursive:true});
+      // This workspace example installs the kits' UI and Vite dependencies.
+      // Keep Vite's .vite-temp in scratch even for installed projects.
+      const installed=join(root,"node_modules");
+      const workspace=fileURLToPath(new URL("../../../../examples/abyss-framework/node_modules",import.meta.url));
+      const modules=join(work,"node_modules");
+      mkdirSync(modules);
+      linkEntries(existsSync(installed) ? installed : workspace,modules);
+      const sheet=join(work,"src/style.css");
+      // Tailwind scans comments too. Give it a comment-free copy of the UI
+      // without changing the code Vite builds or the incoming project.
+      const dir=join(work,"src/ui");
+      const printer=ts.createPrinter({removeComments:true});
+      const candidates=readdirSync(dir,{recursive:true}).filter(name=>/\.tsx?$/u.test(name)).map(name=>{
+        const file=join(dir,name);
+        return printer.printFile(ts.createSourceFile(file,readFileSync(file,"utf8"),ts.ScriptTarget.Latest));
+      });
+      writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
+      const style=readFileSync(sheet,"utf8")
+        .replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
+        .replace('@source "./";',"");
+      writeFileSync(sheet,style);
+      const ui=await buildUi(work,{ui:{renderer:"native-css"}});
+      const styles=join(work,"ui-css");
+      await extractUiStylesheets(ui,styles,work,"scriptw");
+      cpSync(styles,join(target,"ui"),{recursive:true});
+    }
+    if (existsSync(join(root,"public"))) cpSync(join(root,"public"),join(target,"public"),{recursive:true});
+    await stageCookedAssets(root,join(work,"cook"),join(target,"assets"));
+    const player=join(target,"tn-scriptw-player");
+    cpSync(binary,player);
+    const inspect=fileURLToPath(new URL("../../scripts/inspect-js-free.mjs",import.meta.url));
+    execFileSync(process.execPath,[inspect,"--binary",player,"--resources",target],{stdio:"inherit"});
+    const launcher=join(target,"play");
+    writeFileSync(launcher,`#!/bin/sh
+set -eu
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export TN_SCRIPTW_WINDOW="${"${TN_SCRIPTW_WINDOW:-1920x1080}"}"
+${hud ? 'export TN_SCRIPTW_UI="$dir/ui"' : "unset TN_SCRIPTW_UI"}
+export TN_PLAYER_ASSETS="$dir/assets"
+exec "$dir/tn-scriptw-player"
+`,{mode:0o755});
+    return launcher;
+  } finally {
+    rmSync(work,{recursive:true,force:true});
+  }
+}

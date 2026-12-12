@@ -285,6 +285,19 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     // its scale: the member alias, written whole with a Vector2 (three's setValues assigns it).
     materialMapSlot(b, "normalMap");
     fixedMember(b, "normalScale", memberAliasMethod(&Material::normalScale, "Vector2"));
+    // Scriptw's live Vector2 reads and writes each component through the owner.
+    for (bool x : {true, false}) {
+        const char* path = x ? "normalScale.x" : "normalScale.y";
+        b.getters[path] = [x](void* self) {
+            const auto& scale = as<Material>(self)->normalScale;
+            return Value::of(x ? scale.x : scale.y);
+        };
+        b.setters[path] = [x](void* self, const Value& value) {
+            auto& material = *as<Material>(self);
+            (x ? material.normalScale.x : material.normalScale.y) = number(value);
+            material.needsUpdate();
+        };
+    }
     b.setters["normalScale"] = [](void* self, const Value& v, Store& store) {
         as<Material>(self)->normalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();
@@ -429,6 +442,22 @@ void registerAmbientLight(ClassBinding& b) {
     registerLightBase(b);
 }
 
+template <typename Size>
+void shadowMapSize(ClassBinding& b, const std::string& prefix, Size sizeOf) {
+    for (const char* axis : {"x", "y", "width", "height"}) {
+        const bool first = axis[0] == 'x' || axis[0] == 'w';
+        const std::string path = prefix + axis;
+        b.getters[path] = [first, sizeOf](void* self) {
+            const Vector2& size = sizeOf(self);
+            return Value::of(first ? size.x : size.y);
+        };
+        b.setters[path] = [first, sizeOf](void* self, const Value& v) {
+            Vector2& size = sizeOf(self);
+            (first ? size.x : size.y) = tn::binding::number(v);
+        };
+    }
+}
+
 // `light.shadow` by path: its numbers, the map size and the shadow camera's own numbers, which the
 // renderer re-projects every frame it draws the map (the spot camera's fov, aspect and far are
 // SpotLightShadow.updateMatrices' to set, so only near and far are bound there).
@@ -447,18 +476,7 @@ void shadowBindings(ClassBinding& b, const char* shadowClass, std::vector<const 
              {"bias", &LightShadow::bias}, {"normalBias", &LightShadow::normalBias}, {"radius", &LightShadow::radius},
              {"intensity", &LightShadow::intensity}, {"focus", &LightShadow::focus}})
         number(std::string("shadow.") + name, field);
-    for (const char* axis : {"x", "y", "width", "height"}) {
-        const bool first = axis[0] == 'x' || axis[0] == 'w';
-        const std::string path = std::string("shadow.mapSize.") + axis;
-        b.getters[path] = [first](void* self) {
-            const Vector2& size = as<L>(self)->shadow.mapSize;
-            return Value::of(first ? size.x : size.y);
-        };
-        b.setters[path] = [first](void* self, const Value& v) {
-            Vector2& size = as<L>(self)->shadow.mapSize;
-            (first ? size.x : size.y) = tn::binding::number(v);
-        };
-    }
+    shadowMapSize(b, "shadow.mapSize.", [](void* self) -> Vector2& { return as<L>(self)->shadow.mapSize; });
     for (std::size_t i = 0; i < cameraNames.size(); ++i) {
         const std::string path = std::string("shadow.camera.") + cameraNames[i];
         double C::*field = cameraFields[i];
@@ -663,6 +681,7 @@ void registerLightShadow(ClassBinding& b, bool spot) {
         b.getters[name] = [field](void* self) { return Value::of(as<LightShadow>(self)->*field); };
         b.setters[name] = [field](void* self, const Value& v) { as<LightShadow>(self)->*field = number(v); };
     }
+    shadowMapSize(b, "mapSize.", [](void* self) -> Vector2& { return as<LightShadow>(self)->mapSize; });
     fixedMember(b, "mapSize", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->mapSize, "Vector2");
     });
@@ -1062,6 +1081,9 @@ void registerMaterialBindings(Registry& classes) {
     }
 }
 
+// The opt-in host installs its canvas backend before the first ABI context.
+void (*registerHostCanvas)(Registry&) = nullptr;
+
 void registerTextureBindings(Registry& classes) {
     ClassBinding& source = classes["Source"];
     source.getters["version"] = [](void* self) { return Value::of(double(as<TextureSource>(self)->version)); };
@@ -1070,7 +1092,8 @@ void registerTextureBindings(Registry& classes) {
     };
     source.getters["dataReady"] = [](void* self) { return Value::of(as<TextureSource>(self)->dataReady); };
     source.setters["dataReady"] = [](void* self, const Value& v) { as<TextureSource>(self)->dataReady = flag(v); };
-    registerTextureClass(classes["Texture"], false, "Texture");
+    auto& baseTexture = classes["Texture"];
+    registerTextureClass(baseTexture, false, "Texture");
     registerTextureClass(classes["DataTexture"], true, "DataTexture");
     classes["DataTexture"].ctorTakesBytes = true;
     classes["DataTexture"].settersTakeBytes = {"image.data"};
@@ -1247,8 +1270,9 @@ void registerTextureBindings(Registry& classes) {
         uint16_t format = kTextureRGBAFormat;
         uint32_t count = 1, layers = 1;
         bool generateMipmaps = false;
-        if (a.size() > 2 && a[2].kind == Value::Kind::Record)
-            for (const auto& [key, value] : a[2].fields) {
+        const Value options = constructorOptions(a, 2);
+        if (options.kind == Value::Kind::Record)
+            for (const auto& [key, value] : options.fields) {
                 if (key == "minFilter" || key == "magFilter") {
                     // Only an array target keeps a mip chain, so the mip filters wait for `depth` below.
                     const auto filter = static_cast<uint16_t>(number(value));
@@ -1373,6 +1397,25 @@ void registerTextureBindings(Registry& classes) {
         for (std::size_t i = 3; i < a.size() && i - 3 < std::size(optional); ++i)
             if (a[i].kind == Value::Kind::Number) *optional[i - 3] = static_cast<uint16_t>(a[i].number);
         texture->needsUpdate();  // three's CanvasTexture sets needsUpdate in its constructor
+        return std::static_pointer_cast<void>(texture);
+    };
+    if (registerHostCanvas) registerHostCanvas(classes);
+    // The numbered consumer supplies all ten slots, including undefined defaults.
+    std::vector<Setter> sampler;
+    for (const char* field : {"mapping", "wrapS", "wrapT", "magFilter", "minFilter",
+                              "format", "type", "anisotropy", "colorSpace"})
+        sampler.push_back(baseTexture.setters.at(field));
+    baseTexture.ctor = [make = baseTexture.ctor, sampler](const Args& a, Store& store) {
+        if (a.size() != sampler.size() + 1) return make(a, store);
+        if (a[0].kind != Value::Kind::Undefined && a[0].kind != Value::Kind::Null &&
+            !(registerHostCanvas && a[0].kind == Value::Kind::Ref))
+            throw Unsupported{"Texture image needs an image host"};
+        auto texture = std::static_pointer_cast<Texture>(make(a, store));
+        for (std::size_t i = 0; i < sampler.size(); ++i)
+            if (a[i + 1].kind != Value::Kind::Undefined) sampler[i](texture.get(), a[i + 1], store);
+        // Initial sampler choices are not later writes to a live texture.
+        texture->setVersion(0);
+        texture->imageSource->version = 0;
         return std::static_pointer_cast<void>(texture);
     };
     // three's Data3DTexture(data, width, height, depth): RGBA texels, `depth` slices of width * height,

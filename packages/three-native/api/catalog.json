@@ -12,6 +12,7 @@
     "scene": 1,
     "shaderPackage": 1
   },
+  "hostClasses": ["HTMLCanvasElement", "OffscreenCanvas", "CanvasRenderingContext2D"],
   "entries": [
     {
       "name": "struct",
@@ -221,7 +222,32 @@
         "kind": "supported"
       },
       "extends": null,
-      "constructor": [],
+      "constructor": [
+        {
+          "name": "name",
+          "type": "string",
+          "optional": true,
+          "default": "''"
+        },
+        {
+          "name": "duration",
+          "type": "number",
+          "optional": true,
+          "default": "-1"
+        },
+        {
+          "name": "tracks",
+          "type": "Array<NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack>",
+          "optional": true,
+          "default": "[]"
+        },
+        {
+          "name": "blendMode",
+          "type": "number",
+          "optional": true,
+          "default": "NormalAnimationBlendMode"
+        }
+      ],
       "fields": [
         {
           "name": "blendMode",
@@ -2136,13 +2162,13 @@
         },
         {
           "name": "needsUpdate",
-          "type": "never",
-          "mutable": false,
+          "type": "boolean",
+          "mutable": true,
           "lifetime": "owned",
           "accessor": true,
+          "writeOnly": true,
           "status": {
-            "kind": "unsupported",
-            "diagnostic": "TN_NATIVE_UNSUPPORTED_SETTER_ONLY"
+            "kind": "supported"
           }
         },
         {
@@ -2955,13 +2981,13 @@
         },
         {
           "name": "attributes",
-          "type": "Attributes",
+          "type": "Record<string, BufferAttribute>",
           "mutable": true,
           "lifetime": "owned",
           "default": "{}",
           "status": {
-            "kind": "unsupported",
-            "diagnostic": "TN_NATIVE_UNSUPPORTED_ATTRIBUTE_MAP_TYPING"
+            "kind": "partial",
+            "gaps": ["native-not-bound"]
           }
         },
         {
@@ -3825,7 +3851,61 @@
         "kind": "supported"
       },
       "extends": "Texture",
-      "constructor": [],
+      "constructor": [
+        {
+          "name": "canvas",
+          "type": "HTMLCanvasElement | OffscreenCanvas",
+          "optional": false
+        },
+        {
+          "name": "mapping",
+          "type": "number",
+          "optional": true,
+          "default": "UVMapping"
+        },
+        {
+          "name": "wrapS",
+          "type": "Wrapping",
+          "optional": true,
+          "default": "ClampToEdgeWrapping"
+        },
+        {
+          "name": "wrapT",
+          "type": "Wrapping",
+          "optional": true,
+          "default": "ClampToEdgeWrapping"
+        },
+        {
+          "name": "magFilter",
+          "type": "MagnificationTextureFilter",
+          "optional": true,
+          "default": "LinearFilter"
+        },
+        {
+          "name": "minFilter",
+          "type": "MinificationTextureFilter",
+          "optional": true,
+          "default": "LinearMipmapLinearFilter"
+        },
+        {
+          "name": "format",
+          "type": "number",
+          "optional": true,
+          "default": "RGBAFormat"
+        },
+        {
+          "name": "type",
+          "type": "number",
+          "optional": true,
+          "default": "UnsignedByteType"
+        },
+        {
+          "name": "anisotropy",
+          "type": "number",
+          "optional": true,
+          "default": "1"
+        }
+      ],
       "fields": [],
       "methods": []
     },
@@ -9045,13 +9125,13 @@
         },
         {
           "name": "needsUpdate",
-          "type": "never",
-          "mutable": false,
+          "type": "boolean",
+          "mutable": true,
           "lifetime": "owned",
           "accessor": true,
+          "writeOnly": true,
           "status": {
-            "kind": "unsupported",
-            "diagnostic": "TN_NATIVE_UNSUPPORTED_SETTER_ONLY"
+            "kind": "supported"
           }
         },
         {
@@ -23192,8 +23272,80 @@
         "kind": "supported"
       },
       "extends": "EventDispatcher",
-      "constructor": [],
+      "constructor": [
+        {
+          "name": "image",
+          "type": "unknown",
+          "optional": true,
+          "default": "null"
+        },
+        {
+          "name": "mapping",
+          "type": "number",
+          "optional": true,
+          "default": "UVMapping"
+        },
+        {
+          "name": "wrapS",
+          "type": "Wrapping",
+          "optional": true,
+          "default": "ClampToEdgeWrapping"
+        },
+        {
+          "name": "wrapT",
+          "type": "Wrapping",
+          "optional": true,
+          "default": "ClampToEdgeWrapping"
+        },
+        {
+          "name": "magFilter",
+          "type": "MagnificationTextureFilter",
+          "optional": true,
+          "default": "LinearFilter"
+        },
+        {
+          "name": "minFilter",
+          "type": "MinificationTextureFilter",
+          "optional": true,
+          "default": "LinearMipmapLinearFilter"
+        },
+        {
+          "name": "format",
+          "type": "number",
+          "optional": true,
+          "default": "RGBAFormat"
+        },
+        {
+          "name": "type",
+          "type": "number",
+          "optional": true,
+          "default": "UnsignedByteType"
+        },
+        {
+          "name": "anisotropy",
+          "type": "number",
+          "optional": true,
+          "default": "1"
+        },
+        {
+          "name": "colorSpace",
+          "type": "string",
+          "optional": true,
+          "default": "NoColorSpace"
+        }
+      ],
       "fields": [
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "accessor": true,
+          "writeOnly": true,
+          "status": {
+            "kind": "supported"
+          }
+        },
         {
           "name": "colorSpace",
           "type": "string",
@@ -31680,6 +31832,17 @@
       "extends": null,
       "constructor": [],
       "fields": [
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "accessor": true,
+          "writeOnly": true,
+          "status": {
+            "kind": "supported"
+          }
+        },
         {
           "name": "dataReady",
           "type": "boolean",

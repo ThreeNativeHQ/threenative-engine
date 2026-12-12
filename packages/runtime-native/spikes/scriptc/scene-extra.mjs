@@ -1,0 +1,373 @@
+import {stageEdgeImports} from "./edges.mjs";
+import ts from "typescript";
+import {join, dirname} from "node:path";
+import {existsSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
+// Scriptw needs a single record layout for both stages. Preserve the callbacks,
+// eligibility checks and shader nodes even when the active preset uses neither.
+export function stageSceneExtras(file,edits) {
+  stageEdgeImports(file,edits);
+  const swap=(text,replacement)=>{
+    const start=file.text.indexOf(text);
+    if(start>=0) edits.push([start,start+text.length,replacement]);
+  };
+  // A heterogeneous native userData record cannot store game classes. Keep
+  // the original owner by object identity and release it with that instance.
+  for(const [type,member] of [["Enemy","hitbox"],["Target","plate"]]){
+    const key=type.toLowerCase();
+    const assign=`this.${member}.userData.${key} = this;`;
+    if(file.text.includes(assign)){
+      swap(`export class ${type} {`,`export const ${key}Owners=new Map<import("three").Object3D,${type}>();\nexport class ${type} {`);
+      swap(assign,`${key}Owners.set(this.${member},this);`);
+      swap("dispose(): void {",`dispose(): void {${key}Owners.delete(this.${member});`);
+    }
+    if(file.text.includes(`hit.object.userData.${key} as ${type} | undefined`)){
+      swap(`import { ${type} }`,`import { ${type}, ${key}Owners }`);
+      swap(`hit.object.userData.${key} as ${type} | undefined`,`${key}Owners.get(hit.object)`);
+    }
+  }
+  if(file.text.includes("hitMesh.userData.breakable = prop;")){
+    swap("export class BreakableField {",'export class BreakableField { private owners=new Map<import("three").Object3D,Prop>();');
+    swap("hitMesh.userData.breakable = prop;","this.owners.set(hitMesh,prop);");
+    swap("struck.userData.breakable as Prop | undefined","this.owners.get(struck)");
+    swap("dispose(): void {","dispose(): void {this.owners.clear();");
+  }
+  if(file.text.includes("type DecalMesh = Mesh<BufferGeometry, MeshBasicMaterial>"))
+    swap("new Mesh(this.#geometry, material.clone())","new Mesh<BufferGeometry,MeshBasicMaterial>(this.#geometry, material.clone())");
+  // The full-resolution environment is the source's native fallback.
+  if(file.text.includes("function environmentOf(sky: Texture)") && file.text.includes("sky.image as CanvasImageSource")){
+    const start=file.text.indexOf("if (typeof OffscreenCanvas");
+    const end=file.text.indexOf("return environment;",start);
+    if(start>=0 && end>=0)edits.push([start,end+"return environment;".length,"return sky;"]);
+  }
+  // Scriptw does not implement JS prototype replacement. Reject overrides
+  // before resolving the default shader-hook identity checks statically.
+  if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text)) {
+    const check=/\b\w+\.(onBeforeCompile|customProgramCacheKey) !== Material\.prototype\.\1\b/g;
+    if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text.replace(check,"")))
+      throw new Error("TN_SCRIPTW_CUSTOM_MATERIAL_HOOK "+file.fileName);
+    for(const m of file.text.matchAll(check)) edits.push([m.index,m.index+m[0].length,"false"]);
+  }
+  // Keep class identity through record iteration. Only named material
+  // members belong in the palette map, which also has factory functions.
+  if(file.text.includes("byMaterial.set(value as Material,")){
+    const palette=file.statements.flatMap(s=>s.declarationList?.declarations??[]).find(d=>d.name.getText()==="PALETTE_SURFACES")?.initializer;
+    if(!palette || !ts.isObjectLiteralExpression(palette)) throw new Error("TN_SCRIPTW_PALETTE");
+    const start=file.text.indexOf("const members = palette as Record");
+    const end=file.text.indexOf("for (const mesh of meshes)",start);
+    if(start<0 || end<0)throw new Error("TN_SCRIPTW_PALETTE_LAYOUT");
+    swap("palette: object",'palette: import("./render/townMaterials.js").TownMaterials');
+    edits.push([start,end,palette.properties.map(p=>`byMaterial.set(palette.${p.name.getText()},PALETTE_SURFACES["${p.name.getText()}"]);`).join("\n")]);
+  }
+  // Optional access still indexes a non-nullable Scriptw record. Ask the
+  // native geometry whether the attribute exists before fetching it.
+  for(const m of file.text.matchAll(/\b(\w+)\.attributes\.(\w+)\?\.array \?\? \[\]/g)){
+    const [,g,name]=m;
+    edits.push([m.index,m.index+m[0].length,`(${g}.hasAttribute("${name}")?${g}.getAttribute("${name}").array:new Float32Array(0))`]);
+  }
+
+  stageMeshBaseTraversal(file,edits);
+  // A scenario placeholder is an Object3D. Scriptw checks a structural read of
+  // it field by field and fails on the transform, so read it by class.
+  const placeholders=[...file.text.matchAll(/ctx\.entities\.get<\{\s*readonly isObject3D\?: boolean;[^}]*\}>\(("[\w-]+")\)/g)];
+  if (placeholders.length) edits.push([0,0,'import { Object3D as TnPlaceholder } from "three";\n']);
+  for (const m of placeholders)
+    edits.push([m.index,m.index+m[0].length,
+      `(ctx.entities.get(${m[1]}) instanceof TnPlaceholder ? (ctx.entities.get(${m[1]}) as TnPlaceholder) : undefined)`]);
+  // The player's renderer info is a typed record, which a structural union cannot hold.
+  for (const m of file.text.matchAll(/ctx\.renderer\.info as\s*\|\s*\{ render\?: \{ drawCalls\?: number; triangles\?: number \} \}\s*\|\s*undefined/g))
+    edits.push([m.index,m.index+m[0].length,"ctx.renderer.info"]);
+  if(file.text.includes("buildWoodlandFloor(ctx.assets, vale)")){
+    swap("buildWoodlandFloor(ctx.assets, vale)", "buildWoodlandFloor({model:(path:string)=>ctx.assets.model<{scene:import('three').Object3D}>(path)},vale)");
+    swap("warmUnculled(ctx, grass)", "warmUnculled({beforeRender:(fn:()=>void)=>{ctx.beforeRender(fn);}},grass)");
+    swap("rig.yaw,", "rig.yaw(),");
+  }
+  if(file.fileName.endsWith("/render/camera.ts") && file.text.includes("get yaw(): number")){
+    swap("readonly yaw: number;", "yaw(): number;");
+    swap("get yaw(): number", "yaw(): number");
+  }
+  if(file.fileName.endsWith("/render/foliage.ts") && file.text.includes("const cluster = (head: number)")){
+    swap("g.attributes.uv !== undefined",'g.hasAttribute("uv")');
+    for(const m of file.text.matchAll(/g\.attributes\.normal === undefined/g))edits.push([m.index,m.index+m[0].length,'!g.hasAttribute("normal")']);
+    swap("Array.from({ length: 5 }, (_, i) => {","Array.from({ length: 5 }, (_, i): [BufferGeometry,number][] => {");
+    swap("] as const;\n      }).flat(),","];\n      }).flat(),");
+  }
+  if(file.text.includes("color as colorNode") && file.text.includes("colorNode(new Color(color))")) {
+    swap("type Mesh,", "Mesh,");
+    swap("type MeshStandardMaterial,", "MeshStandardMaterial,");
+    swap("String(color)", "String(new Color(color).getHex())");
+    swap("if (!(object as Mesh).isMesh) return;", "if (!(object instanceof Mesh)) return;");
+    swap("[(object as Mesh).material].flat()", "[object.material]");
+    swap("const plain = material as MeshStandardMaterial | null;", "if(!(material instanceof MeshStandardMaterial))continue; const plain = material;");
+    edits.push([0,0,'function linearColour(c:Color){return vec3(c.r,c.g,c.b); }\n']);
+    const start=file.text.indexOf("colorNode(new Color(color))");
+    edits.push([start,start+"colorNode".length,"linearColour"]);
+  }
+  // Scriptw records snapshot getters. Preserve live camera state and draw counts.
+  if (file.fileName.endsWith("/render/camera.ts") && file.text.includes("interface ICameraRig")) {
+    swap("readonly heading: number;", "heading(): number;");
+    swap("readonly manual: boolean;", "manual(): boolean;");
+    swap("get heading()", "heading()");
+    swap("get manual()", "manual()");
+    swap("input: ICameraInput", 'input: import("@threenative/core").InputMap');
+  }
+  if (file.fileName.endsWith("/render/rain.ts")) {
+    swap("readonly instanceCount: number;", "instanceCount(): number;");
+    swap("get instanceCount()", "instanceCount()");
+  }
+  if (file.fileName.endsWith("/scenes/Boot.ts") && file.text.includes("createCameraRig(")) {
+    for(const match of file.text.matchAll(/\b(?:rig\.(?:manual|heading)|rain\.instanceCount)\b/g))
+      edits.push([match.index,match.index+match[0].length,match[0]+"()"]);
+  }
+  if (file.fileName.endsWith("/render/postprocessing.ts") && file.text.includes("interface IStormPost")) {
+    swap("OutputRenderer & IRendererSurface", "OutputRenderer");
+    swap("function stormStage(): ChainStage", "function stormStage()");
+    swap('get applied(): IStormPost["applied"] {\n      return applied;\n    },',"applied,");
+  }
+  if (file.fileName.endsWith("/render/lightning.ts"))
+    swap(": String(v);", ': "[object Object]";');
+  if (file.fileName.endsWith("/render/ocean.ts") && file.text.includes("function cascadeAt(")) {
+    for(const found of file.text.matchAll(/\bNode<"(?:float|vec[234])">/g))
+      edits.push([found.index,found.index+found[0].length,'import("three").TslNode']);
+  }
+  if (file.fileName.endsWith("/scenes/Sailing.ts"))
+    swap("followSun(sun, ship.visual.position);", "const sunTarget=ship.visual.position; followSun(sun,{x:sunTarget.x,y:sunTarget.y,z:sunTarget.z});");
+  if (file.fileName.endsWith("/scenes/Boot.ts") && file.text.includes("loadShipModel(ctx.assets)")) {
+    const options=file.text.match(/override async load\(ctx: \{[\s\S]+?\}\): Promise<void>/);
+    if(options)swap(options[0],'override async load(ctx: import("@threenative/core").ICtx): Promise<void>');
+    swap('ctx: Parameters<Sailing["enter"]>[0]', 'ctx: import("@threenative/core").ICtx');
+  }
+  if (file.fileName.endsWith("/render/props.ts"))
+    swap('assets: {\n  model<T>(path: string): Promise<T>;\n}', 'assets: import("player-context").Assets');
+  if (file.fileName.endsWith("/render/sky.ts"))
+    swap('loadSky(assets: { texture(path: string): Promise<Texture> })', 'loadSky(assets: import("player-context").Assets)');
+  if (file.fileName.endsWith("/render/sky.ts")) {
+    swap("scene.backgroundRotation = new Euler(0, SKY_YAW, 0);", "scene.backgroundRotation.x=0; scene.backgroundRotation.y=SKY_YAW; scene.backgroundRotation.z=0;");
+    swap("scene.environmentRotation = new Euler(0, SKY_YAW, 0);", "scene.environmentRotation.x=0; scene.environmentRotation.y=SKY_YAW; scene.environmentRotation.z=0;");
+  }
+  if (file.fileName.endsWith("/render/props.ts"))
+    swap("const mesh = child as Partial<Mesh> & { readonly isMesh?: boolean };\n    if (mesh.isMesh !== true) return;",
+      "if (!(child instanceof Mesh)) return; const mesh = child;");
+  if (file.fileName.endsWith("/render/ocean.ts"))
+    swap("mirror: ISeaMirror,", 'mirror: import("@threenative/core").WaterSurface3D,');
+  if (file.fileName.endsWith("/scenes/ocean-readiness.ts")) {
+    swap('Pick<ICtx, "beforeRender" | "startup">', 'ICtx');
+    swap('Pick<SpectralOcean, "process" | "sampleHeight">', 'SpectralOcean');
+  }
+  if(file.fileName.endsWith("/audio/storm.ts")) {
+    const ramp=/const param = voice.gain.gain;[\s\S]*?else voice.setVolume\(target\);/.exec(file.text);
+    if(ramp)swap(ramp[0],"voice.setVolume(target,tau);");
+  }
+  // Scriptw separates class handles from structural records. Project coordinates
+  // read this step, but delegate suspension and rescue methods to the live car.
+  if (file.fileName.endsWith("/scenes/Race.ts") && file.text.includes("sector.rescue(car)")) {
+    edits.push([0,0,'function followXZ(v:import("three").Vector3){return {x:v.x,z:v.z};}\n']);
+    swap("heading: car.forward }, 0)", "heading: followXZ(car.forward) }, 0)");
+    swap("heading: car.travelDirection,", "heading: followXZ(car.travelDirection),");
+    swap("sector.rescue(car)", "sector.rescue({mesh:car.mesh,body:{teleport:(p,yaw)=>car.body.teleport(p,yaw)},setHeading:h=>car.setHeading(h)})");
+  }
+  if (file.fileName.endsWith("/entities/RacingCar.ts")) {
+    swap("this.drive(move, handbrake, kick)", "this.drive({x:move.x,y:move.y}, handbrake, kick)");
+    swap("body.applyForce(this.#push)", "body.applyForce({x:this.#push.x,y:this.#push.y,z:this.#push.z})");
+  }
+  if (file.fileName.endsWith("/entities/CarBody.ts"))
+    swap("this.#mount.settle(this.body)", "this.#mount.settle({steering:this.body.steering,wheelRotation:i=>this.body.wheelRotation(i),wheelSuspensionLength:i=>this.body.wheelSuspensionLength(i)})");
+  if (file.fileName.endsWith("/track/rescue.ts"))
+    swap("target.body.teleport(position,", "target.body.teleport({x:position.x,y:position.y,z:position.z},");
+  // Native builds carry no import.meta.env. Match the production (non-development) branch.
+  swap("(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true","false");
+  if(file.fileName.endsWith("/render/materials.ts") && file.text.includes("color: ColorRepresentation")) {
+    for(const match of file.text.matchAll(/String\(color\)/g))
+      edits.push([match.index,match.index+match[0].length,'typeof color==="object"?"[object Object]":String(color)']);
+  }
+  if(file.fileName.endsWith("/render/surface.ts")) swap("loadSurfaces(assets: TextureLoader)",'loadSurfaces(assets: import("player-context").Assets)');
+  if(file.fileName.endsWith("/render/water.ts")) swap("swell: ISwell",'swell: import("@threenative/core").WaveField');
+  // Keep the captured values live. The native record representation snapshots a getter.
+  if(file.fileName.endsWith("/render/camera.ts") && file.text.includes("interface IOrbitCamera")){
+    swap("readonly yaw: number;","yaw(): number;");
+    swap("get yaw()", "yaw()");
+    swap("debug(): Record<string, unknown>;","debug(): {closest:number;cuts:number;distance:number;elevation:number;peakElevation:number;pulledIn:boolean;tilt:number;yaw:number};");
+  }
+  if(file.fileName.endsWith("/level/Course.ts") && file.text.includes("get audit()")){
+    swap("readonly audit:","audit():");
+    swap('let audit: ICourse["audit"]','let audit: ReturnType<ICourse["audit"]>');
+    swap("get audit()","audit()");
+  }
+  if(file.fileName.endsWith("/scenes/Play.ts")){
+    swap("() => course.audit }","() => course.audit() }");
+    swap("orbit.yaw,","orbit.yaw(),");
+  }
+  if(file.fileName.endsWith("/render/foliage.ts")){
+    swap("readonly drawn: number;","drawn(): number;");
+    swap("get drawn()","drawn()");
+  }
+  if(file.fileName.endsWith("/render/castle.ts"))
+    swap("...(sails.children as Mesh[])","...sails.children.map(child=>child as Mesh)");
+  // Some surfaces (grass, birch) have an albedo but intentionally no normal map.
+  if(file.fileName.endsWith("/render/surface.ts")) swap("const normal = s.normal[name];","const normal = name in s.normal ? s.normal[name] : undefined;");
+  // An assertion would downcast every bone and group before the suit check.
+  if (file.fileName.endsWith("/entities/HeroRig.ts") && file.text.includes("const skinned = object as SkinnedMesh;")) {
+    swap("type SkinnedMesh,", "SkinnedMesh,");
+    swap("const skinned = object as SkinnedMesh;", "if (!(object instanceof SkinnedMesh)) return; const skinned = object;");
+  }
+  // Scriptw cannot represent an intersection that extends a class via Object.assign.
+  // Store the same mesh on the live pad before publishing it to the registry.
+  if (file.fileName.endsWith("/entities/LaunchPad.ts"))
+    swap("export class LaunchPad {", 'export class LaunchPad {\n  mesh!: import("three").Group;');
+  if (file.fileName.endsWith("/world.ts") && file.text.includes("const pad = new LaunchPad("))
+    swap("return ctx.entities.add(spec.id, Object.assign(pad, { mesh }));",
+      "pad.mesh = mesh; return ctx.entities.add(spec.id, pad);");
+  // Keep the station tuple as the sole iterable. The empty branch has type never[].
+  if (file.fileName.endsWith("/scenes/Play.ts"))
+    swap("for (const name of UNDER_PLAYTEST ? STATION_NAMES : [])",
+      "if (UNDER_PLAYTEST) for (const name of STATION_NAMES)");
+  if(file.fileName.endsWith("/render/temporalDetailStage.ts")) {
+    edits.push([0,0,`type DetailChain = { velocityNode?: TextureNode };
+interface IDetailStage {
+  name:string; before?:string; after?:string;
+  available:(chain:DetailChain)=>true|string;
+  build:(input:TextureNode, chain:DetailChain)=>TextureNode;
+  dispose?:()=>void;
+}\n`]);
+    swap('Pick<OutputRenderer, "kind" | "raw">','OutputRenderer');
+    swap('const info = (renderer.raw as { info?: object }).info;', 'if (!("info" in renderer.raw)) return false; const info=renderer.raw.info; if (!info || typeof info !== "object") return false;');
+    swap('[ChainStage, ChainStage]','IDetailStage[]');
+    swap('NonNullable<ChainStage["available"]>', 'IDetailStage["available"]');
+    for (const found of file.text.matchAll(/\bNode<"(?:vec4|uvec2)">/g)) edits.push([found.index,found.index+found[0].length,'TextureNode']);
+  }
+  // Math accepts a number[] spread. Read each coordinate of the fixed corner tuple.
+  if(file.fileName.endsWith("/render/course.ts")){
+    swap('Math.max(...cy) - Math.min(...cy)', 'Math.max(...Array.from(cy)) - Math.min(...Array.from(cy))');
+    if (file.text.includes("for (const v of [a, b, d, b, e, d])"))
+      swap("positions.push(...v);", "positions.push(v[0],v[1],v[2]);");
+  }
+  // Every counter key comes from BURSTS. The LLVM record layout cannot be
+  // inferred from a spread of the runtime dictionary.
+  if(file.fileName.endsWith("/scenes/Race.ts") && file.text.includes("...fired,")){
+    const path=join(dirname(file.fileName),"../render/effects.ts");
+    const effects=ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true);
+    let bursts=effects.statements.filter(ts.isVariableStatement).flatMap(s=>s.declarationList.declarations).find(d=>d.name.getText()==="BURSTS")?.initializer;
+    while(bursts && (ts.isSatisfiesExpression(bursts)||ts.isAsExpression(bursts)))bursts=bursts.expression;
+    if(bursts && ts.isObjectLiteralExpression(bursts) && bursts.properties.every(p=>ts.isPropertyAssignment(p) && ts.isIdentifier(p.name)))
+      swap("...fired,",bursts.properties.map(p=>`${p.name.getText()}:fired[${JSON.stringify(p.name.text)}],`).join(""));
+    swap('dt, camera.position);', 'dt, {x:camera.position.x,y:camera.position.y,z:camera.position.z});');
+  }
+}
+
+// Scriptw gives each Mesh<G, M> specialization its own class: a cast to Mesh
+// traps on a Group, and instanceof Mesh narrows to the default specialization,
+// so a SkinnedMesh child traps too. A traversal tests the shared MeshBase and
+// reads its meshMaterial and meshGeometry slots. The public Three check runs
+// on Mesh first; finishMeshBaseTraversal then swaps in the generated MeshBase.
+export const MESH_BASE_IMPORT='import { Mesh as TnMeshBase } from "three";';
+export const MESH_SLOT="/*tn-mesh-slot*/";
+function stageMeshBaseTraversal(file,edits) {
+  const isTrue=(c,op)=>ts.isBinaryExpression(c) && c.operatorToken.kind===op &&
+    c.right.kind===ts.SyntaxKind.TrueKeyword && ts.isPropertyAccessExpression(c.left) &&
+    c.left.name.text==="isMesh" && ts.isIdentifier(c.left.expression);
+  // A traversal may hand the mesh on: a Mesh-typed set or variable cannot hold a
+  // MeshBase, so a name whose value escapes keeps instanceof Mesh.
+  const retyped=file.text.includes("#bodyMeshes: Mesh[] = [];");
+  const accepts=(callee)=>/\.(setFromObject|expandByObject)$/.test(callee) ||
+    (retyped && ["ownMaterial","this.#bodyMeshes.push"].includes(callee));
+  let based=false;
+  function stageCallback(body) {
+    const casts=[]; const tests=[]; const root=new Map(); const ranges=new Map(); const escaped=new Set();
+    body.statements.forEach((statement,i)=>{
+      const next=body.statements[i+1];
+      const d=ts.isVariableStatement(statement) && statement.declarationList.declarations.length===1 &&
+        statement.declarationList.declarations[0];
+      const init=d?.initializer;
+      if (!init || !ts.isAsExpression(init) || init.type.getText()!=="Mesh" || !ts.isIdentifier(init.expression) ||
+          !ts.isIdentifier(d.name) || !next || !ts.isIfStatement(next)) return;
+      const name=d.name.text; const c=next.expression;
+      const exits=isTrue(c,ts.SyntaxKind.ExclamationEqualsEqualsToken) && ts.isReturnStatement(next.thenStatement);
+      if ((!exits && !isTrue(c,ts.SyntaxKind.EqualsEqualsEqualsToken)) || c.left.expression.text!==name) return;
+      casts.push({name,init,c,exits});
+      root.set(name,name);
+      ranges.set(name,exits ? null : [next.thenStatement.getStart(),next.thenStatement.end]);
+    });
+    (function find(node) {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind===ts.SyntaxKind.InstanceOfKeyword &&
+          ts.isIdentifier(node.left) && ts.isIdentifier(node.right) && node.right.text==="Mesh") {
+        tests.push(node);
+        if (!root.has(node.left.text)) root.set(node.left.text,node.left.text);
+        if (!ranges.has(node.left.text)) ranges.set(node.left.text,null);
+      }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
+          ts.isIdentifier(node.initializer) && root.has(node.initializer.text)) {
+        root.set(node.name.text,root.get(node.initializer.text));
+        ranges.set(node.name.text,null);
+      }
+      ts.forEachChild(node,find);
+    })(body);
+    (function escapes(node) {
+      if (ts.isIdentifier(node) && root.has(node.text)) {
+        const p=node.parent;
+        const kept=(ts.isPropertyAccessExpression(p) && p.expression===node && p.name.text!=="clone") ||
+          (ts.isBinaryExpression(p) && p.operatorToken.kind===ts.SyntaxKind.InstanceOfKeyword && p.left===node) ||
+          (ts.isVariableDeclaration(p) && (p.initializer===node || p.name===node)) ||
+          (ts.isCallExpression(p) && p.arguments.includes(node) && accepts(p.expression.getText()));
+        if (!kept) escaped.add(root.get(node.text));
+      }
+      ts.forEachChild(node,escapes);
+    })(body);
+    const base=(name)=>!escaped.has(root.get(name));
+    const cls=(name)=>base(name) ? "TnMeshBase" : "Mesh";
+    for (const {name,init,c,exits} of casts)
+      edits.push([init.expression.end,init.end,""],
+        [c.getStart(),c.end,exits ? `!(${name} instanceof ${cls(name)})` : `${name} instanceof ${cls(name)}`]);
+    for (const test of tests) if (base(test.left.text)) edits.push([test.right.getStart(),test.right.end,"TnMeshBase"]);
+    based ||= [...root.keys()].some(base);
+    (function rename(node) {
+      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && root.has(node.expression.text) &&
+          ["material","geometry"].includes(node.name.text)) {
+        const name=node.expression.text; const range=ranges.get(name);
+        const slot=node.name.text+(base(name) ? MESH_SLOT : "");
+        // A child that is not a mesh has no material, which JavaScript reads as undefined.
+        if (range && (node.getStart()<range[0] || node.end>range[1])) {
+          // Cast the slot inside the test: Scriptw cannot convert the union after it.
+          const cast=node.parent;
+          const arms=ts.isAsExpression(cast) && ts.isUnionTypeNode(cast.type) &&
+            cast.type.types.filter(t=>t.kind!==ts.SyntaxKind.UndefinedKeyword).map(t=>t.getText());
+          const target=arms && arms.length<cast.type.types.length ? cast : node;
+          const read=target===cast ? `(${name}.${slot} as ${arms.join(" | ")})` : `${name}.${slot}`;
+          edits.push([target.getStart(),target.end,`(${name} instanceof ${cls(name)} ? ${read} : undefined)`]);
+        }
+        else if (base(name)) edits.push([node.name.end,node.name.end,MESH_SLOT]);
+        return;
+      }
+      ts.forEachChild(node,rename);
+    })(body);
+  }
+  (function visit(node) {
+    const callback=ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text==="traverse" && node.arguments[0];
+    if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isBlock(callback.body))
+      stageCallback(callback.body);
+    else ts.forEachChild(node,visit);
+  })(file);
+  if (!based) return;
+  edits.push([0,0,MESH_BASE_IMPORT+"\n"]);
+  // A soldier's body list holds the SkinnedMesh children its traversal found.
+  const swapAll=(from,to,find,replace,[type,retyped]=["",""])=>{
+    const a=file.text.indexOf(from); const b=file.text.indexOf(to,a);
+    if (a>=0 && b>a) edits.push([a,b,file.text.slice(a,b).replaceAll(find,replace).replace(type,retyped)]);
+  };
+  if (retyped) {
+    swapAll("#bodyMeshes: Mesh[] = [];","\n","Mesh[]","TnMeshBase[]");
+    swapAll("function ownMaterial(mesh: Mesh): void {","\n}\n","mesh.material","mesh.material"+MESH_SLOT,["mesh: Mesh","mesh: TnMeshBase"]);
+    swapAll("this.#bodyMeshes.every((mesh) =>","materialOpacityFloor","mesh.material","mesh.material"+MESH_SLOT);
+  }
+}
+
+export function finishMeshBaseTraversal(dir) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir,{withFileTypes:true,recursive:true})) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    const path=join(entry.parentPath,entry.name);
+    const code=readFileSync(path,"utf8");
+    if (!code.startsWith(MESH_BASE_IMPORT) && !code.includes("\n"+MESH_BASE_IMPORT)) continue;
+    writeFileSync(path,code.replace(MESH_BASE_IMPORT,'import { MeshBase as TnMeshBase } from "three";')
+      .replaceAll(".material"+MESH_SLOT,".meshMaterial").replaceAll(".geometry"+MESH_SLOT,".meshGeometry"));
+  }
+}

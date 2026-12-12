@@ -179,6 +179,45 @@ describe("PRD-742 value math stays in JS on the web engine", () => {
     expect(heap[at]).toBe(0.5);
   });
 
+  it("sets a shared position with one heap lookup, even after Wasm growth", () => {
+    let heap = new Float64Array(8);
+    let writes = 0;
+    const ends: number[] = [];
+    const types = new Map<string, number>();
+    const typeId = (name: string) =>
+      types.get(name) ?? types.set(name, types.size + 1).get(name) ?? 0;
+    const { classes } = defineBrowserClasses(registry, {
+      ...silentRuntime(),
+      typeId,
+      construct: (key) => ({ key, type: typeId(key) }),
+      get(_ref, property) {
+        if (property === "position") return { key: "pos", type: typeId("Vector3") };
+        if (property === "__address") return 16;
+        throw new Error(property);
+      },
+      heapF64(end) {
+        ends.push(end);
+        return heap;
+      },
+      readDoubles: (address) => heap[address / 8] as number,
+      writeDouble(address, value) {
+        writes++;
+        heap[address / 8] = value;
+      },
+    });
+    const Mesh = classes.Mesh as typeof ThreeMesh;
+    const position = new Mesh().position;
+    expect(position.set(1, 2, 3)).toBe(position);
+    const old = heap;
+    heap = new Float64Array(16);
+    heap.set(old);
+    position.set(4, 5);
+    expect([...old.slice(2, 5)]).toEqual([1, 2, 3]);
+    expect([...heap.slice(2, 5)]).toEqual([4, 5, 3]);
+    expect(writes).toBe(0);
+    expect(ends).toEqual([40, 40]);
+  });
+
   it("writes an engine matrix's elements through to the engine's memory, as views", () => {
     const heap = new Float64Array(256);
     let next = 0;

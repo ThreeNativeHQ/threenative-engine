@@ -288,7 +288,7 @@ export function desktopConsoleType(stream: "stderr" | "stdout", line: string): s
   // unclassified stderr instead of dropping platform diagnostics to make a run pass.
   if (/^(?:\[error\]|(?:error|fatal):|\[Playtest\] TN_V8_(?:FRAME|UPDATE)_FAILED:)/iu.test(text)) return "error";
   if (
-    /^(?:\[warn(?:ing)?\]|warning:|MESA-EGL:\s*warning:|libEGL\s+warning:|\*\* \([^)]*\): WARNING \*\*:|\([^)]*\): dbind-WARNING \*\*:)/iu.test(
+    /^(?:\[warn(?:ing)?\]|warning:|MESA-EGL:\s*warning:|libEGL\s+warning:|\*\* \([^)]*\): WARNING \*\*:|\([^)]*\): [A-Za-z][\w-]*-WARNING \*\*:)/iu.test(
       text,
     )
   ) {

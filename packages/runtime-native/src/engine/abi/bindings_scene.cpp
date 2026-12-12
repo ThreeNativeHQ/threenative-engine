@@ -130,6 +130,15 @@ void nestedMatrix(ClassBinding& b, const char* prefix, Field field) {
         Object3D::prepareTransformView(&matrix);
         return numbers(matrix.elements.data(), 16);
     };
+    // A whole-array write, as `matrixWorld.multiplyMatrices` lands through a value view. Like a write through
+    // the member alias, it replaces the sixteen numbers and tells nothing else.
+    b.setters[std::string(prefix) + ".elements"] = [field, prefix](void* self, const Value& v) {
+        const std::vector<double> values = numbersOf(v);
+        if (values.size() != 16) throw Unsupported{std::string(prefix) + ".elements needs sixteen numbers"};
+        auto& matrix = std::invoke(field, *as<T>(self));
+        Object3D::prepareTransformView(&matrix);
+        std::copy(values.begin(), values.end(), matrix.elements.begin());
+    };
 }
 
 /**
@@ -2036,6 +2045,21 @@ void registerScene(ClassBinding& b) {
             b.setters[path] = [field, i](void* self, const Value& v) { auto& e = as<Scene>(self)->*field;
                 e.set(i == 0 ? number(v) : e.x, i == 1 ? number(v) : e.y, i == 2 ? number(v) : e.z, e.order); };
         }
+        // Euler.copy writes the order too (three r187 math/Euler.js copy), as rotation.order does on an Object3D.
+        const std::string order = std::string(prefix) + ".order";
+        b.getters[order] = [field](void* self) {
+            return Value{Value::Kind::String, 0, std::string(kEulerOrderNames[static_cast<int>((as<Scene>(self)->*field).order)])};
+        };
+        b.setters[order] = [field](void* self, const Value& v) {
+            auto& e = as<Scene>(self)->*field;
+            for (int i = 0; i < 6; ++i) {
+                if (v.kind == Value::Kind::String && v.text == kEulerOrderNames[i]) {
+                    e.set(e.x, e.y, e.z, static_cast<EulerOrder>(i));
+                    return;
+                }
+            }
+            throw Unsupported{"unknown Euler order"};
+        };
     }
 
 }
@@ -2236,6 +2260,15 @@ void registerRaycaster(ClassBinding& b) {
         if (a.at(0).kind != Value::Kind::Numbers || !a.at(0).numbers.empty())
             for (const auto& v : refsOf(a.at(0))) objects.push_back(&objectArg(store, v));
         return intersections(store, as<Raycaster>(self)->intersectObjects(objects, boolean(a, 1, true)));
+    };
+    // The static player binds a numeric span and only exposes distance and point.
+    b.methods["__tnIntersectionPoints"] = [](void* self, const Args& a, Store& store) {
+        const auto hits = as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true));
+        std::vector<double> points;
+        points.reserve(4 * hits.size());
+        for (const auto& hit : hits)
+            points.insert(points.end(), {hit.distance, hit.point.x, hit.point.y, hit.point.z});
+        return Value::list(std::move(points));
     };
     b.methods["__tnIntersectObject"] = [](void* self, const Args& a, Store& store) {
         return flatIntersections(store, as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true)));

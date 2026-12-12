@@ -16,6 +16,12 @@
 
 namespace tn::engine {
 
+/** Last submitted draw on this target, borrowed until it is drawn or released again. */
+const Renderer::FrameStats* renderTargetFrameStats(const RenderTarget& target);
+
+/** A pending environment bake skipped this target's draw. Pump it before sampling a synchronous frame. */
+bool renderTargetEnvironmentPending(const RenderTarget& target);
+
 class Camera;
 class Object3D;
 

@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -496,7 +497,7 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
 }
 
 /** Waits for the GPU slot other sessions share (as measure.sh does), then takes it. Returns the release function. */
-async function takeSlot(minutes, log) {
+export async function takeSlot(minutes, log) {
   while (existsSync(SLOT)) {
     const [owner, start, held] = readFileSync(SLOT, "utf8").trim().split(" ");
     if (Date.now() > Date.parse(start) + Number(held) * 60_000) break;
@@ -545,8 +546,36 @@ function parseArgs(argv) {
   };
 }
 
+// flock -o keeps each exclusive lock in a wrapper process. A command-line
+// flag alone does not prove that this process is running under either lock.
+export function verifyLocks() {
+  let pid = process.ppid;
+  for (const file of ["build.lock", "measure.lock"]) {
+    const proc = `/proc/${pid}`;
+    const path = join(DIR, file);
+    const held =
+      existsSync(path) &&
+      readdirSync(join(proc, "fd")).some((fd) => {
+        try {
+          if (realpathSync(join(proc, "fd", fd)) !== realpathSync(path)) return false;
+          const info = readFileSync(join(proc, "fdinfo", fd), "utf8");
+          return /^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE (\d+) /mu.exec(info)?.[1] === String(pid);
+        } catch {
+          return false;
+        }
+      });
+    if (!held) throw new Error(`TN_TIMING_LOCK ${file}`);
+    pid = Number(/^PPid:\s+(\d+)$/mu.exec(readFileSync(join(proc, "status"), "utf8"))?.[1]);
+  }
+}
+
 /** Re-runs the command under both locks. `-o` keeps the lock fd out of the browser, `-w` ends a too-long queue. */
-function runLocked(argv, { lockWait }) {
+export function runLocked(
+  argv,
+  { lockWait },
+  command = [join(ROOT, "scripts/stress-loop.mjs"), "fair"],
+) {
+  mkdirSync(DIR, { recursive: true });
   const wait = String(lockWait);
   const run = spawnSync(
     "flock",
@@ -560,14 +589,7 @@ function runLocked(argv, { lockWait }) {
       "-w",
       wait,
       join(DIR, "build.lock"),
-    ].concat([
-      process.execPath,
-      join(ROOT, "scripts/stress-loop.mjs"),
-      "fair",
-      ...argv,
-      "--locked",
-      "1",
-    ]),
+    ].concat([process.execPath, ...command, ...argv, "--locked", "1"]),
     { stdio: "inherit" },
   );
   process.exit(run.status ?? 1);

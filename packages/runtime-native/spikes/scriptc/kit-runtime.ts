@@ -1,0 +1,1443 @@
+import {
+  type IExposureSettings,
+  type IWorldEnvironmentOptions,
+  exposureSettings,
+  qualityPreset,
+} from "@threenative/core";
+import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
+import type { IThreeNativeConfig } from "player-config";
+import { ICtx as BaseContext, type IAction } from "player-context";
+import { projectedBounds, snapshotEntities } from "player-entities";
+import { refreshStaticTransforms } from "player-instances";
+import { FROZEN_SETTLE_STEPS, type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { createRandom } from "player-random";
+import {
+  ACESFilmicToneMapping,
+  AgXToneMapping,
+  AmbientLight,
+  Box3,
+  CanvasTexture,
+  Color,
+  CompressedTexture,
+  CubeTexture,
+  CustomToneMapping,
+  Data3DTexture,
+  DataArrayTexture,
+  DataTexture,
+  DepthTexture,
+  DirectionalLight,
+  FogExp2,
+  HemisphereLight,
+  Line,
+  NeutralToneMapping,
+  NoToneMapping,
+  PointLight,
+  Points,
+  Quaternion,
+  SpotLight,
+  Sprite,
+} from "three";
+import {
+  type BufferGeometry,
+  type Camera,
+  FloatType,
+  HalfFloatType,
+  type Material,
+  Mesh,
+  Object3D,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Raycaster,
+  RenderTarget,
+  UnsignedByteType,
+  Vector3,
+  Scene as World,
+} from "three";
+import {
+  ao,
+  convertToTexture,
+  denoise,
+  effectParameter,
+  float,
+  ivec2,
+  max,
+  min,
+  pipelineOutput,
+  postTexture,
+  scenePasses,
+  smoothstep,
+  bloom as stockBloom,
+  texture,
+  textureLoad,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
+import { tslRelease, tslUpdateReferences } from "three/tsl";
+import {
+  NodeMaterial,
+  type PassNode,
+  QuadMesh,
+  Storage3DTexture,
+  StorageTexture,
+  TslNode,
+} from "three/webgpu";
+import { AutoBatch, type IAutoBatchConfig } from "./auto-batch.js";
+import { BloomPass, vignetteMask } from "./bloom.js";
+import { AO_MULTIBOUNCE_FIT, UNREAL_AO_MULTIBOUNCE_ALBEDO, UNREAL_AO_REACH_PX } from "./contact.js";
+import {
+  adaptExposure,
+  applyExposure,
+  exposureBins,
+  exposureLuminance,
+  exposureMeter,
+  exposureReductionSizes,
+  exposureTarget,
+  exposureTiles,
+  histogramExposure,
+  histogramTiles,
+  reduceExposure,
+  validateExposureSettings,
+} from "./exposure.js";
+import { COLOR_GRADE, type IColorGrade, nativeFilmic, resolveColorGrade } from "./filmic.js";
+import { PhysicsInterpolation } from "./interpolation.js";
+import type { GameState } from "./kit/src/state.js";
+import { SpectralOcean } from "./ocean.js";
+export type { ISpectralOceanHeight, ISpectralOceanOptions } from "./ocean.js";
+import { SoftBody3D } from "./softbody.js";
+export { WaterSurface3D } from "./water.js";
+import { GPUParticles3D } from "./particles.js";
+import {
+  REFLECTION_CUTOFF,
+  REFLECTION_FADE,
+  chainSettings,
+  gather,
+  reflections,
+} from "./screen.js";
+export { GPUParticles3D, SoftBody3D, SpectralOcean };
+import { LocalExposureNode } from "./local.js";
+export type { IThreeNativeConfig } from "player-config";
+export type { Assets as IAssetLoader } from "player-context";
+export { afterPhysics } from "player-loop";
+export type ICtx<S = GameState, P = IPhysicsContext> = KitContext;
+export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, dt: number) => void;
+
+interface IProbe {
+  events: () => { entity: string; name: string }[];
+}
+export function playtest(options?: IProbe): IProbe | undefined {
+  return options;
+}
+class Replay {
+  private previousKeys: string[] = [];
+  private previousPointer: Pointer = [0, 0, 0, 1, 1];
+  private samples: IReplayRecordingSample[] = [];
+  private ticks = 0;
+  private seed: number | undefined;
+  private rapier: string | null = null;
+  constructor(private readonly portable: boolean) {}
+  setup(seed: number | undefined, physics: boolean): void {
+    if (seed === undefined) throw new Error("TN_REPLAY_UNSEEDED: replay requires a seed");
+    this.seed = seed;
+    this.rapier = physics ? PLAYER_RAPIER : null;
+    const size = playerSurfaceSize();
+    this.previousPointer = [0, 0, 0, size, playerSurfaceHeight()];
+    this.previousKeys = [];
+    this.samples = [];
+    this.ticks = 0;
+  }
+  beforeUpdate(ctx: KitContext): void {
+    const keys = [...ctx.input.raw.keys].sort();
+    const { position, buttons } = ctx.input.raw.pointer;
+    const { width, height } = ctx.viewport.size;
+    const pointer: Pointer = [position.x, position.y, buttons, width, height];
+    const pointerChanged = !samePointer(this.previousPointer, pointer);
+    if (pointerChanged || !sameKeys(this.previousKeys, keys)) {
+      this.samples.push({ keys, pointer: pointerChanged ? pointer : undefined, tick: this.ticks });
+      this.previousKeys = keys;
+      this.previousPointer = pointer;
+    }
+    this.ticks++;
+  }
+  get recording(): IReplayRecording | undefined {
+    const seed = this.seed;
+    if (seed === undefined) return undefined;
+    return {
+      input: [...this.samples],
+      ticks: this.ticks,
+      version: 1,
+      seed,
+      randomState: seed >>> 0,
+      runtime: {
+        agent: "scriptw-linux",
+        core: CORE_VERSION,
+        portable: this.portable,
+        rapier: this.rapier,
+        step: 1 / 60,
+      },
+    };
+  }
+}
+export function replay(options: IReplayOptions = {}): Replay {
+  return new Replay(options.portable === true);
+}
+interface IConfig {
+  recorder?: Replay;
+  start: string;
+  scenes: { name: string; create: () => Scene }[];
+  physics?: PhysicsPlugin;
+  physicsInterpolation?: boolean;
+  input: IAction[];
+  probe: IProbe | undefined;
+  initialState: GameState;
+  seed?: number;
+  maxSteps?: number;
+  step?: number;
+  autoBatch?: boolean | IAutoBatchConfig;
+  render?: IThreeNativeConfig["renderer"];
+  camera?: CameraConfig;
+  stateFlushMs?: number;
+  display?: IThreeNativeConfig["display"];
+  renderer?: IThreeNativeConfig["renderer"];
+}
+class State {
+  private dirty = false;
+  private current: GameState;
+  private published: GameState;
+  constructor(initial: GameState) {
+    this.current = { ...initial };
+    this.published = { ...initial };
+  }
+  getState(): GameState {
+    return this.current;
+  }
+  getPublishedState(): GameState {
+    return this.published;
+  }
+  set(value: Partial<GameState> | ((state: GameState) => Partial<GameState>)): void {
+    const patch = typeof value === "function" ? value(this.current) : value;
+    /* apply patch */
+  }
+  flush(): void {
+    if (this.dirty) {
+      this.published = { ...this.current };
+      this.dirty = false;
+    }
+  }
+}
+class IntentChannel {
+  connected = false;
+  private listeners: ((name: string, payload?: unknown) => void)[] = [];
+  onIntent(listener: (name: string, payload?: unknown) => void): void {
+    this.listeners.push(listener);
+  }
+  send(name: string, payload?: unknown): void {
+    for (const listener of this.listeners) listener(name, payload);
+  }
+}
+export type { IRawInputPointerEdge } from "player-context";
+export type InputMap = BaseContext["input"];
+class Game {
+  readonly random: () => number;
+  ctx: KitContext | undefined;
+  readonly ui = new IntentChannel();
+  readonly state: State;
+  readonly scenes: IConfig["scenes"];
+  readonly start: string;
+  readonly physics: PhysicsPlugin | undefined;
+  readonly probe: IProbe | undefined;
+  checkpointEvents = false;
+  paused = false;
+  constructor(readonly config: IConfig) {
+    // This host executes exactly one simulation step per frame.
+    if (
+      config.maxSteps !== undefined &&
+      !(Number.isInteger(config.maxSteps) && config.maxSteps >= 1)
+    )
+      throw new Error("TN_PLAYER_MAX_STEPS");
+    if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
+    this.random = createRandom(config.seed);
+    // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
+    config.recorder?.setup(config.seed, config.physics !== undefined);
+    this.scenes = config.scenes;
+    this.start = config.start;
+    this.physics = config.physics;
+    this.state = new State(config.initialState);
+    this.probe = config.probe;
+  }
+  clearEntities(): void {
+    if (this.ctx) {
+      for (const emitter of this.ctx.particles) emitter.detach();
+      this.ctx.particles.clear();
+      for (const cloth of this.ctx.cloths) cloth.detach();
+      this.ctx.cloths.clear();
+      for (const sea of this.ctx.oceans) sea.detach();
+      this.ctx.oceans.clear();
+    }
+    this.ctx?.renderCallbacks.clear();
+    this.ctx?.entities.clear();
+    this.ctx?.interpolation.clear();
+  }
+  private lastFlush = Number.NEGATIVE_INFINITY;
+  finishFrame(): void {
+    if (this.ctx) {
+      for (const sea of [...this.ctx.oceans]) {
+        if (sea.released || sea.parent === null) {
+          this.ctx.oceans.delete(sea);
+          sea.detach();
+        } else sea.process();
+      }
+      for (const cloth of [...this.ctx.cloths]) {
+        if (cloth.released || cloth.parent === null) {
+          this.ctx.cloths.delete(cloth);
+          cloth.detach();
+        } else cloth.process();
+      }
+      for (const emitter of [...this.ctx.particles]) {
+        if (emitter.released || emitter.parent === null) {
+          this.ctx.particles.delete(emitter);
+          emitter.detach();
+        } else emitter.process();
+      }
+    }
+    this.ctx?.renderer.syncShadows();
+    const now = this.ctx?.frameTime ?? 0;
+    if (now - this.lastFlush >= (this.config.stateFlushMs ?? 0)) {
+      this.state.flush();
+      this.lastFlush = now;
+    }
+    if (this.probe && !this.checkpointEvents)
+      for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+  }
+  beforeRender(): void {
+    if (this.ctx?.renderCallbacks.size)
+      for (const render of [...this.ctx.renderCallbacks]) render();
+  }
+  goto(name: string): void {
+    if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
+    this.ctx.goto(name);
+  }
+  pause(): void {
+    this.paused = true;
+  }
+  resume(): void {
+    this.paused = false;
+  }
+}
+type IGame = Game;
+function createScene(game: Game, name: string): Scene | null {
+  for (const scene of game.scenes) if (scene.name === name) return scene.create();
+  return null;
+}
+function createContext(game: Game, phase: IAfterPhysicsPhase): KitContext {
+  const ctx = new KitContext(phase.register, game);
+  game.ctx = ctx;
+  return ctx;
+}
+export function defineGame(config: IConfig): Game {
+  return new Game(config);
+}
+declare function playerSurfaceSize(): number;
+declare function playerSurfaceHeight(): number;
+function playerViewport(ctx: BaseContext) {
+  const width = playerSurfaceSize();
+  const height = playerSurfaceHeight();
+  const size = { width, height, aspect: width / height };
+  const safeArea = { width, height, x: 0, y: 0 };
+  return {
+    size,
+    safeArea,
+    resize: () => {
+      const edge = playerSurfaceSize();
+      size.width = safeArea.width = edge;
+      size.height = safeArea.height = playerSurfaceHeight();
+      size.aspect = size.width / size.height;
+      const camera = ctx.camera;
+      if (camera instanceof PerspectiveCamera) {
+        camera.aspect = size.aspect;
+        camera.updateProjectionMatrix();
+      } else if (camera instanceof OrthographicCamera) {
+        const half = (camera.top - camera.bottom) / 2;
+        camera.left = -half * size.aspect;
+        camera.right = half * size.aspect;
+        camera.top = half;
+        camera.bottom = -half;
+        camera.updateProjectionMatrix();
+      }
+    },
+  };
+}
+declare function playerAdapter(): number;
+declare function playerAdapterField(field: number, buffer: Uint8Array): number;
+function adapterField(field: number): string {
+  const count = playerAdapterField(field, new Uint8Array(0));
+  if (count < 0) throw new Error("TN_PLAYER_ADAPTER_FIELD");
+  const bytes = new Uint8Array(count);
+  if (playerAdapterField(field, bytes) !== count) throw new Error("TN_PLAYER_ADAPTER_FIELD");
+  return new TextDecoder().decode(bytes);
+}
+declare function playerShadows(enabled: number, type: number): number;
+declare function playerCompile(scene: number, camera: number): number;
+declare function playerCompileIn(root: number, camera: number, scene: number): number;
+
+declare function playerDrawTarget(target: number, root: number, camera: number): number;
+declare function playerReadTarget(
+  target: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  out: Uint8Array,
+): number;
+declare function playerOutput(mapping: number, exposure: number, custom: number): number;
+export type OutputRenderer = KitRenderer;
+
+export function alwaysRender(object: Object3D, enabled = true): void {
+  object.userData.alwaysRender = enabled;
+  object.__alwaysRender = enabled;
+}
+
+// Direct output follows WorldEnvironment.apply when there are no node passes.
+export class WorldEnvironment {
+  constructor(private readonly options: IWorldEnvironmentOptions = {}) {}
+  apply(
+    renderer: KitRenderer,
+    _scene: import("three").Scene,
+    _camera: Camera,
+    _target: { godraysLight?: DirectionalLight } = {},
+  ) {
+    const o = this.options;
+    const preset = qualityPreset(
+      o.renderChainTier === "low" ? "low" : o.renderChainTier === "medium" ? "medium" : "high",
+    );
+    const auto = o.autoExposureEnabled ?? preset.autoExposureEnabled ?? false;
+    const local = o.localExposureEnabled ?? preset.localExposureEnabled ?? false;
+    const contact = o.gtaoEnabled ?? preset.gtaoEnabled ?? false;
+    const bloom = o.bloomEnabled ?? preset.bloomEnabled ?? false;
+    const stock = bloom && !(o.unrealBloomEnabled ?? preset.unrealBloomEnabled);
+    const vignette = o.vignetteAmount ?? preset.vignetteAmount ?? 0;
+    if (!Number.isFinite(vignette)) throw new Error("Invalid vignette");
+    const gi =
+      o.ssgiEnabled ?? (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather";
+    const reflection = o.ssrEnabled ?? preset.ssrEnabled ?? true;
+    if (
+      (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined)) ||
+      o.godraysEnabled ||
+      o.sharpenEnabled ||
+      o.motionBlurEnabled ||
+      o.temporalAA
+    )
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
+    const authored = o.authoredStages?.() ?? [];
+    const last = authored[0];
+    if (
+      authored.length > 1 ||
+      (last &&
+        (last.after !== "gradualBackground" ||
+          last.before ||
+          last.afterOutputTransform ||
+          !last.build)) ||
+      (o.authoredStageNames?.length &&
+        (o.authoredStageNames.length !== 1 || o.authoredStageNames[0] !== last?.name))
+    )
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
+    const mode = o.tonemapMode ?? preset.tonemapMode ?? "filmic";
+    const mapping =
+      mode === "filmic"
+        ? CustomToneMapping
+        : mode === "aces"
+          ? ACESFilmicToneMapping
+          : mode === "neutral"
+            ? NeutralToneMapping
+            : mode === "agx"
+              ? AgXToneMapping
+              : mode === "none"
+                ? NoToneMapping
+                : -1;
+    const previous = renderer.raw.toneMapping;
+    const exposure = renderer.raw.toneMappingExposure;
+    const fixed = o.exposure ?? preset.exposure ?? 1;
+    const stages: string[] = [];
+    if (auto) stages.push("autoExposure");
+    if (local) stages.push("localExposure");
+    if (contact) stages.push("ambientOcclusion");
+    if (gi) stages.push("ssgi");
+    if (reflection) stages.push("ssr");
+    if (bloom) stages.push("bloom");
+    if (vignette > 0) stages.push("vignette");
+    if (last) stages.push(last.name);
+    const meter =
+      stages.length > 0
+        ? new ExposurePass(
+            playerSurfaceSize(),
+            o.exposurePolicy ?? exposureSettings,
+            fixed,
+            local,
+            auto,
+            bloom && !stock,
+            vignette,
+            contact || stock || gi || reflection
+              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection)
+              : undefined,
+          )
+        : undefined;
+    if (last?.build && meter) {
+      const build = last.build;
+      meter.finishWith((input) => build(input, { tier: o.renderChainTier ?? "high" }));
+    }
+    if (mode !== "filmic" && o.colorGrade !== undefined)
+      console.warn(
+        `TN_TONEMAP_OPTIONS_IGNORED: filmicCurve and colorGrade need tonemapMode: "filmic", got '${mode}'.`,
+      );
+    const grade = resolveColorGrade(o.colorGrade);
+    const previousMeter = renderer.meter;
+    renderer.output(mapping, meter ? 1 : fixed, grade);
+    renderer.meter = meter;
+    console.info(`TN_WORLD_ENVIRONMENT ${meter ? stages.join(" ") : "direct"}`);
+    let active = true;
+    return {
+      stages,
+      exposure: auto ? meter : undefined,
+      dropped: [] as { name: string; reason: string }[],
+      dispose: () => {
+        if (active) {
+          renderer.meter = previousMeter;
+          renderer.output(previous, exposure);
+          last?.dispose?.();
+          meter?.dispose();
+        }
+        active = false;
+      },
+    };
+  }
+}
+declare function playerRecordWorld(target: number): number;
+declare function playerWorldCounter(counter: number): number;
+
+// Keep captured references live across frames, as in the native WebGPU facade.
+class WorldDrawStats {
+  get mainDraws(): number {
+    return playerWorldCounter(0);
+  }
+  get mainTriangles(): number {
+    return playerWorldCounter(1);
+  }
+  get shadowDraws(): number {
+    return playerWorldCounter(2);
+  }
+  get shadowTriangles(): number {
+    return playerWorldCounter(3);
+  }
+  get drawCalls(): number {
+    return this.mainDraws + this.shadowDraws;
+  }
+  get calls(): number {
+    return this.drawCalls;
+  }
+  get triangles(): number {
+    return this.mainTriangles + this.shadowTriangles;
+  }
+}
+class RendererInfo {
+  readonly render = new WorldDrawStats();
+  readonly engine = { frameSplit: this.render };
+}
+
+// The same WebGPU sampler limit and fixed backing size as core-webgpu.mjs.
+export class RawRenderer {
+  readonly info = new RendererInfo();
+  toneMapping = 0;
+  toneMappingExposure = 1;
+  outputColorSpace = "srgb";
+  readonly shadowMap = { enabled: false, type: 1 };
+  getMaxAnisotropy(): number {
+    return 16;
+  }
+  getPixelRatio(): number {
+    return 1;
+  }
+  setPixelRatio(ratio: number): void {
+    if (ratio !== 1) throw new Error("TN_PLAYER_FIXED_PIXEL_RATIO");
+  }
+  private appliedShadows = 0;
+  syncShadows(): void {
+    if (this.outputColorSpace !== "srgb") throw new Error("TN_PLAYER_COLOR_SPACE");
+    const { enabled, type } = this.shadowMap;
+    if (type !== 1 && type !== 2) throw new Error("TN_PLAYER_SHADOW_TYPE");
+    const key = type * 2 + (enabled ? 1 : 0);
+    if (key === this.appliedShadows) return;
+    if (!playerShadows(enabled ? 1 : 0, type)) throw new Error("TN_PLAYER_SHADOWS");
+    this.appliedShadows = key;
+  }
+  /** core-webgpu.mjs compileAsync: the pipelines the draw of `root` takes, lit by `scene`. */
+  // Not an async method: a game reads it through a structural view, and Scriptw looks up no async method there.
+  compileAsync(root: Object3D, camera: Camera, scene: Object3D = root): Promise<void> {
+    this.syncShadows();
+    if (!playerCompileIn(root.handle.id, camera.handle.id, scene.handle.id))
+      return Promise.reject(new Error("TN_PLAYER_COMPILE"));
+    return Promise.resolve();
+  }
+  /**
+   * core-webgpu.mjs render publishes the view for the frame's draw, and the frame's own render replaces it, so
+   * what a game's extra render leaves behind is the pipelines that view needs. The player compiles them.
+   */
+  render(scene: Object3D, camera: Camera): void {
+    this.syncShadows();
+    // core-webgpu.mjs defineRenderTargets: render() draws into the set target at the call.
+    const target = this.target;
+    if (target) {
+      scene.updateMatrixWorld();
+      camera.updateMatrixWorld();
+      if (!playerDrawTarget(target.handle.id, scene.handle.id, camera.handle.id))
+        throw new Error("TN_NATIVE_RENDER_TARGET");
+      return;
+    }
+    if (!playerCompileIn(scene.handle.id, camera.handle.id, scene.handle.id))
+      throw new Error("TN_PLAYER_COMPILE");
+  }
+  private target: RenderTarget | null = null;
+  getRenderTarget(): RenderTarget | null {
+    return this.target;
+  }
+  setRenderTarget(target: RenderTarget | null): void {
+    this.target = target;
+  }
+  /**
+   * three-native render-target.ts pixelsOfType for an RGBA8 target: the engine's half rows, each
+   * channel clamped to [0, 1] and rounded as the target stores it. Not an async method (see compileAsync).
+   */
+  readRenderTargetPixelsAsync(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<Uint8Array> {
+    const count = width * height * 4;
+    if (target.texture.type !== UnsignedByteType || !Number.isInteger(count) || count < 4)
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
+    const halves = new Uint16Array(count);
+    if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(halves.buffer)))
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
+    const pixels = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const bits = halves[i];
+      const exponent = (bits >> 10) & 31;
+      const mantissa = bits & 1023;
+      const value =
+        bits & 0x8000
+          ? 0
+          : exponent === 0
+            ? mantissa * 2 ** -24
+            : exponent === 31
+              ? 1
+              : (mantissa + 1024) * 2 ** (exponent - 25);
+      pixels[i] = Math.round(Math.min(1, value) * 255);
+    }
+    return Promise.resolve(pixels);
+  }
+}
+// model-lod.ts uses optional structural fields. Native cameras expose typed accessors.
+export function lodPixelScale(camera: Camera, viewportHeight: number, depth: number): number {
+  if (!(viewportHeight > 0)) throw new Error("AutoLOD needs a positive viewport height.");
+  if (camera instanceof OrthographicCamera) {
+    const height = camera.top - camera.bottom;
+    if (!(height > 0)) throw new Error("AutoLOD needs a positive frustum height.");
+    return (viewportHeight * camera.zoom) / height;
+  }
+  if (!(depth > 0)) return Number.POSITIVE_INFINITY;
+  if (!(camera instanceof PerspectiveCamera))
+    throw new Error("AutoLOD needs a perspective camera.");
+  return (viewportHeight * camera.zoom) / (2 * Math.tan((camera.fov * Math.PI) / 360) * depth);
+}
+
+declare function playerDrawPost(
+  target: number,
+  root: number,
+  camera: number,
+  graph: number,
+  samples: number,
+): number;
+
+// The meter needs unoccluded HDR. Render the scene with its depth, normals and
+// emission in the native post graph after the meter has resolved the frame's gain.
+class ContactPass {
+  readonly output = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
+    type: HalfFloatType,
+    depthBuffer: false,
+  });
+  private readonly occlusion: TslNode | undefined;
+  private readonly indirect: boolean;
+  private readonly cap: number;
+  private readonly stock: { strength: number; radius: number; threshold: number } | undefined;
+  private readonly graphs: TslNode[] = [];
+  private readonly samples: number;
+  constructor(
+    private readonly root: World,
+    private readonly camera: Camera,
+    private readonly o: IWorldEnvironmentOptions,
+    preset: IWorldEnvironmentOptions,
+    enabled: boolean,
+    stock: boolean,
+    private readonly gi: boolean,
+    private readonly reflection: boolean,
+  ) {
+    this.samples = o.samples ?? preset.samples ?? 0;
+    this.indirect = o.gtaoIndirectOnly ?? preset.gtaoIndirectOnly ?? true;
+    this.cap =
+      o.gtaoMultiBounceAlbedo ?? preset.gtaoMultiBounceAlbedo ?? UNREAL_AO_MULTIBOUNCE_ALBEDO;
+    this.stock = stock
+      ? {
+          strength: o.bloomStrength ?? preset.bloomStrength ?? 0.7,
+          radius: o.bloomRadius ?? preset.bloomRadius ?? 0.5,
+          threshold: o.bloomThreshold ?? preset.bloomThreshold ?? 0.2,
+        }
+      : undefined;
+    if (!enabled) return;
+    const scale = o.gtaoResolutionScale ?? preset.gtaoResolutionScale ?? 1;
+    const depth = postTexture("depth");
+    const contact = ao(depth, null, camera);
+    const radius = o.gtaoRadius ?? preset.gtaoRadius;
+    if (radius === undefined) {
+      const reach = o.gtaoReachPx ?? preset.gtaoReachPx ?? UNREAL_AO_REACH_PX;
+      effectParameter(contact, "reachPx", reach * scale);
+    } else {
+      if (!(radius > 0 && Number.isFinite(radius))) throw new Error("Invalid AO radius");
+      effectParameter(contact, "radius", radius);
+    }
+    effectParameter(contact, "scale", o.gtaoScale ?? preset.gtaoScale ?? 1);
+    effectParameter(contact, "samples", o.gtaoSamples ?? preset.gtaoSamples ?? 16);
+    effectParameter(
+      contact,
+      "distanceExponent",
+      o.gtaoDistanceExponent ?? preset.gtaoDistanceExponent ?? 1,
+    );
+    effectParameter(
+      contact,
+      "distanceFallOff",
+      o.gtaoDistanceFalloff ?? preset.gtaoDistanceFalloff ?? 1,
+    );
+    effectParameter(contact, "thickness", o.gtaoThickness ?? preset.gtaoThickness ?? 1);
+    effectParameter(contact, "resolutionScale", scale);
+    const filterRadius = o.gtaoDenoiseRadius ?? preset.gtaoDenoiseRadius;
+    if ((o.denoiseEnabled ?? preset.denoiseEnabled ?? true) && filterRadius !== 0) {
+      const filtered = denoise(contact, depth, postTexture("normal"), camera);
+      if (filterRadius !== undefined) effectParameter(filtered, "radius", filterRadius);
+      effectParameter(filtered, "resolutionScale", scale);
+      this.occlusion = filtered.r;
+    } else this.occlusion = contact.r;
+  }
+  private surface() {
+    // PassNode stores the 3-bit metalness level in the surface normal's alpha.
+    const alpha = postTexture("normal").a;
+    const metal = alpha.greaterThan(0.125).select(alpha.mul(0.5).floor().div(7), 0);
+    const rough = alpha
+      .greaterThan(0.125)
+      .select(alpha.sub(alpha.mul(0.5).floor().mul(2)).sub(0.25).mul(2).clamp(0, 1), 1);
+    return { metal, rough };
+  }
+  private bounce(factor: TslNode): TslNode {
+    const base = min(postTexture("albedo").rgb.mul(this.surface().metal.oneMinus()), this.cap);
+    const a = base.mul(AO_MULTIBOUNCE_FIT.a[0]).add(AO_MULTIBOUNCE_FIT.a[1]);
+    const b = base.mul(AO_MULTIBOUNCE_FIT.b[0]).add(AO_MULTIBOUNCE_FIT.b[1]);
+    const c = base.mul(AO_MULTIBOUNCE_FIT.c[0]).add(AO_MULTIBOUNCE_FIT.c[1]);
+    return max(vec3(factor), a.mul(factor).add(b).mul(factor).add(c).mul(factor));
+  }
+  private composite(input: TslNode, gain: TslNode, frameGain: TslNode, factor: TslNode): TslNode {
+    const translucent = postTexture("translucent").rgb.mul(gain);
+    const emitted = postTexture("emissive").rgb.mul(gain).add(translucent);
+    const lit = input
+      .mul(vec4(factor, factor, factor, 1))
+      .add(vec4(emitted.mul(factor.oneMinus()), 0));
+    if (!this.indirect) return lit;
+    const keeps = this.cap > 0 ? this.bounce(factor) : factor;
+    const indirect = postTexture("indirectDiffuse").rgb.mul(frameGain);
+    const opaque = input.rgb.sub(translucent);
+    return vec4(max(opaque.sub(indirect.mul(keeps.oneMinus())).add(translucent), lit.rgb), input.a);
+  }
+  private reflections(input: TslNode): TslNode {
+    const base = convertToTexture(input);
+    const { metal, rough } = this.surface();
+    const camera = this.camera;
+    if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_SSR_CAMERA");
+    const tier = chainSettings(this.o.renderChainTier ?? "high");
+    const ray = reflections(
+      camera,
+      base,
+      postTexture("depth"),
+      postTexture("normal"),
+      metal,
+      rough,
+      this.o.ssrResolutionScale ?? 1,
+      this.o.ssrMaxDistance ?? 30,
+      this.o.ssrMaxSteps ?? tier.ssrMaxSteps,
+    );
+    const traced = smoothstep(
+      REFLECTION_CUTOFF - REFLECTION_FADE,
+      REFLECTION_CUTOFF,
+      rough,
+    ).oneMinus();
+    return base.add(ray.mul(traced));
+  }
+  private indirectLight(input: TslNode, gain: TslNode): TslNode {
+    const camera = this.camera;
+    if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_GI_CAMERA");
+    const o = this.o;
+    const base = convertToTexture(input);
+    const depth = postTexture("depth");
+    const normal = postTexture("normal");
+    const scale = o.ssgiResolutionScale ?? 0.5;
+    const gathered = gather(
+      camera,
+      base,
+      depth,
+      normal,
+      scale,
+      o.ssgiRadius ?? 4,
+      o.ssgiQuality ?? "medium",
+    );
+    const tier = chainSettings(o.renderChainTier ?? "high");
+    const passes = (o.denoiseEnabled ?? true) ? (o.giDenoisePasses ?? tier.denoiseIterations) : 0;
+    const filter = (node: TslNode, index: number, layout?: number): TslNode => {
+      const f = denoise(node, depth, normal, camera, layout);
+      effectParameter(f, "index", index);
+      effectParameter(f, "resolutionScale", scale);
+      effectParameter(f, "stage", 1);
+      return f;
+    };
+    let indirect = gathered;
+    let visibility = gathered.a.oneMinus().clamp(0, 1);
+    if (passes >= 2 && o.ssgiDenoiseRadius === undefined) {
+      for (let j = 0; j < passes; j++) indirect = filter(indirect, j, j === 0 ? 2 : 1);
+      visibility = indirect.a;
+    } else if (passes > 0) {
+      let aoNode = vec4(visibility, visibility, visibility, 1);
+      for (let j = 0; j < passes; j++) {
+        indirect = filter(indirect, j);
+        aoNode = filter(aoNode, j);
+      }
+      if (o.ssgiDenoiseRadius !== undefined)
+        effectParameter(indirect, "radius", o.ssgiDenoiseRadius);
+      visibility = aoNode.r;
+    }
+    const emitted = postTexture("emissive").rgb.add(postTexture("translucent").rgb).mul(gain);
+    let bounce = postTexture("albedo")
+      .rgb.mul(this.surface().metal.oneMinus())
+      .mul(indirect.rgb)
+      .mul(o.ssgiIntensity ?? 1);
+    const factor = this.occlusion;
+    if (factor) bounce = bounce.mul(this.indirect && this.cap > 0 ? this.bounce(factor) : factor);
+    return base
+      .mul(vec4(visibility, visibility, visibility, 1))
+      .add(vec4(bounce.add(emitted.mul(visibility.oneMinus())), 0));
+  }
+  add(gain: TslNode, frameGain: TslNode): TslNode {
+    const input = applyExposure(postTexture("scene"), frameGain);
+    let colour = this.occlusion ? this.composite(input, gain, frameGain, this.occlusion) : input;
+    if (this.gi) colour = this.indirectLight(colour, gain);
+    if (this.reflection) colour = this.reflections(colour);
+    const stock = this.stock;
+    // Auxiliary targets are allocated for effect inputs. Stock bloom already requests this resolve.
+    const lit = stock
+      ? colour.add(stockBloom(colour, stock.strength, stock.radius, stock.threshold))
+      : convertToTexture(colour);
+    this.graphs.push(pipelineOutput(lit, 0));
+    return texture(this.output.texture);
+  }
+  draw(index: number): void {
+    const graph = this.graphs[index];
+    if (
+      !graph ||
+      !playerDrawPost(
+        this.output.handle.id,
+        this.root.handle.id,
+        this.camera.handle.id,
+        graph.nodeId,
+        this.samples,
+      )
+    )
+      throw new Error("TN_NATIVE_CONTACT_PASS");
+  }
+  dispose(): void {
+    playerDrawPost(0, 0, 0, 0, 0);
+    this.output.dispose();
+  }
+}
+
+// The headless surface and step are fixed. Build both history directions
+// once, so no draw samples its own output or needs a texture rebind.
+export type AutoExposureNode = ExposurePass;
+class ExposurePass {
+  private readonly bias = uniform(0);
+  private disposed = false;
+  setExposureBias(stops: number): void {
+    if (this.disposed) throw new Error("Exposure node is disposed.");
+    if (!Number.isFinite(Math.fround(stops)))
+      throw new Error("Exposure bias must be a finite float32 number of stops.");
+    this.bias.value = stops;
+  }
+  readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
+    type: FloatType,
+  });
+  readonly scene = new World();
+  private readonly quad = new QuadMesh(new NodeMaterial());
+  private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
+  private readonly adapt: NodeMaterial[] = [];
+  private readonly resolve: NodeMaterial[] = [];
+  private readonly history: RenderTarget[] = [];
+  private readonly bloom: BloomPass | undefined;
+  private readonly composite: NodeMaterial | undefined;
+  private authored?: { input: RenderTarget; material: NodeMaterial; passes: PassNode[] };
+  finishWith(build: (input: TslNode) => unknown): void {
+    const input = new RenderTarget(this.input.width, this.input.height, {
+      type: HalfFloatType,
+      depthBuffer: false,
+    });
+    const before = [...scenePasses];
+    const node = build(texture(input.texture));
+    if (!(node instanceof TslNode)) throw new Error("TN_NATIVE_POST_STAGE_OUTPUT");
+    // Passes first sampled by this graph read the resolved colour, not the raw scene.
+    const passes = [...scenePasses].filter((pass) => !before.includes(pass));
+    for (const pass of passes) scenePasses.delete(pass);
+    this.authored = { input, material: this.material(node), passes };
+  }
+  private index = 0;
+  private material(node: TslNode): NodeMaterial {
+    const material = new NodeMaterial();
+    material.fragmentNode = node;
+    return material;
+  }
+  private pass(node: TslNode, w: number, h: number): TslNode {
+    const target = exposureTarget();
+    target.setSize(w, h);
+    this.passes.push({ material: this.material(node), target });
+    return texture(target.texture);
+  }
+  readonly local: LocalExposureNode | undefined;
+  constructor(
+    side: number,
+    policy: IExposureSettings,
+    fixed: number,
+    local: boolean,
+    auto: boolean,
+    bloom: boolean,
+    vignette: number,
+    private readonly contact: ContactPass | undefined,
+  ) {
+    if (auto) validateExposureSettings(policy);
+    if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
+      throw new Error("Invalid exposure");
+    const colour = texture(this.input.texture);
+    this.local = local ? new LocalExposureNode(colour, side, playerSurfaceHeight()) : undefined;
+    this.bloom = bloom ? new BloomPass(side, playerSurfaceHeight()) : undefined;
+    const finish = (input: TslNode): TslNode =>
+      vignette > 0 ? vec4(input.rgb.mul(vignetteMask(vignette)), input.a) : input;
+    this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
+    const gains = auto ? this.exposure(colour, side, policy, fixed) : [float(fixed)];
+    for (const globalGain of gains) {
+      const frameGain = this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain;
+      const exposed = this.contact
+        ? this.contact.add(globalGain, frameGain)
+        : applyExposure(colour, frameGain);
+      this.resolve.push(this.material(this.bloom ? exposed : finish(exposed)));
+    }
+    this.quad.material.dispose();
+    this.scene.add(this.quad.mesh);
+  }
+  private exposure(
+    colour: TslNode,
+    side: number,
+    policy: IExposureSettings,
+    fixed: number,
+  ): TslNode[] {
+    this.history.push(exposureTarget(), exposureTarget());
+    const gains: TslNode[] = [];
+    let source = colour;
+    let size = vec2(side, playerSurfaceHeight());
+    let first = true;
+    for (const [w, h] of exposureReductionSizes(side, playerSurfaceHeight()).slice(0, 2)) {
+      const reduced = first
+        ? reduceExposure(source, size, exposureMeter)
+        : reduceExposure(source, size);
+      source = this.pass(reduced, w, h);
+      size = vec2(w, h);
+      first = false;
+    }
+    const tiles = this.pass(histogramTiles(source, size, policy), exposureBins, exposureTiles);
+    const histogram = this.pass(histogramExposure(tiles), exposureBins, 1);
+    for (let i = 0; i < 2; i++) {
+      const previous = texture((this.history[1 - i] as RenderTarget).texture);
+      const gain = adaptExposure(
+        histogram,
+        previous,
+        float(0),
+        float(Math.log2(policy.initialExposure)),
+        float(Math.min(1 / 60, policy.maxDelta)),
+        policy,
+        exposureLuminance,
+        this.bias,
+      );
+      this.adapt.push(this.material(gain));
+      const value = textureLoad(
+        texture((this.history[i] as RenderTarget).texture),
+        ivec2(0),
+      ).r.exp2();
+      gains.push(policy.enabled ? value : float(fixed));
+    }
+    return gains;
+  }
+  get result(): RenderTarget {
+    if (!this.history.length) throw new Error("Automatic exposure is disabled");
+    return this.history[1 - this.index] as RenderTarget;
+  }
+  update(renderer: KitRenderer): void {
+    for (const pass of this.passes) {
+      this.quad.material = pass.material;
+      renderer.renderTarget(pass.target, this.quad.mesh, this.quad.camera);
+    }
+    if (this.history.length) {
+      this.quad.material = this.adapt[this.index] as NodeMaterial;
+      renderer.renderTarget(
+        this.history[this.index] as RenderTarget,
+        this.quad.mesh,
+        this.quad.camera,
+      );
+    }
+    this.local?.update((material, target) => {
+      this.quad.material = material;
+      renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+    });
+    this.contact?.draw(this.index);
+    this.quad.material = this.resolve[this.index] as NodeMaterial;
+    if (this.bloom && this.composite) {
+      renderer.renderTarget(this.bloom.input, this.quad.mesh, this.quad.camera);
+      this.bloom.update((material, target) => {
+        this.quad.material = material;
+        renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+      });
+      this.quad.material = this.composite;
+    }
+    if (this.authored) {
+      renderer.renderTarget(this.authored.input, this.quad.mesh, this.quad.camera);
+      for (const pass of this.authored.passes) renderer.drawPass(pass);
+      this.quad.material = this.authored.material;
+    }
+    this.scene.updateMatrixWorld();
+    if (this.history.length) this.index = 1 - this.index;
+  }
+  draw(renderer: KitRenderer, render: (world: World, camera: Camera) => number): number {
+    this.update(renderer);
+    return render(this.scene, this.quad.camera);
+  }
+  dispose(): void {
+    this.contact?.dispose();
+    this.disposed = true;
+    this.local?.dispose();
+    this.bloom?.dispose();
+    this.composite?.dispose();
+    this.authored?.input.dispose();
+    this.authored?.material.dispose();
+    this.input.dispose();
+    for (const pass of this.passes) {
+      pass.target.dispose();
+      pass.material.dispose();
+    }
+    for (const target of this.history) target.dispose();
+    for (const m of this.resolve) m.dispose();
+    for (const m of this.adapt) m.dispose();
+    this.quad.mesh.geometry.dispose();
+  }
+}
+export class KitRenderer {
+  private quadTarget: RenderTarget | null = null;
+  readonly quadRenderer = {
+    getRenderTarget: (): RenderTarget | null => this.quadTarget,
+    setRenderTarget: (target: RenderTarget | null): void => {
+      this.quadTarget = target;
+    },
+    render: (mesh: Mesh<BufferGeometry, Material>, camera: Camera): void => {
+      if (!this.quadTarget) throw new Error("TN_NATIVE_QUAD_TARGET");
+      this.renderTarget(this.quadTarget, mesh, camera);
+    },
+  };
+  meter: ExposurePass | undefined;
+  drawPass(pass: PassNode): void {
+    pass.setSize(playerSurfaceSize(), playerSurfaceHeight());
+    this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
+  }
+  draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+    refreshStaticTransforms();
+    for (const pass of [...scenePasses]) this.drawPass(pass);
+    const meter = this.meter;
+    if (!meter) {
+      const pixels = render(scene, camera);
+      if (pixels && !playerRecordWorld(0)) throw new Error("TN_NATIVE_WORLD_STATS");
+      return pixels;
+    }
+    this.renderTarget(meter.input, scene, camera);
+    if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
+    return meter.draw(this, render);
+  }
+  // One fixed-size offscreen surface. There is no upscaling pass.
+  temporalUpscale(): boolean {
+    return false;
+  }
+  surface() {
+    return {
+      resolutionScale: 1,
+      drawingBufferWidth: playerSurfaceSize(),
+      drawingBufferHeight: playerSurfaceHeight(),
+    };
+  }
+  output(mapping: number, exposure: number, grade: IColorGrade = COLOR_GRADE): void {
+    const custom = mapping === CustomToneMapping ? nativeFilmic(grade).nodeId : 0;
+    if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
+    this.raw.toneMapping = mapping;
+    this.raw.toneMappingExposure = exposure;
+  }
+  renderTarget(target: RenderTarget, root: Object3D, camera: Camera): void {
+    this.syncShadows();
+    root.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    if (!playerDrawTarget(target.handle.id, root.handle.id, camera.handle.id))
+      throw new Error("TN_NATIVE_RENDER_TARGET");
+  }
+  async readRenderTargetPixelsAsync(
+    target: RenderTarget,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<Float32Array> {
+    if (
+      target.texture.type !== FloatType ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      x < 0 ||
+      y < 0 ||
+      width < 1 ||
+      height < 1 ||
+      width > 16384 ||
+      height > 16384 ||
+      x + width > target.width ||
+      y + height > target.height
+    )
+      throw new Error("TN_NATIVE_READ_TARGET");
+    const pixels = new Float32Array(width * height * 4);
+    if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(pixels.buffer)))
+      throw new Error("TN_NATIVE_READ_TARGET");
+    return pixels;
+  }
+  readonly kind = "webgpu";
+  readonly raw = new RawRenderer();
+  readonly info = this.raw.info;
+  syncShadows(): void {
+    this.raw.syncShadows();
+  }
+  readonly softwareAdapter: string | undefined;
+  readonly gpuClass: { class: string; fields: { vendor: string; architecture: string } };
+  constructor(private readonly startup: BaseContext["startup"]) {
+    const adapter = playerAdapter();
+    if (!adapter) throw new Error("TN_PLAYER_ADAPTER");
+    this.softwareAdapter = adapter === 2 ? "cpu" : undefined;
+    this.gpuClass = {
+      class:
+        adapter === 2
+          ? "software"
+          : adapter === 3
+            ? "discrete"
+            : adapter === 4
+              ? "integrated"
+              : "unknown",
+      fields: { vendor: adapterField(0), architecture: adapterField(1) },
+    };
+    console.log(`TN_GPU_CLASS:${JSON.stringify(this.gpuClass)}`);
+  }
+  async compileAsync(scene: import("three").Scene, camera: Camera): Promise<void> {
+    this.syncShadows();
+    if (!playerCompile(scene.handle.id, camera.handle.id)) throw new Error("TN_PLAYER_COMPILE");
+    this.startup.compileSettled = true;
+  }
+}
+
+class KitContext extends BaseContext {
+  readonly renderCallbacks = new Set<() => void>();
+  beforeRender(callback: () => void): () => void {
+    this.renderCallbacks.add(callback);
+    return () => {
+      this.renderCallbacks.delete(callback);
+    };
+  }
+  readonly random: () => number;
+  readonly renderer = new KitRenderer(this.startup);
+  readonly viewport = playerViewport(this);
+  get frameTime(): number {
+    return this.time * 1000;
+  }
+  // The native player draws the solved tick, with no fractional remainder.
+  readonly alpha = 1;
+  readonly entities = new Registry();
+  autoBatch?: AutoBatch;
+  settleBatches(config: IConfig["autoBatch"]): void {
+    this.autoBatch = new AutoBatch(this.scene, {
+      enabled: config !== false,
+      entities: this.entities.named,
+      guard: typeof config === "object" ? config.guard : undefined,
+    });
+    this.autoBatch.settleNow();
+  }
+  readonly interpolation: PhysicsInterpolation;
+  interpolate(object: Object3D): () => void {
+    return this.interpolation.track(object);
+  }
+  resetInterpolation(object: Object3D): void {
+    this.interpolation.reset(object);
+  }
+  private readonly worldRay = new Raycaster();
+  raycast(ray: {
+    origin: Vector3;
+    direction: Vector3;
+    far: number;
+    targets: Object3D | Object3D[];
+  }) {
+    this.worldRay.set(ray.origin, ray.direction);
+    this.worldRay.far = ray.far;
+    const targets = Array.isArray(ray.targets) ? ray.targets : [ray.targets];
+    return this.worldRay
+      .intersectObjects(targets, true)
+      .find((hit) => !hit.object.__autoBatchMerged);
+  }
+  readonly state: State;
+  readonly physics: IPhysicsContext | undefined;
+  constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
+    super(register);
+    this.camera = createCamera(game.config.camera);
+    this.viewport.resize();
+    this.random = game.random;
+    this.physics = game.physics?.physics;
+    this.interpolation = new PhysicsInterpolation(game.config.physicsInterpolation ?? true);
+    this.state = game.state;
+    this.input.bind(game.config.input);
+  }
+  readonly particles = new Set<GPUParticles3D>();
+  readonly oceans = new Set<SpectralOcean>();
+  readonly cloths = new Set<SoftBody3D>();
+  private attach(object: Object3D): void {
+    if (object instanceof SpectralOcean && !this.oceans.has(object)) {
+      object.attachRenderer(this.renderer);
+      this.oceans.add(object);
+    }
+    if (object instanceof SoftBody3D) this.cloths.add(object);
+    if (object instanceof GPUParticles3D && !this.particles.has(object)) {
+      object.restart();
+      this.particles.add(object);
+    }
+  }
+  add<T extends Object3D>(object: T): T {
+    this.attach(object);
+    this.scene.add(object);
+    return object;
+  }
+}
+
+function sceneBackground(world: World): string {
+  const value = world.background;
+  if (value === null) return "none";
+  if (value instanceof Color) return `color:#${value.getHexString()}`;
+  // A texture's .type is a numeric pixel format, not its constructor.
+  if (value instanceof DataTexture) return "DataTexture";
+  if (value instanceof CanvasTexture) return "CanvasTexture";
+  if (value instanceof CubeTexture) return "CubeTexture";
+  if (value instanceof DepthTexture) return "DepthTexture";
+  if (value instanceof Data3DTexture) return "Data3DTexture";
+  if (value instanceof DataArrayTexture) return "DataArrayTexture";
+  if (value instanceof StorageTexture) return "StorageTexture";
+  if (value instanceof Storage3DTexture) return "Storage3DTexture";
+  if (value instanceof CompressedTexture) return "CompressedTexture";
+  return "Texture";
+}
+
+function captureScene(
+  ctx: KitContext,
+  scene: string,
+  frame: number,
+  probe: IProbe | undefined,
+): void {
+  const physicsSteps = ctx.physics?.completedSteps;
+  const events = probe?.events();
+  // Mirror playtest/three's observeSceneResources walk, including its caps.
+  const world = ctx.scene;
+  let nodes = 0;
+  let truncated = false;
+  const materials: Record<string, number> = {};
+  const counted = new Set<string>();
+  const lights: { color: string; intensity: number; type: string; visible: boolean }[] = [];
+  function count(material: Material): void {
+    const id = material.uuid;
+    if (counted.has(id)) return;
+    counted.add(id);
+    const name = material.type;
+    materials[name] = (materials[name] ?? 0) + 1;
+  }
+  world.traverse((object) => {
+    nodes++;
+    if (nodes > 20000) {
+      truncated = true;
+      return;
+    }
+    if (
+      object instanceof DirectionalLight ||
+      object instanceof PointLight ||
+      object instanceof AmbientLight ||
+      object instanceof HemisphereLight ||
+      object instanceof SpotLight
+    ) {
+      if (lights.length === 64) truncated = true;
+      else
+        lights.push({
+          color: `#${object.color.getHexString()}`,
+          intensity: object.intensity,
+          type: object.type,
+          visible: object.visible,
+        });
+    } else if (object instanceof Mesh) {
+      const slots = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of slots) count(material);
+    } else if (object instanceof Line || object instanceof Points || object instanceof Sprite)
+      count(object.material);
+  });
+  const background = sceneBackground(world);
+  const mist = world.fog;
+  const fog =
+    mist === null
+      ? undefined
+      : mist instanceof FogExp2
+        ? { type: "exponential", color: `#${mist.color.getHexString()}`, density: mist.density }
+        : {
+            type: "linear",
+            color: `#${mist.color.getHexString()}`,
+            near: mist.near,
+            far: mist.far,
+          };
+  const bounds = new Box3().setFromObject(world);
+  const worldExtent = bounds.isEmpty()
+    ? undefined
+    : { min: bounds.min.toArray(), max: bounds.max.toArray() };
+  const camera = ctx.camera;
+  const position = camera.getWorldPosition(new Vector3()).toArray();
+  const q = camera.getWorldQuaternion(new Quaternion());
+  const rotation = [q.x, q.y, q.z, q.w];
+  const type = camera.type;
+  const near =
+    camera instanceof PerspectiveCamera || camera instanceof OrthographicCamera
+      ? camera.near
+      : undefined;
+  const far =
+    camera instanceof PerspectiveCamera || camera instanceof OrthographicCamera
+      ? camera.far
+      : undefined;
+  const fov = camera instanceof PerspectiveCamera ? camera.fov : undefined;
+  const entities = ctx.entities.snapshot();
+  const { width, height } = ctx.viewport.size;
+  const poses = ctx.entities.poses(camera, width, height);
+  const cameraPose = entityPose(camera, camera, width, height);
+  console.log(
+    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, background, lights, materials, truncated, fog, worldExtent, camera: { position, rotation, type, near, far, fov, pose: cameraPose }, entities, poses, physicsSteps, events })}`,
+  );
+}
+
+interface IEntityPose {
+  position: number[];
+  rotation: number[];
+  scale: number[];
+  bounds: { x: number; y: number; width: number; height: number } | undefined;
+  visible: boolean;
+}
+
+function entityPose(object: Object3D, camera: Camera, width: number, height: number): IEntityPose {
+  const position = object.getWorldPosition(new Vector3()).toArray();
+  const bounds = projectedBounds(object, camera, width, height);
+  const q = object.quaternion;
+  return {
+    position,
+    rotation: [q.x, q.y, q.z, q.w],
+    scale: object.scale.toArray(),
+    bounds,
+    visible: object.visible && bounds !== undefined && bounds.width > 0 && bounds.height > 0,
+  };
+}
+
+class Registry {
+  poses(camera: Camera, width: number, height: number) {
+    const result: Record<string, IEntityPose> = {};
+    for (const [name, entity] of this.named) {
+      const roots = entity as { mesh?: unknown; object?: unknown; group?: unknown };
+      const mesh =
+        entity instanceof Object3D ? entity : (roots.mesh ?? roots.object ?? roots.group);
+      if (mesh instanceof Object3D) result[name] = entityPose(mesh, camera, width, height);
+    }
+    return result;
+  }
+  snapshot() {
+    return snapshotEntities(this.named, this.readers);
+  }
+  // Capture debug() once per registration, before storing the value as object erases methods.
+  private readers = new Map<string, () => Record<string, unknown> | undefined>();
+  readonly named = new Map<string, object>();
+  // Capture the concrete entity in add. Scriptw loses its methods after a read through object.
+  private cleanup = new Map<object, () => void>();
+  add<T extends object>(name: string, entity: T): T {
+    if (this.named.has(name)) throw new Error(`Duplicate entity ${name}`);
+    this.named.set(name, entity);
+    // A native handle cannot be spread or read as a dynamic debug record, and autoFields keeps no
+    // plain array. V8's engine Object3D enumerates only its transform, a camera its world matrix
+    // too (Puzzle's `seal` Group, Rain's camera `player`).
+    const node: object = entity;
+    if (node instanceof PerspectiveCamera || node instanceof OrthographicCamera) {
+      this.readers.set(name, () => ({
+        position: node.position.toArray(),
+        quaternion: node.quaternion.toArray(),
+        matrixWorld: node.matrixWorld.toArray(),
+        scale: node.scale.toArray(),
+      }));
+    } else if (node instanceof Object3D) {
+      this.readers.set(name, () => ({
+        position: node.position.toArray(),
+        quaternion: node.quaternion.toArray(),
+        scale: node.scale.toArray(),
+      }));
+    } else {
+      this.readers.set(name, () => {
+        const debuggable = entity as { debug?: () => Record<string, unknown> };
+        return debuggable.debug?.();
+      });
+    }
+    this.cleanup.set(entity, () => {
+      const disposable = entity as { dispose?: () => void };
+      disposable.dispose?.();
+    });
+    return entity;
+  }
+  get<T extends object = object>(name: string): T | undefined {
+    return this.named.get(name) as T | undefined;
+  }
+  remove(name: string): void {
+    const entity = this.named.get(name);
+    if (entity === undefined) return;
+    this.named.delete(name);
+    this.readers.delete(name);
+    const dispose = this.cleanup.get(entity);
+    if (![...this.named.values()].includes(entity)) this.cleanup.delete(entity);
+    dispose?.();
+  }
+  clear(): void {
+    const callbacks = [...this.cleanup.values()];
+    this.named.clear();
+    this.readers.clear();
+    this.cleanup.clear();
+    for (const dispose of callbacks) dispose();
+  }
+}

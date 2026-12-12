@@ -1,4 +1,6 @@
+#include "mystral/audio/audio_bindings.h"
 #include "mystral/audio/audio_context.h"
+#include "mystral/js/engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +64,57 @@ int main() {
 #endif
 
     AudioContext context;
+
+    // A loop at fractional speed keeps both phase and interpolation through a live rate change.
+    {
+        auto samples = constantBuffer(context);
+        for (int i = 0; i < 4; ++i) samples->getChannelData(0)[i] = 0.2f * i;
+        auto loop = context.createBufferSource();
+        loop->setBuffer(samples);
+        loop->setLoop(true);
+        loop->setPlaybackRate(0.5);
+        loop->start();
+        float output[14] = {};
+        loop->process(output, 3, 2);
+        loop->setPlaybackRate(1.75);
+        loop->process(output + 6, 4, 2);
+        const float expected[] = {0, 0.1f, 0.2f, 0.3f, 0.45f, 0.2f, 0.55f};
+        for (int i = 0; i < 7; ++i) {
+            if (!closeTo(output[2 * i], expected[i]) || !closeTo(output[2 * i + 1], expected[i])) {
+                std::cerr << "audio rate or loop phase lost at frame " << i << '\n';
+                return 1;
+            }
+        }
+    }
+
+    // Three's `Audio.setPlaybackRate` automates `source.playbackRate`; the binding must carry that to
+    // the rendered rate, not keep it as a JavaScript number. A ramp buffer makes the step the rate.
+    {
+        auto engine = mystral::js::createEngine();
+        if (engine == nullptr) {
+            std::cerr << "no JavaScript engine was compiled into this build\n";
+            return 1;
+        }
+        mystral::audio::initializeAudioBindings(engine.get());
+        engine->evalWithResult(
+            "globalThis.__rateSource = new AudioContext().createBufferSource();"
+            "__rateSource.playbackRate.setValueAtTime(2, 0);",
+            "audio_graph_playback_rate.js");
+        auto* source = static_cast<mystral::audio::AudioBufferSourceNode*>(static_cast<mystral::audio::AudioNode*>(
+            engine->getPrivateData(engine->getGlobalProperty("__rateSource"))));
+        auto ramp = context.createBuffer(1, 16, 44100.0f);
+        for (int i = 0; i < 16; ++i) ramp->getChannelData(0)[i] = static_cast<float>(i);
+        source->setBuffer(ramp);
+        source->start();
+        float output[6] = {};
+        source->process(output, 3, 2);
+        const float step = output[4] - output[2];
+        mystral::audio::cleanupAudioBindings();
+        if (!closeTo(step, 2.0f)) {
+            std::cerr << "automated playbackRate was not rendered: step " << step << ", want 2\n";
+            return 1;
+        }
+    }
 
     mystral::audio::AudioParam ramp(0.0f);
     ramp.setValueAtTime(0.0f, 0.0);

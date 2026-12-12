@@ -1758,6 +1758,21 @@ bool V8Game::start(const std::string& path, std::string& error) {
     }
     if (!v8::Script::Compile(ctx, v8str(isolate_, kPlayerRuntimeTail)).ToLocal(&prelude) || !prelude->Run(ctx).ToLocal(&ignored))
         return error = "host runtime tail failed", false;
+#if defined(__linux__) && !defined(__ANDROID__)
+    // The packaged player has no Node environment. Forward only the two lab switches
+    // read by core.debugFlag, preserving any existing development telemetry settings.
+    const char* stress = flags::read<flags::DebugStress>();
+    const char* maximum = flags::read<flags::DebugMax>();
+    if (stress || maximum) {
+        const auto process = ctx->Global()->Get(ctx, v8str(isolate_, "process")).ToLocalChecked().As<v8::Object>();
+        const auto key = v8str(isolate_, "env");
+        const auto previous = process->Get(ctx, key).ToLocalChecked();
+        const auto env = previous->IsObject() ? previous.As<v8::Object>() : v8::Object::New(isolate_);
+        if (stress) env->Set(ctx, v8str(isolate_, flags::DebugStress.name), v8str(isolate_, stress)).Check();
+        if (maximum) env->Set(ctx, v8str(isolate_, flags::DebugMax.name), v8str(isolate_, maximum)).Check();
+        if (!previous->IsObject()) process->Set(ctx, key, env).Check();
+    }
+#endif
     // A playtest runner announces itself as on the legacy desktop host, so core's playtest plugin
     // collects the per-frame render samples the runner's performance assertions read.
     if (const char* root = flags::read<flags::PlaytestMailboxRoot>(); root != nullptr && root[0] != '\0')

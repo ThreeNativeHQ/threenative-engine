@@ -28,7 +28,17 @@ enum class HandleError : uint8_t {
  */
 class HandleTable {
 public:
-    explicit HandleTable(uint16_t context) : context_(context) {}
+    explicit HandleTable(uint16_t context, uint32_t seed = 1) : context_(context), seed_(seed) {}
+
+    // A replacement context must start above every generation it could inherit.
+    uint32_t nextSeed() const {
+        uint32_t highest = seed_;
+        for (const auto& slot : slots_) {
+            if (!slot.generation) return 0;
+            if (slot.generation > highest) highest = slot.generation;
+        }
+        return highest + 1;
+    }
 
     /** `type` 0 is reserved for "no type" and is refused with an Invalid handle back. */
     Handle allocate(uint16_t type);
@@ -60,6 +70,7 @@ private:
     };
 
     uint16_t context_;
+    uint32_t seed_;
     std::vector<Slot> slots_;
     std::vector<uint32_t> free_;
     uint32_t live_ = 0;

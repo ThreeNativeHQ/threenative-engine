@@ -26,6 +26,7 @@ export interface ICatalogField {
   readonly mutable: boolean;
   readonly lifetime: "owned" | "reference";
   readonly accessor?: boolean;
+  readonly writeOnly?: boolean;
   readonly default?: string;
   readonly note?: string;
   readonly status?: CatalogStatus;
@@ -91,6 +92,7 @@ export interface ICatalog {
     readonly scene: number;
     readonly shaderPackage: number;
   };
+  readonly hostClasses?: readonly string[];
   readonly entries: readonly CatalogEntry[];
 }
 
@@ -109,6 +111,8 @@ const TYPESCRIPT_NAMES: ReadonlySet<string> = new Set([
   "Float32Array",
   "Float64Array",
   "Function",
+  "HTMLCanvasElement",
+  "OffscreenCanvas",
   "Int16Array",
   "Int32Array",
   "Int8Array",
@@ -326,6 +330,11 @@ export function semanticErrors(catalog: ICatalog): readonly string[] {
     if (byName.has(entry.name)) errors.push(`$.entries: duplicate entry ${entry.name}`);
     byName.set(entry.name, entry);
   }
+  const reserved = new Set(byName.keys());
+  for (const name of catalog.hostClasses ?? []) {
+    if (reserved.has(name)) errors.push(`$.hostClasses: duplicate entry ${name}`);
+    reserved.add(name);
+  }
   const declared = (name: string): CatalogEntry | undefined => {
     const entry = byName.get(name);
     return entry === undefined || entry.status.kind === "unsupported" ? undefined : entry;
@@ -333,6 +342,12 @@ export function semanticErrors(catalog: ICatalog): readonly string[] {
 
   for (const entry of catalog.entries) {
     if (entry.kind !== "class") continue;
+    for (const field of entry.fields) {
+      if (field.writeOnly && (!field.mutable || !field.accessor))
+        errors.push(
+          `$.entries[${entry.name}].${field.name}: writeOnly requires a mutable accessor`,
+        );
+    }
     const members = [...entry.fields, ...entry.methods];
     const names = new Set<string>();
     for (const member of members) {

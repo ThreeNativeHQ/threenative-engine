@@ -1,0 +1,96 @@
+import {rigSource} from "./rig.mjs";
+// Keep the core pose envelope and correction math. Own the envelope on the snap
+// instead of using a process-wide WeakMap of wrappers in the native player.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export function stagePose(out, source) {
+  const pose = source("pose-measure");
+  const names = [
+    "ThreePoseVector","ThreePoseQuaternion","IThreePoseBounds","IThreePoseMeasurement","IMeasureThreePoseOptions","vector","measureThreePose",
+    "IBoneSphere",
+    "IStaticSphere",
+    "IPosedBoundsResult",
+    "IPosedBoundsEnvelope",
+    "IRawBounds",
+    "collectMeshes",
+    "staticSphereRadius",
+    "rawBounds",
+    "createEnvelope",
+    "addSkinnedMesh",
+    "dominantSkinIndex",
+  ];
+  const helpers = names
+    .map((name) => pose.find((s) => s.name?.text === name).getText())
+    .join("\n")
+    .replace("flushAnimationTicks();","").replace("type ThreePoseVector = readonly", "type ThreePoseVector =")
+    .replace('IPosedBoundsEnvelope["selection"]', '"default" | "explicit"')
+    .replaceAll('ReturnType<Mesh["geometry"]["getAttribute"]>', "BufferAttribute")
+    .replace(
+      "const skinned = asSkinnedMesh(mesh);",
+      'if (!(mesh instanceof SkinnedMesh) || !mesh.geometry.hasAttribute("skinIndex") || !mesh.geometry.hasAttribute("skinWeight")) return false;',
+    )
+    .replace("addSkinnedMesh(mesh: Mesh,", "addSkinnedMesh(mesh: Object3D,")
+    .replace("addSkinnedMesh(mesh, radii,", "addSkinnedMesh(object, radii,")
+    .replaceAll(/\bskinned\b/gu, "mesh");
+  const boneMethods = ["IBoneContactReport","boneContact","bonesIn", "requireBone", "preserveScale", "skeletonBones", "attachToBone"];
+  const skeleton = source("skeleton")
+    .filter((s) => boneMethods.includes(s.name?.text))
+    .map((s) => s.getText())
+    .join("\n")
+    .replace("if (isBone(object))", "if (object instanceof Bone)");
+  const scale = source("scale")
+    .slice(1)
+    .map((s) => s.getText())
+    .join("\n")
+    .replace("(child as { isSkinnedMesh?: boolean })", "child")
+    .replace("(child as { isBone?: boolean })", "child");
+  const snap = source("grounding")
+    .slice(2)
+    .map((s) => s.getText())
+    .join("\n")
+    .replace(
+      /const nativeClearance =[\s\S]*?const lowest = posedBounds\(this.model, this.meshes\).min\[1\];/u,
+      "const lowest = this.minimum();",
+    )
+    .replace("posedBounds(this.model, this.meshes).min[1]", "this.minimum()")
+    .replace(
+      /audit\(\): number \| null \{[\s\S]*?\n {2}\}/u,
+      `
+ private envelope: IPosedBoundsEnvelope | undefined;
+ private minimum():number {
+   this.model.updateWorldMatrix(true,true);
+   const envelope = this.envelope ?? createEnvelope(this.model,this.meshes ?? collectMeshes(this.model),this.meshes===undefined?"default":"explicit");
+   this.envelope=envelope;
+   rawBounds(envelope,envelope.raw);
+   return envelope.raw.minY+envelope.biasY;
+ }
+ audit():number|null {
+   const estimate=this.minimum();
+   if(!Number.isFinite(estimate))return null;
+   return estimate-preciseMinimumY(this.meshes ?? [this.model]);
+ }`,
+    );
+  writeFileSync(
+    join(out, "pose.ts"),
+    `
+ import {Quaternion,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
+ function syncSkinBindings(root:Object3D):void{
+ root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});
+ }
+ function preciseMinimumY(meshes:readonly Object3D[]):number {
+   const box=new Box3();
+   for(const mesh of meshes) {syncSkinBindings(mesh);box.expandByObject(mesh,true)}
+   const y=box.min.y;
+   if(!Number.isFinite(y))throw new Error("posedBounds could not measure any mesh geometry.");
+   return y;
+ }
+ ${skeleton}
+ ${helpers}
+ ${scale}
+ ${snap}
+ ${rigSource(source)}
+ `,
+  );
+}

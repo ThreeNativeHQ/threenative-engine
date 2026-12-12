@@ -9,11 +9,13 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include "engine/shader/graph/compute_program.h"
 #include "engine/shader/standard.h"
 #include "engine/shader/wgsl.h"
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <deque>
 #include <functional>
@@ -88,7 +90,33 @@ bool holdsObjects(const tn::binding::Object& object) {
 // A context is also the binding Store of the generic calls: Ref values name handles, objects live
 // in the slot their handle indexes.
 struct tn_context : tn::binding::Store {
-    explicit tn_context(uint16_t id) : objects(id) {}
+    tn_context(uint16_t id, uint32_t seed) : objects(id, seed) {}
+    struct ReleaseView {
+        void operator()(tn::abi::ViewClaim* claim) const { tn::abi::releaseViewClaim(claim); }
+    };
+    using Lease = std::unique_ptr<tn::abi::ViewClaim, ReleaseView>;
+    // Same index as values. A notification needs one indexed load after handle validation.
+    std::vector<std::array<Lease, 3>> views;
+    tn::engine::HandleError release(tn::engine::Handle handle) {
+        const auto status = objects.release(handle);
+        if (status == tn::engine::HandleError::None && handle.index < views.size()) views[handle.index] = {};
+        return status;
+    }
+    struct Member {
+        std::string name;
+        tn::abi::GetterSlot get;
+        tn::abi::SetterSlot set;
+        tn::abi::MethodSlot invoke;
+    };
+    Member members[64];
+    Member& member(uint32_t number, const char* name) {
+        auto& cached = members[number % std::size(members)];
+        if (cached.name != name) {
+            cached = {};
+            cached.name = name;
+        }
+        return cached;
+    }
     tn::engine::HandleTable objects;
     std::unordered_map<uint64_t, tn::engine::shader::graph::Node> tslNodes;
     // PRD-828: the per-action ramps and last measured positions one `tn_anim_tick` batch keeps.
@@ -321,6 +349,8 @@ tn_status_t tn_version_handshake(const tn_version_info_t* module, tn_version_inf
     return ok(diagnostic);
 }
 
+static uint32_t nextGeneration[65535];
+
 tn_status_t tn_context_create(tn_context_t** out_context, const tn_version_info_t* module,
                               tn_diagnostic_t* diagnostic) {
     if (!out_context) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_NULL: no out_context");
@@ -329,13 +359,13 @@ tn_status_t tn_context_create(tn_context_t** out_context, const tn_version_info_
     if (handshake != TN_OK) return handshake;
     auto& contexts = registry();
     size_t slot = 0;
-    while (slot < contexts.size() && contexts[slot]) ++slot;
+    while (slot < contexts.size() && (contexts[slot] || !nextGeneration[slot])) ++slot;
     if (slot >= 0xffff) return report(diagnostic, TN_ERROR_OUT_OF_MEMORY, 0, "TN_ABI_CONTEXTS: no free context id");
     // Plain new under a catch, not nothrow new: clang 23's libFuzzer runtime pairs nothrow new with
     // free and reports a false alloc-dealloc mismatch (reproduced with no engine code, 2026-10-04).
     std::unique_ptr<tn_context> context;
     try {
-        context = std::make_unique<tn_context>(static_cast<uint16_t>(slot + 1));
+        context = std::make_unique<tn_context>(static_cast<uint16_t>(slot + 1), slot == contexts.size() ? 1 : nextGeneration[slot]);
         if (slot == contexts.size()) contexts.emplace_back();
     } catch (const std::bad_alloc&) {
         return report(diagnostic, TN_ERROR_OUT_OF_MEMORY, 0, "TN_ABI_OOM: context");
@@ -351,6 +381,7 @@ tn_status_t tn_context_destroy(tn_context_t* context, tn_diagnostic_t* diagnosti
     // Found by address, never dereferenced first: a destroyed or foreign pointer is refused.
     for (auto& slot : contexts) {
         if (slot.get() != context) continue;
+        nextGeneration[context->objects.context() - 1] = context->objects.nextSeed();
         slot.reset();
         return ok(diagnostic);
     }
@@ -406,7 +437,7 @@ tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
     // point through every wrapper (Midway: about 25,000 wrappers decided on every frame). A member alias
     // (`mesh.position`) is not its own primary handle: it keeps its owner alive, so its release still counts.
     if (!releasesNoOwnership(*context, object)) gOwnership.fetch_add(1, std::memory_order_relaxed);
-    switch (context->objects.release(handle)) {
+    switch (context->release(handle)) {
         case tn::engine::HandleError::None:
             if (object.index < context->values.size()) {
                 tn::binding::Object& slot = context->values[object.index];
@@ -728,11 +759,11 @@ ViewClaim* claimView(tn_handle_t handle, const void*& address, int& column) {
 }
 
 ViewClaim* claimColumn(const void* address) {
+    auto claim = std::make_unique<ViewClaim>();
     if (engine::Object3D::leaseTransform(address) < 0) return nullptr;
-    auto* claim = new ViewClaim;
     claim->address = address;
     claim->leased = true;
-    return claim;
+    return claim.release();
 }
 
 void releaseViewClaim(ViewClaim* claim) {
@@ -751,7 +782,7 @@ void dropHandle(tn_handle_t handle) {
     tn_context* context = contextFor(handle.context);
     if (!context) return;
     const tn::engine::Handle h{handle.type, handle.context, handle.index, handle.generation};
-    if (context->objects.release(h) != tn::engine::HandleError::None || handle.index >= context->values.size()) return;
+    if (context->release(h) != tn::engine::HandleError::None || handle.index >= context->values.size()) return;
     tn::binding::Object& slot = context->values[handle.index];
     // Another live handle may name the same address (a Ray and its first member, `origin`): the owner
     // record is what adoptAlias reads for both, so it stays while any of them lives.
@@ -911,6 +942,7 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
     return guarded(diagnostic, [&]() -> tn_status_t {
         tn::binding::Args in;
         if (!toBinding(context, args, count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
+        numberArguments(in);
         fromBinding(context, self, (*slot.method)(object->ptr.get(), in, *context), result);
         return ok(diagnostic);
     });
@@ -940,6 +972,85 @@ std::vector<std::pair<std::string, uint64_t>> crossingHistogram() {
 }  // namespace tn::abi
 
 extern "C" {
+
+tn_status_t tn_get_numbered(uint32_t n, tn_handle_t self, const char* path, tn_value_t* out, tn_diagnostic_t* d) try {
+    auto* ctx = contextFor(self.context);
+    if (!ctx || !path || !ctx->object(self)) return tn_get(self, path, out, d);
+    auto& member = ctx->member(n, path);
+    return tn::abi::getValue(self, member.get, member.name, out, d);
+} catch (const std::bad_alloc&) {
+    return report(d, TN_ERROR_OUT_OF_MEMORY, 0, "TN_ABI_OOM: numbered member");
+}
+
+tn_status_t tn_set_numbered(uint32_t n, tn_handle_t self, const char* path, const tn_value_t* value, tn_diagnostic_t* d) try {
+    auto* ctx = contextFor(self.context);
+    if (!ctx || !path || !value || value->kind != TN_VALUE_NUMBER || !ctx->object(self))
+        return tn_set(self, path, value, d);
+    auto& member = ctx->member(n, path);
+    return tn::abi::setNumber(self, member.set, member.name, value->number, d);
+} catch (const std::bad_alloc&) {
+    return report(d, TN_ERROR_OUT_OF_MEMORY, 0, "TN_ABI_OOM: numbered member");
+}
+
+tn_status_t tn_invoke_numbered(uint32_t n, tn_handle_t self, const char* method, const tn_value_t* args,
+                               uint32_t count, tn_value_t* out, tn_diagnostic_t* d) try {
+    auto* ctx = contextFor(self.context);
+    if (!ctx || !method || !ctx->object(self)) return tn_invoke(self, method, args, count, out, d);
+    auto& member = ctx->member(n, method);
+    return tn::abi::invokeMethod(self, member.invoke, member.name, args, count, out, d);
+} catch (const std::bad_alloc&) {
+    return report(d, TN_ERROR_OUT_OF_MEMORY, 0, "TN_ABI_OOM: numbered member");
+}
+
+const void* tn_column(uint32_t, uint64_t* bytes) {
+    if (bytes) *bytes = 0;
+    return nullptr;
+}
+
+uint32_t tn_memory_claims(tn_context_t* context) {
+    uint32_t count = 0;
+    for (const auto& live : registry()) {
+        if (!context || live.get() != context) continue;
+        for (const auto& row : context->views)
+            for (const auto& lease : row) count += lease != nullptr;
+    }
+    return count;
+}
+
+const void* tn_memory(tn_handle_t self, uint32_t field, uint64_t* bytes) try {
+    using namespace tn::engine;
+    static_assert(sizeof(EulerOrder) == 4 && offsetof(Euler, order) == 24);
+    static_assert(offsetof(Vector3, z) == 16 && offsetof(Quaternion, w) == 24);
+    if (!bytes) return nullptr;
+    *bytes = 0;
+    auto* ctx = contextFor(self.context);
+    auto* object = ctx ? ctx->object(self) : nullptr;
+    if (!object || !tn::binding::isObject3DClass(object->cls) || field > TN_MEMORY_QUATERNION) return nullptr;
+    auto& node = *static_cast<Object3D*>(object->ptr.get());
+    const void* addresses[] = {&node.position, &node.rotation, &node.quaternion};
+    const void* address = addresses[field];
+    if (ctx->views.size() <= self.index) ctx->views.resize(size_t{self.index} + 1);
+    auto& lease = ctx->views[self.index][field];
+    if (!lease) {
+        Object3D::prepareTransformView(address);
+        lease.reset(tn::abi::claimColumn(address));
+        if (!lease) return nullptr;
+    }
+    *bytes = 24 + 4 * field;
+    return address;
+} catch (const std::bad_alloc&) {
+    return nullptr;
+}
+
+void tn_memory_changed(tn_handle_t self, uint32_t field) {
+    auto* ctx = contextFor(self.context);
+    auto* object = ctx ? ctx->object(self) : nullptr;
+    if (!object || field > TN_MEMORY_QUATERNION || self.index >= ctx->views.size() ||
+        !ctx->views[self.index][field]) return;
+    auto& node = *static_cast<tn::engine::Object3D*>(object->ptr.get());
+    if (field == TN_MEMORY_ROTATION) node.rotation.notify();
+    if (field == TN_MEMORY_QUATERNION) node.quaternion.notify();
+}
 
 tn_status_t tn_construct(tn_context_t* context, const char* class_name, const tn_value_t* args, uint32_t arg_count,
                          tn_handle_t* out_object, tn_diagnostic_t* diagnostic) {
@@ -1327,6 +1438,28 @@ extern "C" tn_status_t tn_tsl_set(tn_context_t* context, tn_handle_t material, c
     });
 }
 
+static tn_status_t writeWgsl(const char* path, const std::string& code, tn_diagnostic_t* diagnostic) {
+    std::ofstream file(path);
+    file << code;
+    file.close();
+    if (!file) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_WGSL_WRITE_FAILED");
+    return ok(diagnostic);
+}
+
+extern "C" tn_status_t tn_tsl_compile_compute(tn_context_t* context, uint64_t id, const char* wgsl_path,
+                                              tn_diagnostic_t* diagnostic) {
+    return guarded(diagnostic, [&]() -> tn_status_t {
+        namespace s = tn::engine::shader;
+        const auto node = tn::abi::tslNode(context, id);
+        if (!node || node->kind != s::graph::Kind::Compute)
+            return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_COMPUTE_NODE");
+        const auto program = s::graph::computeProgram(node);
+        const auto module = s::WgslEmitter::emit(*program);
+        if (!module.ok()) return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, "TN_COMPUTE_PROGRAM");
+        return wgsl_path && *wgsl_path ? writeWgsl(wgsl_path, module.code, diagnostic) : ok(diagnostic);
+    });
+}
+
 extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_path, tn_diagnostic_t* diagnostic) {
     return guarded(diagnostic, [&]() -> tn_status_t {
         namespace s = tn::engine::shader;
@@ -1338,12 +1471,7 @@ extern "C" tn_status_t tn_tsl_compile(tn_handle_t material, const char* wgsl_pat
         const auto fragment = s::WgslEmitter::emit(programs.fragment, 1);
         if (!programs.diagnostics.empty() || !vertex.ok() || !fragment.ok())
             return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, "TN_TSL_DYNAMIC_UNSUPPORTED graph lowering");
-        if (wgsl_path && *wgsl_path) {
-            std::ofstream file(wgsl_path);
-            file << vertex.code << "\n" << fragment.code;
-            file.close();
-            if (!file) return report(diagnostic, TN_ERROR_INVALID_STATE, 0, "TN_TSL_WGSL_WRITE_FAILED");
-        }
+        if (wgsl_path && *wgsl_path) return writeWgsl(wgsl_path, vertex.code + "\n" + fragment.code, diagnostic);
         return ok(diagnostic);
     });
 }

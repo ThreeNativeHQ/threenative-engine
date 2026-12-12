@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   PLAYTEST_PROTOCOL_LIMITS,
@@ -88,6 +88,30 @@ class FakeRecordingAndroidDriver extends FakeAndroidDriver {
     await writeFile(path, "not an mp4");
   }
 }
+
+test("counted desktop startup renders through the cover without spending gameplay ticks", async () => {
+  const moving = movingBridge({ startupPolls: 3 });
+  const describe = moving.bridge.describe;
+  moving.bridge.describe = async () => {
+    const description = await describe();
+    return { ...description, capabilities: [...description.capabilities, "runtime.renderOnly"] };
+  };
+  const render = vi.fn(() => undefined);
+  moving.bridge.renderOnly = render;
+  vi.stubEnv("TN_PLAYER_COUNTED_STARTUP", "1");
+  try {
+    const result = await runDesktopDevice(new FakeAndroidDriver(moving.bridge), [
+      { waitTicks: 7, release: true },
+    ]);
+    expect(result.pass).toBe(true);
+    expect(moving.sampledBeforeStartup).toBe(0);
+    expect(moving.tick()).toBe(7);
+    expect(moving.sampleRequests.some(({ entities }) => entities === undefined)).toBe(true);
+    expect(render).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 test("the Android runner samples only after the advertised startup phase is ready", async () => {
   const moving = movingBridge({ startupPolls: 3 });

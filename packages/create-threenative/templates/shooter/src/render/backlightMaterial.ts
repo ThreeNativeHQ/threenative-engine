@@ -53,7 +53,10 @@ const graphs = new WeakMap<IBacklightControls, ReturnType<typeof createGraph>>()
  * @situation give a material a launcher's glow without editing its colour, texture or roughness
  * @constraint every colour, gain and angular size is the caller's; this copies the game's material and adds light
  */
-export function backlightMaterial(source: MeshStandardMaterial, controls: IBacklightControls) {
+/** A converted source: a stock standard material, or a town surface that is already a standard node material. */
+export type BacklightSource = MeshStandardMaterial | MeshStandardNodeMaterial;
+
+export function backlightMaterial(source: BacklightSource, controls: IBacklightControls) {
   if (
     ("isMeshPhysicalMaterial" in source && source.isMeshPhysicalMaterial === true) ||
     source.onBeforeCompile !== Material.prototype.onBeforeCompile

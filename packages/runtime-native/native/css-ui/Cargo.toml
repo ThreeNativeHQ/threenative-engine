@@ -25,7 +25,7 @@ system-fonts = ["blitz-dom/system-fonts", "parley/system"]
 # event driver this crate is written against, and Stylo's behaviour (including the
 # `position: fixed` containing-block bug worked around in `lib.rs`) can shift under a
 # different one.
-blitz-dom = { version = "=0.3.0-beta.2", default-features = false, features = ["svg", "woff", "accessibility", "file-input", "custom-widget"] }
+blitz-dom = { version = "=0.3.0-beta.2", default-features = false, features = ["svg", "woff", "accessibility", "file-input", "custom-widget", "floats"] }
 blitz-paint = "=0.3.0-beta.2"
 blitz-traits = "=0.3.0-beta.2"
 # `anyrender` is the paint-scene trait blitz-paint 0.3 emits into; `vello_cpu` is the one

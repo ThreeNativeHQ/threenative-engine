@@ -1,0 +1,396 @@
+// Module functions aren't in scriptw's class catalog. The generator re-exports support.ts under all three specifiers.
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
+
+const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const methods = "step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
+
+// Parse literals at generation time with the browser's parser. A template may interpolate its body.
+function wgslBindings(entry) {
+  if (!entry) return "";
+  const program = ts.createProgram([entry], {noLib:true, types:[], module:ts.ModuleKind.NodeNext});
+  const signatures = new Set();
+  const parse = defineWgslFn((source,...signature) => {
+    const prefix = JSON.stringify(source.slice(0, source.indexOf("{") + 1));
+    signatures.add(`if (source.startsWith(${prefix})) {
+      const fn = tslCall("wgslFunction", 0, [source, ${signature.map(t=>JSON.stringify(t)).join(", ")}]);
+      return (...args:TslArg[]) => tslCall("invoke", fn.nodeId, args);
+    }`);
+  });
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "wgslFn") {
+      const arg = node.arguments[0];
+      if (arg && ts.isStringLiteralLike(arg)) parse(arg.text);
+      else if (arg && ts.isTemplateExpression(arg)) parse(arg.head.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile && file.text.includes("wgslFn")) visit(file);
+  return [...signatures].join("\n");
+}
+
+export function addTsl(out, ffi, entry) {
+  for (const [name, params] of Object.entries({
+    push: ["u32", "f64", "bytes"],
+    call: ["bytes", "f64"],
+    set: ["f64", "bytes", "f64"],
+    compute: ["f64", "bytes"],
+    effect: ["f64", "bytes", "f64"],
+    uniform: ["f64", "u32", "f64", "f64", "f64", "f64"],
+    release: ["f64"],
+    frames: ["f64","u32","mutable-bytes"],
+    hits: ["f64","bytes","u32","mutable-bytes"],
+  })) ffi.functions.push({ name: `scriptTsl${name[0].toUpperCase()}${name.slice(1)}`, symbol: `script_tsl_${name}`, params, returns: "f64" });
+  const catalog = JSON.parse(readFileSync(new URL("../../../three-native/api/catalog.json", import.meta.url), "utf8"));
+  let parts = readFileSync(new URL("parts.ts", import.meta.url), "utf8");
+  parts = parts.replace("class Raycaster {", `class Raycaster {
+  intersectObjects(objects: readonly Object3D[], recursive = true) {
+    return rayHits(this.handle.id, objects.map(object => object.handle.id), recursive);
+  }`);
+  parts += `
+class Shape {
+  readonly holes = new ShapeHoles(() => { get(this.handle,"holes"); return resultObjects(); }, () => set(this.handle, "holes"));
+}
+class CatmullRomCurve3 {
+  computeFrenetFrames(segments:number,closed:boolean = false) {
+    return curveFrames(this.handle.id,segments,closed);
+  }
+}
+`;
+  for (const entry of catalog.entries) {
+    const parent = catalog.entries.find(e => e.name === entry.extends);
+    const fields = entry.fields?.filter(f => f.mutable && (f.type.startsWith("Node | null") || f.type.startsWith("Node<")) && !parent?.fields?.some(p => p.name === f.name));
+    if (!fields?.length) continue;
+    let members = "";
+    for (const {name} of fields) {
+      members += `  private _${name}: TslNode | null = null;
+  get ${name}(): TslNode | null { return this._${name}; }
+  set ${name}(node:TslNode | null) { tslSet(this, "${name}", node); this._${name} = node; }
+`;
+    }
+    const declaration = `class ${entry.name} {`;
+    parts = parts.includes(declaration)
+      ? parts.replace(declaration, `${declaration}\n${members}`)
+      : `${parts}\n${declaration}\n${members}}\n`;
+  }
+  writeFileSync(join(out, "tsl-parts.ts"), parts);
+  const map = (names, emit) => names.split(" ").map(emit).join("\n");
+  // Keep three-math's private helpers separate from TSL exports of the same name.
+  const support = join(out, "support.ts");
+  const source = readFileSync(support, "utf8");
+  const math = ts.createSourceFile("support.ts", source, ts.ScriptTarget.Latest, true);
+  const edits = [];
+  function rename(node) {
+    const name = ts.isCallExpression(node) ? node.expression : ts.isFunctionDeclaration(node) ? node.name : undefined;
+    if (name && ts.isIdentifier(name) && ["clamp", "smoothstep"].includes(name.text)) edits.push(name.getStart());
+    ts.forEachChild(node, rename);
+  }
+  rename(math);
+  writeFileSync(support, edits.reverse().reduce((text, i) => `${text.slice(0, i)}math_${text.slice(i)}`, source));
+  appendFileSync(support, `
+export function wgslFn(source:string):(...args:TslArg[])=>TslNode {
+  ${wgslBindings(entry)}
+  throw new Error("TN_TSL_WGSL_DECLARATION: expected a static function signature");
+}
+import { InstancedBufferAttribute, type Camera, type Scene, type DirectionalLightShadow } from "./bindings.js";
+declare function scriptTslPush(kind:number, value:number, text:Uint8Array):number;
+declare function scriptTslCall(name:Uint8Array, receiver:number):number;
+declare function scriptTslSet(object:number, path:Uint8Array, node:number):number;
+declare function scriptTslCompute(node:number, path:Uint8Array):number;
+declare function scriptTslUniform(node:number, count:number, x:number,y:number,z:number,w:number):number;
+declare function scriptTslRelease(node:number):number;
+const tslEncoder = new TextEncoder();
+const tslEmpty = new Uint8Array(0);
+const tslNodes: number[] = [];
+type TslArg = TslNode | number | string | EngineObject | Vector2 | Vector3 | Vector4 | Color;
+export type ComputeNode = TslNode;
+const customNodes:TslNode[] = [];
+export class TslNode {
+  private id:number;
+  private building = false;
+  updateBeforeType:string = "none";
+  constructor(type:string | number) { this.id = typeof type === "number" ? type : 0; }
+  get nodeId():number {
+    if (this.id < 0) throw new Error("TN_NATIVE_TEMPNODE_DISPOSED");
+    if (this.id === 0) {
+      if (this.building) throw new Error("TN_NATIVE_TEMPNODE_SETUP cycle");
+      this.building = true;
+      try { this.id = this.setup(new NodeBuilder()).nodeId; }
+      finally { this.building = false; }
+      customNodes.push(this);
+    }
+    return this.id;
+  }
+  setup(builder:NodeBuilder):TslNode { throw new Error("TN_NATIVE_TEMPNODE_SETUP"); }
+  updateBefore(frame:NodeFrame):undefined { throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE"); }
+  dispose():void { this.id = -1; const index = customNodes.indexOf(this); if (index >= 0) customNodes.splice(index,1); }
+  setGroup(group:TslNode):this { tslCall("setGroup", this.nodeId, [group]); return this; }
+  ElseIf(condition:TslNode, body:()=>void):TslNode {
+    tslCall("scope:open", 0, []);
+    body();
+    return tslCall("ElseIf", this.nodeId, [condition, tslCall("scope:close", 0, [])]);
+  }
+  Else(body:()=>void):TslNode {
+    tslCall("scope:open", 0, []);
+    body();
+    return tslCall("Else", this.nodeId, [tslCall("scope:close", 0, [])]);
+  }
+  get(name:string):TslNode { return tslCall("struct:get", this.nodeId, [name]); }
+  ${map(methods, n => `${n}(...args:TslArg[]):TslNode { return tslCall("${n}", this.nodeId, args); }`)}
+  ${map(swizzles, n => `get ${n}():TslNode { return tslCall("swizzle:${n}", this.nodeId, []); }`)}
+}
+export class Node<T extends string = string> extends TslNode {}
+// three types a node by its value kind. The player has one node class, so a type-only Node is this alias (kit.mjs).
+export type TslNodeOf<_T extends string = string> = TslNode;
+// Three wraps a math value argument in a constant node of the same type.
+function tslConstant(arg:TslArg):TslNode | number | string | EngineObject {
+  return arg instanceof Vector2 ? tslCall("vec2", 0, [arg.x, arg.y])
+    : arg instanceof Vector3 ? tslCall("vec3", 0, [arg.x, arg.y, arg.z])
+    : arg instanceof Vector4 ? tslCall("vec4", 0, [arg.x, arg.y, arg.z, arg.w])
+    : arg instanceof Color ? tslCall("color", 0, [arg.r, arg.g, arg.b])
+    : arg;
+}
+function tslCall(name:string, receiver:number, values:TslArg[]):TslNode {
+  const args = values.map(tslConstant);
+  for (const arg of args) {
+    const ok = typeof arg === "number" ? scriptTslPush(1, arg, tslEmpty)
+      : typeof arg === "string" ? scriptTslPush(2, 0, tslEncoder.encode(arg))
+      : arg instanceof TslNode ? scriptTslPush(0, arg.nodeId, tslEmpty)
+      : scriptTslPush(7, arg.handle.id, tslEmpty);
+    if (!ok) throw new Error("TN_TSL_ARGUMENT " + name);
+  }
+  const id = scriptTslCall(tslEncoder.encode(name + "\\0"), receiver);
+  if (id < 0) throw new Error("TN_TSL_CALL " + name);
+  if (id > 0) tslNodes.push(id);
+  return new TslNode(id);
+}
+export function tslSet(material:EngineObject, path:string, node:TslNode | null):void {
+  if (!scriptTslSet(material.handle.id, tslEncoder.encode(path + "\\0"), node === null ? 0 : node.nodeId)) throw new Error("TN_TSL_SET " + path);
+}
+export function tslCompile(material:EngineObject, path:string):void {
+  if (!scriptTslSet(material.handle.id, tslEncoder.encode(path + "\\0"), -1)) throw new Error("TN_TSL_COMPILE");
+}
+export function tslCompileCompute(node:TslNode, path:string):void {
+  if (!scriptTslCompute(node.nodeId, tslEncoder.encode(path + "\\0"))) throw new Error("TN_COMPUTE_PROGRAM");
+}
+export function tslRelease():void {
+  for (const id of tslNodes) if (!scriptTslRelease(id)) throw new Error("TN_TSL_RELEASE");
+  tslNodes.length = 0;
+  references.length = 0;
+  uniformUpdates.length = 0;
+  customNodes.length = 0;
+}
+${map(constants, n => `export const ${n} = tslCall("constant:${n}", 0, []);`)}
+${map(functions, n => `export function ${n}(...args:TslArg[]):TslNode { return tslCall("${n === "saturate" ? "clamp" : n}", 0, args); }`)}
+function noiseScalar(value:number | TslNode):TslNode {
+  return typeof value === "number" ? float(value) : value;
+}
+export function mx_fractal_noise_float(position:TslNode, octaves:number = 3, lacunarity:number | TslNode = 2, diminish:number | TslNode = 0.5, amplitude:number | TslNode = 1):TslNode {
+  if (!(octaves >= 0 && octaves <= 16 && Math.floor(octaves) === octaves)) throw new Error("TN_NATIVE_FRACTAL_OCTAVES");
+  let p = vec3(position);
+  let sum = float(0);
+  let weight = float(1);
+  for (let i = 0; i < octaves; i++) {
+    sum = sum.add(weight.mul(tslCall("mx_noise_float", 0, [p])));
+    weight = weight.mul(noiseScalar(diminish));
+    p = p.mul(noiseScalar(lacunarity));
+  }
+  return sum.mul(noiseScalar(amplitude));
+}
+let nextStorage = 0;
+export class StorageBufferNode<T extends string = string> {
+  readonly isStorageBufferNode = true;
+  private atomic = 0;
+  private name = "nodeStorageBuffer" + (++nextStorage).toString();
+  private elements:TslNode[] = [];
+  constructor(readonly value:InstancedBufferAttribute, readonly bufferType:T) {}
+  toAtomic():this {
+    if (this.bufferType !== "uint" && this.bufferType !== "int") throw new Error("TN_TSL toAtomic: expected integer elements");
+    this.atomic = 1;
+    for (const node of this.elements) tslCall("storage:atomic", node.nodeId, []);
+    this.elements.length = 0;
+    return this;
+  }
+  element(index:TslArg):TslNode {
+    const node = tslCall("storage:object", 0, [this.value, this.bufferType, this.name, index, this.atomic]);
+    if (!this.atomic) this.elements.push(node);
+    return node;
+  }
+  toAttribute():TslNode { return varying(this.element(instanceIndex)); }
+}
+export function instancedArray<T extends string>(count:number | Float32Array | Uint32Array, type:T):StorageBufferNode<T> {
+  const size = type === "float" || type === "int" || type === "uint" ? 1 : type === "vec2" || type === "uvec2" ? 2 : type === "vec3" || type === "vec4" || type === "uvec4" ? 4 : 0;
+  if (size === 0) throw new Error("TN_TSL storage: unsupported type " + type);
+  if (typeof count !== "number") {
+    const width = type === "vec3" ? 3 : size;
+    if (!count.length || count.length % width || (type.startsWith("u") !== (count instanceof Uint32Array)) || type === "int") throw new Error("TN_TSL_ARGUMENT instancedArray data");
+    if (width !== size) {
+      const padded = new Float32Array(count.length / 3 * 4);
+      for(let i=0;i<count.length;i++) padded[Math.floor(i / 3)*4 + i%3] = count[i];
+      return new StorageBufferNode(new InstancedBufferAttribute(padded, size), type);
+    }
+    return new StorageBufferNode(new InstancedBufferAttribute(count, size), type);
+  }
+  if (!(count > 0 && Number.isSafeInteger(count))) throw new Error("TN_TSL_ARGUMENT instancedArray");
+  const data = type.startsWith("u") ? new Uint32Array(count * size) : type === "int" ? new Int32Array(count) : new Float32Array(count * size);
+  return new StorageBufferNode(new InstancedBufferAttribute(data, size), type);
+}
+export function attribute<T extends string>(name:string, type:T):TslNode { return tslCall("attribute",0,[name,type]); }
+export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Camera):TslNode {
+  return tslCall("traa", 0, [input, depth, velocity, camera]);
+}
+// The factory samples the frame attachments. Explicit COLOR passes own separate targets.
+export const output = "output";
+interface ISceneMrt { output:string; normal:TslNode; }
+export function mrt(slots:ISceneMrt):ISceneMrt {
+  if (slots.output !== output || slots.normal !== normalView) throw new Error("TN_NATIVE_MRT_UNSUPPORTED");
+  return slots;
+}
+export class PassNode {
+  private slots:ISceneMrt | null = null;
+  static readonly COLOR = "color";
+  private scale=1;
+  private target:RenderTarget | undefined;
+  private disposed=false;
+  constructor(private readonly scope:string, readonly scene:Scene, readonly camera:Camera, options?:{depthBuffer?:boolean;samples?:number}) {
+    if (scope==="frame")return;
+    if (scope!==PassNode.COLOR || options?.samples)throw new Error("TN_NATIVE_PASS_UNSUPPORTED");
+    this.target=new RenderTarget(1,1,{type:1016,depthBuffer:options?.depthBuffer});
+  }
+  get renderTarget():RenderTarget {
+    if(!this.target)throw new Error("TN_NATIVE_PASS_TARGET");
+    return this.target;
+  }
+  setResolutionScale(scale:number):this {
+    if(!this.target || !Number.isFinite(scale) || scale<=0)throw new Error("TN_NATIVE_PASS_RESOLUTION_SCALE");
+    this.scale=scale;
+    return this;
+  }
+  setSize(width:number,height:number):void {
+    const target=this.renderTarget;
+    const w=Math.max(1,Math.floor(width*this.scale));
+    const h=Math.max(1,Math.floor(height*this.scale));
+    if(target.width!==w || target.height!==h)target.setSize(w,h);
+  }
+  dispose():void {
+    this.disposed=true;
+    scenePasses.delete(this);
+    this.target?.dispose();
+    this.target=undefined;
+  }
+  setMRT(layout:ISceneMrt):void { this.slots = layout; }
+  getTextureNode(name:string = "output"):TslNode {
+    if(this.disposed)throw new Error("TN_NATIVE_PASS_DISPOSED");
+    if(this.target) {
+      if(name!=="output")throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED "+name);
+      scenePasses.add(this);
+      return texture(this.target.texture);
+    }
+    if (name !== "output" && name !== "depth" && name !== "velocity" && !(name === "normal" && this.slots !== null))
+      throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
+    return postTexture(name === "output" ? "scene" : name);
+  }
+}
+export const scenePasses = new Set<PassNode>();
+declare function scriptTslEffect(node:number,name:Uint8Array,value:number):number;
+export function effectParameter(node:TslNode, name:string, value:number):void {
+  if(!scriptTslEffect(node.nodeId,tslEncoder.encode(name+"\\0"),value)) throw new Error("TN_TSL_EFFECT_PARAMETER "+name);
+}
+export function postTexture(name:string):TslNode {
+  if (name !== "scene" && name !== "depth" && name !== "normal" && name !== "emissive" && name !== "indirectDiffuse" && name !== "albedo" && name !== "translucent" && name !== "velocity")
+    throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED "+name);
+  if (!scriptTslPush(3, 0, tslEncoder.encode(name))) throw new Error("TN_TSL_ARGUMENT texture");
+  return tslCall("texture", 0, []);
+}
+export function pipelineOutput(node:TslNode, transform:number):TslNode {
+  return tslCall("pipelineOutput",0,[node,transform]);
+}
+// Native effects use the live render camera. A non-node normal selects depth reconstruction.
+export function ao(depth:TslNode, normal:TslNode|null, camera:Camera):TslNode {
+  return tslCall("ao",0,[depth,normal??0,camera]);
+}
+export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera,layout?:number):TslNode {
+  return tslCall("denoise",0,layout===undefined ? [input,depth,normal??0,camera] : [input,depth,normal??0,camera,layout]);
+}
+export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode("frame", scene, camera); }
+// The native backend refuses both of these by name in three-native/tsl-extras.ts.
+export function context():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_CONTEXT"); }
+export function velocity():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); }
+class BiasReference {
+  constructor(readonly shadow:DirectionalLightShadow, readonly node:UniformNode<string,number>) {}
+}
+const references:BiasReference[] = [];
+export function reference(property:string, type:string, shadow:DirectionalLightShadow):TslNode {
+  if (property !== "bias" || type !== "float") throw new Error("TN_TSL_REFERENCE_TYPE " + property);
+  const node = uniform(shadow.bias);
+  references.push(new BiasReference(shadow, node));
+  return node;
+}
+export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | null = null, frameId:number = 0, renderer:IQuadRenderer | null = null):void {
+  const frame:NodeFrame = {camera, scene, frameId, renderId:frameId, renderer};
+  for (const node of customNodes) {
+    if (node.updateBeforeType === "frame") node.updateBefore(frame);
+    else if (node.updateBeforeType !== "none") throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE");
+  }
+  for (const update of uniformUpdates) update(frame);
+  for (const item of references) item.node.value = item.shadow.bias;
+}
+export function struct(layout:Record<string,string>, name:string = "NativeStruct"):(...args:TslArg[])=>TslNode {
+  const fields:TslArg[] = [name];
+  for (const [key, type] of Object.entries(layout)) { fields.push(key); fields.push(type); }
+  const schema = tslCall("struct", 0, fields);
+  return (...args:TslArg[]) => tslCall("struct:new", schema.nodeId, args);
+}
+
+export function fog(color:TslNode, factor:TslArg):TslNode { return vec4(color, factor); }
+export function densityFogFactor(density:TslArg):TslNode {
+  const near = tslCall("cameraNear", 0, []);
+  const viewZ = near.add(linearDepth().mul(tslCall("cameraFar", 0, []).sub(near)));
+  return float(density).mul(density).mul(viewZ).mul(viewZ).negate().exp().oneMinus();
+}
+export function Fn(body:(params:TslNode[])=>TslNode | void):(...args:(TslNode | number)[])=>TslNode {
+  return (...args:(TslNode | number)[]) => {
+    tslCall("scope:open", 0, ["Fn"]);
+    const result = body(args.map(noiseScalar));
+    return tslCall("scope:close", 0, result === undefined ? [] : [result]);
+  };
+}
+export function If(condition:TslNode, body:()=>void):TslNode {
+  tslCall("scope:open", 0, []);
+  body();
+  return tslCall("If", 0, [condition, tslCall("scope:close", 0, [])]);
+}
+interface LoopSpec {start:number|TslNode;end:number|TslNode;condition?:string;type?:string;}
+function loopBody(count:number|TslNode|LoopSpec, body:(index:{i:TslNode})=>void, type:string):TslNode {
+  const spec=typeof count==="number" || count instanceof TslNode ? undefined : count;
+  if(spec?.condition!==undefined && spec.condition!=="<" && spec.condition!=="<=")throw new Error("TN_TSL_LOOP_CONDITION");
+  if(spec?.type!==undefined)type=spec.type;
+  const limit=typeof count==="number" || count instanceof TslNode ? count : count.end;
+  const end=spec?.condition==="<=" ? typeof limit==="number"?limit+1:limit.add(1) : limit;
+  const index = tslCall("Loop:index", 0, [type]);
+  tslCall("scope:open", 0, []);
+  body({i:index});
+  const block=tslCall("scope:close",0,[]);
+  return spec===undefined ? tslCall("Loop",0,[end,index,block])
+    : tslCall("Loop",0,[end,index,block,spec.start]);
+}
+export function Loop(count:number|TslNode|LoopSpec, second:LoopSpec|((index:{i:TslNode})=>void), third?:string|((index:{i:TslNode;j:TslNode})=>void)):TslNode {
+  if(typeof second==="function")return loopBody(count,second,typeof third==="string"?third:"int");
+  if(typeof third!=="function")throw new Error("TN_TSL_LOOP_BODY");
+  return loopBody(count,({i})=>{loopBody(second,({i:j})=>third({i,j}),"int");},"int");
+}
+`);
+  const renderer = readFileSync(new URL("../../../three-native/src/renderer-utils.ts", import.meta.url), "utf8");
+  // scriptw has no Object.assign lowering or constructor-valued arguments.
+  appendFileSync(support, renderer.replace("export function defineRendererUtils(Color: new () => object)", "function defineRendererUtils()")
+    .replace(/for \(const key of \[([\s\S]*?)\] as const\)\s*Object.assign.*;/u, (_, list) => JSON.parse(`[${list.replace(/,\s*$/, "")}]`).map(k => `state.${k} = renderer.${k};`).join("\n")));
+  const quad = readFileSync(new URL("tsl-support.ts", import.meta.url),"utf8");
+  appendFileSync(support, ffi.functions.some(f=>f.name==="playerDrawTarget")
+    ? quad.replace("interface IQuadRenderer extends IRendererStateSurface {",
+       "interface IQuadRenderer { getRenderTarget():RenderTarget|null;setRenderTarget(target:RenderTarget|null):void;")
+    : quad);
+}

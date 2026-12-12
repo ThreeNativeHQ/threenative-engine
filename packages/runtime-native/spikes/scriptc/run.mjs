@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+// PRD-974 spike runner. Builds game.ts with scriptw against the C++ engine through tn_abi.h and runs it beside the
+// V8 arm (tsx + three). Needs a scriptw checkout (SCRIPTW_SRC) with its Linux LLVM helper and runtime pack built, and
+// the engine core libraries (TN_ENGINE_LIBS: a CMake build with -DTN_ENGINE_CORE_ONLY=ON). Build output goes to
+// SPIKE_OUT, never into the repository.
+//
+//   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
+//   node run.mjs --build desktop --suite all  (diagnostics) or --inspect desktop --suite all  (windowed packages), then --replay desktop --suite all
+//   node run.mjs --player <project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
+//   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
+// At launch TN_PLAYER_FRAMES overrides the baked limit. TN_PLAYER_CHECKPOINTS=1,60 logs
+// published game state after those frames. TN_PLAYER_KEYS provides one semicolon-separated snapshot per tick.
+//   node --experimental-wasm-rab-integration run.mjs --web --player <src/game.ts> [--host-render] [--ticks --runs 3]
+//   node run.mjs --churn [--fast]
+//   node run.mjs --web [--runs 3]   (also TN_WASM_LIBS: an Emscripten build of the engine, preset wasm-threads, with the
+//                                    tn-native-engine-abi-module target built; emcc on PATH)
+//
+// --fast turns on the generator's numbered calls and leased Object3D transforms.
+import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const runtimeNative = resolve(here, "../..");
+const repo = resolve(runtimeNative, "../..");
+const need = (name) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return resolve(value);
+};
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const at = args.indexOf(name);
+  return at < 0 ? fallback : args[at + 1];
+};
+
+if (args.includes("--build") || args.includes("--replay") || args.includes("--inspect") || args.includes("--suite")) {
+  const { buildDesktop, desktopMode } = await import("./desktop.mjs");
+  const locked = ["--baseline","--assess"].includes(args[0]) && args.at(-2)==="--locked" && args.at(-1)==="1";
+  const mode = desktopMode(locked?args.slice(0,-2):args);
+  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC"),mode,locked) ? 0 : 1;
+  process.exit(process.exitCode);
+}
+const player = flag("--player", null);
+const pack = args.includes("--package");
+if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
+  throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
+const hud = pack ? await (await import("./package.mjs")).packageHud(player) : undefined;
+const frames = Number(flag("--frames",pack ? "2147483647" : "1"));
+const tsl = flag("--tsl", null);
+const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
+
+const include = join(runtimeNative, "include");
+function generate(out,entry,fast,{churn,paths,link}) {
+  const src = need("SCRIPTW_SRC");
+  const gen = join(out,"gen");
+  const three = resolve(repo,"packages/core/node_modules/three");
+  const config = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8"));
+  const parts = join(out, "parts.ts");
+  const template = tsl || player ? join(out, "tsl-parts.ts") : join(here, "parts.ts");
+  const setters = Array.from({length:16}, (_, i) =>
+    `if (level === ${i}) set(this.handle, "mipmaps.${i}.data");`).join("\n        else ");
+  writeFileSync(parts, readFileSync(template, "utf8").replace("/* mip level setters */", setters));
+  const absolute = {
+    ...config,
+    link,
+    catalog: scriptwCatalog(out, three),
+    engine: { ...config.engine, header: join(include, "threenative/abi/tn_abi.h"), numbered: fast },
+    memory: fast ? config.memory : {},
+    ...(churn || player ? { callbacks: ["onBeforeRender"], flush: ["Object3D.updateMatrixWorld"] } : {}),
+    support: join(out, "support.ts"),
+    parts,
+    ffi: join(out, "engine.ffi.json"),
+    declarations: resolve(repo, "packages/core/node_modules/@types/three"),
+    compilerOptions: {
+      ...config.compilerOptions,
+      paths: { ...paths, "scriptw/weak": [join(src, "packages/intrinsics/weak.ts")], "scriptw/math3d": [join(src, "packages/intrinsics/math3d.ts")] },
+    },
+  };
+  writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
+  execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
+  finishCatalog(gen);
+  if (tsl || player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
+}
+
+async function buildScriptw(fast, churn) {
+  const src = need("SCRIPTW_SRC");
+  const libs = need("TN_ENGINE_LIBS");
+  const out = join(need("SPIKE_OUT"), player ? "player" : churn ? "churn" : fast ? "fast" : "by-name");
+  const gen = join(out, "gen");
+  mkdirSync(gen, { recursive: true });
+  const three = resolve(repo, "packages/core/node_modules/three");
+  execFileSync(process.execPath, [join(src, "scripts/bindings/three-math.mjs"), three, join(out, "support.ts")], { stdio: "inherit" });
+  const ffi = {
+    functions: churn ? [{ name: "spikeRss", symbol: "spike_rss", params: [], returns: "f64" }] : [],
+    libraries: [join(gen, "libengine.a"), ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`))],
+    system_libraries: ["stdc++", "m", "pthread"],
+  };
+  const game = player ? (await import("./player.mjs")).playerEntry(out, player, ffi, frames,hud) : null;
+  if (tsl || player) (await import("./tsl.mjs")).addTsl(out, ffi, tsl ?? player);
+  const canvas = args.includes("--canvas") ? buildCanvas(runtimeNative, gen, ffi) : [];
+  writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi, null, 2));
+  const entry=game?.entry ?? flag("--fixture", tsl) ?? join(here, churn ? "churn.ts" : "game.ts");
+  generate(out,entry,fast,{churn,paths:game?.paths});
+  if (player) appendFileSync(join(gen, "bindings.ts"), `
+declare function playerDecodeModel(bytes:Uint8Array,path:Uint8Array):number;
+declare function playerModelClip(index:number):number;
+export type GLTF = {scene:Group; animations:AnimationClip[]};
+export function decodeModel(bytes:Uint8Array,path:string):GLTF {
+  // The path resolves the cook's shared images beside the model.
+  const id=playerDecodeModel(bytes,new TextEncoder().encode(path));
+  if(!id) throw new Error("TN_NATIVE_GLTF");
+  const scene=new Group(handleOf(id));
+  const animations:AnimationClip[]=[];
+  for(let i=0;;i++){
+    const clip=playerModelClip(i);
+    if(clip===0) break;
+    if(clip<0) throw new Error("TN_NATIVE_GLTF_CLIP");
+    animations.push(present(adoptAnimationClip(clip),"AnimationClip"));
+  }
+  scene.readModelChildren();
+  return {scene,animations};
+}
+`);
+  if (player) {
+    // three's canvas accepts context attributes and a typed attribute takes an element count.
+    const bindings = join(gen, "bindings.ts");
+    const text = readFileSync(bindings, "utf8");
+    const patched = text
+      .replaceAll('getContext(kind: "2d"): CanvasRenderingContext2D | null {', 'getContext(kind: "2d", _attributes?: { willReadFrequently?: boolean }): CanvasRenderingContext2D | null {')
+      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{\n {2}constructor\(array: )/, "$1number | ")
+      .replace(/(export class Float32BufferAttribute extends BufferAttribute \{[\s\S]*?constructor\(array\?: )/, "$1number | ")
+      // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
+      .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))
+      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)');
+    if (patched === text) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
+    writeFileSync(bindings, patched);
+    // three's Vector3.toArray() is a Vector3Tuple. Scriptw lowers the overloaded generated method with one
+    // array return, so staged sources that need the tuple call toTuple() (midway.mjs).
+    const math = join(gen, "support.ts");
+    const vector = readFileSync(math, "utf8");
+    const tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
+    if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+    // Matrix4.decompose only reads the matrix. The generated method still writes the copy back, which an
+    // engine-owned matrix (matrixWorld) refuses, so it returns without the write.
+    const start = tuple.indexOf("  decompose(position: Vector3, quaternion: Quaternion, scale: Vector3): this {");
+    const end = tuple.indexOf("\n  makePerspective(", start);
+    if (start < 0 || end < 0) throw new Error("TN_SCRIPTW_MATRIX4_DECOMPOSE");
+    writeFileSync(math, tuple.slice(0, start) + tuple.slice(start, end).replaceAll("return this.stored();", "return this;") + tuple.slice(end));
+  }
+  const objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
+    const object = join(gen, `${i}.o`);
+    execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);
+    return object;
+  });
+  // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.
+  // Archive the matching runtime object so the linker pulls it only on demand.
+  if (player) objects.push(join(src,"packages/runtime-linux-x64-gnu/artifacts/release/runtime/default/scr_async_dyn.o"));
+  rmSync(join(gen, "libengine.a"), {force:true});
+  execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects, ...canvas]);
+  const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
+  const bin = join(out, "bin");
+  const result = await compile(join(gen, "entry.ts"), {
+    outDir: bin, outPath: join(bin, "game"), outputKind: "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
+    nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
+  });
+  if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}${d.loc?.file ? " (" + d.loc.file + "@" + d.loc.start + ")" : ""}`).join("\n"));
+  return result.binaryPath;
+}
+
+/** The engine's Wasm module with the shim linked in, and game.ts compiled to WasmGC against it (AC-6). */
+async function buildWeb(fast) {
+  const src = need("SCRIPTW_SRC");
+  const libs = need("TN_WASM_LIBS");
+  const out = join(need("SPIKE_OUT"), fast ? "web-fast" : "web-by-name");
+  const gen = join(out, "gen");
+  mkdirSync(gen, { recursive: true });
+  const three = resolve(repo, "packages/core/node_modules/three");
+  execFileSync(process.execPath, [join(src, "scripts/bindings/three-math.mjs"), three, join(out, "support.ts")], { stdio: "inherit" });
+  // WasmGC has no process.argv. Compile in the same count the JS arms receive.
+  const game = tsl ?? join(out, "game.ts");
+  if (!tsl) writeFileSync(game, readFileSync(join(here, "game.ts"), "utf8").replace('Number(process.argv[2] ?? "4000")', count));
+  const ffi = { functions: [], libraries: [] };
+  if (tsl) (await import("./tsl.mjs")).addTsl(out, ffi, tsl);
+  writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi));
+  const link = { imports: {}, memory: { module: "env", name: "memory", shared: true }, allocator: { module: "engine", alloc: "malloc", free: "free" } };
+  writeFileSync(join(out, "engine.link.json"), JSON.stringify(link));
+  generate(out,game,fast,{link:join(out,"engine.link.json")});
+  // The engine archive's own flags (preset wasm-threads): the module's memory is shared, so the game can import it.
+  const flags = ["-O3", "-msimd128", "-flto=thin", "-pthread"];
+  const objects = [join(out, "shim.o"), join(out, "context.o")];
+  execFileSync("emcc", ["-std=c11", ...flags, "-Dlib_alloc=malloc", "-Dlib_free=free", "-I", include, "-I", gen, "-c", join(gen, "shim.c"), "-o", objects[0]]);
+  execFileSync("emcc", ["-std=c11", ...flags, "-I", include, "-c", join(here, "context.c"), "-o", objects[1]]);
+  if (tsl) {
+    objects.push(join(out, "tsl.o"));
+    execFileSync("emcc", ["-std=c11", ...flags, "-I", include, "-c", join(here, "tsl.c"), "-o", objects[2]]);
+  }
+  const symbols = JSON.parse(readFileSync(join(gen, "ffi.json"), "utf8")).functions.map((f) => `_${f.symbol}`);
+  execFileSync("em++", [...flags, "-fwasm-exceptions", ...objects, ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`)),
+    "-o", join(out, "engine.js"), "--no-entry", "-sMODULARIZE=1", "-sEXPORT_NAME=createEngine", "-sENVIRONMENT=node", "-sALLOW_MEMORY_GROWTH=1",
+    "-sALLOW_TABLE_GROWTH=1", "-sSTACK_SIZE=1MB", `-sEXPORTED_FUNCTIONS=${[...symbols, "_bind_set_dispatcher", "_malloc", "_free"].join(",")}`,
+    `-sEXPORTED_RUNTIME_METHODS=wasmMemory,wasmExports${tsl ? ",FS" : ""}`], { stdio: ["ignore", "ignore", "pipe"] });
+  const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
+  const result = await compile(join(gen, "entry.ts"), {
+    outDir: join(out, "wasmgc"), outPath: join(out, "wasmgc/game.wasm"), outputKind: "wasmgc", conditions: ["wasmgc"],
+    ffiProfilePath: join(gen, "ffi.json"), wasmLink: JSON.parse(readFileSync(join(gen, "link.json"), "utf8")),
+  });
+  if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+  return out;
+}
+
+function run(command, commandArgs, options = {}) {
+  const r = spawnSync(command, commandArgs, { encoding: "utf8", ...options });
+  if (r.status !== 0) throw new Error(`${command} exited ${r.status}\n${r.stderr}`);
+  const checksum = /^checksum (\S+) meshes (\d+)$/m.exec(r.stdout);
+  const median = /^median_ms (\S+)/m.exec(r.stderr);
+  if (!checksum || !median || Number(checksum[2]) !== Number(count) || !Number.isFinite(Number(checksum[1])) || !Number.isFinite(Number(median[1]))) throw new Error(`unexpected output\n${r.stdout}\n${r.stderr}`);
+  return { checksum: checksum[1], meshes: Number(checksum[2]), medianMs: Number(median[1]) };
+}
+
+const count = String(Number(flag("--count", "4000")));
+if (!Number.isSafeInteger(Number(count)) || Number(count) < 1) throw new Error("Invalid count");
+const runV8 = () => run(process.execPath, ["--import", "tsx", join(here, "game.ts"), count], { cwd: resolve(repo, "packages/core") });
+
+const arm = flag("--arm", "scriptw");
+const runs = Number(flag("--runs", "1"));
+if (!Number.isSafeInteger(runs) || runs < 1) throw new Error("Invalid runs");
+if (args.includes("--churn")) {
+  const churnBinary = await buildScriptw(args.includes("--fast"), true);
+  const r = spawnSync(churnBinary, [], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`churn exited ${r.status}\n${r.stderr}`);
+  process.stdout.write(r.stdout);
+  const growth = Number(/growth_pct (\S+)/.exec(r.stdout)?.[1]);
+  const claims = [...r.stdout.matchAll(/^claims (\d+)$/gm)].map(m => Number(m[1]));
+  const ok = claims.length === 3 && claims[0] === (args.includes("--fast") ? 3 : 0) && claims[2] === 0 && Number.isFinite(growth) && growth <= 10 &&
+    /^rss_warm [1-9]\d* rss_end [1-9]\d* .* children 0$/m.test(r.stdout);
+  console.log(ok ? "CHURN LEVEL" : "CHURN FAILED");
+  process.exit(ok ? 0 : 1);
+}
+if (args.includes("--web")) {
+  if (player) {
+    const kit=await import("./web-kit.mjs");
+    const out=join(need("SPIKE_OUT"),"web-kit");
+    await kit.webKit(player,out,need("SCRIPTW_SRC"),args.includes("--host-render"));
+    if(args.includes("--ticks"))await kit.compareTicks(out,need("SCRIPTW_SRC"),runs);
+    process.exit(0);
+  }
+  // AC-6: the same game phase five ways, interleaved per round: upstream three on V8, three through today's JS bridge
+  // over the engine's Wasm ABI module, and the scriptw WasmGC game calling that engine by name and with fast paths.
+  const libs = need("TN_WASM_LIBS");
+  if (tsl) {
+    execFileSync(process.execPath, [join(here, "web-host.mjs"), await buildWeb(true)], {stdio:"inherit"});
+    process.exit(0);
+  }
+  const webDirs = { "wasmgc-by-name": await buildWeb(false), "wasmgc-fast": await buildWeb(true) };
+  const tsconfig = join(need("SPIKE_OUT"), "bridge.tsconfig.json");
+  writeFileSync(tsconfig, JSON.stringify({ extends: resolve(repo, "packages/core/tsconfig.json"), compilerOptions: { paths: { three: [join(here, "bridge-three.ts")] } } }));
+  const core = { cwd: resolve(repo, "packages/core") };
+  const bridge = (direct) => run(process.execPath, ["--import","tsx",join(here,"game.ts"),count], {
+    ...core, env: {...process.env,TN_SPIKE_DIRECT:direct?"1":"0",TN_ABI_MODULE:join(libs,"tn-native-engine-abi-module.js"),TSX_TSCONFIG_PATH:tsconfig}
+  });
+  const arms = {
+    vanilla: () => runV8(),
+    bridge: () => bridge(false),
+    "bridge-direct": () => bridge(true),
+    ...Object.fromEntries(Object.entries(webDirs).map(([name, dir]) => [name, () => run(process.execPath, [join(here, "web-host.mjs"), dir])])),
+  };
+  const seen = new Set();
+  for (let i = 0; i < runs; i++)
+    for (const [name, arm] of (i % 2 ? Object.entries(arms).reverse() : Object.entries(arms))) {
+      const r = arm();
+      seen.add(`${r.checksum}/${r.meshes}`);
+      console.log(`${name} checksum ${r.checksum} meshes ${r.meshes} median_ms ${r.medianMs}`);
+    }
+  console.log(seen.size === 1 ? "CHECKSUM MATCH" : "CHECKSUM MISMATCH");
+  process.exit(seen.size === 1 ? 0 : 1);
+}
+const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.includes("--fast"), false) : null;
+if (pack && binary) {
+  const {packagePlayer}=await import("./package.mjs");
+  console.log(await packagePlayer(need("SPIKE_OUT"),player,binary,hud));
+  process.exit(0);
+}
+if (player && binary && args.includes("--compile-only")) process.exit(0);
+if (player || tsl || args.includes("--fixture")) {
+  const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
+  process.stdout.write(output);
+  if (player && !output.includes(`frame ${process.env.TN_PLAYER_FRAMES ?? frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
+  process.exit(0);
+}
+const results = [];
+for (let i = 0; i < runs; i++) results.push(arm === "scriptw" ? run(binary, [count]) : runV8());
+for (const r of results) console.log(`${arm} checksum ${r.checksum} meshes ${r.meshes} median_ms ${r.medianMs}`);
+if (flag("--check-against", null) === "v8") {
+  const v8 = runV8();
+  console.log(`v8 checksum ${v8.checksum} meshes ${v8.meshes} median_ms ${v8.medianMs}`);
+  const same = results.every((r) => r.checksum === v8.checksum && r.meshes === v8.meshes);
+  console.log(same ? "CHECKSUM MATCH" : "CHECKSUM MISMATCH");
+  process.exitCode = same ? 0 : 1;
+}

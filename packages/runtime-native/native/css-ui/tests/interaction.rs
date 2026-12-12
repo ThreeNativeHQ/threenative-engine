@@ -292,6 +292,54 @@ fn a_key_is_consumed_only_while_the_ui_can_use_it() {
     assert!(!ui.key("Enter", true, false), "with the focus gone, Enter is the game's again");
 }
 
+/// The browser's focus fixup: a focused control that stops being rendered loses focus, so the
+/// screen that hid it (a class with `display:none`, on it or on an ancestor) cannot keep the
+/// game's Space, Enter or Tab.
+#[test]
+fn a_focused_control_that_stops_rendering_gives_its_keys_back() {
+    let mut ui = focusable();
+    let ops = [
+        sheet("h", ".hidden{display:none}"),
+        listen(3, "click"),
+        create(20, "div"),
+        create(21, "button"),
+        append(20, 21),
+        append(0, 20),
+    ];
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, ops.join(",")))
+        .expect("setup");
+    assert!(ui.focus(3));
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, attr(3, "class", "b hidden")))
+        .expect("hide");
+    assert_eq!(ui.focused_id(), None, "a hidden control loses focus");
+    assert!(
+        !ui.key(" ", true, false),
+        "the space key is the game's again"
+    );
+    assert!(!ui.key(" ", false, false), "and so is its release");
+    assert!(!ui.key("Enter", true, false), "and Enter");
+    assert!(clicks(&mut ui).is_empty(), "nothing was activated");
+    assert_eq!(
+        tab_order(&mut ui),
+        vec![1, 4, 6, 21],
+        "a hidden control is no tab stop"
+    );
+
+    assert!(ui.focus(21));
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, attr(20, "class", "hidden")))
+        .expect("hide ancestor");
+    assert_eq!(
+        ui.focused_id(),
+        None,
+        "a hidden ancestor takes the focus with it"
+    );
+    assert!(!ui.key(" ", true, false));
+    assert!(
+        !ui.focus(21),
+        "a control that is not rendered cannot take focus"
+    );
+}
+
 /// A HUD with no focusable control is not in the keyboard's way at all.
 #[test]
 fn a_document_with_nothing_to_focus_consumes_no_key() {
@@ -1266,6 +1314,46 @@ fn any_pointer_mirrors_the_device_it_is_driven_by() {
 }
 
 #[test]
+fn a_drop_shadow_follows_child_alpha_through_tailwind_filter_variables() {
+    let paint = |shadow: &str| {
+        ui(
+            64,
+            64,
+            &[
+                sheet(
+                    "s",
+                    &format!(
+                        "html,body{{margin:0;background:white}}\n\
+                         #layer{{width:64px;height:64px;--tw-drop-shadow-size:drop-shadow({shadow});\n\
+                         --tw-drop-shadow:var(--tw-drop-shadow-size);\n\
+                         filter:var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,)}}\n\
+                         #ink{{position:absolute;left:16px;top:16px;width:32px;height:32px;background:red}}"
+                    ),
+                ),
+                create(1, "div"),
+                attr(1, "id", "layer"),
+                create(2, "div"),
+                attr(2, "id", "ink"),
+                append(1, 2),
+                append(0, 1),
+            ],
+        )
+    };
+    // The two shadows used in the kart HUD. The transparent parent must not cast a box.
+    let offset = paint("0 2px 0 var(--tw-drop-shadow-color,#0000008c)");
+    assert_eq!(rgb(&offset, 32, 47), [255, 0, 0]);
+    assert_eq!(rgb(&offset, 32, 48), [115; 3]);
+    assert_eq!(rgb(&offset, 32, 49), [115; 3]);
+    assert_eq!(rgb(&offset, 32, 50), [255; 3]);
+
+    let blur = paint("0 0 3px var(--tw-drop-shadow-color,#000000d9)");
+    assert_eq!(rgb(&blur, 32, 47), [255, 0, 0]);
+    let edge = rgb(&blur, 32, 48)[0];
+    let fringe = rgb(&blur, 32, 52)[0];
+    assert!((150..170).contains(&edge) && (230..250).contains(&fringe));
+}
+
+#[test]
 fn a_colour_filter_transforms_the_layer_it_wraps() {
     // The CSS filter functions are defined as an SVG filter with `color-interpolation-filters: sRGB`,
     // so `brightness(50%)` halves each channel of the *stored* sRGB value (#2563eb -> #13327) and
@@ -2051,5 +2139,255 @@ fn a_single_click_keeps_its_ancestor_messages_in_one_dispatch() {
     assert_ne!(
         child["dispatch"], next["dispatch"],
         "the next click is independently deliverable"
+    );
+}
+
+#[test]
+fn hud_right_float_in_an_inline_row_and_before_block_content() {
+    let css = "body{margin:0}
+         .panel{width:240px;height:55px}
+         .right{float:right;background:#d00}
+         .icon{margin-top:7px}
+        .icon svg{display:block;width:31px;height:31px}";
+    let mut page = ui(
+        300,
+        128,
+        &[
+            sheet("s", css),
+            create(1, "div"),
+            attr(1, "class", "panel"),
+            append(0, 1),
+            text(2, "coordinates "),
+            append(1, 2),
+            create(3, "span"),
+            attr(3, "class", "right"),
+            append(1, 3),
+            text(4, "224 × 224 M"),
+            append(3, 4),
+            create(5, "div"),
+            attr(5, "class", "panel"),
+            append(0, 5),
+            create(6, "div"),
+            attr(6, "class", "icon right"),
+            append(5, 6),
+            create(9, "svg"),
+            attr(9, "viewBox", "0 0 36 36"),
+            append(6, 9),
+            create(10, "circle"),
+            attr(10, "cx", "18"),
+            attr(10, "cy", "18"),
+            attr(10, "r", "6"),
+            attr(10, "fill", "blue"),
+            append(9, 10),
+            create(7, "div"),
+            append(5, 7),
+            text(8, "weather"),
+            append(7, 8),
+        ],
+    );
+    let label = page.node_box(3).expect("label");
+    let icon = page.node_box(6).expect("icon");
+    assert!(
+        label[2] > 0.0 && (label[0] + label[2] - 240.0).abs() < 1.0,
+        "label {label:?} icon {icon:?}"
+    );
+    assert_eq!(icon, [209.0, 62.0, 31.0, 31.0]);
+    assert_eq!(rgb(&page, 211, 65), [221, 0, 0]);
+    assert_eq!(rgb(&page, 224, 77), [0, 0, 255]);
+}
+
+#[test]
+fn hud_polygon_clips_the_corner_of_a_positioned_panel() {
+    let css = "body{margin:0}
+        div{position:absolute;left:19px;top:11px;width:100px;height:100px;background:red;clip-path:polygon(0 0,100% 0,100% 90%,94% 100%,0 100%)}";
+    let page = ui(160, 140, &[sheet("s", css), create(1, "div"), append(0, 1)]);
+    assert_eq!(rgb(&page, 107, 107), [255, 0, 0]);
+    assert_eq!(rgb(&page, 117, 109), [0, 0, 0]);
+}
+
+#[test]
+fn hud_inset_can_clip_an_entire_element() {
+    let css = "body{margin:0}
+        div{width:100px;height:50px;background:red;clip-path:inset(50%)}
+        span{display:block;width:100px;height:50px;background:green;clip-path:inset(0 50% 0 0)}";
+    let page = ui(
+        160,
+        140,
+        &[
+            sheet("s", css),
+            create(1, "div"),
+            append(0, 1),
+            create(2, "span"),
+            append(0, 2),
+        ],
+    );
+    assert_eq!(rgb(&page, 20, 70), [0, 128, 0]);
+    assert_eq!(rgb(&page, 70, 70), [0, 0, 0]);
+    assert_eq!(rgb(&page, 20, 30), [0, 0, 0]);
+}
+
+#[test]
+fn hud_range_paints_authored_parts_and_keeps_dragging_outside_the_track() {
+    let css = "body{margin:0}.range{width:220px;height:40px;appearance:none}
+        .range::-webkit-slider-runnable-track{background:blue;height:4px}
+        .range::-webkit-slider-thumb{width:20px;height:20px;margin-top:-8px;border-radius:50%;background:red}";
+    let mut page = ui(
+        320,
+        100,
+        &[
+            sheet("s", css),
+            create(1, "input"),
+            attr(1, "class", "range"),
+            attr(1, "type", "range"),
+            attr(1, "min", "-2"),
+            attr(1, "max", "3"),
+            attr(1, "step", "0.25"),
+            attr(1, "value", "0.5"),
+            listen(1, "change"),
+            append(0, 1),
+        ],
+    );
+    assert_eq!(rgb(&page, 110, 20), [255, 0, 0]);
+    assert_eq!(rgb(&page, 109, 12), [255, 0, 0]);
+    assert_eq!(rgb(&page, 29, 20), [0, 0, 255]);
+    assert!(page.pointer("down", 53.0 / 320.0, 0.2, 1).unwrap());
+    assert!(page.pointer("move", 0.95, 0.9, 1).unwrap());
+    assert!(page.pointer("up", 0.95, 0.9, 0).unwrap());
+    let events = page
+        .take_events()
+        .into_iter()
+        .map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            serde_json::json!({"type":"change","id":1,"value":-1.0,"dragging":true}),
+            serde_json::json!({"type":"change","id":1,"value":3.0,"dragging":true}),
+            serde_json::json!({"type":"change","id":1,"value":3.0,"dragging":false}),
+        ]
+    );
+    page.post(&format!(r#"{{"ops":[{}]}}"#, attr(1, "value", "3")))
+        .unwrap();
+    assert!(page.render());
+    assert_eq!(rgb(&page, 210, 20), [255, 0, 0]);
+    page.post(&format!(r#"{{"ops":[{}]}}"#, attr(1, "disabled", "")))
+        .unwrap();
+    assert!(!page.pointer("down", 0.5, 0.2, 1).unwrap());
+    assert!(page.take_events().is_empty());
+}
+
+#[test]
+fn hud_control_groups_and_tables_have_html_layout_and_keep_event_attributes_out() {
+    let mut page = ui(
+        360,
+        240,
+        &[
+            sheet(
+                "s",
+                "body{margin:0} dialog[open]{display:block} td{width:80px;height:26px}",
+            ),
+            create(1, "dialog"),
+            attr(1, "open", ""),
+            append(0, 1),
+            create(2, "fieldset"),
+            append(1, 2),
+            create(3, "legend"),
+            append(2, 3),
+            text(4, "Controls"),
+            append(3, 4),
+            create(5, "details"),
+            attr(5, "open", ""),
+            append(2, 5),
+            create(6, "summary"),
+            append(5, 6),
+            text(7, "Values"),
+            append(6, 7),
+            create(8, "table"),
+            append(5, 8),
+            create(9, "tbody"),
+            append(8, 9),
+            create(10, "tr"),
+            append(9, 10),
+            create(11, "td"),
+            append(10, 11),
+            text(12, "One"),
+            append(11, 12),
+        ],
+    );
+    for id in [1, 2, 3, 5, 6, 8, 9, 10, 11] {
+        let rect = page.node_box(id).expect("html element");
+        assert!(rect[2] > 0.0 && rect[3] > 0.0, "element {id}: {rect:?}");
+    }
+    assert!(page
+        .post(&format!(r#"{{"ops":[{}]}}"#, attr(1, "onclick", "bad()")))
+        .is_err());
+}
+
+#[test]
+fn hud_select_renders_the_controlled_label_and_emits_the_option_index() {
+    let mut page = ui(320,220,&[
+        sheet("s","body{margin:0}select{position:absolute;top:165px;left:100px;width:120px;height:28px;font:14px monospace;color:white;background:blue;appearance:none}option{background:#15262b}"),
+        create(1,"select"), attr(1,"value","high"),listen(1,"change"),append(0,1),
+        create(2,"option"),attr(2,"value","low"),text(3,"Low"),append(2,3),append(1,2),
+        create(4,"option"),attr(4,"value","high"),text(5,"High"),append(4,5),append(1,4),
+    ]);
+    let click = |page: &mut CssUi, y: f32| {
+        assert!(page.pointer("down", 0.5, y / 220., 1).unwrap());
+        assert!(page.pointer("up", 0.5, y / 220., 0).unwrap());
+        assert!(page.render());
+    };
+    let before = page.pixels().to_vec();
+    click(&mut page, 180.);
+    assert_eq!(rgb(&page, 205, 130), [21, 38, 43]);
+    click(&mut page, 130.);
+    let events = page.take_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&events[0]).unwrap(),
+        serde_json::json!({"type":"change","id":1,"value":0.0,"dragging":false})
+    );
+    page.post(&format!(r#"{{"ops":[{}]}}"#, attr(1, "value", "low")))
+        .unwrap();
+    assert!(page.render());
+    assert_ne!(before, page.pixels());
+    click(&mut page, 180.);
+    assert!(page.key("Escape", true, false));
+    assert!(page.render());
+    assert_eq!(rgb(&page, 205, 130), [0, 0, 0]);
+    assert!(page.take_events().is_empty());
+}
+
+#[test]
+fn hud_canvas_scales_pixels_and_reports_a_captured_pointer_in_box_coordinates() {
+    let mut page=ui(320,200,&[
+        sheet("s","body{margin:0}canvas{position:absolute;left:80px;top:40px;width:160px;height:100px;display:block}"),
+        create(1,"canvas"),listen(1,"pointerdown"),append(0,1)
+    ]);
+    assert!(page.canvas_pixels(1, 2, 2, &[255, 0, 0, 255].repeat(4)));
+    assert!(page.render());
+    assert_eq!(rgb(&page, 148, 98), [255, 0, 0]);
+    assert_eq!(rgb(&page, 12, 35), [0, 0, 0]);
+    assert!(page.canvas_pixels(1, 2, 2, &[0, 255, 0, 255].repeat(4)));
+    assert!(page.render());
+    assert_eq!(rgb(&page, 148, 98), [0, 255, 0]);
+    assert!(!page.canvas_pointer(0, 0.1, 0.1, 0));
+    assert!(page.canvas_pointer(0, 0.5, 0.45, 0));
+    assert!(page.canvas_pointer(1, 0.95, 0.1, 0));
+    assert!(page.canvas_pointer(2, 0.95, 0.1, 0));
+    assert!(!page.canvas_pointer(1, 0.5, 0.45, 0));
+    assert!(page.canvas_pointer(0, 0.5, 0.45, 2));
+    assert!(page.canvas_pointer(2, 0.5, 0.45, 2));
+    let events = page
+        .take_events()
+        .into_iter()
+        .map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            serde_json::json!({"type":"canvas","id":1,"x":0.5,"y":0.5,"button":0}),
+            serde_json::json!({"type":"canvas","id":1,"x":1.0,"y":0.0,"button":0}),
+            serde_json::json!({"type":"canvas","id":1,"x":0.5,"y":0.5,"button":2})
+        ]
     );
 }
