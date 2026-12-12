@@ -306,7 +306,7 @@ it("relaunches both arms twice without timing and reports drift against the orig
     .mockResolvedValueOnce({ sha256: "v8", checkpoints: v8 })
     .mockResolvedValueOnce({ sha256: "v8", checkpoints: retry });
   const labels = vi.spyOn(captures, "labelPairs").mockImplementation(() => undefined);
-  const plan = { checkpoints: scriptw };
+  const plan = { checkpoints: scriptw, scenario: {} };
   try {
     const drift = await captureReplay({
       captures: dir,
@@ -367,4 +367,105 @@ it("judges replay parity on gameplay assertions and the fields V8 observes", () 
       "poses.extra",
     ]),
   ).toEqual(["camera.roll", "poses.extra"]);
+});
+
+it("reports measured costs separately while matching the active render configuration", () => {
+  const { v8, scriptw, last } = pair();
+  const quality = {
+    tier: "high",
+    source: "pinned",
+    stages: ["bloom"],
+    dropped: [],
+    shadows: { enabled: true },
+    window: 1,
+    changed: false,
+    reason: "pinned",
+    budgetMs: 16,
+    overloadBudgetMs: 16,
+    meter: "gpu",
+    cpuMs: 2,
+    gpuMs: 5,
+    costMs: 5,
+  };
+  Object.assign((v8.at(-1) as (typeof v8)[number]).components, { quality });
+  const candidate = { ...quality, gpuMs: 9, costMs: 9 };
+  Object.assign(last.entities, { quality: candidate });
+  const report = compareCheckpoints(v8, scriptw);
+  expect(report.pass).toBe(true);
+  expect(report.measurements).toContainEqual(
+    expect.objectContaining({
+      frame: 120,
+      path: "components.quality.gpuMs",
+      v8: 5,
+      scriptw: 9,
+    }),
+  );
+  for (const policy of [
+    { reason: "steady" },
+    { overloadBudgetMs: 19 },
+    { meter: "work", fallback: "gpu-stale" },
+  ]) {
+    Object.assign(last.entities, { quality: { ...candidate, ...policy } });
+    expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  }
+  Object.assign(last.entities, { quality: candidate });
+  candidate.stages = [];
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  candidate.gpuMs = Number.NaN;
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/quality/);
+});
+
+it("requires a real FPS reading from both arms and rejects a timer-only state change", () => {
+  const { v8, scriptw, last } = pair();
+  for (const row of [...v8, ...scriptw]) Object.assign(row.state, { fps: 0 });
+  Object.assign((v8.at(-1) as (typeof v8)[number]).state, { fps: 28 });
+  Object.assign(last.state, { fps: 32 });
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(true);
+  const fixed = structuredClone(v8[0]);
+  const clone = structuredClone(scriptw[0]);
+  if (!fixed || !clone) throw new Error("test pair");
+  fixed.frame = clone.frame = 120;
+  Object.assign(fixed.state, { fps: 28 });
+  Object.assign(clone.state, { fps: 32 });
+  expect(compareCheckpoints([v8[0], fixed], [scriptw[0], clone]).changed).toBe(false);
+  Object.assign(last.state, { fps: 0 });
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/fps/);
+});
+
+it("checks moving poses across duplicate presentations without comparing wall clocks", () => {
+  const { v8, scriptw, last } = pair();
+  const reference = {
+    samples: 3,
+    tickSamples: 3,
+    presented: [
+      [1, 0, 4],
+      [2, 1, 5],
+      [3, 1, 5],
+    ],
+    ticks: [
+      [10, -1, 3],
+      [20, 0, 4],
+      [30, 1, 5],
+    ],
+    playerCv: 0.1,
+    cameraCv: 0.2,
+  };
+  const candidate = {
+    ...reference,
+    playerCv: 0.3,
+    presented: [
+      [41, -1, 3],
+      [51, 0, 4],
+      [61, 1, 5],
+    ],
+  };
+  Object.assign(v8.at(-1)?.components ?? {}, { "smooth-motion": reference });
+  Object.assign(last.entities, { "smooth-motion": candidate });
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(true);
+  candidate.presented[1] = [51, 0, 8];
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  candidate.presented[1] = [51, 1, 5];
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  candidate.presented.pop();
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/presented/);
 });

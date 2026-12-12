@@ -130,7 +130,7 @@ it("settles a redirecting start scene on the destination's loaded world before i
     /if \(settling && transitions > 1\) \{\s+held\.scene = active;\s+return active;/,
   );
   expect(lifecycle).toMatch(
-    /if \(active !== held\.scene\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
+    /const entered = active !== held\.scene && !\(settle > 0 && held\.warming\);\s+if \(entered\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
   );
   expect(lifecycle).toMatch(
     /if \(active !== null && active === held\.scene\) \{\s+held\.scene = null;\s+active\.frame = active\.enter\(ctx\);/,

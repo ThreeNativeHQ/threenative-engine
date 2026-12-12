@@ -235,6 +235,10 @@ Roguelike passed binary and resource inspection. With scripted input at 1920×10
 
 **Native replay checks.** Platformer presented 721 frames. Restoring automatic batching closed a ten-object difference. Object counts matched V8 at 767, 783 and 743 at frames 60, 120 and 721. Camera position, player pose and 20 published gameplay fields matched. Scriptw completed 960 frames in both lab presets with 120/300 and 300/800 crowd/body counts. These runs predate the expanded scene checks. Rain and Snow responded to live slider, preset and pause input. The full visual review and all-kit comparison remain open.
 
+**Debian replay, 2026-12-12.** The 1280×720 Intel Iris Xe runs matched Adventure, Tomb Explorer, Survival Horror, Puzzle, Racing and Runner after the initial 22 passes. The comparison records frame costs separately from authored state and checks the quality policy, including the fallback reason. On Stress Lab Max the Scriptw fixed-step replay took 189.02 s for 900 counted ticks (15 simulated seconds). The last reporting window showed 4.74 FPS on Scriptw and 20.29 FPS on V8. These are diagnostic runs. Draw counts still differ and neither rate qualifies as an RTX 2080 result.
+
+**Replays and presentation.** The laptop's V8 texture test reproduced a fresh image object on every read of an unchanged native sky. It passed with a stable live image view. The [paired Scriptw captures on PR #907](https://github.com/ThreeNativeHQ/threenative-engine/pull/907) received IMPROVEMENT on Platformer and Kart, two runs each. The original Midway Scriptw loading and briefing scenarios passed, including the click after 420 ticks. The launch replay still stopped on an invalid audio volume.
+
 #### Phase 3: Decide whether to replace V8
 
 **Status:** IN PROGRESS

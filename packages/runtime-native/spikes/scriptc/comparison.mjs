@@ -188,6 +188,25 @@ function compareBounds(path, a, b, record) {
   } else compareState(a, b, path, record);
 }
 
+// The host may redraw a stationary pose while the device bridge samples it.
+// Its rolling display history can therefore evict an older pose sooner than
+// the other arm. Keep every fixed tick and compare the shared moving suffix.
+function motionSeries(motion) {
+  const { presented, samples, ticks, tickSamples, playerCv, cameraCv, ...rest } = motion ?? {};
+  requireSample(Array.isArray(presented) && presented.length === samples &&
+    Array.isArray(ticks) && ticks.length === tickSamples && samples >= tickSamples &&
+    [playerCv,cameraCv].every(v=>v===null || (Number.isFinite(v) && v>=0)), "smooth-motion.presented");
+  const poses=[];
+  let last = Number.NEGATIVE_INFINITY;
+  for(const row of presented){
+    const [time,x,y]=vector(row,3,"smooth-motion.presented");
+    requireSample(time > last,"smooth-motion.presented.time");
+    last=time;
+    if (!isDeepStrictEqual(poses.at(-1),[x,y])) poses.push([x,y]);
+  }
+  return {fixed:{...rest,ticks,tickSamples}, poses, display:{presented,samples,playerCv,cameraCv}};
+}
+
 function compareComponents(a, b, record, uncompared) {
   if (a === undefined) {
     uncompared.add("entities.components");
@@ -209,6 +228,17 @@ function compareComponents(a, b, record, uncompared) {
   const native = Object.fromEntries(
     Object.entries(b).filter(([, fields]) => Object.keys(fields).length),
   );
+  const motion = "smooth-motion";
+  if (a[motion] || native[motion]) {
+    const left=motionSeries(a[motion]);
+    const right=motionSeries(native[motion]);
+    const length=Math.min(left.poses.length,right.poses.length);
+    compareState(left.poses.slice(-length),right.poses.slice(-length),"components.smooth-motion.poses",record);
+    if (!isDeepStrictEqual(left.display,right.display))
+      record("components.smooth-motion.display",left.display,right.display);
+    native[motion]=right.fixed;
+    return compareState({...a,[motion]:left.fixed}, native, "components", record);
+  }
   compareState(a, native, "components", record);
 }
 
@@ -248,12 +278,33 @@ function compareMetadata(a, b, cameraObserved, compare, record, uncompared) {
   }
 }
 
+// A timing sample is a measurement of this player. Its quality decision (tier, stages,
+// shadows, budget, window and whether the tier changed) must still agree exactly.
+const timingFields = new Set([
+  "state.fps", "components.quality.cpuMs", "components.quality.gpuMs",
+  "components.quality.costMs",
+]);
+function checkMeter(quality) {
+  if (!quality || !Object.hasOwn(quality, "window")) return;
+  const { window, meter, cpuMs, gpuMs, costMs, budgetMs, overloadBudgetMs, fallback, reason } = quality;
+  const positive = n => Number.isFinite(n) && n > 0;
+  requireSample(
+    Number.isSafeInteger(window) && window > 0 && named(reason) &&
+    positive(budgetMs) && positive(overloadBudgetMs) && positive(costMs) &&
+    Number.isFinite(cpuMs) && cpuMs >= 0 && (gpuMs === undefined || positive(gpuMs)) &&
+    (meter === "gpu" ? positive(gpuMs) && fallback === undefined :
+      (meter === "work" || meter === "presented") && named(fallback)),
+    "components.quality",
+  );
+}
+
 // This measures checkpoint agreement. Scenario assertions and whether a
 // particular change is the intended response remain separate verdicts.
 export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
   requireSample(Number.isFinite(tolerance) && tolerance >= 0, "tolerance");
   requireSample(v8.length > 0 && v8.length === scriptw.length, "checkpoint count");
   const differences = [];
+  const measurements = [];
   const uncompared = new Set(["physics", "events", "HUD pixels", "render passes"]);
   let previous = 0;
   let changed = false;
@@ -262,8 +313,16 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     const { frame } = a;
     requireSample(Number.isSafeInteger(frame) && frame > previous && frame === b?.frame, "frame");
     previous = frame;
-    const record = (path, left, right) =>
-      differences.push({ frame, path, v8: left, scriptw: right });
+    checkMeter(a.components?.quality);
+    checkMeter(b.entities?.quality);
+    if (Object.hasOwn(a.state ?? {}, "fps") || Object.hasOwn(b.state ?? {}, "fps"))
+      for (const reading of [a.state?.fps, b.state?.fps])
+        requireSample(Number.isFinite(reading) && (reading > 0 || (i === 0 && reading === 0)), "state.fps");
+    const record = (path, left, right) => {
+      const measured = path==="components.smooth-motion.display" || timingFields.has(path) && (path === "state.fps" ||
+        (a.components?.quality?.window !== undefined && b.entities?.quality?.window !== undefined));
+      (measured ? measurements : differences).push({ frame, path, v8: left, scriptw: right });
+    };
     compareState(state(a), state(b), "state", record);
     compareDynamics(a, b, record, uncompared);
     requireSample(
@@ -294,7 +353,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     comparePoses(a, b, compare, record, uncompared);
     if (
       i &&
-      (!isDeepStrictEqual(a.state, v8[0].state) ||
+      (!isDeepStrictEqual({ ...a.state, fps: 0 }, { ...v8[0].state, fps: 0 }) ||
         !isDeepStrictEqual(
           a.entities.map((e) => e.transform),
           v8[0].entities.map((e) => e.transform),
@@ -302,7 +361,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     )
       changed = true;
   }
-  return { pass: differences.length === 0, differences, uncompared: [...uncompared], changed };
+  return { pass: differences.length === 0, differences, measurements, uncompared: [...uncompared], changed };
 }
 
 // Read actual timestamp-resolved submissions. Readback is asynchronous, so

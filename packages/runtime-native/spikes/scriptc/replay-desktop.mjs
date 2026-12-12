@@ -101,6 +101,7 @@ export async function replayDesktop({out,suite,pin,lab}){
         if(stress)row.measurements={v8:v8.measurements,scriptw:scriptw.measurements};
         const result=compareCheckpoints(v8.checkpoints,scriptw.checkpoints);
         row.differences=result.differences;
+        row.meterReadings=result.measurements;
         row.changed=result.changed;
         const a=activePasses(control.passes);
         const b=activePasses(native.passes);
