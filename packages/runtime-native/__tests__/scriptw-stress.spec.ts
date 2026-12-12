@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error The spike has no declarations.
-import { verifyStress } from "../spikes/scriptc/replay-stress.mjs";
+import { stressComparison, verifyStress } from "../spikes/scriptc/replay-stress.mjs";
 
 function trace() {
   const report = {
@@ -64,4 +64,27 @@ it("rejects disabled layers, wrong populations, a static camera and the starter 
     edit(data);
     expect(() => verifyStress(data.rows, "real")).toThrow(/TN_STRESS/);
   }
+});
+
+it("separates measured lab timings from gameplay while preserving renderer workload differences", () => {
+  const { rows, report } = trace();
+  Object.assign(report, {
+    seconds: 90,
+    stages: { update: 4 },
+    metrics: { fps: 42, mainDraws: 38, shadowTrianglesM: 2 },
+  });
+  const result = stressComparison(rows, "real");
+  expect(result.measurements.at(-1)).toMatchObject({
+    seconds: 90,
+    stages: { update: 4 },
+    metrics: { fps: 42 },
+  });
+  expect(result.checkpoints.at(-1).state.stress).toEqual({
+    ...trace().report,
+    metrics: { mainDraws: 38, shadowTrianglesM: 2 },
+  });
+  expect(result.checkpoints[0].state.stress).toBeNull();
+  expect(report).toHaveProperty("seconds");
+  report.counts.crowd--;
+  expect(() => stressComparison(rows, "real")).toThrow("TN_STRESS_COUNTS");
 });

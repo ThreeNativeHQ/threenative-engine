@@ -169,6 +169,7 @@ class Boot extends Scene {
   area.on("bodyExited",node=>{if(node===hero)exits++;});
   hero.velocity.x=1;
   for(let i=0;i<60;i++){hero.moveAndSlide(1/60);physics.update(1/60);}
+  if(world.completedSteps!==60)throw new Error("physics step count");
   if(entries!==1||exits!==1||area.drainContacts().length!==2)throw new Error("area transitions");
   area.dispose();
   const hits=world.directSpaceState.intersectShape({shape:CollisionShape3D.sphere(1),position:actor.position,collisionMask:2});
@@ -1067,8 +1068,12 @@ export class Start extends Scene<GameState,undefined>{
   if(field.heightAt(0.5,0.5)!==1.5 || field.normalAt(1,0.5).y<0.4 || terrain.getIndex()?.count!==12 || terrain.getAttribute("position").getY(5)!==4)throw new Error("terrain");
   terrain.dispose();
   ctx.entities.add("probe",{x:42});
+  let reads=0;
+  ctx.entities.add("sample",{tags:["sample"],debug:()=>({reads:++reads})});
   const entities=ctx.entities.snapshot();
   if(!Object.keys(entities).includes("probe") || entities.probe?.x!==42)throw new Error("snapshot");
+  if(entities.sample?.reads!==1||entities.sample.tags?.[0]!=="sample")throw new Error("debug snapshot");
+  ctx.entities.remove("sample");
   ctx.entities.remove("probe");
   if(Object.keys(ctx.entities.snapshot()).includes("probe"))throw new Error("removed probe");
   const input:InputMap=ctx.input;
@@ -1410,8 +1415,9 @@ const setupPlugin={
   return runtime?.observations.contribute({capabilities:["fixture"],sample:()=>({})});
  }
 };
-const observer={update(){console.log("PLUGIN_STEP")},dispose(){console.log("PLUGIN_DISPOSE")}};
-const game=defineGame<GameState>({input:{right:{keys:["ArrowRight"]}},stateFlushMs:60000,plugins:[observer,replay(),setupPlugin,playtest()],scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false});
+const queue:{entity:string;name:string}[]=[];
+const observer={update(){queue.push({entity:"avatar",name:"move"});console.log("PLUGIN_STEP")},dispose(){console.log("PLUGIN_DISPOSE")}};
+const game=defineGame<GameState>({input:{right:{keys:["ArrowRight"]}},stateFlushMs:60000,plugins:[observer,replay(),setupPlugin,playtest({events:()=>queue.splice(0)})],scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false});
 export default game;
 `,
       );
@@ -1482,6 +1488,16 @@ export class Start extends Scene<GameState>{
         { frame: 2, state: { count: 42, status: "ready" } },
         { frame: 3, state: { count: 43, status: "ready" } },
       ]);
+      const sampled = execFileSync(binary, [], {
+        encoding: "utf8",
+        env: { ...env, TN_PLAYER_SAMPLE_RESOURCES: "1" },
+      });
+      expect(
+        Array.from(
+          sampled.matchAll(/^TN_PLAYER_CHECKPOINT (.+)$/gm),
+          (m) => JSON.parse(m[1] ?? "null").state.count,
+        ),
+      ).toEqual([42, 43, 43]);
       const warm = execFileSync(binary, [], {
         encoding: "utf8",
         env: {
@@ -1510,8 +1526,12 @@ export class Start extends Scene<GameState>{
       ]);
       const scene = JSON.parse(warm.match(/^TN_PLAYER_SCENE_CHECKPOINT (.+)$/m)?.[1] ?? "null");
       expect(scene).toMatchObject({ frame: 3, scene: "start", camera: { position: [0, 0, 6] } });
+      expect(scene.events).toEqual([{ entity: "avatar", name: "move" }]);
       expect(scene.nodes).toBeGreaterThan(1);
       expect(scene.poses.avatar.position[1]).toBeGreaterThan(0);
+      expect(scene.poses.avatar.scale).toHaveLength(3);
+      expect(scene.poses.avatar.visible).toBe(true);
+      expect(scene.poses.avatar.bounds.width).toBeGreaterThan(0);
       const waited = execFileSync(binary, [], {
         encoding: "utf8",
         env: {
@@ -1522,6 +1542,9 @@ export class Start extends Scene<GameState>{
           TN_PLAYER_WAIT_STATE: "status:ready:5000",
         },
       });
+      expect(
+        JSON.parse(waited.match(/^TN_PLAYER_SCENE_CHECKPOINT (.+)$/m)?.[1] ?? "null").events,
+      ).toEqual(Array(4).fill({ entity: "avatar", name: "move" }));
       expect(JSON.parse(waited.match(/^TN_PLAYER_WAIT_READY (.+)$/m)?.[1] ?? "null")).toMatchObject(
         { waited: 1, state: { status: "ready" } },
       );

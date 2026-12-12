@@ -104,3 +104,21 @@ export function verifyStress(checkpoints, preset) {
   if (!report) throw new Error(`TN_STRESS_MISSING_REPORT ${preset}`);
   return { preset, layers: report.layers, counts: report.counts, windows: report.windows };
 }
+
+// Wall time, throughput and CPU/GPU costs are outcomes of the comparison.
+// Keep draw and triangle counts in the exact workload check.
+export function stressComparison(rows,preset){
+  verifyStress(rows,preset);
+  const measurements=[];
+  const checkpoints=rows.map(row=>{
+    const report=row.state.stress;
+    if(report==null)return row;
+    const {seconds,stages,metrics,...workload}=report;
+    if(!metrics||!Number.isFinite(seconds)||seconds<=0||!Number.isFinite(metrics.fps)||metrics.fps<=0)
+      throw new Error("TN_STRESS_MEASUREMENTS");
+    measurements.push({frame:row.frame,seconds,stages,metrics});
+    const counts=Object.fromEntries(Object.entries(metrics).filter(([key])=>/^(main|shadow)(Draws|TrianglesM)$/.test(key)));
+    return {...row,state:{...row.state,stress:{...workload,metrics:counts}}};
+  });
+  return {checkpoints,measurements};
+}

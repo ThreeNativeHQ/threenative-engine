@@ -17,6 +17,12 @@ const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const save=(p,value)=>writeFileSync(p,JSON.stringify(value),{flag:"wx"});
 const run=(cmd,args)=>execFileSync(cmd,args,{encoding:"utf8",maxBuffer:32*1024*1024}).trim();
 
+export function verifyAdapter(output){
+  const adapters=output.split("\n").filter(line=>line.startsWith("[WebGPU] Adapter: "));
+  if(!adapters.length||!adapters.every(s=>/^\[WebGPU\] Adapter: (?:NVIDIA )?(?:GeForce )?RTX 2080$/u.test(s.trim())))
+    throw new Error("TN_TIMING_ADAPTER "+adapters.join(", "));
+}
+
 export function processRss(pid){
   const seen=new Set([pid]);
   let kb=0;
@@ -83,7 +89,7 @@ export function order(index,baseline){
   return abba(index%2?arms.reverse():arms);
 }
 
-async function measure({dir,sha256,plan,control,root,arm}){
+async function measure({dir,sha256,plan,control,root,arm,sizes}){
   const scriptw=arm==="scriptw";
   const launcher=scriptw?join(dir,"play"):control;
   const cold=await coldLaunch({launcher,plan,arm:scriptw?"scriptw":"v8",log:root+".cold"});
@@ -94,12 +100,13 @@ async function measure({dir,sha256,plan,control,root,arm}){
     const log=root+(gpu?".gpu":".cpu");
     const env={TN_PLAYER_GPU_TIMING:gpu?"1":"0"};
     const result=await measureArm({launcher,dir,sha256,plan,log,env,...(gpu?{}:rss)});
+    verifyAdapter(readFileSync(log,"utf8"));
     const report=JSON.parse(run(process.execPath,[resolve(import.meta.dirname,"../../../playtest/dist/runner/cli.js"),"perf","--file",log]));
-    if(!report.pass||report.hostLoad?.absolutes==="invalid-absolute"||!report.presentMode?.includes("immediate"))
+    if(!report.pass||report.hostLoad?.absolutes!=="valid"||!report.presentMode?.includes("immediate"))
       throw new Error("TN_TIMING_PERF "+log);
     series.push(result.runs.flatMap(r=>r.samples));
   }
-  return {arm,...timingSummary(series[0],series[1]),...rss.result(),coldMs:cold.ms};
+  return {arm,bytes:scriptw?sizes.scriptw:sizes.v8,...timingSummary(series[0],series[1]),...rss.result(),coldMs:cold.ms};
 }
 
 export async function benchmark({out,suite,mode,pin,lab,locked}){
@@ -152,7 +159,7 @@ export async function benchmark({out,suite,mode,pin,lab,locked}){
           const sequence=[];
           for(const arm of order(index,baseline)){
             const tag=index+"-"+sequence.length+"-"+arm;
-            sequence.push(await measure({dir,sha256:record.binary,plan,control:launcher,root:join(attempt,tag),arm}));
+            sequence.push(await measure({dir,sha256:record.binary,plan,control:launcher,root:join(attempt,tag),arm,sizes}));
           }
           return sequence;
         });

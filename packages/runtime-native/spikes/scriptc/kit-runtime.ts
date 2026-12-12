@@ -7,7 +7,7 @@ import {
 import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
-import { snapshotEntities } from "player-entities";
+import { projectedBounds, snapshotEntities } from "player-entities";
 import { refreshStaticTransforms } from "player-instances";
 import { FROZEN_SETTLE_STEPS, type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
 import { createRandom } from "player-random";
@@ -246,6 +246,7 @@ class Game {
   readonly start: string;
   readonly physics: PhysicsPlugin | undefined;
   readonly probe: IProbe | undefined;
+  checkpointEvents = false;
   paused = false;
   constructor(readonly config: IConfig) {
     // This host executes exactly one simulation step per frame.
@@ -305,7 +306,8 @@ class Game {
       this.state.flush();
       this.lastFlush = now;
     }
-    if (this.probe) for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+    if (this.probe && !this.checkpointEvents)
+      for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
   }
@@ -1179,7 +1181,14 @@ function sceneBackground(world: World): string {
   return "Texture";
 }
 
-function captureScene(ctx: KitContext, scene: string, frame: number): void {
+function captureScene(
+  ctx: KitContext,
+  scene: string,
+  frame: number,
+  probe: IProbe | undefined,
+): void {
+  const physicsSteps = ctx.physics?.completedSteps;
+  const events = probe?.events();
   // Mirror playtest/three's observeSceneResources walk, including its caps.
   const world = ctx.scene;
   let nodes = 0;
@@ -1253,34 +1262,76 @@ function captureScene(ctx: KitContext, scene: string, frame: number): void {
       : undefined;
   const fov = camera instanceof PerspectiveCamera ? camera.fov : undefined;
   const entities = ctx.entities.snapshot();
-  const poses = ctx.entities.poses();
+  const { width, height } = ctx.viewport.size;
+  const poses = ctx.entities.poses(camera, width, height);
+  const cameraPose = entityPose(camera, camera, width, height);
   console.log(
-    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, background, lights, materials, truncated, fog, worldExtent, camera: { position, rotation, type, near, far, fov }, entities, poses })}`,
+    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, background, lights, materials, truncated, fog, worldExtent, camera: { position, rotation, type, near, far, fov, pose: cameraPose }, entities, poses, physicsSteps, events })}`,
   );
 }
 
+interface IEntityPose {
+  position: number[];
+  rotation: number[];
+  scale: number[];
+  bounds: { x: number; y: number; width: number; height: number } | undefined;
+  visible: boolean;
+}
+
+function entityPose(object: Object3D, camera: Camera, width: number, height: number): IEntityPose {
+  const position = object.getWorldPosition(new Vector3()).toArray();
+  const bounds = projectedBounds(object, camera, width, height);
+  const q = object.quaternion;
+  return {
+    position,
+    rotation: [q.x, q.y, q.z, q.w],
+    scale: object.scale.toArray(),
+    bounds,
+    visible: object.visible && bounds !== undefined && bounds.width > 0 && bounds.height > 0,
+  };
+}
+
 class Registry {
-  // Entity methods are erased when Scriptw reads through object. Sample the actual
-  // scene node as well as the normal registry snapshot, without assuming a pose.
-  poses() {
-    const result: Record<string, { position: number[]; rotation: number[] }> = {};
+  poses(camera: Camera, width: number, height: number) {
+    const result: Record<string, IEntityPose> = {};
     for (const [name, entity] of this.named) {
-      const mesh = (entity as { mesh?: Object3D }).mesh;
-      if (!(mesh instanceof Object3D)) continue;
-      const q = mesh.quaternion;
-      result[name] = { position: mesh.position.toArray(), rotation: [q.x, q.y, q.z, q.w] };
+      const roots = entity as { mesh?: unknown; object?: unknown; group?: unknown };
+      const mesh =
+        entity instanceof Object3D ? entity : (roots.mesh ?? roots.object ?? roots.group);
+      if (mesh instanceof Object3D) result[name] = entityPose(mesh, camera, width, height);
     }
     return result;
   }
   snapshot() {
-    return snapshotEntities(this.named);
+    const named = new Map<string, object>();
+    for (const [name, entity] of this.named) {
+      // A native handle cannot be spread or read as a dynamic debug record.
+      // Report real scalar getters. V8-only enumerable fields still compare missing.
+      if (entity instanceof Object3D) {
+        named.set(name, {
+          name: entity.name,
+          type: entity.type,
+          uuid: entity.uuid,
+          visible: entity.visible,
+        });
+      } else named.set(name, entity);
+    }
+    return snapshotEntities(named, this.readers);
   }
+  // Capture debug() once per registration, before storing the value as object erases methods.
+  private readers = new Map<string, () => Record<string, unknown> | undefined>();
   readonly named = new Map<string, object>();
   // Capture the concrete entity in add. Scriptw loses its methods after a read through object.
   private cleanup = new Map<object, () => void>();
   add<T extends object>(name: string, entity: T): T {
     if (this.named.has(name)) throw new Error(`Duplicate entity ${name}`);
     this.named.set(name, entity);
+    if (!(entity instanceof Object3D)) {
+      this.readers.set(name, () => {
+        const debuggable = entity as { debug?: () => Record<string, unknown> };
+        return debuggable.debug?.();
+      });
+    }
     this.cleanup.set(entity, () => {
       const disposable = entity as { dispose?: () => void };
       disposable.dispose?.();
@@ -1294,6 +1345,7 @@ class Registry {
     const entity = this.named.get(name);
     if (entity === undefined) return;
     this.named.delete(name);
+    this.readers.delete(name);
     const dispose = this.cleanup.get(entity);
     if (![...this.named.values()].includes(entity)) this.cleanup.delete(entity);
     dispose?.();
@@ -1301,6 +1353,7 @@ class Registry {
   clear(): void {
     const callbacks = [...this.cleanup.values()];
     this.named.clear();
+    this.readers.clear();
     this.cleanup.clear();
     for (const dispose of callbacks) dispose();
   }

@@ -873,6 +873,7 @@ export class NativePicker {
       .replace("this.paused = false;", audio?"this.paused = false; playerAudioPaused(false);":"this.paused = false;")
       .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
       .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")
+      .replace("ctx.physics?.completedSteps", physics ? "ctx.physics.completedSteps" : "undefined")
       .replace("game.physics?.physics", physics ? "game.physics.physics" : "undefined")
       .replace("physics?: PhysicsPlugin", physics ? "physics: PhysicsPlugin" : "physics?: PhysicsPlugin")
       .replace("PhysicsPlugin | undefined", physics ? "PhysicsPlugin" : "PhysicsPlugin | undefined")
@@ -894,7 +895,8 @@ export class NativePicker {
       ...loop.statements
         .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerLaunchOption", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
-          .replace("checkpoint++;", "captureScene(ctx,active.name,frame); checkpoint++;")
+          .replace("const ctx = createContext(game, phase);", "$& game.checkpointEvents = checkpoints.length > 0;")
+          .replace("checkpoint++;", "captureScene(ctx,active.name,frame,frame > warmup ? game.probe : undefined); checkpoint++;")
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')

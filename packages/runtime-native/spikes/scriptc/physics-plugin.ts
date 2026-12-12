@@ -198,6 +198,7 @@ class PlayerSimulation extends ScriptwSimulation {
   }
 }
 export class IPhysicsContext {
+  completedSteps = 0;
   readonly directSpaceState: PlayerSimulation;
   private areas: Area3D[] = [];
   private readonly buoyancy = new Set<Buoyancy3D>();
@@ -364,6 +365,7 @@ export class IPhysicsContext {
       }
     for (const lift of this.buoyancy) lift.apply(dt);
     this.directSpaceState.step(dt, this.motion.subarray(0, k));
+    this.completedSteps++;
     this.directSpaceState.drainEvents();
     this.characters = this.directSpaceState.readCharacterStates(this.states);
     if (this.directSpaceState.readVisibleTransforms(this.transforms) !== n)

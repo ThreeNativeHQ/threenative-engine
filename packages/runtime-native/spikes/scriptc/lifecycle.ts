@@ -120,6 +120,8 @@ export async function runGame(
   let waiting = wait !== undefined;
   let waited = 0;
   let waitStart = 0;
+  const sample = launchText(5, "TN_PLAYER_SAMPLE_RESOURCES");
+  if (sample && sample !== "1") throw new Error("TN_PLAYER_SAMPLE_RESOURCES");
   const checkpoints = launchTicks(1);
   for (const tick of checkpoints) if (tick > frames) throw new Error("TN_PLAYER_CHECKPOINTS");
   let checkpoint = 0;
@@ -137,7 +139,7 @@ export async function runGame(
       if (settle === 0 && waiting && wait !== undefined) {
         const now = playerClock();
         if (!waited) waitStart = now;
-        game.state?.flush?.();
+        if (sample === "1") game.state?.flush?.();
         const state = game.state?.getPublishedState() as Record<string, unknown> | undefined;
         if (state === undefined) throw new Error("TN_PLAYER_WAIT_STATE");
         if ((now - waitStart) * 1000 > wait.timeout) throw new Error("TN_PLAYER_WAIT_TIMEOUT");
@@ -188,8 +190,9 @@ export async function runGame(
       continue;
     }
     if (checkpoint < checkpoints.length && checkpoints[checkpoint] === frame) {
-      // Match the V8 playtest resource sampler, including render-only warmup.
-      game.state?.flush?.();
+      // The V8 resource observer flushes explicitly. Ordinary checkpoints read
+      // only what has already reached the HUD at the configured cadence.
+      if (sample === "1") game.state?.flush?.();
       const state = game.state?.getPublishedState();
       if (state === undefined) throw new Error("TN_PLAYER_CHECKPOINT_STATE");
       console.log(`TN_PLAYER_CHECKPOINT ${JSON.stringify({ frame, state })}`);

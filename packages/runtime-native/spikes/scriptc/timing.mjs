@@ -17,7 +17,7 @@ export function windowChange(values,index){
   return {a,b,delta,percent:a===0?(b===0?0:null):100*delta/a};
 }
 
-export function assessMetric(baseline,paired){
+export function assessMetric(baseline,paired,higherIsBetter=false){
   if(baseline.length!==3||paired.length!==3)throw new Error("TN_TIMING_WINDOWS");
   const controls=baseline.map(windowChange);
   const windows=paired.map(windowChange);
@@ -26,8 +26,9 @@ export function assessMetric(baseline,paired){
     return {controls,windows,delta,verdict:"inconclusive",percent:null,noise:null};
   const noise=Math.max(...controls.map(w=>Math.abs(w.percent)));
   const percent=median(windows.map(w=>w.percent));
+  const direction=higherIsBetter?-1:1;
   const verdict=Math.abs(percent)<=noise?"tie":
-    windows.every(w=>w.percent<0)?"win":windows.every(w=>w.percent>0)?"regression":"inconclusive";
+    windows.every(w=>direction*w.percent<0)?"win":windows.every(w=>direction*w.percent>0)?"regression":"inconclusive";
   return {controls,windows,delta,percent,noise,verdict};
 }
 
@@ -36,6 +37,11 @@ export function timingSummary(samples,gpuSamples=samples){
   const elapsed=intervals.reduce((a,b)=>a+b,0);
   if(!Number.isFinite(elapsed)||elapsed<30000||intervals.some(ms=>ms<=0))
     throw new Error("TN_TIMING_DURATION");
+  // Match the 300-frame budget windows. One startup timestamp cannot
+  // qualify a run whose event queue stopped draining.
+  for(let i=0;i+300<=gpuSamples.length;i+=300)
+    if(!gpuSamples.slice(i,i+300).some(s=>s.gpuTiming?.fresh===true))
+      throw new Error("TN_TIMING_GPU_WINDOW");
   const gpu=gpuSamples.filter(s=>s.gpuTiming?.fresh===true).map(s=>s.gpuTiming.elapsedMs);
   return {frames:samples.length,fps:samples.length*1000/elapsed,
     p50:percentile(intervals,.50),p95:percentile(intervals,.95),p99:percentile(intervals,.99),
@@ -91,7 +97,8 @@ export const workloads=["platformer","shooter","collectathon","stress-lab-real",
 export function assessWorkload(baseline,paired){
   const series=(set,key)=>set.map(row=>row.map(run=>run[key]));
   const metrics={};
-  for(const key of required)metrics[key]=assessMetric(series(baseline,key),series(paired,key));
+  for(const key of [...required,"fps","coldMs","hitches","bytes"])
+    metrics[key]=assessMetric(series(baseline,key),series(paired,key),key==="fps");
   const worstP95=Math.max(...paired.flat().map(row=>row.p95));
   return {metrics,worstP95,win:metrics.p50.verdict==="win",
     regressions:required.filter(key=>metrics[key].percent>metrics[key].noise)};

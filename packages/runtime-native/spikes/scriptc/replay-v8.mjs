@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
+import { PLAYTEST_PROTOCOL_LIMITS } from "@threenative/playtest";
 
 const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -112,6 +113,7 @@ export async function replayV8({
   scenario.clock = undefined;
   scenario.awaitStartup = false;
   scenario.target = "desktop";
+  labelReplaySteps(scenario);
   const path = join(cwd, "playtests", "native-counted.playtest.json");
   writeFileSync(path, JSON.stringify(scenario), { flag: "wx" });
   const result = spawnSync(
@@ -147,12 +149,44 @@ export async function replayV8({
   return { launcher, artifacts, report, checkpoints, sha256, passes:consoleLines.map(row=>row.text).filter(s=>s?.startsWith("TN_GPU_PASSES:")) };
 }
 
+export function labelReplaySteps(scenario) {
+  // The device runner only drains events after labelled steps. Label the
+  // private transport copy without changing any authored signal window.
+  const labels = new Set(scenario.steps.map((step) => step.label));
+  for (const [i, step] of scenario.steps.entries()) {
+    if (step.label !== undefined || step.waitForResource) continue;
+    if (scenario.assert?.signals?.length)
+      throw new Error("TN_REPLAY_V8_EVENTS mixed signal windows");
+    let label = `tn-replay-${i}`;
+    while (labels.has(label)) label += "-";
+    step.label = label;
+  }
+}
+
+function readSamples(observations) {
+  const samples = [];
+  const drains = new Map();
+  const describe = observations.find((row) => row.method === "describe");
+  const capabilities = describe ? JSON.parse(describe.body).result.capabilities : [];
+  for (const { method, body } of observations) {
+    if (method === "sample") samples.push(JSON.parse(body).result);
+    if (method !== "drainEvents") continue;
+    const tick = samples.at(-1)?.clock?.tick;
+    const events = JSON.parse(body).result;
+    // At the protocol limit a truncated drain is indistinguishable from a full one.
+    if (!Number.isSafeInteger(tick) || !Array.isArray(events) || drains.has(tick) ||
+        events.length >= PLAYTEST_PROTOCOL_LIMITS.maxEventsPerDrain)
+      throw new Error(`TN_REPLAY_V8_EVENTS ${tick}`);
+    drains.set(tick, events);
+  }
+  const hasEvents = capabilities.includes("runtime.events") || drains.size > 0;
+  return { samples, drains, hasEvents, hasPhysics: capabilities.includes("runtime.physics") };
+}
+
 // DeviceRunner samples once per warmup draw, then samples the complete scene
 // before input and after every step. Key-up can add unsampled ticks.
 export function v8Checkpoints(plan, observations) {
-  const samples = observations
-    .filter((row) => row.method === "sample")
-    .map((row) => JSON.parse(row.body).result);
+  const { samples, drains, hasEvents, hasPhysics } = readSamples(observations);
   const { warmupFrames } = plan.scenario;
   const before = samples[warmupFrames];
   const start = before?.clock?.tick;
@@ -175,12 +209,29 @@ export function v8Checkpoints(plan, observations) {
     if (!ready) throw new Error(`TN_REPLAY_V8_WAIT ${wait.path}`);
     origin = ready.clock.tick;
   }
-  return plan.checkpoints.map(({ frame, tick: elapsed }) => {
+  // The wait is not a scripted checkpoint. Include its events in the first
+  // scripted interval, as Scriptw does while polling for the same state.
+  const waiting = wait && plan.wait.label !== undefined && hasEvents ? drains.get(origin) : [];
+  if (!waiting) throw new Error(`TN_REPLAY_V8_EVENTS wait ${origin}`);
+  if (wait && plan.wait.label !== undefined) drains.delete(origin);
+  const checkpoints = plan.checkpoints.map(({ frame, tick: elapsed }) => {
     const tick = elapsed === 0 ? start : origin + elapsed;
     const sample = elapsed === 0 ? before : measured.find((row) => row.clock.tick === tick);
     const state = sample?.resources?.state;
     if (!state || !sample.scene || !Array.isArray(sample.entities))
       throw new Error(`TN_REPLAY_V8_MISSING ${tick}`);
-    return { frame, tick, state, scene: sample.scene, entities: sample.entities };
+    const { physicsSteps } = sample;
+    if (hasPhysics &&
+        (!Number.isSafeInteger(physicsSteps) || physicsSteps < 0))
+      throw new Error(`TN_REPLAY_V8_PHYSICS ${tick}`);
+    let events;
+    if (hasEvents && elapsed > 0) {
+      if (!drains.has(tick)) throw new Error(`TN_REPLAY_V8_EVENTS ${tick}`);
+      events = waiting.splice(0).concat(drains.get(tick));
+      drains.delete(tick);
+    }
+    return { frame, tick, state, scene: sample.scene, entities: sample.entities, components:sample.components, physicsSteps, events };
   });
+  if (drains.size) throw new Error("TN_REPLAY_V8_EVENTS unexpected drain");
+  return checkpoints;
 }

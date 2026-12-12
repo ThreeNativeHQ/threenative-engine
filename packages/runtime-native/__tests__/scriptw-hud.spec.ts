@@ -1150,3 +1150,27 @@ it("keeps the starter menu live beside the HUD and follows the active input devi
   expect(JSON.stringify(actual.snapshot())).toContain("A jump the gap");
   expect(actual.listeners().map((id) => hudAction(id).name)).toEqual(["resume", "restart"]);
 });
+
+it("preserves narrowing for optional helper results in composed racing panels", () => {
+  const out = makeTempDirSync("scriptw-racing-");
+  const kit = resolve("packages/create-threenative/templates/racing");
+  symlinkSync(resolve("node_modules"), join(out, "node_modules"), "junction");
+  symlinkSync(kit, join(out, "kit"), "junction");
+  stageHud(out, join(kit, "src/game.ts"), true);
+  const result = execFileSync(
+    resolve("node_modules/.bin/tsc"),
+    [
+      "--ignoreConfig",
+      "--noEmit",
+      "--strict",
+      "--target",
+      "esnext",
+      "--module",
+      "nodenext",
+      "--skipLibCheck",
+      join(out, "hud.ts"),
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result).toBe("");
+}, 30000);

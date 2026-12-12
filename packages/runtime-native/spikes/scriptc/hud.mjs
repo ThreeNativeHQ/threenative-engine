@@ -458,13 +458,17 @@ export function stageHud(out, sourceGame, wholeUi=false) {
           slots.set(d.name.text,id);
         }else if(isIntent(init))slots.set(d.name.text,intent);
         else if(ts.isArrowFunction(init)||isList(init))slots.set(d.name.text,init);
-        else if(row&&emit!==expression&&!guards.length){
-          const cell="__cell"+(++local);
+        else {
           const value=expression(init);
-          if(lookups.has(value))lookups.add(cell);
-          lines.push("const "+cell+"="+value+";");
-          slots.set(d.name.text,cell);
-        }else slots.set(d.name.text,expression(init));
+          // A repeated optional call loses the narrowing established by its JSX guard.
+          if(emit!==expression&&((row&&!guards.length)||(ts.isCallExpression(init)&&lookups.has(value)))){
+            const cell="__cell"+(++local);
+            if(lookups.has(value))lookups.add(cell);
+            const when=guards.map(([test])=>"!("+test+")").join("&&");
+            lines.push("const "+cell+"="+(when?when+"?"+value+":undefined":value)+";");
+            slots.set(d.name.text,cell);
+          }else slots.set(d.name.text,value);
+        }
       }
     }
     const result=body.at(-1);
@@ -473,6 +477,7 @@ export function stageHud(out, sourceGame, wholeUi=false) {
     if(emit===expression){
       value=expression(result.expression);
       for(const [test,yes] of guards.reverse())value="("+test+"?"+expression(yes)+":"+value+")";
+      if(guards.some(([,arm])=>arm.getText()==="undefined"))lookups.add(value);
     }else{
       let live="";
       for(const [test,arm] of guards){

@@ -101,7 +101,7 @@ Continue independent cases. Leave incomplete proof open and label missing measur
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local, runtime agent] Every discovered kit and Stress Lab compile and link their full game entry on Linux x64. proof: Phase 1 build matrix.
+- [x] AC-1 [local, runtime agent] Every discovered kit and Stress Lab compile and link their full game entry on Linux x64. proof: Phase 1 verified 38/38 Linux x64 links, including two retries.
 - [ ] AC-2 [local, runtime agent] Each launched candidate package runs without JavaScript, including its HUD. proof: Phase 1 inspection and Phase 2 runtime checks.
 - [ ] AC-3 [local, playtest agent] All kit replays and both lab presets match V8 gameplay and presentation. proof: Phase 2 replay and visual verdict on PR #907.
 - [ ] AC-4 [local, benchmark agent] Five paired results yield the Linux decision under the rule above, with measured bottlenecks and prioritized fixes for any losses. proof: Phase 3 comparison on PR #907.
@@ -194,10 +194,12 @@ Run `node "$runner" --inspect desktop --suite all` with a fresh `SPIKE_OUT/relea
 
 **Seventh matrix at `21d71ba1e9`.** The fresh release run reproduced the sixth source digest. It inspected 16/38 packages. The other 22 failed at staging, compilation or CSS extraction. The first error now takes precedence over catalog startup output. The desktop compiler now distinguishes a fixed post tier from a live getter, annotates empty mapped arrays once, and preserves native material and mesh identities. Separate Linux builds linked Shooter and Stress Lab, bringing cumulative diagnostic coverage to 38/38 across revisions. The single-revision gate below remains open.
 
-- [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
+- [x] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` linked 36/38 directly and 2/2 on retry (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
-**Linux link coverage.** The full diagnostic run linked 36/38. Starter and Stress Lab both linked separately after removing a duplicate clock declaration. Both passed package inspection. Starter presented 838 frames. A subsequent clean run lost generated declarations during a concurrent core build. Portal Puzzle and Puzzle both linked on retry with the same generated sources. A single complete suite receipt remains open.
+**Linux link coverage.** All 37 fresh scaffolds and Stress Lab at `f2a76a0e` linked with Scriptw `1372cc95` and the same staged compiler bindings (SHA-256 `f87457ee1c7eaed6d78be48db8a19b4760012e7164885e783038fcf47ff7cfef`). A simultaneous core rebuild temporarily removed generated declarations. Portal Puzzle and Puzzle linked on retry from the same scaffolds after the declarations returned. Rechecked source and entry hashes and executable x86-64 headers for all 38. SHA-256 over sorted source rows was `534e4948ee2eb2af7c5ee9bce401d1eb914b7dbf42f4ed1143b63352f10a509c`. The combined name, source and executable digest was `5d847d92db004436bf8f9a1eefb283693ef41a22f1939125841236ebd6aae4c8`. This checks diagnostic linking only.
+
+**Package follow-up.** The composed Racing HUD lost TypeScript narrowing by repeating a score lookup. Evaluating the helper once fixed the package. Racing passed JS-free inspection and presented 721 frames with 2,926 process samples. Speed rose from 0.012 to 10.303 at the input checkpoint. Its first timing probe produced one GPU timestamp in 721 frames and one usable budget window. The parser rejected the incomplete run. After adding a nonblocking renderer poll at present, a fresh inspected package returned 120 resolved GPU samples in 120 frames with matching speed and progress at both checkpoints. These are separate diagnostic runs. The larger focused suite passed 106 tests, including 40 HUD checks. Both native fixtures for state publication, events, bounds and physics steps passed.
 
 #### Phase 2: Play the packaged games
 

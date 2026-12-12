@@ -21,17 +21,33 @@ function pair() {
       objects: 9,
       camera: { ...projection, position: [0, 1, 0], forward: [0, 0, -1] },
     },
-    entities: [{ id: "player", transform: { position: [i, 0, 0], rotation: [0, 0, 0, -1] } }],
+    components: { player: { score: i, tags: ["main"] } },
+    entities: [
+      {
+        id: "player",
+        visible: true,
+        bounds: { x: 1, y: 2, width: 3, height: 4 },
+        transform: { position: [i, 0, 0], rotation: [0, 0, 0, -1], scale: [1, 1, 1] },
+      },
+    ],
   }));
-  const scriptw = v8.map(({ frame, state, entities }) => ({
+  const scriptw = v8.map(({ frame, state, entities, components }) => ({
     frame,
     state: structuredClone(state),
     scene: "play",
     ...structuredClone(room),
     nodes: 9,
     camera: { ...projection, position: [0, 1, 0], rotation: [0, 0, 0, 1] },
-    entities: {},
-    poses: { player: { position: entities[0]?.transform.position, rotation: [0, 0, 0, 1] } },
+    entities: structuredClone(components),
+    poses: {
+      player: {
+        position: entities[0]?.transform.position,
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        visible: true,
+        bounds: { x: 1, y: 2, width: 3, height: 4 },
+      },
+    },
   }));
   const last = scriptw.at(-1);
   if (!last) throw new Error("test pair");
@@ -124,6 +140,77 @@ it("distinguishes an empty room from a missing, invalid or capped observation", 
   Reflect.deleteProperty(last, "materials");
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/scene.materials/);
 });
+it("records component, scale, bounds, and visibility differences", () => {
+  const { v8, scriptw, last } = pair();
+  last.entities.player.score++;
+  const player = last.poses.player;
+  player.scale[1] = 2;
+  player.visible = false;
+  player.bounds.height += 1;
+  const result = compareCheckpoints(v8, scriptw);
+  expect(result.pass).toBe(false);
+  expect(result.differences.map((entry: { path: string }) => entry.path).sort()).toEqual([
+    "components.player.score",
+    "poses.player.bounds.height",
+    "poses.player.scale",
+    "poses.player.visible",
+  ]);
+  Reflect.deleteProperty(player, "bounds");
+  expect(compareCheckpoints(v8, scriptw).differences).toContainEqual(
+    expect.objectContaining({ path: "poses.player.bounds" }),
+  );
+  player.bounds = { x: 0, y: 0, width: 1, height: Number.NaN };
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/bounds/);
+});
+it("only claims scene and camera orientation when observed", () => {
+  const { v8, scriptw, last } = pair();
+  const initial = compareCheckpoints(v8, scriptw);
+  expect(initial.uncompared).toEqual(expect.arrayContaining(["camera.roll", "scene.name"]));
+  for (const { scene } of v8) {
+    Object.assign(scene, { name: "play" });
+    Object.assign(scene.camera, { rotation: [0, 0, 0, -1] });
+  }
+  const complete = compareCheckpoints(v8, scriptw);
+  expect(complete.pass).toBe(true);
+  expect(complete.uncompared).not.toContain("camera.roll");
+  expect(complete.uncompared).not.toContain("scene.name");
+  last.scene = "menu";
+  last.camera.rotation = [0, 0, 1, 0];
+  expect(compareCheckpoints(v8, scriptw).differences).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "camera.rotation" }),
+      expect.objectContaining({ path: "scene.name" }),
+    ]),
+  );
+});
+it("uses the camera.main entity orientation when requested and retains unobserved component status", () => {
+  const { v8, scriptw, last } = pair();
+  for (const row of v8) {
+    const subject = row.entities[0];
+    if (!subject) throw new Error("test subject");
+    subject.id = "camera.main";
+    subject.visible = false;
+    Reflect.deleteProperty(subject, "bounds");
+    Reflect.deleteProperty(row, "components");
+  }
+  for (const row of scriptw) {
+    const subject = row.poses.player;
+    subject.visible = false;
+    Reflect.deleteProperty(subject, "bounds");
+    Object.assign(row.camera, { pose: subject });
+    Reflect.deleteProperty(row.poses, "player");
+  }
+  const result = compareCheckpoints(v8, scriptw);
+  expect(result.pass).toBe(true);
+  expect(result.uncompared).not.toContain("camera.roll");
+  expect(result.uncompared).toContain("entities.components");
+  Object.assign(last.camera, {
+    pose: { ...last.camera, scale: [1, 1, 1], rotation: [0, 0, 1, 0], visible: false },
+  });
+  expect(compareCheckpoints(v8, scriptw).differences).toContainEqual(
+    expect.objectContaining({ path: "poses.camera.main.rotation" }),
+  );
+});
 
 it("compares resolved pass names and dimensions without comparing GPU durations", async () => {
   // @ts-expect-error Native replay harness has no declarations.
@@ -134,4 +221,31 @@ it("compares resolved pass names and dimensions without comparing GPU durations"
   expect(activePasses([trace("sky", 2)])).not.toEqual(activePasses([trace("shadow", 2)]));
   expect(() => activePasses([])).toThrow("TN_REPLAY_PASSES");
   expect(() => activePasses([trace("", 2)])).toThrow("TN_REPLAY_PASSES");
+});
+
+it("compares completed physics steps and exact counts by event name and entity", () => {
+  const { v8, scriptw, last } = pair();
+  const coin = { entity: "player", name: "collected" };
+  const jump = { entity: "player", name: "jumped" };
+  for (const rows of [v8, scriptw])
+    for (const row of rows) Object.assign(row, { physicsSteps: row.frame });
+  const reference = v8.at(-1);
+  if (!reference) throw new Error("missing reference");
+  Object.assign(reference, { events: [coin, jump, coin] });
+  Object.assign(last, { events: [jump, coin, coin] });
+  const match = compareCheckpoints(v8, scriptw);
+  expect(match.pass).toBe(true);
+  expect(match.uncompared).not.toContain("physics");
+  expect(match.uncompared).not.toContain("events");
+  Object.assign(last, { physicsSteps: 119, events: [coin, jump, { ...coin, entity: "rival" }] });
+  expect(compareCheckpoints(v8, scriptw, { tolerance: 1 }).differences).toMatchObject([
+    { frame: 120, path: "physicsSteps" },
+    { frame: 120, path: "events" },
+  ]);
+  Object.assign(last, { physicsSteps: 120, events: [jump, coin] });
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  Object.assign(last, { events: [{}] });
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/events/);
+  Reflect.deleteProperty(last, "events");
+  expect(() => compareCheckpoints(v8, scriptw)).toThrow(/events/);
 });

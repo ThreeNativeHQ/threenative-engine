@@ -32,10 +32,23 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  if(spells) stageSpells(out,source);
  // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
  writeFileSync(join(out,"entity-snapshot.ts"),source("entity-snapshot").map(s=>s.getText()).join("\n")
+   .replace("snapshotEntities(named: ReadonlyMap<string, object>)", "snapshotEntities(named: ReadonlyMap<string, object>, readers: ReadonlyMap<string,()=>Record<string,unknown>|undefined>)")
+   .replace(/const debug = \(entity as Partial<IDebuggable>\).debug;[\s\S]*? : autoFields\(entity\);/, "const fields = readers.get(name)?.() ?? autoFields(entity);")
    .replace(/result\[name\] = \{[\s\S]*?\};/,`const copy: Record<string,unknown> = {};
      for(const key of Object.keys(fields))copy[key]=fields[key];
      if(Array.isArray(tags) && tags.every((tag)=>typeof tag === "string"))copy.tags=[...tags];
      result[name]=copy;`));
+ // Keep screen-space entity bounds on the same near-plane clipping code as V8.
+ const observations = source("../../playtest/src/three/observations");
+ const bounds = observations.find(s=>s.name?.text==="projectedBounds").getText()
+   .replace('IPlaytestEntityObservation["bounds"]', "IEntityBounds")
+   .replace("const { near } = camera as PerspectiveCamera | OrthographicCamera;",
+     "if(!(camera instanceof PerspectiveCamera || camera instanceof OrthographicCamera)) return undefined; const near=camera.near;");
+ appendFileSync(join(out,"entity-snapshot.ts"),["",
+   'import { Box3, type Camera, Frustum, Matrix4, type Object3D, OrthographicCamera, PerspectiveCamera, Vector3 } from "three";',
+   'interface IEntityBounds {x:number;y:number;width:number;height:number}',
+   'export '+bounds,
+ ].join("\n"));
  writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";');
  for(const module of ["world-warm",...(tileFields?["grass-field","scatter-field","tile-ring"]:[])])
    writeFileSync(join(out,module+".ts"),source(module).map(s=>s.getText()).join("\n")

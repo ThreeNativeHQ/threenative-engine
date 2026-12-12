@@ -937,7 +937,12 @@ extern "C" uint32_t playerPresent() try {
     const auto swap = meter.enabled ? FrameMeter::Clock::now() : FrameMeter::Clock::time_point{};
     const double cpuEnd = meter.enabled ? FrameMeter::cpu() : 0;
     if (!app.presenter->present()) return 0;
-    if (meter.enabled) meter.finish(swap,cpuEnd,playerRenderer().renderer);
+    // As in the V8 player, service asynchronous readbacks and retirements
+    // even on frames without a screenshot or an explicit storage read.
+    auto& state = playerRenderer();
+    state.renderer.poll();
+    state.events.drain();
+    if (meter.enabled) meter.finish(swap,cpuEnd,state.renderer);
     static bool first = true;
     if (first) {
         std::printf("TN_SCRIPTW_PRESENT %ux%u\n", frame.width, frame.height);

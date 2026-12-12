@@ -43,8 +43,10 @@ export async function replayDesktop({out,suite,pin,lab}){
         players[id]={launcher:control.launcher,resources:hash(dirname(control.launcher))};
         row.v8=control.sha256;
         row.assertions=control.report.pass;
-        if(stress)for(const arm of [control,native])labPlan.verifyStress(arm.checkpoints,preset);
-        const result=compareCheckpoints(control.checkpoints,native.checkpoints);
+        const v8=stress?labPlan.stressComparison(control.checkpoints,preset):control;
+        const scriptw=stress?labPlan.stressComparison(native.checkpoints,preset):native;
+        if(stress)row.measurements={v8:v8.measurements,scriptw:scriptw.measurements};
+        const result=compareCheckpoints(v8.checkpoints,scriptw.checkpoints);
         row.differences=result.differences;
         row.changed=result.changed;
         const a=activePasses(control.passes);

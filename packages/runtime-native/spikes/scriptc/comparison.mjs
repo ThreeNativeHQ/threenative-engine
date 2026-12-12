@@ -51,6 +51,34 @@ function state(row) {
 function named(s) {
   return typeof s === "string" && s.length > 0;
 }
+function eventCounts(events) {
+  requireSample(Array.isArray(events), "events");
+  const counts = {};
+  for (const event of events) {
+    requireSample(named(event?.entity) && named(event.name), "events");
+    const key = JSON.stringify([event.entity, event.name]);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function compareDynamics(a, b, record, uncompared) {
+  if (a.physicsSteps != null || b.physicsSteps != null) {
+    const steps = [a.physicsSteps, b.physicsSteps];
+    requireSample(steps.every((n) => Number.isSafeInteger(n) && n >= 0), "physicsSteps");
+    if (a.physicsSteps !== b.physicsSteps) record("physicsSteps", ...steps);
+    uncompared.delete("physics");
+    uncompared.add("physics body internals");
+  }
+  if (a.events != null || b.events != null) {
+    const left = eventCounts(a.events);
+    const right = eventCounts(b.events);
+    if (!isDeepStrictEqual(left, right)) record("events", left, right);
+    uncompared.delete("events");
+    uncompared.add("event order and payload");
+  }
+}
+
 function validateProjection(camera) {
   requireSample(named(camera?.type), "camera.type");
   for (const key of ["near", "far", "fov"]) {
@@ -114,28 +142,91 @@ function compareRoom(a, b, record, compare, uncompared) {
     record("scene.worldExtent", a.worldExtent, b.worldExtent);
 }
 
-function comparePoses(a, b, compare, uncompared) {
+function compareRotation(path, a, b, compare) {
+  const left = quaternion(a, path);
+  const right = quaternion(b, path);
+  // q and -q encode the same orientation.
+  const sign = left.dot(right) < 0 ? -1 : 1;
+  compare(
+    path,
+    left.toArray(),
+    right.toArray().map((v) => sign * v),
+    4,
+  );
+}
+
+function compareBounds(path, a, b, record) {
+  for (const box of [a, b]) {
+    if (box === undefined) continue;
+    requireSample(
+      box &&
+        [box.x, box.y, box.width, box.height].every(Number.isFinite) &&
+        box.width >= 0 &&
+        box.height >= 0,
+      path,
+    );
+  }
+  compareState(a, b, path, record);
+}
+
+function compareComponents(a, b, record, uncompared) {
+  if (a === undefined) {
+    uncompared.add("entities.components");
+    return;
+  }
+  for (const components of [a, b]) {
+    requireSample(
+      components && typeof components === "object" && !Array.isArray(components),
+      "components",
+    );
+    for (const [id, fields] of Object.entries(components)) {
+      requireSample(
+        named(id) && fields && typeof fields === "object" && !Array.isArray(fields),
+        `components.${id}`,
+      );
+    }
+  }
+  // componentObservations omits registrations with no observable fields.
+  const native = Object.fromEntries(
+    Object.entries(b).filter(([, fields]) => Object.keys(fields).length),
+  );
+  compareState(a, native, "components", record);
+}
+
+function comparePoses(a, b, compare, record, uncompared) {
   const ids = new Set();
   requireSample(Array.isArray(a.entities) && b.poses, "entities");
   for (const entity of a.entities) {
     const { id, transform } = entity;
     const path = `poses.${id}`;
-    requireSample(id && !ids.has(id) && Object.hasOwn(b.poses, id), path);
+    const pose =
+      id === "camera.main" ? b.camera.pose : Object.hasOwn(b.poses, id) ? b.poses[id] : undefined;
+    requireSample(named(id) && !ids.has(id) && pose, path);
     ids.add(id);
-    const pose = b.poses[id];
-    compare(`${path}.position`, transform?.position, pose?.position);
-    const left = quaternion(transform.rotation, `${path}.rotation`);
-    const right = quaternion(pose.rotation, `${path}.rotation`);
-    // q and -q encode the same orientation.
-    const sign = left.dot(right) < 0 ? -1 : 1;
-    compare(
-      `${path}.rotation`,
-      left.toArray(),
-      right.toArray().map((v) => sign * v),
-      4,
+    compare(`${path}.position`, transform?.position, pose.position);
+    compareRotation(`${path}.rotation`, transform.rotation, pose.rotation, compare);
+    compare(`${path}.scale`, transform.scale, pose.scale);
+    requireSample(
+      typeof entity.visible === "boolean" && typeof pose.visible === "boolean",
+      `${path}.visible`,
     );
+    compareState(entity.visible, pose.visible, `${path}.visible`, record);
+    compareBounds(`${path}.bounds`, entity.bounds, pose.bounds, record);
   }
   for (const id of Object.keys(b.poses)) if (!ids.has(id)) uncompared.add(`poses.${id}`);
+  compareComponents(a.components, b.entities, record, uncompared);
+  compareMetadata(a, b, ids.has("camera.main"), compare, record, uncompared);
+}
+
+function compareMetadata(a, b, cameraObserved, compare, record, uncompared) {
+  if (a.scene.camera.rotation !== undefined)
+    compareRotation("camera.rotation", a.scene.camera.rotation, b.camera.rotation, compare);
+  else if (!cameraObserved) uncompared.add("camera.roll");
+  if (a.scene.name === undefined) uncompared.add("scene.name");
+  else {
+    requireSample(named(a.scene.name) && named(b.scene), "scene.name");
+    compareState(a.scene.name, b.scene, "scene.name", record);
+  }
 }
 
 // This measures checkpoint agreement. Scenario assertions and whether a
@@ -144,18 +235,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
   requireSample(Number.isFinite(tolerance) && tolerance >= 0, "tolerance");
   requireSample(v8.length > 0 && v8.length === scriptw.length, "checkpoint count");
   const differences = [];
-  const uncompared = new Set([
-    "scene.name",
-    "camera.roll",
-    "entities.components",
-    "entities.scale",
-    "entities.bounds",
-    "entities.visible",
-    "physics",
-    "events",
-    "HUD pixels",
-    "render passes",
-  ]);
+  const uncompared = new Set(["physics", "events", "HUD pixels", "render passes"]);
   let previous = 0;
   let changed = false;
   for (const [i, a] of v8.entries()) {
@@ -166,6 +246,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     const record = (path, left, right) =>
       differences.push({ frame, path, v8: left, scriptw: right });
     compareState(state(a), state(b), "state", record);
+    compareDynamics(a, b, record, uncompared);
     requireSample(
       [a.scene?.objects, b.nodes].every((n) => Number.isSafeInteger(n) && n > 0),
       "nodes",
@@ -178,7 +259,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     };
     compareRoom(a.scene, b, record, compare, uncompared);
     compare("camera.position", a.scene.camera?.position, b.camera?.position);
-    // The V8 observer exposes the camera's world look direction only.
+    // The regular scene observation contains only world look direction.
     const forward = new Vector3(0, 0, -1)
       .applyQuaternion(quaternion(b.camera.rotation, "camera.rotation"))
       .normalize();
@@ -189,7 +270,7 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
       3,
       Math.max(tolerance, 16 * Number.EPSILON),
     );
-    comparePoses(a, b, compare, uncompared);
+    comparePoses(a, b, compare, record, uncompared);
     if (
       i &&
       (!isDeepStrictEqual(a.state, v8[0].state) ||

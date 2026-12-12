@@ -13,6 +13,7 @@ it.each([
   const { scenario, frames, checkpoints, env } = await load(kit);
   expect(env.TN_SCRIPTW_WINDOW).toBe("1920x1080");
   expect(env.TN_PLAYER_CLOCK).toBe("fixed-step");
+  expect(env.TN_PLAYER_SAMPLE_RESOURCES).toBe("1");
   expect(env.TN_PLAYER_WARMUP).toBe("60");
   expect(frames).toBe(721);
   expect(env.TN_PLAYER_FRAMES).toBe("721");
