@@ -1,5 +1,6 @@
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { fixedWindow } from "./cold.mjs";
 import { dirname, join, resolve } from "node:path";
 import {
   DesktopPlaytestDriver,
@@ -133,6 +134,7 @@ async function run({ launcher, plan, env, log, onStart, onExit }) {
       TN_PLAYER_WIDTH: String(width),
       TN_PLAYER_HEIGHT: String(height),
       TN_PLAYER_FULLSCREEN: "0",
+      ...fixedWindow,
       TN_PLAYER_METRICS: "1",
       // Match Scriptw's direct render and present path. GPU query timing is a
       // separate, explicit run and cannot leak in from the caller's shell.

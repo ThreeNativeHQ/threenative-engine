@@ -11,10 +11,15 @@ export function coldMarker(arm, { width, height }) {
   throw new Error("TN_COLD_ARM");
 }
 
+// A resizable V8 window is fitted to the desktop work area (1920x1046 under a panel), so the
+// timed V8 runs open a fixed-size window, as the Scriptw player always does.
+export const fixedWindow = { TN_PLAYER_RESIZABLE: "0" };
+
 function coldEnvironment(arm, plan, env, size) {
   const setup = {
     ...process.env,
     ...env,
+    ...fixedWindow,
     TN_PLAYER_WIDTH: String(plan.scenario.viewport.width),
     TN_PLAYER_HEIGHT: String(plan.scenario.viewport.height),
     TN_PLAYER_FULLSCREEN: "0",
