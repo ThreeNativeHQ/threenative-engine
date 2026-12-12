@@ -365,10 +365,10 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     const play = readFileSync(join(out, "kit/src/scenes/Play.ts"), "utf8");
     // A structural read of a placeholder Object3D fails Scriptw's field check on its transform.
     expect(play).not.toContain("readonly isObject3D?: boolean;");
-    // An instance override of updateMatrixWorld makes every Object3D call dynamic.
+    // The kit drives the boat swell from the hull's onBeforeRender, so no instance updateMatrixWorld override exists.
     const vehicles = readFileSync(join(out, "kit/src/render/vehicles.ts"), "utf8");
     expect(vehicles).not.toContain(".updateMatrixWorld = ");
-    expect(vehicles).toContain("boat.onBeforeRender = (): void => {");
+    expect(vehicles).toContain("hull.onBeforeRender = (): void => {");
     // The player's typed RendererInfo cannot enter a structural union.
     expect(play).toContain("const lastInfo = ctx.renderer.info;");
     expect(play).toContain('(ctx.entities.get("player") instanceof TnPlaceholder ?');

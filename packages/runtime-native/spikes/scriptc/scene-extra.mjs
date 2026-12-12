@@ -73,13 +73,6 @@ export function stageSceneExtras(file,edits) {
   for (const m of placeholders)
     edits.push([m.index,m.index+m[0].length,
       `(ctx.entities.get(${m[1]}) instanceof TnPlaceholder ? (ctx.entities.get(${m[1]}) as TnPlaceholder) : undefined)`]);
-  // An instance override of updateMatrixWorld turns every Object3D call into a
-  // dynamic lookup that fails on objects without it. The native player walks
-  // the graph itself and runs onBeforeRender, so the swell drives the boat there.
-  if (file.text.includes("boat.updateMatrixWorld = (force?: boolean): void => {")) {
-    swap("boat.updateMatrixWorld = (force?: boolean): void => {", "boat.onBeforeRender = (): void => {");
-    swap("\n    Object3D.prototype.updateMatrixWorld.call(boat, force);", "");
-  }
   // The player's renderer info is a typed record, which a structural union cannot hold.
   for (const m of file.text.matchAll(/ctx\.renderer\.info as\s*\|\s*\{ render\?: \{ drawCalls\?: number; triangles\?: number \} \}\s*\|\s*undefined/g))
     edits.push([m.index,m.index+m[0].length,"ctx.renderer.info"]);
