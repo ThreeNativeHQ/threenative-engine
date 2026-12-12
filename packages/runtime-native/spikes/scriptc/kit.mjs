@@ -956,7 +956,7 @@ ${observations.getText()}
     const disposer=plugin.setup?.(ctx,pluginRuntime);
     if(disposer)cleanup.push(disposer);
  }
- ctx.goto(game.start);`)
+  ctx.goto(game.start);`)
       .replace("game.config.recorder?.beforeUpdate(ctx);","game.config.recorder?.beforeUpdate(ctx);for(const hook of game.config.hooks)hook.beforeUpdate?.(ctx,dt);")
       .replace("game.physics?.update(dt);","game.physics?.update(dt);for(const hook of game.config.hooks)hook.update?.(ctx,dt);")
       .replaceAll("active.exit(ctx);","active.exit(ctx);for(const hook of game.config.hooks)hook.sceneExit?.(ctx);")
