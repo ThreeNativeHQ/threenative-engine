@@ -87,6 +87,23 @@ it("specializes an explicit undefined physics context without installing physics
   }
 });
 
+it("snapshots an Object3D entity with the transform fields V8's engine autoFields reports", () => {
+  // Puzzle's `seal` Group: V8 reported position, quaternion and scale; Scriptw reported name/type/uuid.
+  const runtime = readFileSync(
+    resolve(import.meta.dirname, "../spikes/scriptc/kit-runtime.ts"),
+    "utf8",
+  );
+  const branch = runtime.slice(
+    runtime.indexOf("snapshot() {"),
+    runtime.indexOf("} else named.set"),
+  );
+  expect([...branch.matchAll(/^\s+(\w+): entity\./gm)].map((m) => m[1])).toEqual([
+    "position",
+    "quaternion",
+    "scale",
+  ]);
+});
+
 it("finds the native start in a kit whose plugin hooks run before it", async () => {
   // @ts-expect-error The spike generator has no declarations.
   const { nativeStart } = await import("../spikes/scriptc/player.mjs");

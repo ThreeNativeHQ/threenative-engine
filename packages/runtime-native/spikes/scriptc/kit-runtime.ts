@@ -1310,14 +1310,13 @@ class Registry {
   snapshot() {
     const named = new Map<string, object>();
     for (const [name, entity] of this.named) {
-      // A native handle cannot be spread or read as a dynamic debug record.
-      // Report real scalar getters. V8-only enumerable fields still compare missing.
+      // A native handle cannot be spread or read as a dynamic debug record. V8's engine Object3D
+      // enumerates only its transform, so autoFields reports these three arrays there.
       if (entity instanceof Object3D) {
         named.set(name, {
-          name: entity.name,
-          type: entity.type,
-          uuid: entity.uuid,
-          visible: entity.visible,
+          position: entity.position.toArray(),
+          quaternion: entity.quaternion.toArray(),
+          scale: entity.scale.toArray(),
         });
       } else named.set(name, entity);
     }
