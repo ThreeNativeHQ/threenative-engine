@@ -117,6 +117,9 @@ Phase boxes below are the canonical checklist; evidence accompanies each complet
 
 **Phase verification:** Run focused affected tests, `pnpm typecheck`, `pnpm lint`, `pnpm check:docs` and native/Wasm build/test targets matching changed producers. One independent review checks real consumer wiring, boundedness and platform claims at a substantive implementation checkpoint; record its verdict in the PR, not as an acceptance box.
 
+- A 30-minute Node churn test used the real frame budget, bridge counter reader, paired bridge reads and writes, synthetic encoder objects and one live query per second. Forced-GC JS heap grew from 6,822,224 to 6,943,704 bytes between minutes 5 and 30 (+121,480 bytes, below 1 MiB). Array buffers held at 377,354 bytes. 103,495 frames, 344 completed windows, 1,779 queries and 1,655,794 rejected observations. Largest emitted report 4,053 bytes. This isolates recorder retention from game assets.
+- Pilot paired trials on 9043bb9c3e exceeded the overhead targets. Replaying the 128 web series showed a latest-only live query decoded all eight reports. The new regression failed on all three debug spellings. Live queries now decode only the requested range. The recorder skips sorting constant series, avoids temporary per-counter entry arrays and reuses resolved metadata. All 703 tests across 17 focused suites and core typecheck passed. Fresh paired trials are required for these changes.
+
 ### Performance protocol
 
 Record commits, build, adapter identity, hardware, resolution (1280×720), power/thermals, enabled producers and actual sample counts. Real GPU required for performance acceptance; software adapters prove correctness only. Prefer laptop offload for jobs over five minutes when it has room. Missing hardware/access goes under Blocked on when verified unavailable; it never becomes a green box.

@@ -168,7 +168,7 @@ function queryTelemetry(lines, selector = {}, capture) {
   for (const field of [selector.session, selector.area, selector.name])
     if (field !== void 0) label(field);
   check(lines.length > 0, "no completed window");
-  const decoded = lines.map(decode);
+  const decoded = (capture === void 0 ? lines.slice(-recent) : lines).map(decode);
   const session = selector.session ?? decoded.at(-1)?.session;
   const selected = decoded.filter((row) => row.session === session);
   const latest = selected.at(-1);

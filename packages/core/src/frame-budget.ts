@@ -593,6 +593,7 @@ class Ring {
   #count = 0;
   #cursor = 0;
   #total = 0;
+  #constant = true;
 
   constructor(capacity: number) {
     this.#buffer = new Float64Array(capacity);
@@ -606,6 +607,7 @@ class Ring {
     const capacity = this.#buffer.length;
     const index = this.#cursor % capacity;
     if (this.#count === capacity) this.#total -= this.#buffer[index] ?? 0;
+    if (this.#constant && this.#count && value !== this.#buffer[0]) this.#constant = false;
     this.#buffer[index] = value;
     this.#total += value;
     this.#cursor += 1;
@@ -621,6 +623,7 @@ class Ring {
     this.#count = 0;
     this.#cursor = 0;
     this.#total = 0;
+    this.#constant = true;
   }
 
   /** Mean of this series over the frames where `gate` reaches `floor`. The rings fill and reset in step, so a slot is one frame. */
@@ -638,7 +641,19 @@ class Ring {
   summarize(scratch: Float64Array): IFrameBudgetSummary {
     const count = this.#count;
     if (count === 0) return { max: 0, mean: 0, p50: 0, p95: 0, p99: 0, samples: 0 };
-    for (let index = 0; index < count; index += 1) scratch[index] = this.#buffer[index] ?? 0;
+    // Most engine counters are unchanged for an entire window.
+    if (this.#constant) {
+      const value = round(this.#buffer[0] ?? 0);
+      return {
+        max: value,
+        mean: round(this.#total / count),
+        p50: value,
+        p95: value,
+        p99: value,
+        samples: count,
+      };
+    }
+    scratch.set(this.#buffer.subarray(0, count));
     const view = scratch.subarray(0, count);
     view.sort();
     const rank = (fraction: number): number =>
@@ -1098,8 +1113,10 @@ export class FrameBudget {
   addCounters(counters: IFrameCounters): void {
     if (!this.#open) throw new Error("FrameBudget.addCounters called outside a frame.");
     if (this.#debug)
-      for (const [name, value] of Object.entries(counters.engine ?? {})) {
-        if (!Number.isFinite(value) || value < 0)
+      for (const name in counters.engine) {
+        if (!Object.hasOwn(counters.engine, name)) continue;
+        const value = counters.engine[name];
+        if (value === undefined || !Number.isFinite(value) || value < 0)
           throw new Error(`Frame budget engine counter ${name} must be non-negative and finite.`);
       }
     for (const [name, value] of [
@@ -1309,7 +1326,11 @@ export class FrameBudget {
       this.#dirtyTransforms.push(counters.dirtyTransforms);
     if (counters?.castersMoving !== undefined) this.#castersMoving.push(counters.castersMoving);
     if (counters?.engineIncomplete) this.#engineIncomplete = true;
-    for (const [name, value] of Object.entries(counters?.engine ?? {})) {
+    const engine = counters?.engine;
+    for (const name in engine) {
+      if (!Object.hasOwn(engine, name)) continue;
+      const value = engine[name];
+      if (value === undefined) throw new Error("Frame budget engine counter missing");
       let ring = this.#engine.get(name);
       if (ring === undefined) {
         if (this.#engine.size >= 384 || !fitsLabel(name)) {

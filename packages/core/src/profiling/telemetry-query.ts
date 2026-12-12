@@ -189,7 +189,8 @@ export function queryTelemetry(
   for (const field of [selector.session, selector.area, selector.name])
     if (field !== undefined) label(field);
   check(lines.length > 0, "no completed window");
-  const decoded = lines.map(decode);
+  // A live budget contains one session. Captures may interleave several.
+  const decoded = (capture === undefined ? lines.slice(-recent) : lines).map(decode);
   const session = selector.session ?? decoded.at(-1)?.session;
   const selected = decoded.filter((row) => row.session === session);
   const latest = selected.at(-1);

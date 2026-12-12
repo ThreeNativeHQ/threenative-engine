@@ -93,6 +93,15 @@ describe("the frame budget names the surface the game's own loop drew", () => {
         expect(reports.length).toBeGreaterThan(8);
         expect(reports.length).toBe(lines.filter((l) => l.startsWith("TN_FRAME_BUDGET:")).length);
         const latest = JSON.parse(reports.at(-1)?.slice(16) ?? "{}");
+        const parse = vi.spyOn(JSON, "parse");
+        try {
+          const last = runtime?.queryTelemetry?.({ name: "sceneCallbacksCalls" });
+          const reads = parse.mock.calls.length;
+          expect(last?.windows[0]?.window).toBe(latest.window);
+          expect(reads).toBe(1);
+        } finally {
+          parse.mockRestore();
+        }
         const query = { recent: 8, name: "sceneCallbacksCalls" };
         const before = runtime?.frameBudgetWindow?.();
         const result = runtime?.queryTelemetry?.(query);

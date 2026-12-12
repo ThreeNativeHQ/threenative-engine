@@ -199,33 +199,33 @@ export function observeDebugGc(): (() => void) | undefined {
   return () => observer.disconnect();
 }
 
+const areas: readonly (readonly [RegExp, string])[] = [
+  [/bridge|children|wrapper|share|scratch|widen|overflow/iu, "bridge"],
+  [/velocity|temporal|history|rejected|clamped/iu, "temporal"],
+  [
+    /heap|memory|live|released|allocated|gc|CreatedBytes|FreedBytes|handleCreates|handleReleases/iu,
+    "memory",
+  ],
+  [/gpu|map|timestamp|gate|submit|completion/iu, "gpu"],
+  [/matrix|travers|transform|hierarchy|walk/iu, "scene"],
+];
+const nativeCallers: readonly (readonly [RegExp, string])[] = [
+  [/^gate/u, "renderer/frame_gate.h:FrameGate::decline"],
+  [/^(pipeline|bindGroups)/u, "renderer/pipeline_cache.cpp"],
+  [/^(buffer|texture|queue|readback)/u, "renderer/gpu_resources.cpp"],
+  [/^handle/u, "foundation/handles.cpp"],
+  [
+    /^(velocity|temporal|timestamp|gpuTimestamp|render|shadow|aux|uniform|attribute)/u,
+    "renderer/renderer.cpp",
+  ],
+  [/^cull/u, "scene/projected_cull.cpp"],
+  [/scene|matrix|hierarchy/iu, "scene/object3d.cpp"],
+];
 function sourceOf(name: string): IDebugSource {
   const source = (globalThis as IDebugHost).__tnDebugSources?.[name];
   if (source !== undefined)
     return { ...source, unit: source.unit ?? (name.endsWith("Ms") ? "ms" : "count") };
-  const areas: readonly (readonly [RegExp, string])[] = [
-    [/bridge|children|wrapper|share|scratch|widen|overflow/iu, "bridge"],
-    [/velocity|temporal|history|rejected|clamped/iu, "temporal"],
-    [
-      /heap|memory|live|released|allocated|gc|CreatedBytes|FreedBytes|handleCreates|handleReleases/iu,
-      "memory",
-    ],
-    [/gpu|map|timestamp|gate|submit|completion/iu, "gpu"],
-    [/matrix|travers|transform|hierarchy|walk/iu, "scene"],
-  ];
   const area = areas.find(([pattern]) => pattern.test(name))?.[1] ?? "renderer";
-  const nativeCallers: readonly (readonly [RegExp, string])[] = [
-    [/^gate/u, "renderer/frame_gate.h:FrameGate::decline"],
-    [/^(pipeline|bindGroups)/u, "renderer/pipeline_cache.cpp"],
-    [/^(buffer|texture|queue|readback)/u, "renderer/gpu_resources.cpp"],
-    [/^handle/u, "foundation/handles.cpp"],
-    [
-      /^(velocity|temporal|timestamp|gpuTimestamp|render|shadow|aux|uniform|attribute)/u,
-      "renderer/renderer.cpp",
-    ],
-    [/^cull/u, "scene/projected_cull.cpp"],
-    [/scene|matrix|hierarchy/iu, "scene/object3d.cpp"],
-  ];
   const site = nativeCallers.find(([pattern]) => pattern.test(name))?.[1];
   const async = /queueCallback|queueDelivery/iu.test(name);
   return {
@@ -309,12 +309,11 @@ export function formatDebugReport(
       ...(lever === undefined ? {} : { lever }),
     });
   };
-  for (const [name, series] of Object.entries(engine)) {
-    const source = sourceOf(name);
+  for (const [name, source] of Object.entries(observations)) {
     if (source.unit === "ms" || source.unit === "estimated-ms")
       add(
         name,
-        series.mean,
+        source.mean,
         source,
         source.unit === "estimated-ms" ? "estimated-getter-equivalent" : "measured",
       );
@@ -456,8 +455,9 @@ export function debugHotCalls(window: IFrameBudgetWindow): string | undefined {
   if (!(interval > 0)) return undefined;
   const calls = Object.entries(window.counters?.engine ?? {})
     .flatMap(([name, series]) => {
+      if (series.p95 <= interval) return [];
       const source = sourceOf(name);
-      return source.area === "update" && source.unit === "ms" && series.p95 > interval
+      return source.area === "update" && source.unit === "ms"
         ? [
             {
               name,
