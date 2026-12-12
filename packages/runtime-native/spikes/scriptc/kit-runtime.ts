@@ -65,7 +65,9 @@ import {
   pipelineOutput,
   postTexture,
   scenePasses,
+  smaa,
   smoothstep,
+  ssr,
   bloom as stockBloom,
   texture,
   textureLoad,
@@ -108,13 +110,7 @@ export type { ISpectralOceanHeight, ISpectralOceanOptions } from "./ocean.js";
 import { SoftBody3D } from "./softbody.js";
 export { WaterSurface3D } from "./water.js";
 import { GPUParticles3D } from "./particles.js";
-import {
-  REFLECTION_CUTOFF,
-  REFLECTION_FADE,
-  chainSettings,
-  gather,
-  reflections,
-} from "./screen.js";
+import { REFLECTION_CUTOFF, REFLECTION_FADE, chainSettings, gather } from "./screen.js";
 export { GPUParticles3D, SoftBody3D, SpectralOcean };
 import { LocalExposureNode } from "./local.js";
 export type { IThreeNativeConfig } from "player-config";
@@ -458,17 +454,22 @@ export class WorldEnvironment {
     const previous = renderer.raw.toneMapping;
     const exposure = renderer.raw.toneMappingExposure;
     const fixed = o.exposure ?? preset.exposure ?? 1;
+    // The chain's stages, in its order (what V8 reports as applied). Exposure is not a chain stage.
     const stages: string[] = [];
-    if (auto) stages.push("autoExposure");
-    if (local) stages.push("localExposure");
     if (contact) stages.push("ambientOcclusion");
     if (gi) stages.push("ssgi");
     if (reflection) stages.push("ssr");
     if (bloom) stages.push("bloom");
     if (vignette > 0) stages.push("vignette");
     if (last) stages.push(last.name);
+    // Post antialiasing runs last when any stage runs, as the chain's `antialias` stage does.
+    const aaMode = o.screenSpaceAA ?? preset.screenSpaceAA ?? "smaa";
+    if (aaMode === "fxaa") throw new Error("TN_NATIVE_POST_UNSUPPORTED fxaa");
+    const antialias = aaMode !== "disabled" && stages.length > 0;
+    if (antialias) stages.push("antialias");
+    const meterStages = [...(auto ? ["autoExposure"] : []), ...(local ? ["localExposure"] : []), ...stages];
     const meter =
-      stages.length > 0
+      meterStages.length > 0
         ? new ExposurePass(
             playerSurfaceSize(),
             o.exposurePolicy ?? exposureSettings,
@@ -477,8 +478,8 @@ export class WorldEnvironment {
             auto,
             bloom && !stock,
             vignette,
-            contact || stock || gi || reflection
-              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection)
+            contact || stock || gi || reflection || antialias
+              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection, antialias)
               : undefined,
           )
         : undefined;
@@ -494,7 +495,7 @@ export class WorldEnvironment {
     const previousMeter = renderer.meter;
     renderer.output(mapping, meter ? 1 : fixed, grade);
     renderer.meter = meter;
-    console.info(`TN_WORLD_ENVIRONMENT ${meter ? stages.join(" ") : "direct"}`);
+    console.info(`TN_WORLD_ENVIRONMENT ${meter ? meterStages.join(" ") : "direct"}`);
     let active = true;
     return {
       stages,
@@ -682,8 +683,11 @@ class ContactPass {
     stock: boolean,
     private readonly gi: boolean,
     private readonly reflection: boolean,
+    private readonly antialias: boolean,
   ) {
-    this.samples = o.samples ?? preset.samples ?? 0;
+    // The native engine draws the world with the renderer's multisampling (4x, `antialias` defaults on) and ignores the
+    // look's per-pass `samples`, which only three's own pass reads. V8 does the same, so both arms run the aux pass.
+    this.samples = 4;
     this.indirect = o.gtaoIndirectOnly ?? preset.gtaoIndirectOnly ?? true;
     this.cap =
       o.gtaoMultiBounceAlbedo ?? preset.gtaoMultiBounceAlbedo ?? UNREAL_AO_MULTIBOUNCE_ALBEDO;
@@ -756,29 +760,29 @@ class ContactPass {
     const opaque = input.rgb.sub(translucent);
     return vec4(max(opaque.sub(indirect.mul(keeps.oneMinus())).add(translucent), lit.rgb), input.a);
   }
+  // The engine's own SSRNode, as V8 builds it: the march, the roughness mip chain and the resolve are native passes.
   private reflections(input: TslNode): TslNode {
     const base = convertToTexture(input);
     const { metal, rough } = this.surface();
-    const camera = this.camera;
-    if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_SSR_CAMERA");
     const tier = chainSettings(this.o.renderChainTier ?? "high");
-    const ray = reflections(
-      camera,
-      base,
-      postTexture("depth"),
-      postTexture("normal"),
-      metal,
-      rough,
-      this.o.ssrResolutionScale ?? 1,
-      this.o.ssrMaxDistance ?? 30,
-      this.o.ssrMaxSteps ?? tier.ssrMaxSteps,
-    );
+    const reflected = ssr(base, postTexture("depth"), postTexture("normal"), metal, rough);
+    effectParameter(reflected, "reflectNonMetals", 1);
+    effectParameter(reflected, "maxDistance", this.o.ssrMaxDistance ?? 30);
+    effectParameter(reflected, "maxSteps", this.o.ssrMaxSteps ?? tier.ssrMaxSteps);
+    effectParameter(reflected, "resolutionScale", this.o.ssrResolutionScale ?? 1);
     const traced = smoothstep(
       REFLECTION_CUTOFF - REFLECTION_FADE,
       REFLECTION_CUTOFF,
       rough,
     ).oneMinus();
-    return base.add(ray.mul(traced));
+    return base.add(reflected.mul(traced));
+  }
+  // The chain's last stage. SMAA expects display-range colour, so the Karis weighting squeezes the HDR frame and expands it back.
+  private smooth(input: TslNode): TslNode {
+    const peak = max(input.r, max(input.g, input.b));
+    const filtered = smaa(convertToTexture(vec4(input.rgb.div(peak.add(1)), input.a)));
+    const back = max(filtered.r, max(filtered.g, filtered.b));
+    return vec4(filtered.rgb.div(float(1).sub(back).max(1e-4)), filtered.a);
   }
   private indirectLight(input: TslNode, gain: TslNode): TslNode {
     const camera = this.camera;
@@ -839,9 +843,10 @@ class ContactPass {
     if (this.reflection) colour = this.reflections(colour);
     const stock = this.stock;
     // Auxiliary targets are allocated for effect inputs. Stock bloom already requests this resolve.
-    const lit = stock
+    let lit = stock
       ? colour.add(stockBloom(colour, stock.strength, stock.radius, stock.threshold))
       : convertToTexture(colour);
+    if (this.antialias) lit = this.smooth(lit);
     this.graphs.push(pipelineOutput(lit, 0));
     return texture(this.output.texture);
   }

@@ -313,6 +313,13 @@ export function pipelineOutput(node:TslNode, transform:number):TslNode {
 export function ao(depth:TslNode, normal:TslNode|null, camera:Camera):TslNode {
   return tslCall("ao",0,[depth,normal??0,camera]);
 }
+// The engine's own SSRNode and SMAANode: the effects V8 builds through three-native's ssr() and smaa().
+export function ssr(color:TslNode, depth:TslNode, normal:TslNode, metalness:TslNode, roughness:TslNode):TslNode {
+  return tslCall("ssr",0,[color,depth,normal,metalness,roughness]);
+}
+export function smaa(input:TslNode):TslNode {
+  return tslCall("smaa",0,[input]);
+}
 export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera,layout?:number):TslNode {
   return tslCall("denoise",0,layout===undefined ? [input,depth,normal??0,camera] : [input,depth,normal??0,camera,layout]);
 }
