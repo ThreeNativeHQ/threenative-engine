@@ -173,6 +173,20 @@ it("records component, scale, bounds, and visibility differences", () => {
   player.bounds = { x: 0, y: 0, width: 1, height: Number.NaN };
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/bounds/);
 });
+it("accepts last-bit libm noise in fractions but keeps integers and real drift exact", () => {
+  const { v8, scriptw, last } = pair();
+  // Minimal frame 30: V8's ieee754 and the platform libm differ in the 16th digit.
+  last.poses.player.position = [1 + 2.8e-16 * 4, 0, 0];
+  last.state.stats = [true, 0.5000000000000001];
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(true);
+  last.poses.player.position = [1 + 1e-6, 0, 0];
+  last.state.coins += 1;
+  expect(compareCheckpoints(v8, scriptw).differences.map((d: { path: string }) => d.path)).toEqual([
+    "state.coins",
+    "poses.player.position",
+  ]);
+});
+
 it("accepts single-precision projection noise in bounds but not a shifted box", () => {
   const { v8, scriptw, last } = pair();
   // Action RPG frame 60: native float32 world matrices moved the player box by 4e-5 px.

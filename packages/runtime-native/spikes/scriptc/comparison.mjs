@@ -16,6 +16,11 @@ function quaternion(rotation, path) {
   return q;
 }
 
+// V8 computes Math.sin, atan2 and pow with its own ieee754 routines; Scriptw calls the platform
+// libm, which may differ in the last bit. Fractions agree to about 1e-15 relative, so compare
+// them to 1e-9 relative. Integers (counts, ids, ticks) stay exact.
+const libmNoise = 1e-9;
+
 function compareState(a, b, path, record) {
   if (
     a &&
@@ -32,6 +37,14 @@ function compareState(a, b, path, record) {
         record,
       );
     }
+  } else if (
+    typeof a === "number" &&
+    typeof b === "number" &&
+    Number.isFinite(a) &&
+    Number.isFinite(b) &&
+    !(Number.isInteger(a) && Number.isInteger(b))
+  ) {
+    if (Math.abs(a - b) > libmNoise * Math.max(1, Math.abs(a), Math.abs(b))) record(path, a, b);
   } else if (!isDeepStrictEqual(a, b)) record(path, a, b);
 }
 
@@ -261,7 +274,9 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     const compare = (path, left, right, n = 3, epsilon = tolerance) => {
       vector(left, n, path);
       vector(right, n, path);
-      if (left.some((v, j) => Math.abs(v - right[j]) > epsilon)) record(path, left, right);
+      const noise = (v, w) => libmNoise * Math.max(1, Math.abs(v), Math.abs(w));
+      if (left.some((v, j) => Math.abs(v - right[j]) > Math.max(epsilon, noise(v, right[j]))))
+        record(path, left, right);
     };
     compareRoom(a.scene, b, record, compare, uncompared);
     compare("camera.position", a.scene.camera?.position, b.camera?.position);
