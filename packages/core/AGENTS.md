@@ -149,7 +149,8 @@ particular, Godot-borrowed node names stay unchanged.
   never measurement or validation.
 - `TN_DEBUG=1`, `?tnDebug=1` or `globalThis.__THREENATIVE_DEBUG__ = true` before boot enables
   diagnostic producers and incumbent spans/counters. Each `TN_FRAME_BUDGET` window carries numeric
-  observations in `counters.engine` and one ranked `TN_DEBUG_REPORT`. Measured CPU shares,
+  observations in `counters.engine` and one ranked `TN_DEBUG_REPORT`, emitted in the task after
+  the closing frame (at most one pending; `queryTelemetry` and `dispose` flush it). Measured CPU shares,
   getter-equivalent estimates, asynchronous wall times and counts/bytes have distinct bases;
   absent observations stay absent. `TN_HOT_CALL` names a measured system exceeding the observed
   frame interval; playtest fails that warning, while `TN_DEBUG_REPORT` remains informational.
