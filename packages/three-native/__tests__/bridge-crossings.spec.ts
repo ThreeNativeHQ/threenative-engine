@@ -700,8 +700,8 @@ describe("Wasm memory growth under the bridge", () => {
 
 describe("shared transform write telemetry", () => {
   it("observes repeated same-value position and quaternion writes without changing their values or crossings", () => {
-    function run(enabled: boolean) {
-      vi.stubEnv("TN_DEBUG", enabled ? "1" : "0");
+    function run(debug: "0" | "1" | "writes") {
+      vi.stubEnv("TN_DEBUG", debug);
       const { runtime, calls, heap, addresses } = memoryRuntime();
       const get = runtime.get;
       runtime.get = (self, property) => (property === "name" ? "" : get(self, property));
@@ -734,12 +734,19 @@ describe("shared transform write telemetry", () => {
       ];
       return { values, writes, counters: browser.counters() };
     }
-    const off = run(false);
-    const on = run(true);
+    const off = run("0");
+    // Plain debug skips the per-write hook: 24,576 writes a frame at 4,096 moving instances kept
+    // PRD-769's web L2 debug cost over budget. `tnDebug=writes` asks for the counts.
+    const debug = run("1");
+    const on = run("writes");
     expect(off.values).toEqual([5, 6, 7, 1, 2, 3, 4]);
-    expect(on.values).toEqual(off.values);
-    expect(on.writes).toEqual(off.writes);
+    for (const arm of [debug, on]) {
+      expect(arm.values).toEqual(off.values);
+      expect(arm.writes).toEqual(off.writes);
+    }
     expect(off.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).toHaveProperty("bridgeCrossings");
     expect(on.counters).toMatchObject({
       sharedTransformWrites: 14,
       unchangedSharedTransformWrites: 7,

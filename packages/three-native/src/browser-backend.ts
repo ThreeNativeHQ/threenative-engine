@@ -28,7 +28,7 @@ import {
   defineValueViews,
   valuePlans,
 } from "./browser-value-views.js";
-import { debugTelemetry } from "./debug-telemetry.js";
+import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -415,15 +415,15 @@ export function defineBrowserClasses(
   // the PRD-769 web L2 bench 1.3 ms a frame.
   let sharedWrites = 0;
   let unchangedSharedWrites = 0;
-  const sharedTransformWrite =
-    debug === undefined
-      ? undefined
-      : (self: object, address: number, value: number): void => {
-          if ((self as { [SHARED_TRANSFORM]?: true })[SHARED_TRANSFORM] !== true) return;
-          sharedWrites++;
-          if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
-            unchangedSharedWrites++;
-        };
+  const countWrites = debug !== undefined && debugWritesRequested();
+  const sharedTransformWrite = !countWrites
+    ? undefined
+    : (self: object, address: number, value: number): void => {
+        if ((self as { [SHARED_TRANSFORM]?: true })[SHARED_TRANSFORM] !== true) return;
+        sharedWrites++;
+        if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
+          unchangedSharedWrites++;
+      };
   // Properties only the object's own setter or methods change: `name` and `type` (read per track and
   // per bone while a game binds animations), an attribute's shape (read per merge), a mesh's
   // geometry and material. The answer is kept until JS sets it or calls a method on that object.
@@ -616,7 +616,7 @@ export function defineBrowserClasses(
           property === "rotation" ||
           property === "quaternion"
         )
-          if (debug !== undefined)
+          if (countWrites)
             Object.defineProperty(member as object, SHARED_TRANSFORM, { value: true });
         if (property === "rotation") rotations.set(member as object, this);
         if (property === "quaternion") quaternions.set(member as object, this);

@@ -13,6 +13,18 @@ let cachedSearchParam: string | null = null;
  * until one layer's telemetry is off while the other's is on.
  */
 export function debugRequested(): boolean {
+  return debugValues().some((value) => value !== "0" && value !== "false");
+}
+
+/**
+ * `tnDebug=writes` (any seam) is debug plus a count of every shared transform lane write. Off by
+ * default: at 4,096 moving instances that hook alone kept PRD-769's web L2 debug cost above budget.
+ */
+export function debugWritesRequested(): boolean {
+  return debugValues().includes("writes");
+}
+
+function debugValues(): string[] {
   const host = globalThis as {
     process?: { env?: Record<string, unknown> };
     [name: string]: unknown;
@@ -32,7 +44,7 @@ export function debugRequested(): boolean {
   if (typeof set === "string") values.push(set);
   else if (typeof set === "number") values.push(String(set));
   else if (typeof set === "boolean") values.push(set ? "true" : "false");
-  return values.some((value) => value !== "0" && value !== "false");
+  return values;
 }
 
 // Core owns the per-Game admission budget. The standalone bridge keeps its own bounded fallback.
