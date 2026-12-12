@@ -1,6 +1,10 @@
 // Generated for you. Own converted materials; preserve borrowed and authored assignments.
 import { Material, Mesh, MeshStandardMaterial, type Object3D, type Scene } from "three";
-import { type BacklightSource, type IBacklightControls, backlightMaterial } from "./backlightMaterial.js";
+import {
+  type BacklightSource,
+  type IBacklightControls,
+  backlightMaterial,
+} from "./backlightMaterial.js";
 interface IMaterialAssignment {
   readonly mesh: Mesh;
   readonly original: Mesh["material"];
