@@ -1,6 +1,15 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+import { DirectionalLight } from "three";
+import ts from "typescript";
 import { expect, it } from "vitest";
+import { VirtualShadowNode } from "../../core/src/render/virtual-shadow.js";
 // @ts-expect-error The spike has no declarations.
 import { stressComparison, verifyStress } from "../spikes/scriptc/replay-stress.mjs";
+// @ts-expect-error The spike has no declarations.
+import { stageStress } from "../spikes/scriptc/stress.mjs";
 
 function trace() {
   const report = {
@@ -87,4 +96,50 @@ it("separates measured lab timings from gameplay while preserving renderer workl
   expect(report).toHaveProperty("seconds");
   report.counts.crowd--;
   expect(() => stressComparison(rows, "real")).toThrow("TN_STRESS_COUNTS");
+});
+it("submits the same resident shadow levels and refresh delays as core", () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-stress-"));
+  try {
+    const core = join(out, "core.ts");
+    for (const sub of ["render", "scenes"])
+      mkdirSync(join(out, "kit/src", sub), { recursive: true });
+    for (const file of [
+      "core.ts",
+      "kit/src/render/stressStrata.ts",
+      "kit/src/scenes/Stress.ts",
+      "kit/src/stressReport.ts",
+    ])
+      writeFileSync(join(out, file), "");
+    stageStress(out, core, (name: string) =>
+      readFileSync(new URL(`../../core/src/${name}.ts`, import.meta.url), "utf8"),
+    );
+    const output = ts.transpileModule(readFileSync(core, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+    }).outputText;
+    let data: number[] = [];
+    const staged = {
+      exports: {} as {
+        VirtualShadowNode: new (light: object, options: object) => { attach(light: object): void };
+      },
+      require: () => ({}),
+      playerVirtualShadow: (_id: number, _size: number, bytes: Uint8Array) => {
+        data = Array.from(new Float64Array(bytes.buffer));
+        return 1;
+      },
+    };
+    runInNewContext(output, staged);
+    for (const mapSize of [2048, 4096]) {
+      const options = { clipExtents: [16, 48, 160], mapSize };
+      const expected = new VirtualShadowNode(new DirectionalLight(), options);
+      const key = { shadow: { handle: { id: 1 } } };
+      new staged.exports.VirtualShadowNode(key, options).attach(key);
+      expect(data.slice(0, -3)).toEqual([
+        ...expected.options.clipExtents,
+        ...expected.options.invalidationDelay,
+      ]);
+      expected.dispose();
+    }
+  } finally {
+    rmSync(out, { recursive: true });
+  }
 });

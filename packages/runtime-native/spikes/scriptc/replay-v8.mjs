@@ -1,8 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { PLAYTEST_PROTOCOL_LIMITS } from "@threenative/playtest";
+
+import { captureFrames,captureV8Steps } from "./replay-captures.mjs";
 
 const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -84,12 +86,15 @@ export async function replayV8({
   plan,
   player,
   env = {},
+  capture,
   packages = resolve(import.meta.dirname, "../../.."),
 }) {
   const root = resolve(out);
   const cwd = join(root, "control");
-  const artifacts = join(root, "artifacts");
-  if (existsSync(cwd) || existsSync(artifacts))
+  if(capture && ![1,2].includes(capture.run)) throw new Error("TN_REPLAY_CAPTURE_RUN");
+  const suffix=capture?`-capture-${capture.run}`:"";
+  const artifacts = join(root, `artifacts${suffix}`);
+  if ((!capture && existsSync(cwd)) || existsSync(artifacts))
     throw new Error(`TN_REPLAY_V8_EXPECT_EMPTY ${root}`);
   mkdirSync(root, { recursive: true });
   const { width, height } = plan.scenario.viewport;
@@ -104,17 +109,19 @@ export async function replayV8({
   };
   launch.TN_PLAYTEST_CLOCK = undefined;
   const sha256 = digest(launch.THREENATIVE_ENGINE_PLAYER);
-  const launcher = install(resolve(project), cwd, packages, launch);
+  const launcher = capture ? capture.launcher : install(resolve(project), cwd, packages, launch);
   if (digest(join(dirname(launcher), "tn-native-engine-player-v8")) !== sha256)
     throw new Error("TN_REPLAY_V8_BINARY");
   const scenario = read(plan.scenario.sourcePath);
-  // The desktop mailbox advances on startup polls. Counted comparison starts
-  // at the frozen clock's settle instead of spending a variable number of ticks.
+  // Settle the loading cover at the frozen pose in every run. The default
+  // device startup pump spends one simulation tick per readiness poll.
   scenario.clock = undefined;
-  scenario.awaitStartup = false;
+  scenario.awaitStartup = true;
+  launch.TN_PLAYER_COUNTED_STARTUP = "1";
   scenario.target = "desktop";
   labelReplaySteps(scenario);
-  const path = join(cwd, "playtests", "native-counted.playtest.json");
+  const requested=capture?captureV8Steps(plan,scenario):undefined;
+  const path = join(cwd, "playtests", `native-counted${suffix}.playtest.json`);
   writeFileSync(path, JSON.stringify(scenario), { flag: "wx" });
   const result = spawnSync(
     process.execPath,
@@ -146,6 +153,11 @@ export async function replayV8({
     throw new Error("TN_REPLAY_V8_VIEWPORT");
   const { observations } = read(join(artifacts, "device-response-observations.json"));
   const checkpoints = v8Checkpoints(plan, observations);
+  if(requested){
+    const targets=captureFrames(plan,capture.dir,"v8");
+    for(const [i,png] of requested.entries())
+      copyFileSync(join(artifacts,png),targets[i].path,constants.COPYFILE_EXCL);
+  }
   return { launcher, artifacts, report, checkpoints, sha256, passes:consoleLines.map(row=>row.text).filter(s=>s?.startsWith("TN_GPU_PASSES:")) };
 }
 

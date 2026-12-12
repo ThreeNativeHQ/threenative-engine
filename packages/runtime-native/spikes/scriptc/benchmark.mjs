@@ -1,18 +1,21 @@
+import {createHash} from "node:crypto";
+import {activePasses,compareCheckpoints} from "./comparison.mjs";
 import {execFileSync} from "node:child_process";
-import {existsSync,mkdtempSync,realpathSync,readFileSync,writeFileSync,readdirSync,statSync,mkdirSync,rmSync} from "node:fs";
+import {existsSync,mkdtempSync,realpathSync,readFileSync,writeFileSync,readdirSync,statSync,mkdirSync,rmSync,renameSync} from "node:fs";
 import {join,dirname,resolve} from "node:path";
 import {cpus,freemem} from "node:os";
 import {isDeepStrictEqual} from "node:util";
-import {abba,runLocked,takeSlot,waitQuiet,withLoadSamples} from "../../../../scripts/stress-fair.mjs";
-import {LOAD_VOID} from "../../../../scripts/stress-loop.mjs";
+import {abba,runLocked,verifyLocks,takeSlot,waitQuiet,withLoadSamples} from "../../../../scripts/stress-fair.mjs";
+import {LOAD_VOID,QUIET_LOAD} from "../../../../scripts/stress-loop.mjs";
 import {hash} from "./desktop.mjs";
 import {loadReplay} from "./replay.mjs";
-import {loadStressReplay} from "./replay-stress.mjs";
+import {loadStressReplay,stressComparison} from "./replay-stress.mjs";
 import {coldLaunch} from "./cold.mjs";
 import {timedV8} from "./timed-v8.mjs";
 import {workloads,timedPlayer,assessWorkload,timingSummary,recommendation} from "./timing.mjs";
 import {packageRecords} from "./replay-desktop.mjs";
 
+const digest=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const save=(p,value)=>writeFileSync(p,JSON.stringify(value),{flag:"wx"});
 const run=(cmd,args)=>execFileSync(cmd,args,{encoding:"utf8",maxBuffer:32*1024*1024}).trim();
@@ -89,6 +92,65 @@ export function order(index,baseline){
   return abba(index%2?arms.reverse():arms);
 }
 
+export function verifyJudge(frames,votes){
+  if(!Array.isArray(votes)||!frames.length||votes.length!==2*frames.length)return false;
+  return [1,2].every(run=>frames.every(frame=>votes.filter(v=>
+    v?.run===run&&v.frame===frame&&["NEUTRAL","IMPROVEMENT"].includes(v.verdict)&&
+    typeof v.reason==="string"&&v.reason.trim()).length===1));
+}
+
+// Recheck the actual observations. A visual review can settle HUD pixels
+// only. Neither a summary flag nor a missing review can qualify a workload.
+export function qualifiedReplay(controls,records,judge){
+  if(!Array.isArray(controls.outcomes)||!judge?.reviewer?.trim()||!judge.cases)return false;
+  const ids=controls.pin.names.flatMap(name=>name==="stress-lab"?["stress-lab-real","stress-lab-max"]:[name]);
+  if(!ids.length||!isDeepStrictEqual(ids,controls.outcomes.map(o=>o.row.id)))return false;
+  return controls.outcomes.every(({row,inputs,frames})=>{
+    const {id}=row;
+    const preset=id.startsWith("stress-lab-")?id.slice(11):undefined;
+    const record=records.get(preset?"stress-lab":id);
+    if(!record||!inputs||!frames?.length||!verifyJudge(frames,judge.cases[id])||
+      row.scriptw!==record.binary||row.resources!==record.resources||row.source!==record.source||
+      !Number.isSafeInteger(row.samples)||row.samples<1||!row.v8||!row.captureHash||
+      (row.failure!==undefined&&row.failure!=="TN_REPLAY_INCOMPLETE_PARITY")||
+      row.captureDrift?.length!==0||row.differences?.length!==0||row.changed!==true||
+      row.uncompared?.some(field=>field!=="HUD pixels")||row.assertions!==true)return false;
+    const {report,passes}=inputs;
+    if(report?.target!=="desktop"||report.runtime!=="native"||report.pass!==true||
+      !report.assertionResults?.length||report.assertionResults.some(a=>a.pass!==true))return false;
+    const launcher=controls.players[id]?.launcher;
+    if(!launcher||digest(join(dirname(launcher),"tn-native-engine-player-v8"))!==row.v8||
+      hash(dirname(launcher))!==controls.players[id].resources||hash(row.captures)!==row.captureHash)return false;
+    const checks=[inputs.v8,inputs.scriptw].map(rows=>preset?stressComparison(rows,preset).checkpoints:rows);
+    if(!isDeepStrictEqual(frames,checks[0].map(r=>r.frame)))return false;
+    const result=compareCheckpoints(...checks);
+    return result.pass&&result.changed&&result.uncompared.every(k=>k==="HUD pixels"||k==="render passes")&&
+      isDeepStrictEqual(activePasses(passes[0]),activePasses(passes[1]));
+  });
+}
+
+function completeRun(row,identity,sizes){
+  const ticks=identity.frames-identity.warmup;
+  return identity.warmup>=60&&ticks>0&&
+    ["p50","p95","p99","fps","cpu","gpu","coldMs","gpuMs"].every(k=>Number.isFinite(row[k])&&row[k]>0)&&
+    ["bytes","frames","gpuFrames","gpuSamples","steadyRss","peakRss"].every(k=>Number.isSafeInteger(row[k])&&row[k]>0)&&
+    row.p50<=row.p95&&row.p95<=row.p99&&row.peakRss>=row.steadyRss&&
+    row.frames%ticks===0&&row.gpuFrames%ticks===0&&row.frames*1000/row.fps>=30000-1e-8&&row.gpuMs>=30000&&
+    row.gpuSamples<=row.gpuFrames&&row.gpuSamples>=Math.floor(row.gpuFrames/300)&&
+    Number.isSafeInteger(row.hitches)&&row.hitches>=0&&row.hitches<=row.frames&&
+    row.bytes===(row.arm==="scriptw"?sizes.scriptw:sizes.v8);
+}
+
+export function verifyWindow(window,context){
+  const {value,load,...saved}=window;
+  const {identity,sizes,index,baseline}=context;
+  if(!isDeepStrictEqual(saved,context)||!Array.isArray(load)||load.length<2||load[0]>=QUIET_LOAD||
+    load.some(n=>!Number.isFinite(n)||n<0||n>LOAD_VOID)||!Array.isArray(value)||
+    !isDeepStrictEqual(value.map(r=>r?.arm),order(index,baseline))||
+    !value.every(row=>completeRun(row,identity,sizes)))throw new Error("TN_TIMING_WINDOW "+identity.id+" "+index);
+  return value;
+}
+
 async function measure({dir,sha256,plan,control,root,arm,sizes}){
   const scriptw=arm==="scriptw";
   const launcher=scriptw?join(dir,"play"):control;
@@ -102,22 +164,26 @@ async function measure({dir,sha256,plan,control,root,arm,sizes}){
     const result=await measureArm({launcher,dir,sha256,plan,log,env,...(gpu?{}:rss)});
     verifyAdapter(readFileSync(log,"utf8"));
     const report=JSON.parse(run(process.execPath,[resolve(import.meta.dirname,"../../../playtest/dist/runner/cli.js"),"perf","--file",log]));
-    if(!report.pass||report.hostLoad?.absolutes!=="valid"||!report.presentMode?.includes("immediate"))
+    if(report.pass!==true||report.hostLoad?.absolutes!=="valid"||report.presentMode!=="immediate (vsync=false)")
       throw new Error("TN_TIMING_PERF "+log);
+    if(result.runs.some(r=>r.warmup<60||r.samples.length!==plan.frames-plan.scenario.warmupFrames))
+      throw new Error("TN_TIMING_INCOMPLETE "+log);
     series.push(result.runs.flatMap(r=>r.samples));
   }
-  return {arm,bytes:scriptw?sizes.scriptw:sizes.v8,...timingSummary(series[0],series[1]),...rss.result(),coldMs:cold.ms};
+  return {arm,gpuFrames:series[1].length,gpuMs:series[1].reduce((sum,r)=>sum+r.frameMs,0),bytes:scriptw?sizes.scriptw:sizes.v8,...timingSummary(series[0],series[1]),...rss.result(),coldMs:cold.ms};
 }
 
 export async function benchmark({out,suite,mode,pin,lab,locked}){
   if(!locked)runLocked(process.argv.slice(2),{lockWait:1200},[process.argv[1]]);
+  verifyLocks();
   if(!process.env.DISPLAY||run("ps",["-eo","args="]).split("\n").some(line=>/^(?:\S*\/)?Xvfb\s/.test(line)&&line.split(/\s+/).includes(process.env.DISPLAY)))
     throw new Error("TN_TIMING_PHYSICAL_DISPLAY");
   const gpu=run("nvidia-smi",["--query-gpu=name,driver_version","--format=csv,noheader"]);
   if(!/RTX 2080\b/.test(gpu))throw new Error("TN_TIMING_GPU "+gpu);
   const release=resolve(out,"release");
   const records=packageRecords(read(join(release,"packages.json")),pin);
-  const controls=read(resolve(out,"replay/controls.json"));
+  const controlFile=resolve(out,"replay/controls.json");
+  const controls=read(controlFile);
   if(!isDeepStrictEqual(controls.pin,pin))throw new Error("TN_TIMING_STALE_CONTROL");
   const baseline=mode==="baseline";
   const results={};
@@ -134,21 +200,27 @@ export async function benchmark({out,suite,mode,pin,lab,locked}){
     const {launcher,resources}=controls.players[id];
     const expected=resolve(out,"replay",id,"control","dist-native");
     if(!realpathSync(launcher).startsWith(expected+"/"))throw new Error("TN_TIMING_LAUNCHER");
-    const identity={pin,machine,resources,scriptw:record.binary};
+    const v8=digest(join(dirname(launcher),"tn-native-engine-player-v8"));
+    if(v8!==digest(resolve(import.meta.dirname,"../../build/tn-engine-ui/tn-native-engine-player-v8"))||
+      digest(join(dir,"tn-scriptw-player"))!==record.binary)throw new Error("TN_TIMING_BINARY "+id);
     if(hash(project)!==record.source||hash(dir)!==record.resources||hash(dirname(launcher))!==resources)
       throw new Error("TN_TIMING_STALE "+id);
     const plan=preset?await loadStressReplay(project,root,preset):await loadReplay(project,id);
     const sizes={v8:strippedBytes(dirname(launcher),join(dirname(launcher),"tn-native-engine-player-v8"),join(root,"v8.strip")),
       scriptw:strippedBytes(dir,join(dir,"tn-scriptw-player"),join(root,"player.strip"))};
+    const identity={pin,machine,id,source:record.source,resources,v8,scriptw:record.binary,
+      package:record.resources,frames:plan.frames,warmup:plan.scenario.warmupFrames,
+      env:JSON.parse(JSON.stringify(plan.env))};
+    const baseFiles=[0,1,2].map(i=>resolve(out,"baseline",id,i+".json"));
+    const noise=baseline?[]:baseFiles.map((file,index)=>
+      verifyWindow(read(file),{identity,sizes,index,baseline:true}));
+    const provenance=baseline?{}:{baselineHashes:baseFiles.map(digest)};
     const rows=[];
     for(let index=0;index<3;index++){
+      const context={identity,sizes,index,baseline,...provenance};
       const path=join(root,index+".json");
       if(existsSync(path)){
-        const prior=read(path);
-        if(!isDeepStrictEqual(identity,prior.identity)||!isDeepStrictEqual(prior.sizes,sizes)||
-          !isDeepStrictEqual(prior.value.map(r=>r.arm),order(index,baseline))||
-          !prior.load.length||prior.load.some(n=>!Number.isFinite(n)||n>LOAD_VOID))throw new Error("TN_TIMING_WINDOW "+path);
-        rows.push(prior.value);
+        rows.push(verifyWindow(read(path),context));
         continue;
       }
       const releaseSlot=await takeSlot(120,console.log);
@@ -163,21 +235,22 @@ export async function benchmark({out,suite,mode,pin,lab,locked}){
           }
           return sequence;
         });
-        if(load.some(n=>!Number.isFinite(n)||n>LOAD_VOID))throw new Error("TN_TIMING_LOAD "+id);
-        save(path,{identity,load,value,sizes});
+        const completed={...context,load,value};
+        verifyWindow(completed,context);
+        const temp=join(attempt,"window.json");
+        save(temp,completed);
+        renameSync(temp,path);
         console.log(JSON.stringify({id,index,load,value,sizes}));
         rows.push(value);
       }finally{releaseSlot();}
     }
-    if(!baseline){
-      const noise=rows.map((_,index)=>{
-        const base=read(resolve(out,"baseline",id,index+".json"));
-        if(!isDeepStrictEqual(base.identity,identity))throw new Error("TN_TIMING_BASELINE "+id);
-        return base.value;
-      });
-      results[id]=assessWorkload(noise,rows);
-    }
+    if(!baseline)results[id]=assessWorkload(noise,rows);
   }
-  if(!baseline)console.log(JSON.stringify({results,decision:recommendation(results,controls.parity)}));
+  if(!baseline){
+    const judgePath=resolve(out,"replay/judge.json");
+    const judge=existsSync(judgePath)?read(judgePath):undefined;
+    const parity=judge?.controlsSha256===digest(controlFile)&&qualifiedReplay(controls,records,judge);
+    console.log(JSON.stringify({results,parity,decision:recommendation(results,parity)}));
+  }
   return true;
 }

@@ -105,6 +105,15 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  const batch=source("instanced-batch");
  const pool=source("render/mesh-pool");
  const merge=source("merge-parts");
+ const streaming=source("streaming");
+ writeFileSync(join(out,"streaming.ts"),[
+  // Scriptw's native timer queue is the host turn, including during scene load.
+  "declare function playerClock():number; const now=():number=>playerClock()*1000;",
+  "const yieldSlice=():Promise<void>=>new Promise<void>((resolve)=>{setTimeout(resolve,0);});",
+  "const sliceBudget=():number=>DEFAULT_SLICE_BUDGET_MS;",
+  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","assertWholeAtLeastOne","addInSlices","DEFAULT_SLICE_BUDGET_MS"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
+   .map(s=>s.getText().replace("objects: Iterable<T>","objects: readonly T[]")),
+ ].join("\n"));
  const provenance=source("asset-provenance");
  // Use the same vertex hashing and index order as the other engine backends.
  // The player exposes float attributes and cannot reconstruct morph targets.
@@ -131,7 +140,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     result.setIndex`);
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
-  'import {BufferAttribute,BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
   ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
@@ -167,7 +176,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
       throw new Error("TN_NATIVE_INSTANCED_LOD_UNSUPPORTED");
   }`,
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
-  ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
+  ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergePart","IMergePartsOptions","writeColour","IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
    // A batch can include all native generic mesh specializations. Keep the common base.
    .replace("sources: readonly Mesh[]",`sources: readonly MeshBase[]`)
    .replace("readonly sources: Mesh[]",`readonly sources: MeshBase[]`)
@@ -191,8 +200,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    .replace("renderable as InstancedMesh","object as InstancedMesh")
    .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
-  `interface IMergePart { geometry:BufferGeometry; matrix:Matrix4 }
-  declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
+  `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
   export function mergeGeometries(parts:readonly BufferGeometry[],useGroups=false):BufferGeometry {
     if(!parts.length)throw new Error("TN_NATIVE_MERGE_EMPTY");
     const first=parts[0]!;
@@ -221,11 +229,13 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     }
     return result;
   }
-  function mergeParts(parts:IMergePart[],options:{label:string;preserve:readonly string[]}):BufferGeometry {
+  export function mergeParts(parts:readonly IMergePart[],options:IMergePartsOptions):BufferGeometry {
+    if(!parts.length)throw new Error("mergeParts("+options.label+"): the part list is empty.");
     const indexed=parts.every(part=>part.geometry.index!==null);
-    const normal=options.preserve.includes("normal");
-    const uv=options.preserve.includes("uv");
-    const color=options.preserve.includes("color");
+    const normal=options.preserve?.includes("normal")??false;
+    const uv=options.preserve?.includes("uv")??false;
+    const color=parts[0]!.color!==undefined;
+    const provenance:string[]=[];
     const out=new BufferGeometry();
     const temp:BufferGeometry[]=[];
     const ids=new Float64Array(parts.length);
@@ -233,16 +243,26 @@ function coreEntry(out,packages,typed,spells,tileFields) {
       for(let i=0;i<parts.length;i++){
         const part=parts[i]!;
         const source=part.geometry;
-        if(color && !source.hasAttribute("color")) throw new Error(options.label+" missing color");
-        if(uv && !source.hasAttribute("uv")) throw new Error(options.label+" missing uv");
+        if(color!==(part.color!==undefined))throw new Error(options.label+" part "+i+" inconsistent color");
+        if(normal && !source.hasAttribute("normal"))throw new Error(options.label+" part "+i+" missing normal");
+        if(uv && !source.hasAttribute("uv"))throw new Error(options.label+" part "+i+" missing uv");
+        provenance.push(...readAssetProvenance(source.userData));
         const placed=!indexed && source.index!==null ? source.toNonIndexed() : source.clone();
         temp.push(placed);
-        placed.applyMatrix4(part.matrix);
+        const matrix=part.matrix;
+        if(matrix!==undefined)placed.applyMatrix4(matrix);
+        if(color){
+          const count=placed.getAttribute("position").count;
+          const values=new Float32Array(count*3);
+          writeColour(values,0,count,new Color(part.color));
+          placed.setAttribute("color",new BufferAttribute(values,3));
+        }
         ids[i]=placed.handle.id;
       }
       if(!playerMerge(out.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0,color?1:0))
         throw new Error("TN_NATIVE_MERGE_FAILED "+options.label);
       if(!normal)out.computeVertexNormals();
+      writeAssetProvenance(out.userData,provenance);
       return out;
     } finally {
       for(const g of temp)g.dispose();
@@ -345,6 +365,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   'export * from "./pose.js";',
   'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
+  'export * from "./streaming.js";',
   'export { SpringArm3D, type SpringArmProbe, FollowCamera3D } from "player-arm";',
   'export * from "player-vehicle-mount";',
   source("debug").find(s=>s.name?.text==="envName").getText(),
@@ -444,7 +465,30 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
     return copy;
  }`);
 
+ writeFileSync(join(out,"hdr-loader.ts"),`import {Assets} from "player-context";
+ import {DataTexture,LinearFilter,LinearSRGBColorSpace,HalfFloatType,RGBAFormat} from "three";
+ import {parseHDR} from "player-hdr";
+ export class HDRLoader {
+   private dataType:number=HalfFloatType;
+   private path="";
+   setDataType(type:number):this{this.dataType=type;return this;}
+   setPath(path:string):this{this.path=path;return this;}
+   async loadAsync(url:string):Promise<DataTexture>{
+     const bytes=await new Assets().load(this.path+url);
+     const image=parseHDR(bytes.buffer as ArrayBuffer,this.dataType);
+     const texture=new DataTexture(image.data,image.width,image.height,RGBAFormat,image.type);
+     texture.colorSpace=LinearSRGBColorSpace;
+     texture.minFilter=LinearFilter;
+     texture.magFilter=LinearFilter;
+     texture.flipY=true;
+     texture.needsUpdate=true;
+     return texture;
+   }
+ }`);
  const paths={
+  "player-hdr":[join(packages,"three-native/src/addons/hdr.ts")],
+  "three/addons/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
+  "three/examples/jsm/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
   "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame,kit.spells,kit.fields)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "@threenative/core/ui-layer":[join(out,"ui-layer.ts")],
@@ -468,6 +512,8 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],
   "three/examples/jsm/utils/SkeletonUtils.js":[join(out,"skeleton-clone.ts")],
+  "three/addons/loaders/GLTFLoader.js":[join(out,"gen/bindings.ts")],
+  "three/examples/jsm/loaders/GLTFLoader.js":[join(out,"gen/bindings.ts")],
   "three/addons/utils/SkeletonUtils.js":[join(out,"skeleton-clone.ts")],
   "three/addons/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/examples/jsm/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],

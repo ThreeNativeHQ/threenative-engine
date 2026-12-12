@@ -138,12 +138,32 @@ if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefi
           const description = await describe();
           return { ...description, capabilities: [...description.capabilities, "runtime.network"] };
         };
+        // Environment warm-up yields through zero-delay tasks. A frozen
+        // render has no onUpdate, so drain only tasks already due at this
+        // fixed time. A callback's own yield belongs to the next frame.
+        if (typeof bridge.renderOnly === "function") {
+          const render = bridge.renderOnly.bind(bridge);
+          bridge.renderOnly = () => {
+            pumpTimers(nextId);
+            return render();
+          };
+        }
         const sample = bridge.sample.bind(bridge);
         bridge.sample = async (request) => ({ ...await sample(request), network: { entries: [], requests: 0 } });
       }
       installed = bridge;
     },
   });
+}
+
+function pumpTimers(limit = Number.POSITIVE_INFINITY) {
+  for (const [id, timer] of timers) {
+    if (id > limit) break;
+    if (timer.due > time) continue;
+    if (timer.interval === undefined) timers.delete(id);
+    else timer.due += timer.interval;
+    timer.callback();
+  }
 }
 
 globalThis.tn.onUpdate((dt) => {
@@ -156,12 +176,7 @@ globalThis.tn.onUpdate((dt) => {
   };
   for (const code of now) if (!held.has(code)) { held.add(code); send("keydown", code); }
   for (const code of [...held]) if (!now.has(code)) { held.delete(code); send("keyup", code); }
-  for (const [id, timer] of timers) {
-    if (timer.due > time) continue;
-    if (timer.interval === undefined) timers.delete(id);
-    else timer.due += timer.interval;
-    timer.callback();
-  }
+  pumpTimers();
   // Under a playtest runner core freezes its loop, so ticks are the only clock: the legacy host's
   // mailbox advance calls the bridge's fixed step, and here each native tick is that advance. The
   // frame callbacks then run once per presented frame on its frame clock (tn.onFrame below), so a

@@ -69,7 +69,7 @@ import { cloudLobes, skyTexture } from "${templates}/platformer/src/render/sky.j
 import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
-import { PathFollow3D, type IPathFollow3DSample, CameraShake, mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
+import { PathFollow3D, type IPathFollow3DSample, CameraShake, mergeByMaterial, mergeParts, type IMergePart, addInSlices, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
 import { Heightfield, SnowField } from "@threenative/core/world";
 import { rapier, attachSnowPhysics, Buoyancy3D, Area3D, VehicleBody3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
@@ -276,6 +276,27 @@ class Route extends Scene {
 class Play extends Scene {
  size=0;
  override async load(ctx:ICtx):Promise<void> {
+  const source=new BoxGeometry();
+  const translated=new Matrix4().makeTranslation(2,0,0);
+  const pieces:IMergePart[]=[{geometry:source,matrix:translated,color:0xff0000},{geometry:source.toNonIndexed(),color:0x0000ff}];
+  const merged=mergeParts(pieces,{label:"placed",preserve:["uv","normal"]});
+  const colors=merged.getAttribute("color");
+  if(merged.index!==null || merged.getAttribute("position").count!==72||colors.getX(0)!==1||colors.getZ(36)!==1||
+     merged.getAttribute("uv").count!==72||merged.getAttribute("normal").count!==72||
+     merged.getAttribute("position").getX(0)!==2.5||source.getAttribute("position").getX(0)!==0.5)throw new Error("merge data");
+  const indexed=mergeParts([{geometry:source}],{label:"indexed"});
+  if(indexed.index?.count!==36||indexed.hasAttribute("uv")||!indexed.hasAttribute("normal"))throw new Error("merge indexed");
+  let denied=false;try{mergeParts([],{label:"empty"});}catch{denied=true;}
+  if(!denied)throw new Error("merge empty");
+  let sequence=0;
+  const progress:number[]=[];
+  const result=await addInSlices([1,2,3,4],(value)=>{sequence=sequence*10+value;},{sliceSize:2,while:()=>sequence<123,onProgress:(p)=>{progress.push(p.added);}});
+  if(sequence!==123||!result.stopped||result.slices!==2||result.added!==3||progress.join(",")!=="2,3")throw new Error("slice order");
+
+  const payload=[{geometry:source,matrix:translated},{geometry:source,matrix:translated}];
+  let attachments=0;
+  const budget=await addInSlices(payload,(piece)=>{attachments+=piece.geometry.getAttribute("position").count;});
+  if(budget.added!==2||budget.sliceBudgetMs!==8||attachments!==48)throw new Error("default slices");
   ctx.scene.environment=skyTexture();
   const gradient=measureEnvironment(ctx.scene,32768);
   if(gradient.meanRadiance===null)throw new Error("missing platformer sky radiance");
@@ -311,7 +332,22 @@ class Play extends Scene {
   if(report.meanRadiance!==4 || report.environmentState!=="bright")throw new Error("HDR report mismatch");
   ctx.scene.environment=null;
   ctx.scene.environmentIntensity=1;
-  const bytes=await ctx.assets.load("size.bin");
+  const [path]=await ctx.assets.resolve("size.bin");
+  if(path!=="size.bin")throw new Error("asset resolve");
+  const warm=await ctx.assets.prefetch([path]);
+  if(warm.requested!==1||warm.settled!==1||warm.requestedBytes||warm.settledBytes||ctx.assets.progress.requested)
+    throw new Error("installed asset prefetch");
+  const request=ctx.assets.load(path);
+  const loadProgress=ctx.assets.progress;
+  if(loadProgress.requested!==1||loadProgress.pending.length+loadProgress.settled!==1||
+    (loadProgress.pending.length&&loadProgress.pending[0]!==path))throw new Error("asset pending");
+  const bytes=await request;
+  const loaded=ctx.assets.progress;
+  if(loaded.pending.length||loaded.settled!==1)throw new Error("asset settled");
+  let rejected=false;
+  try{await ctx.assets.load("missing.bin");}catch{rejected=true;}
+  const failed=ctx.assets.progress;
+  if(!rejected||failed.settled!==2||failed.pending.length)throw new Error("asset failed");
   this.size=bytes[1048576]!;
   playtest("loaded");
  }
@@ -448,6 +484,10 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
   () => {
     const out = makeTempDirSync("scriptw-kit-");
     try {
+      writeFileSync(join(out,"sky.hdr"),Buffer.concat([
+        Buffer.from("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n"),
+        Buffer.from([255,0,0,129])
+      ]));
       const kit = resolve("packages/create-threenative/templates/platformer");
       mkdirSync(join(out, "src/scenes"), { recursive: true });
       cpSync(join(kit, "src/render"), join(out, "src/render"), { recursive: true });
@@ -471,6 +511,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         join(out, "src/scenes/Play.ts"),
         `
 import {GPUParticles3D} from "@threenative/core";
+import {HDRLoader} from "three/addons/loaders/HDRLoader.js";
 import {EdgesGeometry as Edges,SphereGeometry,NoColorSpace,RepeatWrapping,SRGBColorSpace} from "three";
 import {dustEffect} from "../render/effects.js";
 import {Fn,instanceIndex,vec3} from "three/tsl";
@@ -527,6 +568,11 @@ export class Play extends Scene<GameState,IPhysicsContext> {
  }
  override async load(ctx:GameCtx):Promise<void>{
   if(ctx.sceneLoad.progress!==0 || ctx.startup.progress!==ctx.state.getState().coins)throw new Error("wrong loading progress");
+  const [url]=await ctx.assets.resolve("sky.hdr");
+  if(!url)throw new Error("HDR URL");
+  const panorama=await new HDRLoader().loadAsync(url);
+  if(panorama.image.width!==1||panorama.image.height!==1||!panorama.flipY||panorama.type!==HalfFloatType||!("data" in panorama.image)||panorama.image.data?.[0]!==16384)throw new Error("HDR pixels");
+  panorama.dispose();
   const pixel=await ctx.assets.texture("pixel.png");
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
@@ -973,6 +1019,7 @@ import * as T from "three";
 import {AdmissionBudget,Heightfield} from "@threenative/core/world";
 import {CastPool,SpellWorld,createFireball} from "@threenative/core/spells";
 import {PassNode,type WebGPURenderer} from "three/webgpu";
+import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
 interface IPlanting { trees:Float64Array; }
 async function plant(memo:IAssetLoader["memo"]|undefined, offset:number):Promise<number> {
@@ -1001,7 +1048,7 @@ export class Start extends Scene<GameState,undefined>{
   console.log("stored "+JSON.stringify(saved??null)+" "+(legacy??"none"));
   globalThis.localStorage.setItem("save","old café");
   await backend.db.set("save",{level:3});
-  const asset=await ctx.assets.model<{scene:T.Object3D,animations:readonly T.AnimationClip[]}>("mannequin.glb");
+  const asset=await ctx.assets.model<GLTF>("mannequin.glb");
   let bones=0;
   asset.scene.traverse((node)=>{
     if(node instanceof T.SkinnedMesh) {
@@ -1267,6 +1314,8 @@ export class Start extends Scene<GameState,undefined>{
   if(edge?.id!==1||edge.buttons!==1||ctx.alpha!==1||ctx.frameTime!==ctx.time*1000)throw new Error("pointer frame");
   ctx.input.captureMouse();
   if(!ctx.input.raw.pointer.captured)throw new Error("mouse capture");
+  ctx.input.releaseMouse();
+  if(ctx.input.raw.pointer.captured||!ctx.input.raw.pointer.down)throw new Error("mouse release");
   console.log("no physics "+ctx.state.getState().status+" "+Math.round(dt*60));
  }
 }

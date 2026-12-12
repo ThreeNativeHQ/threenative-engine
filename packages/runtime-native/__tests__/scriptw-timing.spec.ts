@@ -1,4 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
+// @ts-expect-error Native qualification harness has no declarations.
+import { qualifiedReplay, verifyJudge, verifyWindow } from "../spikes/scriptc/benchmark.mjs";
 // @ts-expect-error Native qualification harness has no declarations.
 import * as timing from "../spikes/scriptc/timing.mjs";
 const { assessMetric, timingSummary, windowChange, workloads, recommendation, assessWorkload } =
@@ -127,3 +133,100 @@ it("rejects GPU readback that stops after startup or halfway through a run", () 
       .gpuSamples,
   ).toBe(2);
 });
+
+it("checks resumed paired and control windows against the same timing and load limits", () => {
+  const identity = { id: "platformer", frames: 660, warmup: 60, source: "1" };
+  const sizes = { v8: 600, scriptw: 700 };
+  const context = { identity, sizes, index: 0, baseline: true };
+  const value = ["v8-a", "v8-b", "v8-b", "v8-a"].map((arm) => ({
+    arm,
+    bytes: 600,
+    frames: 1200,
+    gpuFrames: 600,
+    gpuSamples: 590,
+    gpuMs: 30000,
+    p50: 12,
+    p95: 33,
+    p99: 36,
+    hitches: 5,
+    fps: 40,
+    steadyRss: 500,
+    peakRss: 800,
+    coldMs: 200,
+    cpu: 7,
+    gpu: 8,
+  }));
+  const window = { ...context, load: [8, 18], value };
+  expect(verifyWindow(window, context)).toBe(value);
+  for (const bad of [
+    { index: 2 },
+    { load: [] },
+    { load: [8, 19] },
+    { load: [12, 14] },
+    { load: [-1, 9] },
+    { sizes: { ...sizes, v8: 500 } },
+    { identity: { ...identity, id: "collectathon" } },
+  ])
+    expect(() => verifyWindow({ ...window, ...bad }, context)).toThrow("TN_TIMING_WINDOW");
+  expect(() => verifyWindow(window, { ...context, baseline: false })).toThrow("TN_TIMING_WINDOW");
+  for (const bad of [
+    { arm: "scriptw" },
+    { bytes: 10 },
+    { fps: 41 },
+    { frames: 1199 },
+    { gpuMs: 29999 },
+    { gpuSamples: 0 },
+    { p99: 30 },
+    { cpu: 0 },
+    { coldMs: null },
+    { gpu: Number.POSITIVE_INFINITY },
+    { peakRss: 200 },
+    { hitches: -1 },
+  ])
+    expect(() =>
+      verifyWindow({ ...window, value: [{ ...value[0], ...bad }, ...value.slice(1)] }, context),
+    ).toThrow("TN_TIMING_WINDOW");
+});
+
+it("requires visual decisions on both capture runs and rejects placeholder parity", () => {
+  const frames = [60, 120];
+  const votes = [1, 2].flatMap((run) =>
+    frames.map((frame) => ({ run, frame, verdict: "NEUTRAL", reason: "Matching motion and HUD" })),
+  );
+  expect(verifyJudge(frames, votes)).toBe(true);
+  for (const bad of [
+    true,
+    [],
+    votes.slice(1),
+    [votes[1], ...votes.slice(1)],
+    votes.map((v) => ({ ...v, verdict: "REGRESSION" })),
+  ])
+    expect(verifyJudge(frames, bad)).toBe(false);
+  const controls = { pin: { names: ["platformer"] }, parity: true, players: { platformer: {} } };
+  expect(
+    qualifiedReplay(controls, new Map(), { reviewer: "judge", cases: { platformer: votes } }),
+  ).toBe(false);
+});
+
+it.runIf(process.platform === "linux")(
+  "rejects a manual lock flag even while other processes might hold both locks",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "tn-locked-"));
+    try {
+      const source = 'import {verifyLocks} from "./scripts/stress-fair.mjs";verifyLocks()';
+      const invoke = (args: string[]) =>
+        execFileSync(process.execPath, ["--input-type=module", "-e", ...args], {
+          env: { ...process.env, TN_STRESS_DIR: root },
+          stdio: "pipe",
+        });
+      expect(() => invoke([source, "--", "--locked", "1"])).toThrow();
+      expect(() =>
+        invoke([
+          `import {runLocked} from "./scripts/stress-fair.mjs";runLocked([],{lockWait:1},["--input-type=module","-e",${JSON.stringify(source)},"--"])`,
+        ]),
+      ).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

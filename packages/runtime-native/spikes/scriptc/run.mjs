@@ -107,7 +107,8 @@ async function buildScriptw(fast, churn) {
   if (player) appendFileSync(join(gen, "bindings.ts"), `
 declare function playerDecodeModel(bytes:Uint8Array):number;
 declare function playerModelClip(index:number):number;
-export function decodeModel(bytes:Uint8Array) {
+export type GLTF = {scene:Group; animations:AnimationClip[]};
+export function decodeModel(bytes:Uint8Array):GLTF {
   const id=playerDecodeModel(bytes);
   if(!id) throw new Error("TN_NATIVE_GLTF");
   const scene=new Group(handleOf(id));

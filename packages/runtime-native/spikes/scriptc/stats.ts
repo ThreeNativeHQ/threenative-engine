@@ -10,10 +10,24 @@ export class VirtualShadowNode {
     readonly options: { clipExtents: number[]; mapSize: number },
   ) {}
   attach(light: DirectionalLight): void {
-    const extents = this.options.clipExtents;
-    const first = extents[0] ?? 0;
+    const authored = this.options.clipExtents;
+    const first = authored[0] ?? 0;
     if (!(first > 0)) throw new Error("TN_VIRTUAL_SHADOW_INVALID clipExtents");
-    const delays = extents.map((extent) => (BASE_INVALIDATION_DELAY * extent) / first);
+    let previous = first;
+    for (const extent of authored) {
+      if (!(extent > 0) || !Number.isFinite(extent) || !Number.isFinite(extent / previous))
+        throw new Error("TN_VIRTUAL_SHADOW_INVALID clipExtents");
+      previous = extent;
+    }
+    // Scalar mapSize uses the same resident-page budget as core's VirtualShadowNode.
+    const pages = Math.ceil(this.options.mapSize / 128) ** 2;
+    let ratio = DEFAULT_MAX_LEVEL_RATIO;
+    let extents = clipLadder(authored, ratio).extents;
+    while (extents.length > authored.length && extents.length * pages > 4096) {
+      ratio *= 1.05;
+      extents = clipLadder(authored, ratio).extents;
+    }
+    const delays = extents.map((extent) => BASE_INVALIDATION_DELAY * (extent / first));
     const data = new Float64Array([
       ...extents,
       ...delays,

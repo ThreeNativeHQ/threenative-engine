@@ -1,6 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { dirname,join,resolve } from "node:path";
+import { homedir } from "node:os";
+import { captureFrames, labelPairs } from "./replay-captures.mjs";
 import { hash } from "./desktop.mjs";
 import { loadReplay } from "./replay.mjs";
 import { replayPlayer } from "./replay-player.mjs";
@@ -14,12 +16,37 @@ export function packageRecords(manifest,pin){
   return new Map(manifest.records.map(r=>[r.name,r]));
 }
 
+// The judge gets two new processes per arm. No screenshot hold contributes
+// to the pass trace, scenario timing assertions or benchmark.
+export async function captureReplay({dir,project,out,plan,sha256,player,env,captures,control}){
+  const untimed={...env,TN_PLAYER_METRICS:undefined,TN_PLAYER_GPU_TIMING:undefined,TN_GPU_PASSES:undefined};
+  const differences=[];
+  for(const run of [1,2]){
+    const folder=join(captures,`run-${run}`);
+    mkdirSync(folder);
+    const native=await replayPlayer({dir,plan,sha256,env:untimed,capture:captureFrames(plan,folder,"scriptw")});
+    const v8=await replayV8({project,out,plan,player,env:untimed,capture:{dir:folder,run,launcher:control.launcher}});
+    if(v8.sha256!==control.sha256)throw new Error("TN_REPLAY_CAPTURE_BINARY");
+    labelPairs(plan,folder);
+    for(const [arm,reference] of [["v8",v8],["baseline",control]]){
+      const result=compareCheckpoints(reference.checkpoints,native.checkpoints);
+      for(const diff of result.differences)
+        if(/^(camera|poses)\./.test(diff.path))differences.push({...diff,run,arm});
+    }
+  }
+  return differences;
+}
+
 // Run sequentially so the two players don't compete for the same display or GPU.
 export async function replayDesktop({out,suite,pin,lab}){
   const release=resolve(out,"release");
   const records=packageRecords(JSON.parse(readFileSync(join(release,"packages.json"),"utf8")),pin);
   const player=resolve(import.meta.dirname,"../../build/tn-engine-ui/tn-native-engine-player-v8");
   const players={};
+  const outcomes=[];
+  const downloads=join(homedir(),"Downloads","PRD-976");
+  mkdirSync(downloads,{recursive:true});
+  const captureRoot=mkdtempSync(join(downloads,"replay-"));
   let passed=0;
   for(const name of pin.names){
     const stress=name==="stress-lab";
@@ -28,7 +55,9 @@ export async function replayDesktop({out,suite,pin,lab}){
     const record=records.get(name);
     for(const preset of stress?["real","max"]:[undefined]){
       const id=preset?name+"-"+preset:name;
-      const row={id};
+      const row={id,source:record.source,resources:record.resources};
+      const outcome={row};
+      outcomes.push(outcome);
       try{
         if(hash(project)!==record.source||hash(dir)!==record.resources)throw new Error("TN_REPLAY_STALE_PACKAGE");
         const work=join(suite,id);
@@ -43,6 +72,12 @@ export async function replayDesktop({out,suite,pin,lab}){
         players[id]={launcher:control.launcher,resources:hash(dirname(control.launcher))};
         row.v8=control.sha256;
         row.assertions=control.report.pass;
+        outcome.frames=plan.checkpoints.map(c=>c.frame);
+        outcome.inputs={v8:control.checkpoints,scriptw:native.checkpoints,passes:[control.passes,native.passes],report:control.report};
+        row.captures=join(captureRoot,id);
+        mkdirSync(row.captures);
+        row.captureDrift=await captureReplay({dir,project,out:work,plan,sha256:record.binary,player,env,captures:row.captures,control});
+        row.captureHash=hash(row.captures);
         const v8=stress?labPlan.stressComparison(control.checkpoints,preset):control;
         const scriptw=stress?labPlan.stressComparison(native.checkpoints,preset):native;
         if(stress)row.measurements={v8:v8.measurements,scriptw:scriptw.measurements};
@@ -56,15 +91,15 @@ export async function replayDesktop({out,suite,pin,lab}){
           row.differences.push({path:"render passes",v8:a.filter(x=>!b.includes(x)),scriptw:b.filter(x=>!a.includes(x))});
         }
         row.uncompared=result.uncompared.filter(field=>field!=="render passes");
-        if(!result.pass||!result.changed||!row.assertions||row.uncompared.length)
+        if(row.captureDrift.length||!result.pass||!result.changed||!row.assertions||row.uncompared.length)
           throw new Error("TN_REPLAY_INCOMPLETE_PARITY");
         passed++;
       }catch(error){row.failure=error.message;}
       console.log(JSON.stringify(row));
     }
   }
-  console.log("Matched "+passed+"/"+(pin.names.length+1)+" desktop comparisons");
+  console.log(`Matched ${passed}/${pin.names.length+1} desktop comparisons`);
   const parity=passed===pin.names.length+1;
-  writeFileSync(join(suite,"controls.json"),JSON.stringify({pin,players,parity}),{flag:"wx"});
+  writeFileSync(join(suite,"controls.json"),JSON.stringify({pin,players,outcomes,parity}),{flag:"wx"});
   return parity;
 }

@@ -38,7 +38,25 @@ export interface ITextureOptions {
 }
 
 class Assets {
-  readonly progress = { requested: 0 };
+  async resolve(path: string): Promise<readonly string[]> {
+    return [path];
+  }
+  // Like core's native cache-disabled path, these files are installed already.
+  // No download or manifest byte count contributes to the loading bar.
+  async prefetch(paths: readonly string[]) {
+    return { requested: paths.length, requestedBytes: 0, settled: paths.length, settledBytes: 0 };
+  }
+  private requested = 0;
+  private readonly pending: string[] = [];
+  get progress() {
+    return {
+      pending: [...new Set(this.pending)],
+      requested: this.requested,
+      requestedBytes: 0,
+      settled: this.requested - this.pending.length,
+      settledBytes: 0,
+    };
+  }
   async texture(path: string, options?: ITextureOptions): Promise<Texture> {
     const bytes = await this.load(path);
     const texture = new Texture();
@@ -58,11 +76,13 @@ class Assets {
     return texture;
   }
   async load(path: string): Promise<Uint8Array> {
-    this.progress.requested++;
+    this.requested++;
     const asset = playerLoad(encoder.encode(path));
     if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${path}`);
+    this.pending.push(path);
     for (;;) {
       const size = playerPoll(asset);
+      if (size !== 0) this.pending.splice(this.pending.indexOf(path), 1);
       if (size < 0) throw new Error(`TN_PLAYER_ASSET ${path}`);
       if (size > 0) {
         const out = new Uint8Array(size);
@@ -207,6 +227,9 @@ class Input {
   }
   captureMouse(): void {
     this.raw.pointer.captured = true;
+  }
+  releaseMouse(): void {
+    this.raw.pointer.captured = false;
   }
   private tickPointer(): void {
     const pointer = this.raw.pointer;

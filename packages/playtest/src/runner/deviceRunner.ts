@@ -262,6 +262,7 @@ async function runDevicePlaytestInternal(
       && attached.description.capabilities.includes("runtime.renderOnly")
       ? () => attached.renderOnly()
       : undefined;
+    const countedReplay = renderOnly !== undefined && process.env.TN_PLAYER_COUNTED_STARTUP === "1";
     const startupOutcome = scenario.awaitStartup === false
       ? undefined
       : await waitForStartupReady({
@@ -271,7 +272,12 @@ async function runDevicePlaytestInternal(
         // this the wait reads that as a slow loading gate and burns its whole deadline; with it
         // the report names the exit and carries the console tail that says why.
         hostAlive: () => target.driver.isAlive().catch(() => undefined),
-        pump: async () => { await attached.advance(1); },
+        // Counted comparisons must reveal the game without charging a
+        // variable number of startup polls to the first checkpoint.
+        pump: async () => {
+          if (countedReplay) await renderOnly();
+          else await attached.advance(1);
+        },
       });
     await throwIfAborted(target);
     // Device requests are polled on animation frames; observe warmup draws, as the browser does,
@@ -282,7 +288,8 @@ async function runDevicePlaytestInternal(
     await throwIfAborted(target);
 
     await alignScenarioStartTick(bridge, scenario.startTick, config.liveClock === true);
-    const entityIds = observedEntityIds(scenario);
+    // The counted replay compares every registered pose, including camera.main.
+    const entityIds = countedReplay ? undefined : observedEntityIds(scenario);
     const sampleRequest = {
       ...(entityIds === undefined ? {} : { entities: entityIds }),
       include: [

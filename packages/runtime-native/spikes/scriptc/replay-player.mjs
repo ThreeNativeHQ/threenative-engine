@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findLibraryFindings, inspect } from "../../scripts/inspect-js-free.mjs";
 
@@ -52,14 +52,36 @@ export function readPlayerReplay(lines,plan){
   return rows;
 }
 
+// One hold is still accepted for focused diagnostics. Every planned hold
+// must be consumed in order and acknowledged before the window can advance.
+export function captureQueue(plan,capture) {
+  const frames=Array.isArray(capture)?capture:[capture];
+  let previous=0;
+  if(!frames.length)throw new Error("TN_REPLAY_CAPTURE_FRAME");
+  for (const {frame} of frames) {
+    if(frame<=previous||!plan.checkpoints.some(c=>c.frame===frame))
+      throw new Error("TN_REPLAY_CAPTURE_FRAME");
+    previous=frame;
+  }
+  let index=0;
+  return {
+    request:frames.map(c=>c.frame).join(","),
+    take(frame) {
+      if(frames[index]?.frame!==frame)throw new Error("TN_REPLAY_CAPTURE_FRAME");
+      return frames[index++];
+    },
+    finish(){if(index!==frames.length) throw new Error("TN_REPLAY_MISSING_CAPTURE");}
+  };
+}
+
 export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutput,capture}) {
   const binary=realpathSync(join(dir,"tn-scriptw-player"));
   const report=inspect({binary,resources:dir});
   if(!report.jsFree||report.sha256!==sha256)throw new Error("TN_REPLAY_PACKAGE");
-  if(capture&&(!plan.checkpoints.some(c=>c.frame===capture.frame)||onOutput))
-    throw new Error("TN_REPLAY_CAPTURE_FRAME");
-  let captured=false;
-  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_SCRIPTW_CAPTURE_FRAME:capture?String(capture.frame):undefined},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
+  if(capture&&onOutput)throw new Error("TN_REPLAY_CAPTURE_FRAME");
+  const queue=capture?captureQueue(plan,capture):undefined;
+  let offset=0;
+  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_SCRIPTW_CAPTURE_FRAME:queue?.request},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
   onStart?.(child.pid);
   let output="";
   let error="";
@@ -68,16 +90,20 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
   child.stdout.setEncoding("utf8").on("data",s=>{
     output+=s;
     onOutput?.(s);
-    if(!capture||captured)return;
-    const match=/^TN_SCRIPTW_WINDOW_READY (\d+) ([1-9]\d*)\n/m.exec(output);
+    if(!queue)return;
+    const match=/^TN_SCRIPTW_WINDOW_READY (.*)\n/m.exec(output.slice(offset));
     if(!match)return;
+    offset+=match.index+match[0].length;
     try{
-      if(Number(match[1])!==capture.frame)throw new Error("TN_REPLAY_CAPTURE_FRAME");
-      execFileSync("import",["-window",match[2],"png:"+capture.path],{timeout:15000});
-      captured=true;
-      child.stdin.end("\n");
+      const ready=/^([1-9]\d*) ([1-9]\d*)$/.exec(match[1]);
+      if(!ready)throw new Error("TN_REPLAY_CAPTURE_WINDOW");
+      const {path}=queue.take(Number(ready[1]));
+      const png=execFileSync("import",["-window",ready[2],"png:-"],{timeout:15000,maxBuffer:32*1024*1024});
+      writeFileSync(path,png,{flag:"wx"});
+      child.stdin.write("\n");
     }catch(error){failure=error;child.kill("SIGKILL");}
   });
+  if(queue)child.stdin.on("error",e=>{failure=e;child.kill("SIGKILL");});
   child.stderr.setEncoding("utf8").on("data",s=>{error=(error+s).slice(-2000);});
   const timer=setInterval(()=>{
     try{if(sample(child.pid,binary))samples++;}
@@ -90,8 +116,8 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
   try{
     const code=await new Promise((resolve,reject)=>{child.once("error",reject);child.once("close",resolve);});
     if(failure)throw failure;
-    if(capture&&!captured)throw new Error("TN_REPLAY_MISSING_CAPTURE");
-    if(code!==0||!samples)throw new Error("TN_REPLAY_EXIT "+code+" "+error);
+    queue?.finish();
+    if(code!==0||!samples)throw new Error(`TN_REPLAY_EXIT ${code} ${error}`);
     return {samples,sha256,passes:output.split("\n").filter(s=>s.startsWith("TN_GPU_PASSES:")),checkpoints:readPlayerReplay(output.split("\n"),plan)};
   }finally{clearInterval(timer);onExit?.(child.pid);}
 }

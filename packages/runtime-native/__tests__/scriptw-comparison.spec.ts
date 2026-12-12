@@ -1,6 +1,17 @@
-import { expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error The spike has no declarations.
 import { compareCheckpoints } from "../spikes/scriptc/comparison.mjs";
+// @ts-expect-error The spike has no declarations.
+import * as captures from "../spikes/scriptc/replay-captures.mjs";
+// @ts-expect-error The spike has no declarations.
+import { captureReplay } from "../spikes/scriptc/replay-desktop.mjs";
+// @ts-expect-error The spike has no declarations.
+import * as native from "../spikes/scriptc/replay-player.mjs";
+// @ts-expect-error The spike has no declarations.
+import * as control from "../spikes/scriptc/replay-v8.mjs";
 
 function pair() {
   const room = {
@@ -248,4 +259,54 @@ it("compares completed physics steps and exact counts by event name and entity",
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/events/);
   Reflect.deleteProperty(last, "events");
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/events/);
+});
+
+it("relaunches both arms twice without timing and reports drift against the original pose", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tn-pair-"));
+  const { v8, scriptw } = pair();
+  const { v8: retry, scriptw: shifted, last } = pair();
+  const shiftedCamera = retry.at(-1)?.scene.camera;
+  if (!shiftedCamera) throw new Error("test camera");
+  shiftedCamera.position = [5, 1, 0];
+  last.camera.position = [5, 1, 0];
+  const launch = vi
+    .spyOn(native, "replayPlayer")
+    .mockResolvedValueOnce({ checkpoints: scriptw })
+    .mockResolvedValueOnce({ checkpoints: shifted });
+  const reference = vi
+    .spyOn(control, "replayV8")
+    .mockResolvedValueOnce({ sha256: "v8", checkpoints: v8 })
+    .mockResolvedValueOnce({ sha256: "v8", checkpoints: retry });
+  const labels = vi.spyOn(captures, "labelPairs").mockImplementation(() => undefined);
+  const plan = { checkpoints: scriptw };
+  try {
+    const drift = await captureReplay({
+      captures: dir,
+      plan,
+      control: { launcher: "control", sha256: "v8", checkpoints: v8 },
+      env: { TN_PLAYER_METRICS: "1", TN_GPU_PASSES: "1" },
+    });
+    expect(drift).toEqual([
+      expect.objectContaining({ run: 2, arm: "baseline", path: "camera.position", frame: 120 }),
+    ]);
+    for (const run of [1, 2]) {
+      const folder = join(dir, `run-${run}`);
+      const env = expect.objectContaining({
+        TN_PLAYER_METRICS: undefined,
+        TN_GPU_PASSES: undefined,
+      });
+      expect(launch).toHaveBeenNthCalledWith(
+        run,
+        expect.objectContaining({ env, capture: captures.captureFrames(plan, folder, "scriptw") }),
+      );
+      expect(reference).toHaveBeenNthCalledWith(
+        run,
+        expect.objectContaining({ env, capture: { dir: folder, run, launcher: "control" } }),
+      );
+      expect(labels).toHaveBeenNthCalledWith(run, plan, folder);
+    }
+  } finally {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
