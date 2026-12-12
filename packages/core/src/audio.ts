@@ -520,7 +520,7 @@ export class AudioBus {
    * A cue somewhere in the world, at a fixed point or riding a moving object.
    *
    * A `Vector3` source is read in the coordinate space of the camera's parent, which is the
-   * scene in the ordinary case. Pass an `Object3D` to weld the cue to something that moves.
+   * scene in the ordinary case, or in world space when the camera has no parent. Pass an `Object3D` to weld the cue to something that moves.
    *
    * The same reclaim rule as `play` applies to the returned voice.
    */
@@ -545,7 +545,9 @@ export class AudioBus {
     if (source instanceof Object3D) source.add(voice);
     else {
       voice.position.copy(source);
-      (this.#camera.parent ?? this.#camera).add(voice);
+      // A root-level camera has no parent space; parenting to the camera itself would read the
+      // point relative to the listener. Unparented, the voice's local space is world space.
+      this.#camera.parent?.add(voice);
       // The panner reads its position off the world matrix, and this voice moved after the
       // renderer's last update. Without this the cue plays where the slot last sounded.
       voice.updateMatrixWorld(true);
