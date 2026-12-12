@@ -10,10 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 import { expect, it } from "vitest";
 import { createProject, discoverTemplateNames } from "../../create-threenative/src/index.js";
 // @ts-expect-error The spike generator has no declarations.
-import { stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
+import { deriveMeshSubclasses, stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import {
   compileFailure,
@@ -23,7 +24,7 @@ import {
 } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
-import { finishMeshBaseTraversal } from "../spikes/scriptc/scene-extra.mjs";
+import { finishMeshBaseTraversal, stageSceneExtras } from "../spikes/scriptc/scene-extra.mjs";
 
 it("separates diagnostic binaries from complete desktop package inspections", () => {
   const suite = ["desktop", "--suite", "all"];
@@ -190,6 +191,10 @@ it("finds the native start in a kit whose plugin hooks run before it", async () 
     const core = readFileSync(kit.core, "utf8");
     expect(core).toContain("game.config.hooks");
     expect(core.split(nativeStart)).toHaveLength(2);
+    // Every enter path merges the static town, the held redirect as well as the plain enter.
+    const enters = core.split("active.frame = active.enter(ctx);").length - 1;
+    expect(enters).toBeGreaterThan(0);
+    expect(core.split("ctx.settleBatches(game.config.autoBatch);").length - 1).toBe(enters);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -280,6 +285,41 @@ it("keeps the start marker the HUD package stages around in a kit with plugin ho
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+it("narrows a traversal to MeshBase only while the mesh stays inside it", () => {
+  const stage = (text: string) => {
+    const file = ts.createSourceFile("/kit/src/scenes/Play.ts", text, ts.ScriptTarget.ESNext, true);
+    const edits: [number, number, string][] = [];
+    stageSceneExtras(file, edits);
+    return edits
+      .sort((a, b) => b[0] - a[0])
+      .reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
+  };
+  const local = stage(
+    'import { Mesh } from "three";\nroot.traverse((object) => {\n  if (!(object instanceof Mesh)) return;\n  object.geometry.dispose();\n});\n',
+  );
+  expect(local).toContain("if (!(object instanceof TnMeshBase)) return;");
+  expect(local).toContain("object.geometry/*tn-mesh-slot*/.dispose();");
+  // clone() hands back the narrowed class, which a Mesh variable cannot hold.
+  const cloned = stage(
+    'import { Mesh } from "three";\nlet banner: Mesh | undefined;\nroot.traverse((object) => {\n  if (!(object instanceof Mesh)) return;\n  banner = object.clone();\n});\n',
+  );
+  expect(cloned).toContain("if (!(object instanceof Mesh)) return;");
+  expect(cloned).not.toContain("TnMeshBase");
+});
+
+it("derives rigged, instanced and batched meshes from the default Mesh class a Mesh slot holds", () => {
+  const generated = ["BatchedMesh", "InstancedMesh", "SkinnedMesh"]
+    .map((name) => `export class ${name} extends Mesh<BufferGeometry, Material> {}`)
+    .join("\n");
+  expect(deriveMeshSubclasses(generated)).toBe(
+    "export class BatchedMesh extends Mesh {}\nexport class InstancedMesh extends Mesh {}\nexport class SkinnedMesh extends Mesh {}",
+  );
+  // A generator change that drops or adds one fails the build instead of trapping at runtime.
+  expect(() => deriveMeshSubclasses(generated.split("\n")[0])).toThrow(
+    "TN_PLAYER_MESH_SUBCLASSES 1",
+  );
 });
 
 it("stages a partial record built by Object.fromEntries as a keyed table, so an absent key reads undefined", () => {

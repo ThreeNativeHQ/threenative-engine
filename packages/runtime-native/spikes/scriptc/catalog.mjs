@@ -289,6 +289,14 @@ export function stageKitMeshes(gen) {
       .replace("(object as Mesh).isMesh === true) found = object as Mesh;", "object instanceof Mesh) found = object;"));
   }
 }
+// Scriptw gives each Mesh<G, M> its own class, and a Mesh-typed slot or an
+// instanceof Mesh narrowing holds the default one. Rigged, instanced and
+// batched meshes derive from it, so a game's Mesh[] can hold a SkinnedMesh.
+export function deriveMeshSubclasses(source) {
+  const derived=source.split("extends Mesh<BufferGeometry, Material> {").length-1;
+  if (derived!==3) throw new Error("TN_PLAYER_MESH_SUBCLASSES "+derived);
+  return source.replaceAll("extends Mesh<BufferGeometry, Material> {","extends Mesh {");
+}
 export function finishCatalog(gen) {
   stageKitMeshes(gen);
   const path = join(gen, "bindings.ts");
@@ -302,6 +310,7 @@ export function finishCatalog(gen) {
     if (before === after) throw new Error(`Unexpected scriptw binding ${start}`);
     source = source.slice(0, i) + after + source.slice(j);
   }
+  source=deriveMeshSubclasses(source);
   // GLBs arrive as native handles without an existing TS wrapper. A base
   // Material would hide the actual colour and texture and fail checked casts.
   const typeId=source.match(/export class Material extends [\s\S]*?get type\(\): string \{ get\(this.handle, (\d+)\);/)?.[1];

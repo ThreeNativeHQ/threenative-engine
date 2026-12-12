@@ -583,7 +583,8 @@ export class RawRenderer {
    */
   render(scene: Object3D, camera: Camera): void {
     this.syncShadows();
-    if (!playerCompileIn(scene.handle.id, camera.handle.id, scene.handle.id)) throw new Error("TN_PLAYER_COMPILE");
+    if (!playerCompileIn(scene.handle.id, camera.handle.id, scene.handle.id))
+      throw new Error("TN_PLAYER_COMPILE");
   }
 }
 // model-lod.ts uses optional structural fields. Native cameras expose typed accessors.

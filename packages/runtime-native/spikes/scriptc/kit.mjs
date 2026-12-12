@@ -939,8 +939,9 @@ export class NativePicker {
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
           // Startup audio callbacks must run before a short headless loop can tear the scene down.
-          .replace("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
-          .replace("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
+          // Every enter path: a held redirect enters through its own line before the plain one.
+          .replaceAll("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
+          .replaceAll("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
           .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
           .replace("ctx.scene.updateMatrixWorld();","ctx.autoBatch?.update(ctx.time); $&")
           .replace("ctx.scene.updateMatrixWorld();", audio?"$& updateAudio();":"$&")

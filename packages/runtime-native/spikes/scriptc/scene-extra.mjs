@@ -310,7 +310,7 @@ function stageMeshBaseTraversal(file,edits) {
     (function escapes(node) {
       if (ts.isIdentifier(node) && root.has(node.text)) {
         const p=node.parent;
-        const kept=(ts.isPropertyAccessExpression(p) && p.expression===node) ||
+        const kept=(ts.isPropertyAccessExpression(p) && p.expression===node && p.name.text!=="clone") ||
           (ts.isBinaryExpression(p) && p.operatorToken.kind===ts.SyntaxKind.InstanceOfKeyword && p.left===node) ||
           (ts.isVariableDeclaration(p) && (p.initializer===node || p.name===node)) ||
           (ts.isCallExpression(p) && p.arguments.includes(node) && accepts(p.expression.getText()));
