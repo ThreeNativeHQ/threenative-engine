@@ -417,6 +417,8 @@ export function holdoutReport(windows, { name, viewport }) {
       gpuP95Ms: median((w) => w.gpu?.p95),
       renderP50Ms: median((w) => w.phases.render.p50, "phases.render.p50"),
       updateP50Ms: median((w) => w.phases.update.p50, "phases.update.p50"),
+      substepsP50: median((w) => w.substeps?.p50),
+      substepsMean: median((w) => w.substeps?.mean),
       frameP50Ms: median((w) => w.frame.p50, "frame.p50"),
       frameP95Ms: median((w) => w.frame.p95, "frame.p95"),
       frameP99Ms: median((w) => w.frame.p99, "frame.p99"),
