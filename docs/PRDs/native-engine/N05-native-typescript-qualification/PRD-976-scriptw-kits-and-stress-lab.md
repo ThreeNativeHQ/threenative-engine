@@ -1,6 +1,6 @@
 # PRD-976 — Can Scriptw ship all 37 kits without JavaScript on Linux?
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — We lack full-kit parity and paired frame measurements to decide whether Scriptw can replace desktop V8.
 **Complexity:** 7 (HIGH) — 6–10 implementation files (2), player integration (2), sandbox build boundary (2), Scriptw API (1). Risk override is none.
 **Owner:** João
@@ -92,6 +92,8 @@ Report startup and size trade-offs separately. Otherwise **keep V8** and name th
 A verified loss is a valid verdict. A compile failure or JS dependency rules out adoption today but supplies no timing.
 Continue independent cases. Leave incomplete proof open and label missing measurements unverified.
 
+**2026-12-11 decision so far — keep V8.** Platformer reached high quality and stopped at `TN_NATIVE_POST_UNSUPPORTED autoExposure`. The native spike also explicitly refuses local exposure, bloom and the other active passes in `kit-runtime.ts`. Preserve them. The V8 UI build for Platformer emitted JavaScript. Reusing that overlay would fail the whole-application rule. No paired timing or visual verdict is available.
+
 ## Non-Goals
 
 - Web work, Android, iOS, macOS and Windows qualification.
@@ -120,23 +122,44 @@ Continue independent cases. Leave incomplete proof open and label missing measur
 
 ## Execution Phases
 
-The commands below are **planned extensions** to `packages/runtime-native/spikes/scriptc/run.mjs`.
+The build command runs the compile diagnostic matrix. Inspection, replay and timing remain **planned extensions** to `packages/runtime-native/spikes/scriptc/run.mjs`.
 Run from the engine root with `runner=packages/runtime-native/spikes/scriptc/run.mjs`. Keep these flags private to the spike.
 
 #### Phase 1: Build every native entry
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** Runtime `spikes/scriptc/run.mjs`, `spikes/scriptc/player.mjs` and `scripts/inspect-js-free.mjs`.
 **Implementation:** Isolate output per game, continue after errors and return failure if any row fails. Record the first diagnostic per entry.
+
+Run with a fresh `SPIKE_OUT`, Node 24.22.1, built workspace dependencies, the clean compiler checkout in `SCRIPTW_SRC`, core archives in `TN_ENGINE_LIBS` and renderer archives in `TN_RENDER_LIBS`. The runner prints sorted inventory, compiler and engine revisions, spike and source tree digests, entry SHA-256 and each linked binary SHA-256 or first error. Each child has its own `desktop/<name>/compile.log`. Exit 1 means at least one failed. The linked diagnostic uses Dawn readback and the existing Rust debug archive. It cannot qualify a presented release build.
+
+**Linux x64 run, 2026-12-11.** Base `5936ed9f5a` with this change, Scriptw `1372cc9`, LLVM, numbered bindings, canvas, Stress Lab `f2a76a0`. Exit 1. All 38 distinct entries returned a result. Only Platformer linked. SHA-256 of sorted `name sourceDigest\n` rows was `534e4948ee2eb2af7c5ee9bce401d1eb914b7dbf42f4ed1143b63352f10a509c`. The inspector passed for binary `a83a9b5ed975813d16579a648511498ef0678618434727af73576b0c6155e751` and its scaffold public directory. That check excludes the HUD and packaged resources. The binary exited 1 before frame one.
+
+| First diagnostic | Affected entries |
+| --- | --- |
+| Missing GroundSnap (20) | action-rpg, arena-fighter, board-party, farming, metroidvania, military-shooter, minimal, open-world, planet-platformer, platform-fighter, portal-puzzle, rhythm, roguelike, rpg, runner, squad-commander, stealth, survival-horror, tomb-explorer, turn-based-tactics |
+| Missing AnimationPlayer | adventure, collectathon |
+| Missing normaliseToMetres | flight, sailing |
+| Missing PathFollow3D | rail-shooter, tower-defense |
+| Unbound Renderer, followed by PassNode | starter, stress-lab |
+| Missing IVehicleWheel3D, missing RigidBody3D.syncToPhysics | car-combat, puzzle respectively |
+| Race incompatible with Scene, orthogonal camera rejected, Prop rejected by user data type | kart, rts, shooter respectively |
+| Unbound Audio.setPlaybackRate, frameGroup, fwidth, EdgesGeometry | racing, rain, snow, survival-crafting respectively |
+
+Start PRD-975 with the shared character bindings. GroundSnap alone accounts for 20 first errors, with additional missing skeletal, asset and animation APIs behind it. Address Renderer and PassNode next for the lab and starter. Counts are upper bounds on first errors removed. No compiler change or performance gain follows from these diagnostics. This run moved four explicit undefined physics contexts, one imported physics alias and two kits using previously unbound TSL operations past their original errors.
 
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
 #### Phase 2: Play the packaged games
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** Runtime `spikes/scriptc/run.mjs`, desktop player and existing playtest scenarios.
 **Implementation:** Verify the running package identity, loaded modules and process tree through the final checkpoint. Compare replays and judge captures before timing each case.
+
+**V8 control probes.** Built Platformer, Collectathon, Shooter and the lab with `env -u THREENATIVE_ENGINE_PLAYER pnpm build --target desktop`. Used local workspace links in disposable scaffolds and the lab copy because its old tarball paths were absent. Removed the unused procedural-animals dependency from the copy. The first three used the prebuilt player. Platformer reported a startup stall, Collectathon exceeded the p95 budget and both recorded console errors. Desktop declined Shooter’s visual assertion. A separate capture attempt timed out after 180 seconds. None counts as parity.
+
+The original packaged host omitted both lab switches. The rebuilt V8 player (SHA-256 `50f7f122ab422f5ca87fc8fd02fef783b2af5e29a6327a064d92094648acec4a`) passed both switch checks. Launched the repackaged lab with the two requested environments. Verified the running executable and game.js path through /proc, native V8 profile, wall clock, first present, startup ready and published stress reports at 1280×720. Both reported all eight base layers at load 1, seed 90210, real 120 crowd and 300 bodies, max 300 and 800. Camera parity and HUD interaction remain unverified.
 
 - [ ] All applications pass runtime inspection and replay against V8. proof: `node "$runner" --replay desktop --suite all` and PR #907 captures (AC-2, AC-3).
 
@@ -145,5 +168,7 @@ Run from the engine root with `runner=packages/runtime-native/spikes/scriptc/run
 **Status:** NOT STARTED
 **Files:** Runtime `spikes/scriptc/run.mjs`, `scripts/stress-fair.mjs` and playtest performance parser.
 **Implementation:** Start V8 noise checks independently. Rank only matched, parity-qualified pairs. Apply the decision rule to all five cases.
+
+**Timing excluded.** Ryzen 9 5900X, RTX 2080, driver 620.73.04. The perf parser accepted both lab logs and marked absolute results invalid under host load (40.98 at parse time). The measurement and build locks were held by another run when checked. No noise floor, paired window, frame saving or regression estimate is qualified.
 
 - [ ] The timed suite produces noise bounds and a paired verdict per workload. proof: `node "$runner" --baseline desktop --suite timed` followed by `node "$runner" --assess desktop --suite timed` (AC-4).

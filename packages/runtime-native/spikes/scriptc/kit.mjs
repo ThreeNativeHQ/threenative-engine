@@ -174,6 +174,19 @@ function stageScene(file, assets) {
   return edit(file.text, edits);
 }
 
+// Follow a local type alias only when it names the engine physics context.
+function physicsAlias(game, name) {
+  const from = game.statements.find((s) =>
+    s.importClause?.namedBindings?.elements?.some((item) => item.name.text === name));
+  const path = from?.moduleSpecifier.text;
+  if (!path?.startsWith("./")) return false;
+  const module = parse(resolve(dirname(game.fileName), path.replace(/\.js$/, ".ts")));
+  return module.statements.some((s) => ts.isTypeAliasDeclaration(s) &&
+    s.name.text === name && s.type.getText() === "IPhysicsContext") &&
+    module.statements.some((s) => s.moduleSpecifier?.text === "@threenative/physics" &&
+      s.importClause?.namedBindings?.elements?.some((i) => i.name.text === "IPhysicsContext" && !i.propertyName));
+}
+
 export function nativeKit(out, entry, packages, lifecycle) {
   const game = parse(resolve(entry));
   const call = game.statements
@@ -186,8 +199,9 @@ export function nativeKit(out, entry, packages, lifecycle) {
     );
   if (!call) return { game: entry, core: lifecycle };
   const types = call.typeArguments.map((t) => t.getText()).join(",");
-  const physics = types === "GameState,IPhysicsContext";
-  if (!physics && types !== "GameState")
+  const physics = types === "GameState,IPhysicsContext" ||
+    (types.startsWith("GameState,") && physicsAlias(game, types.slice("GameState,".length)));
+  if (!physics && types !== "GameState" && types !== "GameState,undefined")
     throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState with optional IPhysicsContext`);
   const config = call.arguments[0];
   const plugins = field(config, "plugins");
@@ -264,6 +278,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
   writeFileSync(
     core,
     [
+      parse(join(packages, "core/src/playtest.ts")).statements.find((s) =>
+        s.declarationList?.declarations[0].name.text === "PLAYTEST_RUNNER_EXPECTED_GLOBAL").getText(),
       readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8")
       .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
       .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")

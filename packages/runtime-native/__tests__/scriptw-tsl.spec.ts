@@ -24,6 +24,12 @@ add, convertToTexture, getViewPosition, int, ivec2, lightShadowMatrix, linearDep
 luminance, normalWorld, renderOutput, rtt, saturation, screenSize, screenUV, textureSize, uvec2,
 viewZToOrthographicDepth, viewZToPerspectiveDepth, viewportLinearDepth`.split(/,\s*/u);
 const additional = [
+  "cross",
+  "atan",
+  "sqrt",
+  "transformNormalToView",
+  "normalLocal",
+  "modelWorldMatrix",
   "deltaTime",
   "uniformArray",
   "cameraProjectionMatrix",

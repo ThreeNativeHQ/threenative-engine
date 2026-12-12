@@ -32,6 +32,12 @@ const flag = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 
+if (args.includes("--build") || args.includes("--suite")) {
+  if (args.length !== 4 || flag("--build") !== "desktop" || flag("--suite") !== "all") throw new Error("Expected --build desktop --suite all");
+  const { buildDesktop } = await import("./desktop.mjs");
+  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC")) ? 0 : 1;
+  process.exit(process.exitCode);
+}
 const player = flag("--player", null);
 const tsl = flag("--tsl", null);
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
@@ -215,6 +221,7 @@ if (args.includes("--web")) {
   process.exit(seen.size === 1 ? 0 : 1);
 }
 const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.includes("--fast"), false) : null;
+if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
   const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
   process.stdout.write(output);
