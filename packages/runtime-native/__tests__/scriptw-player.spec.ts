@@ -485,10 +485,13 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
   () => {
     const out = makeTempDirSync("scriptw-kit-");
     try {
-      writeFileSync(join(out,"sky.hdr"),Buffer.concat([
-        Buffer.from("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n"),
-        Buffer.from([255,0,0,129])
-      ]));
+      writeFileSync(
+        join(out, "sky.hdr"),
+        Buffer.concat([
+          Buffer.from("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n"),
+          Buffer.from([255, 0, 0, 129]),
+        ]),
+      );
       const kit = resolve("packages/create-threenative/templates/platformer");
       mkdirSync(join(out, "src/scenes"), { recursive: true });
       cpSync(join(kit, "src/render"), join(out, "src/render"), { recursive: true });
