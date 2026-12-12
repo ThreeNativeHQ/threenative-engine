@@ -75,7 +75,17 @@ export function stageSceneExtras(file,edits) {
         ? `if (!(${object} instanceof Mesh)) return;${space}const ${mesh} = ${object};`
         : `const ${mesh} = ${object};${space}if (${mesh} instanceof Mesh)`]);
     }
+    // A child that is not a mesh has no material, which JavaScript reads as undefined.
+    swap("const material = mesh.material as Material | undefined;",
+      "const material = mesh instanceof Mesh ? (mesh.material as Material) : undefined;");
   }
+  // A scenario placeholder is an Object3D. Scriptw checks a structural read of
+  // it field by field and fails on the transform, so read it by class.
+  const placeholders=[...file.text.matchAll(/ctx\.entities\.get<\{\s*readonly isObject3D\?: boolean;[^}]*\}>\(("[\w-]+")\)/g)];
+  if (placeholders.length) edits.push([0,0,'import { Object3D as TnPlaceholder } from "three";\n']);
+  for (const m of placeholders)
+    edits.push([m.index,m.index+m[0].length,
+      `(ctx.entities.get(${m[1]}) instanceof TnPlaceholder ? (ctx.entities.get(${m[1]}) as TnPlaceholder) : undefined)`]);
   if(file.text.includes("buildWoodlandFloor(ctx.assets, vale)")){
     swap("buildWoodlandFloor(ctx.assets, vale)", "buildWoodlandFloor({model:(path:string)=>ctx.assets.model<{scene:import('three').Object3D}>(path)},vale)");
     swap("warmUnculled(ctx, grass)", "warmUnculled({beforeRender:(fn:()=>void)=>{ctx.beforeRender(fn);}},grass)");

@@ -278,7 +278,7 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     const play = readFileSync(join(out, "kit/src/scenes/Play.ts"), "utf8");
     // A structural read of a placeholder Object3D fails Scriptw's field check on its transform.
     expect(play).not.toContain("readonly isObject3D?: boolean;");
-    expect(play).toContain('(ctx.entities.get("player") instanceof Object3D ?');
+    expect(play).toContain('(ctx.entities.get("player") instanceof TnPlaceholder ?');
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
