@@ -143,3 +143,24 @@ it("submits the same resident shadow levels and refresh delays as core", () => {
     rmSync(out, { recursive: true });
   }
 });
+
+it("links the renderer's release Rapier archive and rejects debug physics", async () => {
+  // @ts-expect-error The spike has no declarations.
+  const { physicsArchive } = await import("../spikes/scriptc/physics.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "tn-rapier-"));
+  try {
+    const cache = join(dir, "CMakeCache.txt");
+    const library = join(dir, "release", "libthreenative_native_physics.a");
+    mkdirSync(join(dir, "release"));
+    writeFileSync(library, "fixture");
+    writeFileSync(cache, `THREENATIVE_PHYSICS_LIBRARY:FILEPATH=${library}\n`);
+    expect(physicsArchive(dir)).toBe(library);
+    writeFileSync(
+      cache,
+      `THREENATIVE_PHYSICS_LIBRARY:FILEPATH=${dir}/debug/libthreenative_native_physics.a\n`,
+    );
+    expect(() => physicsArchive(dir)).toThrow("TN_SCRIPTW_PHYSICS_RELEASE");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -8,17 +8,32 @@ const here = dirname(fileURLToPath(import.meta.url));
 const runtime = resolve(here, "../..");
 export const physicsSource = resolve(runtime, "../physics/src/native/scriptw.ts");
 
-export function buildPhysics(out) {
+// Use the exact Rapier archive linked by the V8 control. A renderer-only
+// configuration may have no physics target and needs its own release build.
+export function physicsArchive(libs) {
+  const cache = readFileSync(join(libs, "CMakeCache.txt"), "utf8");
+  const archive = /^THREENATIVE_PHYSICS_LIBRARY:(?:FILEPATH|STRING)=(.+)$/m.exec(cache)?.[1];
+  if (archive) {
+    if (!archive.endsWith("/release/libthreenative_native_physics.a") || !existsSync(archive))
+      throw new Error(`TN_SCRIPTW_PHYSICS_RELEASE ${archive}`);
+    return archive;
+  }
   const crate = join(runtime, "native/physics");
   const target = join(crate, "target");
   execFileSync("cargo", [
     "build",
+    "--release",
     "--locked",
     "--manifest-path",
     join(crate, "Cargo.toml"),
     "--target-dir",
     target,
   ]);
+  return join(target, "release/libthreenative_native_physics.a");
+}
+
+export function buildPhysics(out) {
+  const libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
   const object = join(out, "physics.o");
   const glue = join(out, "libphysics.a");
   execFileSync("clang", [
@@ -112,7 +127,7 @@ export function buildPhysics(out) {
       fn("physicsContacts", ["pointer", "u32", "bytes", "mutable-bytes"], "i32"),
       fn("physicsDestroy", ["pointer"], "void", "tn_physics_destroy"),
     ],
-    libraries: [glue, join(target, "debug/libthreenative_native_physics.a")],
+    libraries: [glue, physicsArchive(libs)],
     system_libraries: ["dl", "pthread", "m"],
   };
 }
