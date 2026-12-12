@@ -334,13 +334,14 @@ function playwright() {
   return fromTest("playwright-core");
 }
 
-async function launchBrowser({ pass, browser: executable }) {
+async function launchBrowser({ pass, browser: executable, memory }) {
   const profile = mkdtempSync(join(tmpdir(), "tn-fair-"));
   const child = spawn(
     executable,
     [
       ...BRAVE_FLAGS,
       ...PASSES[pass],
+      ...(memory ? ["--enable-precise-memory-info"] : []),
       `--user-data-dir=${profile}`,
       "--remote-debugging-port=0",
       "about:blank",
@@ -503,10 +504,85 @@ export function presentedFromStarts(starts, seconds) {
   return { presentedP50Ms: at(0.5), presentedP95Ms: at(0.95), presentedP99Ms: at(0.99) };
 }
 
+// Separate diagnostic pages only. Count allocated buffer bytes and texture
+// samples, including array layers and mips. Texture samples are not VRAM bytes.
+export function recordMemory() {
+  const live = { bufferBytes: 0, textureSamples: 0 };
+  const peak = { ...live, jsHeapBytes: 0, wasmHeapBytes: 0 };
+  const samples = [];
+  globalThis.__TN_MEMORY__ = { peak, samples };
+  const allocations = new WeakMap();
+  const free = ({ key, size }) => {
+    live[key] -= size;
+  };
+  const released = new FinalizationRegistry(free);
+  function track(method, prototype, key, measure) {
+    const create = GPUDevice.prototype[method];
+    const destroy = prototype.destroy;
+    GPUDevice.prototype[method] = function (...args) {
+      const resource = create.apply(this, args);
+      const size = measure(resource);
+      const record = { key, size };
+      allocations.set(resource, record);
+      released.register(resource, record, resource);
+      live[key] += size;
+      peak[key] = Math.max(peak[key], live[key]);
+      return resource;
+    };
+    prototype.destroy = function (...args) {
+      const result = destroy.apply(this, args);
+      const record = allocations.get(this);
+      if (record) {
+        released.unregister(this);
+        allocations.delete(this);
+        free(record);
+      }
+      return result;
+    };
+  }
+  track("createBuffer", GPUBuffer.prototype, "bufferBytes", (b) => b.size);
+  track("createTexture", GPUTexture.prototype, "textureSamples", (t) => {
+    let size = 0;
+    for (let level = 0; level < t.mipLevelCount; level++) {
+      const mip = (n) => Math.max(1, n >> level);
+      const layers = t.dimension === "3d" ? mip(t.depthOrArrayLayers) : t.depthOrArrayLayers;
+      size += mip(t.width) * mip(t.height) * layers * t.sampleCount;
+    }
+    return size;
+  });
+  setInterval(() => {
+    const jsHeapBytes = performance.memory?.usedJSHeapSize;
+    const wasmHeapBytes = globalThis.__tnWasmMemoryBytes?.();
+    if (!wasmHeapBytes) return;
+    peak.jsHeapBytes = Math.max(peak.jsHeapBytes, jsHeapBytes);
+    peak.wasmHeapBytes = Math.max(peak.wasmHeapBytes, wasmHeapBytes);
+    samples.push({ ...live, jsHeapBytes, wasmHeapBytes });
+  }, 1000);
+}
+
+const memoryKeys = ["jsHeapBytes", "wasmHeapBytes", "bufferBytes", "textureSamples"];
+function checkMemory(memory) {
+  if (!(memory?.samples?.length >= 50)) throw new Error("short memory sample series");
+  for (const key of memoryKeys) {
+    const peak = memory.peak[key];
+    if (
+      !Number.isFinite(peak) ||
+      peak <= 0 ||
+      memory.samples.some((row) => !Number.isFinite(row[key]) || row[key] < 0 || row[key] > peak)
+    )
+      throw new Error(`invalid memory observation: ${key}`);
+  }
+}
+
 /** One timing run: a fresh page at 1280x720, nothing attached but the page's own report. */
-async function measureArm(browser, arm, { pass, settle, commit, qualify, group, condition }) {
+async function measureArm(
+  browser,
+  arm,
+  { pass, settle, commit, qualify, group, condition, memory },
+) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
+  if (memory) await page.addInitScript(recordMemory);
   if (pass === "uncapped") await page.addInitScript(recordFrameStarts);
   const holdout = holdoutOf(arm.variant);
   if (holdout !== undefined || qualify) await page.addInitScript(recordBudgetWindows);
@@ -572,6 +648,8 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group, 
         ...presentedFromStarts(starts, report.seconds),
       };
     }
+    const usage = memory ? await page.evaluate(() => globalThis.__TN_MEMORY__) : undefined;
+    if (memory) checkMemory(usage);
     const dpr = await page.evaluate(() => devicePixelRatio);
     const adapterInfo = await page.evaluate(async () => {
       const info = (await navigator.gpu?.requestAdapter())?.info;
@@ -589,6 +667,7 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group, 
       pass,
       dpr,
       adapterInfo,
+      memory: usage,
 
       ...(qualify
         ? {
@@ -701,6 +780,8 @@ function fixedSurface(surface) {
 
 function checkReport(run, first, expected, fail) {
   const { report } = run;
+  if (Boolean(run.memory) !== Boolean(first.memory)) fail("mixed memory and timing runs");
+  if (run.memory) checkMemory(run.memory);
   if (!(run.surfaces?.length >= report.windows + 2) || !run.surfaces.every(fixedSurface))
     fail("missing or changed surface or frame cap");
   if (
@@ -852,6 +933,16 @@ export function compareBlocks(arms, blocks, baseline) {
   const runs = blocks.flat();
   const first = runs[0];
   checkRunOrder(arms, runs, first);
+  if (first.memory)
+    return Object.fromEntries(
+      memoryKeys.map((key) => [
+        key,
+        pairedMetric(
+          key,
+          runs.map((run) => run.memory.peak[key]),
+        ),
+      ]),
+    );
   const budgets =
     first.report.preset !== "real"
       ? {}
@@ -875,6 +966,7 @@ function checkRunOrder(arms, runs, first) {
     const reference = i >= 8 && run.url === arms[1].url ? runs[9] : first;
     if (
       !isDeepStrictEqual(run.build, reference.build) ||
+      Boolean(run.memory) !== Boolean(first.memory) ||
       run.condition !== first.condition ||
       run.adapterInfo !== first.adapterInfo ||
       run.report.adapter !== first.report.adapter
@@ -902,7 +994,7 @@ function parseArgs(argv) {
   const flags = {};
   const specs = [];
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--no-record") flags["no-record"] = "1";
+    if (["--no-record", "--memory"].includes(argv[i])) flags[argv[i].slice(2)] = "1";
     else if (argv[i].startsWith("--")) flags[argv[i].slice(2)] = argv[++i];
     else specs.push(argv[i]);
   }
@@ -931,6 +1023,7 @@ function fairOptions(arms, passes, flags) {
     arms,
     qualify: flags.qualify,
     compare: flags.compare,
+    memory: Boolean(flags.memory),
 
     passes,
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
@@ -1013,7 +1106,11 @@ export async function conditionArm(context, url, seconds, waitIdle) {
 
 /** One pass in one fresh browser: every arm in ABBA order, pooled per arm into a wrapper file. */
 async function measurePass(pass, options, order, { open, log }) {
-  const { browser, close, group } = await launchBrowser({ pass, browser: options.browser });
+  const { browser, close, group } = await launchBrowser({
+    pass,
+    browser: options.browser,
+    memory: options.memory,
+  });
   open.push(close);
   const runs = new Map();
   const sequence = [];
@@ -1028,6 +1125,7 @@ async function measurePass(pass, options, order, { open, log }) {
         settle: options.settle,
         qualify: options.qualify,
         condition: options.condition,
+        memory: options.memory,
         group,
         commit: arm.commit ?? options.commit,
       }).catch((error) => {
@@ -1088,6 +1186,7 @@ function recordRows(rows, options, ledgerPath, log) {
 
 export async function runFair(argv, { ledgerPath }) {
   const options = parseArgs(argv);
+  if (options.memory && !options.qualify) throw new Error("--memory requires --qualify");
   if (!Number.isFinite(options.condition) || options.condition < 0)
     throw new Error("invalid --condition seconds");
   if (options.qualify || options.compare)

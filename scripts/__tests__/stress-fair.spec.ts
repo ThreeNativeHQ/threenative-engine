@@ -421,6 +421,22 @@ describe("StressLab Extended matched blocks", () => {
     expect(() => compareBlocks(arms, [aa, aa], baseline)).toThrow();
     expect(() => compareBlocks(arms, blocks.slice(0, 3), baseline)).toThrow();
   });
+  it("isolates memory comparisons and refuses a partial series", () => {
+    const aa = runs();
+    const [a, b, c, d] = runs();
+    const blocks = [aa, [b, a, d, c]];
+    const peak = { jsHeapBytes: 100, wasmHeapBytes: 256, bufferBytes: 16, textureSamples: 256 };
+    const memory = { peak, samples: Array.from({ length: 50 }, () => peak) };
+    const compare = () => compareBlocks(arms, blocks, baseline);
+    for (const [index, run] of blocks.flat().entries())
+      Object.assign(run, { at: new Date(1000 * index).toISOString(), memory });
+    expect(compare().jsHeapBytes.noisePct).toBe(3);
+    expect(compare().fps).toBeUndefined();
+    Object.assign(a, { memory: undefined });
+    expect(compare).toThrow(/memory/u);
+    Object.assign(a, { memory: { peak, samples: [] } });
+    expect(compare).toThrow(/short memory/u);
+  });
   it("collects production console.log windows as well as debug markers", () => {
     const page = { console: { debug: () => {}, log: () => {} } };
     const windows = runInNewContext(
@@ -537,4 +553,32 @@ it("releases only the GPU reservation it acquired", async () => {
   writeFileSync(slot, "fair successor 20\n");
   release();
   expect(readFileSync(slot, "utf8")).toBe("fair successor 20\n");
+});
+
+describe("Extended memory guard", () => {
+  it("tracks buffer peaks, multisampled texture storage and explicit destruction once", async () => {
+    const { recordMemory } = await import(new URL("../stress-fair.mjs", import.meta.url).href);
+    const result = runInNewContext(`
+    class GPUBuffer { size=16; destroy(){} }
+    class GPUTexture { width=4;height=4;depthOrArrayLayers=2;sampleCount=4;mipLevelCount=1;destroy(){} }
+    class GPUDevice { createBuffer(){return new GPUBuffer()} createTexture(){return new GPUTexture()} }
+    let sample;
+    const performance={memory:{usedJSHeapSize:123}};
+    globalThis.__tnWasmMemoryBytes=()=>456;
+    const setInterval=fn=>{sample=fn};
+    (${recordMemory.toString()})();
+    const device=new GPUDevice();
+    const a=device.createBuffer(), b=device.createBuffer();
+    const t=device.createTexture();
+    a.destroy();a.destroy();sample(); t.destroy();sample();
+    __TN_MEMORY__;`);
+    expect(result.peak).toMatchObject({
+      bufferBytes: 32,
+      textureSamples: 128,
+      jsHeapBytes: 123,
+      wasmHeapBytes: 456,
+    });
+    expect(result.samples[0]).toMatchObject({ bufferBytes: 16, textureSamples: 128 });
+    expect(result.samples[1].textureSamples).toBe(0);
+  });
 });

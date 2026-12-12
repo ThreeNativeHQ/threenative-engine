@@ -133,6 +133,17 @@ Append the two A/B tags in the same order to report individual adjacent pairs,
 per-order gains, median changes and per-run timing budgets. Keep the URL order A, B
 for this read. Use the same `--out` directory as the measurements.
 
+For the separate memory guard, repeat each matched block with `--memory` and unique
+tags. Compare those tags separately. The runner samples JS and Wasm heap sizes
+every second, tracks live WebGPU buffer bytes and counts texture samples across
+mips, layers and multisampling. Texture samples measure storage dimensions, not
+physical VRAM bytes. Inspect the individual time series for growth. Instrumented
+runs report only memory comparisons. A headed WebGPU resource check on display
+`:99` (`nvidia / turing`) saw 4,096 buffer bytes and 2,560 texture samples, then zero
+after destruction. Wasm grew from 65,536 to 131,072 bytes. 67 focused tests passed.
+Full scene memory and timing guards remain open. A 20-minute Iris quiet wait with
+`--condition 45` timed out before opening the scene while `oha` was active.
+
 - [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of AC-2.
 - [ ] AC-2 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
 
