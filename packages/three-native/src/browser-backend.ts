@@ -288,6 +288,7 @@ export function defineBrowserClasses(
   let debugActivated = false;
   let crossingMicros: number | undefined;
   const typeNames = new Map<number, string>();
+  if (debug !== undefined) debug.typeName = (type) => typeNames.get(type);
   const calibratedCrossingMicros = (): number => {
     if (crossingMicros === undefined) {
       const ref = source.construct("Group", []);
@@ -323,19 +324,19 @@ export function defineBrowserClasses(
     get: (self, path) => {
       crossings++;
       if (meter.counting) meter.record("get", self, path);
-      debug?.crossing("get", self, path, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("get", self, path);
       return source.get(self, path);
     },
     set: (self, path, value) => {
       crossings++;
       if (meter.counting) meter.record("set", self, path);
-      debug?.crossing("set", self, path, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("set", self, path);
       source.set(self, path, value);
     },
     invoke: (self, method, args) => {
       crossings++;
       if (meter.counting) meter.record("call", self, method);
-      debug?.crossing("call", self, method, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("call", self, method);
       return source.invoke(self, method, args);
     },
     ...(source.ownershipEpoch === undefined ? {} : { ownershipEpoch: source.ownershipEpoch }),
@@ -360,44 +361,29 @@ export function defineBrowserClasses(
   };
   if (debug !== undefined) {
     runtime.release = (self) => {
-      debug.crossing("release", self, "release", typeNames.get(self.type) ?? String(self.type));
+      debug.crossing("release", self, "release");
       source.release(self);
     };
     runtime.setCallback = (self, name, callback) => {
-      debug.crossing("callback", self, name, typeNames.get(self.type) ?? String(self.type));
+      debug.crossing("callback", self, name);
       source.setCallback(self, name, callback);
     };
     const attributeArray = source.attributeArray;
     if (attributeArray !== undefined)
       runtime.attributeArray = (self, offset, count) => {
-        debug.crossing(
-          "attributeRead",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeRead", self, "array");
         return attributeArray(self, offset, count);
       };
     const attributeReadInto = source.attributeReadInto;
     if (attributeReadInto !== undefined)
       runtime.attributeReadInto = (self, dest, offset, count, destOffset) => {
-        debug.crossing(
-          "attributeRead",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeRead", self, "array");
         return attributeReadInto(self, dest, offset, count, destOffset);
       };
     const attributeWrite = source.attributeWrite;
     if (attributeWrite !== undefined)
       runtime.attributeWrite = (self, value, offset) => {
-        debug.crossing(
-          "attributeWrite",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeWrite", self, "array");
         attributeWrite(self, value, offset);
       };
   }

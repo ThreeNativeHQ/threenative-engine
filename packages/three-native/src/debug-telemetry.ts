@@ -79,11 +79,23 @@ export class DebugTelemetry {
   readonly #counts = new Map<string, { n: number }>();
   readonly #crossings = this.counter("bridgeCrossings");
   readonly #otherNames = this.counter("bridgeOtherNameCrossings");
-  // kind -> type -> name: the counter a crossing bumps, or null once the name cap rejected it.
-  readonly #crossingNames = new Map<string, Map<string, Map<string, { n: number } | null>>>();
-  readonly #kindCounts = new Map<string, { n: number }>();
+  // kind -> its count, and type -> name -> the counter a crossing bumps (null once the name cap
+  // rejected it). A crossing with no type string is keyed by the engine type id, named on a miss.
+  readonly #crossingNames = new Map<
+    string,
+    { count: { n: number }; byType: Map<number | string, Map<string, { n: number } | null>> }
+  >();
+  /** Set by the back end: the class name of an engine type id, undefined while it is unknown. */
+  typeName: (type: number) => string | undefined = () => undefined;
   #stable = 0;
   dropped = 0;
+
+  constructor() {
+    // Each crossing reads the playtest observation mark. An absent global misses down `window`'s
+    // prototype chain, about a third of a crossing's cost (PRD-769 web L2: 4,096 a frame); an
+    // own 0 hits. Writers (playtest, core's `unbilled`) already read it as `?? 0`.
+    (globalThis as Record<string, unknown>)[PLAYTEST_OBSERVING_GLOBAL] ??= 0;
+  }
   #names = new Map<string, string>();
   #reads = new Map<string, Set<string>>();
   #readCount = 0;
@@ -161,28 +173,26 @@ export class DebugTelemetry {
     return count;
   }
 
-  crossing(kind: string, self: { key: string; type: number }, name: string, type: string): void {
+  crossing(kind: string, self: { key: string; type: number }, name: string, type?: string): void {
     if (((globalThis as Record<string, unknown>)[PLAYTEST_OBSERVING_GLOBAL] as number) > 0) return;
     this.#crossings.n++;
-    let kindCount = this.#kindCounts.get(kind);
-    if (kindCount === undefined) {
-      kindCount = this.counter(`bridge${kind[0]?.toUpperCase()}${kind.slice(1)}Crossings`);
-      this.#kindCounts.set(kind, kindCount);
+    let byKind = this.#crossingNames.get(kind);
+    if (byKind === undefined) {
+      const count = this.counter(`bridge${kind[0]?.toUpperCase()}${kind.slice(1)}Crossings`);
+      byKind = { count, byType: new Map() };
+      this.#crossingNames.set(kind, byKind);
     }
-    kindCount.n++;
-    let byType = this.#crossingNames.get(kind);
-    if (byType === undefined) {
-      byType = new Map();
-      this.#crossingNames.set(kind, byType);
-    }
-    let byName = byType.get(type);
+    byKind.count.n++;
+    const typeKey = type ?? self.type;
+    let byName = byKind.byType.get(typeKey);
     if (byName === undefined) {
       byName = new Map();
-      byType.set(type, byName);
+      byKind.byType.set(typeKey, byName);
     }
     let counter = byName.get(name);
     if (counter === undefined) {
-      const label = `${kind} ${type}.${name}`;
+      const typeLabel = type ?? this.typeName(self.type);
+      const label = `${kind} ${typeLabel ?? self.type}.${name}`;
       let full = this.#names.get(label);
       if (
         full === undefined &&
@@ -196,7 +206,8 @@ export class DebugTelemetry {
       }
       // ponytail: a rejected name stays rejected; the cap only fills, so a later slot never opens.
       counter = full === undefined ? null : this.counter(full);
-      byName.set(name, counter);
+      // An id not yet named is labelled by number each time, so it gains its name once known.
+      if (typeLabel !== undefined) byName.set(name, counter);
     }
     if (counter !== null) counter.n++;
     else {
