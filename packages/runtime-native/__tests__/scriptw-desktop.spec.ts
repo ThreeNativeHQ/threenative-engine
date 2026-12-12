@@ -204,6 +204,30 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
   }
 }, 30000);
 
+it("stages the cooked assets the V8 desktop package reads, under their source names", async () => {
+  // @ts-expect-error The spike generator has no declarations.
+  const { stageCookedAssets } = await import("../spikes/scriptc/package.mjs");
+  const out = mkdtempSync(join(tmpdir(), "tn-native-cook-"));
+  try {
+    const target = join(out, "starter");
+    await createProject({ target, template: "starter", install: false });
+    const model = readFileSync(join(target, "assets/native-proof.glb"));
+    const staged = join(out, "staged");
+    await stageCookedAssets(target, join(out, "cook"), staged);
+    const cooked = join(out, "cook/public");
+    const { entries } = JSON.parse(readFileSync(join(cooked, "assets.manifest.json"), "utf8"));
+    expect(Object.keys(entries)).toContain("native-proof.glb");
+    for (const [name, entry] of Object.entries(entries as Record<string, { output: string }>))
+      expect(
+        readFileSync(join(staged, name)).equals(readFileSync(join(cooked, entry.output))),
+      ).toBe(true);
+    expect(readFileSync(join(staged, "native-proof.glb")).equals(model)).toBe(false);
+    expect(existsSync(join(target, "public/assets.manifest.json"))).toBe(false);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 120000);
+
 it.runIf(process.platform === "linux")(
   "packages native CSS from a fresh scaffold without installing or writing to the game",
   async () => {

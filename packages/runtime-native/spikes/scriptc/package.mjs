@@ -3,7 +3,7 @@
 import {execFileSync} from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join,resolve} from "node:path";
+import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import ts from "typescript";
 import {tsImport} from "tsx/esm/api";
@@ -40,6 +40,24 @@ export async function packageHud(sourceGame) {
   }
   const {stageHud}=await import("./hud.mjs");
   return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))),web:true});
+}
+
+// The V8 desktop package reads the cook's output (meshopt, quantized, flattened), never the
+// authored files, so a measured skinned box differs between the two. Stage the same cooked
+// bytes under their source names. The scaffold stays read-only.
+export async function stageCookedAssets(root,cook,target){
+  if(!existsSync(join(root,"assets")))return;
+  mkdirSync(cook);
+  for(const name of ["assets","public","threenative.config.ts"])
+    if(existsSync(join(root,name)))cpSync(join(root,name),join(cook,name),{recursive:true});
+  const {cookNativeEngineAssets}=await import("../../scripts/bundle-native-engine.mjs");
+  await cookNativeEngineAssets({project:cook,outfile:join(cook,"bundle","game.js")});
+  const output=join(cook,"public");
+  const {entries}=JSON.parse(readFileSync(join(output,"assets.manifest.json"),"utf8"));
+  for(const [name,entry] of Object.entries(entries)){
+    mkdirSync(dirname(join(target,name)),{recursive:true});
+    cpSync(join(output,entry.output),join(target,name));
+  }
 }
 
 export async function packagePlayer(out, sourceGame, binary, hud) {
@@ -79,9 +97,8 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       await extractUiStylesheets(ui,styles,work,"scriptw");
       cpSync(styles,join(target,"ui"),{recursive:true});
     }
-    for (const dir of ["assets","public"]) {
-      if (existsSync(join(root,dir))) cpSync(join(root,dir),join(target,dir),{recursive:true});
-    }
+    if (existsSync(join(root,"public"))) cpSync(join(root,"public"),join(target,"public"),{recursive:true});
+    await stageCookedAssets(root,join(work,"cook"),join(target,"assets"));
     const player=join(target,"tn-scriptw-player");
     cpSync(binary,player);
     const inspect=fileURLToPath(new URL("../../scripts/inspect-js-free.mjs",import.meta.url));
