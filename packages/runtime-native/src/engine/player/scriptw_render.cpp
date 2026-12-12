@@ -656,21 +656,23 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     database.shadowMapType = main.database.shadowMapType;
     renderer.setSampleCount(samples ? samples : 1);
     renderer.setSize(target->width, target->height);
-    // The sibling has its own PMREM cache. Advance its bake before presenting.
+    auto view = renderTargetView(main.renderer, *target);
+    if (!view) return 0;
+    Renderer::PresentScope output(renderer, view, WGPUTextureFormat_RGBA16Float);
+    // The sibling has its own PMREM cache. render() advances a pending bake one packet and draws nothing, so only a
+    // frame that waits on a bake draws again: a baked scene costs one prepare, as on V8. A compile prepare before
+    // every frame doubled the projection work and consumed the batch rows' moves (the windmill sails held a pose).
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!database.prepareEnvironments(renderer, *static_cast<Object3D*>(root->ptr.get()),
-                                         *static_cast<Camera*>(camera->ptr.get()))) {
+    bool drawn = false;
+    while (!(drawn = database.render(renderer, *static_cast<Object3D*>(root->ptr.get()),
+                                     *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1})) &&
+           renderer.environmentPending()) {
         renderer.poll();
         main.events.drain();
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("post environment bake timed out");
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    auto view = renderTargetView(main.renderer, *target);
-    if (!view) return 0;
-    Renderer::PresentScope output(renderer, view, WGPUTextureFormat_RGBA16Float);
-    const bool drawn = database.render(renderer, *static_cast<Object3D*>(root->ptr.get()),
-                                       *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
     if (!database.diagnostics().empty()) throw std::runtime_error(database.diagnostics().front());
     for (const auto& diagnostic : renderer.diagnostics()) {
         // Transparent draws use depth-derived normals. Keep the renderer's note visible.
