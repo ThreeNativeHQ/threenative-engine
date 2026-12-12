@@ -204,6 +204,7 @@ it("finds the native start in a kit whose plugin hooks run before it", async () 
     const enters = core.split("active.frame = active.enter(ctx);").length - 1;
     expect(enters).toBeGreaterThan(0);
     expect(core.split("ctx.settleBatches(game.config.autoBatch);").length - 1).toBe(enters);
+    expect(core).toContain("ctx.autoBatch?.update(ticks);");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

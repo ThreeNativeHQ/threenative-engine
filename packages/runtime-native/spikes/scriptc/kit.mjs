@@ -943,7 +943,7 @@ export class NativePicker {
           .replaceAll("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
           .replaceAll("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
           .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
-          .replaceAll("ctx.scene.updateMatrixWorld();","ctx.autoBatch?.update(ctx.time); $&")
+          .replaceAll("ctx.scene.updateMatrixWorld();","ctx.autoBatch?.update(ticks); $&")
           .replaceAll("ctx.scene.updateMatrixWorld();", audio?"$& updateAudio();":"$&")
           .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
           .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);","tslUpdateReferences(ctx.camera,ctx.scene,frame+waited,ctx.renderer.quadRenderer);")
