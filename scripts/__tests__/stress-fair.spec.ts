@@ -247,6 +247,7 @@ describe("stress-fair (PRD-770)", () => {
       hitches: 0,
       presented: { mean: 16.7, p50: 16.7, p95: 17 },
       frame: { p50: frameP50, p95: frameP50 + 2, p99: frameP50 + 4 },
+      substeps: { p50: 1, mean: 1.25 },
       phases: { render: { p50: 3 }, update: { p50: 1 } },
       passes: { main: { draws: { p50: 40 }, triangles: { p50: 500_000 } } },
     });
@@ -267,6 +268,8 @@ describe("stress-fair (PRD-770)", () => {
         frameP50Ms: 6,
         frameP95Ms: 8,
         frameWorstP95Ms: 9,
+        substepsMean: 1.25,
+        substepsP50: 1,
         mainDraws: 40,
         mainTrianglesM: 0.5,
         gpuP95Ms: null,
