@@ -60,7 +60,14 @@ type DebugSource = { area: string; caller: string; lever?: string; unit?: string
 
 /** Debug-only cumulative totals; the existing engine counter reader owns windows and reports. */
 export class DebugTelemetry {
-  readonly totals: Record<string, number> = Object.create(null);
+  readonly #totals: Record<string, number> = Object.create(null);
+  // Hot-path counts (every crossing, every scratch allocation) wait here and fold into the totals
+  // through `add` on the next read. A full `add` per call cost the PRD-769 web L2 bench (4,096
+  // instance `updateMatrix` calls a frame) about a millisecond.
+  readonly #pending = new Map<string, number>();
+  // kind -> type -> name: the counter a crossing bumps, or null once the name cap rejected it.
+  readonly #crossingNames = new Map<string, Map<string, Map<string, string | null>>>();
+  readonly #kindNames = new Map<string, string>();
   #stable = 0;
   dropped = 0;
   #names = new Map<string, string>();
@@ -83,7 +90,7 @@ export class DebugTelemetry {
       const accepted = recordDebug(name, amount, area, caller, unit ?? "count");
       if (accepted !== undefined) return;
     }
-    if (!Object.hasOwn(this.totals, name)) {
+    if (!Object.hasOwn(this.#totals, name)) {
       if (
         this.#stable >= 512 ||
         Object.hasOwn(Object.prototype, name) ||
@@ -100,7 +107,7 @@ export class DebugTelemetry {
       }
       this.#stable++;
     }
-    this.totals[name] = (this.totals[name] ?? 0) + amount;
+    this.#totals[name] = (this.#totals[name] ?? 0) + amount;
     const host = globalThis as { __tnDebugSources?: Record<string, DebugSource> };
     host.__tnDebugSources ??= {};
     host.__tnDebugSources[name] ??= {
@@ -116,26 +123,61 @@ export class DebugTelemetry {
     };
   }
 
+  /** Cumulative totals, including counts still pending from the hot path. */
+  get totals(): Record<string, number> {
+    if (this.#pending.size > 0) {
+      const pending = [...this.#pending];
+      this.#pending.clear();
+      for (const [name, amount] of pending) this.add(name, amount);
+    }
+    return this.#totals;
+  }
+
+  /** A hot-path count with `add`'s defaults (area bridge, this file's caller), folded on the next read. */
+  bump(name: string, amount = 1): void {
+    this.#pending.set(name, (this.#pending.get(name) ?? 0) + amount);
+  }
+
   crossing(kind: string, self: { key: string; type: number }, name: string, type: string): void {
     if (((globalThis as Record<string, unknown>)[PLAYTEST_OBSERVING_GLOBAL] as number) > 0) return;
-    this.add("bridgeCrossings");
-    this.add(`bridge${kind[0]?.toUpperCase()}${kind.slice(1)}Crossings`);
-    const label = `${kind} ${type}.${name}`;
-    let counter = this.#names.get(label);
-    if (
-      counter === undefined &&
-      this.#names.size < 128 &&
-      label.length <= 249 &&
-      new TextEncoder().encode(label).length <= 249
-    ) {
-      counter = `bridge:${label}`;
-      this.#names.set(label, counter);
-      this.add(counter, 0, "bridge", callerOf(captureStack()));
+    this.bump("bridgeCrossings");
+    let kindName = this.#kindNames.get(kind);
+    if (kindName === undefined) {
+      kindName = `bridge${kind[0]?.toUpperCase()}${kind.slice(1)}Crossings`;
+      this.#kindNames.set(kind, kindName);
     }
-    if (counter !== undefined) this.add(counter);
+    this.bump(kindName);
+    let byType = this.#crossingNames.get(kind);
+    if (byType === undefined) {
+      byType = new Map();
+      this.#crossingNames.set(kind, byType);
+    }
+    let byName = byType.get(type);
+    if (byName === undefined) {
+      byName = new Map();
+      byType.set(type, byName);
+    }
+    let counter = byName.get(name);
+    if (counter === undefined) {
+      const label = `${kind} ${type}.${name}`;
+      counter = this.#names.get(label) ?? null;
+      if (
+        counter === null &&
+        this.#names.size < 128 &&
+        label.length <= 249 &&
+        new TextEncoder().encode(label).length <= 249
+      ) {
+        counter = `bridge:${label}`;
+        this.#names.set(label, counter);
+        this.add(counter, 0, "bridge", callerOf(captureStack()));
+      }
+      // ponytail: a rejected name stays rejected; the cap only fills, so a later slot never opens.
+      byName.set(name, counter);
+    }
+    if (counter !== null) this.bump(counter);
     else {
       this.dropped++;
-      this.add("bridgeOtherNameCrossings");
+      this.bump("bridgeOtherNameCrossings");
     }
     if (kind === "call" || kind === "attributeWrite") {
       this.#readCount -= this.#reads.get(self.key)?.size ?? 0;

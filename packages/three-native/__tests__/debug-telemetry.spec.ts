@@ -22,6 +22,23 @@ describe("web engine debug telemetry", () => {
     expect(meter.dropped).toBe(1);
   });
 
+  it("folds hot crossings into exact totals on read, without a full add per crossing", () => {
+    vi.stubGlobal("__tnDebugSources", {});
+    vi.stubGlobal("__tnRecordDebug", undefined);
+    const meter = new DebugTelemetry();
+    const self = { key: "1:0:1:1", type: 3 };
+    meter.crossing("call", self, "updateMatrix", "Object3D");
+    const add = vi.spyOn(meter, "add");
+    for (let i = 0; i < 4096; i++) meter.crossing("call", self, "updateMatrix", "Object3D");
+    expect(add).not.toHaveBeenCalled();
+    expect(meter.totals).toMatchObject({
+      bridgeCrossings: 4097,
+      bridgeCallCrossings: 4097,
+      "bridge:call Object3D.updateMatrix": 4097,
+    });
+    expect(add.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
   it("accepts the three launch seams and stays off by default", () => {
     vi.stubEnv("TN_DEBUG", "0");
     vi.stubGlobal("location", { search: "" });

@@ -74,7 +74,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const allocations: number[] = [];
   const alloc = (size: number): number => {
     const aligned = (size + 7) & ~7;
-    debug?.add("bridgeScratchBytes", aligned, "bridge");
+    debug?.bump("bridgeScratchBytes", aligned);
     let pointer: number;
     if (arenaTop + aligned <= arenaBase + arenaSize) {
       pointer = arenaTop;
