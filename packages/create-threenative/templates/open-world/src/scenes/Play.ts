@@ -67,7 +67,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const model = this.#model;
     if (model === undefined)
       throw new Error("Play.enter ran before load() loaded mannequin-combat.glb.");
-    ctx.state.set({ ...INITIAL_STATE });
+    ctx.state.set({ ...INITIAL_STATE, uiReady: ctx.state.getState().uiReady });
     const showTouchControls = isMobile() && isTouchscreenAvailable();
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(

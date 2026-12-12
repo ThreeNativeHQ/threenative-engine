@@ -613,3 +613,113 @@ it("uses core's composed double-precision contact points to measure a rig's stri
     /this\.mixer\.update\(dt\);[\s\S]*this\.#advanceBlend\(dt\);\s*this\.#syncStride\(dt\);/,
   );
 });
+
+it("keeps every tree while splitting the circuit into independently culled arcs", () => {
+  const track = readFileSync(
+    resolve("packages/create-threenative/templates/racing/src/track/Track.ts"),
+    "utf8",
+  );
+  const source = track.slice(
+    track.indexOf("const pine = treeGeometry()"),
+    track.indexOf("// **Distant hills"),
+  );
+  const batches: number[] = [];
+  class Batch {
+    count = 0;
+    place() {
+      this.count++;
+    }
+    build() {
+      batches.push(this.count);
+    }
+  }
+  const js = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function(
+    "treeGeometry",
+    "InstancedBatch",
+    "materials",
+    "midX",
+    "midZ",
+    "terrainHeight",
+    "all",
+    js,
+  )(
+    () => ({}),
+    Batch,
+    {},
+    0,
+    0,
+    () => 0,
+    [],
+  );
+  expect(batches.reduce((n, c) => n + c, 0)).toBe(380);
+  expect(Math.max(...batches)).toBeLessThanOrEqual(32);
+});
+
+it("keeps the mounted survival HUD ready through level entry and restart", () => {
+  const play = readFileSync(
+    resolve("packages/create-threenative/templates/survival-horror/src/scenes/Play.ts"),
+    "utf8",
+  );
+  const publish = play.match(/ctx\.state\.set\(\{\s*\.\.\.stats,[\s\S]*?\}\);/)?.[0];
+  expect(publish).toBeDefined();
+  for (const uiReady of [true, false]) {
+    let ready: boolean | undefined;
+    const state = {
+      getState: () => ({ uiReady }),
+      set: (next: { uiReady: boolean }) => {
+        ready = next.uiReady;
+      },
+    };
+    new Function("ctx", "stats", publish ?? "")({ state }, { uiReady: false });
+    expect(ready).toBe(uiReady);
+  }
+});
+
+it("retains the mounted open-world HUD when Play resets the world", () => {
+  const source = readFileSync(
+    resolve("packages/create-threenative/templates/open-world/src/scenes/Play.ts"),
+    "utf8",
+  );
+  const reset = source.match(/ctx\.state\.set\(\{ \.\.\.INITIAL_STATE[^;]*;/)?.[0];
+  for (const uiReady of [true, false]) {
+    const state = {
+      getState: () => ({ uiReady }),
+      set: (next: { uiReady: boolean }) => expect(next.uiReady).toBe(uiReady),
+    };
+    expect(reset).toBeDefined();
+    new Function("ctx", "INITIAL_STATE", reset ?? "")({ state }, { uiReady: false });
+  }
+});
+
+it("measures snow's remaining rows after the render error probe flushes them", () => {
+  const source = readFileSync(
+    resolve("packages/create-threenative/templates/snow/src/scenes/Snow.ts"),
+    "utf8",
+  );
+  const reads = source.match(/(?:pendingRows|renderError): surface\.[^,]*,/g);
+  expect(reads).toHaveLength(2);
+  let pendingRows = 126;
+  const surface = {
+    get pendingRows() {
+      return pendingRows;
+    },
+    renderError() {
+      pendingRows = 0;
+      return 0.25;
+    },
+  };
+  const observe = new Function("surface", `return {${reads?.join("")}}`);
+  expect(observe(surface)).toEqual({ pendingRows: 0, renderError: 0.25 });
+});
+
+it("keeps compute births and late-created post draws on the same shader clock", () => {
+  const renderer = readFileSync(
+    resolve(import.meta.dirname, "../src/engine/renderer/renderer.h"),
+    "utf8",
+  );
+  const sibling = renderer.slice(renderer.indexOf("std::unique_ptr<Renderer> sibling("));
+  expect(sibling.slice(0, sibling.indexOf("return child;"))).toContain("child->start_ = start_;");
+});
