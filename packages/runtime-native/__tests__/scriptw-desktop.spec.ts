@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -501,12 +502,18 @@ it.runIf(process.platform === "linux")(
       const stylesheet = join(target, "src/style.css");
       writeFileSync(stylesheet, readFileSync(stylesheet, "utf8").replace('@source "./";', ""));
       const entry = join(target, "src/game.ts");
+      const basis = join(target, "public/basis");
+      mkdirSync(basis, { recursive: true });
+      writeFileSync(join(basis, "basis_transcoder.js"), "export default {};");
+      writeFileSync(join(basis, "basis_transcoder.wasm"), "web");
+      writeFileSync(join(basis, "notice.txt"), "keep");
       const modified = statSync(target).mtimeMs;
       const style = readFileSync(join(target, "src/style.css"), "utf8");
       // The package inspector requires a native binary with a symbol table.
       const binary = join(out, "player");
       execFileSync("cc", ["-x", "c", "-", "-o", binary], { input: "int main(void) { return 0; }" });
       await packagePlayer(out, entry, binary, await packageHud(entry));
+      expect(readdirSync(join(out, "linux/public/basis"))).toEqual(["notice.txt"]);
       const ui = join(out, "linux/ui");
       const { stylesheets } = JSON.parse(readFileSync(join(ui, "stylesheets.json"), "utf8"));
       expect(stylesheets).toHaveLength(1);

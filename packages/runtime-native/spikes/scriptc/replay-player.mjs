@@ -1,5 +1,7 @@
-import { spawn, execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { PNG } from "pngjs";
+import { tmpdir } from "node:os";
+import { mkdtempSync,rmSync,readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findLibraryFindings, inspect } from "../../scripts/inspect-js-free.mjs";
 
@@ -10,7 +12,7 @@ export function checkProcess(maps,children) {
     throw new Error("TN_REPLAY_UNEXPECTED_RUNTIME");
 }
 
-function sample(pid,binary) {
+export function sample(pid,binary) {
   const proc="/proc/"+pid;
   if(realpathSync(proc+"/exe")!==binary) return false;
   const tasks=proc+"/task";
@@ -74,6 +76,11 @@ export function captureQueue(plan,capture) {
   };
 }
 
+export function presentedPng({width,height},data){
+  if(data.length!==width*height*4)throw new Error("TN_REPLAY_CAPTURE_SIZE");
+  return PNG.sync.write({width,height,data});
+}
+
 export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutput,capture}) {
   const binary=realpathSync(join(dir,"tn-scriptw-player"));
   const report=inspect({binary,resources:dir});
@@ -81,7 +88,8 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
   if(capture&&onOutput)throw new Error("TN_REPLAY_CAPTURE_FRAME");
   const queue=capture?captureQueue(plan,capture):undefined;
   let offset=0;
-  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_SCRIPTW_CAPTURE_FRAME:queue?.request},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
+  const raw=queue?mkdtempSync(join(tmpdir(),"tn-presented-")):undefined;
+  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_SCRIPTW_CAPTURE_FRAME:queue?.request,TN_SCRIPTW_CAPTURE_DIR:raw},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
   onStart?.(child.pid);
   let output="";
   let error="";
@@ -95,10 +103,10 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
     if(!match)return;
     offset+=match.index+match[0].length;
     try{
-      const ready=/^([1-9]\d*) ([1-9]\d*)$/.exec(match[1]);
-      if(!ready)throw new Error("TN_REPLAY_CAPTURE_WINDOW");
+      const ready=/^([1-9]\d*) (\d+x\d+)$/.exec(match[1]);
+      if(!ready||ready[2]!==plan.env.TN_SCRIPTW_WINDOW)throw new Error("TN_REPLAY_CAPTURE_WINDOW");
       const {path}=queue.take(Number(ready[1]));
-      const png=execFileSync("import",["-window",ready[2],"png:-"],{timeout:15000,maxBuffer:32*1024*1024});
+      const png=presentedPng(plan.scenario.viewport,readFileSync(join(raw,ready[1])));
       writeFileSync(path,png,{flag:"wx"});
       child.stdin.write("\n");
     }catch(error){failure=error;child.kill("SIGKILL");}
@@ -119,5 +127,5 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
     queue?.finish();
     if(code!==0||!samples)throw new Error(`TN_REPLAY_EXIT ${code} ${error}`);
     return {samples,sha256,passes:output.split("\n").filter(s=>s.startsWith("TN_GPU_PASSES:")),checkpoints:readPlayerReplay(output.split("\n"),plan)};
-  }finally{clearInterval(timer);onExit?.(child.pid);}
+  }finally{clearInterval(timer);if(raw)rmSync(raw,{recursive:true,force:true});onExit?.(child.pid);}
 }

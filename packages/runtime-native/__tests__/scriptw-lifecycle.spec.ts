@@ -3,7 +3,13 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 
 // Run the actual staged loop with a deterministic host clock and no graphics device.
-async function play(fixed: boolean, redirect = false, maxSteps = 5, restart = false) {
+async function play(
+  fixed: boolean,
+  redirect = false,
+  maxSteps = 5,
+  restart = false,
+  counted = false,
+) {
   const events: string[] = [];
   const alphas: number[] = [];
   const ctx = {
@@ -80,7 +86,7 @@ async function play(fixed: boolean, redirect = false, maxSteps = 5, restart = fa
     playerClock: () => now,
     playerPresent: () => 2,
     playerLaunchOption: (which: number, out: Uint8Array) => {
-      const text = which === 4 && fixed ? "fixed-step" : "";
+      const text = which === 7 && counted ? "1" : which === 4 && fixed ? "fixed-step" : "";
       if (out.length) out.set(new TextEncoder().encode(text));
       return text.length;
     },
@@ -121,4 +127,18 @@ it("respects the configured live step limit", async () => {
 it("interpolates only live frames", async () => {
   expect((await play(false)).alphas[1]).toBeCloseTo(0.5);
   expect((await play(true)).alphas).toEqual([1]);
+});
+
+it("settles an attached counted playtest after describe has observed destination entry", async () => {
+  const { events } = await play(true, true, 5, false, true);
+  expect(events.slice(0, 7)).toEqual([
+    "load boot",
+    "enter boot",
+    "load play",
+    "enter play",
+    "update play",
+    "physics",
+    "phase",
+  ]);
+  expect(events.filter((e) => e === "update play")).toHaveLength(61);
 });

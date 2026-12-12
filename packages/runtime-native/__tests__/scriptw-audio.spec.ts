@@ -35,7 +35,9 @@ export class Start extends Scene<GameState,undefined>{
  override enter(ctx:ICtx<GameState,undefined>):undefined{
   ctx.camera.position.z=3;
   ctx.scene.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:0x20ff44})));
+  const children=ctx.camera.children.length;
   this.audio=new EngineAudio(ctx.camera,name=>ctx.assets.audio(name));
+  if(ctx.camera.children.length!==children+1)throw new Error("listener missing");
   return undefined;
  }
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{
@@ -59,6 +61,7 @@ export class Start extends Scene<GameState,undefined>{
           env: {
             ...process.env,
             SPIKE_OUT: out,
+            TN_PLAYER_CLOCK: "frame-step",
             TN_PLAYER_ASSETS: join(racing, "assets"),
             SDL_AUDIO_DRIVER: "disk",
             SDL_AUDIO_DISK_OUTPUT_FILE: join(out, "mix.raw"),
@@ -148,6 +151,7 @@ export class Start extends Scene<GameState,undefined>{
           env: {
             ...process.env,
             SPIKE_OUT: out,
+            TN_PLAYER_CLOCK: "frame-step",
             TN_PLAYER_ASSETS: join(rain, "assets"),
             SDL_AUDIO_DRIVER: "disk",
             SDL_AUDIO_DISK_OUTPUT_FILE: join(out, "mix.raw"),

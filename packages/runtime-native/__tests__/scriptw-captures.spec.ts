@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error The spike has no declarations.
 import { captureFrames, captureV8Steps, checkImages } from "../spikes/scriptc/replay-captures.mjs";
 // @ts-expect-error The spike has no declarations.
-import { captureQueue } from "../spikes/scriptc/replay-player.mjs";
+import { captureQueue, presentedPng } from "../spikes/scriptc/replay-player.mjs";
 const plan = {
   frames: 8,
   scenario: { viewport: { width: 32, height: 24 }, warmupFrames: 2 },
@@ -66,6 +66,9 @@ it("rejects blank, missing, corrupt, mismatched viewport and entirely unchanged 
     expect(() => checkImages(plan, frames)).toThrow();
     for (const item of frames) writeFileSync(item.path, image(32, 24, item.frame));
     const good = readFileSync(frames[0].path);
+    writeFileSync(frames[1].path, good);
+    expect(() => checkImages(plan, frames)).toThrow(/UNCHANGED/);
+    writeFileSync(frames[1].path, image(32, 24, 4));
     expect(checkImages(plan, frames)).toHaveLength(3);
     expect(() => checkImages(plan, frames.slice(1))).toThrow(/CAPTURE/);
     for (const invalid of [image(32, 24, 0), image(31, 24, 4), good.subarray(0, 48)]) {
@@ -77,4 +80,21 @@ it("rejects blank, missing, corrupt, mismatched viewport and entirely unchanged 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("decodes the whole presented RGBA frame and rejects truncated surface reads", () => {
+  const rgba = PNG.sync.read(image(32, 24, 1)).data;
+  expect(PNG.sync.read(presentedPng(plan.scenario.viewport, rgba)).data).toEqual(rgba);
+  expect(() => presentedPng(plan.scenario.viewport, rgba.subarray(4))).toThrow(/CAPTURE_SIZE/);
+});
+
+it("enforces the authored visual region on the final desktop capture", async () => {
+  // @ts-expect-error The spike has no declarations.
+  const { checkRegions } = await import("../spikes/scriptc/replay-captures.mjs");
+  const region = { x: 0, y: 0, width: 32, height: 24, minNonblankPixelRatio: 0.01 };
+  await expect(checkRegions([{ region }], image(32, 24, 3))).resolves.toBeUndefined();
+  await expect(checkRegions([{ region }], image(32, 24, 0))).rejects.toThrow(/REGION/);
+  await expect(checkRegions([{ region, frameDiff: {} }], image(32, 24, 3))).rejects.toThrow(
+    /UNSUPPORTED/,
+  );
 });

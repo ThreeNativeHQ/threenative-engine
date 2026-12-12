@@ -420,6 +420,8 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
    if(!staged.includes(present))throw new Error("Missing native presentation");
    const start=nativeStart;
    if(!staged.includes(start))throw new Error("Missing native start");
+   const enter="active = await enterScene(game, ctx, active, phase, held, settle > 0 && !counted);";
+   if(web&&!staged.includes(enter))throw new Error("Missing native scene entry");
    const events=interactive?`
     for(let id=playerHudAction();id>0;id=playerHudAction()){
       const action=hudAction(id,playerHudModifiers()${range?",playerHudValue(),playerHudDragging()!==0":""});
@@ -432,10 +434,10 @@ ${range?"declare function playerHudValue():number; declare function playerHudDra
 declare function playerHud(batch:Uint8Array):number;
 declare function playerHudClose():void;
 const hudEncoder=new TextEncoder();
-`+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(start,
-    // V8's web UI is the loading surface: it mounts and announces ready while the
-    // first scene loads, so a scene that restores its initial state overwrites it.
-    `${web?"game.ui.connected=true;\n  game.ui.send(UI_READY_INTENT);\n":""}${start}`).replace(present,`${weatherTick}if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
+`+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(enter,
+    // V8's web UI mounts after the first scene has loaded and announces ready then, so the
+    // announcement follows the scene's initial state instead of being overwritten by it.
+    web?`${enter}\n    if (!game.ui.connected) {\n      game.ui.connected = true;\n      game.ui.send(UI_READY_INTENT);\n    }`:enter).replace(present,`${weatherTick}if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
     ${present}${events}`));
  }
  const game=kit.game;

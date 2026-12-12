@@ -931,7 +931,7 @@ export class NativePicker {
           "class Scene { static readonly initialState: GameState | undefined = undefined;",
         ),
       ...loop.statements
-        .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerLaunchOption", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
+        .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerLaunchOption", "playerDriverLine", "playerReplayPointer", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
           .replace("const ctx = createContext(game, phase);", "$& game.checkpointEvents = checkpoints.length > 0;")
           .replace("checkpoint++;", "captureScene(ctx,active.name,frame,frame > warmup ? game.probe : undefined); checkpoint++;")

@@ -4,8 +4,27 @@ import { execFileSync } from "node:child_process";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
+import {tsImport} from "tsx/esm/api";
 import {PNG} from "pngjs";
 import {assertDesktopCaptureNotBlank} from "@threenative/playtest/capture";
+
+// The desktop runner has no browser visual evaluator. Apply the same authored region
+// thresholds to its real PNG and to the corresponding Scriptw composite before judging.
+export async function checkRegions(visual,png) {
+  if (!visual?.length) return;
+  const {regionMetrics}=await tsImport("../../../playtest/src/runner/steps.ts",import.meta.url);
+  const image=PNG.sync.read(png);
+  for (const entry of visual) {
+    const r=entry.region;
+    if (Object.keys(entry).length!==1||!r||Object.keys(r).some(key=>
+        !["x","y","width","height","minNonblankPixelRatio"].includes(key)))
+      throw new Error("TN_REPLAY_VISUAL_UNSUPPORTED");
+    if (![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.width<=0||r.height<=0||
+        r.x<0||r.y<0||r.x+r.width>image.width||r.y+r.height>image.height||
+        !(regionMetrics(image,r).nonblankPixelRatio >= (r.minNonblankPixelRatio??0.002)))
+      throw new Error("TN_REPLAY_VISUAL_REGION");
+  }
+}
 
 export function captureFrames(plan,dir,arm) {
   return plan.checkpoints.map(({frame})=>({frame,path:join(dir,`${arm}-${frame}.png`)}));
@@ -40,7 +59,7 @@ export function checkImages(plan,frames) {
     if(stats.width!==width||stats.height!==height)throw new Error(`TN_REPLAY_CAPTURE_SIZE ${path}`);
     return createHash("sha256").update(PNG.sync.read(png).data).digest("hex");
   });
-  if(hashes.length>1&&new Set(hashes).size<2)throw new Error("TN_REPLAY_CAPTURE_UNCHANGED");
+  if(new Set(hashes).size!==hashes.length)throw new Error("TN_REPLAY_CAPTURE_UNCHANGED");
   return hashes;
 }
 

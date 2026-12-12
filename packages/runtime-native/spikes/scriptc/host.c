@@ -6,6 +6,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,12 +43,27 @@ int32_t playerInput(uint8_t* out, size_t length) {
     return copyOption(getenv("TN_PLAYER_KEYS"), out, length);
 }
 
+// Lockstep driver (Midway UI replay): one command line from the harness per call. The harness reads the
+// state it asked for before it answers, so the pipe is flushed before the player blocks.
+int32_t playerDriverLine(uint8_t* out, size_t length) {
+    static char line[8192];
+    fflush(stdout);
+    if (!fgets(line, sizeof line, stdin)) return -1;
+    size_t size = strlen(line);
+    while (size && (line[size - 1] == '\n' || line[size - 1] == '\r')) size--;
+    if (size > length) return -2;
+    memcpy(out, line, size);
+    return (int32_t)size;
+}
+
 int32_t playerLaunchOption(uint32_t which, uint8_t* out, size_t length) {
     const char* value = getenv(which == 0 ? "TN_PLAYER_FRAMES" :
                                which == 1 ? "TN_PLAYER_CHECKPOINTS" :
                                which == 2 ? "TN_PLAYER_WARMUP" :
                                which == 3 ? "TN_PLAYER_WAIT_STATE" :
-                               which == 4 ? "TN_PLAYER_CLOCK" : "TN_PLAYER_SAMPLE_RESOURCES");
+                               which == 4 ? "TN_PLAYER_CLOCK" :
+                               which == 5 ? "TN_PLAYER_SAMPLE_RESOURCES" :
+                               which == 6 ? "TN_PLAYER_DRIVER" : "TN_PLAYER_COUNTED_STARTUP");
     if (value && !*value) return -1;
     return copyOption(value, out, length);
 }

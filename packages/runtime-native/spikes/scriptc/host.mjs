@@ -36,6 +36,7 @@ export function buildHost(out, entry) {
       fn("playerDebugFlag", ["bytes"], "i32"),
       fn("playerLaunchOption", ["u32", "mutable-bytes"], "i32"),
       fn("playerInput", ["mutable-bytes"], "i32"),
+      fn("playerDriverLine", ["mutable-bytes"], "i32"),
       fn("playerLoad", ["bytes"], "pointer"),
       fn("playerPoll", ["pointer"], "i32"),
       fn("playerCopy", ["pointer", "mutable-bytes"], "bool"),

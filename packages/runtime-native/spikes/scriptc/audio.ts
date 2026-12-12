@@ -156,6 +156,9 @@ class AudioClock {
     return playerAudioTime();
   }
 }
+class Listener extends Object3D {
+  readonly context = new AudioClock();
+}
 const buses = new Set<AudioBus>();
 const listenerAt = new Vector3();
 const listenerTurn = new Quaternion();
@@ -188,7 +191,11 @@ export class AudioBus {
   }
   /** The native mixer keeps no idle voice pool. */
   readonly pooled = 0;
-  readonly listener = { context: new AudioClock() };
+  readonly listener = new Listener();
+  // As on core's bus, native mixer handles and pool state are private.
+  debug(): Record<string, unknown> {
+    return {};
+  }
   private camera: Object3D;
   private readonly maxVoices: number;
   private live: Audio[] = [];
@@ -254,14 +261,16 @@ export class AudioBus {
     this.id = playerAudioBus();
     if (!this.id) throw new Error("TN_PLAYER_AUDIO_DEVICE");
     if (c) playerAudioCompress(this.id, c.threshold, c.knee, c.ratio, c.attack, c.release);
+    this.setCamera(options.camera);
     buses.add(this);
   }
   setCamera(camera: Object3D): void {
     this.camera = camera;
+    camera.add(this.listener);
   }
   update(): void {
-    this.camera.updateWorldMatrix(true, false);
-    this.camera.matrixWorld.decompose(listenerAt, listenerTurn, listenerScale);
+    this.listener.updateWorldMatrix(true, false);
+    this.listener.matrixWorld.decompose(listenerAt, listenerTurn, listenerScale);
     forward.set(0, 0, -1).applyQuaternion(listenerTurn);
     up.set(0, 1, 0).applyQuaternion(listenerTurn);
     playerAudioListener(
@@ -346,7 +355,7 @@ export class AudioBus {
       rolloff,
     );
     if (!id) throw new Error("TN_PLAYER_AUDIO_SOURCE");
-    if (options.cue) console.log(`TN_AUDIO_CUE ${options.cue}`);
+    if (options.cue) console.log(`TN_AUDIO_CUE ${options.cue} ${playerAudioTime() * 1000}`);
     if (this.held) this.pending.add(id);
     const voice = new Audio(this.id, id, pitch, volume, loop);
     this.live.push(voice);
@@ -368,6 +377,7 @@ export class AudioBus {
     }
   }
   dispose(): void {
+    this.listener.removeFromParent();
     buses.delete(this);
     this.live = [];
     this.pending.clear();

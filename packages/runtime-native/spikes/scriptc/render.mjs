@@ -99,6 +99,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name: "playerSurfaceHeight", symbol: "playerSurfaceHeight", params: [], returns: "u32" },
       { name: "playerBeginFrame", symbol: "playerBeginFrame", params: ["u32"], returns: "u32" },
       { name: "playerPresent", symbol: "playerPresent", params: [], returns: "u32" },
+      { name: "playerReplayPointer", symbol: "playerReplayPointer", params: ["u32", "f64", "f64"], returns: "u32" },
       { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
     ],

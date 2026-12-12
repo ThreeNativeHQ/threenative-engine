@@ -8,7 +8,9 @@ import { CSS_UI_MESSAGE, CSS_UI_SVG_ATTRIBUTES, CSS_UI_TAGS } from "../../../cor
 // TypeScript owns JSX whitespace, entities and fragments. Lower only the
 // read-only host tree, leaving expressions in the game for Scriptw to compile.
 export function stageHud(out, sourceGame, requestedWholeUi=false) {
-  const ui=join(dirname(sourceGame),"ui");const file=join(ui,existsSync(join(ui,"Hud.tsx"))?"Hud.tsx":"GameUi.tsx");
+  // A game whose web-view UI is not the lowerable JSX (Midway's DOM shell) ships it beside as src/ui-css.
+  const uiName=existsSync(join(dirname(sourceGame),"ui-css","GameUi.tsx"))?"ui-css":"ui";
+  const ui=join(dirname(sourceGame),uiName);const file=join(ui,existsSync(join(ui,"Hud.tsx"))?"Hud.tsx":"GameUi.tsx");
   const weather=weatherHud(ui,readFileSync(file,"utf8"));
   const wholeUi=requestedWholeUi&&!weather&&file!==join(ui,"GameUi.tsx");
   function parse(path) {
@@ -43,7 +45,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
   // A pure module shared only by panels is absent from the scene graph.
   // Preserve the staged scene's existing modules and their native rewrites.
   function stagePanelImport(src){
-    if(!wholeUi||!src.startsWith("ui/")||!src.endsWith(".js"))return;
+    if(!wholeUi||!src.startsWith(uiName+"/")||!src.endsWith(".js"))return;
     const local=src.slice(0,-3)+".ts";
     const target=join(out,"kit/src",local);
     if(!existsSync(target)){
@@ -175,6 +177,8 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
   // Inline a pure helper with a fresh lexical scope per call. No runtime JSX or eval.
   const active=new Set();
   let interactive=false;
+  // An object payload (Midway's { kind: ... } intents) widens the action payload from a string.
+  let objectPayload=false;
   const changes=[];
   const setters=new Map();
   let modifiers=false;
@@ -1086,6 +1090,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           }
           if(!ts.isCallExpression(send)||slots.get(send.expression.getText())!==intent||send.arguments.length<1||send.arguments.length>2)fail(p);
           const [action,payload]=send.arguments;
+          if(payload&&ts.isObjectLiteralExpression(payload))objectPayload=true;
           interactive=true;
           if(!localGuard)init({op:"listen",event:"click",id});
           const disabled=props.properties.find(p=>p.name?.text==="disabled");
@@ -1203,13 +1208,26 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     declarations.push("function "+name+"(__state:GameState,__ops:string[],"+first+":boolean):void{",...body,"}");
     previous=start;
   }
+  // The kits keep GameState in src/state.ts; a game that declares it elsewhere says where in its UI import.
+  function stateModule(){
+    // The transpiled sources dropped type-only imports, so read the authored files.
+    for(const path of new Set([file,join(dirname(file),"GameUi.tsx")])){
+      if(!existsSync(path))continue;
+      const found=/import\s+type\s*\{[^}]*\bGameState\b[^}]*\}\s*from\s*"(\.[^"]+)"/u.exec(readFileSync(path,"utf8"));
+      if(!found)continue;
+      const from=relative(dirname(sourceGame),join(dirname(path),found[1]));
+      if(from.startsWith(".."))fail();
+      return "./kit/src/"+from;
+    }
+    return "./kit/src/state.js";
+  }
   writeFileSync(join(out,"hud.ts"),[
-    'import type {GameState} from "./kit/src/state.js";',
+    'import type {GameState} from "'+stateModule()+'";',
     ...runtimeImports.values(),...(weather?[weatherRuntime(weather)]:[]),
     ...(fullscreen?["let __fullscreen=0;declare function playerHudSetFullscreen(value:boolean):number;"]:[]),
     ...(downTarget?["const __presses=new Map<number,number>();"]:[]),
     "const __stride="+(next+1)+";",...declarations,
-    ...(interactive?["type HudAction={name:string;payload:"+(canvas||ranges?"unknown":"string|undefined")+"};",
+    ...(interactive?["type HudAction={name:string;payload:"+(canvas||ranges||objectPayload?"unknown":"string|undefined")+"};",
     "const __actions=new Map<number,HudAction>();",
     ...(modifiers?["const __modified=new Map<number,HudAction>();"]:[]),
     "export function hudAction(id:number,modifiers:number=0"+(ranges?",value:number=0,dragging:boolean=false":"")+"):HudAction|undefined{",

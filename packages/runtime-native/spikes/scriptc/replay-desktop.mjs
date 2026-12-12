@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { dirname,join,resolve } from "node:path";
 import { homedir } from "node:os";
-import { captureFrames, labelPairs } from "./replay-captures.mjs";
+import { captureFrames, checkRegions, labelPairs } from "./replay-captures.mjs";
 import { hash } from "./desktop.mjs";
 import { loadReplay } from "./replay.mjs";
 import { replayPlayer } from "./replay-player.mjs";
@@ -41,6 +41,10 @@ export async function captureReplay({dir,project,out,plan,sha256,player,env,capt
     const native=await replayPlayer({dir,plan,sha256,env:untimed,capture:captureFrames(plan,folder,"scriptw")});
     const v8=await replayV8({project,out,plan,player,env:untimed,capture:{dir:folder,run,launcher:control.launcher}});
     if(v8.sha256!==control.sha256)throw new Error("TN_REPLAY_CAPTURE_BINARY");
+    if(plan.scenario.assert?.visual?.length)for(const arm of ["v8","scriptw"]){
+      const last=captureFrames(plan,folder,arm).at(-1);
+      await checkRegions(plan.scenario.assert.visual,readFileSync(last.path));
+    }
     labelPairs(plan,folder);
     for(const [arm,reference] of [["v8",v8],["baseline",control]]){
       const result=compareCheckpoints(reference.checkpoints,native.checkpoints);

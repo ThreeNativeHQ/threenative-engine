@@ -39,7 +39,7 @@ export async function packageHud(sourceGame) {
     return undefined;
   }
   const {stageHud}=await import("./hud.mjs");
-  return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))),web:true});
+  return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))||existsSync(join(root,"src/ui-css/GameUi.tsx"))),web:true});
 }
 
 // The V8 desktop package reads the cook's output (meshopt, quantized, flattened), never the
@@ -98,13 +98,20 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       const style=readFileSync(sheet,"utf8")
         .replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
         .replace('@source "./";',"");
-      writeFileSync(sheet,style);
+      // A game with a native-css UI source ships the rules Blitz needs beside it (no transform, no
+      // popup select). They join the temporary copy of the sheet, so the web build is untouched.
+      const layout=join(work,"src/ui-css/layout.css");
+      writeFileSync(sheet,existsSync(layout)?style+"\n"+readFileSync(layout,"utf8"):style);
       const ui=await buildUi(work,{ui:{renderer:"native-css"}});
       const styles=join(work,"ui-css");
       await extractUiStylesheets(ui,styles,work,"scriptw");
       cpSync(styles,join(target,"ui"),{recursive:true});
     }
-    if (existsSync(join(root,"public"))) cpSync(join(root,"public"),join(target,"public"),{recursive:true});
+    // The native cook decodes textures without the browser's Basis JS/Wasm loader.
+    const assets=join(root,"public");
+    if (existsSync(assets)) cpSync(assets,join(target,"public"),{
+      recursive:true,filter:path=>!/^basis\/basis_transcoder\.(js|wasm)$/.test(relative(assets,path)),
+    });
     await stageCookedAssets(root,join(work,"cook"),join(target,"assets"));
     const player=join(target,"tn-scriptw-player");
     cpSync(binary,player);

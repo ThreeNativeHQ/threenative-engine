@@ -423,7 +423,7 @@ static RenderTarget* targetOf(double id) {
     return object && object->cls == "RenderTarget" ? static_cast<RenderTarget*>(object->ptr.get()) : nullptr;
 }
 
-static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_t y, uint32_t width, uint32_t height, bool presented = false) {
     auto& [owner, events, renderer, database] = playerRenderer();
     struct Capture {
         bool done = false;
@@ -435,7 +435,8 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
             capture->pixels = std::move(bytes);
         capture->done = true;
     };
-    const auto status = target ? readRenderTarget(*target, x, y, width, height, done) : renderer.readPixels(done);
+    const auto status = target ? readRenderTarget(*target, x, y, width, height, done) :
+                        presented ? renderer.readPresented(done) : renderer.readPixels(done);
     if (status != GpuStatus::Ok)
         return {};
     for (int i = 0; i < 4000 && !capture->done; ++i) {
@@ -872,6 +873,25 @@ extern "C" uint32_t playerHud(const uint8_t* bytes, size_t length) try {
     std::fprintf(stderr, "TN_SCRIPTW_HUD: %s\n", error.what());
     return 0;
 }
+
+// Lockstep replay delivers a click where the harness says, by the route a real mouse takes in
+// pumpPlayerEvents: kind 0 presses, 1 moves, 2 releases, at a point in 0..1 of the window.
+extern "C" uint32_t playerReplayPointer(uint32_t kind, double x, double y) {
+    using mystral::platform::uiOverlayRoutePointer;
+    auto& app = desktop();
+    const float nx = static_cast<float>(x), ny = static_cast<float>(y);
+    if (kind == 1) {
+        if (tn_css_ui_canvas_pointer(1, nx, ny, 0) == 1) return 1;
+        return uiOverlayRoutePointer("pointermove", nx, ny, app.hudPress, 1) ? 1 : 0;
+    }
+    const bool down = kind == 0;
+    const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, nx, ny, 0) == 1;
+    const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup", nx, ny, down, 1);
+    app.hudPress = down && owned;
+    return owned ? 1 : 0;
+}
+#else
+extern "C" uint32_t playerReplayPointer(uint32_t, double, double) { return 0; }
 #endif
 
 void mystral::platform::getWindowSize(int* width, int* height) {
@@ -1002,13 +1022,20 @@ extern "C" uint32_t playerPresent() try {
         std::fflush(stdout);
     }
     first = false;
-    // A separate, untimed replay can hold a completed window for the capture host.
-    // Never capture the desktop or bypass the native HUD with a target readback.
+    // Use the same final blit (including the native HUD) as V8. A window manager can
+    // expose an earlier buffer even while this thread waits for a screenshot.
     if (const char* hold = std::getenv("TN_SCRIPTW_CAPTURE_FRAME"); hold && *hold &&
         (std::string(",") + hold + ",").find("," + std::to_string(meter.frame) + ",") != std::string::npos) {
-        const auto id = SDL_GetNumberProperty(SDL_GetWindowProperties(app.window),
-            SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-        std::printf("TN_SCRIPTW_WINDOW_READY %u %llu\n", meter.frame, static_cast<unsigned long long>(id));
+        const auto* dir = std::getenv("TN_SCRIPTW_CAPTURE_DIR");
+        if (!dir || !*dir) return 0;
+        const auto path = std::filesystem::path(dir) / std::to_string(meter.frame);
+        const auto pixels = readPixels(nullptr, 0, 0, frame.width, frame.height, true);
+        if (pixels.size() != size_t(frame.width) * frame.height * 4) return 0;
+        auto* file = std::fopen(path.c_str(), "wbx");
+        if (!file) return 0;
+        const auto count = std::fwrite(pixels.data(), 1, pixels.size(), file);
+        if (std::fclose(file) || count != pixels.size()) return 0;
+        std::printf("TN_SCRIPTW_WINDOW_READY %u %ux%u\n", meter.frame, frame.width, frame.height);
         std::fflush(stdout);
         if (std::getchar() != '\n') throw std::runtime_error("TN_SCRIPTW_CAPTURE_ACK");
     }

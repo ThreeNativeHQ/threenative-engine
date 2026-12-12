@@ -109,6 +109,7 @@ export function planReplay(scenario) {
     // Both diagnostic arms drive counted ticks, even when the source asks for a wall-clock profile.
     TN_PLAYER_CLOCK: "fixed-step",
     TN_PLAYER_SAMPLE_RESOURCES: "1",
+    TN_PLAYER_COUNTED_STARTUP: "1",
     ...(barrier ? { TN_PLAYER_WAIT_STATE: barrier } : {}),
     TN_PLAYER_FRAMES: String(frames),
     ...(warmupFrames ? { TN_PLAYER_WARMUP: String(warmupFrames) } : {}),

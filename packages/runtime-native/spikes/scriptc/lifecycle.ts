@@ -8,7 +8,7 @@ export { ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/script
 export type { IThreeNativeConfig } from "../../../core/src/config.js";
 interface IGame {
   start: string;
-  config?: { maxSteps?: number };
+  config?: { maxSteps?: number; seed?: number };
   scenes: Scene[];
   physics: PhysicsPlugin;
   paused?: boolean;
@@ -77,6 +77,8 @@ declare function playerBeginFrame(frame: number): number;
 declare function playerPresent(): number;
 declare function playerClock(): number;
 declare function playerLaunchOption(which: number, out: Uint8Array): number;
+declare function playerDriverLine(out: Uint8Array): number;
+declare function playerReplayPointer(kind: number, x: number, y: number): number;
 function launchText(which: number, error: string): string {
   const n = playerLaunchOption(which, new Uint8Array(0));
   if (n === 0) return "";
@@ -139,6 +141,14 @@ export async function runGame(
   let waiting = wait !== undefined;
   let waited = 0;
   let waitStart = 0;
+  // Lockstep replay: a harness drives one command line per frame (keys, pointer, state requests) so a
+  // scenario waits on state and clicks the UI as the V8 runner does. Unset, every launch is as before.
+  const driver = launchText(6, "TN_PLAYER_DRIVER") === "1";
+  const commands = new Uint8Array(8192);
+  // The attached V8 runner waits for onStartSceneEntered before describe() calls
+  // settleClock. An ordinary frozen launch instead settles the loaded scene first.
+  const counted = launchText(7, "TN_PLAYER_COUNTED_STARTUP");
+  if (counted && counted !== "1") throw new Error("TN_PLAYER_COUNTED_STARTUP");
   const sample = launchText(5, "TN_PLAYER_SAMPLE_RESOURCES");
   if (sample && sample !== "1") throw new Error("TN_PLAYER_SAMPLE_RESOURCES");
   const checkpoints = launchTicks(1);
@@ -159,7 +169,7 @@ export async function runGame(
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
     if (settle === 0 || active === null)
-      active = await enterScene(game, ctx, active, phase, held, settle > 0);
+      active = await enterScene(game, ctx, active, phase, held, settle > 0 && !counted);
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
     // simulation ticks. Only then do render-only warmup and the scripted input begin.
     if (settle > 0 || frame > warmup) {
@@ -190,6 +200,37 @@ export async function runGame(
           waiting = false;
           console.log(`TN_PLAYER_WAIT_READY ${JSON.stringify({ waited, state })}`);
         }
+      }
+      if (driver && settle === 0) {
+        ctx.input.driverLine = "";
+        let quit = false;
+        for (;;) {
+          const size = playerDriverLine(commands);
+          if (size < 0) throw new Error("TN_PLAYER_DRIVER");
+          const text = new TextDecoder().decode(commands.subarray(0, size));
+          if (text === "Q") {
+            quit = true;
+            break;
+          }
+          if (text === "S") {
+            game.state?.flush?.();
+            console.log(
+              `TN_PLAYER_STATE ${JSON.stringify({ frame, seed: game.config?.seed ?? null, state: game.state?.getPublishedState() })}`,
+            );
+            continue;
+          }
+          // "T <keys>" then any "P <kind> <x> <y>" the harness sent before it, one command per line.
+          if (text.startsWith("P ")) {
+            const at = text.split(" ");
+            const owned = playerReplayPointer(Number(at[1]), Number(at[2]), Number(at[3]));
+            console.log(`TN_PLAYER_POINTER ${text} owned=${owned}`);
+            continue;
+          }
+          if (!text.startsWith("T")) throw new Error("TN_PLAYER_DRIVER");
+          ctx.input.driverLine = text.slice(2);
+          break;
+        }
+        if (quit) break;
       }
       ctx.input.waitingForState = settle > 0 || waiting;
       // core FixedStepLoop.advance: a live clock banks wall time, clamped to MAX_PHYSICS_DELTA_SECONDS,

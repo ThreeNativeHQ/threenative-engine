@@ -162,13 +162,19 @@ class Input {
         this.vectors.set(name, new Vector2());
     }
   }
+  // A lockstep harness sets the held keys for this tick; unset, the launch's own input applies.
+  driverLine: string | undefined = undefined;
   private sample(): void {
-    const count = playerLiveKeys(this.raw.pointer.captured, this.live);
-    if (count < 0) throw new Error("TN_PLAYER_INPUT");
-    const line = count
-      ? new TextDecoder().decode(this.live.subarray(0, count))
-      : (this.frames[this.frame] ?? "");
-    if (this.frame + 1 < this.frames.length) this.frame++;
+    let line: string;
+    if (this.driverLine !== undefined) line = this.driverLine;
+    else {
+      const count = playerLiveKeys(this.raw.pointer.captured, this.live);
+      if (count < 0) throw new Error("TN_PLAYER_INPUT");
+      line = count
+        ? new TextDecoder().decode(this.live.subarray(0, count))
+        : (this.frames[this.frame] ?? "");
+      if (this.frame + 1 < this.frames.length) this.frame++;
+    }
     this.codes.clear();
     this.raw.keys.clear();
     this.samples.clear();

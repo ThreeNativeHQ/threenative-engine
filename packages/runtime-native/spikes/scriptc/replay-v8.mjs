@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { PLAYTEST_PROTOCOL_LIMITS } from "@threenative/playtest";
 
-import { captureFrames,captureV8Steps } from "./replay-captures.mjs";
+import { captureFrames,captureV8Steps,checkRegions } from "./replay-captures.mjs";
 
 const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -120,6 +120,11 @@ export async function replayV8({
   launch.TN_PLAYER_COUNTED_STARTUP = "1";
   scenario.target = "desktop";
   labelReplaySteps(scenario);
+  const visual=scenario.assert?.visual;
+  if (visual?.length) {
+    delete scenario.assert.visual;
+    scenario.artifacts={...scenario.artifacts,screenshots:"after"};
+  }
   const requested=capture?captureV8Steps(plan,scenario):undefined;
   const path = join(cwd, "playtests", `native-counted${suffix}.playtest.json`);
   writeFileSync(path, JSON.stringify(scenario), { flag: "wx" });
@@ -144,6 +149,7 @@ export async function replayV8({
   if (!existsSync(full))
     throw new Error(`TN_REPLAY_V8_REPORT ${(result.stderr + result.stdout).slice(-1000)}`);
   const report = read(full);
+  if(visual?.length)await checkRegions(visual,readFileSync(join(artifacts,"after.png")));
   if (typeof report.pass !== "boolean" || (result.status !== 0 && report.pass))
     throw new Error(`TN_REPLAY_V8_EXIT ${result.status}`);
   const consoleLines = read(join(artifacts, "console.json"));
