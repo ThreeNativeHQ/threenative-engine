@@ -422,6 +422,29 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   ctx.renderer.renderTarget(target,quad.mesh,quad.camera);
   const hdr=await ctx.renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
   if(hdr.length!==4||hdr[0]!==0.25||hdr[1]!==0.5||hdr[2]!==2||hdr[3]!==1)throw new Error("bad HDR pixel "+hdr[0]+" "+hdr[1]+" "+hdr[2]+" "+hdr[3]);
+  const metered=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,localExposureEnabled:true,bloomEnabled:false,vignetteAmount:0,tonemapMode:"aces"});
+  const installed=metered.apply(ctx.renderer,ctx.scene,ctx.camera);
+  const meter=ctx.renderer.meter;
+  if(!meter||installed.stages[1]!=="localExposure"||installed.stages[0]!=="autoExposure")throw new Error("no meter");
+  const grey=new NodeMaterial();
+  grey.fragmentNode=vec4(0.18,0.18,0.18,1);
+  quad.material=grey;
+  ctx.renderer.renderTarget(meter.input,quad.mesh,quad.camera);
+  meter.update(ctx.renderer);
+  const meterSample=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
+  if(!(Math.abs(meterSample[0]-1)<0.001&&Math.abs(meterSample[1]-0.18)<0.001))throw new Error("meter did not seed");
+  const brighter=new NodeMaterial();
+  brighter.fragmentNode=vec4(0.36,0.36,0.36,1);
+  quad.material=brighter;
+  ctx.renderer.renderTarget(meter.input,quad.mesh,quad.camera);
+  meter.draw(ctx.renderer,(world,camera)=>{ctx.renderer.renderTarget(target,world,camera);return 1;});
+  const resolved=await ctx.renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
+  if(!(Math.abs(resolved[0]-0.36*2**(0.8*Math.exp(-1/60)))<0.002))throw new Error("bad local exposure "+resolved[0]);
+  const next=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
+  if(!(Math.abs(next[0]-Math.exp(-1/60))<0.001&&Math.abs(next[1]-0.36)<0.001))throw new Error("meter did not adapt "+next[0]+" "+next[1]);
+  installed.dispose();
+  if(ctx.renderer.meter!==undefined||Number(ctx.renderer.raw.toneMappingExposure)!==1)throw new Error("meter leaked");
+  grey.dispose();brighter.dispose();
   const sea=new WaveField({waves:[
     {amplitude:0.09,direction:[0.8,0.6],speed:5.2,wavelength:17.1},
     {amplitude:0.07,direction:[0.3,0.95],speed:4.3,wavelength:11.9},

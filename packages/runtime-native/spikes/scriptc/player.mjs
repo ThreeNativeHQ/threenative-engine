@@ -102,6 +102,42 @@ function coreEntry(out,packages,typed) {
  ].join("\n"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
+ if(typed) {
+   // Use the same histogram, adaptation curve and policy as core. TSL nodes
+   // have one LLVM layout and native Loop accepts the end node directly.
+   const graph=source("look/exposure-graph").filter(s=>s.moduleSpecifier?.text!=="./exposure-settings.js");
+   const policy=source("look/exposure-settings").filter(s=>["exposureMeter","exposureLuminance","exposureReductionSizes","validateExposureSettings"].includes(s.name?.text));
+   const apply=source("look/auto-exposure").find(s=>s.name?.text==="applyExposure");
+   const checks=settings.find(s=>s.name?.text==="IExposureSettings").members.filter(m=>m.name.text!=="enabled")
+    .map(m=>`if(!Number.isFinite(Math.fround(value.${m.name.text}))) throw new Error("Invalid exposure ${m.name.text}");`).join("\n");
+   writeFileSync(join(out,"exposure.ts"),[
+     'import {dot,vec3} from "three/tsl";',
+     'import {type IExposureSettings} from "@threenative/core";',
+     ...[...graph,...policy,apply].map(s=>s.getText()),
+   ].join("\n").replace("Node, TextureNode","TslNode, TextureNode")
+     .replace(/\bNode(<"\w+">)?/g,"TslNode")
+     .replace("Loop({ start: 0, end: perTile }","Loop(perTile")
+     .replace(/for \(const key of Object.keys\(exposureSettings\)[\s\S]*?\n  }/,checks));
+   // The player owns the render loop. Keep core's six shaders, sizing and draw order.
+   const local=source("look/local-exposure")[0].getSourceFile().text;
+   const draws=Array.from(local.matchAll(/\[(this\.#\w+Material), (this\.#\w+Target)\]/g),m=>"draw("+m[1]+","+m[2]+");");
+   if(draws.length!==6)throw new Error("Local exposure passes changed");
+   writeFileSync(join(out,"local.ts"),local
+     .replace(/import \{\s+Node,[\s\S]*?type ColourTexture = TextureNode;/,
+       'import {NodeMaterial,type TslNode} from "three/webgpu";\nimport {exposureMeter} from "./exposure.js";\nimport {exposureSettings} from "@threenative/core";\ntype ColourTexture=TslNode;')
+     .replace("middleGrey: exposureSettings.key,", "get middleGrey(){return exposureSettings.key;},")
+     .replace(' extends Node<"float">',"")
+     .replace(/  readonly #exposure:.*|  #rendererState:.*|    super\(.+|    this\.#exposure = exposure;|    this\.updateBeforeType = .*|    super\.dispose\(\);/g,"")
+     .replace('constructor(input: ColourTexture, exposure: Node<"float">)',"constructor(input: ColourTexture, side:number)")
+     .replace(/  }\s+override setup[\s\S]*?super\.setup\(builder\);/,"this.resize(side);\n  }\n  gain(exposure:TslNode):TslNode {")
+     .replace("this.#exposure.log2()","exposure.log2()")
+     .replace("const weight = (dx ? fx : fx.oneMinus()).mul","const wx=dx ? fx : fx.oneMinus(); const weight = wx.mul")
+     .replace(/  get gainNode[\s\S]*?renderer\.getDrawingBufferSize\(this\.#size\);/,"  private resize(side:number):void { this.#size.set(side,side);")
+     .replace(/    this\.#rendererState \?\?=[\s\S]*?override dispose/,"  }\n  update(draw:(m:NodeMaterial,t:RenderTarget)=>void):void {\n"+draws.join("\n")+"\n  }\n  dispose")
+     .replace(/Node<"\w+">/g,"TslNode")
+     .replace(/const inRange = logs[\s\S]*?;/,"const inRange = "+[..."xyzw"].map(c=>"logs."+c+".greaterThanEqual(LOG_MIN).and(logs."+c+".lessThanEqual(128))").join(".and(")+")));"));
+
+ }
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
  const environment=(name)=>source(`render/environment/${name}`).filter(s=>!ts.isImportDeclaration(s));
  const snapshot=environment("environmentSnapshot").map(s=>s.getText().replace("image: unknown;",'image: Texture["image"] | null;'));

@@ -160,6 +160,8 @@ All three Linux player tests passed, including an independent moving head bone, 
 
 **Shared kit support.** Native Rapier sensor pairs now feed the shared Area3D implementation. A moving capsule produced one entry and one exit. A seed-42 input fixture exercised the shared random stream, rounded geometry and functional state updates. The HDR test sampled a texture by screen coordinate with a frame-group uniform and read the expected float pixel. These fixtures do not establish parity for the real scenes.
 
+**Third full matrix at `b76932ff76`.** The Linux build visited all 38 entries. Seven linked (Arena Fighter, Farming, Minimal, Platform Fighter, Platformer, Rhythm and Stealth). Thirty-one still failed, including Starter and Stress Lab at the WebGPU renderer binding. These are diagnostic players only.
+
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
@@ -168,6 +170,8 @@ All three Linux player tests passed, including an independent moving head bone, 
 **Status:** IN PROGRESS
 **Files:** Runtime `spikes/scriptc/run.mjs`, desktop player and existing playtest scenarios.
 **Implementation:** Verify the running package identity, loaded modules and process tree through the final checkpoint. Compare replays and judge captures before timing each case.
+
+**Scriptw exposure probe.** A Linux offscreen test using the shared core histogram, temporal adaptation and six local passes measured +1 EV at 0.18 luminance. Doubling luminance to 0.36 produced the expected decay at 1/60 s and the expected local highlight gain. Five three-frame launches exited cleanly after releasing the engine context while the renderer is alive. This fixed-size probe does not qualify any kit, presentation, HUD or visual parity. Other requested post effects still block the full chain.
 
 **V8 control probes.** Built Platformer, Collectathon, Shooter and the lab with `env -u THREENATIVE_ENGINE_PLAYER pnpm build --target desktop`. Used local workspace links in disposable scaffolds and the lab copy because its old tarball paths were absent. Removed the unused procedural-animals dependency from the copy. The first three used the prebuilt player. Platformer reported a startup stall, Collectathon exceeded the p95 budget and both recorded console errors. Desktop declined Shooter’s visual assertion. A separate capture attempt timed out after 180 seconds. None counts as parity.
 

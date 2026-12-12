@@ -352,7 +352,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
         ),
       ...loop.statements
         .filter((s) => ["enterScene", "runGame"].includes(s.name?.text))
-        .map((s) => s.getText()),
+        .map((s) => s.getText().replace("let pixels = render(ctx.scene, ctx.camera);",
+          "let pixels = ctx.renderer.draw(ctx.scene, ctx.camera, render);")),
     ].join("\n"),
   );
   return { game: join(dest, "game.ts"), core, context };

@@ -6,8 +6,8 @@ import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
 const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
 const functions = "div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
-const swizzles = "rg zy x y z w xy xz yz xyz rgb r g b a";
+const methods = "subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const swizzles = "gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
 function wgslBindings(entry) {
@@ -272,7 +272,7 @@ export function If(condition:TslNode, body:()=>void):TslNode {
   body();
   return tslCall("If", 0, [condition, tslCall("scope:close", 0, [])]);
 }
-export function Loop(end:number, body:(index:{i:TslNode})=>void):TslNode {
+export function Loop(end:number | TslNode, body:(index:{i:TslNode})=>void):TslNode {
   const index = tslCall("Loop:index", 0, []);
   tslCall("scope:open", 0, []);
   body({i:index});

@@ -1,4 +1,26 @@
-import { type IWorldEnvironmentOptions, qualityPreset } from "@threenative/core";
+import { LocalExposureNode } from "./local.js";
+import { QuadMesh, NodeMaterial, type TslNode } from "three/webgpu";
+import { float, ivec2, texture, textureLoad, vec2 } from "three/tsl";
+import {
+  exposureTarget,
+  exposureBins,
+  exposureTiles,
+  reduceExposure,
+  histogramTiles,
+  histogramExposure,
+  adaptExposure,
+  exposureMeter,
+  exposureLuminance,
+  applyExposure,
+  validateExposureSettings,
+  exposureReductionSizes,
+} from "./exposure.js";
+import {
+  type IExposureSettings,
+  exposureSettings,
+  type IWorldEnvironmentOptions,
+  qualityPreset,
+} from "@threenative/core";
 import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
@@ -17,7 +39,7 @@ import {
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
-  type RenderTarget,
+  RenderTarget,
   type Vector3,
   Scene as World,
 } from "three";
@@ -199,10 +221,9 @@ export class WorldEnvironment {
     const preset = qualityPreset(
       o.renderChainTier === "low" ? "low" : o.renderChainTier === "medium" ? "medium" : "high",
     );
-    if (o.autoExposureEnabled ?? preset.autoExposureEnabled)
-      throw new Error("TN_NATIVE_POST_UNSUPPORTED autoExposure");
-    if (o.localExposureEnabled ?? preset.localExposureEnabled)
-      throw new Error("TN_NATIVE_POST_UNSUPPORTED localExposure");
+    const auto = o.autoExposureEnabled ?? preset.autoExposureEnabled;
+    const local = o.localExposureEnabled ?? preset.localExposureEnabled ?? false;
+    if (local && !auto) throw new Error("TN_NATIVE_POST_UNSUPPORTED localExposure");
     if (o.bloomEnabled ?? preset.bloomEnabled) throw new Error("TN_NATIVE_POST_UNSUPPORTED bloom");
     if (
       (o.vignetteAmount ?? preset.vignetteAmount ?? 0) > 0 ||
@@ -238,14 +259,28 @@ export class WorldEnvironment {
               : -1;
     const previous = renderer.raw.toneMapping;
     const exposure = renderer.raw.toneMappingExposure;
-    renderer.output(mapping, o.exposure ?? preset.exposure ?? 1);
-    console.info("TN_WORLD_ENVIRONMENT direct");
+    const fixed = o.exposure ?? preset.exposure ?? 1;
+    const meter = auto
+      ? new ExposurePass(playerSurfaceSize(), o.exposurePolicy ?? exposureSettings, fixed, local)
+      : undefined;
+    const previousMeter = renderer.meter;
+    renderer.output(mapping, meter ? 1 : fixed);
+    renderer.meter = meter;
+    console.info(meter ? "TN_WORLD_ENVIRONMENT autoExposure" : "TN_WORLD_ENVIRONMENT direct");
     let active = true;
     return {
-      stages: [] as string[],
+      stages: meter
+        ? local
+          ? ["autoExposure", "localExposure"]
+          : ["autoExposure"]
+        : ([] as string[]),
       dropped: [] as { name: string; reason: string }[],
       dispose: () => {
-        if (active) renderer.output(previous, exposure);
+        if (active) {
+          renderer.meter = previousMeter;
+          renderer.output(previous, exposure);
+          meter?.dispose();
+        }
         active = false;
       },
     };
@@ -281,7 +316,117 @@ export function lodPixelScale(camera: Camera, viewportHeight: number, depth: num
   return (viewportHeight * camera.zoom) / (2 * Math.tan((camera.fov * Math.PI) / 360) * depth);
 }
 
+// The headless surface and step are fixed. Build both history directions
+// once, so no draw samples its own output or needs a texture rebind.
+class ExposurePass {
+  readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceSize(), { type: FloatType });
+  readonly scene = new World();
+  private readonly quad = new QuadMesh(new NodeMaterial());
+  private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
+  private readonly adapt: NodeMaterial[] = [];
+  private readonly resolve: NodeMaterial[] = [];
+  private readonly history = [exposureTarget(), exposureTarget()];
+  private index = 0;
+  private material(node: TslNode): NodeMaterial {
+    const material = new NodeMaterial();
+    material.fragmentNode = node;
+    return material;
+  }
+  private pass(node: TslNode, w: number, h: number): TslNode {
+    const target = exposureTarget();
+    target.setSize(w, h);
+    this.passes.push({ material: this.material(node), target });
+    return texture(target.texture);
+  }
+  readonly local: LocalExposureNode | undefined;
+  constructor(side: number, policy: IExposureSettings, fixed: number, local: boolean) {
+    validateExposureSettings(policy);
+    if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
+      throw new Error("Invalid exposure");
+    const colour = texture(this.input.texture);
+    this.local = local ? new LocalExposureNode(colour, side) : undefined;
+    let source = colour;
+    let size = vec2(side, side);
+    let first = true;
+    for (const [w, h] of exposureReductionSizes(side, side).slice(0, 2)) {
+      const reduced = first
+        ? reduceExposure(source, size, exposureMeter)
+        : reduceExposure(source, size);
+      source = this.pass(reduced, w, h);
+      size = vec2(w, h);
+      first = false;
+    }
+    const tiles = this.pass(histogramTiles(source, size, policy), exposureBins, exposureTiles);
+    const histogram = this.pass(histogramExposure(tiles), exposureBins, 1);
+    for (let i = 0; i < 2; i++) {
+      const previous = texture(this.history[1 - i]!.texture);
+      const gain = adaptExposure(
+        histogram,
+        previous,
+        float(0),
+        float(Math.log2(policy.initialExposure)),
+        float(Math.min(1 / 60, policy.maxDelta)),
+        policy,
+        exposureLuminance,
+      );
+      this.adapt.push(this.material(gain));
+      const value = textureLoad(texture(this.history[i]!.texture), ivec2(0)).r.exp2();
+      const globalGain = policy.enabled ? value : float(fixed);
+      this.resolve.push(
+        this.material(
+          applyExposure(
+            colour,
+            this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain,
+          ),
+        ),
+      );
+    }
+    this.quad.material.dispose();
+    this.scene.add(this.quad.mesh);
+  }
+  get result(): RenderTarget {
+    return this.history[1 - this.index]!;
+  }
+  update(renderer: KitRenderer): void {
+    for (const pass of this.passes) {
+      this.quad.material = pass.material;
+      renderer.renderTarget(pass.target, this.quad.mesh, this.quad.camera);
+    }
+    this.quad.material = this.adapt[this.index]!;
+    renderer.renderTarget(this.history[this.index]!, this.quad.mesh, this.quad.camera);
+    this.local?.update((material, target) => {
+      this.quad.material = material;
+      renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+    });
+    this.quad.material = this.resolve[this.index]!;
+    this.scene.updateMatrixWorld();
+    this.index = 1 - this.index;
+  }
+  draw(renderer: KitRenderer, render: (world: World, camera: Camera) => number): number {
+    this.update(renderer);
+    return render(this.scene, this.quad.camera);
+  }
+  dispose(): void {
+    this.local?.dispose();
+    this.input.dispose();
+    for (const pass of this.passes) {
+      pass.target.dispose();
+      pass.material.dispose();
+    }
+    for (const target of this.history) target.dispose();
+    for (const m of this.resolve) m.dispose();
+    for (const m of this.adapt) m.dispose();
+    this.quad.mesh.geometry.dispose();
+  }
+}
 class KitRenderer {
+  meter: ExposurePass | undefined;
+  draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+    const meter = this.meter;
+    if (!meter) return render(scene, camera);
+    this.renderTarget(meter.input, scene, camera);
+    return meter.draw(this, render);
+  }
   // One fixed-size offscreen surface. There is no upscaling pass.
   temporalUpscale(): boolean {
     return false;

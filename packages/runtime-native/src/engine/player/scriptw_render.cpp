@@ -93,6 +93,9 @@ extern "C" uint32_t playerAdapter() try {
 }
 
 struct PlayerRenderer {
+    // Destroy graph textures while the renderer and its event queue are still live.
+    tn_context_t* owner = tn_context();
+    ~PlayerRenderer() { tn_context_destroy(owner, nullptr); }
     EventQueue events;
     Renderer renderer;
     RenderDatabase database;
@@ -122,7 +125,7 @@ static RenderTarget* targetOf(double id) {
 }
 
 static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
-    auto& [events, renderer, database] = playerRenderer();
+    auto& [owner, events, renderer, database] = playerRenderer();
     struct Capture {
         bool done = false;
         std::vector<uint8_t> pixels;
@@ -169,7 +172,7 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         return 0;
 
     const uint32_t size = playerSurfaceSize();
-    auto& [events, renderer, database] = playerRenderer();
+    auto& [owner, events, renderer, database] = playerRenderer();
     renderer.setSize(size, size);
     if (target) {
         const auto refused =
