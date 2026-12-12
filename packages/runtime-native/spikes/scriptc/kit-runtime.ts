@@ -275,27 +275,32 @@ class Game {
     this.ctx?.interpolation.clear();
   }
   private lastFlush = Number.NEGATIVE_INFINITY;
-  finishFrame(): void {
+  private processOcean(cadence: "fixed" | "render"): void {
     if (this.ctx) {
       for (const sea of [...this.ctx.oceans]) {
         if (sea.released || sea.parent === null) {
           this.ctx.oceans.delete(sea);
           sea.detach();
-        } else sea.process();
+        } else if (sea.processCadence === cadence) sea.process();
       }
+    }
+  }
+  hasWarmupNodes(): boolean {
+    const ctx = this.ctx;
+    return !!ctx && !!(ctx.oceans.size || ctx.cloths.size || ctx.particles.size);
+  }
+  afterTick(): void {
+    this.processOcean("fixed");
+    if (this.ctx) {
       for (const cloth of [...this.ctx.cloths]) {
         if (cloth.released || cloth.parent === null) {
           this.ctx.cloths.delete(cloth);
           cloth.detach();
         } else cloth.process();
       }
-      for (const emitter of [...this.ctx.particles]) {
-        if (emitter.released || emitter.parent === null) {
-          this.ctx.particles.delete(emitter);
-          emitter.detach();
-        } else emitter.process(this.ctx.camera, this.ctx.simulatedTime);
-      }
     }
+  }
+  finishFrame(): void {
     this.ctx?.renderer.syncShadows();
     const now = this.ctx?.frameTime ?? 0;
     if (now - this.lastFlush >= (this.config.stateFlushMs ?? 0)) {
@@ -306,6 +311,15 @@ class Game {
       for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
   }
   beforeRender(): void {
+    this.processOcean("render");
+    if (this.ctx) {
+      for (const emitter of [...this.ctx.particles]) {
+        if (emitter.released || emitter.parent === null) {
+          this.ctx.particles.delete(emitter);
+          emitter.detach();
+        } else emitter.process(this.ctx.camera, this.ctx.simulatedTime);
+      }
+    }
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
   }

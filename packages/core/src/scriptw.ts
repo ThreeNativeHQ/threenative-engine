@@ -387,11 +387,13 @@ export class ICtx {
   simulatedTime = 0;
   alpha = 1;
   fps = 0;
-  tick(): void {
+  beginDraw(): void {
     const previous = this.time;
     this.time = playerClock();
     if (previous > 0 && this.time > previous)
       this.fps += (1 / (this.time - previous) - this.fps) * 0.1;
+  }
+  tick(): void {
     this.input.tick();
   }
   next = "";

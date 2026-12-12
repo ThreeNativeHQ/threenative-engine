@@ -13,6 +13,8 @@ interface IGame {
   physics: PhysicsPlugin;
   paused?: boolean;
   state?: { flush?(): void; getPublishedState(): object };
+  hasWarmupNodes?: () => boolean;
+  afterTick?: () => void;
   finishFrame?: () => void;
   beforeRender?: () => void;
   clearEntities?: () => void;
@@ -33,7 +35,7 @@ async function enterScene(
   current: Scene | null,
   phase: IAfterPhysicsPhase,
   // A redirect's destination: V8's settle steps its physics and runs no scene frame.
-  held: { scene: Scene | null },
+  held: { scene: Scene | null; warming: boolean },
   settling = false,
 ): Promise<Scene> {
   let active = current;
@@ -68,6 +70,9 @@ async function enterScene(
       return active;
     }
     active.frame = active.enter(ctx);
+    // Game.#enterTransitionScene clears sceneEntered while compute pipelines warm.
+    // The registered afterPhysics hooks run throughout this hold, including on a counted settle.
+    held.warming = transitions > 1 && (game.hasWarmupNodes?.() ?? false);
     if (!ctx.next) ctx.sceneLoad.progress = 1;
   }
   if (active === null) throw new Error("TN_PLAYER_START");
@@ -164,10 +169,11 @@ export async function runGame(
   let banked = 0;
   let lastClock = -1;
   let active: Scene | null = null;
-  const held: { scene: Scene | null } = { scene: null };
+  const held: { scene: Scene | null; warming: boolean } = { scene: null, warming: false };
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
+    if (settle === 0) ctx.beginDraw();
     if (settle === 0 || active === null)
       active = await enterScene(game, ctx, active, phase, held, settle > 0 && !counted);
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
@@ -257,7 +263,8 @@ export async function runGame(
         if (ctx.next) break;
         if (!game.paused) {
           // Core runs neither frame nor update before enter, only the physics step.
-          if (active !== held.scene) {
+          const entered = active !== held.scene && !(settle > 0 && held.warming);
+          if (entered) {
             if (active.frame !== undefined) active.frame(ctx, dt);
             else active.update(ctx, dt);
           }
@@ -265,6 +272,7 @@ export async function runGame(
           game.physics?.update(dt);
           if (ctx.next) break;
           phase.run(dt);
+          if (!ctx.next && entered) game.afterTick?.();
         }
       }
       if (settle > 0) {

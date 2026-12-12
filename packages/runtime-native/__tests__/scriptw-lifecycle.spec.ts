@@ -9,10 +9,16 @@ async function play(
   maxSteps = 5,
   restart = false,
   counted = false,
+  warmup = false,
 ) {
   const events: string[] = [];
   const alphas: number[] = [];
+  let computeTicks = 0;
+  let draws = 0;
   const ctx = {
+    beginDraw() {
+      draws++;
+    },
     next: "",
     sceneLoad: { progress: 0 },
     input: { waitingForState: false },
@@ -53,6 +59,10 @@ async function play(
     },
   });
   const game = {
+    hasWarmupNodes: () => warmup,
+    afterTick() {
+      computeTicks++;
+    },
     config: { maxSteps },
     start: redirect ? "boot" : "play",
     scenes: [scene("boot"), scene("play")],
@@ -100,7 +110,7 @@ async function play(
     ...Object.values(host),
   );
   await run(game, fixed ? 1 : 2, () => 1);
-  return { events, alphas };
+  return { events, alphas, computeTicks, draws };
 }
 
 it("loads a redirect before settling physics and enters it after settle", async () => {
@@ -141,4 +151,22 @@ it("settles an attached counted playtest after describe has observed destination
     "phase",
   ]);
   expect(events.filter((e) => e === "update play")).toHaveLength(61);
+});
+
+it("steps cloth on every solved tick and samples FPS only for draws", async () => {
+  const fixed = await play(true);
+  expect(fixed.computeTicks).toBe(61);
+  expect(fixed.draws).toBe(1);
+  const live = await play(false, false, 2);
+  expect(live.computeTicks).toBe(2);
+  expect(live.draws).toBe(2);
+});
+
+it("settles an entered redirect's physics while its compute warmup holds gameplay", async () => {
+  const { events, computeTicks } = await play(true, true, 5, false, true, true);
+  expect(events.slice(0, 4)).toEqual(["load boot", "enter boot", "load play", "enter play"]);
+  expect(events.slice(4, 124)).toEqual(Array(60).fill(["physics", "phase"]).flat());
+  expect(events.filter((e) => e === "update play")).toHaveLength(1);
+  expect(computeTicks).toBe(1);
+  expect((await play(true, false, 5, false, true, true)).computeTicks).toBe(61);
 });
