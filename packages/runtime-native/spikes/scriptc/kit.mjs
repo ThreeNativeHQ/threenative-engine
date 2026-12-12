@@ -93,7 +93,7 @@ function assetBuilders(entry, packages) {
   let layouts;
   const builders = new Map();
   function specialize(file, edits) {
-    if (!/\b(memo|range|pick|performance|toArray|Vector2|Vector3|implements|interface|InstancedBatch|Fn|state|position|order|Order)\b/.test(file.text)) return;
+    if (!/\b(memo|range|pick|performance|toArray|Vector2|Vector3|implements|interface|InstancedBatch|Fn|Matrix4|Path|entries|state|position|order|Order)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
       strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -211,6 +211,30 @@ function assetBuilders(entry, packages) {
           [node.arguments[1].getStart(),node.arguments[1].getStart(),"y:"],
           [node.arguments[2].getStart(),node.arguments[2].getStart(),"z:"],
           [node.end-1,node.end,"}"]);
+      }
+      // A Shape already is a Path. Retain its receiver when methods return this.
+      if(ts.isUnionTypeNode(node) && ts.isParameter(node.parent) &&
+         node.types.length===2 && node.types.map(t=>t.getText()).sort().join("|")==="Path|Shape" &&
+         node.types.every(t=>checker.getTypeAtLocation(t).symbol?.declarations?.some(d=>
+           d.getSourceFile().fileName.includes("/@types/three/"))))
+        edits.push([node.getStart(),node.end,"Path"]);
+      // Empty array callbacks lose their contextual element type in Scriptw.
+      if(ts.isVariableDeclaration(node) && node.type && ts.isArrayTypeNode(node.type) &&
+         ts.isArrayTypeNode(node.type.elementType) && node.initializer && ts.isCallExpression(node.initializer) &&
+         ts.isPropertyAccessExpression(node.initializer.expression) && node.initializer.expression.name.text==="map") {
+        const callback=node.initializer.arguments[0];
+        if(callback && ts.isArrowFunction(callback) && !callback.type && !callback.parameters.length &&
+           ts.isArrayLiteralExpression(callback.body) && !callback.body.elements.length)
+          edits.push([callback.equalsGreaterThanToken.getStart(),callback.equalsGreaterThanToken.getStart(),": "+node.type.elementType.getText()+" "]);
+      }
+      // Explicit entry tuples already provide a concrete layout for a string table.
+      if(ts.isAsExpression(node) && ts.isCallExpression(node.expression) &&
+         node.expression.expression.getText()==="Object.entries" && ts.isArrayTypeNode(node.type) &&
+         ts.isTupleTypeNode(node.type.elementType) && node.type.elementType.elements.length===2 &&
+         node.type.elementType.elements[1].kind===ts.SyntaxKind.NumberKeyword) {
+        const table=node.expression.arguments[0];
+        if(table && checker.typeToString(checker.getTypeAtLocation(table),node).startsWith("Readonly<Record<"))
+          edits.push([table.end,table.end," as Record<string,number>"]);
       }
       // A Pick of InputMap still needs the live receiver for each action.
       if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Pick" &&
@@ -618,6 +642,8 @@ function physicsAlias(game, name) {
 
 export function nativeKit(out, entry, packages, lifecycle) {
   const game = parse(resolve(entry));
+  const postPath = join(dirname(entry), "render/postprocessing.ts");
+  const adaptiveTier = existsSync(postPath) && readFileSync(postPath,"utf8").includes("get tier(): QualityTier");
   const call = game.statements
     .filter(ts.isVariableStatement)
     .flatMap((s) => s.declarationList.declarations)
@@ -712,7 +738,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
       code='import type {Audio,AudioBuffer} from "player-audio";\n'+edit(code,imports);
     }
     if(/\.(?:after|tween)\s*\(/u.test(code))timers=true;
-    writeFileSync(target,lowerSnow(file,stagePost(file,code)));
+    writeFileSync(target,lowerSnow(file,stagePost(file,code,adaptiveTier)));
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
       if(path==="@threenative/core/spells") spells=true;
@@ -866,15 +892,16 @@ export class NativePicker {
           "class Scene { static readonly initialState: GameState | undefined = undefined;",
         ),
       ...loop.statements
-        .filter((s) => ["enterScene", "runGame", "playerPresent"].includes(s.name?.text))
+        .filter((s) => ["enterScene", "runGame", "playerPresent", "playerLaunchOption", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
+          .replace("checkpoint++;", "captureScene(ctx,active.name,frame); checkpoint++;")
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
           // Startup audio callbacks must run before a short headless loop can tear the scene down.
           .replace("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
           .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
-          .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame);","tslUpdateReferences(ctx.camera,ctx.scene,frame,ctx.renderer.quadRenderer);")
+          .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);","tslUpdateReferences(ctx.camera,ctx.scene,frame+waited,ctx.renderer.quadRenderer);")
           .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")
           // Headless frames land on the solved tick, with no fractional remainder.
           .replace("let pixels = render(ctx.scene, ctx.camera);",

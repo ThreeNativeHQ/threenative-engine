@@ -34,6 +34,7 @@ export function buildHost(out, entry) {
       fn("playerClock", [], "f64"),
       fn("playerNumericOption",["bytes"],"f64"),
       fn("playerDebugFlag", ["bytes"], "i32"),
+      fn("playerLaunchOption", ["u32", "mutable-bytes"], "i32"),
       fn("playerInput", ["mutable-bytes"], "i32"),
       fn("playerLoad", ["bytes"], "pointer"),
       fn("playerPoll", ["pointer"], "i32"),

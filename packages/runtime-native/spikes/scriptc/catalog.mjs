@@ -174,20 +174,50 @@ export function stageMeshTraversal(gen) {
   for (const [name, guard] of [
     ["course", "if (!(object instanceof Mesh)) return;\n    const geometry = object.geometry as BufferGeometry;"],
     ["touch-controls", "if (child instanceof Mesh) child.geometry.dispose();"],
+    ["../level/Course", "if (!(object instanceof Mesh) || !object.castShadow"],
   ]) {
     const path = join(gen, "../kit/src/render/", name + ".ts");
     if (!existsSync(path)) continue;
     const scene = readFileSync(path,"utf8");
     if (!scene.includes(guard)) continue;
     const shared = guard.replace("instanceof Mesh", "instanceof MeshBase").replace(".geometry", ".meshGeometry");
-    const result = scene.replace(guard, shared);
+    const result = scene.replace(guard, shared).replaceAll("object instanceof Mesh)", "object instanceof MeshBase)");
     writeFileSync(path, 'import { MeshBase } from "three";\n' + result);
   }
+}
+
+// Optional feature probes on Three classes need their actual native getters.
+// Only read a field on classes exposing that accessor. The public catalog
+// check still rejects construction with unbound material parameters.
+function stageMaterialProbes(gen) {
+  const file=join(gen,"../kit/src/render/decals.ts");
+  if(!existsSync(file)) return;
+  const scene=readFileSync(file,"utf8");
+  if(!scene.includes("isBatchedMesh?") && !scene.includes("isShaderMaterial?"))return;
+  const bindings=readFileSync(join(gen,"bindings.ts"),"utf8");
+  const materials=[...bindings.matchAll(/^export class (\w*Material) extends \w+ \{([\s\S]*?)^\}/gm)];
+  if(!materials.length)throw new Error("TN_PLAYER_MATERIAL_CLASSES");
+  const imports=new Set();
+  const named=(type)=>{imports.add(type);return "Scriptw"+type;};
+  function field(receiver,name){
+    let value="undefined";
+    for (const [,type,body] of materials) if(body.includes("get "+name+"()"))
+      value=receiver+" instanceof "+named(type)+" ? "+receiver+"."+name+" : "+value;
+    return value;
+  }
+  const lowered=scene
+    .replace(/(\w+) as Mesh & \{\s*isSkinnedMesh\?: boolean;\s*isInstancedMesh\?: boolean;\s*isBatchedMesh\?: boolean;\s*\}/g,
+      (_,m)=>`{isSkinnedMesh:${m}.isSkinnedMesh,isInstancedMesh:${m}.isInstancedMesh,isBatchedMesh:${m} instanceof ${named("BatchedMesh")}}`)
+    .replace(/(\w+) as typeof \1 & \{\s*isShaderMaterial\?: boolean;\s*displacementMap\?: Texture \| null;\s*positionNode\?: unknown;\s*vertexNode\?: unknown;\s*transmission\?: number;\s*\}/g,
+      (_,m)=>`{isShaderMaterial:${m}.type==="ShaderMaterial"||${m}.type==="RawShaderMaterial",
+        ${["displacementMap","positionNode","vertexNode","transmission"].map(name=>name+":"+field(m,name)).join(",")}}`);
+  if(lowered!==scene)writeFileSync(file,'import {'+[...imports].map(t=>t+" as Scriptw"+t).join(",")+'} from "three";\n'+lowered);
 }
 
 // scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
 // and expose the record and material-array overloads on the generated consumer.
 export function stageKitMeshes(gen) {
+  stageMaterialProbes(gen);
   // Validate the public Three API first. Only generated bindings expose MeshBase.
   stageMeshTraversal(gen);
   const extras = join(gen,"../extras.ts");
@@ -212,7 +242,12 @@ export function stageKitMeshes(gen) {
   if (existsSync(assignments)) {
     const scene = readFileSync(assignments, "utf8");
     if (scene.includes("function createMaterialAssignments(")) {
-      writeFileSync(assignments, scene
+      // Structural views of Material would read a copied field. Preserve its
+      // concrete native node getter behind the existing type guard.
+      const guard=/\(material as \{ isMeshStandardNodeMaterial\?: boolean \}\)\.isMeshStandardNodeMaterial === true &&\s+\(material as \{ emissiveNode\?: unknown \}\)\.emissiveNode === null/;
+      const concrete=guard.test(scene) ? 'import {MeshStandardNodeMaterial as ScriptwStandardNodeMaterial} from "three/webgpu";\n'+
+        scene.replace(guard,"material instanceof ScriptwStandardNodeMaterial && material.emissiveNode === null") : scene;
+      writeFileSync(assignments, concrete
         .replace("Material, Mesh, MeshStandardMaterial", "Material, MeshBase as Mesh, MeshStandardMaterial")
         .replaceAll('Mesh["material"]', 'Mesh["meshMaterial"]')
         .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));

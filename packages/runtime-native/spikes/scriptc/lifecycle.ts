@@ -11,6 +11,7 @@ interface IGame {
   scenes: Scene[];
   physics: PhysicsPlugin;
   paused?: boolean;
+  state?: { getPublishedState(): object };
   finishFrame?: () => void;
   clearEntities?: () => void;
 }
@@ -54,11 +55,70 @@ async function enterScene(
   return active;
 }
 declare function playerPresent(): number;
+declare function playerClock(): number;
+declare function playerLaunchOption(which: number, out: Uint8Array): number;
+function launchText(which: number, error: string): string {
+  const n = playerLaunchOption(which, new Uint8Array(0));
+  if (n === 0) return "";
+  if (n < 0) throw new Error(error);
+  const bytes = new Uint8Array(n);
+  if (playerLaunchOption(which, bytes) !== n) throw new Error(error);
+  return new TextDecoder().decode(bytes);
+}
+// Launch settings use positive, one-based frame numbers. Missing means use the compiled default.
+function launchTicks(which: number): number[] {
+  const error =
+    which === 0 ? "TN_PLAYER_FRAMES" : which === 1 ? "TN_PLAYER_CHECKPOINTS" : "TN_PLAYER_WARMUP";
+  const option = launchText(which, error);
+  if (!option) return [];
+  const ticks: number[] = [];
+  let previous = 0;
+  for (const text of option.split(",")) {
+    const tick = Number(text);
+    if (!Number.isInteger(tick) || tick <= previous || tick > 2147483647 || String(tick) !== text)
+      throw new Error(error);
+    ticks.push(tick);
+    previous = tick;
+  }
+  return ticks;
+}
+function launchWait(warmup: number) {
+  const option = launchText(3, "TN_PLAYER_WAIT_STATE");
+  if (!option) return undefined;
+  const fields = option.split(":");
+  const path = fields[0] as string;
+  const value = fields[1] as string;
+  const timeout = Number(fields[2]);
+  if (
+    !warmup ||
+    fields.length !== 3 ||
+    !path ||
+    !value ||
+    !Number.isInteger(timeout) ||
+    timeout < 1 ||
+    timeout > 300000
+  )
+    throw new Error("TN_PLAYER_WAIT_STATE");
+  return { path, value, timeout };
+}
 export async function runGame(
   game: IGame,
-  frames: number,
+  defaultFrames: number,
   render: (world: World, camera: Camera) => number,
 ): Promise<void> {
+  const requested = launchTicks(0);
+  if (requested.length > 1) throw new Error("TN_PLAYER_FRAMES");
+  const frames = requested.length ? (requested[0] as number) : defaultFrames;
+  const draws = launchTicks(2);
+  const warmup = draws.length ? (draws[0] as number) : 0;
+  if (draws.length > 1 || warmup >= frames) throw new Error("TN_PLAYER_WARMUP");
+  const wait = launchWait(warmup);
+  let waiting = wait !== undefined;
+  let waited = 0;
+  let waitStart = 0;
+  const checkpoints = launchTicks(1);
+  for (const tick of checkpoints) if (tick > frames) throw new Error("TN_PLAYER_CHECKPOINTS");
+  let checkpoint = 0;
   const phase = createAfterPhysicsPhase();
   const ctx = createContext(game, phase);
   const dt = 1 / 60;
@@ -66,17 +126,32 @@ export async function runGame(
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     active = await enterScene(game, ctx, active, phase);
-    ctx.tick();
-    if (!game.paused) {
-      if (active.frame !== undefined) active.frame(ctx, dt);
-      else active.update(ctx, dt);
-      game.physics?.update(dt);
-      phase.run(dt);
+    // Match desktop deviceRunner warmup. Present the scene without spending simulation ticks.
+    if (frame > warmup) {
+      if (waiting && wait !== undefined) {
+        const now = playerClock();
+        if (!waited) waitStart = now;
+        const state = game.state?.getPublishedState() as Record<string, unknown> | undefined;
+        if (state === undefined) throw new Error("TN_PLAYER_WAIT_STATE");
+        if ((now - waitStart) * 1000 > wait.timeout) throw new Error("TN_PLAYER_WAIT_TIMEOUT");
+        if (state[wait.path] === wait.value) {
+          waiting = false;
+          console.log(`TN_PLAYER_WAIT_READY ${JSON.stringify({ waited, state })}`);
+        }
+      }
+      ctx.input.waitingForState = waiting;
+      ctx.tick();
+      if (!game.paused) {
+        if (active.frame !== undefined) active.frame(ctx, dt);
+        else active.update(ctx, dt);
+        game.physics?.update(dt);
+        phase.run(dt);
+      }
     }
     active.render(ctx);
-    game.finishFrame?.();
+    if (frame > warmup) game.finishFrame?.();
     ctx.scene.updateMatrixWorld();
-    tslUpdateReferences(ctx.camera, ctx.scene, frame);
+    tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);
     let pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     const layer = ctx.canvasLayer;
@@ -94,6 +169,18 @@ export async function runGame(
       await ctx.startup.whenFrameworkReady();
       if (ctx.startup.phase === "ready") await ctx.startup.whenReady();
     }
+    if (waiting && frame > warmup) {
+      // Poll after one neutral simulation tick without consuming a planned frame.
+      waited++;
+      frame--;
+      continue;
+    }
+    if (checkpoint < checkpoints.length && checkpoints[checkpoint] === frame) {
+      const state = game.state?.getPublishedState();
+      if (state === undefined) throw new Error("TN_PLAYER_CHECKPOINT_STATE");
+      console.log(`TN_PLAYER_CHECKPOINT ${JSON.stringify({ frame, state })}`);
+      checkpoint++;
+    }
     if (presented === 2) {
       if (frame === frames) console.log(`frame ${frame} presented`);
     } else console.log(`frame ${frame} pixels ${pixels}`);
@@ -107,4 +194,5 @@ export async function runGame(
   }
   game.physics?.dispose();
   tslRelease();
+  if (checkpoint !== checkpoints.length) throw new Error("TN_PLAYER_CHECKPOINT_MISSING");
 }

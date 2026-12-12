@@ -5,6 +5,7 @@ import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, r
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
+import ts from "typescript";
 import {tsImport} from "tsx/esm/api";
 
 function linkEntries(source, destination) {
@@ -52,10 +53,18 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       mkdirSync(modules);
       linkEntries(existsSync(installed) ? installed : workspace,modules);
       const sheet=join(work,"src/style.css");
-      // Game and renderer comments can contain Tailwind tokens such as 'table'.
+      // Tailwind scans comments too. Give it a comment-free copy of the UI
+      // without changing the code Vite builds or the incoming project.
+      const dir=join(work,"src/ui");
+      const printer=ts.createPrinter({removeComments:true});
+      const candidates=readdirSync(dir,{recursive:true}).filter(name=>/\.tsx?$/u.test(name)).map(name=>{
+        const file=join(dir,name);
+        return printer.printFile(ts.createSourceFile(file,readFileSync(file,"utf8"),ts.ScriptTarget.Latest));
+      });
+      writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
       const style=readFileSync(sheet,"utf8")
         .replace('@import "tailwindcss";','@import "tailwindcss" source(none);')
-        .replace('@source "./";','@source "./ui";');
+        .replace('@source "./";','@source "./ui-classes.txt";');
       writeFileSync(sheet,style);
       const ui=await buildUi(work,{ui:{renderer:"native-css"}});
       const styles=join(work,"ui-css");

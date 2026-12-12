@@ -39,11 +39,24 @@ export function stageSceneExtras(file,edits) {
     const end=file.text.indexOf("return environment;",start);
     if(start>=0 && end>=0)edits.push([start,end+"return environment;".length,"return sky;"]);
   }
-  // Map keys must retain native Material identity through narrowing.
+  // Scriptw does not implement JS prototype replacement. Reject overrides
+  // before resolving the default shader-hook identity checks statically.
+  if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text)) {
+    const check=/\b\w+\.(onBeforeCompile|customProgramCacheKey) !== Material\.prototype\.\1\b/g;
+    if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text.replace(check,"")))
+      throw new Error("TN_SCRIPTW_CUSTOM_MATERIAL_HOOK "+file.fileName);
+    for(const m of file.text.matchAll(check)) edits.push([m.index,m.index+m[0].length,"false"]);
+  }
+  // Keep class identity through record iteration. Only named material
+  // members belong in the palette map, which also has factory functions.
   if(file.text.includes("byMaterial.set(value as Material,")){
-    swap('import type { Material, Mesh, Object3D } from "three";','import { Material, type Mesh, type Object3D } from "three";');
-    swap('typeof value === "object" &&\n      value !== null &&\n      (value as { isMaterial?: boolean }).isMaterial === true', 'value instanceof Material');
-    swap("byMaterial.set(value as Material,", "byMaterial.set(value,");
+    const palette=file.statements.flatMap(s=>s.declarationList?.declarations??[]).find(d=>d.name.getText()==="PALETTE_SURFACES")?.initializer;
+    if(!palette || !ts.isObjectLiteralExpression(palette)) throw new Error("TN_SCRIPTW_PALETTE");
+    const start=file.text.indexOf("const members = palette as Record");
+    const end=file.text.indexOf("for (const mesh of meshes)",start);
+    if(start<0 || end<0)throw new Error("TN_SCRIPTW_PALETTE_LAYOUT");
+    swap("palette: object",'palette: import("./render/townMaterials.js").TownMaterials');
+    edits.push([start,end,palette.properties.map(p=>`byMaterial.set(palette.${p.name.getText()},PALETTE_SURFACES["${p.name.getText()}"]);`).join("\n")]);
   }
   // Optional access still indexes a non-nullable Scriptw record. Ask the
   // native geometry whether the attribute exists before fetching it.
@@ -177,7 +190,6 @@ export function stageSceneExtras(file,edits) {
   if(file.fileName.endsWith("/render/foliage.ts")){
     swap("readonly drawn: number;","drawn(): number;");
     swap("get drawn()","drawn()");
-    swap("PETALS.map(() => [])","PETALS.map((): Placement[] => [])");
   }
   if(file.fileName.endsWith("/render/castle.ts"))
     swap("...(sails.children as Mesh[])","...sails.children.map(child=>child as Mesh)");

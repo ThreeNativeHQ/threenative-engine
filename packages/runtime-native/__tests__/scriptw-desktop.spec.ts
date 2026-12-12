@@ -15,7 +15,7 @@ import { createProject, discoverTemplateNames } from "../../create-threenative/s
 // @ts-expect-error The spike generator has no declarations.
 import { stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
 // @ts-expect-error The spike generator has no declarations.
-import { desktopCases, desktopMode } from "../spikes/scriptc/desktop.mjs";
+import { compileFailure, desktopCases, desktopMode } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
 
@@ -174,6 +174,7 @@ it.runIf(process.platform === "linux")(
     try {
       const target = join(out, "portal-puzzle");
       await createProject({ target, template: "portal-puzzle", install: false });
+      writeFileSync(join(target, "src/ui/Hud.tsx"), "// A table of scores\n", { flag: "a" });
       const entry = join(target, "src/game.ts");
       const modified = statSync(target).mtimeMs;
       const style = readFileSync(join(target, "src/style.css"), "utf8");
@@ -197,3 +198,51 @@ it.runIf(process.platform === "linux")(
   },
   30000,
 );
+
+it("reports the compiler error even when the host logged startup first", () => {
+  expect(compileFailure(["TN_ENGINE_CATALOG: off", "Error: TN_CSS_UI_UNSUPPORTED_CSS"], 1)).toBe(
+    "Error: TN_CSS_UI_UNSUPPORTED_CSS",
+  );
+  expect(compileFailure(["TN_HUD_UNSUPPORTED input"], 1)).toBe("TN_HUD_UNSUPPORTED input");
+  expect(compileFailure([], 2)).toBe("compiler exit 2");
+});
+
+it("keeps fixed postprocessing tiers as data when specializing scenes", () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-tier-"));
+  try {
+    const kit = nativeKit(
+      out,
+      resolve("packages/create-threenative/templates/car-combat/src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    expect(
+      readFileSync(join(kit.game, "../scenes/Play.ts"), "utf8").includes("this.#post.tier,"),
+    ).toBe(true);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 30000);
+
+it("specializes empty placement arrays once and traverses every native mesh", async () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-placements-"));
+  try {
+    const target = join(out, "collectathon");
+    await createProject({ target, template: "collectathon", install: false });
+    const collector = nativeKit(
+      out,
+      join(target, "src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    stageMeshTraversal(join(out, "gen"));
+    expect(readFileSync(join(collector.game, "../level/Course.ts"), "utf8")).toContain(
+      "object instanceof MeshBase",
+    );
+    expect(readFileSync(join(collector.game, "../render/foliage.ts"), "utf8")).toMatch(
+      /PETALS\.map\(\(\)\s*:\s*Placement\[\] => \[\]\);/u,
+    );
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 30000);

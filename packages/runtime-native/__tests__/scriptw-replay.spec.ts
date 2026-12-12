@@ -1,0 +1,87 @@
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { discoverTemplateNames } from "../../create-threenative/src/index.js";
+// @ts-expect-error The spike has no declarations.
+import { loadReplay, planReplay } from "../spikes/scriptc/replay.mjs";
+
+const load = (kit: string) => loadReplay(join("packages/create-threenative/templates", kit), kit);
+
+it.each([
+  ["platformer", "ArrowRight"],
+  ["collectathon", "KeyW"],
+])("schedules %s draws separately from simulation ticks", async (kit, key) => {
+  const { scenario, frames, checkpoints, env } = await load(kit);
+  expect(env.TN_SCRIPTW_WINDOW).toBe("1920x1080");
+  expect(env.TN_PLAYER_WARMUP).toBe("60");
+  expect(frames).toBe(721);
+  expect(env.TN_PLAYER_FRAMES).toBe("721");
+  expect(env.TN_PLAYER_CHECKPOINTS).toBe("60,120,721");
+  expect(checkpoints).toMatchObject([
+    { tick: 0, frame: 60 },
+    { tick: 60, frame: 120 },
+    { tick: 661, frame: 721 },
+  ]);
+  const keys = env.TN_PLAYER_KEYS.split(";");
+  expect(keys.slice(0, 60)).toEqual(Array(60).fill(key));
+  expect(keys.slice(60)).toEqual(Array(601).fill(""));
+  expect(scenario.assert.performance.maxDrawCalls).toBe(600);
+  expect(scenario.assert.renderChain.perAdapter.software.tier).toBe("low");
+  expect(scenario.clock).toBe("wall-clock");
+});
+
+it("keeps the desktop runner's additive string presses, replacement chords and key-up tick", async () => {
+  const { scenario } = await load("minimal");
+  const plan = planReplay({
+    ...scenario,
+    warmupFrames: 0,
+    steps: [
+      { kind: "input", press: "KeyW", holdTicks: 1, release: false },
+      { kind: "input", press: "ShiftLeft", holdTicks: 1, release: true },
+      { kind: "wait", waitTicks: 1, release: true },
+      { kind: "input", press: ["KeyD"], holdTicks: 1, release: false },
+      { kind: "input", press: [], holdTicks: 1, release: true },
+    ],
+  });
+  expect(plan.env.TN_PLAYER_KEYS).toBe("KeyW;KeyW,ShiftLeft;KeyW;KeyW;KeyD;");
+  expect(plan.env.TN_PLAYER_CHECKPOINTS).toBe("1,2,4,5,6");
+  expect(plan.env.TN_PLAYER_WARMUP).toBeUndefined();
+  for (const step of [
+    { press: "KeyW;KeyS" },
+    { pointerPosition: { x: 0, y: 0 } },
+    { gamepad: { buttons: [0] } },
+  ]) {
+    expect(() =>
+      planReplay({ ...scenario, steps: [{ kind: "input", holdTicks: 1, release: true, ...step }] }),
+    ).toThrow(/TN_REPLAY_UNSUPPORTED/);
+  }
+});
+
+it("preserves original labels and checks for every supported PRD-976 kit", async () => {
+  for (const kit of discoverTemplateNames()) {
+    const { scenario, env, checkpoints, frames, wait } = await load(kit);
+    expect(Object.keys(scenario.assert).length, kit).toBeGreaterThan(0);
+    expect(
+      checkpoints.slice(1).map((c: { label?: string }) => c.label),
+      kit,
+    ).toEqual(scenario.steps.slice(wait ? 1 : 0).map((s: { label?: string }) => s.label));
+    expect(env.TN_PLAYER_KEYS.split(";").length + scenario.warmupFrames, kit).toBe(frames);
+    expect(checkpoints.at(-1).frame, kit).toBe(frames);
+  }
+});
+
+it("waits for the first live state without assigning a guessed number of neutral ticks", async () => {
+  const { scenario, env, wait } = await load("arena-fighter");
+  expect(wait.label).toBe("fight");
+  expect(env.TN_PLAYER_WAIT_STATE).toBe("roundPhase:fight:15000");
+  expect(env.TN_PLAYER_KEYS.split(";")[0]).toBe("ArrowRight");
+  const steps = scenario.steps.slice(1);
+  expect(() => planReplay({ ...scenario, steps: [...steps, wait] })).toThrow(
+    /TN_REPLAY_UNSUPPORTED.*waitForResource/,
+  );
+  expect(() =>
+    planReplay({
+      ...scenario,
+      steps: [{ ...wait, waitForResource: { id: "hud", path: "loaded", equals: true } }, ...steps],
+    }),
+  ).toThrow(/TN_REPLAY_UNSUPPORTED.*waitForResource/);
+});

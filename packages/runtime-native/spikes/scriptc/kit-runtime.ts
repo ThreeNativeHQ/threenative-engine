@@ -26,7 +26,7 @@ import {
   HalfFloatType,
   type Material,
   type Mesh,
-  type Object3D,
+  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
@@ -200,7 +200,7 @@ class State {
   }
 }
 class IntentChannel {
-  readonly connected = false;
+  connected = false;
   private listeners: ((name: string, payload?: unknown) => void)[] = [];
   onIntent(listener: (name: string, payload?: unknown) => void): void {
     this.listeners.push(listener);
@@ -1106,7 +1106,35 @@ class KitContext extends BaseContext {
   }
 }
 
+function captureScene(ctx: KitContext, scene: string, frame: number): void {
+  let nodes = 0;
+  ctx.scene.traverse(() => {
+    nodes++;
+  });
+  const camera = ctx.camera;
+  const position = camera.position.toArray();
+  const q = camera.quaternion;
+  const rotation = [q.x, q.y, q.z, q.w];
+  const entities = ctx.entities.snapshot();
+  const poses = ctx.entities.poses();
+  console.log(
+    `TN_PLAYER_SCENE_CHECKPOINT ${JSON.stringify({ frame, scene, nodes, camera: { position, rotation }, entities, poses })}`,
+  );
+}
+
 class Registry {
+  // Entity methods are erased when Scriptw reads through object. Sample the actual
+  // scene node as well as the normal registry snapshot, without assuming a pose.
+  poses() {
+    const result: Record<string, { position: number[]; rotation: number[] }> = {};
+    for (const [name, entity] of this.named) {
+      const mesh = (entity as { mesh?: Object3D }).mesh;
+      if (!(mesh instanceof Object3D)) continue;
+      const q = mesh.quaternion;
+      result[name] = { position: mesh.position.toArray(), rotation: [q.x, q.y, q.z, q.w] };
+    }
+    return result;
+  }
   snapshot() {
     return snapshotEntities(this.named);
   }

@@ -31,7 +31,7 @@ export function stageStress(out, core, source){
  .replace(/const samples = \(globalThis as .*?;(?=\n)/,"const samples:number[][]=[];"));
  rewrite(core,s=>`${s.replace('import("./kit/src/render/adaptiveQuality.js").IQualityWindow','IFrameBudgetWindow').replace("readonly gpuClass?: { class: string };","readonly gpuClass?: { class: string; fields?:{vendor:string;architecture:string} };")
  .replace('let window=0; let prior=0;', 'let window=0; let prior=0;const budget=new NativeBudget();')
- .replace('game.finishFrame?.(); active.render();','const simulationEnd=playerClock(); game.finishFrame?.(); active.render();')
+ .replace('active.render();','const simulationEnd=playerClock(); active.render();')
  .replace('frameMs.push((endTime-startTime)*1000);','frameMs.push((endTime-startTime)*1000);budget.observe((simulationEnd-startTime)*1000,(endTime-simulationEnd)*1000,game.paused);')
  .replace(/const rank=\(samples:number\[\]\)=>[\s\S]*?game.config.frameBudget.onWindow\(.*?;\n/, 'game.config.frameBudget.onWindow(budget.close(++window,intervals,frameMs));\n')}\nexport { CORE_VERSION as version };export {Billboard3D} from "./billboard.js";\n${shadow}\n${readFileSync(new URL("stats.ts",import.meta.url),"utf8")}`);
 }

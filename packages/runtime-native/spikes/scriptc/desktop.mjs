@@ -46,6 +46,11 @@ export function desktopMode(args) {
   return action === "--inspect" ? "release" : "desktop";
 }
 
+export function compileFailure(lines, code) {
+  return lines.find((line) => /^(?:\w*Error:|[A-Z]+\d+:)|: error:/.test(line)) ??
+    lines.find((line) => /^TN_/.test(line)) ?? `compiler exit ${code}`;
+}
+
 async function compile(dir, entry, release) {
   const log = join(dir, "compile.log");
   const fd = openSync(log, "wx");
@@ -71,10 +76,7 @@ async function compile(dir, entry, release) {
   }
   if (code !== 0) {
     const lines = readFileSync(log, "utf8").split("\n");
-    throw new Error(
-      lines.find((line) => /^(?:TN_|\w*Error:|[A-Z]+\d+:)|: error:/.test(line)) ??
-        `compiler exit ${code}`,
-    );
+    throw new Error(compileFailure(lines, code));
   }
   const binary = join(dir, release ? "linux/tn-scriptw-player" : "player/bin/game");
   const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");

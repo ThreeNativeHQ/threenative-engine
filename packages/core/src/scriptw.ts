@@ -240,7 +240,10 @@ class Input {
       ]);
     }
   }
+  // A leading resource wait advances the game with neutral input, before the first replay key.
+  waitingForState = false;
   tick(): void {
+    if (this.waitingForState) return;
     this.sample();
     this.tickPointer();
     this.edges.clear();

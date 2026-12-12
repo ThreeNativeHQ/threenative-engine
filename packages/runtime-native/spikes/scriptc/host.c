@@ -31,12 +31,23 @@ int32_t playerDebugFlag(const uint8_t* key, size_t length) {
     return value && *value && strcmp(value, "0") && strcmp(value, "false");
 }
 
-int32_t playerInput(uint8_t* out, size_t length) {
-    const char* keys = getenv("TN_PLAYER_KEYS");
-    size_t size = keys ? strlen(keys) : 0;
+static int32_t copyOption(const char* value, uint8_t* out, size_t length) {
+    size_t size = value ? strlen(value) : 0;
     if (size > INT32_MAX) return -1;
-    if (size && length == size) memcpy(out, keys, size);
+    if (size && length == size) memcpy(out, value, size);
     return (int32_t)size;
+}
+
+int32_t playerInput(uint8_t* out, size_t length) {
+    return copyOption(getenv("TN_PLAYER_KEYS"), out, length);
+}
+
+int32_t playerLaunchOption(uint32_t which, uint8_t* out, size_t length) {
+    const char* value = getenv(which == 0 ? "TN_PLAYER_FRAMES" :
+                               which == 1 ? "TN_PLAYER_CHECKPOINTS" :
+                               which == 2 ? "TN_PLAYER_WARMUP" : "TN_PLAYER_WAIT_STATE");
+    if (value && !*value) return -1;
+    return copyOption(value, out, length);
 }
 
 typedef struct {

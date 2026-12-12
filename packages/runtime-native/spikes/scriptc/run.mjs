@@ -8,6 +8,8 @@
 //   node run.mjs --build desktop --suite all  (diagnostics) or --inspect desktop --suite all  (windowed packages)
 //   node run.mjs --player <project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
 //   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
+// At launch TN_PLAYER_FRAMES overrides the baked limit. TN_PLAYER_CHECKPOINTS=1,60 logs
+// published game state after those frames. TN_PLAYER_KEYS provides one semicolon-separated snapshot per tick.
 //   node --experimental-wasm-rab-integration run.mjs --web --player <src/game.ts> [--host-render] [--ticks --runs 3]
 //   node run.mjs --churn [--fast]
 //   node run.mjs --web [--runs 3]   (also TN_WASM_LIBS: an Emscripten build of the engine, preset wasm-threads, with the
@@ -256,7 +258,7 @@ if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
   const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
   process.stdout.write(output);
-  if (player && !output.includes(`frame ${frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
+  if (player && !output.includes(`frame ${process.env.TN_PLAYER_FRAMES ?? frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
   process.exit(0);
 }
 const results = [];

@@ -955,6 +955,7 @@ import {createBackend} from "@threenative/backend";
 import {mergeGeometries,mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
 import {WorldEnvironment,alwaysRender,type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransforms} from "@threenative/core";
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
+import {DecalGeometry} from "three/addons/geometries/DecalGeometry.js";
 import {AnimationPlayer,SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import {AdmissionBudget,Heightfield} from "@threenative/core/world";
@@ -1063,6 +1064,18 @@ export class Start extends Scene<GameState,undefined>{
   if(input!==ctx.input||ctx.random()!==${createRandom(42)()})throw new Error("typed game inputs");
   if(ctx.startup.compileSettled)throw new Error("premature compile");
   void ctx.startup.whenReady().then(()=>{this.started=true;});
+  const wall=new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial());
+  wall.updateMatrixWorld(true);
+  const decal=new DecalGeometry(wall,new T.Vector3(0.25,0,0),new T.Euler(),new T.Vector3(1,1,1));
+  const positions=decal.getAttribute("position");
+  const uv=decal.getAttribute("uv");
+  if(positions.count<3||positions.count%3!==0||uv.count!==positions.count||decal.getAttribute("normal").count!==positions.count)
+    throw new Error("decal vertex count");
+  for(let i=0;i<positions.count;i++){
+    if(Math.abs(positions.getX(i)-0.25)>0.500001||Math.abs(positions.getY(i))>0.500001||Math.abs(uv.getX(i)-0.5)>0.500001)
+      throw new Error("decal projector bounds");
+  }
+  decal.dispose();
   const rounded=new RoundedBoxGeometry(1,1,1,2,0.1);
   if(!rounded.hasAttribute("position"))throw new Error("rounded box");
   const draw:IRandom=createRandom(42);
@@ -1387,7 +1400,7 @@ const setupPlugin={
  }
 };
 const observer={update(){console.log("PLUGIN_STEP")},dispose(){console.log("PLUGIN_DISPOSE")}};
-const game=defineGame<GameState>({input:{},plugins:[observer,replay(),setupPlugin,playtest()],scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false});
+const game=defineGame<GameState>({input:{right:{keys:["ArrowRight"]}},stateFlushMs:60000,plugins:[observer,replay(),setupPlugin,playtest()],scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false});
 export default game;
 `,
       );
@@ -1397,9 +1410,9 @@ export default game;
 import {clone} from "three/examples/jsm/utils/SkeletonUtils.js";
 import {type ICtx,Scene,measureThreePose,boneContact,SkeletalMesh3D} from "@threenative/core";
 import {Group,Bone,BoxGeometry,Mesh,MeshBasicMaterial} from "three";
-export type GameState={count:number};
+export type GameState={count:number,status:string};
 export class Start extends Scene<GameState>{
- static override readonly initialState:GameState={count:0};
+ static override readonly initialState:GameState={count:0,status:"boot"};
  override enter(ctx:ICtx<GameState>):void{
   if(ctx.state.getState().count!==42)throw new Error("plugin setup");
   const model=new Group();
@@ -1416,6 +1429,12 @@ export class Start extends Scene<GameState>{
   void ctx.tween(actor.root.rotation,{x:.5},.03);
   ctx.after(.03,()=>{if(actor.root.position.y!==.25||actor.root.rotation.x!==.5)throw new Error("tween timing");console.log("TIMERS_OK")});
   ctx.add(actor.root);ctx.camera.position.set(0,0,6);
+  ctx.entities.add("avatar",{mesh:actor.root});
+  ctx.state.set({status:"ready"});
+ }
+ override update(ctx:ICtx<GameState>):void{
+  if(ctx.input.pressed("right"))ctx.state.set({count:ctx.state.getState().count+1});
+  if(ctx.input.justReleased("right"))ctx.state.flush();
  }
 }
 `,
@@ -1434,6 +1453,81 @@ export class Start extends Scene<GameState>{
       expect(log.match(/PLUGIN_STEP/g)).toHaveLength(2);
       expect(log).toContain("PLUGIN_DISPOSE");
       expect(log).toContain("frame 2 pixels ");
+      // Tick 2 changes state. Only the explicit flush on release at tick 3
+      // should publish it. Reading a checkpoint must not force a flush.
+      const binary = join(out, "player/bin/game");
+      const env = {
+        ...process.env,
+        TN_PLAYER_FRAMES: "3",
+        TN_PLAYER_KEYS: ";ArrowRight;",
+        TN_PLAYER_CHECKPOINTS: "1,2,3",
+      };
+      const replay = execFileSync(binary, [], { encoding: "utf8", env });
+      expect(replay).toContain("frame 3 pixels ");
+      expect(
+        Array.from(replay.matchAll(/^TN_PLAYER_CHECKPOINT (.+)$/gm), (m) => JSON.parse(m[1] ?? "")),
+      ).toEqual([
+        { frame: 1, state: { count: 42, status: "ready" } },
+        { frame: 2, state: { count: 42, status: "ready" } },
+        { frame: 3, state: { count: 43, status: "ready" } },
+      ]);
+      const warm = execFileSync(binary, [], {
+        encoding: "utf8",
+        env: {
+          ...env,
+          TN_PLAYER_WARMUP: "2",
+          TN_PLAYER_FRAMES: "5",
+          TN_PLAYER_CHECKPOINTS: "3,4,5",
+        },
+      });
+      expect(warm.match(/PLUGIN_STEP/g)).toHaveLength(3);
+      expect(warm).toContain("frame 5 pixels ");
+      expect(
+        Array.from(warm.matchAll(/^TN_PLAYER_CHECKPOINT (.+)$/gm), (m) => JSON.parse(m[1] ?? "")),
+      ).toEqual([
+        { frame: 3, state: { count: 42, status: "ready" } },
+        { frame: 4, state: { count: 42, status: "ready" } },
+        { frame: 5, state: { count: 43, status: "ready" } },
+      ]);
+      const recording = parseReplayRecording(
+        JSON.parse(warm.match(/^TN_REPLAY (.+)$/m)?.[1] ?? "null"),
+      );
+      expect(recording.ticks).toBe(3);
+      expect(recording.input.map(({ keys, tick }) => [tick, keys])).toContainEqual([
+        1,
+        ["ArrowRight"],
+      ]);
+      const scene = JSON.parse(warm.match(/^TN_PLAYER_SCENE_CHECKPOINT (.+)$/m)?.[1] ?? "null");
+      expect(scene).toMatchObject({ frame: 3, scene: "start", camera: { position: [0, 0, 6] } });
+      expect(scene.nodes).toBeGreaterThan(1);
+      expect(scene.poses.avatar.position[1]).toBeGreaterThan(0);
+      const waited = execFileSync(binary, [], {
+        encoding: "utf8",
+        env: {
+          ...env,
+          TN_PLAYER_FRAMES: "5",
+          TN_PLAYER_WARMUP: "2",
+          TN_PLAYER_CHECKPOINTS: "5",
+          TN_PLAYER_WAIT_STATE: "status:ready:5000",
+        },
+      });
+      expect(JSON.parse(waited.match(/^TN_PLAYER_WAIT_READY (.+)$/m)?.[1] ?? "null")).toMatchObject(
+        { waited: 1, state: { status: "ready" } },
+      );
+      expect(waited.match(/PLUGIN_STEP/g)).toHaveLength(4);
+      expect(JSON.parse(waited.match(/^TN_PLAYER_CHECKPOINT (.+)$/m)?.[1] ?? "null")).toMatchObject(
+        { frame: 5, state: { count: 43 } },
+      );
+      for (const invalid of [
+        { TN_PLAYER_WARMUP: "3" },
+        { TN_PLAYER_FRAMES: "0" },
+        { TN_PLAYER_CHECKPOINTS: "3,2" },
+        { TN_PLAYER_CHECKPOINTS: "4" },
+      ]) {
+        expect(() =>
+          execFileSync(binary, [], { env: { ...env, ...invalid }, stdio: "pipe" }),
+        ).toThrow(/TN_PLAYER_(FRAMES|CHECKPOINTS|WARMUP)/);
+      }
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

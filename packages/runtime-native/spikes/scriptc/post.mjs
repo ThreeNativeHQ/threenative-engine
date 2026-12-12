@@ -1,6 +1,6 @@
 // Static desktop scene specialization: production post settings retain their
 // authored refusals. A request to enable any unbound stage fails explicitly.
-export function stagePost(file, sourceText) {
+export function stagePost(file, sourceText, adaptiveTier) {
   let code=sourceText;
   if(file.fileName.endsWith("/render/postprocessing.ts") && code.includes("authoredStages: () => detail,")){
     return code.replace(/const detail = temporalDetailRequested\(renderer, settings\) \? temporalDetailStages\(\) : \[\];[\s\S]*?const applied = world.apply/, `if(settings.temporalAA || settings.authoredStageNames?.includes("traa"))
@@ -52,7 +52,7 @@ export function createVolumetricFog(scene:Scene,camera:PerspectiveCamera,supplie
       .replace(/medium\?\.dispose\(\);[\s\S]*?temporal = undefined;/,"");
   }
   if(file.fileName.endsWith("/render/adaptiveQuality.ts")) return code.replace("get tier()", "tier()");
-  if(file.fileName.endsWith("/scenes/Play.ts") || file.fileName.endsWith("/scenes/Stress.ts"))
+  if(adaptiveTier && (file.fileName.endsWith("/scenes/Play.ts") || file.fileName.endsWith("/scenes/Stress.ts")))
     code=code.replaceAll("this.#post?.tier","this.#post?.tier()").replaceAll("this.#post.tier","this.#post.tier()").replaceAll("post?.tier ??","post?.tier() ??");
   // A light's shadow target belongs to the native renderer, keyed by the live
   // light, and is released there. Disable casting before the wrapper is dropped.
