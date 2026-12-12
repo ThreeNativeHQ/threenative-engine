@@ -907,6 +907,7 @@ impl CssUi {
         for node in changed_ranges {
             self.position_range(node);
         }
+        self.fixup_focus();
         for op in &batch.ops {
             if let Op::Attr {
                 id,
@@ -1767,6 +1768,22 @@ impl CssUi {
         true
     }
 
+    /// The browser's focus fixup: a focused element that is no longer rendered (removed, or
+    /// `display:none` on it or an ancestor) loses focus, so its keys go back to the game. Styles
+    /// are resolved only while something holds focus, which a HUD rarely does.
+    fn fixup_focus(&mut self) {
+        if self.focused_id().is_none() {
+            return;
+        }
+        self.doc.resolve(self.animation_seconds());
+        if let Some(node) = self.doc.get_focussed_node_id() {
+            if !is_rendered(&self.doc, node) {
+                self.doc.clear_focus();
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Take focus out of the document. Returns whether there was any to take.
     fn blur(&mut self) -> bool {
         if self.focused_id().is_none() {
@@ -1804,6 +1821,8 @@ impl CssUi {
         let Some(node) = self.ids.get(&id).copied() else {
             return false;
         };
+        // A node created in this batch has no style yet, and only a style says it is rendered.
+        self.doc.resolve(self.animation_seconds());
         if !is_focusable(&self.doc, node) {
             return false;
         }
@@ -1819,6 +1838,7 @@ impl CssUi {
     /// there is nowhere left to go. Returns whether the document had a use for the key: nothing
     /// to focus and no focus to move is a game that owns its own Tab, not a UI that swallowed one.
     fn tab(&mut self, shift: bool) -> bool {
+        self.doc.resolve(self.animation_seconds());
         let stops = self.tab_stops();
         let current = self.doc.get_focussed_node_id();
         if stops.is_empty() && self.focused_id().is_none() {
@@ -1866,6 +1886,10 @@ impl CssUi {
             let Some(node) = self.doc.get_node(node_id) else {
                 continue;
             };
+            // A `display:none` subtree is not in the sequential focus order.
+            if node.is_element() && !is_displayed(node) {
+                continue;
+            }
             if node.is_focussable() {
                 stops.push(node_id);
             }
@@ -2354,6 +2378,34 @@ fn is_disabled(doc: &BaseDocument, node: NodeId) -> bool {
 fn is_focusable(doc: &BaseDocument, node: NodeId) -> bool {
     doc.get_node(node)
         .is_some_and(|n| n.is_focussable() && !is_disabled(doc, node))
+        && is_rendered(doc, node)
+}
+
+/// Whether an element's own computed style draws it. An unstyled element counts as not drawn:
+/// stylo leaves the descendants of a `display:none` element unstyled.
+fn is_displayed(node: &Node) -> bool {
+    node.primary_styles()
+        .is_some_and(|s| !s.get_box().clone_display().is_none())
+}
+
+/// Whether a node is being rendered: attached under the document root, with no `display:none`
+/// element on the way up. Styles must be resolved first.
+fn is_rendered(doc: &BaseDocument, node: NodeId) -> bool {
+    let root = doc.root_node().id;
+    let mut at = Some(node);
+    while let Some(id) = at {
+        if id == root {
+            return true;
+        }
+        let Some(n) = doc.get_node(id) else {
+            return false;
+        };
+        if n.is_element() && !is_displayed(n) {
+            return false;
+        }
+        at = n.parent;
+    }
+    false
 }
 
 /// The element's tag name, for the one place the activation rule needs it.

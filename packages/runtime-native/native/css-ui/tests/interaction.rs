@@ -292,6 +292,54 @@ fn a_key_is_consumed_only_while_the_ui_can_use_it() {
     assert!(!ui.key("Enter", true, false), "with the focus gone, Enter is the game's again");
 }
 
+/// The browser's focus fixup: a focused control that stops being rendered loses focus, so the
+/// screen that hid it (a class with `display:none`, on it or on an ancestor) cannot keep the
+/// game's Space, Enter or Tab.
+#[test]
+fn a_focused_control_that_stops_rendering_gives_its_keys_back() {
+    let mut ui = focusable();
+    let ops = [
+        sheet("h", ".hidden{display:none}"),
+        listen(3, "click"),
+        create(20, "div"),
+        create(21, "button"),
+        append(20, 21),
+        append(0, 20),
+    ];
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, ops.join(",")))
+        .expect("setup");
+    assert!(ui.focus(3));
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, attr(3, "class", "b hidden")))
+        .expect("hide");
+    assert_eq!(ui.focused_id(), None, "a hidden control loses focus");
+    assert!(
+        !ui.key(" ", true, false),
+        "the space key is the game's again"
+    );
+    assert!(!ui.key(" ", false, false), "and so is its release");
+    assert!(!ui.key("Enter", true, false), "and Enter");
+    assert!(clicks(&mut ui).is_empty(), "nothing was activated");
+    assert_eq!(
+        tab_order(&mut ui),
+        vec![1, 4, 6, 21],
+        "a hidden control is no tab stop"
+    );
+
+    assert!(ui.focus(21));
+    ui.post(&format!(r#"{{"ops":[{}]}}"#, attr(20, "class", "hidden")))
+        .expect("hide ancestor");
+    assert_eq!(
+        ui.focused_id(),
+        None,
+        "a hidden ancestor takes the focus with it"
+    );
+    assert!(!ui.key(" ", true, false));
+    assert!(
+        !ui.focus(21),
+        "a control that is not rendered cannot take focus"
+    );
+}
+
 /// A HUD with no focusable control is not in the keyboard's way at all.
 #[test]
 fn a_document_with_nothing_to_focus_consumes_no_key() {
