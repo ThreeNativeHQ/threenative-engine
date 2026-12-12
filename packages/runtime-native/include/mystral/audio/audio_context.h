@@ -314,7 +314,8 @@ public:
     void setLoopEnd(double time) { loopEnd_ = time; }
 
     // Positive, source-frame steps per output frame. The default remains sample-exact.
-    void setPlaybackRate(double rate) { playbackRate_.store(rate, std::memory_order_relaxed); }
+    void setPlaybackRate(double rate) { playbackRate_.setValue(static_cast<float>(rate)); }
+    AudioParam& playbackRate() { return playbackRate_; }
 
     // Playback control
     void start(double when = 0, double offset = 0, double duration = -1);
@@ -333,7 +334,7 @@ private:
     std::atomic<bool> isPlaying_{false};
     std::atomic<bool> endedPending_{false};
     double playbackPosition_ = 0;
-    std::atomic<double> playbackRate_{1};
+    AudioParam playbackRate_{1.0f};
     double startTime_ = 0;
     std::atomic<double> stopTime_{-1};
     double offsetTime_ = 0;

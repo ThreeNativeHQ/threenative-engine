@@ -335,7 +335,9 @@ js::JSValueHandle createSourceNodeJS(js::Engine* engine, AudioBufferSourceNode* 
     // onended callback
     engine->setProperty(jsNode, "onended", engine->newNull());
     engine->setProperty(jsNode, "detune", createPassiveAudioParamJS(engine, 0.0f));
-    engine->setProperty(jsNode, "playbackRate", createPassiveAudioParamJS(engine, 1.0f));
+    auto playbackRate = audioParamJS(engine, &nodePtr->playbackRate());
+    engine->setProperty(jsNode, "playbackRate", playbackRate);
+    wrapAudioParams(*engine, {playbackRate});
 
     engine->setGlobalProperty("__tnAudioSourceTemp", jsNode);
     evalAudioScript(*engine, runtime_scripts::Script::audio_source_properties, "audio-source-properties.js");

@@ -532,10 +532,16 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
 
     int bufferChannels = buffer_->numberOfChannels();
     const size_t bufferLength = buffer_->length();
-    const double rate = playbackRate_.load(std::memory_order_relaxed);
-    if (!bufferLength || !std::isfinite(rate) || rate <= 0) return;
+    if (!bufferLength) return;
+    // Automated like a gain: read once for a settled block, per frame while a ramp moves.
+    const double secondsPerFrame = 1.0 / context_->sampleRate();
+    const bool constantRate =
+        playbackRate_.isConstantOver(currentTime, currentTime + numFrames * secondsPerFrame);
+    double rate = playbackRate_.valueAtTime(currentTime);
 
     for (size_t frame = 0; frame < numFrames; frame++) {
+        if (!constantRate) rate = playbackRate_.valueAtTime(currentTime + frame * secondsPerFrame);
+        if (!std::isfinite(rate) || rate <= 0) break;
         if (playbackPosition_ >= bufferLength) {
             if (loop_) {
                 const size_t loopStartSample = std::min(bufferLength - 1,
