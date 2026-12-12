@@ -25,6 +25,8 @@ import {
 } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
+// @ts-expect-error The spike generator has no declarations.
+import { rigSource } from "../spikes/scriptc/rig.mjs";
 import { finishMeshBaseTraversal, stageSceneExtras } from "../spikes/scriptc/scene-extra.mjs";
 
 it("separates diagnostic binaries from complete desktop package inspections", () => {
@@ -588,4 +590,17 @@ it("requires the complete inspected package set at the same source and compiler 
   expect(() => packageRecords({ pin, records }, { ...pin, spike: "2" })).toThrow();
   expect(() => packageRecords({ pin, records: [records[0], records[0]] }, pin)).toThrow();
   expect(() => packageRecords({ pin, records: records.slice(1) }, pin)).toThrow();
+});
+
+it("uses core's composed double-precision contact points to measure a rig's stride", () => {
+  const rig = rigSource((name: string) => {
+    const path = resolve("packages/core/src", `${name}.ts`);
+    return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true)
+      .statements;
+  });
+  expect(rig).toContain("composeLocal(object, local)");
+  expect(rig).toContain("multiplyInto(");
+  expect(rig).toMatch(
+    /this\.mixer\.update\(dt\);[\s\S]*this\.#advanceBlend\(dt\);\s*this\.#syncStride\(dt\);/,
+  );
 });

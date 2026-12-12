@@ -28,6 +28,10 @@ export function rigSource(source) {
     "cameraCarried",
     "contactBox",
     "contactPoint",
+    "IDENTITY",
+    "worldOf",
+    "composeLocal",
+    "multiplyInto",
     "footPlantSpeed",
     "blendTargets",
   ])
@@ -36,16 +40,10 @@ export function rigSource(source) {
       /const mesh = object as Object3D & .*\n .*return undefined;/u,
       "if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return undefined; const mesh=object;",
     )
-    // The native scene already maintains world matrices for every pose.
-    .replace(
-      /const composed =[\s\S]*?if \(composed\) worldOf\(root.parent, rootParentWorld\);/u,
-      "",
-    )
-    .replace("if (!composed) root.updateMatrixWorld(true);", "root.updateMatrixWorld(true);")
-    .replace(
-      /const world = worlds\[index\][\s\S]*?else worldOf\(object, world\);/u,
-      "const world=object.matrixWorld.elements;",
-    );
+    // Native matrices expose their elements directly, so the copyMatrixWorld bridge is redundant.
+    .replace(/if \(copyMatrixWorld\(object, scratchMatrixWorld\)\).*\n {2}else /u, "")
+    .replace("const parentOf = new Map(objects.map((object, index) => [object, index]));",
+      "const parentOf = new Map<Object3D,number>(); objects.forEach((object,index)=>parentOf.set(object,index));");
   const members = select(player.members, [
     "#actions",
     "#clips",
@@ -134,13 +132,14 @@ export function rigSource(source) {
   }
  }
  update(dt:number):void{
-  this.#syncStride(dt);
   const before=this.mixer.time;
   this.mixer.update(dt);
   if(this.#current!==undefined&&!this.#finished&&this.mixer.time!==before)this.#advancedFrames++;
   if(this.#mode==="once"&&this.#actions.get(this.#current??"")?.paused)this.#finished=true;
   ${advance.getText()}
+  // Core measures the newly contributing clips after advancing the blend.
   this.#advanceBlend(dt);
+  this.#syncStride(dt);
  }
  dispose():void{this.mixer.stopAllAction();this.mixer.uncacheRoot(this.root);}
  }
