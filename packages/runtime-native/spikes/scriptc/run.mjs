@@ -142,7 +142,12 @@ export function decodeModel(bytes:Uint8Array):GLTF {
     const vector = readFileSync(math, "utf8");
     const tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
     if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
-    writeFileSync(math, tuple);
+    // Matrix4.decompose only reads the matrix. The generated method still writes the copy back, which an
+    // engine-owned matrix (matrixWorld) refuses, so it returns without the write.
+    const start = tuple.indexOf("  decompose(position: Vector3, quaternion: Quaternion, scale: Vector3): this {");
+    const end = tuple.indexOf("\n  makePerspective(", start);
+    if (start < 0 || end < 0) throw new Error("TN_SCRIPTW_MATRIX4_DECOMPOSE");
+    writeFileSync(math, tuple.slice(0, start) + tuple.slice(start, end).replaceAll("return this.stored();", "return this;") + tuple.slice(end));
   }
   const objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
     const object = join(gen, `${i}.o`);
