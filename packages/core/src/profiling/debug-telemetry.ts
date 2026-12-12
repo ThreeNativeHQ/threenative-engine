@@ -98,7 +98,13 @@ const admissions = new WeakMap<object, { stable: number; dynamic: number; droppe
 const dynamicLabel =
   /^(?:bridge:|uniformCallback:|(?:assetDispatch|assetLoad|textureDecode|plugins|beforeUpdate|beforeRender)\.)/u;
 export function fitsLabel(text: string, limit = 256) {
-  if (!text || text.length > limit || Object.hasOwn(Object.prototype, text) || text === "prototype")
+  if (
+    !text ||
+    text.length > limit ||
+    /\/\/[^/\s]*@/u.test(text) ||
+    Object.hasOwn(Object.prototype, text) ||
+    text === "prototype"
+  )
     return false;
   let bytes = 0;
   for (const char of text) {

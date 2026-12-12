@@ -189,6 +189,7 @@ describe("threenative-engine-mcp stdio contract", async () => {
         { durationMs: -1 },
         { window: 0 },
         { session: "bad?secret" },
+        { session: "https://user:private@cdn.example/path" },
         { extra: "x".repeat(256 * 1024) },
       ]) {
         save({ ...report(1), ...bad });

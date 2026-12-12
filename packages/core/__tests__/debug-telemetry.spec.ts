@@ -591,6 +591,16 @@ describe("one engine debug switch", () => {
     expect(JSON.parse(debug.slice(16)).truncated).toBe(true);
     budget.dispose();
   });
+  it("rejects URL credentials before registering asset names or callers", () => {
+    const costs = {};
+    vi.stubGlobal("__tnEngineCost", costs);
+    vi.stubGlobal("__tnDebugSources", {});
+    const url = "https://user:private@cdn.example/model.glb";
+    expect(countDebug(`assetLoad.${url}WallMs`, 1, "loading", "asset")).toBe(false);
+    expect(countDebug("assetLoad.modelWallMs", 1, "loading", url)).toBe(false);
+    expect(costs).toEqual({});
+  });
+
   it("bounds a million dynamic observations, leaves stable names available and reports drops", () => {
     vi.stubEnv("TN_DEBUG", "1");
     const costs: Record<string, number> = {};

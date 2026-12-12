@@ -90,6 +90,8 @@ export class DebugTelemetry {
         name === "prototype" ||
         name.length > 256 ||
         caller.length > 512 ||
+        /\/\/[^/\s]*@/u.test(name) ||
+        /\/\/[^/\s]*@/u.test(caller) ||
         new TextEncoder().encode(name).length > 256 ||
         new TextEncoder().encode(caller).length > 512
       ) {

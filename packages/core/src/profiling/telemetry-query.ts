@@ -22,7 +22,7 @@ function label(value: unknown, bytes = 256) {
       value.length > 0 &&
       value.length <= bytes &&
       new TextEncoder().encode(value).length <= bytes &&
-      !/[\r\n?#]/u.test(value) &&
+      !/[\r\n?#]|\/\/[^/\s]*@/u.test(value) &&
       !Object.hasOwn(Object.prototype, value) &&
       value !== "prototype",
     "invalid label",

@@ -13,6 +13,15 @@ afterEach(() => {
 });
 
 describe("web engine debug telemetry", () => {
+  it("keeps credentials out of standalone bridge metadata", () => {
+    const meter = new DebugTelemetry();
+    const sources = {};
+    vi.stubGlobal("__tnDebugSources", sources);
+    meter.add("bridge:test", 1, "bridge", "https://user:private@cdn.example/data");
+    expect(sources).toEqual({});
+    expect(meter.dropped).toBe(1);
+  });
+
   it("accepts the three launch seams and stays off by default", () => {
     vi.stubEnv("TN_DEBUG", "0");
     vi.stubGlobal("location", { search: "" });

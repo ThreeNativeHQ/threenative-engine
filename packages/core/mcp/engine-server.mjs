@@ -22,7 +22,7 @@ function record(value) {
 }
 function label(value, bytes = 256) {
   check(
-    typeof value === "string" && value.length > 0 && value.length <= bytes && new TextEncoder().encode(value).length <= bytes && !/[\r\n?#]/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== "prototype",
+    typeof value === "string" && value.length > 0 && value.length <= bytes && new TextEncoder().encode(value).length <= bytes && !/[\r\n?#]|\/\/[^/\s]*@/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== "prototype",
     "invalid label"
   );
   return value;
@@ -61,7 +61,9 @@ function unitOf(value) {
 }
 function summary(item, frames) {
   const samples = integer(item.samples, Math.min(1024, frames));
-  const mean = number(item.mean), max = number(item.max), p95 = number(item.p95);
+  const mean = number(item.mean);
+  const max = number(item.max);
+  const p95 = number(item.p95);
   const p50 = item.p50 === void 0 ? void 0 : number(item.p50);
   const p99 = item.p99 === void 0 ? void 0 : number(item.p99);
   check(

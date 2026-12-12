@@ -1,9 +1,10 @@
-// Native entry for the PRD-117 ThreeNative desktop/device arms. It drives the same ladder as the
-// web entry against the same `game.ts`, and prints the §5.1 run report between two markers because
-// a native host has no `window` for the collector to read.
 import { MatrixWorldPass } from "../../../packages/core/src/matrix-world.js";
 import { RenderCameraCull } from "../../../packages/core/src/render-camera-cull.js";
 import { SceneRenderProjection } from "../../../packages/core/src/renderProjection.js";
+// Native entry for the PRD-117 ThreeNative desktop/device arms. It drives the same ladder as the
+// web entry against the same `game.ts`, and prints the §5.1 run report between two markers because
+// a native host has no `window` for the collector to read.
+import { debugTrial } from "./debug-trial.js";
 import { downscaleFrame, drawnFrameReader } from "./frame-read.js";
 import { type ICharacterCrowd, createLoadTestHarness } from "./game.js";
 import { ladderRank } from "./ladder.js";
@@ -31,6 +32,7 @@ declare global {
 declare const __TN_PLATFORM__: string;
 
 declare const __TN_BENCH_CONFIG__: Readonly<{
+  debug?: boolean;
   animate: boolean;
   axes: Record<string, string | undefined>;
   frames: number;
@@ -173,6 +175,10 @@ async function main(createFoxCrowd: () => Promise<ICharacterCrowd>): Promise<voi
         let visibleObjects = 0;
         let previous = performance.now();
         let compilesAtWindowStart = 0;
+        const trial =
+          config.debug === undefined
+            ? undefined
+            : debugTrial(harness.renderer, config.debug, config.warmup, mode);
         const statsFrame = Math.floor((config.frames + config.warmup) / 2);
         for (let frameIndex = 0; frameIndex < config.frames; frameIndex += 1) {
           if (frameIndex === config.warmup) {
@@ -183,8 +189,12 @@ async function main(createFoxCrowd: () => Promise<ICharacterCrowd>): Promise<voi
             phases?.take();
             crossingsAtOpen = crossings?.();
           }
+          trial?.begin();
+          // The native facade relies on its caller to advance the source id for GPU timestamps.
+          if (trial) harness.renderer.info.frame = frameIndex + 1;
           harness.step(frameIndex);
           await harness.render();
+          trial?.end(frameIndex);
           const taken = phases?.take();
           if (taken !== undefined && frameIndex >= config.warmup)
             taken.forEach((ms, index) => phaseMs[index]?.push(Math.round(ms * 1000) / 1000));
@@ -212,6 +222,7 @@ async function main(createFoxCrowd: () => Promise<ICharacterCrowd>): Promise<voi
             rafTimestampMs.push(Math.round(rafTimestamp * 1000) / 1000);
           }
         }
+        trial?.finish();
         const crossingTop =
           crossingsAtOpen === undefined || crossings === undefined
             ? undefined
@@ -287,7 +298,18 @@ async function main(createFoxCrowd: () => Promise<ICharacterCrowd>): Promise<voi
       width: config.width,
     },
     driver: {
-      adapter: harness.adapterLabel,
+      adapter:
+        config.debug === undefined
+          ? harness.adapterLabel
+          : JSON.stringify(
+              (
+                await (
+                  harness.renderer.backend as unknown as {
+                    gpu: { requestAdapter(): Promise<{ info: object }> };
+                  }
+                ).gpu.requestAdapter()
+              ).info,
+            ),
       renderer: onEngine
         ? "native engine player (V8) with the three/webgpu facade"
         : "three/webgpu WebGPURenderer (native host)",
