@@ -199,6 +199,10 @@ export class WorldEnvironment {
       o.authoredStageNames?.length
     )
       throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
+    if (o.authoredStages) {
+      const stages = o.authoredStages();
+      if (stages.length) throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
+    }
     const mode = o.tonemapMode ?? preset.tonemapMode ?? "filmic";
     if (mode === "filmic")
       console.warn(

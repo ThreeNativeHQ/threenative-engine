@@ -114,11 +114,24 @@ function coreEntry(out,packages,typed) {
     return {...captureEnvironmentSnapshot(scene),measurement:unknown("Environment GPU sampling is unqualified on this platform/renderer.")};
   }`,
  ].join("\n"));
+ // Keep WaveField's packed CPU and shader math together. Scriptw needs concrete
+ // array and graph types, and distinguishes tuples from records via Array.isArray.
+ const waves = readFileSync(join(packages,"core/src/wave-field.ts"),"utf8")
+  .replace("Readonly<Float32Array>", "Float32Array")
+  .replaceAll("readonly [number, number]", "[number, number]")
+  .replace("[directionX, directionZ] as const", "[directionX, directionZ] as [number, number]")
+  .replaceAll('"x" in value', "!Array.isArray(value)")
+  .replace('import type { Node } from "three/webgpu";', 'import type { TslNode } from "three/webgpu";')
+  .replaceAll(/Node<"(?:vec2|vec3|float)">/g, "TslNode");
+ writeFileSync(join(out,"wave-field.ts"),waves);
  const world=source("look/world-environment");
  const options=world.find(s=>s.name?.text==="IWorldEnvironmentOptions");
  // Callback graphs and mapped grading types have no static layout in Scriptw 0.5.1.
  const unsupported=new Set(["authoredStages","colorGrade","filmicCurve","giVisualize"]);
  const fields=options.members.filter(m=>!unsupported.has(m.name.text)).map(m=>m.getText());
+ // A zero-argument factory may yield no stages on the fixed surface. The player
+ // refuses nonempty graphs before drawing, including ones without declared names.
+ fields.push("readonly authoredStages?: () => readonly {readonly name: string}[];");
  const types=world.filter(s=>["ChainTier","ScreenSpaceAA","SsgiQuality","TonemapMode"].includes(s.name?.text));
  types.push(source("look/default-tone-mapping").find(s=>s.name?.text==="RendererToneMapping"));
  const path=join(out,"core.ts");
@@ -126,6 +139,7 @@ function coreEntry(out,packages,typed) {
   'export * from "player-lifecycle";',
   'export * from "player-random";',
   'export * from "player-flight";',
+  'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
   'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
   // Same descriptor as the headless Linux host in v8_main.cpp.

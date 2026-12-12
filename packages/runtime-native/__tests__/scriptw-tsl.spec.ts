@@ -23,7 +23,8 @@ texture3D, time, uint, uniform, uv, varying, vec2, vec3, vec4,
 add, convertToTexture, getViewPosition, int, ivec2, lightShadowMatrix, linearDepth, logarithmicDepthToViewZ,
 luminance, normalWorld, renderOutput, rtt, saturation, screenSize, screenUV, textureSize, uvec2,
 viewZToOrthographicDepth, viewZToPerspectiveDepth, viewportLinearDepth`.split(/,\s*/u);
-const midway = [
+const additional = [
+  "deltaTime",
   "uniformArray",
   "cameraProjectionMatrix",
   "cameraWorldMatrix",
@@ -40,7 +41,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
   addTsl(out, ffi);
   const source = readFileSync(support, "utf8");
   expect(new Set(required).size).toBe(89);
-  for (const name of [...required, ...midway])
+  for (const name of [...required, ...additional])
     expect(source).toMatch(new RegExp(`export (?:function|const) ${name}\\b`));
   expect(source).toContain("math_clamp(1)");
   expect(ffi.functions.map((f) => f.symbol)).toEqual([
@@ -75,7 +76,7 @@ const projected=cameraProjectionMatrix.mul(cameraWorldMatrix.mul(vec4(positionWo
 const reflection=vec4(pmremTexture(tex,normalWorld,clock).rgb,1);
 const noise = vec4(vec3(mx_fractal_noise_float(positionWorld)), 1);
 const liveNoise = vec4(vec3(mx_fractal_noise_float(positionWorld, 2, clock, clock, clock)), 1);
-const pulse = floor(fract(clamp(abs(cos(sin(time))), 0, 1)));
+const pulse = floor(fract(clamp(abs(cos(sin(time.sub(deltaTime)))), 0, 1)));
 const edge = dFdx(pulse).add(dFdy(pulse)).add(pulse.dFdx()).add(pulse.dFdy());
 const seed = hash(uint(instanceIndex));
 const local = varying(positionLocal.add(positionGeometry));
@@ -193,7 +194,9 @@ function referenceShaders(out: string, wasmLibs?: string) {
   );
   const { pass, mrt, output } = definePass(exports as unknown as Parameters<typeof definePass>[0]);
   Object.assign(exports, { pass, mrt, output });
-  const names = [...required, ...midway].filter((name) => new RegExp(`\\b${name}\\b`).test(graphs));
+  const names = [...required, ...additional].filter((name) =>
+    new RegExp(`\\b${name}\\b`).test(graphs),
+  );
   const build = new Function(
     "scene",
     "camera",
@@ -317,7 +320,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
         fixture,
         `
 import { CatmullRomCurve3, Path, Shape, QuadMesh, Vector3, Vector4, Color, Scene, PerspectiveCamera, MeshBasicNodeMaterial, Texture, Data3DTexture, DirectionalLight } from "three/webgpu";
-import { ${[...required, ...midway].join(", ")}, traa, tslSet, tslCompile, tslCompileCompute, tslRelease, tslUpdateReferences } from "three/tsl";
+import { ${[...required, ...additional].join(", ")}, traa, tslSet, tslCompile, tslCompileCompute, tslRelease, tslUpdateReferences } from "three/tsl";
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 const material = new MeshBasicNodeMaterial();
 const tex = new Texture();

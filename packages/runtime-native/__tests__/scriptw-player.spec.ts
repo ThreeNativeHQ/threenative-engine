@@ -365,7 +365,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         join(out, "src/scenes/Play.ts"),
         `
 import {setupPost} from "../render/postprocessing.js";
-import {Scene, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
+import {Scene, WaveField, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
 import {vec4,vec2,texture} from "three/tsl";
@@ -391,13 +391,18 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
-  const direct=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,exposure:1.5,tonemapMode:"aces"});
+  const direct=new WorldEnvironment({authoredStages:()=>[],renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,exposure:1.5,tonemapMode:"aces"});
   const applied=direct.apply(ctx.renderer,ctx.scene,ctx.camera);
   if(ctx.renderer.raw.toneMappingExposure!==1.5 || ctx.renderer.raw.toneMapping!==4)throw new Error("missing output state");
   let refused=false;
   try{setupPost(ctx.renderer,ctx.scene,ctx.camera,{tier:"low"});}catch{refused=true;}
   if(!refused)throw new Error("missing live passes must fail");
   applied.dispose();
+  let stageRefused=false;
+  try{
+    new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,tonemapMode:"aces",authoredStages:()=>[{name:"custom"}]}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  }catch{stageRefused=true;}
+  if(!stageRefused)throw new Error("dropped authored stage");
   const first=new RenderTarget(4,4,{type:HalfFloatType,depthBuffer:false});
   const target=new RenderTarget(2,2,{type:FloatType,depthBuffer:false});
   const pass=new NodeMaterial();
@@ -410,6 +415,23 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   ctx.renderer.renderTarget(target,quad.mesh,quad.camera);
   const hdr=await ctx.renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
   if(hdr.length!==4||hdr[0]!==0.25||hdr[1]!==0.5||hdr[2]!==2||hdr[3]!==1)throw new Error("bad HDR pixel "+hdr[0]+" "+hdr[1]+" "+hdr[2]+" "+hdr[3]);
+  const sea=new WaveField({waves:[
+    {amplitude:0.09,direction:[0.8,0.6],speed:5.2,wavelength:17.1},
+    {amplitude:0.07,direction:[0.3,0.95],speed:4.3,wavelength:11.9},
+  ]});
+  sea.setTime(0.125);
+  const point=vec2(1.5,2.5);
+  const sample=sea.sample(1.5,2.5,0.125);
+  const water=new NodeMaterial();
+  water.fragmentNode=vec4(sea.normalNode({point}),sea.heightNode({point}));
+  quad.material=water;
+  ctx.renderer.renderTarget(target,quad.mesh,quad.camera);
+  const pixelWave=await ctx.renderer.readRenderTargetPixelsAsync(target,0,0,1,1);
+  const expected=[sample.normal.x,sample.normal.y,sample.normal.z,sample.height];
+  for(let i=0;i<4;i++){
+    if(!(Math.abs(pixelWave[i]!-expected[i]!)<0.0001))throw new Error("bad wave pixel "+i+" "+pixelWave[i]+" "+expected[i]);
+  }
+  water.dispose();
   let badRead=false;
   try{await ctx.renderer.readRenderTargetPixelsAsync(target,2,0,1,1);}catch{badRead=true;}
   if(!badRead)throw new Error("read beyond target");
