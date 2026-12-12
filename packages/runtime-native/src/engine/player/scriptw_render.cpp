@@ -14,6 +14,7 @@ static int playerBackdrop(uint8_t* dst, size_t size);
 // The in-process player resolves handles just as the V8 and Wasm hosts do.
 // The generated scriptw module sees only its numeric object IDs.
 #include "engine/abi/abi_internal.h"
+#include "threenative/abi/tn_anim.h"
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/renderer/compute.h"
@@ -563,6 +564,26 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_OUTPUT: %s\n", error.what());
     return 0;
+}
+
+// One synchronous rig. The mixer owns stride history across steady ticks, as on V8.
+extern "C" uint32_t playerAnimationTick(double mixer, double action, double body, double dt,
+                                        double speed, double rate, bool sync, bool reset,
+                                        uint8_t* output, size_t size) {
+    double result[3]{};
+    if (!output || size != sizeof(result)) return 0;
+    const tn_handle_t handles[] = {bind_handle(mixer), bind_handle(action), bind_handle(body)};
+    const auto flags = TN_ANIM_RIG_ACTION | TN_ANIM_RIG_BODY | TN_ANIM_RIG_STEP |
+        (sync ? TN_ANIM_RIG_STRIDE_SYNC : 0u) | (reset ? TN_ANIM_RIG_RESET : 0u);
+    const double values[TN_ANIM_RIG_VALUES] = {dt, dt, speed, rate, double(flags)};
+    tn_diagnostic_t diagnostic{};
+    if (tn_anim_tick(tn_context(), handles, values, 1, result, &diagnostic) != TN_OK) {
+        std::fprintf(stderr, "TN_NATIVE_ANIMATION: %s\n", diagnostic.message);
+        tn_diagnostic_release(&diagnostic);
+        return 0;
+    }
+    std::memcpy(output, result, size);
+    return 1;
 }
 
 // Reuse the engine's shadowNode record setter, including all atlas validation.

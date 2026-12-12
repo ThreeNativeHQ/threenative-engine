@@ -80,6 +80,8 @@ export function rigSource(source) {
     "#clipGroundSpeed",
     "#strideSync",
     "#strideRoot",
+    "#batchReset",
+    "#jsGapDt",
     "#cameraCarried",
     "#lastRootPosition",
     "#hasLastRootPosition",
@@ -95,6 +97,7 @@ export function rigSource(source) {
     "#syncBlendParticipants",
   ])
     .replaceAll("this.#settle();", "")
+    .replace("#syncStride(dt: number): void {", "#syncStride(dt: number): void { if(dt>0){ dt += this.#jsGapDt; this.#jsGapDt=0; }")
     .replace(
       /if \(this.#current !== name \|\| this.#finished [^\n]+\n\s*this.#flushPending\(\);/u,
       "",
@@ -112,7 +115,10 @@ export function rigSource(source) {
   return `
  import {AnimationAction,AnimationClip,AnimationMixer,Camera,LoopOnce,LoopRepeat,SkeletonUtils,VectorKeyframeTrack} from "./gen/bindings.js";
  ${helpers}
+ declare function playerAnimationTick(mixer:number,action:number,body:number,dt:number,speed:number,rate:number,sync:boolean,reset:boolean,out:Uint8Array):number;
  export class AnimationPlayer {
+ readonly #tickResult = new Float64Array(3);
+ readonly #tickBytes = new Uint8Array(this.#tickResult.buffer);
  readonly root:Object3D;
  readonly mixer:AnimationMixer;
  ${members}
@@ -132,6 +138,30 @@ export function rigSource(source) {
   }
  }
  update(dt:number):void{
+  if (!Number.isFinite(dt) || dt < 0) throw new Error("AnimationPlayer.update requires a finite non-negative dt.");
+  const name = this.#current;
+  if (name !== undefined && dt>0 && this.mixer.timeScale===1 && this.#mode==="loop" &&
+      !this.#finished && this.#fadeOut.length === 0 && this.#blendTargets===undefined) {
+    const action=this.#actions.get(name);
+    if (action!==undefined && !action.paused) {
+      const measured=this.#measureOf(name);
+      this.#cameraCarried=cameraCarried(this.#strideRoot);
+      const sync=this.#strideSync ?? !this.#cameraCarried;
+      if(!playerAnimationTick(this.mixer.handle.id,action.handle.id,this.#strideRoot.handle.id,dt,
+        measured.groundSpeed,this.#strideSynced?this.#strideRate:0,sync,this.#batchReset,this.#tickBytes))
+        throw new Error("TN_NATIVE_ANIMATION");
+      this.#batchReset = false;
+      this.#jsGapDt += dt;
+      this.#strideRate=this.#tickResult[0]!;
+      this.#strideGroundSpeed=this.#tickResult[1]!;
+      this.#strideInPlace=measured.inPlace;
+      this.#strideSynced=measured.groundSpeed>=CLIP_GROUND_FLOOR && sync;
+      this.#strideOverridden=measured.groundSpeed>=CLIP_GROUND_FLOOR && !sync;
+      if(this.#tickResult[2]! & 2)this.#advancedFrames++;
+      return;
+    }
+  }
+  this.#batchReset = true;
   const before=this.mixer.time;
   this.mixer.update(dt);
   if(this.#current!==undefined&&!this.#finished&&this.mixer.time!==before)this.#advancedFrames++;

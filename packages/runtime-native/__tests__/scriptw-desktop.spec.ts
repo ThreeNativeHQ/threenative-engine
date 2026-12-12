@@ -600,6 +600,13 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   });
   expect(rig).toContain("composeLocal(object, local)");
   expect(rig).toContain("multiplyInto(");
+  // On the first steady gait after a fade, V8 re-enters tn_anim_tick with a fresh root.
+  // A continuous JS-only stride sample advanced Portal's jog at 0.707 instead of 0.15.
+  expect(rig).toContain("playerAnimationTick(");
+  expect(rig).toContain("this.#fadeOut.length === 0");
+  expect(rig).toContain("this.#batchReset = true;");
+  expect(rig).toContain("this.#batchReset = false;");
+  expect(rig).toContain("dt += this.#jsGapDt;");
   expect(rig).toMatch(
     /this\.mixer\.update\(dt\);[\s\S]*this\.#advanceBlend\(dt\);\s*this\.#syncStride\(dt\);/,
   );

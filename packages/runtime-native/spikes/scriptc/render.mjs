@@ -87,6 +87,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},
       {name:"playerReadTarget",symbol:"playerReadTarget",params:["f64","u32","u32","u32","u32","mutable-bytes"],returns:"u32"},
+      {name:"playerAnimationTick",symbol:"playerAnimationTick",params:["f64","f64","f64","f64","f64","f64","bool","bool","mutable-bytes"],returns:"u32"},
       {name:"playerVirtualShadow",symbol:"playerVirtualShadow",params:["f64","f64","bytes"],returns:"u32"},
       {name:"playerRecordWorld",symbol:"playerRecordWorld",params:["f64"],returns:"u32"},
       {name:"playerWorldCounter",symbol:"playerWorldCounter",params:["u32"],returns:"f64"},
