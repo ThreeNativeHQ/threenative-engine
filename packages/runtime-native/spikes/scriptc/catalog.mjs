@@ -213,7 +213,7 @@ export function finishCatalog(gen) {
   // The engine allocates compressed storage from four numbers. Upload the actual
   // levels coarse first, matching three-native's browser facade.
   section("function makeCompressedTexture(", "\n}\n\n", (block) =>
-    block.replace(/  pushNumber\(type\);[\s\S]*?return construct\((\d+), 12\);/, "  return construct($1, 4);")
+    block.replace(/ {2}pushNumber\(type\);[\s\S]*?return construct\((\d+), 12\);/, "  return construct($1, 4);")
       .replace("constructor(levelCount?: number", 'constructor(mipmaps?: {width:number;height:number;data:Uint8Array}[]')
       .replace("makeCompressedTexture(levelCount,", "makeCompressedTexture(mipmaps?.length ?? 0,")
       .replace(/(super\(.*made \?\? makeCompressedTexture.*;)/, `$1
