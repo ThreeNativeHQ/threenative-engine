@@ -59,6 +59,9 @@ export class QuadMesh {
     this.mesh.material = material;
   }
   render(renderer: IQuadRenderer): void {
+    // A node's updateBefore edits uniform vectors in place and then draws. Three reads a uniform at draw time,
+    // so write the edited values now instead of after the node update returns.
+    if (flushBeforeQuad) for (const update of uniformUpdates) update(null);
     renderer.render(this.mesh, this.camera);
   }
 }
@@ -104,7 +107,7 @@ export const RendererUtils = defineRendererUtils();
 
 type UniformValue = number | Color | Vector2 | Vector3 | Vector4;
 type UniformUpdate<V> = (frame: NodeFrame) => V | undefined;
-const uniformUpdates: ((frame: NodeFrame) => void)[] = [];
+const uniformUpdates: ((frame: NodeFrame | null) => void)[] = [];
 export class UniformNode<Kind extends string, V> extends TslNode {
   private update: UniformUpdate<V> | null = null;
   constructor(
@@ -113,7 +116,7 @@ export class UniformNode<Kind extends string, V> extends TslNode {
   ) {
     super(id);
     uniformUpdates.push((frame) => {
-      if (this.update !== null) {
+      if (frame !== null && this.update !== null) {
         const next = this.update(frame);
         if (next !== undefined) this.value = next;
       }

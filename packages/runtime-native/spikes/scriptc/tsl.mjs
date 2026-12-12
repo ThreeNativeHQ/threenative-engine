@@ -109,6 +109,7 @@ const tslNodes: number[] = [];
 type TslArg = TslNode | number | string | EngineObject | Vector2 | Vector3 | Vector4 | Color;
 export type ComputeNode = TslNode;
 const customNodes:TslNode[] = [];
+let flushBeforeQuad=false;
 export class TslNode {
   private id:number;
   private building = false;
@@ -339,9 +340,15 @@ export function reference(property:string, type:string, shadow:DirectionalLightS
 }
 export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | null = null, frameId:number = 0, renderer:IQuadRenderer | null = null):void {
   const frame:NodeFrame = {camera, scene, frameId, renderId:frameId, renderer};
-  for (const node of customNodes) {
-    if (node.updateBeforeType === "frame") node.updateBefore(frame);
-    else if (node.updateBeforeType !== "none") throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE");
+  const previous = flushBeforeQuad;
+  flushBeforeQuad = true;
+  try {
+    for (const node of customNodes) {
+      if (node.updateBeforeType === "frame") node.updateBefore(frame);
+      else if (node.updateBeforeType !== "none") throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE");
+    }
+  } finally {
+    flushBeforeQuad = previous;
   }
   for (const update of uniformUpdates) update(frame);
   for (const item of references) item.node.value = item.shadow.bias;

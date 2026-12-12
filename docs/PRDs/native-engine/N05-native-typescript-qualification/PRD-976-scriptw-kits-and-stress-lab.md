@@ -239,6 +239,8 @@ Roguelike passed binary and resource inspection. With scripted input at 1920×10
 
 **Replays and presentation.** The laptop's V8 texture test reproduced a fresh image object on every read of an unchanged native sky. It passed with a stable live image view. The [paired Scriptw captures on PR #907](https://github.com/ThreeNativeHQ/threenative-engine/pull/907) received IMPROVEMENT on Platformer and Kart, two runs each. The original Midway Scriptw loading and briefing scenarios passed, including the click after 420 ticks. The launch replay still stopped on an invalid audio volume.
 
+**Sky and post effects.** The sky uniform test reproduced two draws without the in-place vector edits. Both draws now see their own values and the frame callback runs once. The [12 paired sky frames](https://github.com/ThreeNativeHQ/threenative-engine/tree/prd976-screenshots/parity/sky) received IMPROVEMENT. On Platformer, independent two-run comparisons at 60, 120 and 721 received IMPROVEMENT for [SMAA](https://github.com/ThreeNativeHQ/threenative-engine/tree/prd976-screenshots/parity/post/smaa) and NEUTRAL for [SSR](https://github.com/ThreeNativeHQ/threenative-engine/tree/prd976-screenshots/parity/post/ssr). The judge could not distinguish a repeatable reflection on these surfaces. A separate V8 comparison found a stale HUD at 721 and remains open.
+
 #### Phase 3: Decide whether to replace V8
 
 **Status:** IN PROGRESS
