@@ -141,7 +141,8 @@ export async function runGame(
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
     // Playtest.describe() settles once the start scene has entered. A start scene that only
     // redirects settles before the next scene loads, as on V8, where that load is asynchronous.
-    if (settle === 0 || active === null) active = await enterScene(game, ctx, active, phase, settle > 0);
+    if (settle === 0 || active === null)
+      active = await enterScene(game, ctx, active, phase, settle > 0);
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
     // simulation ticks. Only then do render-only warmup and the scripted input begin.
     if (settle > 0 || frame > warmup) {
