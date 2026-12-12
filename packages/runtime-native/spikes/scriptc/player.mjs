@@ -387,6 +387,9 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  return path;
 }
 
+// A kit with plugin hooks stages the start after its hook loop, at another indent.
+export const nativeStart="ctx.goto(game.start);";
+
 export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
@@ -415,7 +418,7 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
    const present="const presented = playerPresent();";
    const staged=readFileSync(core,"utf8");
    if(!staged.includes(present))throw new Error("Missing native presentation");
-   const start="  ctx.goto(game.start);";
+   const start=nativeStart;
    if(!staged.includes(start))throw new Error("Missing native start");
    const events=interactive?`
     for(let id=playerHudAction();id>0;id=playerHudAction()){

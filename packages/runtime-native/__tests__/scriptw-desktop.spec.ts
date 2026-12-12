@@ -87,6 +87,25 @@ it("specializes an explicit undefined physics context without installing physics
   }
 });
 
+it("finds the native start in a kit whose plugin hooks run before it", async () => {
+  // @ts-expect-error The spike generator has no declarations.
+  const { nativeStart } = await import("../spikes/scriptc/player.mjs");
+  const out = mkdtempSync(join(tmpdir(), "tn-kit-"));
+  try {
+    const kit = nativeKit(
+      out,
+      resolve("packages/create-threenative/templates/shooter/src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    const core = readFileSync(kit.core, "utf8");
+    expect(core).toContain("game.config.hooks");
+    expect(core.split(nativeStart)).toHaveLength(2);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 it("keeps synchronous scene loaders compatible with the awaited native lifecycle", async () => {
   const out = mkdtempSync(join(tmpdir(), "tn-kit-"));
   try {
@@ -150,6 +169,24 @@ it("retains the native physics plugin when the context uses an imported alias", 
     );
     expect(readFileSync(kit.game, "utf8")).toContain("physics:");
     expect(readFileSync(kit.core, "utf8")).toContain("PLAYTEST_RUNNER_EXPECTED_GLOBAL");
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+it("keeps the start marker the HUD package stages around in a kit with plugin hooks", () => {
+  const out = mkdtempSync(join(tmpdir(), "tn-kit-"));
+  try {
+    const kit = nativeKit(
+      out,
+      resolve("packages/create-threenative/templates/shooter/src/game.ts"),
+      resolve("packages"),
+      resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
+    );
+    const core = readFileSync(kit.core, "utf8");
+    expect(core).toContain("for(const plugin of game.config.hooks)");
+    // player.mjs inserts the web HUD's ready intent before exactly this line.
+    expect(core).toContain("\n  ctx.goto(game.start);");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
