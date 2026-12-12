@@ -28,7 +28,7 @@ import {
   defineValueViews,
   valuePlans,
 } from "./browser-value-views.js";
-import { debugTelemetry } from "./debug-telemetry.js";
+import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -92,6 +92,9 @@ const FULL_PASS_EVERY = 512;
 
 /** An engine object's address, kept on it after the first ask: every lane read and write needs it. */
 const ADDRESS = Symbol("tn.engineAddress");
+// Debug only: an Object3D's position/scale/rotation/quaternion carries this own flag, so a lane
+// write asks one property load instead of a WeakSet lookup (PRD-769 web L2: 24,576 writes a frame).
+const SHARED_TRANSFORM = Symbol("tn.sharedTransform");
 
 export interface IWrapped {
   [REF]: IEngineRef;
@@ -285,6 +288,7 @@ export function defineBrowserClasses(
   let debugActivated = false;
   let crossingMicros: number | undefined;
   const typeNames = new Map<number, string>();
+  if (debug !== undefined) debug.typeName = (type) => typeNames.get(type);
   const calibratedCrossingMicros = (): number => {
     if (crossingMicros === undefined) {
       const ref = source.construct("Group", []);
@@ -320,19 +324,19 @@ export function defineBrowserClasses(
     get: (self, path) => {
       crossings++;
       if (meter.counting) meter.record("get", self, path);
-      debug?.crossing("get", self, path, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("get", self, path);
       return source.get(self, path);
     },
     set: (self, path, value) => {
       crossings++;
       if (meter.counting) meter.record("set", self, path);
-      debug?.crossing("set", self, path, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("set", self, path);
       source.set(self, path, value);
     },
     invoke: (self, method, args) => {
       crossings++;
       if (meter.counting) meter.record("call", self, method);
-      debug?.crossing("call", self, method, typeNames.get(self.type) ?? String(self.type));
+      debug?.crossing("call", self, method);
       return source.invoke(self, method, args);
     },
     ...(source.ownershipEpoch === undefined ? {} : { ownershipEpoch: source.ownershipEpoch }),
@@ -357,44 +361,29 @@ export function defineBrowserClasses(
   };
   if (debug !== undefined) {
     runtime.release = (self) => {
-      debug.crossing("release", self, "release", typeNames.get(self.type) ?? String(self.type));
+      debug.crossing("release", self, "release");
       source.release(self);
     };
     runtime.setCallback = (self, name, callback) => {
-      debug.crossing("callback", self, name, typeNames.get(self.type) ?? String(self.type));
+      debug.crossing("callback", self, name);
       source.setCallback(self, name, callback);
     };
     const attributeArray = source.attributeArray;
     if (attributeArray !== undefined)
       runtime.attributeArray = (self, offset, count) => {
-        debug.crossing(
-          "attributeRead",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeRead", self, "array");
         return attributeArray(self, offset, count);
       };
     const attributeReadInto = source.attributeReadInto;
     if (attributeReadInto !== undefined)
       runtime.attributeReadInto = (self, dest, offset, count, destOffset) => {
-        debug.crossing(
-          "attributeRead",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeRead", self, "array");
         return attributeReadInto(self, dest, offset, count, destOffset);
       };
     const attributeWrite = source.attributeWrite;
     if (attributeWrite !== undefined)
       runtime.attributeWrite = (self, value, offset) => {
-        debug.crossing(
-          "attributeWrite",
-          self,
-          "array",
-          typeNames.get(self.type) ?? String(self.type),
-        );
+        debug.crossing("attributeWrite", self, "array");
         attributeWrite(self, value, offset);
       };
   }
@@ -407,26 +396,20 @@ export function defineBrowserClasses(
   // Each object's kept `rotation` Euler (or `quaternion`) -> the object, whose other form a write syncs.
   const rotations = new WeakMap<object, object>();
   const quaternions = new WeakMap<object, object>();
-  const sharedTransforms = debug === undefined ? undefined : new WeakSet<object>();
-  const sharedTransformWrite =
-    debug === undefined
-      ? undefined
-      : (self: object, address: number, value: number): void => {
-          if (!sharedTransforms?.has(self)) return;
-          debug.add(
-            "sharedTransformWrites",
-            1,
-            "scene",
-            "browser-backend.ts:shared transform setter",
-          );
-          if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
-            debug.add(
-              "unchangedSharedTransformWrites",
-              1,
-              "scene",
-              "browser-backend.ts:shared transform setter",
-            );
-        };
+  // Every moving transform is written each frame (12 288 writes at 4 096 cubes): a write bumps an
+  // integer, and `counters()` folds both into the debug totals once. Two `add` calls a write cost
+  // the PRD-769 web L2 bench 1.3 ms a frame.
+  let sharedWrites = 0;
+  let unchangedSharedWrites = 0;
+  const countWrites = debug !== undefined && debugWritesRequested();
+  const sharedTransformWrite = !countWrites
+    ? undefined
+    : (self: object, address: number, value: number): void => {
+        if ((self as { [SHARED_TRANSFORM]?: true })[SHARED_TRANSFORM] !== true) return;
+        sharedWrites++;
+        if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
+          unchangedSharedWrites++;
+      };
   // Properties only the object's own setter or methods change: `name` and `type` (read per track and
   // per bone while a game binds animations), an attribute's shape (read per merge), a mesh's
   // geometry and material. The answer is kept until JS sets it or calls a method on that object.
@@ -565,7 +548,8 @@ export function defineBrowserClasses(
   // list, so a kept answer is never stale. The table is replaced when the counter moves, so a kept
   // array never holds a removed subtree alive past the next read or safe point.
   let hierarchyAt: number | undefined;
-  let engineCountersAt: readonly (readonly [string, number])[] = [];
+  // Output name, address and divisor, resolved once so a frame builds no strings.
+  let engineCountersAt: readonly (readonly [string, number, number])[] = [];
   let keptVersion = -1;
   let kept = new WeakMap<object, Record<string, unknown>>();
   const readWord = source.readWord;
@@ -618,7 +602,8 @@ export function defineBrowserClasses(
           property === "rotation" ||
           property === "quaternion"
         )
-          sharedTransforms?.add(member as object);
+          if (countWrites)
+            Object.defineProperty(member as object, SHARED_TRANSFORM, { value: true });
         if (property === "rotation") rotations.set(member as object, this);
         if (property === "quaternion") quaternions.set(member as object, this);
         return member;
@@ -988,7 +973,12 @@ export function defineBrowserClasses(
             engineCountersAt = String(runtime.get(refOf(this), "__engineCounters"))
               .split(",")
               .map((entry) => entry.split("@"))
-              .map(([counter, address]) => [String(counter), Number(address)] as const);
+              .map(([counter, address]) => {
+                const name = String(counter);
+                return name.endsWith("Micros")
+                  ? ([`${name.slice(0, -6)}Ms`, Number(address), 1000] as const)
+                  : ([name, Number(address), 1] as const);
+              });
         }
         if (materialClass) defineOwn(this, own);
         if (parameters !== undefined) setValues(this, name, parameters);
@@ -2121,12 +2111,20 @@ export function defineBrowserClasses(
           "estimated-ms",
         );
         debug.add("bridgeLiveWrappers", 0, "bridge", "browser-backend.ts", "gauge");
-        Object.assign(totals, debug.totals, { bridgeLiveWrappers: wrappers.size });
+        const setter = "browser-backend.ts:shared transform setter";
+        if (sharedWrites > 0) debug.add("sharedTransformWrites", sharedWrites, "scene", setter);
+        if (unchangedSharedWrites > 0)
+          debug.add("unchangedSharedTransformWrites", unchangedSharedWrites, "scene", setter);
+        sharedWrites = 0;
+        unchangedSharedWrites = 0;
+        Object.assign(totals, debug.totals);
+        totals.bridgeLiveWrappers = wrappers.size;
+        totals.bridgeDroppedObservations = debug.dropped;
       }
       if (readWord === undefined) return totals;
       if (hierarchyAt !== undefined) totals.hierarchyMoves = readWord(hierarchyAt);
       // Debug uses coherent 64-bit totals; off retains the original single-word census.
-      for (const [counter, address] of engineCountersAt) {
+      for (const [counter, address, divisor] of engineCountersAt) {
         let value: number;
         if (debug === undefined) value = readWord(address) >>> 0;
         else {
@@ -2140,8 +2138,7 @@ export function defineBrowserClasses(
           } while (before !== high);
           value = high * 0x100000000 + low;
         }
-        if (counter.endsWith("Micros")) totals[`${counter.slice(0, -6)}Ms`] = value / 1000;
-        else totals[counter] = value;
+        totals[counter] = value / divisor;
       }
       return totals;
     },

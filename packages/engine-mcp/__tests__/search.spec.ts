@@ -104,6 +104,7 @@ describe("threenative-engine-mcp", () => {
       "engine_reference_detail",
       "engine_save_reference",
       "engine_watch_reference",
+      "engine_query_telemetry",
     ]);
   });
 
