@@ -124,6 +124,16 @@ it("settles on a redirecting start scene before the next scene loads, as V8 does
   );
 });
 
+it("clears an Object3D through the mirrored remove", () => {
+  // Car-combat clears its arena root before adding the merged meshes: V8 saw 82 nodes, Scriptw 112.
+  const parts = readFileSync(resolve(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");
+  const object3d = parts.slice(
+    parts.indexOf("class Object3D {"),
+    parts.indexOf("class EventDispatcher"),
+  );
+  expect(object3d).toMatch(/clear\(\): this \{\s+return this\.remove\(\.\.\.this\.children\);/);
+});
+
 it("mirrors the children of a natively cloned Object3D", () => {
   // Collectathon clones each walker model: without the mirror a traversal saw 236 of V8's 440 nodes.
   const parts = readFileSync(resolve(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");
@@ -265,6 +275,10 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     expect(rifle).toContain(
       "const material = mesh instanceof Mesh ? (mesh.material as Material) : undefined;",
     );
+    const play = readFileSync(join(out, "kit/src/scenes/Play.ts"), "utf8");
+    // A structural read of a placeholder Object3D fails Scriptw's field check on its transform.
+    expect(play).not.toContain("readonly isObject3D?: boolean;");
+    expect(play).toContain('(ctx.entities.get("player") instanceof Object3D ?');
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

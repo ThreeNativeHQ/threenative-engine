@@ -132,6 +132,10 @@ class Object3D {
     }
     return this;
   }
+  // As three does: the native clear alone left the mirrored children in every traversal.
+  clear(): this {
+    return this.remove(...this.children);
+  }
   removeFromParent(): this {
     if (this.parent !== null) this.parent.remove(this);
     else invoke(this.handle, "removeFromParent", 0);
