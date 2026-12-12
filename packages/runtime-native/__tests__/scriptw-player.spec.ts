@@ -436,6 +436,14 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const controls=createMaterialLighting(ctx.scene,ctx.camera,new DirectionalLight(),{web:false,rendererKind:ctx.renderer.kind,enabled:true});
   if(controls.controls.fillAdmitted || controls.debug().enabled)throw new Error("browser lighting on native");
   controls.dispose();
+  const initialCoins=ctx.state.getState().coins;
+  const remove=ctx.beforeRender(()=>{throw new Error("removed callback");});
+  remove();
+  ctx.beforeRender(()=>{
+    if(ctx.state.getPublishedState().coins!==initialCoins+1)throw new Error("stale render callback");
+    console.log("before draw "+initialCoins);
+    ctx.beforeRender(()=>{throw new Error("callback registered during dispatch");});
+  });
   const cover=createLoadingScreen(ctx);
   this.finishLoading=cover.finish;
   if(!ctx.canvasLayer.opaque || ctx.canvasLayer.scene.children.length<3)throw new Error("missing launch cover");
@@ -495,7 +503,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
         }),
       ).toContain("JS_FREE_OK");
       expect(log).toMatch(
-        /coins 1 dt 1[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*coins 2 dt 1[\s\S]*event player landed[\s\S]*frame 2 pixels [1-9]\d*/,
+        /coins 1 dt 1[\s\S]*before draw 0[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*coins 2 dt 1[\s\S]*event player landed[\s\S]*before draw 1[\s\S]*frame 2 pixels [1-9]\d*/,
       );
     } finally {
       rmSync(out, { recursive: true, force: true });
@@ -528,7 +536,7 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
-import {Scene,type ICtx} from "@threenative/core";
+import {Scene,type ICtx,airDensity} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
@@ -562,6 +570,10 @@ export class Start extends Scene<GameState,undefined>{
   if(read[0]!==0||read[1]!==255||read[3]!==255)throw new Error("pixel upload");
   const box=makeBox(T,1);
   const group=new T.Group();group.add(box);group.updateMatrixWorld(true);
+  group.userData.mesh=box;group.userData.parts=[box];
+  const parts=group.userData.parts;
+  if(!Array.isArray(parts)||parts[0]!==box||group.userData.mesh!==box)throw new Error("userData identity");
+  if(airDensity(0)!==1.225||airDensity(1000)>=airDensity(0))throw new Error("density");
   const ray=new T.Raycaster(new T.Vector3(0,0,4),new T.Vector3(0,0,-1));
   const hits=ray.intersectObject(group,true);
   if(ray.intersectObject(group,false).length!==0||hits.length===0||hits[0].distance!==3.5||hits[0].point.z!==0.5)throw new Error("ray hit");

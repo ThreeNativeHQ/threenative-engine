@@ -10,7 +10,19 @@ class Object3D {
   get isInstancedMesh(): boolean {
     return this instanceof InstancedMesh;
   }
-  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
+  userData: {
+    [key: string]:
+      | boolean
+      | number
+      | string
+      | Vector3
+      | Texture
+      | Object3D
+      | Object3D[]
+      | string[]
+      | null
+      | undefined;
+  } = {};
   parent: Object3D | null = null;
   readonly children: Object3D[] = [];
   add(...objects: Object3D[]): this {

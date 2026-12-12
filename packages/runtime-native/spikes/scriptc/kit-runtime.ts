@@ -100,12 +100,15 @@ class Game {
     this.probe = config.probe;
   }
   clearEntities(): void {
+    this.ctx?.renderCallbacks.clear();
     this.ctx?.entities.clear();
   }
   finishFrame(): void {
     this.ctx?.renderer.syncShadows();
     this.state.flush();
     if (this.probe) for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+    if (this.ctx?.renderCallbacks.size)
+      for (const render of [...this.ctx.renderCallbacks]) render();
   }
   goto(name: string): void {
     if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
@@ -307,6 +310,13 @@ class KitRenderer {
 }
 
 class KitContext extends BaseContext {
+  readonly renderCallbacks = new Set<() => void>();
+  beforeRender(callback: () => void): () => void {
+    this.renderCallbacks.add(callback);
+    return () => {
+      this.renderCallbacks.delete(callback);
+    };
+  }
   readonly renderer = new KitRenderer();
   readonly viewport = headlessViewport();
   readonly entities = new Registry();

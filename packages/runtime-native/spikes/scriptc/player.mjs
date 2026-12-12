@@ -125,6 +125,7 @@ function coreEntry(out,packages,typed) {
  writeFileSync(path,[
   'export * from "player-lifecycle";',
   'export * from "player-random";',
+  'export * from "player-flight";',
   'export * from "player-instances";',
   'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
   // Same descriptor as the headless Linux host in v8_main.cpp.
@@ -156,6 +157,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "player-context":[join(packages,"core/src/scriptw.ts")],
   "player-config":[join(packages,"core/src/config.ts")],
   "player-random":[join(out,"random.ts")],
+  "player-flight":[join(packages,"core/src/flight.ts")],
   "player-instances":[join(out,"instances.ts")],
   "player-arm":[join(out,"spring-arm.ts")],
   "player-report":[join(packages,"core/src/report-once.ts")],
