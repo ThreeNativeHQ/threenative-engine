@@ -25,6 +25,7 @@ import { CONSOLE_MARKER } from "./generated/console-markers.js";
 import type { IFrameCounters } from "./profiling/FrameCounters.js";
 import { type IFrameStageSample, RENDER_STAGES, STAGE_PARTS } from "./profiling/FrameStages.js";
 import {
+  type IDebugSource,
   countDebug,
   debugHotCalls,
   debugRequested,
@@ -641,18 +642,33 @@ class Ring {
   summarize(scratch: Float64Array): IFrameBudgetSummary {
     const count = this.#count;
     if (count === 0) return { max: 0, mean: 0, p50: 0, p95: 0, p99: 0, samples: 0 };
-    // Most engine counters are unchanged for an entire window.
-    if (this.#constant) {
-      const value = round(this.#buffer[0] ?? 0);
-      return {
-        max: value,
-        mean: round(this.#total / count),
-        p50: value,
-        p95: value,
-        p99: value,
-        samples: count,
-      };
+    // A count that toggles between two values only needs their frequencies for exact ranks.
+    const first = this.#buffer[0] ?? 0;
+    let other = first;
+    let others = 0;
+    const end = this.#constant ? 1 : count;
+    for (let i = 1; i < end; i++) {
+      const value = this.#buffer[i] ?? 0;
+      if (value === first) continue;
+      if (!others) other = value;
+      if (other !== value) return this.#sortedSummary(scratch);
+      others++;
     }
+    const low = round(Math.min(first, other));
+    const high = round(Math.max(first, other));
+    const lowerCount = first < other ? count - others : others;
+    return {
+      max: high,
+      mean: round(this.#total / count),
+      p50: lowerCount >= Math.ceil(count * 0.5) ? low : high,
+      p95: lowerCount >= Math.ceil(count * 0.95) ? low : high,
+      p99: lowerCount >= Math.ceil(count * 0.99) ? low : high,
+      samples: count,
+    };
+  }
+
+  #sortedSummary(scratch: Float64Array): IFrameBudgetSummary {
+    const count = this.#count;
     scratch.set(this.#buffer.subarray(0, count));
     const view = scratch.subarray(0, count);
     view.sort();
@@ -713,6 +729,7 @@ export class FrameBudget {
   readonly #completed: string[] = [];
   readonly #identity?: { session: string; runtime: string; backend: string };
   readonly #debug = debugRequested();
+  readonly #inferred = this.#debug ? new Map<string, IDebugSource>() : undefined;
   #debugWindowBoundary: number | undefined;
   #taskObserver: PerformanceObserver | undefined;
   #taskCount = 0;
@@ -760,6 +777,8 @@ export class FrameBudget {
   #castersMoving: Ring;
   #engineIncomplete = false;
   #engine = new Map<string, Ring>();
+  // Reuse storage by slot so a finished window retains no metric names.
+  readonly #engineRings: Ring[] = [];
   /** One ring per name in `STAGE_NAMES`, made on the first `addStages` so a meter-off run allocates none. */
   #stageRings: Ring[] | undefined;
   #stageSumRing: Ring | undefined;
@@ -917,6 +936,9 @@ export class FrameBudget {
    */
   dispose(): void {
     this.#completed.length = 0;
+    this.#inferred?.clear();
+    this.#engine.clear();
+    this.#engineRings.length = 0;
     this.#taskObserver?.disconnect();
     this.#taskObserver = undefined;
   }
@@ -1337,7 +1359,8 @@ export class FrameBudget {
           this.#engineIncomplete = true;
           continue;
         }
-        ring = new Ring(Math.min(1024, this.#capacity));
+        ring = this.#engineRings[this.#engine.size] ??= new Ring(Math.min(1024, this.#capacity));
+        ring.reset();
         this.#engine.set(name, ring);
       }
       ring.push(value);
@@ -1420,6 +1443,11 @@ export class FrameBudget {
     const castersMoving =
       this.#castersMoving.count === 0 ? undefined : this.#castersMoving.summarize(this.#scratch);
     const simulationTick = this.#simulationTick;
+    const engine: Record<string, IFrameBudgetSummary> | undefined = this.#engine.size
+      ? Object.create(null)
+      : undefined;
+    if (engine)
+      for (const [name, ring] of this.#engine) engine[name] = ring.summarize(this.#scratch);
     const counters =
       hostCalls === undefined &&
       gpuBytes === undefined &&
@@ -1434,13 +1462,7 @@ export class FrameBudget {
             ...(bridgeCrossings === undefined ? {} : { bridgeCrossings }),
             ...(castersMoving === undefined ? {} : { castersMoving }),
             ...(dirtyTransforms === undefined ? {} : { dirtyTransforms }),
-            ...(this.#engine.size === 0
-              ? {}
-              : {
-                  engine: Object.fromEntries(
-                    [...this.#engine].map(([name, ring]) => [name, ring.summarize(this.#scratch)]),
-                  ),
-                }),
+            ...(engine === undefined ? {} : { engine }),
             ...(gpuBytes === undefined ? {} : { gpuBytes }),
             ...(hostCalls === undefined ? {} : { hostCalls }),
             ...(jsAllocBytes === undefined ? {} : { jsAllocBytes }),
@@ -1689,7 +1711,7 @@ export class FrameBudget {
     const completed = this.window();
     this.#report(`${FRAME_BUDGET_MARKER}:${JSON.stringify(completed)}`);
     if (this.#debug) {
-      const line = formatDebugReport(completed, this.#identity);
+      const line = formatDebugReport(completed, this.#identity, this.#inferred);
       if (this.#completed.length === WINDOW_LIMIT) this.#completed.shift();
       this.#completed.push(line);
       this.#report(line);

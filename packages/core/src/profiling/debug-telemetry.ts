@@ -1,5 +1,5 @@
 import { readLaunchFlag } from "../debug.js";
-import type { IFrameBudgetWindow } from "../frame-budget.js";
+import type { IFrameBudgetSummary, IFrameBudgetWindow } from "../frame-budget.js";
 
 export interface IDebugSource {
   readonly area: string;
@@ -221,22 +221,27 @@ const nativeCallers: readonly (readonly [RegExp, string])[] = [
   [/^cull/u, "scene/projected_cull.cpp"],
   [/scene|matrix|hierarchy/iu, "scene/object3d.cpp"],
 ];
-function sourceOf(name: string): IDebugSource {
+function sourceOf(name: string, inferred?: Map<string, IDebugSource>): IDebugSource {
   const source = (globalThis as IDebugHost).__tnDebugSources?.[name];
-  if (source !== undefined)
-    return { ...source, unit: source.unit ?? (name.endsWith("Ms") ? "ms" : "count") };
+  if (source?.unit !== undefined) return source;
+  const unit = name.endsWith("Ms") ? "ms" : "count";
+  if (source !== undefined) return { ...source, unit };
+  const cached = inferred?.get(name);
+  if (cached) return cached;
   const area = areas.find(([pattern]) => pattern.test(name))?.[1] ?? "renderer";
   const site = nativeCallers.find(([pattern]) => pattern.test(name))?.[1];
   const async = /queueCallback|queueDelivery/iu.test(name);
-  return {
+  const fallback = {
     area,
     caller: /^gc/u.test(name)
       ? `packages/runtime-native/src/adapters/v8/adapter.cpp (${name})`
       : site === undefined
         ? `engine counter: ${name}`
         : `packages/runtime-native/src/engine/${site} (${name})`,
-    unit: async ? "async-ms" : name.endsWith("Ms") ? "ms" : "count",
+    unit: async ? "async-ms" : unit,
   };
+  if (inferred && inferred.size < 384) inferred.set(name, fallback);
+  return fallback;
 }
 
 function leverOf(area: string): string | undefined {
@@ -259,34 +264,16 @@ function leverOf(area: string): string | undefined {
 export function formatDebugReport(
   window: IFrameBudgetWindow,
   identity?: { session: string; runtime: string; backend: string },
+  inferred?: Map<string, IDebugSource>,
 ): string {
   const interval =
     window.presented.samples > 0 && window.presented.mean > 0 ? window.presented.mean : undefined;
   const engine = window.counters?.engine ?? {};
   const durationMs = window.durationMs;
-  const observations = Object.fromEntries(
-    Object.entries(engine).map(([name, series]) => {
-      if (!Number.isFinite(series.mean) || series.mean < 0)
-        throw new Error(`TN_DEBUG: invalid ${name} series.`);
-      const source = sourceOf(name);
-      const rate = source.unit === "count" || source.unit?.endsWith("bytes");
-      return [
-        name,
-        {
-          ...series,
-          ...source,
-          ...(rate
-            ? {
-                perSecond:
-                  durationMs !== undefined && durationMs > 0 && series.samples === window.frames
-                    ? (series.mean * series.samples * 1000) / durationMs
-                    : null,
-              }
-            : {}),
-        },
-      ];
-    }),
-  );
+  const observations: Record<
+    string,
+    IFrameBudgetSummary & IDebugSource & { perSecond?: number | null }
+  > = Object.create(null);
   const offenders: Array<{
     name: string;
     area: string;
@@ -309,11 +296,34 @@ export function formatDebugReport(
       ...(lever === undefined ? {} : { lever }),
     });
   };
-  for (const [name, source] of Object.entries(observations)) {
+  for (const name in engine) {
+    if (!Object.hasOwn(engine, name)) continue;
+    const series = engine[name];
+    if (!series || !Number.isFinite(series.mean) || series.mean < 0)
+      throw new Error(`TN_DEBUG: invalid ${name} series.`);
+    const source = sourceOf(name, inferred);
+    const rate = source.unit === "count" || source.unit?.endsWith("bytes");
+    observations[name] = {
+      max: series.max,
+      mean: series.mean,
+      p50: series.p50,
+      p95: series.p95,
+      p99: series.p99,
+      samples: series.samples,
+      area: source.area,
+      caller: source.caller,
+      unit: source.unit,
+      lever: source.lever,
+      perSecond: !rate
+        ? undefined
+        : durationMs !== undefined && durationMs > 0 && series.samples === window.frames
+          ? (series.mean * series.samples * 1000) / durationMs
+          : null,
+    };
     if (source.unit === "ms" || source.unit === "estimated-ms")
       add(
         name,
-        source.mean,
+        series.mean,
         source,
         source.unit === "estimated-ms" ? "estimated-getter-equivalent" : "measured",
       );
@@ -391,21 +401,34 @@ export function formatDebugReport(
   // One name per asset URL and per bridged property cannot be a series, so the run's own totals are
   // ranked here: a slow decode or a hot crossing is named without a per-frame map growing with them.
   const host = globalThis as IDebugHost;
-  const contentScaled = Object.entries({ ...host.__tnEngineCounters?.(), ...host.__tnEngineCost })
-    .filter(([name, total]) => {
-      if (!isContentScaled(name)) return false;
-      if (!Number.isFinite(total) || total < 0)
+  const backend = host.__tnEngineCounters?.();
+  const totals: [string, number][] = [];
+  for (const bag of backend === host.__tnEngineCost ? [backend] : [backend, host.__tnEngineCost]) {
+    if (!bag) continue;
+    for (const name in bag) {
+      if (
+        !isContentScaled(name) ||
+        !Object.hasOwn(bag, name) ||
+        (bag !== host.__tnEngineCost &&
+          host.__tnEngineCost &&
+          Object.hasOwn(host.__tnEngineCost, name))
+      )
+        continue;
+      const total = bag[name];
+      if (total === undefined || !Number.isFinite(total) || total < 0)
         throw new Error(`TN_DEBUG: invalid ${name} counter.`);
-      return total > 0;
-    })
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, total]) => ({ name, total, ...sourceOf(name) }));
-  const byUnit: Record<string, typeof contentScaled> = Object.create(null);
-  for (const row of contentScaled) {
-    const unit = row.unit ?? "count";
+      if (total > 0) totals.push([name, total]);
+    }
+  }
+  totals.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const byUnit: Record<string, (IDebugSource & { name: string; total: number })[]> =
+    Object.create(null);
+  for (const [name, total] of totals) {
+    const source = sourceOf(name);
+    const unit = source.unit ?? "count";
     byUnit[unit] ??= [];
     const group = byUnit[unit];
-    if (group.length < CONTENT_SCALED_LIMIT) group.push(row);
+    if (group.length < CONTENT_SCALED_LIMIT) group.push({ name, total, ...source });
   }
   const dropped = droppedObservations() + (total("bridgeDroppedObservations") ?? 0);
   // Keep the legacy flat list, with independent ranks inside each unit.

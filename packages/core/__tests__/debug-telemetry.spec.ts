@@ -601,6 +601,62 @@ describe("one engine debug switch", () => {
     expect(costs).toEqual({});
   });
 
+  it("reuses counter storage across disjoint windows without keeping stale series", () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    const lines: string[] = [];
+    const budget = new FrameBudget({
+      reportEvery: 4,
+      capacity: 37,
+      report: (line) => lines.push(line),
+    });
+    const allocate = vi.fn();
+    vi.stubGlobal(
+      "Float64Array",
+      new Proxy(Float64Array, {
+        construct(target, args) {
+          if (args[0] === 37) allocate();
+          return Reflect.construct(target, args);
+        },
+      }),
+    );
+    for (const key of ["old", "new"]) {
+      for (let f = 0; f < 4; f++) {
+        budget.beginFrame(f * 16, f * 16);
+        budget.addCounters({ engine: { [key]: f } });
+        budget.endFrame(f * 16 + 1);
+      }
+    }
+    const second = JSON.parse(
+      lines.filter((l) => l.startsWith("TN_DEBUG_REPORT:"))[1]?.slice(16) ?? "{}",
+    );
+    expect(Object.keys(second.observations)).toEqual(["new"]);
+    expect(second.observations.new).toMatchObject({ mean: 1.5, p50: 1, p95: 3 });
+    expect(allocate).toHaveBeenCalledTimes(1);
+    budget.dispose();
+  });
+
+  it("reports exact sparse counter ranks without sorting one ring per metric", () => {
+    const budget = new FrameBudget({ reportEvery: 1000, capacity: 100, report: () => {} });
+    for (let f = 0; f < 101; f++) {
+      budget.beginFrame(f * 16, f * 16);
+      budget.addCounters({ engine: { rare: f > 95 ? 3 : 0, inverse: f > 95 ? 0 : 3 } });
+      budget.endFrame(f * 16 + 1);
+    }
+    const sorts = vi.spyOn(Float64Array.prototype, "sort");
+    const engine = budget.window().counters?.engine;
+    expect(engine?.rare).toMatchObject({
+      samples: 100,
+      mean: 0.15,
+      p50: 0,
+      p95: 0,
+      p99: 3,
+      max: 3,
+    });
+    expect(engine?.inverse).toMatchObject({ mean: 2.85, p50: 3, p95: 3, p99: 3, max: 3 });
+    expect(sorts).not.toHaveBeenCalled();
+    budget.dispose();
+  });
+
   it("bounds a million dynamic observations, leaves stable names available and reports drops", () => {
     vi.stubEnv("TN_DEBUG", "1");
     const costs: Record<string, number> = {};
