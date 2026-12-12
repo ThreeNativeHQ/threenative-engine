@@ -23,6 +23,7 @@ import {
 } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
+import { finishMeshBaseTraversal } from "../spikes/scriptc/scene-extra.mjs";
 
 it("separates diagnostic binaries from complete desktop package inspections", () => {
   const suite = ["desktop", "--suite", "all"];
@@ -214,7 +215,8 @@ it("keeps synchronous scene loaders compatible with the awaited native lifecycle
     expect(race).toContain('drift:fired["drift"]');
     stageMeshTraversal(join(out, "gen"));
     const course = readFileSync(join(out, "kit/src/render/course.ts"), "utf8");
-    expect(course).toContain("object instanceof MeshBase");
+    // A traversal narrows to the shared MeshBase under the TnMeshBase alias.
+    expect(course).toMatch(/object instanceof (Tn)?MeshBase/);
     expect(course).toContain("object.meshGeometry");
     expect(course).toContain("object instanceof InstancedMesh");
   } finally {
@@ -293,22 +295,36 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     // Scriptw gives Partial<Record<Surface, Texture>> a slot per key and aborts converting a map with fewer keys.
     expect(surface).toContain("let normals: { [key: string]: Texture | undefined } = {};");
     expect(surface).toContain("const NORMALS: Partial<Record<Surface, string>> = {");
-    // Scriptw asserts a downcast, so a traversal tests the class before it treats a child as a mesh.
+    // Scriptw asserts a downcast to one Mesh specialization, so a cast traps on a Group and
+    // instanceof Mesh traps on a SkinnedMesh. A traversal tests the shared MeshBase instead.
     for (const name of ["Breakables", "Target", "Enemy", "Rifle"]) {
       const entity = readFileSync(join(out, `kit/src/entities/${name}.ts`), "utf8");
-      expect(entity).not.toMatch(/= \w+ as Mesh;/);
+      expect(entity).not.toMatch(/= \w+ as Mesh;|instanceof Mesh\)/);
+      expect(entity).toContain("instanceof TnMeshBase");
     }
     const target = readFileSync(join(out, "kit/src/entities/Target.ts"), "utf8");
     expect(target).toContain(
-      "const mesh = object;\n      if (mesh instanceof Mesh) mesh.castShadow = false;",
+      "const mesh = object;\n      if (mesh instanceof TnMeshBase) mesh.castShadow = false;",
     );
+    const enemy = readFileSync(join(out, "kit/src/entities/Enemy.ts"), "utf8");
+    expect(enemy).toContain("#bodyMeshes: TnMeshBase[] = [];");
+    // The public Three check sees Mesh; the generated MeshBase and its slots replace it after.
+    finishMeshBaseTraversal(join(out, "kit/src"));
     const rifle = readFileSync(join(out, "kit/src/entities/Rifle.ts"), "utf8");
+    expect(rifle).toContain('import { MeshBase as TnMeshBase } from "three";');
     expect(rifle).toContain(
-      "const material = mesh instanceof Mesh ? (mesh.material as Material) : undefined;",
+      "const material = (mesh instanceof TnMeshBase ? (mesh.meshMaterial as Material) : undefined);",
     );
+    expect(rifle).not.toContain("tn-mesh-slot");
     const play = readFileSync(join(out, "kit/src/scenes/Play.ts"), "utf8");
     // A structural read of a placeholder Object3D fails Scriptw's field check on its transform.
     expect(play).not.toContain("readonly isObject3D?: boolean;");
+    // An instance override of updateMatrixWorld makes every Object3D call dynamic.
+    const vehicles = readFileSync(join(out, "kit/src/render/vehicles.ts"), "utf8");
+    expect(vehicles).not.toContain(".updateMatrixWorld = ");
+    expect(vehicles).toContain("boat.onBeforeRender = (): void => {");
+    // The player's typed RendererInfo cannot enter a structural union.
+    expect(play).toContain("const lastInfo = ctx.renderer.info;");
     expect(play).toContain('(ctx.entities.get("player") instanceof TnPlaceholder ?');
   } finally {
     rmSync(out, { recursive: true, force: true });
@@ -484,8 +500,8 @@ it("specializes empty placement arrays once and traverses every native mesh", as
       resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"),
     );
     stageMeshTraversal(join(out, "gen"));
-    expect(readFileSync(join(collector.game, "../level/Course.ts"), "utf8")).toContain(
-      "object instanceof MeshBase",
+    expect(readFileSync(join(collector.game, "../level/Course.ts"), "utf8")).toMatch(
+      /object instanceof (Tn)?MeshBase/,
     );
     expect(readFileSync(join(collector.game, "../render/foliage.ts"), "utf8")).toMatch(
       /PETALS\.map\(\(\)\s*:\s*Placement\[\] => \[\]\);/u,

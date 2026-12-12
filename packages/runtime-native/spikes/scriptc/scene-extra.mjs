@@ -1,7 +1,7 @@
 import {stageEdgeImports} from "./edges.mjs";
 import ts from "typescript";
 import {join, dirname} from "node:path";
-import {readFileSync} from "node:fs";
+import {existsSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 // Scriptw needs a single record layout for both stages. Preserve the callbacks,
 // eligibility checks and shader nodes even when the active preset uses neither.
 export function stageSceneExtras(file,edits) {
@@ -65,20 +65,7 @@ export function stageSceneExtras(file,edits) {
     edits.push([m.index,m.index+m[0].length,`(${g}.hasAttribute("${name}")?${g}.getAttribute("${name}").array:new Float32Array(0))`]);
   }
 
-  // Scriptw asserts a downcast, so a cast before its isMesh test aborts on a
-  // Group or a bone. Test the class first; instanceof narrows the same name.
-  if (/import \{[^}]*(?<!type )\bMesh\b[^}]*\} from "three"/.test(file.text)) {
-    for (const m of file.text.matchAll(/const (\w+) = (\w+) as Mesh;(\s*)if \(\1\.isMesh (!==|===) true\)( return;)?/g)) {
-      const [text,mesh,object,space,op,exit]=m;
-      if (op === "!==" && !exit) continue;
-      edits.push([m.index,m.index+text.length,op === "!=="
-        ? `if (!(${object} instanceof Mesh)) return;${space}const ${mesh} = ${object};`
-        : `const ${mesh} = ${object};${space}if (${mesh} instanceof Mesh)`]);
-    }
-    // A child that is not a mesh has no material, which JavaScript reads as undefined.
-    swap("const material = mesh.material as Material | undefined;",
-      "const material = mesh instanceof Mesh ? (mesh.material as Material) : undefined;");
-  }
+  stageMeshBaseTraversal(file,edits);
   // A scenario placeholder is an Object3D. Scriptw checks a structural read of
   // it field by field and fails on the transform, so read it by class.
   const placeholders=[...file.text.matchAll(/ctx\.entities\.get<\{\s*readonly isObject3D\?: boolean;[^}]*\}>\(("[\w-]+")\)/g)];
@@ -86,6 +73,16 @@ export function stageSceneExtras(file,edits) {
   for (const m of placeholders)
     edits.push([m.index,m.index+m[0].length,
       `(ctx.entities.get(${m[1]}) instanceof TnPlaceholder ? (ctx.entities.get(${m[1]}) as TnPlaceholder) : undefined)`]);
+  // An instance override of updateMatrixWorld turns every Object3D call into a
+  // dynamic lookup that fails on objects without it. The native player walks
+  // the graph itself and runs onBeforeRender, so the swell drives the boat there.
+  if (file.text.includes("boat.updateMatrixWorld = (force?: boolean): void => {")) {
+    swap("boat.updateMatrixWorld = (force?: boolean): void => {", "boat.onBeforeRender = (): void => {");
+    swap("\n    Object3D.prototype.updateMatrixWorld.call(boat, force);", "");
+  }
+  // The player's renderer info is a typed record, which a structural union cannot hold.
+  for (const m of file.text.matchAll(/ctx\.renderer\.info as\s*\|\s*\{ render\?: \{ drawCalls\?: number; triangles\?: number \} \}\s*\|\s*undefined/g))
+    edits.push([m.index,m.index+m[0].length,"ctx.renderer.info"]);
   if(file.text.includes("buildWoodlandFloor(ctx.assets, vale)")){
     swap("buildWoodlandFloor(ctx.assets, vale)", "buildWoodlandFloor({model:(path:string)=>ctx.assets.model<{scene:import('three').Object3D}>(path)},vale)");
     swap("warmUnculled(ctx, grass)", "warmUnculled({beforeRender:(fn:()=>void)=>{ctx.beforeRender(fn);}},grass)");
@@ -260,5 +257,124 @@ interface IDetailStage {
     if(bursts && ts.isObjectLiteralExpression(bursts) && bursts.properties.every(p=>ts.isPropertyAssignment(p) && ts.isIdentifier(p.name)))
       swap("...fired,",bursts.properties.map(p=>`${p.name.getText()}:fired[${JSON.stringify(p.name.text)}],`).join(""));
     swap('dt, camera.position);', 'dt, {x:camera.position.x,y:camera.position.y,z:camera.position.z});');
+  }
+}
+
+// Scriptw gives each Mesh<G, M> specialization its own class: a cast to Mesh
+// traps on a Group, and instanceof Mesh narrows to the default specialization,
+// so a SkinnedMesh child traps too. A traversal tests the shared MeshBase and
+// reads its meshMaterial and meshGeometry slots. The public Three check runs
+// on Mesh first; finishMeshBaseTraversal then swaps in the generated MeshBase.
+export const MESH_BASE_IMPORT='import { Mesh as TnMeshBase } from "three";';
+export const MESH_SLOT="/*tn-mesh-slot*/";
+function stageMeshBaseTraversal(file,edits) {
+  const isTrue=(c,op)=>ts.isBinaryExpression(c) && c.operatorToken.kind===op &&
+    c.right.kind===ts.SyntaxKind.TrueKeyword && ts.isPropertyAccessExpression(c.left) &&
+    c.left.name.text==="isMesh" && ts.isIdentifier(c.left.expression);
+  // A traversal may hand the mesh on: a Mesh-typed set or variable cannot hold a
+  // MeshBase, so a name whose value escapes keeps instanceof Mesh.
+  const retyped=file.text.includes("#bodyMeshes: Mesh[] = [];");
+  const accepts=(callee)=>/\.(setFromObject|expandByObject)$/.test(callee) ||
+    (retyped && ["ownMaterial","this.#bodyMeshes.push"].includes(callee));
+  let based=false;
+  function stageCallback(body) {
+    const casts=[], tests=[], root=new Map(), ranges=new Map(), escaped=new Set();
+    body.statements.forEach((statement,i)=>{
+      const next=body.statements[i+1];
+      const d=ts.isVariableStatement(statement) && statement.declarationList.declarations.length===1 &&
+        statement.declarationList.declarations[0];
+      const init=d?.initializer;
+      if (!init || !ts.isAsExpression(init) || init.type.getText()!=="Mesh" || !ts.isIdentifier(init.expression) ||
+          !ts.isIdentifier(d.name) || !next || !ts.isIfStatement(next)) return;
+      const name=d.name.text, c=next.expression;
+      const exits=isTrue(c,ts.SyntaxKind.ExclamationEqualsEqualsToken) && ts.isReturnStatement(next.thenStatement);
+      if ((!exits && !isTrue(c,ts.SyntaxKind.EqualsEqualsEqualsToken)) || c.left.expression.text!==name) return;
+      casts.push({name,init,c,exits});
+      root.set(name,name);
+      ranges.set(name,exits ? null : [next.thenStatement.getStart(),next.thenStatement.end]);
+    });
+    (function find(node) {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind===ts.SyntaxKind.InstanceOfKeyword &&
+          ts.isIdentifier(node.left) && ts.isIdentifier(node.right) && node.right.text==="Mesh") {
+        tests.push(node);
+        if (!root.has(node.left.text)) root.set(node.left.text,node.left.text);
+        if (!ranges.has(node.left.text)) ranges.set(node.left.text,null);
+      }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
+          ts.isIdentifier(node.initializer) && root.has(node.initializer.text)) {
+        root.set(node.name.text,root.get(node.initializer.text));
+        ranges.set(node.name.text,null);
+      }
+      ts.forEachChild(node,find);
+    })(body);
+    (function escapes(node) {
+      if (ts.isIdentifier(node) && root.has(node.text)) {
+        const p=node.parent;
+        const kept=(ts.isPropertyAccessExpression(p) && p.expression===node) ||
+          (ts.isBinaryExpression(p) && p.operatorToken.kind===ts.SyntaxKind.InstanceOfKeyword && p.left===node) ||
+          (ts.isVariableDeclaration(p) && (p.initializer===node || p.name===node)) ||
+          (ts.isCallExpression(p) && p.arguments.includes(node) && accepts(p.expression.getText()));
+        if (!kept) escaped.add(root.get(node.text));
+      }
+      ts.forEachChild(node,escapes);
+    })(body);
+    const base=(name)=>!escaped.has(root.get(name));
+    const cls=(name)=>base(name) ? "TnMeshBase" : "Mesh";
+    for (const {name,init,c,exits} of casts)
+      edits.push([init.expression.end,init.end,""],
+        [c.getStart(),c.end,exits ? `!(${name} instanceof ${cls(name)})` : `${name} instanceof ${cls(name)}`]);
+    for (const test of tests) if (base(test.left.text)) edits.push([test.right.getStart(),test.right.end,"TnMeshBase"]);
+    based ||= [...root.keys()].some(base);
+    (function rename(node) {
+      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && root.has(node.expression.text) &&
+          ["material","geometry"].includes(node.name.text)) {
+        const name=node.expression.text, range=ranges.get(name);
+        const slot=node.name.text+(base(name) ? MESH_SLOT : "");
+        // A child that is not a mesh has no material, which JavaScript reads as undefined.
+        if (range && (node.getStart()<range[0] || node.end>range[1])) {
+          // Cast the slot inside the test: Scriptw cannot convert the union after it.
+          const cast=node.parent;
+          const arms=ts.isAsExpression(cast) && ts.isUnionTypeNode(cast.type) &&
+            cast.type.types.filter(t=>t.kind!==ts.SyntaxKind.UndefinedKeyword).map(t=>t.getText());
+          const target=arms && arms.length<cast.type.types.length ? cast : node;
+          const read=target===cast ? `(${name}.${slot} as ${arms.join(" | ")})` : `${name}.${slot}`;
+          edits.push([target.getStart(),target.end,`(${name} instanceof ${cls(name)} ? ${read} : undefined)`]);
+        }
+        else if (base(name)) edits.push([node.name.end,node.name.end,MESH_SLOT]);
+        return;
+      }
+      ts.forEachChild(node,rename);
+    })(body);
+  }
+  (function visit(node) {
+    const callback=ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text==="traverse" && node.arguments[0];
+    if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isBlock(callback.body))
+      stageCallback(callback.body);
+    else ts.forEachChild(node,visit);
+  })(file);
+  if (!based) return;
+  edits.push([0,0,MESH_BASE_IMPORT+"\n"]);
+  // A soldier's body list holds the SkinnedMesh children its traversal found.
+  const swapAll=(from,to,find,replace,[type,retyped]=["",""])=>{
+    const a=file.text.indexOf(from), b=file.text.indexOf(to,a);
+    if (a>=0 && b>a) edits.push([a,b,file.text.slice(a,b).replaceAll(find,replace).replace(type,retyped)]);
+  };
+  if (retyped) {
+    swapAll("#bodyMeshes: Mesh[] = [];","\n","Mesh[]","TnMeshBase[]");
+    swapAll("function ownMaterial(mesh: Mesh): void {","\n}\n","mesh.material","mesh.material"+MESH_SLOT,["mesh: Mesh","mesh: TnMeshBase"]);
+    swapAll("this.#bodyMeshes.every((mesh) =>","materialOpacityFloor","mesh.material","mesh.material"+MESH_SLOT);
+  }
+}
+
+export function finishMeshBaseTraversal(dir) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir,{withFileTypes:true,recursive:true})) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    const path=join(entry.parentPath,entry.name);
+    const code=readFileSync(path,"utf8");
+    if (!code.startsWith(MESH_BASE_IMPORT) && !code.includes("\n"+MESH_BASE_IMPORT)) continue;
+    writeFileSync(path,code.replace(MESH_BASE_IMPORT,'import { MeshBase as TnMeshBase } from "three";')
+      .replaceAll(".material"+MESH_SLOT,".meshMaterial").replaceAll(".geometry"+MESH_SLOT,".meshGeometry"));
   }
 }

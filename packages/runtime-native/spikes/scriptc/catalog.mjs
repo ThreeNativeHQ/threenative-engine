@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { finishMeshBaseTraversal } from "./scene-extra.mjs";
 
 const catalog = fileURLToPath(new URL("../../../three-native/api/catalog.json", import.meta.url));
 
@@ -173,6 +174,7 @@ export class Mesh$1 extends MeshBase {`);
 // A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve
 // the concrete constructors and use the common geometry accessor at the guard.
 export function stageMeshTraversal(gen) {
+  finishMeshBaseTraversal(join(gen,"../kit/src"));
   // MeshBase is generated locally after the public Three.js export check.
   for(const name of ["instances","auto-batch"]) {
     const file=join(gen,"../"+name+".ts");
