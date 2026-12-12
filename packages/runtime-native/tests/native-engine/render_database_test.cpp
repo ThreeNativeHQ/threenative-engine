@@ -8810,6 +8810,69 @@ void differentLodChainsNeverShareAShadowBatch() {
         CHECK(rowSizes(database.prepare(scene, camera, lights, nullptr, /*virtualShadows=*/true)) == rungRows);
 }
 
+// BUG-976-windmill: a batch row is current only if its slot saw every frame its members moved. Another prepare on
+// the same database (a second camera, a compile or environment pass) consumes a member's move under a different
+// group key; the slot then saw no move of its own and kept the old rows. The Scriptw post pass ran such a prepare
+// before each frame, and the fox's windmill sails held one pose for seconds while their sticks turned.
+void batchRowsFollowMovesSeenByAnotherPrepare() {
+    Scene scene; LightState lights; RenderDatabase database;
+    database.shadowMapEnabled = true;
+    auto light = std::make_shared<DirectionalLight>(Color(1, 1, 1), 1.0);
+    light->setCastShadow(true);
+    light->position.set(0, 10, -10);
+    light->target->position.set(0, 0, -10);
+    auto& shadowCamera = static_cast<OrthographicCamera&>(*light->shadow.camera);
+    shadowCamera.left = shadowCamera.bottom = -8; shadowCamera.right = shadowCamera.top = 8;
+    shadowCamera.near = 1; shadowCamera.far = 30;
+    shadowCamera.updateProjectionMatrix();
+    scene.add(*light);
+    scene.add(*light->target);
+    // Four sails on one hub, as the platformer's windmill builds them: only the hub turns.
+    auto hub = std::make_shared<Group>();
+    hub->position.set(0, 0, -10);
+    scene.add(*hub);
+    const auto geometry = makeBoxGeometry();
+    const auto material = std::make_shared<Material>(MaterialType::Standard);
+    std::vector<std::shared_ptr<Mesh>> sails;
+    std::vector<std::shared_ptr<Group>> arms;
+    for (int i = 0; i < 4; ++i) {
+        auto arm = std::make_shared<Group>();
+        arm->rotation.set(0, 0, i * M_PI / 2);
+        hub->add(*arm);
+        auto sail = std::make_shared<Mesh>(geometry, material);
+        sail->position.set(0.6, 2.4, 0.1);
+        sail->setCastShadow(true);
+        arm->add(*sail);
+        sails.push_back(sail);
+        arms.push_back(arm);
+    }
+    PerspectiveCamera look, away;
+    look.lookAt(0, 0, -1);
+    away.lookAt(0, 0, 1);  // the sails leave its view and stay in the sun's: shadow-only members
+    const auto rowIsCurrent = [&](const std::vector<DrawItem>& items) {
+        const DrawItem* row = nullptr;
+        for (const DrawItem& item : items)
+            if (item.mainPass && item.instanceMatrices && item.instanceCount == sails.size()) row = &item;
+        CHECK(row != nullptr);
+        if (row == nullptr) return;
+        std::vector<float> rows(sails.size() * 16);
+        CHECK(row->instanceMatrices->read(0, rows.data(), rows.size() * sizeof(float)) == BufferError::None);
+        for (std::size_t i = 0; i < sails.size(); ++i) {
+            const bool found = std::any_of(sails.begin(), sails.end(), [&](const auto& sail) {
+                for (int k = 0; k < 16; ++k)
+                    if (rows[i * 16 + k] != static_cast<float>(sail->matrixWorld.elements[k])) return false;
+                return true;
+            });
+            CHECK(found);
+        }
+    };
+    rowIsCurrent(database.prepare(scene, look, lights));
+    rowIsCurrent(database.prepare(scene, look, lights));
+    hub->rotation.set(0, 0, 0.4);
+    database.prepare(scene, away, lights);  // consumes the sails' move in a shadow-only group
+    rowIsCurrent(database.prepare(scene, look, lights));
+}
+
 // The batch row reads each member's transform and colour straight from the scene: a steady batch copies nothing, a
 // dirty member rewrites its own row, and a new draw order rewrites all of it — the same bytes either way.
 void batchInstanceRowsReadTheScene() {
@@ -12454,7 +12517,7 @@ TN_TEST_MAIN({"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parit
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
+             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
 
 
 
