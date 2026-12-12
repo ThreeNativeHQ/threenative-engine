@@ -1167,6 +1167,10 @@ impl Node {
                             }
                             writer.push_str(&format!(" {name}=\"{value}\""));
                         }
+                            for (key, value, default) in [("stroke-dasharray", styles.clone_stroke_dasharray().to_css_string(), "none"), ("stroke-dashoffset", styles.clone_stroke_dashoffset().to_css_string(), "0px")] {
+                                if value != default && !data.attrs().iter().any(|a| a.name.local.as_ref()==key){ writer.push_str(&format!(" {key}=\"{value}\"")); }
+                            }
+
                         if !data
                             .attrs()
                             .iter()

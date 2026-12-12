@@ -850,7 +850,9 @@ void Canvas2DContext::moveTo(float x, float y) {
 
 void Canvas2DContext::lineTo(float x, float y) {
 #if defined(MYSTRAL_HAS_SKIA)
-    impl_->pathBuilder.lineTo(x, y);
+    // Canvas starts a new subpath at the first point. Skia would join it to (0, 0).
+    if (impl_->pathBuilder.isEmpty()) impl_->pathBuilder.moveTo(x, y);
+    else impl_->pathBuilder.lineTo(x, y);
 #endif
 }
 

@@ -483,6 +483,13 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 effect_layer_clip.x1 += filter_expansion_area.x1;
                 effect_layer_clip.y1 += filter_expansion_area.y1;
 
+                // Filter the backdrop under the rounded border, not the full bounding rect.
+                let effect_layer_clip = if backdrop_filter.is_some() && filter.is_none() {
+                    cx.frame.border_box_path()
+                } else {
+                    effect_layer_clip.to_path(0.1)
+                };
+
                 // Opacity/Filter layer if box has opacity or a filter.
                 // Clipped to border-box as it needs to include the background and borders.
                 // `mix-blend-mode` composites the element's own layer against what is under it, so
@@ -1156,7 +1163,41 @@ impl ElementCx<'_, '_> {
             .pre_scale_non_uniform(x_scale, y_scale)
             .then_translate(Vec2 { x, y });
 
+        // anyrender_svg paints geometry but omits filters. A single visible group can
+        // use the existing Vello filter layer without affecting any sibling artwork.
+        fn root_blur(mut group: &usvg::Group) -> Option<(&usvg::Group, f32)> {
+            while group.filters().is_empty() {
+                let [usvg::Node::Group(inner)] = group.children() else { return None };
+                group = inner;
+            }
+            let [filter] = group.filters() else { return None };
+            let [primitive] = filter.primitives() else { return None };
+            let usvg::filter::Kind::GaussianBlur(blur) = primitive.kind() else { return None };
+            Some((group, blur.std_dev_x().get()))
+        }
+        let blur = root_blur(svg.root());
+        if let Some((group, radius)) = blur {
+            use anyrender::filters::{Filter, FilterEffect};
+            let bounds = group.layer_bounding_box();
+            let clip = Rect::from_origin_size(
+                (bounds.x(), bounds.y()),
+                (bounds.width() as f64, bounds.height() as f64),
+            );
+            let t = group.abs_transform();
+            let local = Affine::new([t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].map(f64::from));
+            scene.push_layer(
+                Mix::Normal,
+                1.0,
+                transform * local,
+                &clip,
+                Some(Arc::new(Filter::single(FilterEffect::blur(radius)))),
+                None,
+            );
+        }
         anyrender_svg::render_svg_tree(scene, svg, transform);
+        if blur.is_some() {
+            scene.pop_layer();
+        }
     }
 
     fn draw_image(&self, scene: &mut impl PaintScene) {

@@ -109,3 +109,74 @@ describe("extractUiStylesheets compatibility gate", () => {
     }
   });
 });
+
+it("limits Scriptw motion to native animated properties and preserves the Core profile", () => {
+  const css =
+    ".a{animation:run 1.6s linear infinite}@keyframes run{from{stroke-dashoffset:260}to{stroke-dashoffset:0}}";
+  expect(scan(css)).toHaveLength(2);
+  const scriptw = (source: string) => findNativeCssViolations("hud.css", source, "scriptw");
+  expect(scriptw(css)).toEqual([]);
+  expect(
+    scriptw(
+      ":root{--animate-pulse:pulse 2s cubic-bezier(.4, 0, .6, 1) infinite}.a{animation:var(--animate-pulse)}@keyframes pulse{50%{opacity:.5}}",
+    ),
+  ).toEqual([]);
+  expect(scriptw(css.replaceAll("stroke-dashoffset", "filter"))).not.toEqual([]);
+  expect(scriptw(".a{animation:missing 1s linear infinite}")).not.toEqual([]);
+  expect(
+    scriptw(
+      ".a{animation:var(--animate-fade)}:root{--animate-fade:fade 1s ease-in 10s forwards}@keyframes fade{to{opacity:0}}",
+    ),
+  ).toEqual([]);
+  expect(scriptw(".a{animation:fade 1s steps(2)}@keyframes fade{to{opacity:0}}")).not.toEqual([]);
+});
+
+it("permits only proven blur inputs on the Scriptw compositor", () => {
+  const css =
+    ":root{--blur-sm:8px}.a{--tw-backdrop-blur:blur(var(--blur-sm));backdrop-filter:var(--tw-backdrop-blur,) var(--tw-backdrop-contrast,)}";
+  const scriptw = (source: string) => findNativeCssViolations("hud.css", source, "scriptw");
+  expect(scan(css)).toHaveLength(1);
+  expect(scriptw(css)).toEqual([]);
+  expect(scriptw(".a{backdrop-filter:blur(12px)}")).toEqual([]);
+  for (const invalid of [
+    `${css}b{--tw-backdrop-contrast:contrast(2)}`,
+    css.replace("8px", "2em"),
+    css.replace("blur(var", "saturate(var"),
+    ".a{backdrop-filter:blur(12px) contrast(1)}",
+  ])
+    expect(scriptw(invalid)).toHaveLength(1);
+});
+
+it("accepts a single native drop shadow with an explicit colour", () => {
+  const css =
+    ".a{--tw-blur:initial;--tw-drop-shadow-size:drop-shadow(0 0 3px var(--tw-drop-shadow-color,#000000d9));--tw-drop-shadow:var(--tw-drop-shadow-size);filter:var(--tw-blur,) var(--tw-drop-shadow,)}";
+  const gray =
+    ".b{--tw-grayscale:grayscale(100%);filter:var(--tw-grayscale,) var(--tw-drop-shadow,)}";
+  const scriptw = (source: string) => findNativeCssViolations("hud.css", source, "scriptw");
+  expect(scan(css)).toHaveLength(1);
+  expect(scriptw(css)).toEqual([]);
+  expect(scriptw(css + gray)).toEqual([]);
+  expect(
+    scriptw(
+      ".x{--tw-brightness:brightness(110%);filter:var(--tw-brightness,) var(--tw-drop-shadow,)}",
+    ),
+  ).toEqual([]);
+  expect(scriptw(".c{filter:drop-shadow(0 0 5px #5dbfb766)}")).toEqual([]);
+  for (const invalid of [
+    css.replace("initial", "blur(5px)"),
+    css.replace("#000000d9", "currentColor"),
+    `${css}b{--tw-drop-shadow-color:red}`,
+    css.replace("3px", "3em"),
+  ])
+    expect(scriptw(invalid)).toHaveLength(1);
+});
+
+it("accepts verified Scriptw floats and percentage clips without broadening Core", () => {
+  const css =
+    ".glyph{float:right}.sr-only{clip-path:inset(50%)}.mission{clip-path:polygon(0 0,100% 0,100% 90%,94% 100%,0 100%)}";
+  expect(scan(css)).toHaveLength(3);
+  expect(findNativeCssViolations("hud.css", css, "scriptw")).toEqual([]);
+  expect(
+    findNativeCssViolations("hud.css", ".x{clip-path:url(#x);float:left}", "scriptw"),
+  ).toHaveLength(2);
+});

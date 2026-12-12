@@ -109,6 +109,45 @@ describe("createCssUiRoot", () => {
       expect(idOf(ops, tag)).toBeGreaterThan(0);
     root.dispose();
   });
+  it("preserves local SVG clipping paths and text alignment", () => {
+    const fake = fakeScope();
+    const root = createCssUiRoot({ scope: fake.scope });
+    const disc = createElement("clipPath", { id: "disc" }, createElement("circle", { r: 8 }));
+    root.render(
+      createElement(
+        "svg",
+        null,
+        createElement(
+          "defs",
+          null,
+          disc,
+          createElement(
+            "linearGradient",
+            { id: "shade" },
+            createElement("stop", { offset: 0, stopColor: "blue" }),
+          ),
+        ),
+        createElement(
+          "g",
+          { clipPath: "url(#disc)" },
+          createElement("rect", { vectorEffect: "non-scaling-stroke" }),
+          createElement("text", { dominantBaseline: "central" }, "A"),
+        ),
+      ),
+    );
+    const ops = opsOf(fake.frames[0]);
+    expect(idOf(ops, "clipPath")).toBeGreaterThan(0);
+    for (const [tag, name, value] of [
+      ["stop", "offset", "0"],
+      ["stop", "stop-color", "blue"],
+      ["g", "clip-path", "url(#disc)"],
+      ["rect", "vector-effect", "non-scaling-stroke"],
+      ["text", "dominant-baseline", "central"],
+    ] as const)
+      expect(ops).toContainEqual({ op: "attr", id: idOf(ops, tag), name, value });
+    root.dispose();
+  });
+
   it("keeps SVG geometry case and diffs React paint attributes", () => {
     const fake = fakeScope();
     const root = createCssUiRoot({ scope: fake.scope });
@@ -116,6 +155,7 @@ describe("createCssUiRoot", () => {
       createElement(
         "svg",
         { viewBox: "0 0 24 24" },
+        createElement("title", null, "Radar"),
         createElement("path", { d: "M0 0L8 8", strokeLinecap: "round", strokeWidth: width }),
       );
     root.render(icon(2));
@@ -474,4 +514,96 @@ describe("createCssUiRoot", () => {
     hostReceive(JSON.stringify({ id: button, type: "click" }));
     expect(clicks).toBe(0);
   });
+});
+
+it("delivers native range values as an input change", () => {
+  const fake = fakeScope();
+  const root = createCssUiRoot({ scope: fake.scope });
+  const values: string[] = [];
+  root.render(
+    createElement(
+      "label",
+      { htmlFor: "depth" },
+      "Depth",
+      createElement("input", {
+        id: "depth",
+        type: "range",
+        min: -2,
+        max: 3,
+        step: 0.25,
+        value: 0.5,
+        onChange: (event: { currentTarget: { value: string } }) =>
+          values.push(event.currentTarget.value),
+      }),
+    ),
+  );
+  const ops = lastFrame(fake.frames);
+  const id = idOf(ops, "input");
+  expect(ops).toContainEqual({ op: "attr", id, name: "step", value: "0.25" });
+  expect(ops).toContainEqual({ op: "attr", id: idOf(ops, "label"), name: "for", value: "depth" });
+  expect(ops).toContainEqual({ op: "listen", id, event: "change" });
+  fake.send({ type: "change", id, value: 1.25, dragging: true });
+  expect(values).toEqual(["1.25"]);
+  root.dispose();
+});
+
+it("keeps native control groups and table markup with boolean open attributes", () => {
+  const fake = fakeScope();
+  const root = createCssUiRoot({ scope: fake.scope });
+  const table = createElement(
+    "table",
+    null,
+    createElement("tbody", null, createElement("tr", null, createElement("td", null, "1"))),
+  );
+  const details = createElement(
+    "details",
+    { open: true },
+    createElement("summary", null, "Values"),
+    table,
+  );
+  const fieldset = createElement(
+    "fieldset",
+    null,
+    createElement("legend", null, "Controls"),
+    details,
+  );
+  root.render(createElement("dialog", { open: true }, fieldset));
+  const ops = lastFrame(fake.frames);
+  for (const tag of [
+    "dialog",
+    "fieldset",
+    "legend",
+    "details",
+    "summary",
+    "table",
+    "tbody",
+    "tr",
+    "td",
+  ])
+    expect(idOf(ops, tag)).toBeGreaterThan(0);
+  for (const tag of ["details", "dialog"])
+    expect(ops).toContainEqual({ op: "attr", name: "open", id: idOf(ops, tag), value: "" });
+  root.dispose();
+});
+
+it("maps a native single-select change index back to the option value", () => {
+  const fake = fakeScope();
+  const root = createCssUiRoot({ scope: fake.scope });
+  const values: string[] = [];
+  root.render(
+    createElement(
+      "select",
+      {
+        value: "low",
+        onChange: (event: { target: { value: string } }) => values.push(event.target.value),
+      },
+      createElement("option", { value: "low" }, "Performance"),
+      createElement("option", { value: "high" }, "High"),
+    ),
+  );
+  const id = idOf(lastFrame(fake.frames), "select");
+  fake.send({ type: "change", id, value: 1, dragging: false });
+  fake.send({ type: "change", id, value: 4, dragging: false });
+  expect(values).toEqual(["high"]);
+  root.dispose();
 });

@@ -100,6 +100,20 @@ impl crate::document::BaseDocument {
             }
 
             self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+            // Layout caches the entire inline SVG as one usvg image.
+            #[cfg(feature = "svg")]
+            {
+                let mut current = Some(node_id);
+                while let Some(id) = current {
+                    let Some(el) = self.nodes[id].element_data() else { break };
+                    if el.name.ns != markup5ever::ns!(svg) { break; }
+                    if el.name.local.as_ref() == "svg" {
+                        self.nodes[id].insert_damage(crate::layout::damage::CONSTRUCT_BOX);
+                        break;
+                    }
+                    current = self.nodes[id].parent;
+                }
+            }
 
             for animation in set.animations.iter_mut() {
                 if animation.state == AnimationState::Pending && animation.started_at <= now {

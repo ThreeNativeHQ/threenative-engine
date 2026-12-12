@@ -48,6 +48,19 @@ export const CSS_UI_TAGS = [
   "p",
   "span",
   "button",
+  "canvas",
+  "input",
+  "select",
+  "option",
+  "fieldset",
+  "legend",
+  "details",
+  "summary",
+  "dialog",
+  "table",
+  "tbody",
+  "td",
+  "tr",
   "img",
   "ul",
   "ol",
@@ -66,6 +79,13 @@ export const CSS_UI_TAGS = [
   "kbd",
   "br",
   "svg",
+  "defs",
+  "filter",
+  "feGaussianBlur",
+  "clipPath",
+  "linearGradient",
+  "stop",
+  "title",
   "g",
   "text",
   "path",
@@ -77,10 +97,17 @@ export const CSS_UI_TAGS = [
   "rect",
 ] as const;
 
-/** Geometry and paint attributes for native inline SVG. No document references. */
+/** Geometry and paint attributes for native inline SVG. Only local references. */
 export const CSS_UI_SVG_ATTRIBUTES = {
   viewBox: "viewBox",
+  offset: "offset",
+  stopColor: "stop-color",
+  clipPath: "clip-path",
+  vectorEffect: "vector-effect",
+  dominantBaseline: "dominant-baseline",
   preserveAspectRatio: "preserveAspectRatio",
+  filter: "filter",
+  stdDeviation: "stdDeviation",
   points: "points",
   d: "d",
   fill: "fill",
@@ -130,6 +157,7 @@ const ROOT_ID = 0;
 /** The event an `on*` prop asks for, and so the event name that comes back over the bridge. */
 const EVENT_PROPS: Readonly<Record<string, string>> = {
   onClick: "click",
+  onChange: "change",
   onPointerDown: "pointerdown",
   onPointerUp: "pointerup",
   onPointerEnter: "pointerenter",
@@ -148,11 +176,16 @@ const PASSTHROUGH_ATTRS: ReadonlySet<string> = new Set([
   "src",
   "alt",
   "title",
+  "min",
+  "max",
+  "step",
+  "value",
 ]);
 
 /** The React props whose names are spelled differently as attributes. */
 const RENAMED_ATTRS: Readonly<Record<string, string>> = {
   className: "class",
+  htmlFor: "for",
   tabIndex: "tabindex",
 };
 
@@ -186,10 +219,31 @@ const UNITLESS_PROPERTIES: ReadonlySet<string> = new Set([
 /** A handler as this host stores it: React's signature, reached through our own event object. */
 type CssHandler = (event: ICssSyntheticEvent) => void;
 
+function eventTarget(
+  element: ICssElement,
+  message: IUiMessage,
+): ICssSyntheticEvent["target"] | undefined {
+  const { id } = element;
+  if (message.type !== "change") return { id };
+  if (typeof message.value !== "number" || !Number.isFinite(message.value)) return undefined;
+  if (element.tag === "select") {
+    const option = element.children.filter(
+      (child): child is ICssElement => child.kind === "element" && child.tag === "option",
+    )[message.value];
+    if (!option) return undefined;
+    const value =
+      option.attrs.get("value") ??
+      option.children.map((child) => (child.kind === "text" ? child.text : "")).join("");
+    return { id, value };
+  }
+  return { id, value: String(message.value) };
+}
+
 /** The only event shape a native control can honestly offer. There is no DOM here to be complete. */
 interface ICssSyntheticEvent {
   readonly type: string;
-  readonly target: { readonly id: number };
+  readonly target: { readonly id: number; readonly value?: string };
+  readonly currentTarget: { readonly id: number; readonly value?: string };
   preventDefault(): void;
   stopPropagation(): void;
 }
@@ -264,7 +318,7 @@ function attrFor(
 ): readonly [string, string] | undefined {
   if (value === null || value === undefined) return undefined;
   if (name.startsWith("data-") || name.startsWith("aria-")) return [name, String(value)];
-  if (name === "disabled") return value ? [name, ""] : undefined;
+  if (name === "disabled" || name === "open") return value ? [name, ""] : undefined;
   if (name === "style") {
     const css = typeof value === "string" ? value : styleAttribute(value);
     return css === undefined ? undefined : [name, css];
@@ -281,6 +335,13 @@ function attrFor(
  */
 const VECTOR_TAGS: ReadonlySet<string> = new Set([
   "svg",
+  "defs",
+  "filter",
+  "feGaussianBlur",
+  "clipPath",
+  "linearGradient",
+  "stop",
+  "title",
   "g",
   "text",
   "path",
@@ -634,15 +695,20 @@ export function createCssUiRoot(options: ICssUiRootOptions = {}): ICssUiRoot {
       propagationStopped = false;
     }
     if (propagationStopped) return;
-    const handler = root.byId.get(id)?.handlers.get(type);
+    const element = root.byId.get(id);
+    if (!element) return;
+    const handler = element.handlers.get(type);
     if (handler === undefined) return;
+    const target = eventTarget(element, message);
+    if (!target) return;
     try {
       handler({
         preventDefault: () => undefined,
         stopPropagation: () => {
           if (dispatch !== undefined && dispatch === eventDispatch) propagationStopped = true;
         },
-        target: { id },
+        target,
+        currentTarget: target,
         type,
       });
     } catch (error) {

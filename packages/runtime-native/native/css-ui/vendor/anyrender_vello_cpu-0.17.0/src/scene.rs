@@ -14,14 +14,17 @@ pub struct VelloCpuScenePainter {
     pub(crate) render_ctx: vello_cpu::RenderContext,
     pub(crate) resources: vello_cpu::Resources,
     pub(crate) image_cache: ImageCache,
-    colour_layer: Option<ColourLayer>,
+    colour_layers: Vec<ColourLayer>,
     /// How many layers are open on the current context. A backdrop capture renders the parent, and
     /// `vello_cpu` refuses that while a layer is still open.
     layer_depth: usize,
+    pub backdrop_source: Option<extern "C" fn(*mut u8, usize) -> i32>,
+    world: Option<Arc<Pixmap>>,
 }
 
 struct ColourLayer {
     parent: vello_cpu::RenderContext,
+    parent_depth: usize,
     /// The per-pixel function applied to the layer's own pixels, if the layer has one.
     filter: Option<crate::filters::ColourFilter>,
     /// The per-pixel function applied to what lies *under* the layer, if it has one.
@@ -41,8 +44,10 @@ impl VelloCpuScenePainter {
             render_ctx: vello_cpu::RenderContext::new(width, height),
             resources: vello_cpu::Resources::new(),
             image_cache: ImageCache::new(config),
-            colour_layer: None,
+            colour_layers: Vec::new(),
             layer_depth: 0,
+            backdrop_source: None,
+            world: None,
         }
     }
 
@@ -72,6 +77,39 @@ impl VelloCpuScenePainter {
     /// Drop all cached image conversions.
     pub fn clear_image_cache(&mut self) {
         self.image_cache.clear(&mut self.resources);
+    }
+
+    pub fn sampled_backdrop(&self) -> bool {
+        self.world.is_some()
+    }
+
+    // A native game frame is behind every CSS layer. Fetch it only once, on the
+    // first visible blur. When the parent is drawable, include its earlier CSS.
+    #[cfg(feature = "filters")]
+    fn behind(&mut self) -> Vec<Arc<Pixmap>> {
+        let (w, h) = (self.render_ctx.width(), self.render_ctx.height());
+        let mut images = Vec::new();
+        if let Some(source) = self.backdrop_source {
+            let world = self.world.get_or_insert_with(|| {
+                let mut frame = Pixmap::new(w, h);
+                let mut pixmap = frame.as_mut();
+                let bytes = pixmap.data_mut();
+                assert_eq!(
+                    source(bytes.as_mut_ptr(), bytes.len()),
+                    1,
+                    "TN_CSS_UI_BACKDROP_READ"
+                );
+                Arc::new(frame)
+            });
+            images.push(world.clone());
+        }
+        if self.layer_depth == 0 && self.colour_layers.is_empty() {
+            self.render_ctx.flush();
+            let mut parent = Pixmap::new(w, h);
+            self.render_ctx.render(parent.as_mut(), &mut self.resources);
+            images.push(Arc::new(parent));
+        }
+        images
     }
 
     pub fn finish(mut self) -> Pixmap {
@@ -117,7 +155,7 @@ impl PaintScene for VelloCpuScenePainter {
             // layers is open. Nested inside one (blitz pushes a clip-path or mask layer around some
             // elements) the backdrop filter is left dropped, which is the state it was in before this
             // hunk — a refusal, not a crash.
-            let can_capture = self.layer_depth == 0;
+            let can_capture = self.layer_depth == 0 && self.colour_layers.is_empty();
             let base = backdrop.as_ref().filter(|_| can_capture).map(|function| {
                 self.render_ctx.flush();
                 let mut captured = Pixmap::new(width, height);
@@ -145,7 +183,10 @@ impl PaintScene for VelloCpuScenePainter {
                 child.fill_rect(&Rect::new(0.0, 0.0, width as f64, height as f64));
             }
             let parent = std::mem::replace(&mut self.render_ctx, child);
-            self.colour_layer = Some(ColourLayer {
+            // Each colour filter has its own context and clip stack. Finish
+            // child clips and opacity layers before compositing that context.
+            self.colour_layers.push(ColourLayer {
+                parent_depth: std::mem::take(&mut self.layer_depth),
                 parent,
                 filter: own,
                 backdrop,
@@ -167,6 +208,24 @@ impl PaintScene for VelloCpuScenePainter {
             None
         };
 
+        #[cfg(feature = "filters")]
+        let blur = backdrop_filter.and_then(|f| {
+            if f.nodes().len() != 1 {
+                return None;
+            }
+            let anyrender::filters::FilterEffect::GaussianBlur(b) = &f.nodes()[0].effect else {
+                return None;
+            };
+            if b.std_deviation <= 0.0 {
+                return None;
+            }
+            let margin = 3.0 * f64::from(b.std_deviation);
+            let bounds = transform
+                .transform_rect_bbox(clip.bounding_box())
+                .inflate(margin, margin);
+            let filter = crate::filters::convert_filter(f)?;
+            Some((filter, bounds, self.behind()))
+        });
         self.layer_depth += 1;
         self.render_ctx.set_transform(transform);
         self.render_ctx.push_layer(
@@ -176,6 +235,25 @@ impl PaintScene for VelloCpuScenePainter {
             None,
             filter,
         );
+        #[cfg(feature = "filters")]
+        if let Some((filter, bounds, images)) = blur {
+            self.render_ctx.reset_transform();
+            self.render_ctx.reset_paint_transform();
+            self.render_ctx.push_filter_layer(filter);
+            for source in images {
+                let image = vello_common::paint::ImageSource::opaque_id_with_transparency_hint(
+                    self.resources.register_image(source),
+                    true,
+                );
+                self.render_ctx
+                    .set_paint(PaintType::Image(peniko::ImageBrush {
+                        image,
+                        sampler: peniko::ImageSampler::default(),
+                    }));
+                self.render_ctx.fill_rect(&bounds);
+            }
+            self.render_ctx.pop_layer();
+        }
     }
 
     fn push_clip_layer(&mut self, transform: Affine, clip: &impl Shape) {
@@ -186,11 +264,13 @@ impl PaintScene for VelloCpuScenePainter {
     }
 
     fn pop_layer(&mut self) {
-        let Some(layer) = self.colour_layer.take() else {
-            self.layer_depth = self.layer_depth.saturating_sub(1);
+        if self.layer_depth != 0 {
+            self.layer_depth -= 1;
             self.render_ctx.pop_layer();
             return;
-        };
+        }
+        let layer = self.colour_layers.pop().expect("unbalanced colour layer");
+        self.layer_depth = layer.parent_depth;
         let mut child = std::mem::replace(&mut self.render_ctx, layer.parent);
         child.pop_clip_path();
         child.flush();
@@ -213,7 +293,6 @@ impl PaintScene for VelloCpuScenePainter {
             self.resources.register_image(std::sync::Arc::new(pixmap)),
             true,
         );
-        self.layer_depth = self.layer_depth.saturating_sub(1);
         self.render_ctx
             .push_blend_layer(peniko::BlendMode::new(layer.blend, peniko::Compose::SrcOver));
         self.render_ctx.push_opacity_layer(layer.alpha);
@@ -261,7 +340,7 @@ impl PaintScene for VelloCpuScenePainter {
         self.render_ctx.set_paint(paint);
         self.render_ctx
             .set_paint_transform(brush_transform.unwrap_or(Affine::IDENTITY));
-        if let Some(layer) = self.colour_layer.as_mut() {
+        if let Some(layer) = self.colour_layers.last_mut() {
             layer.ops += 1;
         }
         self.render_ctx
