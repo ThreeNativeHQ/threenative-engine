@@ -140,7 +140,19 @@ Phase boxes below are the canonical checklist; evidence accompanies each complet
 - User-space instruction counts per frame for the 4,096-cube write loop, three runs each, which host load does not affect: old back end 10.9–12.5 M off and 20.4–21.3 M on; new back end 12.2–12.4 M off and 13.4–14.0 M on. The fix removes about 83% of the debug write cost.
 - Set 2: the same 80 runs on 1004aa1844 at load 18–57 while other agents' native players shared the GPU. Unchanged off arms moved by up to +10 ms at p95, so set 2 is inconclusive and claims nothing.
 - AC-6 headed web and AC-7 desktop (`mystral`, `TN_DEBUG=1`) smokes rerun on the deferred-report code: three windows each, steady maximum one, zero diagnostics. A 30-minute forced-GC soak on the final reader recorded 108,902 frames, 363 windows and 1,779 queries. Heap grew 88,824 bytes from minute 5 to 30, and array buffers held flat.
-- Remaining for AC-8: rerun web L1 and L2 on 1004aa1844 in a quiet desktop window.
+- Quiet web reruns (five rotating trials unless noted; median / p95 / closing p99 debug on-minus-off, ms; limits 0.25 / 0.50 / 1.0):
+
+  | Head | Load | Web L1 | Web L2 |
+  | --- | --- | --- | --- |
+  | 1004aa1844 | 8–21 | +0.125 / +0.300 / +1.090 | +1.125 / +3.930 / +4.435 ❌ |
+  | c37a67e4c6 (crossings and scratch fold on read) | 5–19 | +0.105 / +0.195 / +0.900 ✅ | +0.500 / +0.465 / +0.460 ❌ |
+  | a487da642c (cached counter slots) | 3–9 | +0.085 / +0.195 / +0.695 ✅ | +0.535 / +0.925 / +0.775 ❌ |
+  | 46ba550072 (own-symbol transform flag) | 4–17 | +0.120 / +0.205 / +0.630 ✅ | +0.270 / +0.885 / +1.790 ❌ |
+  | 46ba550072, ten trials, web L2 only | 5–13 | — | +0.420 ± 0.130 / +0.635 ± 0.305 / +0.850 ❌ |
+
+- Every rerun kept debug-off within the off budget against be0ebcb2bc, apart from p95 noise of up to +0.39 ms in unchanged arms. Debug-on beat the baseline's debug-on in every web L2 run: median −1.70 to −2.63 ms, p95 −2.9 to −4.2 ms, closing p99 −3.0 to −8.9 ms.
+- Profiles of web L2 with every cube moving located the remaining cost in the per-instance transform writes. With the shared-transform hook made a no-op in a profiling build only, the step's debug cost fell from +138 to +54 ms/s of main-thread time. The own-symbol flag lets the hook inline, giving +83 ms/s. What remains is about 24,600 hooked lane writes a frame, each reading the previous value to count `unchangedSharedTransformWrites`. The PRD-877 sizing gate in `docs/PRDs/performance/EXECUTION-ORDER.md` reads `sharedTransformWrites` under `tnDebug`.
+- AC-8 stays open. Web L1 and the off-mode budget pass. Web L2 debug-on misses the median and p95 budgets by about 0.2 ms after four measured fixes. Closing that gap needs an owner decision: move per-write transform counting behind its own flag, or set a per-write allowance for write-heavy scenes.
 
 **Earlier checks**
 
