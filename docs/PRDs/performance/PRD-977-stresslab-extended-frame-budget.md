@@ -114,11 +114,17 @@ Rejected Iris run `aa-1797039828-abba` served JS `d734f93c7e29`, Wasm `9cdb9a03f
 on `intel / gen-12lp`. The 12 steady windows had all 21 layers at 1280×720 and scale 1.
 Load peaked at 3.30, but CPU temperature reached 100°C and package throttle events
 rose 2,215. The observed 20.34 drawn FPS, GPU p50 48.17 ms, shadow 21.63 ms and
-main 10.37 ms are diagnostic only. The next attempt pins the laptop benchmark process
-to CPUs 8–15 for the whole block. Keep the same affinity for every paired arm.
+main 10.37 ms are diagnostic only. Pinning the laptop process to CPUs 8–15 also failed.
+The CPU median rose to 47.77 ms and the package throttle counter rose by 40, so discard
+its 20.56 FPS and restore normal scheduling. The next attempt uses `--condition 45`
+on Iris only. This opens the same scene on a separate page, closes it, checks GPU
+idle again and takes a fresh 75-second run. Keep this setting identical across arms
+and orders. The desktop quiet hold timed out after 20 minutes with a minimum
+observed load of 19.23 against the 12 limit. No measured RTX run started.
 The runner now reads the existing GPU segment ring after the timed interval for
-separate sun, lamp, main and other pass medians. 63 tests passed including missing
-segment rejection.
+separate sun, lamp, main and other pass medians. 65 tests passed including missing
+segment rejection, separate warmup page cleanup and GPU reservation ownership.
+The reservation covers the watchdog interval, including the quiet wait.
 
 Add `--qualify aa` to both baseline commands above, with unique tags per block.
 Read saved runs without measuring again using

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -508,4 +508,33 @@ it("splits measured sun, lamp, main and remaining GPU passes without filling mis
   });
   expect(() => gpuSegments([sample.slice(0, 6)])).toThrow();
   expect(() => gpuSegments([])).toThrow();
+});
+
+it("requires heat conditioning to finish on a fresh, closed page and checks idle again", async () => {
+  const { conditionArm } = await import(new URL("../stress-fair.mjs", import.meta.url).href);
+  const events: string[] = [];
+  const page = {
+    goto: async (url: string) => events.push(url),
+    setViewportSize: async () => {},
+    waitForTimeout: async (ms: number) => events.push(String(ms)),
+    evaluate: async () => true,
+    close: async () => events.push("close"),
+  };
+  await conditionArm({ newPage: async () => page }, "game", 45, async () => events.push("idle"));
+  expect(events).toEqual(["game", "45000", "close", "idle"]);
+  page.evaluate = async () => false;
+  await expect(
+    conditionArm({ newPage: async () => page }, "game", 45, async () => {}),
+  ).rejects.toThrow();
+  expect(events.at(-1)).toBe("close");
+});
+
+it("releases only the GPU reservation it acquired", async () => {
+  const { takeSlot } = await import(new URL("../stress-fair.mjs", import.meta.url).href);
+  const slot = join(makeTempDirSync("tn-fair-spec-"), "slot");
+  const release = await takeSlot(40, () => {}, slot);
+  expect(readFileSync(slot, "utf8").trim()).toMatch(/ 40$/u);
+  writeFileSync(slot, "fair successor 20\n");
+  release();
+  expect(readFileSync(slot, "utf8")).toBe("fair successor 20\n");
 });

@@ -504,7 +504,7 @@ export function presentedFromStarts(starts, seconds) {
 }
 
 /** One timing run: a fresh page at 1280x720, nothing attached but the page's own report. */
-async function measureArm(browser, arm, { pass, settle, commit, qualify, group }) {
+async function measureArm(browser, arm, { pass, settle, commit, qualify, group, condition }) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
   if (pass === "uncapped") await page.addInitScript(recordFrameStarts);
@@ -593,6 +593,7 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group }
       ...(qualify
         ? {
             host,
+            condition,
             gpuPasses: gpuSegments(await page.evaluate(() => globalThis.__tnGpuSegments)),
             surfaces: await page.evaluate(() =>
               globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
@@ -614,18 +615,18 @@ async function measureArm(browser, arm, { pass, settle, commit, qualify, group }
 }
 
 /** Waits for the GPU slot other sessions share (as measure.sh does), then takes it. Returns the release function. */
-async function takeSlot(minutes, log) {
-  while (existsSync(SLOT)) {
-    const [owner, start, held] = readFileSync(SLOT, "utf8").trim().split(" ");
+export async function takeSlot(minutes, log, slot = SLOT) {
+  while (existsSync(slot)) {
+    const [owner, start, held] = readFileSync(slot, "utf8").trim().split(" ");
     if (Date.now() > Date.parse(start) + Number(held) * 60_000) break;
     log(`GPU slot held by ${owner}, waiting`);
     await sleep(15_000);
   }
   const mine = `fair ${new Date().toISOString()} ${minutes}`;
-  writeFileSync(SLOT, `${mine}\n`);
+  writeFileSync(slot, `${mine}\n`);
   return () => {
-    if (existsSync(SLOT) && readFileSync(SLOT, "utf8").startsWith("fair "))
-      rmSync(SLOT, { force: true });
+    if (existsSync(slot) && readFileSync(slot, "utf8").trim() === mine)
+      rmSync(slot, { force: true });
   };
 }
 
@@ -874,6 +875,7 @@ function checkRunOrder(arms, runs, first) {
     const reference = i >= 8 && run.url === arms[1].url ? runs[9] : first;
     if (
       !isDeepStrictEqual(run.build, reference.build) ||
+      run.condition !== first.condition ||
       run.adapterInfo !== first.adapterInfo ||
       run.report.adapter !== first.report.adapter
     )
@@ -933,6 +935,7 @@ function fairOptions(arms, passes, flags) {
     passes,
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
+    condition: Number(flags.condition ?? 0),
     lockWait: Number(flags["lock-wait"] ?? 3600),
     locked: flags.locked !== undefined,
     huntCdp: flags["hunt-cdp"] ?? "http://127.0.0.1:9333",
@@ -991,6 +994,23 @@ export function saveRun(options, pass, run) {
   writeFileSync(join(options.outDir, fileName(options.tag, pass, key, index)), JSON.stringify(run));
 }
 
+// A separate page lets the laptop settle from cold-start boost. All measured
+// pages still start fresh, including their warmup, idle and thermal checks.
+export async function conditionArm(context, url, seconds, waitIdle) {
+  if (!seconds) return;
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(url, { waitUntil: "load", timeout: 120000 });
+    await page.waitForTimeout(seconds * 1000);
+    if (!(await page.evaluate(() => globalThis.__TN_STRESS__?.windows > 0)))
+      throw new Error("conditioning page did not produce a report");
+  } finally {
+    await page.close();
+  }
+  await waitIdle();
+}
+
 /** One pass in one fresh browser: every arm in ABBA order, pooled per arm into a wrapper file. */
 async function measurePass(pass, options, order, { open, log }) {
   const { browser, close, group } = await launchBrowser({ pass, browser: options.browser });
@@ -1000,11 +1020,14 @@ async function measurePass(pass, options, order, { open, log }) {
   try {
     for (const arm of order) {
       // One bad arm must not throw away the minutes the other arms already measured (and the queue wait before them).
-      await clearForRun(browser, options, log);
+      const idle = () => clearForRun(browser, options, log);
+      await idle();
+      await conditionArm(browser.contexts()[0], arm.url, options.condition, idle);
       const run = await measureArm(browser, arm, {
         pass,
         settle: options.settle,
         qualify: options.qualify,
+        condition: options.condition,
         group,
         commit: arm.commit ?? options.commit,
       }).catch((error) => {
@@ -1065,6 +1088,8 @@ function recordRows(rows, options, ledgerPath, log) {
 
 export async function runFair(argv, { ledgerPath }) {
   const options = parseArgs(argv);
+  if (!Number.isFinite(options.condition) || options.condition < 0)
+    throw new Error("invalid --condition seconds");
   if (options.qualify || options.compare)
     options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
   if (options.compare) {
@@ -1077,10 +1102,8 @@ export async function runFair(argv, { ledgerPath }) {
   if (!options.locked) runLocked(argv, options);
   const log = (message) => console.log(`fair: ${message}`);
   const order = abba(options.arms);
-  const releaseSlot = await takeSlot(
-    Math.ceil((order.length * options.passes.length * (options.settle + 20)) / 60) + 5,
-    log,
-  );
+  // A quiet hold may outlast the measured runs. Cover the watchdog's full lifetime.
+  const releaseSlot = await takeSlot(options.maxMinutes, log);
   const open = [];
   const cleanup = async () => {
     releaseSlot();
