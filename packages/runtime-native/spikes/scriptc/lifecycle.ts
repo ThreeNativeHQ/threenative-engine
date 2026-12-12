@@ -135,6 +135,11 @@ export async function runGame(
   const phase = createAfterPhysicsPhase();
   const ctx = createContext(game, phase);
   const dt = 1 / 60;
+  // core loop.ts MAX_PHYSICS_DELTA_SECONDS and the FixedStepLoop maxSteps default.
+  const MAX_PHYSICS_DELTA_SECONDS = 1 / 20;
+  const MAX_STEPS = 5;
+  let banked = 0;
+  let lastClock = -1;
   let active: Scene | null = null;
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
@@ -159,12 +164,32 @@ export async function runGame(
         }
       }
       ctx.input.waitingForState = settle > 0 || waiting;
-      ctx.tick();
-      if (!game.paused) {
-        if (active.frame !== undefined) active.frame(ctx, dt);
-        else active.update(ctx, dt);
-        game.physics?.update(dt);
-        phase.run(dt);
+      // core FixedStepLoop.advance: a live clock banks wall time, clamped to MAX_PHYSICS_DELTA_SECONDS,
+      // and runs whole 1/60 steps, at most MAX_STEPS a frame. One step per frame ran the game slow
+      // below 60 fps and fast above it. A fixed-step replay and a settle still take exactly one.
+      let steps = 1;
+      if (clock !== "fixed-step" && settle === 0) {
+        const now = playerClock();
+        banked += Math.min(
+          Math.max(0, now - (lastClock < 0 ? now : lastClock)),
+          MAX_PHYSICS_DELTA_SECONDS,
+        );
+        lastClock = now;
+        steps = 0;
+        while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {
+          banked -= dt;
+          steps++;
+        }
+        if (steps === MAX_STEPS && banked >= dt) banked = 0;
+      }
+      for (let step = 0; step < steps; step++) {
+        ctx.tick();
+        if (!game.paused) {
+          if (active.frame !== undefined) active.frame(ctx, dt);
+          else active.update(ctx, dt);
+          game.physics?.update(dt);
+          phase.run(dt);
+        }
       }
       if (settle > 0) {
         settle--;
