@@ -1310,26 +1310,7 @@ class Registry {
     return result;
   }
   snapshot() {
-    const named = new Map<string, object>();
-    for (const [name, entity] of this.named) {
-      // A native handle cannot be spread or read as a dynamic debug record. V8's engine Object3D
-      // enumerates only its transform, and a camera its world matrix too (Rain's `player`).
-      if (entity instanceof PerspectiveCamera || entity instanceof OrthographicCamera) {
-        named.set(name, {
-          position: entity.position.toArray(),
-          quaternion: entity.quaternion.toArray(),
-          matrixWorld: entity.matrixWorld.toArray(),
-          scale: entity.scale.toArray(),
-        });
-      } else if (entity instanceof Object3D) {
-        named.set(name, {
-          position: entity.position.toArray(),
-          quaternion: entity.quaternion.toArray(),
-          scale: entity.scale.toArray(),
-        });
-      } else named.set(name, entity);
-    }
-    return snapshotEntities(named, this.readers);
+    return snapshotEntities(this.named, this.readers);
   }
   // Capture debug() once per registration, before storing the value as object erases methods.
   private readers = new Map<string, () => Record<string, unknown> | undefined>();
@@ -1339,7 +1320,24 @@ class Registry {
   add<T extends object>(name: string, entity: T): T {
     if (this.named.has(name)) throw new Error(`Duplicate entity ${name}`);
     this.named.set(name, entity);
-    if (!(entity instanceof Object3D)) {
+    // A native handle cannot be spread or read as a dynamic debug record, and autoFields keeps no
+    // plain array. V8's engine Object3D enumerates only its transform, a camera its world matrix
+    // too (Puzzle's `seal` Group, Rain's camera `player`).
+    const node: object = entity;
+    if (node instanceof PerspectiveCamera || node instanceof OrthographicCamera) {
+      this.readers.set(name, () => ({
+        position: node.position.toArray(),
+        quaternion: node.quaternion.toArray(),
+        matrixWorld: node.matrixWorld.toArray(),
+        scale: node.scale.toArray(),
+      }));
+    } else if (node instanceof Object3D) {
+      this.readers.set(name, () => ({
+        position: node.position.toArray(),
+        quaternion: node.quaternion.toArray(),
+        scale: node.scale.toArray(),
+      }));
+    } else {
       this.readers.set(name, () => {
         const debuggable = entity as { debug?: () => Record<string, unknown> };
         return debuggable.debug?.();

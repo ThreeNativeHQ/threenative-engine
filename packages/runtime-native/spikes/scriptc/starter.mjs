@@ -97,7 +97,7 @@ ${text
   let window=0; let prior=0;
   ${round}
   const reportEvery=${period};`)
-  .replace("    active = await enterScene", "    const startTime=playerClock(); active = await enterScene")
+  .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
   .replace("ctx.startup.presented();",`ctx.startup.presented();
   if(game.config.frameBudget){
     const endTime=playerClock();

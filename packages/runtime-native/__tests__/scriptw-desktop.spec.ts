@@ -87,21 +87,23 @@ it("specializes an explicit undefined physics context without installing physics
   }
 });
 
-it("snapshots an Object3D entity with the transform fields V8's engine autoFields reports", () => {
-  // Puzzle's `seal` Group: V8 reported position, quaternion and scale; Scriptw reported name/type/uuid.
+it("snapshots an Object3D entity with the transform fields V8's engine autoFields reports", async () => {
+  // Puzzle's `seal` Group: V8 reported position, quaternion and scale. A record of plain arrays
+  // passed through autoFields came out empty, so the transform goes through the reader map.
+  const { autoFields } = await import("../../core/src/entity-snapshot.js");
+  expect(autoFields({ position: [4, 0, -2.4] })).toEqual({});
   const runtime = readFileSync(
     resolve(import.meta.dirname, "../spikes/scriptc/kit-runtime.ts"),
     "utf8",
   );
-  const branch = runtime.slice(
-    runtime.indexOf("snapshot() {"),
-    runtime.indexOf("} else named.set"),
-  );
+  expect(runtime).toContain("return snapshotEntities(this.named, this.readers);");
+  const add = runtime.slice(runtime.indexOf("add<T extends object>(name: string, entity: T): T {"));
+  const branch = add.slice(0, add.indexOf("this.cleanup.set(entity"));
   // Rain's camera `player`: V8 also reported the camera's matrixWorld.
   expect(branch).toContain(
-    "entity instanceof PerspectiveCamera || entity instanceof OrthographicCamera",
+    "node instanceof PerspectiveCamera || node instanceof OrthographicCamera",
   );
-  expect([...branch.matchAll(/^\s+(\w+): entity\./gm)].map((m) => m[1])).toEqual([
+  expect([...branch.matchAll(/^\s+(\w+): node\.\w+\.toArray\(\)/gm)].map((m) => m[1])).toEqual([
     "position",
     "quaternion",
     "matrixWorld",
@@ -121,6 +123,19 @@ it("settles on a redirecting start scene before the next scene loads, as V8 does
   expect(lifecycle).toContain('while (ctx.next !== "" && !(once && active !== current))');
   expect(lifecycle).toContain(
     "if (settle === 0 || active === null) active = await enterScene(game, ctx, active, phase, settle > 0);",
+  );
+});
+
+it("anchors the starter frame-budget clock on a line the lifecycle still has", () => {
+  // The settle change renamed the scene-entry line; the silent replace left `startTime` unbound.
+  const dir = resolve(import.meta.dirname, "../spikes/scriptc");
+  const lifecycle = readFileSync(resolve(dir, "lifecycle.ts"), "utf8");
+  const starter = readFileSync(resolve(dir, "starter.mjs"), "utf8");
+  expect(starter).toContain(
+    `.replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\\n', '$&    const startTime=playerClock();\\n')`,
+  );
+  expect(lifecycle).toContain(
+    '    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n',
   );
 });
 
