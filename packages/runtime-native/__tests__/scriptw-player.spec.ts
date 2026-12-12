@@ -68,9 +68,9 @@ import { cloudLobes, skyTexture } from "${templates}/platformer/src/render/sky.j
 import { skyEnvironment } from "${templates}/platformer/src/render/skyEnvironment.js";
 import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/shooter/src/render/quality.js";
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
-import { mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
+import { PathFollow3D, type IPathFollow3DSample, CameraShake, mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { rapier, Area3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
+import { rapier, Area3D, VehicleBody3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
 import { Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
@@ -111,6 +111,23 @@ const pivot=new Vector3(0,1,0);
 const follow=createFollowCamera((_origin,_direction,far)=>far>4?4:undefined);
 follow(camera,new Vector3(),2,1/60);
 if(camera.fov!==52 || Math.abs(camera.position.distanceTo(pivot)-3.5)>0.00001)throw new Error("spring arm missed");
+{
+const points=[new Vector3(0,0,0),new Vector3(2,0,0),new Vector3(4,0,0)];
+const path=new PathFollow3D({points,speed:2});
+const sample:IPathFollow3DSample={point:new Vector3(),progress:0,tangent:new Vector3()};
+path.advance(1,sample);
+if(Math.abs(sample.point.x-2)>0.001||sample.tangent.x<0.99||sample.progress!==2)throw new Error("path advance");
+path.advance(2,sample);
+if(!path.completed||path.progress!==4)throw new Error("path stop");
+const proj=path.project(new Vector3(2,0,1));
+if(Math.abs(proj.lateralDistance-1)>0.001)throw new Error("projection");
+const loop=new PathFollow3D({points,loop:true});
+if(Math.abs(loop.sample(loop.totalLength+0.25).progress-0.25)>0.001)throw new Error("path wrap");
+const shake=new CameraShake({amplitude:new Vector3(1,0,0),rotationAmplitude:new Vector3(),curve:Math.sin,frequency:1,decay:1});
+shake.trigger().update(0.25);
+const offset=shake.update(0.25);
+if(Math.abs(offset.position.x-Math.exp(-0.25))>0.001)throw new Error("shake");
+}
 const physics=rapier();
 class Boot extends Scene {
  override enter(ctx:ICtx):SceneFrame | undefined {
@@ -130,6 +147,7 @@ class Boot extends Scene {
   block.position.set(-3,3,0);
   const body=new RigidBody3D({physics:world,object:block,shape:CollisionShape3D.box(1,1,1),mass:1,type:"dynamic"});
   body.linearVelocity={x:1,y:0,z:0};
+  if(body.linearVelocity.x!==1)throw new Error("velocity");
   const area=new Area3D({physics:world,position:{x:0,y:1,z:0},shape:CollisionShape3D.box(0.5,2,1),collisionMask:2});
   let entries=0;
   let exits=0;
@@ -139,11 +157,13 @@ class Boot extends Scene {
   for(let i=0;i<60;i++){hero.moveAndSlide(1/60);physics.update(1/60);}
   if(entries!==1||exits!==1||area.drainContacts().length!==2)throw new Error("area transitions");
   area.dispose();
+  const hits=world.directSpaceState.intersectShape({shape:CollisionShape3D.sphere(1),position:actor.position,collisionMask:2});
+  if(hits.length!==1||hits[0]?.body.id!==hero.body.id)throw new Error("shape");
   if(!hero.grounded || Math.abs(actor.position.y-0.51)>0.02 || Math.abs(actor.position.x-1)>0.02 || block.position.x<=-3)
     throw new Error("scriptw physics pose mismatch");
-  const hit=world.directSpaceState.intersectRay({collisionMask:1,from:new Vector3(0,3,0),to:new Vector3(0,-1,0)});
+  const hit=world.directSpaceState.intersectRay({collisionMask:1,from:new Vector3(0,3,0),to:{x:0,y:-1,z:0}});
   if(hit===undefined || Math.abs(hit.distance-3)>0.02)throw new Error("scriptw physics ray mismatch");
-  hero.teleport(new Vector3(3,5,0));
+  hero.teleport({x:3,y:5,z:0});
   body.dispose();
   if(actor.position.y!==5 || world.numBodies()!==2)throw new Error("scriptw physics body lifetime");
   const deck=new Group();
@@ -156,6 +176,14 @@ class Boot extends Scene {
   }
   if(!hero.grounded || actor.position.x<3.25 || Math.abs(actor.position.y-2.76)>0.02)
     throw new Error("scriptw moving platform mismatch");
+  const wheel={position:{x:0,y:0,z:0},wheelRadius:0.3,suspensionRestLength:0.5,suspensionStiffness:10,dampingCompression:2,dampingRelaxation:2,wheelFrictionSlip:2,useAsSteering:true,useAsTraction:true};
+  const car=new VehicleBody3D({physics:world,object:new Group(),shape:CollisionShape3D.box(1,1,1),mass:900,wheels:[wheel]});
+  car.teleport({x:0,y:4,z:0},0);
+  car.engineForce=2;
+  car.setWheelFrictionSlip(0,1);
+  physics.update(1/60);
+  if(!Number.isFinite(car.speed)||Math.abs(car.wheelSuspensionLength(0)-0.5)>0.001)throw new Error("vehicle");
+  car.dispose();
   playtest("physics");
   afterPhysics(ctx,()=>{throw new Error("callback survived scene exit");});
   ctx.goto("route");
@@ -401,9 +429,14 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const direct=new WorldEnvironment({authoredStages:()=>[],renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,exposure:1.5,tonemapMode:"aces"});
   const applied=direct.apply(ctx.renderer,ctx.scene,ctx.camera);
   if(ctx.renderer.raw.toneMappingExposure!==1.5 || ctx.renderer.raw.toneMapping!==4)throw new Error("missing output state");
+  const low=setupPost(ctx.renderer,ctx.scene,ctx.camera,{tier:"low"});
+  if(low.tier!=="low")throw new Error("wrong tier");
+  low.dispose();
   let refused=false;
-  try{setupPost(ctx.renderer,ctx.scene,ctx.camera,{tier:"low"});}catch{refused=true;}
-  if(!refused)throw new Error("missing live passes must fail");
+  try{
+    new WorldEnvironment({renderChainTier:"low",bloomEnabled:true,unrealBloomEnabled:false}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  }catch{refused=true;}
+  if(!refused)throw new Error("unsupported stock bloom must fail");
   applied.dispose();
   let stageRefused=false;
   try{
@@ -443,6 +476,33 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const next=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
   if(!(Math.abs(next[0]-Math.exp(-1/60))<0.001&&Math.abs(next[1]-0.36)<0.001))throw new Error("meter did not adapt "+next[0]+" "+next[1]);
   installed.dispose();
+  const post = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,bloomEnabled:true,vignetteAmount:0.4,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  const chain = ctx.renderer.meter;
+  if (!chain || post.stages.join(",")!=="autoExposure,bloom,vignette") throw new Error("missing post stages");
+  const targetHDR = new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  quad.material=grey;
+  ctx.renderer.renderTarget(chain.input,quad.mesh,quad.camera);
+  chain.draw(ctx.renderer,(world,camera)=>{ctx.renderer.renderTarget(targetHDR,world,camera);return 1;});
+  const centre=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,64,64,1,1);
+  const corner=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,0,0,1,1);
+  // Uniform 18% grey metered to 0.36, then core's six tints and cosine-fourth mask.
+  const lifted=0.36*(1+0.675*(0.3465+0.138+0.1176+0.066+0.066+0.061)/6);
+  if (!(Math.abs(centre[0]-lifted)<0.002 && Math.abs(corner[0]-lifted/(1+2*(0.4*127/128)**2)**2)<0.002)) throw new Error("bad bloom or vignette");
+  post.dispose();
+  const fixedBloom = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,exposure:1,bloomEnabled:true,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  const fixedChain = ctx.renderer.meter;
+  if(!fixedChain || fixedBloom.stages.join(",")!=="bloom")throw new Error("unexpected fixed bloom chain");
+  const stripe = new NodeMaterial();
+  stripe.fragmentNode=vec4(screenCoordinate.x.sub(64).abs().lessThan(8).select(8,0),0,0,1);
+  quad.material=stripe;
+  ctx.renderer.renderTarget(fixedChain.input,quad.mesh,quad.camera);
+  fixedChain.draw(ctx.renderer,(world,camera)=>{ctx.renderer.renderTarget(targetHDR,world,camera);return 1;});
+  const nearHalo=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,73,64,1,1);
+  const farHalo=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,100,64,1,1);
+  if(!(nearHalo[0]>farHalo[0] && farHalo[0]>0 && nearHalo[1]===0))throw new Error("missing bloom halo");
+  fixedBloom.dispose();
+  stripe.dispose();
+  targetHDR.dispose();
   if(ctx.renderer.meter!==undefined||Number(ctx.renderer.raw.toneMappingExposure)!==1)throw new Error("meter leaked");
   grey.dispose();brighter.dispose();
   const sea=new WaveField({waves:[
@@ -579,7 +639,7 @@ import {playtest} from "@threenative/core/playtest";
 import {Start, type GameState, actions} from "./scenes/Start.js";
 const game=defineGame<GameState>({
   camera:{projection:"perspective",fov:57,near:0.6,far:95000},
-  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0]},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[playtest()],
+  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0],strictMouseButtons:true},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[playtest()],
   scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false
 });
 export default game;
@@ -589,8 +649,10 @@ export default game;
         join(out, "src/scenes/Start.ts"),
         `
 import type {InputMap} from "@threenative/core";
+import {mergeGeometries,mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
+import {type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransforms} from "@threenative/core";
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
-import {SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
+import {AnimationPlayer,SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
@@ -631,6 +693,28 @@ export class Start extends Scene<GameState,undefined>{
   actor.update(0.2);
   console.log("played "+actor.current+" "+actor.advancedFrames);
   actor.dispose();
+  const rig=new T.Group();
+  const foot=new T.Group();
+  foot.name="foot";
+  rig.add(foot);
+  const strideRoot=new T.Group();
+  strideRoot.add(rig);
+  const walk=new T.AnimationClip("walk",1,[new T.VectorKeyframeTrack("foot.position",[0,1],[0,0,0,1,0,0])]);
+  const idle=new T.AnimationClip("idle",1,[new T.VectorKeyframeTrack("foot.position",[0,1],[0,0,0,0,0,0])]);
+  const gait=new T.AnimationClip("gait",1,[new T.VectorKeyframeTrack("foot.position",[0,0.5,1],[0,-1,0,1,0,0,0,-1,0])]);
+  const weighted=new AnimationPlayer({root:rig,strideRoot,clips:[walk,idle,gait]});
+  weighted.playWeighted([{clip:"walk",weight:4},{clip:"idle",weight:1}]);
+  weighted.update(0.1);
+  strideRoot.position.x=0.2;
+  weighted.update(0.1);
+  const stride=weighted.stride;
+  if(!stride.synced||stride.clipGroundSpeed!==1||stride.rate!==2||weighted.current!=="walk")throw new Error("weighted stride");
+  if(Math.abs(foot.position.x-0.172)>0.00001)throw new Error("weighted pose");
+  weighted.play("gait");
+  strideRoot.position.x=0.4;
+  weighted.update(0.1);
+  if(!weighted.stride.inPlace||Math.abs(weighted.stride.clipGroundSpeed-2)>0.00001)throw new Error("planted foot");
+  weighted.dispose();
   const sky=await ctx.assets.memo("sky",()=>({pixels:new Uint8Array([42]),light:new Float32Array([0.5])}));
   if(sky.pixels[0]!==42||sky.light[0]!==0.5)throw new Error("sky pixels");
   const batch=await ctx.assets.memo("async",async()=>({data:new Uint16Array([65535])}));
@@ -646,6 +730,20 @@ export class Start extends Scene<GameState,undefined>{
   if(ctx.startup.compileSettled)throw new Error("premature compile");
   const rounded=new RoundedBoxGeometry(1,1,1,2,0.1);
   if(!rounded.hasAttribute("position"))throw new Error("rounded box");
+  const draw:IRandom=createRandom(42);
+  if(draw.range(1,3)!==${createRandom(42).range(1, 3)}||draw.pick([7])!==7)throw new Error("random helpers");
+  const combined=mergeGeometries([rounded,rounded],true);
+  if(combined.getAttribute("position").count!==2*rounded.getAttribute("position").count)throw new Error("merge count");
+  combined.dispose();
+  const cube=new T.BoxGeometry(1,1,1);
+  cube.deleteAttribute("normal");cube.deleteAttribute("uv");
+  const welded=mergeVertices(cube);
+  if(welded.getAttribute("position").count!==8||welded.index?.count!==36)throw new Error("vertex weld");
+  welded.dispose();cube.dispose();
+  const frozen=new T.Group();
+  markStatic(frozen);frozen.position.x=3;refreshStaticTransforms();
+  if(frozen.matrixAutoUpdate||frozen.matrixWorld.elements[12]!==3)throw new Error("static changed");
+  unmarkStatic(frozen);if(!frozen.matrixAutoUpdate)throw new Error("static thaw");
   rounded.dispose();
   ctx.camera.aspect=4;
   ctx.viewport.resize();
@@ -690,7 +788,7 @@ export class Start extends Scene<GameState,undefined>{
   const tracks=clip.tracks;
   if(tracks.length!==3||!(tracks[0] instanceof T.NumberKeyframeTrack)||!(tracks[1] instanceof T.VectorKeyframeTrack)||!(tracks[2] instanceof T.QuaternionKeyframeTrack))throw new Error("track types");
   tracks[0].name=".y";
-  if(clip.tracks[0].name!==".y")throw new Error("track alias");
+  if(tracks[0]!==clip.tracks[0]||clip.tracks[0].name!==".y")throw new Error("track alias");
   const bone=new T.Bone();
   const model=new T.Mesh(new T.BoxGeometry(1,2,1),new T.MeshBasicMaterial());
   const factor=normaliseToMetres(model,{axis:"height",metres:4});
@@ -720,6 +818,9 @@ export class Start extends Scene<GameState,undefined>{
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{
   if(!ctx.input.justPressed("go")||!ctx.input.justPressed("confirm"))throw new Error("keys");
   if(!ctx.input.justPressed("click")||ctx.input.pressed("pad")||!ctx.input.justPressed("padOne"))throw new Error("button routing");
+  if(!ctx.input.raw.pointer.down||ctx.input.raw.pointer.buttons!==1||ctx.input.raw.pointerEdges.get(1)?.[0]?.type!=="down"||ctx.input.raw.pointers.get(1)?.pointerType!=="mouse")throw new Error("mouse down");
+  ctx.input.captureMouse();
+  if(!ctx.input.raw.pointer.captured)throw new Error("mouse capture");
   console.log("no physics "+ctx.state.getState().status+" "+Math.round(dt*60));
  }
 }

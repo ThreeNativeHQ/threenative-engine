@@ -1,29 +1,13 @@
-import { LocalExposureNode } from "./local.js";
-import { QuadMesh, NodeMaterial, type TslNode } from "three/webgpu";
-import { float, ivec2, texture, textureLoad, vec2 } from "three/tsl";
-import {
-  exposureTarget,
-  exposureBins,
-  exposureTiles,
-  reduceExposure,
-  histogramTiles,
-  histogramExposure,
-  adaptExposure,
-  exposureMeter,
-  exposureLuminance,
-  applyExposure,
-  validateExposureSettings,
-  exposureReductionSizes,
-} from "./exposure.js";
 import {
   type IExposureSettings,
-  exposureSettings,
   type IWorldEnvironmentOptions,
+  exposureSettings,
   qualityPreset,
 } from "@threenative/core";
 import type { IPhysicsContext, PhysicsPlugin } from "@threenative/physics";
 import type { IThreeNativeConfig } from "player-config";
 import { ICtx as BaseContext, type IAction } from "player-context";
+import { refreshStaticTransforms } from "player-instances";
 import { type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
 import { createRandom } from "player-random";
 import {
@@ -43,8 +27,26 @@ import {
   type Vector3,
   Scene as World,
 } from "three";
+import { float, ivec2, texture, textureLoad, vec2, vec4 } from "three/tsl";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
+import { NodeMaterial, QuadMesh, type TslNode } from "three/webgpu";
+import { BloomPass, vignetteMask } from "./bloom.js";
+import {
+  adaptExposure,
+  applyExposure,
+  exposureBins,
+  exposureLuminance,
+  exposureMeter,
+  exposureReductionSizes,
+  exposureTarget,
+  exposureTiles,
+  histogramExposure,
+  histogramTiles,
+  reduceExposure,
+  validateExposureSettings,
+} from "./exposure.js";
 import type { GameState } from "./kit/src/state.js";
+import { LocalExposureNode } from "./local.js";
 export type { IThreeNativeConfig } from "player-config";
 export type { Assets as IAssetLoader } from "player-context";
 export { afterPhysics } from "player-loop";
@@ -221,12 +223,15 @@ export class WorldEnvironment {
     const preset = qualityPreset(
       o.renderChainTier === "low" ? "low" : o.renderChainTier === "medium" ? "medium" : "high",
     );
-    const auto = o.autoExposureEnabled ?? preset.autoExposureEnabled;
+    const auto = o.autoExposureEnabled ?? preset.autoExposureEnabled ?? false;
     const local = o.localExposureEnabled ?? preset.localExposureEnabled ?? false;
     if (local && !auto) throw new Error("TN_NATIVE_POST_UNSUPPORTED localExposure");
-    if (o.bloomEnabled ?? preset.bloomEnabled) throw new Error("TN_NATIVE_POST_UNSUPPORTED bloom");
+    const bloom = o.bloomEnabled ?? preset.bloomEnabled ?? false;
+    if (bloom && !(o.unrealBloomEnabled ?? preset.unrealBloomEnabled))
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED stockBloom");
+    const vignette = o.vignetteAmount ?? preset.vignetteAmount ?? 0;
+    if (!Number.isFinite(vignette)) throw new Error("Invalid vignette");
     if (
-      (o.vignetteAmount ?? preset.vignetteAmount ?? 0) > 0 ||
       (o.gtaoEnabled ?? preset.gtaoEnabled) ||
       (o.finalGatherMethod ?? preset.finalGatherMethod) !== "none" ||
       o.ssgiEnabled ||
@@ -260,20 +265,30 @@ export class WorldEnvironment {
     const previous = renderer.raw.toneMapping;
     const exposure = renderer.raw.toneMappingExposure;
     const fixed = o.exposure ?? preset.exposure ?? 1;
-    const meter = auto
-      ? new ExposurePass(playerSurfaceSize(), o.exposurePolicy ?? exposureSettings, fixed, local)
-      : undefined;
+    const stages: string[] = [];
+    if (auto) stages.push("autoExposure");
+    if (local) stages.push("localExposure");
+    if (bloom) stages.push("bloom");
+    if (vignette > 0) stages.push("vignette");
+    const meter =
+      stages.length > 0
+        ? new ExposurePass(
+            playerSurfaceSize(),
+            o.exposurePolicy ?? exposureSettings,
+            fixed,
+            local,
+            auto,
+            bloom,
+            vignette,
+          )
+        : undefined;
     const previousMeter = renderer.meter;
     renderer.output(mapping, meter ? 1 : fixed);
     renderer.meter = meter;
-    console.info(meter ? "TN_WORLD_ENVIRONMENT autoExposure" : "TN_WORLD_ENVIRONMENT direct");
+    console.info(`TN_WORLD_ENVIRONMENT ${meter ? stages.join(" ") : "direct"}`);
     let active = true;
     return {
-      stages: meter
-        ? local
-          ? ["autoExposure", "localExposure"]
-          : ["autoExposure"]
-        : ([] as string[]),
+      stages,
       dropped: [] as { name: string; reason: string }[],
       dispose: () => {
         if (active) {
@@ -325,7 +340,9 @@ class ExposurePass {
   private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
   private readonly adapt: NodeMaterial[] = [];
   private readonly resolve: NodeMaterial[] = [];
-  private readonly history = [exposureTarget(), exposureTarget()];
+  private readonly history: RenderTarget[] = [];
+  private readonly bloom: BloomPass | undefined;
+  private readonly composite: NodeMaterial | undefined;
   private index = 0;
   private material(node: TslNode): NodeMaterial {
     const material = new NodeMaterial();
@@ -339,12 +356,43 @@ class ExposurePass {
     return texture(target.texture);
   }
   readonly local: LocalExposureNode | undefined;
-  constructor(side: number, policy: IExposureSettings, fixed: number, local: boolean) {
-    validateExposureSettings(policy);
+  constructor(
+    side: number,
+    policy: IExposureSettings,
+    fixed: number,
+    local: boolean,
+    auto: boolean,
+    bloom: boolean,
+    vignette: number,
+  ) {
+    if (auto) validateExposureSettings(policy);
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
       throw new Error("Invalid exposure");
     const colour = texture(this.input.texture);
     this.local = local ? new LocalExposureNode(colour, side) : undefined;
+    this.bloom = bloom ? new BloomPass(side) : undefined;
+    const finish = (input: TslNode): TslNode =>
+      vignette > 0 ? vec4(input.rgb.mul(vignetteMask(vignette)), input.a) : input;
+    this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
+    const gains = auto ? this.exposure(colour, side, policy, fixed) : [float(fixed)];
+    for (const globalGain of gains) {
+      const exposed = applyExposure(
+        colour,
+        this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain,
+      );
+      this.resolve.push(this.material(this.bloom ? exposed : finish(exposed)));
+    }
+    this.quad.material.dispose();
+    this.scene.add(this.quad.mesh);
+  }
+  private exposure(
+    colour: TslNode,
+    side: number,
+    policy: IExposureSettings,
+    fixed: number,
+  ): TslNode[] {
+    this.history.push(exposureTarget(), exposureTarget());
+    const gains: TslNode[] = [];
     let source = colour;
     let size = vec2(side, side);
     let first = true;
@@ -359,7 +407,7 @@ class ExposurePass {
     const tiles = this.pass(histogramTiles(source, size, policy), exposureBins, exposureTiles);
     const histogram = this.pass(histogramExposure(tiles), exposureBins, 1);
     for (let i = 0; i < 2; i++) {
-      const previous = texture(this.history[1 - i]!.texture);
+      const previous = texture((this.history[1 - i] as RenderTarget).texture);
       const gain = adaptExposure(
         histogram,
         previous,
@@ -370,37 +418,46 @@ class ExposurePass {
         exposureLuminance,
       );
       this.adapt.push(this.material(gain));
-      const value = textureLoad(texture(this.history[i]!.texture), ivec2(0)).r.exp2();
-      const globalGain = policy.enabled ? value : float(fixed);
-      this.resolve.push(
-        this.material(
-          applyExposure(
-            colour,
-            this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain,
-          ),
-        ),
-      );
+      const value = textureLoad(
+        texture((this.history[i] as RenderTarget).texture),
+        ivec2(0),
+      ).r.exp2();
+      gains.push(policy.enabled ? value : float(fixed));
     }
-    this.quad.material.dispose();
-    this.scene.add(this.quad.mesh);
+    return gains;
   }
   get result(): RenderTarget {
-    return this.history[1 - this.index]!;
+    if (!this.history.length) throw new Error("Automatic exposure is disabled");
+    return this.history[1 - this.index] as RenderTarget;
   }
   update(renderer: KitRenderer): void {
     for (const pass of this.passes) {
       this.quad.material = pass.material;
       renderer.renderTarget(pass.target, this.quad.mesh, this.quad.camera);
     }
-    this.quad.material = this.adapt[this.index]!;
-    renderer.renderTarget(this.history[this.index]!, this.quad.mesh, this.quad.camera);
+    if (this.history.length) {
+      this.quad.material = this.adapt[this.index] as NodeMaterial;
+      renderer.renderTarget(
+        this.history[this.index] as RenderTarget,
+        this.quad.mesh,
+        this.quad.camera,
+      );
+    }
     this.local?.update((material, target) => {
       this.quad.material = material;
       renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
     });
-    this.quad.material = this.resolve[this.index]!;
+    this.quad.material = this.resolve[this.index] as NodeMaterial;
+    if (this.bloom && this.composite) {
+      renderer.renderTarget(this.bloom.input, this.quad.mesh, this.quad.camera);
+      this.bloom.update((material, target) => {
+        this.quad.material = material;
+        renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+      });
+      this.quad.material = this.composite;
+    }
     this.scene.updateMatrixWorld();
-    this.index = 1 - this.index;
+    if (this.history.length) this.index = 1 - this.index;
   }
   draw(renderer: KitRenderer, render: (world: World, camera: Camera) => number): number {
     this.update(renderer);
@@ -408,6 +465,8 @@ class ExposurePass {
   }
   dispose(): void {
     this.local?.dispose();
+    this.bloom?.dispose();
+    this.composite?.dispose();
     this.input.dispose();
     for (const pass of this.passes) {
       pass.target.dispose();
@@ -422,6 +481,7 @@ class ExposurePass {
 class KitRenderer {
   meter: ExposurePass | undefined;
   draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+    refreshStaticTransforms();
     const meter = this.meter;
     if (!meter) return render(scene, camera);
     this.renderTarget(meter.input, scene, camera);

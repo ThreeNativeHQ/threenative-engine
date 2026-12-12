@@ -430,7 +430,12 @@ class Raycaster {
 }
 
 class AnimationClip {
+  // Native track aliases live with the clip. Keep their wrappers alive across stride samples.
+  private _tracks:
+    | (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[]
+    | undefined;
   get tracks(): (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[] {
+    if (this._tracks !== undefined) return this._tracks;
     get(this.handle, "tracks");
     const ids = resultObjects();
     const tracks: (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[] = [];
@@ -448,6 +453,7 @@ class AnimationClip {
         );
       else throw new Error(`TN_NATIVE_TRACK_TYPE ${kind}`);
     }
+    this._tracks = tracks;
     return tracks;
   }
 }

@@ -16,15 +16,159 @@ interface IState {
 export type IPhysicsBodyHandle = IBody;
 export type PhysicsBody3D = CharacterBody3D | RigidBody3D;
 type PhysicsNode = PhysicsBody3D | Area3D;
+declare function physicsReadVelocity(world: bigint, id: number, out: Uint8Array): number;
+declare function physicsVehicle(
+  world: bigint,
+  id: number,
+  axis: number,
+  x: number,
+  y: number,
+  z: number,
+  wheels: Uint8Array,
+): number;
+declare function physicsVehicleState(world: bigint, id: number, out: Uint8Array): number;
+declare function physicsVehicleInput(
+  world: bigint,
+  id: number,
+  engine: number,
+  brake: number,
+  steering: number,
+): boolean;
+declare function physicsVehicleFriction(
+  world: bigint,
+  id: number,
+  wheel: number,
+  slip: number,
+): boolean;
+declare function physicsVehicleReset(
+  world: bigint,
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+): boolean;
+declare function physicsShape(
+  world: bigint,
+  kind: number,
+  mask: number,
+  data: Uint8Array,
+  hits: Uint8Array,
+): number;
+interface IShapeHit {
+  entity?: string;
+  body: IBody;
+  position: IVector;
+}
+export type PhysicsDirectSpaceState3D = PlayerSimulation;
+class PlayerSimulation extends ScriptwSimulation {
+  readonly entities = new Map<number, string>();
+  constructor(x: number, y: number, z: number) {
+    super(x, y, z);
+    this.vehicles = new Map<number, Float32Array>();
+  }
+  private vehicles: Map<number, Float32Array>;
+  readBodyLinearVelocity(id: number): IVector {
+    const out = new Float32Array(3);
+    if (physicsReadVelocity(this.world, id, new Uint8Array(out.buffer)) !== 1)
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: read velocity");
+    return { x: out[0] as number, y: out[1] as number, z: out[2] as number };
+  }
+  createVehicle(o: IPhysicsVehicleCreateOptions): number {
+    const wheels = flattenVehicleWheels(o);
+    const a = o.axle;
+    const id = physicsVehicle(
+      this.world,
+      o.bodyId,
+      o.forwardAxis,
+      a.x,
+      a.y,
+      a.z,
+      new Uint8Array(wheels.buffer),
+    );
+    if (id < 0) throw new Error("TN_NATIVE_PHYSICS_INVALID: vehicle");
+    this.vehicles.set(id, new Float32Array(1 + o.wheels.length * PHYSICS_VEHICLE_WHEEL_STRIDE));
+    return id;
+  }
+  override removeBody(id: number): void {
+    super.removeBody(id);
+    this.vehicles.delete(id);
+    this.entities.delete(id);
+  }
+  setVehicleInput(id: number, o: IPhysicsVehicleInput): void {
+    if (!physicsVehicleInput(this.world, id, o.engineForce, o.brake, o.steering))
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: vehicle input");
+  }
+  setVehicleWheelFriction(id: number, index: number, slip: number): void {
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index > 4294967295 ||
+      !physicsVehicleFriction(this.world, id, index, slip)
+    )
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: wheel friction");
+  }
+  resetVehicle(id: number, p: IVector, yaw: number): void {
+    if (!physicsVehicleReset(this.world, id, p.x, p.y, p.z, yaw))
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: vehicle reset");
+  }
+  readVehicleState(id: number): IPhysicsVehicleState {
+    const buffer = this.vehicles.get(id);
+    if (
+      !buffer ||
+      physicsVehicleState(this.world, id, new Uint8Array(buffer.buffer)) !== buffer.length
+    )
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: vehicle state");
+    return { speed: buffer[0] as number, wheels: buffer.subarray(1) };
+  }
+  intersectShape(query: IIntersectShapeOptions): IShapeHit[] {
+    const shape = query.shape.descriptor;
+    const kind =
+      shape.kind === "box" ? 0 : shape.kind === "sphere" ? 1 : shape.kind === "capsule" ? 2 : -1;
+    const mask = query.collisionMask ?? 65535;
+    const limit = query.maxResults ?? 16;
+    if (
+      kind < 0 ||
+      !Number.isInteger(mask) ||
+      mask < 0 ||
+      mask > 65535 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_PHYSICS_QUERY_RESULTS
+    )
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: shape query");
+    const p = query.position;
+    const q = query.rotation ?? { x: 0, y: 0, z: 0, w: 1 };
+    const data = new Float32Array([shape.x, shape.y, shape.z, p.x, p.y, p.z, q.x, q.y, q.z, q.w]);
+    const out = new Float32Array(limit * 4);
+    const ids = new Uint32Array(out.buffer);
+    const n = physicsShape(
+      this.world,
+      kind,
+      mask,
+      new Uint8Array(data.buffer),
+      new Uint8Array(out.buffer),
+    );
+    if (n < 0 || n > limit) throw new Error("TN_NATIVE_PHYSICS_INVALID: shape");
+    const hits: IShapeHit[] = [];
+    for (let i = 0; i < n * 4; i += 4)
+      hits.push({
+        body: { id: ids[i] as number },
+        entity: this.entities.get(ids[i] as number),
+        position: { x: out[i + 1] as number, y: out[i + 2] as number, z: out[i + 3] as number },
+      });
+    return hits;
+  }
+}
 export class IPhysicsContext {
-  readonly directSpaceState: ScriptwSimulation;
+  readonly directSpaceState: PlayerSimulation;
   private areas: Area3D[] = [];
   private nodes: PhysicsNode[] = [];
   private states = new Float32Array(0);
   private transforms = new Float32Array(0);
   private motion = new Float32Array(0);
   private characters = 0;
-  constructor(world: ScriptwSimulation) {
+  constructor(world: PlayerSimulation) {
     this.directSpaceState = world;
   }
   createBody(o: IPhysicsBodyCreateOptions): IRegistration {
@@ -53,6 +197,7 @@ export class IPhysicsContext {
       s.vertices,
       s.indices,
     );
+    if (o.entity !== undefined) this.directSpaceState.entities.set(id, o.entity);
     const body: IBody = { id };
     return { body, collider: body, controller: body };
   }
@@ -92,18 +237,31 @@ export class IPhysicsContext {
   setBodyTransform(id: number, p: IVector): void {
     this.directSpaceState.setBodyTransform(id, p);
   }
+  readBodyLinearVelocity(id: number): IVector {
+    return this.directSpaceState.readBodyLinearVelocity(id);
+  }
   setBodyLinearVelocity(id: number, v: IVector): void {
     this.directSpaceState.setBodyLinearVelocity(id, v);
   }
+  // Scriptw drops the subclass hierarchy when a game does not construct vehicles.
+  // Exclude the two other node types to narrow to a rigid body in either build.
   kinematicMotion(id: number): IVector | undefined {
     for (const node of this.nodes)
-      if (node instanceof RigidBody3D && node.body.id === id && node.type === "kinematic")
+      if (
+        !(node instanceof CharacterBody3D) &&
+        !(node instanceof Area3D) &&
+        node.body.id === id &&
+        node.type === "kinematic"
+      )
         return node.kinematicMotion();
     return undefined;
   }
   groundHolds(id: number): boolean {
     for (const node of this.nodes)
-      if (node.body.id === id) return node instanceof RigidBody3D && node.type !== "dynamic";
+      if (node.body.id === id)
+        return (
+          !(node instanceof CharacterBody3D) && !(node instanceof Area3D) && node.type !== "dynamic"
+        );
     return false;
   }
   readCharacterState(id: number): IState {
@@ -175,7 +333,7 @@ export class IPhysicsContext {
 export class PhysicsPlugin {
   readonly physics: IPhysicsContext;
   constructor(gravity: IVector) {
-    this.physics = new IPhysicsContext(new ScriptwSimulation(gravity.x, gravity.y, gravity.z));
+    this.physics = new IPhysicsContext(new PlayerSimulation(gravity.x, gravity.y, gravity.z));
   }
   update(dt: number): void {
     this.physics.update(dt);

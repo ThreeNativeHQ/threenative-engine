@@ -59,6 +59,28 @@ export function buildPhysics(out) {
         ],
         "bool",
       ),
+      fn("physicsReadVelocity", ["pointer", "u32", "mutable-bytes"], "i32"),
+      fn("physicsVehicle", ["pointer", "u32", "u32", "f32", "f32", "f32", "bytes"], "i32"),
+      fn("physicsVehicleState", ["pointer", "u32", "mutable-bytes"], "i32"),
+      fn(
+        "physicsVehicleInput",
+        ["pointer", "u32", "f32", "f32", "f32"],
+        "bool",
+        "tn_physics_set_vehicle_input",
+      ),
+      fn(
+        "physicsVehicleFriction",
+        ["pointer", "u32", "u32", "f32"],
+        "bool",
+        "tn_physics_set_vehicle_wheel_friction",
+      ),
+      fn(
+        "physicsVehicleReset",
+        ["pointer", "u32", "f32", "f32", "f32", "f32"],
+        "bool",
+        "tn_physics_reset_vehicle",
+      ),
+      fn("physicsShape", ["pointer", "u32", "u32", "bytes", "mutable-bytes"], "i32"),
       fn("physicsRay", ["pointer", ...Array(6).fill("f32"), "u32", "bool", "mutable-bytes"], "i32"),
       fn(
         "physicsTeleport",
@@ -99,13 +121,9 @@ export function physicsEntry(out) {
         if (allowed && !allowed.includes(id)) return [];
         if (!ts.isClassDeclaration(s)) return [s.getText(file)];
         return [
-          `export class ${id} {`,
+          `export class ${id} ${s.heritageClauses?.map((c) => c.getText(file)).join(" ") ?? ""} {`,
           ...s.members
-            .filter(
-              (m) =>
-                !skip.includes(m.name?.getText(file)) &&
-                !(id === "RigidBody3D" && ts.isGetAccessor(m) && m.name.text === "linearVelocity"),
-            )
+            .filter((m) => !skip.includes(m.name?.getText(file)))
             .map((m) => m.getText(file)),
           "}",
         ];
@@ -135,6 +153,29 @@ export function physicsEntry(out) {
       null,
       bodySkip.filter((name) => name !== "syncToPhysics"),
     ),
+    select("VehicleBody3D", null, ["#readState", "#setInput", "object"])
+      .replace(
+        /const simulation = requirePhysicsSimulation[\s\S]*?super\(\{/,
+        "const simulation = options.physics.directSpaceState; super({",
+      )
+      .replace("world: options.world,", "")
+      .replace(
+        "readonly #simulation: IPhysicsSimulation;",
+        "readonly #simulation: PlayerSimulation;",
+      )
+      .replace("this.#readState = readVehicleState;", "")
+      .replace("this.#setInput = setVehicleInput;", "")
+      .replace("createVehicle.call(simulation,", "simulation.createVehicle(")
+      .replace("this.#setInput(", "this.#simulation.setVehicleInput(")
+      .replace("this.#readState(", "this.#simulation.readVehicleState(")
+      .replace(
+        /const set = this.#simulation.setVehicleWheelFriction;[\s\S]*?set.call\(this.#simulation,/,
+        "this.#simulation.setVehicleWheelFriction(",
+      )
+      .replace('Pick<Object3D["position"], "x" | "y" | "z">', "IVector")
+      .replace("this.physics?.resetInterpolation?.(this.#object);", "")
+      // Scriptw lays out private members by name across the inheritance chain.
+      .replaceAll("#", "#vehicle_"),
     select("Area3D", [
       "AreaEvent",
       "AreaHandler",
@@ -196,8 +237,19 @@ export function physicsEntry(out) {
     );
   const text = [
     'import {BufferGeometry,InstancedMesh,Matrix4,Mesh,Object3D,Quaternion,Vector3} from "three";',
-    source("native/scriptw"),
+    source("native/scriptw").replace("private world: bigint;", "protected world: bigint;"),
+    select("PhysicsDirectSpaceState3D", ["IIntersectShapeOptions"]).replace(
+      "PhysicsQueryVector3",
+      "Vector3 | IVector",
+    ),
     select("simulation", [
+      "IPhysicsVector3",
+      "IPhysicsVehicleCreateOptions",
+      "IPhysicsVehicleWheelOptions",
+      "IPhysicsVehicleInput",
+      "IPhysicsVehicleState",
+      "PHYSICS_VEHICLE_WHEEL_STRIDE",
+      "MAX_PHYSICS_QUERY_RESULTS",
       "PhysicsShapeKind",
       "IPhysicsShapeDescriptor",
       "PhysicsBodyType",
@@ -205,6 +257,11 @@ export function physicsEntry(out) {
       "IPhysicsBodyCreateOptions",
       "IPhysicsCharacterOptions",
     ]).replace("readonly shape?: unknown;", ""),
+    select("native/host", [
+      "NATIVE_VEHICLE_WHEEL_WIDTH",
+      "RAPIER_DEFAULT_MAX_SUSPENSION_TRAVEL",
+      "flattenVehicleWheels",
+    ]),
     select("collision"),
     select("transformRecord"),
     select("Area3D", [
@@ -233,11 +290,11 @@ export function physicsEntry(out) {
   writeFileSync(
     path,
     text
-      .replace(/(from|to):\s*IVector/g, "$1:Vector3")
-      .replace("teleport(position: IVector)", "teleport(position: Vector3)")
+      .replace(/(from|to):\s*IVector/g, "$1: Vector3 | IVector")
+      .replace("teleport(position: IVector)", "teleport(position: Vector3 | IVector)")
       .replace(
         "setBodyTransform(this.body.id, position)",
-        "setBodyTransform(this.body.id, vectorRecord(position))",
+        "setBodyTransform(this.body.id, {x:position.x,y:position.y,z:position.z})",
       )
       .replace("this.#solved : at;", "this.#solved : vectorRecord(at);")
       .replaceAll(

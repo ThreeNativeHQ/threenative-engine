@@ -1,3 +1,4 @@
+import {stageBloom} from "./bloom.mjs";
 import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
 import {appendFileSync,readFileSync,writeFileSync} from "node:fs";
@@ -24,6 +25,9 @@ function coreEntry(out,packages,typed) {
  const draw=steps.find(s=>s.declarationList?.declarations[0].name.text==="random");
  const generator=draw.declarationList.declarations[0].initializer.expression;
  writeFileSync(join(out,"random.ts"),[
+  "export type IRandom = () => number;",
+  `export function randomRange(random:IRandom,min:number,max:number):number ${steps.find(s=>s.getText().startsWith("random.range =")).expression.right.body.getText()}`,
+  `export function randomPick<T>(random:IRandom,items:readonly T[]):T ${steps.find(s=>s.getText().startsWith("random.pick =")).expression.right.body.getText()}`,
   `export function createRandom(${random.parameters[0].getText()}):()=>number {`,
   ...steps.slice(0,steps.indexOf(draw)).map(s=>s.getText()),
   `return ${generator.getText()}; }`,
@@ -49,8 +53,55 @@ function coreEntry(out,packages,typed) {
  const pool=source("render/mesh-pool");
  const merge=source("merge-parts");
  const provenance=source("asset-provenance");
+ // Use the same vertex hashing and index order as the other engine backends.
+ // The player exposes float attributes and cannot reconstruct morph targets.
+ const utils=readFileSync(join(packages,"three-native/src/addons/merge-geometries.ts"),"utf8");
+ const weld=utils.slice(utils.indexOf("  function mergeVertices("),utils.indexOf("  return { mergeGeometries,"));
+ const mergeVertices=weld.trim().replace("function mergeVertices(geometry: IVertexGeometry, tolerance = 1e-4): object {",
+   'export function mergeVertices(geometry:BufferGeometry,tolerance=1e-4):BufferGeometry {\nif(Object.keys(geometry.morphAttributes).length)throw new Error("TN_NATIVE_WELD_MORPH");\nconst attrs=geometry.attributes;')
+   .replaceAll("geometry.attributes","attrs").replace("const attrs=attrs;","const attrs=geometry.attributes;")
+   .replaceAll("IAttributeLike","BufferAttribute")
+   .replace(/const morphArrays[\s\S]*?const hashMultiplier/, `for(const name of names){
+      const attr=attrs[name]!;
+      if(attr.normalized)throw new Error("TN_NATIVE_WELD_NORMALIZED");
+      arrays[name]=new Float32Array(attr.count*attr.itemSize);
+    }
+    const hashMultiplier`)
+   .replace("Record<string, TypedArray>","Record<string, Float32Array>")
+   .replaceAll("component(attribute, index, k)","attribute.getComponent(index,k)")
+   .replace(/const morphs = geometry.morphAttributes\[name\];/g,"")
+   .replace(/store\(arrays\[name\][\s\S]*?\}\);/,"arrays[name]![at]=attribute.getComponent(index,k);")
+   .replace(/const rebuilt =[\s\S]*?result.setIndex/, `for(const name of names){
+      const size=attrs[name]!.itemSize;
+      result.setAttribute(name,new BufferAttribute(arrays[name]!.slice(0,nextIndex*size),size));
+    }
+    result.setIndex`);
  writeFileSync(join(out,"instances.ts"),[
-  'import {BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  mergeVertices,
+  'import {BufferAttribute,BufferGeometry,InstancedMesh,Material,Matrix4,Mesh,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
+  "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
+  ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
+    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen"].includes(s.declarationList?.declarations[0].name.text))
+    .map(s=>s.getText().replace("setThreeStatic(object, true);","object.static=true;")),
+  `export function markStatic(root:Object3D):number {
+    const existing=frozen.get(root);
+    if(existing)thaw(root);
+    const objects=freeze(root);
+    const version=(existing?.version??0)+1;
+    const snapshot=existing?.snapshot??new Float64Array(SNAPSHOT_LENGTH);
+    writeSnapshot(root,snapshot);
+    frozen.set(root,{root,objects,version,snapshot});
+    return version;
+  }
+  export function refreshStaticTransforms():void {
+    for(const item of frozen.values())if(!snapshotMatches(item.root,item.snapshot,scratch))markStatic(item.root);
+  }
+  export function unmarkStatic(root:Object3D):void {
+    if(!frozen.delete(root))return;
+    thaw(root);
+    root.traverse(child=>{child.static=false;});
+  }`,
   ...pool.filter(s=>s.name?.text==="pooledCapacity" || s.getText().startsWith("export const MESH_POOL_MIN_CAPACITY")).map(s=>s.getText()),
   source("geometry-capture").find(s=>s.getText().startsWith("export const GEOMETRY_ASSET_KEY ")).getText(),
   ...provenance.filter(s=>ts.isVariableStatement(s) || ["ancestorAssetProvenance","collectUnique","readAssetProvenance","writeAssetProvenance","copyAssetProvenance"].includes(s.name?.text)).map(s=>s.getText()),
@@ -74,6 +125,32 @@ function coreEntry(out,packages,typed) {
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
   `interface IMergePart { geometry:BufferGeometry; matrix:Matrix4 }
   declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number):number;
+  export function mergeGeometries(parts:readonly BufferGeometry[],useGroups=false):BufferGeometry {
+    if(!parts.length)throw new Error("TN_NATIVE_MERGE_EMPTY");
+    const first=parts[0]!;
+    const indexed=first.index!==null;
+    const normal=first.hasAttribute("normal");
+    const uv=first.hasAttribute("uv");
+    const ids=new Float64Array(parts.length);
+    const result=new BufferGeometry();
+    let offset=0;
+    for(let i=0;i<parts.length;i++){
+      const part=parts[i]!;
+      if((part.index!==null)!==indexed||part.hasAttribute("normal")!==normal||part.hasAttribute("uv")!==uv||
+         !part.hasAttribute("position")||Object.keys(part.attributes).length!==1+Number(normal)+Number(uv)||
+         Object.keys(part.morphAttributes).length>0)throw new Error("TN_NATIVE_MERGE_ATTRIBUTES "+i);
+      ids[i]=part.handle.id;
+    }
+    if(!playerMerge(result.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0))
+      throw new Error("TN_NATIVE_MERGE_FAILED");
+    if(useGroups)for(let i=0;i<parts.length;i++){
+      const part=parts[i]!;
+      const count=part.index?.count??part.getAttribute("position").count;
+      result.addGroup(offset,count,i);
+      offset+=count;
+    }
+    return result;
+  }
   function mergeParts(parts:IMergePart[],options:{label:string;preserve:readonly string[]}):BufferGeometry {
     const indexed=parts.every(part=>part.geometry.index!==null);
     const normal=options.preserve.includes("normal");
@@ -103,6 +180,7 @@ function coreEntry(out,packages,typed) {
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
+   stageBloom(out,source);
    // Use the same histogram, adaptation curve and policy as core. TSL nodes
    // have one LLVM layout and native Loop accepts the end node directly.
    const graph=source("look/exposure-graph").filter(s=>s.moduleSpecifier?.text!=="./exposure-settings.js");
@@ -117,25 +195,25 @@ function coreEntry(out,packages,typed) {
    ].join("\n").replace("Node, TextureNode","TslNode, TextureNode")
      .replace(/\bNode(<"\w+">)?/g,"TslNode")
      .replace("Loop({ start: 0, end: perTile }","Loop(perTile")
-     .replace(/for \(const key of Object.keys\(exposureSettings\)[\s\S]*?\n  }/,checks));
+     .replace(/for \(const key of Object.keys\(exposureSettings\)[\s\S]*?\n {2}}/,checks));
    // The player owns the render loop. Keep core's six shaders, sizing and draw order.
    const local=source("look/local-exposure")[0].getSourceFile().text;
-   const draws=Array.from(local.matchAll(/\[(this\.#\w+Material), (this\.#\w+Target)\]/g),m=>"draw("+m[1]+","+m[2]+");");
+   const draws=Array.from(local.matchAll(/\[(this\.#\w+Material), (this\.#\w+Target)\]/g),m=>`draw(${m[1]},${m[2]});`);
    if(draws.length!==6)throw new Error("Local exposure passes changed");
    writeFileSync(join(out,"local.ts"),local
      .replace(/import \{\s+Node,[\s\S]*?type ColourTexture = TextureNode;/,
        'import {NodeMaterial,type TslNode} from "three/webgpu";\nimport {exposureMeter} from "./exposure.js";\nimport {exposureSettings} from "@threenative/core";\ntype ColourTexture=TslNode;')
      .replace("middleGrey: exposureSettings.key,", "get middleGrey(){return exposureSettings.key;},")
      .replace(' extends Node<"float">',"")
-     .replace(/  readonly #exposure:.*|  #rendererState:.*|    super\(.+|    this\.#exposure = exposure;|    this\.updateBeforeType = .*|    super\.dispose\(\);/g,"")
+     .replace(/ {2}readonly #exposure:.*| {2}#rendererState:.*| {4}super\(.+| {4}this\.#exposure = exposure;| {4}this\.updateBeforeType = .*| {4}super\.dispose\(\);/g,"")
      .replace('constructor(input: ColourTexture, exposure: Node<"float">)',"constructor(input: ColourTexture, side:number)")
-     .replace(/  }\s+override setup[\s\S]*?super\.setup\(builder\);/,"this.resize(side);\n  }\n  gain(exposure:TslNode):TslNode {")
+     .replace(/ {2}}\s+override setup[\s\S]*?super\.setup\(builder\);/,"this.resize(side);\n  }\n  gain(exposure:TslNode):TslNode {")
      .replace("this.#exposure.log2()","exposure.log2()")
      .replace("const weight = (dx ? fx : fx.oneMinus()).mul","const wx=dx ? fx : fx.oneMinus(); const weight = wx.mul")
-     .replace(/  get gainNode[\s\S]*?renderer\.getDrawingBufferSize\(this\.#size\);/,"  private resize(side:number):void { this.#size.set(side,side);")
-     .replace(/    this\.#rendererState \?\?=[\s\S]*?override dispose/,"  }\n  update(draw:(m:NodeMaterial,t:RenderTarget)=>void):void {\n"+draws.join("\n")+"\n  }\n  dispose")
+     .replace(/ {2}get gainNode[\s\S]*?renderer\.getDrawingBufferSize\(this\.#size\);/,"  private resize(side:number):void { this.#size.set(side,side);")
+     .replace(/ {4}this\.#rendererState \?\?=[\s\S]*?override dispose/,`  }\n  update(draw:(m:NodeMaterial,t:RenderTarget)=>void):void {\n${draws.join("\n")}\n  }\n  dispose`)
      .replace(/Node<"\w+">/g,"TslNode")
-     .replace(/const inRange = logs[\s\S]*?;/,"const inRange = "+[..."xyzw"].map(c=>"logs."+c+".greaterThanEqual(LOG_MIN).and(logs."+c+".lessThanEqual(128))").join(".and(")+")));"));
+     .replace(/const inRange = logs[\s\S]*?;/,`const inRange = ${[..."xyzw"].map(c=>`logs.${c}.greaterThanEqual(LOG_MIN).and(logs.${c}.lessThanEqual(128))`).join(".and(")})));`));
 
  }
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
@@ -177,6 +255,8 @@ function coreEntry(out,packages,typed) {
   'export * from "player-lifecycle";',
   'export * from "player-random";',
   'export * from "player-flight";',
+  'export * from "player-path";',
+  'export * from "player-shake";',
   'export * from "./pose.js";',
   'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
@@ -198,6 +278,13 @@ export function playerEntry(out,sourceGame,ffi,frames){
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
  const game=kit.game;
+ // Three's Matrix4.setPosition accepts one Vector3 or three coordinates.
+ // Generated Scriptw math implements both, but requires y/z on the vector arm.
+ const support = join(out,"support.ts");
+ writeFileSync(support,readFileSync(support,"utf8")
+  .replace("setPosition(x: number | Vector3, y: number, z: number): this {",
+    "setPosition(x: number | Vector3, y?: number, z?: number): this {")
+  .replace("te[ 12 ] = x;",'if(y === undefined || z === undefined)throw new Error("Matrix4.setPosition needs a Vector3 or three numbers");\n        te[ 12 ] = x;'));
  if(game!==sourceGame) appendFileSync(join(out,"support.ts"),`
 export type Renderer = import("player-lifecycle").RawRenderer;
 export type WebGPURenderer = import("player-lifecycle").RawRenderer;
@@ -212,6 +299,8 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "player-config":[join(packages,"core/src/config.ts")],
   "player-random":[join(out,"random.ts")],
   "player-flight":[join(packages,"core/src/flight.ts")],
+  "player-path":[join(packages,"core/src/path-follow.ts")],
+  "player-shake":[join(packages,"core/src/camera-shake.ts")],
   "player-instances":[join(out,"instances.ts")],
   "player-arm":[join(out,"spring-arm.ts")],
   "player-report":[join(packages,"core/src/report-once.ts")],
@@ -219,7 +308,8 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],
-  "three/addons/utils/BufferGeometryUtils.js":[join(addons,"buffer-geometry-utils.ts")],
+  "three/addons/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
+  "three/examples/jsm/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/addons/geometries/RoundedBoxGeometry.js":[join(out,"gen/bindings.ts")],
   "three/addons/geometries/DecalGeometry.js":[join(addons,"decal-geometry.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],

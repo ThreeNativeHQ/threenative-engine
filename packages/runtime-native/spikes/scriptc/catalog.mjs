@@ -25,6 +25,7 @@ export function scriptwCatalog(out, three) {
     .find((e) => e.name === "BufferGeometry")
     .methods.find((m) => m.name === "getAttribute").overloads[0].returns = "BufferAttribute";
   const entry = (name) => entries.find((e) => e.name === name);
+  entry("VectorKeyframeTrack").fields.push({ name: "values", type: "number[]", mutable: false });
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
   entry("Texture").constructor = [

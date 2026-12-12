@@ -100,3 +100,32 @@ int32_t physicsDrain(TnPhysicsSimulation* world, uint32_t* events, size_t bytes)
 int32_t physicsAreas(TnPhysicsSimulation* world, uint32_t* pairs, size_t bytes) {
     return tn_physics_read_area_intersections(world, pairs, bytes / sizeof(uint32_t));
 }
+
+int32_t physicsShape(TnPhysicsSimulation* world, uint32_t kind, uint32_t mask, const float* data,
+                     size_t length, TnPhysicsQueryHit* hits, size_t bytes) {
+    if (length != 10 * sizeof(float) || bytes % sizeof(*hits) || bytes / sizeof(*hits) > UINT32_MAX)
+        return -1;
+    uint32_t limit = bytes / sizeof(*hits);
+    TnPhysicsShapeQueryOptions query = {kind, data[0], data[1], data[2], data[3], data[4], data[5],
+                                        data[6], data[7], data[8], data[9], mask, limit};
+    return tn_physics_intersect_shape(world, &query, hits, limit);
+}
+
+int32_t physicsReadVelocity(TnPhysicsSimulation* world, uint32_t id, TnPhysicsVector3* out, size_t bytes) {
+    if (bytes != sizeof(*out))
+        return -1;
+    return tn_physics_read_body_linear_velocity(world, id, out);
+}
+
+int32_t physicsVehicle(TnPhysicsSimulation* world, uint32_t body, uint32_t axis, float x, float y, float z,
+                       const float* wheels, size_t bytes) {
+    const size_t stride = TN_PHYSICS_VEHICLE_WHEEL_WIDTH * sizeof(float);
+    if (!bytes || bytes % stride || bytes / stride > UINT32_MAX)
+        return -1;
+    TnPhysicsVehicleOptions options = {body, body, axis, x, y, z, bytes / stride};
+    return tn_physics_create_vehicle(world, &options, wheels);
+}
+
+int32_t physicsVehicleState(TnPhysicsSimulation* world, uint32_t body, float* out, size_t bytes) {
+    return tn_physics_read_vehicle_state(world, body, out, bytes / sizeof(float));
+}

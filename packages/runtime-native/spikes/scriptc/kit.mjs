@@ -87,19 +87,63 @@ function assetBuilders(entry, packages) {
   let program;
   const builders = new Map();
   function specialize(file, edits) {
-    if (!/\bmemo\b/.test(file.text)) return;
+    if (!/\b(memo|range|pick|Vector2|Vector3)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
       strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-      paths: { "@threenative/core": [join(packages, "core/dist/index.d.ts")] },
+      paths: { three: [join(packages, "../node_modules/@types/three/index.d.ts")], "@threenative/core": [join(packages, "core/dist/index.d.ts")] },
     });
     const checker = program.getTypeChecker();
     const original = program.getSourceFile(file.fileName);
     if (!original) throw new Error("TN_PLAYER_MEMO_SOURCE " + file.fileName);
+    const helpers = new Set();
+    const projections = new Set();
+    function readsCoordinatesOnly(fn,parameter) {
+      if(!fn.body || !ts.isIdentifier(parameter.name))return false;
+      function unsafe(node) {
+        if(ts.isIdentifier(node) && node.text===parameter.name.text){
+          const field=node.parent;
+          if(!ts.isPropertyAccessExpression(field) || field.expression!==node)return true;
+          // Only accept numeric operands. Writes or passing the object through
+          // would change behaviour if the caller projected a copy.
+          const op=field.parent;
+          return !(ts.isBinaryExpression(op) && op.operatorToken.kind>=ts.SyntaxKind.FirstBinaryOperator &&
+            op.operatorToken.kind<ts.SyntaxKind.FirstAssignment);
+        }
+        return ts.forEachChild(node,unsafe);
+      }
+      return !unsafe(fn.body);
+    }
     function visit(node) {
       ts.forEachChild(node, visit);
       if (!ts.isCallExpression(node)) return;
       const callee = node.expression;
+      // LLVM cannot pass a vector handle where a local function reads a
+      // coordinate record. Only copy coordinates known to be read-only here.
+      const declaration=checker.getResolvedSignature(node)?.declaration;
+      if(declaration && !declaration.getSourceFile().isDeclarationFile && declaration.getSourceFile().fileName.includes("/src/")) {
+        node.arguments.forEach((arg,i)=>{
+          const type=declaration.parameters[i]?.type;
+          if(!type||!ts.isTypeLiteralNode(type)||!type.members.length||!type.members.every(m=>
+            ts.isPropertySignature(m)&&
+            (m.modifiers?.some(t=>t.kind===ts.SyntaxKind.ReadonlyKeyword)||readsCoordinatesOnly(declaration,declaration.parameters[i]))&&
+            m.type?.kind===ts.SyntaxKind.NumberKeyword&&/^[xyz]$/.test(m.name.getText())))return;
+          const vector=checker.getTypeAtLocation(arg).symbol?.name;
+          if(!["Vector2","Vector3"].includes(vector))return;
+          const keys=type.members.map(m=>m.name.text);
+          const helper="scriptw"+vector+keys.join("");
+          projections.add("function "+helper+'(v:import("three").'+vector+'){return {'+keys.map(k=>k+":v."+k).join(",")+'};}');
+          edits.push([arg.getStart(),arg.getStart(),helper+"("],[arg.end,arg.end,")"]);
+        });
+      }
+      // Scriptw closures have no properties. Keep the same stream for method calls.
+      if (ts.isPropertyAccessExpression(callee) && ["range","pick"].includes(callee.name.text) &&
+          checker.getResolvedSignature(node)?.declaration?.parent?.name?.text === "IRandom") {
+        const helper = callee.name.text === "range" ? "randomRange" : "randomPick";
+        helpers.add(helper);
+        edits.push([callee.getStart(),node.arguments.pos,helper+"("+callee.expression.getText()+","]);
+        return;
+      }
       const direct = ts.isPropertyAccessExpression(callee) && callee.name.text === "memo";
       if (!direct && !ts.isIdentifier(callee)) return;
       if (checker.getResolvedSignature(node)?.declaration?.parent?.name?.text !== "AssetMemo") return;
@@ -111,6 +155,8 @@ function assetBuilders(entry, packages) {
       if (direct) edits.push([callee.name.getStart(), callee.name.end, name]);
     }
     visit(original);
+    if(projections.size) edits.push([0,0,[...projections].join("\n")+"\n"]);
+    if (helpers.size) edits.push([0,0,'import {'+[...helpers].join(",")+'} from "player-random";\n']);
   }
   return { specialize, builders };
 }
@@ -136,6 +182,22 @@ function controlsClass(file) {
     get fillDirection(){return this.settings.fillDirection;}
     ${fields}
   }`,predicate.body.getText()];
+}
+
+// Keep both accessors live across frames. A record conversion would snapshot them.
+function stageTarget(enter, edits) {
+  const target=enter.body.statements.filter(ts.isVariableStatement)
+    .flatMap(s=>s.declarationList.declarations).find(d=>d.name.getText()==="target")?.initializer;
+  if(!target || !ts.isObjectLiteralExpression(target) || target.properties.length!==4) return;
+  const [dead,feet,position,hit]=target.properties;
+  if(!ts.isGetAccessorDeclaration(dead) || !ts.isGetAccessorDeclaration(feet) ||
+    !ts.isPropertyAssignment(position) || !ts.isPropertyAssignment(hit) ||
+    target.properties.map(p=>p.name?.getText()).join()!=="dead,feetY,position,takeHit") return;
+  const accessors=[dead,feet].map(g=>g.getText().replaceAll("player.", "this.player.")).join("\n");
+  edits.push([0,0,`export class PlayerTarget {
+            constructor(private readonly player:Player, readonly position:Vector3, readonly takeHit:(power:number)=>boolean){}
+            ${accessors}
+          }\n`],[target.getStart(),target.end,`new PlayerTarget(player,${position.initializer.getText()},${hit.initializer.getText()})`]);
 }
 
 function stageScene(file, assets) {
@@ -181,6 +243,12 @@ function stageScene(file, assets) {
         }
       }
     }
+    // ReadonlyMap values need one layout across the producer and consumer.
+    if(ts.isInterfaceDeclaration(node) && node.name.text==="ITouchPointer" &&
+        node.members.length===1 && node.members[0].name?.text==="position" && node.members[0].type?.getText()==="Vector2")
+      edits.push([node.members.pos,node.members.pos,"readonly pointerType?: string;"]);
+    if(ts.isInterfaceDeclaration(node) && node.name.text==="ISentryTarget" && file.fileName.endsWith("/entities/Sentry.ts"))
+      edits.push([node.getStart(),node.end,'export type ISentryTarget = import("../scenes/Play.js").PlayerTarget;']);
     // A record conversion snapshots fillAdmitted. Keep the kit's live getter on its class.
     if(ts.isInterfaceDeclaration(node) && node.name.text==="IBacklightControls"){
       const lighting=join(dirname(file.fileName),"materialLighting.ts");
@@ -206,6 +274,7 @@ function stageScene(file, assets) {
     edits.push([base.expression.end, base.end, ""]);
     const enter = node.members.find((m) => m.name?.text === "enter");
     if (enter?.type && enter.body) {
+      if (file.text.includes("new Sentry(")) stageTarget(enter,edits);
       if (enter.type.kind === ts.SyntaxKind.VoidKeyword) {
         edits.push([
           enter.type.getStart(),

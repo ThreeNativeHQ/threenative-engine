@@ -44,6 +44,8 @@ export interface IAction {
     keys?: string[];
     buttons?: number[];
     mouseButtons?: number[];
+    // Headless MouseN replay codes originate only from a mouse, even for non-strict bindings.
+    strictMouseButtons?: boolean;
     left?: string[];
     right?: string[];
     up?: string[];
@@ -51,11 +53,17 @@ export interface IAction {
     pointerRelative?: boolean;
   };
 }
+interface IPointerEdge {
+  pointerType?: string;
+  type: "down" | "up" | "cancel";
+  position: Vector2;
+}
 class Input {
   // The replay stream keeps keyboard, mouse and pad codes distinct.
   readonly raw = {
-    pointer: { captured: false },
-    pointers: new Map<number, { position: Vector2 }>(),
+    pointer: { captured: false, down: false, buttons: 0, position: new Vector2() },
+    pointers: new Map<number, { position: Vector2; pointerType?: string }>(),
+    pointerEdges: new Map<number, IPointerEdge[]>(),
   };
   private actions: IAction[] = [];
   private encoded = new Map<string, Uint8Array>();
@@ -97,7 +105,30 @@ class Input {
     if (keys) for (const key of keys) if (this.key(key)) return true;
     return false;
   }
+  captureMouse(): void {
+    this.raw.pointer.captured = true;
+  }
+  private tickPointer(): void {
+    const pointer = this.raw.pointer;
+    pointer.buttons =
+      (this.key("Mouse0") ? 1 : 0) |
+      (this.key("Mouse2") ? 2 : 0) |
+      (this.key("Mouse1") ? 4 : 0) |
+      (this.key("Mouse3") ? 8 : 0) |
+      (this.key("Mouse4") ? 16 : 0);
+    const down = pointer.buttons !== 0;
+    this.raw.pointerEdges.clear();
+    if (down !== pointer.down) {
+      pointer.down = down;
+      if (down) this.raw.pointers.set(1, { position: pointer.position, pointerType: "mouse" });
+      else this.raw.pointers.delete(1);
+      this.raw.pointerEdges.set(1, [
+        { type: down ? "down" : "up", position: pointer.position.clone(), pointerType: "mouse" },
+      ]);
+    }
+  }
   tick(): void {
+    this.tickPointer();
     this.edges.clear();
     for (const action of this.actions) {
       const b = action.binding;

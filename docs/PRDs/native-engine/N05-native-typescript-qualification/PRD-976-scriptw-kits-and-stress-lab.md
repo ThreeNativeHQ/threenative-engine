@@ -162,6 +162,10 @@ All three Linux player tests passed, including an independent moving head bone, 
 
 **Third full matrix at `b76932ff76`.** The Linux build visited all 38 entries. Seven linked (Arena Fighter, Farming, Minimal, Platform Fighter, Platformer, Rhythm and Stealth). Thirty-one still failed, including Starter and Stress Lab at the WebGPU renderer binding. These are diagnostic players only.
 
+**Targeted Linux follow-ups.** Military Shooter, Metroidvania, Roguelike and Puzzle each linked and passed the binary and public-resource inspector in individual probes. This brings the cumulative count to 11 distinct entries across revisions. It is not a single-revision result. The first two stopped at auto exposure in the input probe. Puzzle loaded a texture and GLB before stopping at bloom. Roguelike passed bloom in a later probe and refused the remaining high-tier render chain.
+
+**Native bindings.** Focused probes exercised seeded range and pick, geometry merging, mouse edges, mixed vector and record coordinates, Rapier shape hits and wheel state, paths and camera shake. The native mixer produced a weighted foot position of 0.172 and a 2× stride rate. Repeated track access now retains the clip's wrappers. Animation scheduling and external warp tracking remain unqualified.
+
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 
@@ -172,6 +176,8 @@ All three Linux player tests passed, including an independent moving head bone, 
 **Implementation:** Verify the running package identity, loaded modules and process tree through the final checkpoint. Compare replays and judge captures before timing each case.
 
 **Scriptw exposure probe.** A Linux offscreen test using the shared core histogram, temporal adaptation and six local passes measured +1 EV at 0.18 luminance. Doubling luminance to 0.36 produced the expected decay at 1/60 s and the expected local highlight gain. Five three-frame launches exited cleanly after releasing the engine context while the renderer is alive. This fixed-size probe does not qualify any kit, presentation, HUD or visual parity. Other requested post effects still block the full chain.
+
+**Bloom and vignette.** On the Linux RTX 2080, 18% grey produced 0.3920 in the centre and 0.2267 in the corner. A red stripe produced a stronger red halo at x=73 than at x=100. These probes cover a fixed square surface. The full high-quality chain and visual comparison remain open.
 
 **V8 control probes.** Built Platformer, Collectathon, Shooter and the lab with `env -u THREENATIVE_ENGINE_PLAYER pnpm build --target desktop`. Used local workspace links in disposable scaffolds and the lab copy because its old tarball paths were absent. Removed the unused procedural-animals dependency from the copy. The first three used the prebuilt player. Platformer reported a startup stall, Collectathon exceeded the p95 budget and both recorded console errors. Desktop declined Shooter’s visual assertion. A separate capture attempt timed out after 180 seconds. None counts as parity.
 
