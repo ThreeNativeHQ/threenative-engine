@@ -373,6 +373,12 @@ bool openWindow(Window& window) {
         std::printf("[Playtest] SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
+#if !defined(TN_PS4)
+    // navigator.getGamepads() (gamepads.cpp) opened this on its first call, the first gameplay tick:
+    // the udev and HIDAPI scan froze the frame after the reveal for 85-170 ms with no pad attached.
+    // Opened here, it is paid before the window shows. A failure leaves pads off, not the game.
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+#endif
     SDL_WindowFlags flags = surfaceConfig().resizable ? SDL_WINDOW_RESIZABLE : 0;
     if (surfaceConfig().fullscreen) flags |= SDL_WINDOW_FULLSCREEN;  // SDL3: borderless, at the desktop size
     else if (surfaceConfig().maximized) flags |= SDL_WINDOW_MAXIMIZED;  // `window.maximized` applies only to a windowed start
