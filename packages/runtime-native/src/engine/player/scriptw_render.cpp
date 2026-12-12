@@ -2,6 +2,7 @@
 // The generated scriptw module sees only its numeric object IDs.
 #include "engine/abi/abi_internal.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/assets/gltf/loader.h"
 #include "engine/renderer/render_database.h"
 #include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
@@ -29,6 +30,44 @@ extern "C" uint32_t playerDecodeImage(double textureId, const uint8_t* bytes, si
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_IMAGE_DECODE: %s\n", error.what());
     return 0;
+}
+
+extern "C" tn_context_t* tn_context();
+extern "C" double playerAdopt(tn_handle_t);
+
+// The player drains clips synchronously before yielding back to the asset queue.
+static thread_local std::vector<std::shared_ptr<animation::AnimationClip>> pendingClips;
+
+extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size) try {
+    pendingClips.clear();
+    if (!bytes || !size) return 0;
+    auto model = gltf::load({bytes, size});
+    if (!model.error.empty()) throw std::runtime_error(model.error);
+    if (!model.scene) throw std::runtime_error("missing default scene");
+    bool undecoded = false;
+    model.scene->traverse([](Object3D& object, void* result) {
+        auto* mesh = dynamic_cast<Mesh*>(&object);
+        if (!mesh || !mesh->material) return;
+        for (const auto& [slot, map] : mesh->material->maps)
+            if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
+    }, &undecoded);
+    if (undecoded) throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED");
+    pendingClips = std::move(model.animations);
+    return playerAdopt(tn::abi::shareObject(tn_context(), "Group", model.scene));
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_GLTF: %s\n", error.what());
+    return 0;
+}
+
+extern "C" double playerModelClip(uint32_t index) try {
+    if (index >= pendingClips.size()) {
+        pendingClips.clear();
+        return 0;
+    }
+    return playerAdopt(tn::abi::shareObject(tn_context(), "AnimationClip", pendingClips[index]));
+} catch (const std::exception&) {
+    pendingClips.clear();
+    return -1;
 }
 
 static mystral::webgpu::Context& playerDevice() {

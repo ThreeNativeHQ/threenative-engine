@@ -14,7 +14,7 @@
 // --fast turns on the generator's numbered calls and leased Object3D transforms.
 import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -93,6 +93,25 @@ async function buildScriptw(fast, churn) {
   writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi, null, 2));
   const entry=game?.entry ?? flag("--fixture", tsl) ?? join(here, churn ? "churn.ts" : "game.ts");
   generate(out,entry,fast,{churn,paths:game?.paths});
+  if (player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
+  if (player) appendFileSync(join(gen, "bindings.ts"), `
+declare function playerDecodeModel(bytes:Uint8Array):number;
+declare function playerModelClip(index:number):number;
+export function decodeModel(bytes:Uint8Array) {
+  const id=playerDecodeModel(bytes);
+  if(!id) throw new Error("TN_NATIVE_GLTF");
+  const scene=new Group(handleOf(id));
+  const animations:AnimationClip[]=[];
+  for(let i=0;;i++){
+    const clip=playerModelClip(i);
+    if(clip===0) break;
+    if(clip<0) throw new Error("TN_NATIVE_GLTF_CLIP");
+    animations.push(present(adoptAnimationClip(clip),"AnimationClip"));
+  }
+  scene.readModelChildren();
+  return {scene,animations};
+}
+`);
   const objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
     const object = join(gen, `${i}.o`);
     execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);

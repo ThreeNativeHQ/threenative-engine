@@ -23,6 +23,26 @@ class Object3D {
       | null
       | undefined;
   } = {};
+  // Native GLB objects already have parents. Mirror the edges without re-adding them.
+  readModelChildren(): void {
+    get(this.handle, "children");
+    for (const id of resultObjects()) {
+      const handle = handleOf(id);
+      get(handle, "type");
+      const type = resultText();
+      let child: Object3D;
+      if (type === "Bone") child = new Bone(handle);
+      else if (type === "Group") child = new Group(handle);
+      else if (type === "Mesh") child = new Mesh(undefined, undefined, handle);
+      else if (type === "SkinnedMesh")
+        child = new SkinnedMesh(undefined, undefined, undefined, handle);
+      else if (type === "Object3D") child = new Object3D(handle);
+      else throw new Error(`TN_NATIVE_GLTF_NODE ${type}`);
+      child.parent = this;
+      this.children.push(child);
+      child.readModelChildren();
+    }
+  }
   parent: Object3D | null = null;
   readonly children: Object3D[] = [];
   add(...objects: Object3D[]): this {

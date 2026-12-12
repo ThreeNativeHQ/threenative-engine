@@ -259,7 +259,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
   stage(game);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
   const context = join(out,"context.ts");
-  writeFileSync(context, scriptw.text.replace("class Assets {", "export class Assets {\n" + [...assets.builders.values()].join("\n")));
+  writeFileSync(context, 'import {decodeModel} from "./gen/bindings.js";\n' + scriptw.text.replace("class Assets {", "export class Assets {\nasync model<T>(path:string):Promise<T>{return decodeModel(await this.load(path)) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   const stateImport = game.statements.find((node) =>

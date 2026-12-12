@@ -573,6 +573,15 @@ export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
 export class Start extends Scene<GameState,undefined>{
  static override readonly initialState:GameState={status:"boot"};
  override async load(ctx:ICtx<GameState,undefined>):Promise<void>{
+  const asset=await ctx.assets.model<{scene:T.Object3D,animations:readonly T.AnimationClip[]}>("mannequin.glb");
+  let bones=0;
+  asset.scene.traverse((node)=>{
+    if(node instanceof T.SkinnedMesh) {
+      bones=node.skeleton.bones.length;
+      if(node.skeleton.bones[0].parent===null)throw new Error("detached bone");
+    }
+  });
+  console.log("mannequin "+bones+" "+asset.animations.length+" "+asset.animations[0].name);
   const sky=await ctx.assets.memo("sky",()=>({pixels:new Uint8Array([42]),light:new Float32Array([0.5])}));
   if(sky.pixels[0]!==42||sky.light[0]!==0.5)throw new Error("sky pixels");
   const batch=await ctx.assets.memo("async",async()=>({data:new Uint16Array([65535])}));
@@ -664,8 +673,14 @@ export class Start extends Scene<GameState,undefined>{
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
       const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
         encoding: "utf8",
-        env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1" },
+        env: {
+          ...process.env,
+          SPIKE_OUT: out,
+          TN_PLAYER_ASSETS: resolve("examples/abyss-framework/assets"),
+          TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1",
+        },
       });
+      expect(log).toContain("mannequin 65 7 Idle_Loop");
       expect(log).toContain("measured 2 2 4");
       expect(log).toContain("rate 1.5 3.5");
       expect(log).toContain("ground 0 7 0");
