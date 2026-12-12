@@ -787,7 +787,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
   ` : "";
   const imports='import {decodeModel} from "./gen/bindings.js";\n'+
     (audio ? 'import {AudioBuffer,decodeAudio} from "player-audio";\n' : "");
-  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string):Promise<T>{return decodeModel(await this.load(path)) as T;}\n" + [...assets.builders.values()].join("\n")));
+  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   // Reuse core's portable transform history. The linked player has no JS

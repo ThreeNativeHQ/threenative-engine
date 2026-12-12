@@ -81,7 +81,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name:"playerGpuStorageRelease", symbol:"playerGpuStorageRelease", params:["f64"], returns:"void" },
       { name:"playerComputeBatch", symbol:"playerComputeBatch", params:["bytes"], returns:"u32" },
       { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
-      {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes"],returns:"f64"},
+      {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes","bytes"],returns:"f64"},
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
       {name:"playerOutput",symbol:"playerOutput",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},

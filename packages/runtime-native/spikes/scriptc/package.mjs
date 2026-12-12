@@ -3,7 +3,7 @@
 import {execFileSync} from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {dirname,join,resolve} from "node:path";
+import {dirname,join,relative,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import ts from "typescript";
 import {tsImport} from "tsx/esm/api";
@@ -54,9 +54,16 @@ export async function stageCookedAssets(root,cook,target){
   await cookNativeEngineAssets({project:cook,outfile:join(cook,"bundle","game.js")});
   const output=join(cook,"public");
   const {entries}=JSON.parse(readFileSync(join(output,"assets.manifest.json"),"utf8"));
+  const stage=(from,to)=>{
+    if(relative(target,to).startsWith(".."))throw new Error(`TN_SCRIPTW_ASSET_ESCAPES: ${from}`);
+    mkdirSync(dirname(to),{recursive:true});
+    cpSync(join(output,from),to);
+  };
   for(const [name,entry] of Object.entries(entries)){
-    mkdirSync(dirname(join(target,name)),{recursive:true});
-    cpSync(join(output,entry.output),join(target,name));
+    stage(entry.output,join(target,name));
+    // A model names its shared images relative to its cooked file; keep that path beside its source name.
+    for(const image of entry.sharedImages??[])
+      stage(image.output,join(target,dirname(name),relative(dirname(entry.output),image.output)));
   }
 }
 

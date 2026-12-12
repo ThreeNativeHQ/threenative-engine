@@ -204,24 +204,47 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
   }
 }, 30000);
 
+it("passes each model path to the native decoder so cooked shared images resolve", () => {
+  // The cook moves embedded images to `shared/images/`; without the path the model has no images.
+  const spike = resolve(import.meta.dirname, "../spikes/scriptc");
+  expect(readFileSync(join(spike, "render.mjs"), "utf8")).toContain(
+    'symbol:"playerDecodeModel",params:["bytes","bytes"]',
+  );
+  expect(readFileSync(join(spike, "kit.mjs"), "utf8")).toContain(
+    "decodeModel(await this.load(path),path)",
+  );
+  const host = readFileSync(resolve(spike, "../../src/engine/player/scriptw_render.cpp"), "utf8");
+  const decode = host.slice(host.indexOf('extern "C" double playerDecodeModel('));
+  expect(decode.slice(0, decode.indexOf("pendingClips = std::move"))).toMatch(
+    /options\.readUri = [\s\S]*gltf::load\(\{bytes, size\}, options\)/,
+  );
+});
+
 it("stages the cooked assets the V8 desktop package reads, under their source names", async () => {
   // @ts-expect-error The spike generator has no declarations.
   const { stageCookedAssets } = await import("../spikes/scriptc/package.mjs");
   const out = mkdtempSync(join(tmpdir(), "tn-native-cook-"));
   try {
-    const target = join(out, "starter");
-    await createProject({ target, template: "starter", install: false });
-    const model = readFileSync(join(target, "assets/native-proof.glb"));
+    const target = join(out, "sailing");
+    await createProject({ target, template: "sailing", install: false });
+    const model = readFileSync(join(target, "assets/ship.glb"));
     const staged = join(out, "staged");
     await stageCookedAssets(target, join(out, "cook"), staged);
     const cooked = join(out, "cook/public");
     const { entries } = JSON.parse(readFileSync(join(cooked, "assets.manifest.json"), "utf8"));
-    expect(Object.keys(entries)).toContain("native-proof.glb");
+    const ship = entries["ship.glb"];
+    expect(ship.sharedImages.length).toBeGreaterThan(0);
     for (const [name, entry] of Object.entries(entries as Record<string, { output: string }>))
       expect(
         readFileSync(join(staged, name)).equals(readFileSync(join(cooked, entry.output))),
       ).toBe(true);
-    expect(readFileSync(join(staged, "native-proof.glb")).equals(model)).toBe(false);
+    expect(readFileSync(join(staged, "ship.glb")).equals(model)).toBe(false);
+    // The cooked model names its images by uri; each one resolves beside the staged model.
+    const glb = readFileSync(join(staged, "ship.glb"));
+    const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8"));
+    const uris = json.images.map((image: { uri?: string }) => image.uri).filter(Boolean);
+    expect(uris.length).toBeGreaterThan(0);
+    for (const uri of uris) expect(existsSync(join(staged, uri))).toBe(true);
     expect(existsSync(join(target, "public/assets.manifest.json"))).toBe(false);
   } finally {
     rmSync(out, { recursive: true, force: true });

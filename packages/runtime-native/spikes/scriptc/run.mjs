@@ -105,11 +105,12 @@ async function buildScriptw(fast, churn) {
   const entry=game?.entry ?? flag("--fixture", tsl) ?? join(here, churn ? "churn.ts" : "game.ts");
   generate(out,entry,fast,{churn,paths:game?.paths});
   if (player) appendFileSync(join(gen, "bindings.ts"), `
-declare function playerDecodeModel(bytes:Uint8Array):number;
+declare function playerDecodeModel(bytes:Uint8Array,path:Uint8Array):number;
 declare function playerModelClip(index:number):number;
 export type GLTF = {scene:Group; animations:AnimationClip[]};
-export function decodeModel(bytes:Uint8Array):GLTF {
-  const id=playerDecodeModel(bytes);
+export function decodeModel(bytes:Uint8Array,path:string):GLTF {
+  // The path resolves the cook's shared images beside the model.
+  const id=playerDecodeModel(bytes,new TextEncoder().encode(path));
   if(!id) throw new Error("TN_NATIVE_GLTF");
   const scene=new Group(handleOf(id));
   const animations:AnimationClip[]=[];

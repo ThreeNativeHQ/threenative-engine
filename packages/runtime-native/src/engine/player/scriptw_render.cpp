@@ -6,6 +6,7 @@
 #include "mystral/platform/ui_overlay.h"
 #include "mystral/canvas/canvas2d.h"
 #include <cerrno>
+#include <deque>
 #include <filesystem>
 extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
 static int playerBackdrop(uint8_t* dst, size_t size);
@@ -68,10 +69,36 @@ extern "C" double playerAdopt(tn_handle_t);
 // The player drains clips synchronously before yielding back to the asset queue.
 static thread_local std::vector<std::shared_ptr<animation::AnimationClip>> pendingClips;
 
-extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size) try {
+// Read a model's relative uri beside it under TN_PLAYER_ASSETS, as the V8 player does inside TNPK:
+// the cook moves shared images to ../shared. Nothing outside the asset root resolves.
+static std::vector<uint8_t> readBeside(const std::string& model, const std::string& uri) {
+    const char* root = std::getenv("TN_PLAYER_ASSETS");
+    if (!root || uri.empty() || uri.starts_with('/') || uri.find("://") != std::string::npos ||
+        uri.find('\\') != std::string::npos) return {};
+    const auto separator = model.find_last_of('/');
+    const std::string directory = separator == std::string::npos ? std::string{} : model.substr(0, separator + 1);
+    const auto relative = std::filesystem::path(directory + uri).lexically_normal();
+    if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+    std::FILE* file = std::fopen((std::filesystem::path(root) / relative).c_str(), "rb");
+    if (!file) return {};
+    std::vector<uint8_t> data;
+    uint8_t chunk[65536];
+    for (size_t n; (n = std::fread(chunk, 1, sizeof(chunk), file)) > 0;) data.insert(data.end(), chunk, chunk + n);
+    std::fclose(file);
+    return data;
+}
+
+extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size, const uint8_t* path, size_t pathSize) try {
     pendingClips.clear();
     if (!bytes || !size) return 0;
-    auto model = gltf::load({bytes, size});
+    const std::string modelPath(reinterpret_cast<const char*>(path), path ? pathSize : 0);
+    std::deque<std::vector<uint8_t>> files;
+    gltf::LoadOptions options;
+    options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
+        files.push_back(readBeside(modelPath, uri));
+        return files.back();
+    };
+    auto model = gltf::load({bytes, size}, options);
     if (!model.error.empty()) throw std::runtime_error(model.error);
     if (!model.scene) throw std::runtime_error("missing default scene");
     bool undecoded = false;
