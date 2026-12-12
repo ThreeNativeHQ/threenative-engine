@@ -285,6 +285,19 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
     // its scale: the member alias, written whole with a Vector2 (three's setValues assigns it).
     materialMapSlot(b, "normalMap");
     fixedMember(b, "normalScale", memberAliasMethod(&Material::normalScale, "Vector2"));
+    // Scriptw's live Vector2 reads and writes each component through the owner.
+    for (bool x : {true, false}) {
+        const char* path = x ? "normalScale.x" : "normalScale.y";
+        b.getters[path] = [x](void* self) {
+            const auto& scale = as<Material>(self)->normalScale;
+            return Value::of(x ? scale.x : scale.y);
+        };
+        b.setters[path] = [x](void* self, const Value& value) {
+            auto& material = *as<Material>(self);
+            (x ? material.normalScale.x : material.normalScale.y) = number(value);
+            material.needsUpdate();
+        };
+    }
     b.setters["normalScale"] = [](void* self, const Value& v, Store& store) {
         as<Material>(self)->normalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();

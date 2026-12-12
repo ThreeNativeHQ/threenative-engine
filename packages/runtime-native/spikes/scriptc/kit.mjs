@@ -115,10 +115,56 @@ function assetBuilders(entry, packages) {
   return { specialize, builders };
 }
 
+// Scriptw records cannot hold live accessors. Retain the kit's settings object
+// and admission predicate on a class, as in the Platformer template.
+function controlsClass(file) {
+  if (!file.text.includes("get rimGain()")) return undefined;
+  const fn = file.statements.find(s=>ts.isFunctionDeclaration(s) && s.name?.text==="createMaterialLighting");
+  const controls = fn?.body?.statements.flatMap(s=>ts.isVariableStatement(s)?[...s.declarationList.declarations]:[])
+    .find(d=>d.name.getText()==="controls" && d.type?.getText()==="IBacklightControls");
+  if (!controls || !ts.isObjectLiteralExpression(controls.initializer)) return undefined;
+  const props=controls.initializer.properties;
+  const predicate=props.find(p=>ts.isGetAccessorDeclaration(p) && p.name.getText()==="fillAdmitted");
+  if (!predicate) return undefined;
+  const fields=props.filter(p=>ts.isGetAccessorDeclaration(p)||ts.isSetAccessorDeclaration(p))
+    .map(p=>p===predicate?"get fillAdmitted():boolean{return this.admitted();}":p.getText()
+      .replaceAll("settings.", "this.settings.").replace("(value)", "(value:number)")).join("\n");
+  return [controls,`export class BacklightControls {
+    constructor(readonly key:DirectionalLight,readonly scene:Scene,readonly camera:Camera,
+      private readonly settings:ILightingConvention,private readonly admitted:()=>boolean){}
+    get fillColor(){return this.settings.fillColor;}
+    get fillDirection(){return this.settings.fillDirection;}
+    ${fields}
+  }`,predicate.body.getText()];
+}
+
 function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
   assets.specialize(file,edits);
+  const live=controlsClass(file);
+  if (live) {
+    const [controls,definition,predicate]=live;
+    edits.push([0,0,definition+"\n"],[controls.getStart(),controls.end,
+      "controls = new BacklightControls(key,scene,camera,settings,()=>"+predicate+")"]);
+  }
+  if (file.text.includes("class GpuSkyNode extends Node")) {
+    // Keep the Node base class. TSL expressions return its non-generic base.
+    function specialize(node) {
+      if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Node")
+        edits.push([node.getStart(),node.end,'import("three").TslNode']);
+      if (ts.isCallExpression(node) && ["viewDistanceSkyLight","bakeSkyRadiance","bakeCloudRadiance"].includes(node.expression.getText())) {
+        const sun=node.arguments.find(a=>a.getText()==="sun");
+        if (sun) edits.push([sun.getStart(),sun.end,"{x:sun.x,y:sun.y,z:sun.z}"]);
+      }
+      ts.forEachChild(node,specialize);
+    }
+    specialize(file);
+  }
+  // Both paths of the material restoration must have the same native type.
+  const original="originalOf = new Map<Material, MeshStandardMaterial>()";
+  const at=file.text.indexOf(original);
+  if(at>=0) edits.push([at,at+original.length,"originalOf = new Map<Material, Material>()"]);
   for (const node of file.statements) {
     // Only the production collector injects this global. The standalone player uses
     // the actual adapter and any explicit tier supplied by the game.
@@ -135,7 +181,7 @@ function stageScene(file, assets) {
     // A record conversion snapshots fillAdmitted. Keep the kit's live getter on its class.
     if(ts.isInterfaceDeclaration(node) && node.name.text==="IBacklightControls"){
       const lighting=join(dirname(file.fileName),"materialLighting.ts");
-      if(existsSync(lighting) && parse(lighting).statements.some(s=>ts.isClassDeclaration(s) && s.name?.text==="BacklightControls"))
+      if(existsSync(lighting) && (controlsClass(parse(lighting)) || parse(lighting).statements.some(s=>ts.isClassDeclaration(s) && s.name?.text==="BacklightControls")))
         edits.push([node.getStart(),node.end,'export type IBacklightControls = import("./materialLighting.js").BacklightControls;']);
     }
     // The generated Mesh constructor loses inference. Carry the loading factory's result type.

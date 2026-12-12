@@ -1,3 +1,4 @@
+import {rigSource} from "./rig.mjs";
 // Keep the core pose envelope and correction math. Own the envelope on the snap
 // instead of using a process-wide WeakMap of wrappers in the native player.
 import { writeFileSync } from "node:fs";
@@ -87,6 +88,7 @@ export function stagePose(out, source) {
  ${helpers}
  ${scale}
  ${snap}
+ ${rigSource(source)}
  `,
   );
 }

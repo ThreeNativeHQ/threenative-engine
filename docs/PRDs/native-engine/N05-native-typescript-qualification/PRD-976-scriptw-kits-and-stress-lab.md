@@ -152,6 +152,10 @@ The initial run identified shared character bindings. GroundSnap accounted for 2
 
 **Model loading.** All three native player tests passed before adding model loading. The extended single-scene test then passed with the real mannequin GLB. The native loader exposed 65 bones and seven clips starting with Idle_Loop. The separate lab asset probe walked 70 nodes and rendered one headless frame. This covers the default scene and clips, with no gameplay or visual parity claim.
 
+**Farming follow-up.** Full scaffold entry linked with the native mixer, cloned skeleton, typed sky graph, live lighting controls and normal-map scale components. The Dawn binary and public resources passed `inspect-js-free.mjs` (SHA-256 `9504c601787a7e849b0f1a12e358c86e2d013f0cdadaa4b8c8cb7a3d26c34acb`). The previous binary stopped at `MeshStandardMaterial.normalScale.x`. With the component setter it rebuilt clouds, computed the environment sky and selected high quality, then stopped at `TN_NATIVE_POST_UNSUPPORTED autoExposure` before frame one. No HUD or full application claim.
+
+All three Linux player tests passed, including an independent moving head bone, an unchanged source rig and a crossfade. The player stages single-clip transitions only. Stride retiming, weighted blends and scheduling remain unqualified. Four desktop tests and the root type check passed. One TSL test failed to link against the UI build's image decoder. Both TSL tests passed with the intended core-only archives.
+
 - [ ] Every game links from a fresh scaffold or pinned lab checkout. proof: `node "$runner" --build desktop --suite all` (AC-1).
 - [ ] The staged applications pass binary and resource inspection. proof: `node "$runner" --inspect desktop --suite all` (AC-2).
 

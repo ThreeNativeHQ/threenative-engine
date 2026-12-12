@@ -13,7 +13,7 @@ export type TextureNode = TslNode;
 export const NodeUpdateType = { NONE: "none", FRAME: "frame", RENDER: "render", OBJECT: "object" };
 
 interface IQuadRenderer extends IRendererStateSurface {
-  render(mesh: Mesh, camera: Camera): void;
+  render(mesh: Mesh<QuadGeometry, QuadMaterial>, camera: Camera): void;
 }
 export interface NodeFrame {
   camera: Camera | null;

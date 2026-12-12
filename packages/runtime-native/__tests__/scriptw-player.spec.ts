@@ -558,7 +558,7 @@ export default game;
       writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
-import {attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
+import {SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
@@ -582,6 +582,23 @@ export class Start extends Scene<GameState,undefined>{
     }
   });
   console.log("mannequin "+bones+" "+asset.animations.length+" "+asset.animations[0].name);
+  const scaled=new T.MeshStandardMaterial({normalScale:new T.Vector2(0.25,-0.5)});
+  scaled.normalScale.x=0.75;
+  if(scaled.normalScale.x!==0.75||scaled.normalScale.y!==-0.5)throw new Error("normal scale");
+  scaled.dispose();
+  const actor=new SkeletalMesh3D({source:asset.scene,clips:asset.animations,requiredClips:["Idle_Loop","Jog_Fwd_Loop"]});
+  const original=asset.scene.getObjectByName("Head");
+  const head=actor.root.getObjectByName("Head");
+  if(!head||!original||original===head)throw new Error("missing independent rig");
+  const sourceX=original.quaternion.x;
+  actor.play("Jog_Fwd_Loop");
+  const startX=head.quaternion.x;
+  actor.update(0.1);
+  if(original.quaternion.x!==sourceX||head.quaternion.x===startX)throw new Error("clone pose");
+  actor.play("Idle_Loop",{fade:0.1});
+  actor.update(0.2);
+  console.log("played "+actor.current+" "+actor.advancedFrames);
+  actor.dispose();
   const sky=await ctx.assets.memo("sky",()=>({pixels:new Uint8Array([42]),light:new Float32Array([0.5])}));
   if(sky.pixels[0]!==42||sky.light[0]!==0.5)throw new Error("sky pixels");
   const batch=await ctx.assets.memo("async",async()=>({data:new Uint16Array([65535])}));
@@ -681,6 +698,7 @@ export class Start extends Scene<GameState,undefined>{
         },
       });
       expect(log).toContain("mannequin 65 7 Idle_Loop");
+      expect(log).toContain("played Idle_Loop 1");
       expect(log).toContain("measured 2 2 4");
       expect(log).toContain("rate 1.5 3.5");
       expect(log).toContain("ground 0 7 0");
