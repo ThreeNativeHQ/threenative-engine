@@ -893,6 +893,9 @@ export class NativePicker {
   writeFileSync(
     core,
     [
+      ...parse(join(packages, "playtest/src/three/scene-observation.ts")).statements
+        .filter(s=>["SCENE_WALK_OBJECT_CAP","SCENE_LIGHT_CAP"].includes(s.declarationList?.declarations[0].name.text))
+        .map(s=>s.getText()),
       parse(join(packages, "core/src/playtest.ts")).statements.find((s) =>
         s.declarationList?.declarations[0].name.text === "PLAYTEST_RUNNER_EXPECTED_GLOBAL").getText(),
       version,
@@ -936,6 +939,8 @@ export class NativePicker {
         .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerLaunchOption", "playerDriverLine", "playerReplayPointer", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
           .replace("const ctx = createContext(game, phase);", "$& game.checkpointEvents = checkpoints.length > 0;")
+          // V8 runs the frozen settle synchronously, before readback promises can land.
+          .replace("if (settle === 0) ctx.beginDraw();", "setReadbackSettling(settle > 0); $&")
           .replace("checkpoint++;", "captureScene(ctx,active.name,frame,frame > warmup ? game.probe : undefined); checkpoint++;")
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")

@@ -466,6 +466,7 @@ extern "C" uint32_t playerReadTarget(double id, uint32_t x, uint32_t y, uint32_t
     return 0;
 }
 
+static double lastWorldPass[8]{};
 static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget* target = nullptr,
                      double targetSceneId = 0) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
@@ -514,11 +515,18 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         }
         return 1;
     }
+    renderer.setGpuTimerSourceFrame(meter.frame);
     if (!database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()),
                          {0, 0, 0, 1}) ||
         !renderer.lastFrame().draws)
         return 0;
 
+    // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
+    const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
+    lastWorldPass[4] = timed ? double(renderer.gpuSourceFrame()) : -1;
+    lastWorldPass[5] = timed ? renderer.lastGpuMs() : -1;
+    lastWorldPass[6] = timed ? double(meter.frame - renderer.gpuSourceFrame()) : -1;
+    lastWorldPass[7] = double(renderer.pipelines().compiles());
     if (desktop().presenter) return 1;
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
     if (pixels.size() != size * playerSurfaceHeight() * 4)
@@ -627,7 +635,6 @@ extern "C" uint32_t playerVirtualShadow(double shadow, double mapSize, const uin
     return 0;
 }
 
-static double lastWorldPass[4]{};
 static void recordWorld(const Renderer::FrameStats& stats) {
     lastWorldPass[0] = double(stats.draws);
     lastWorldPass[1] = double(stats.triangles);
@@ -649,7 +656,7 @@ extern "C" uint32_t playerRecordWorld(double targetId) {
 }
 
 extern "C" double playerWorldCounter(uint32_t counter) {
-    return counter < 4 ? lastWorldPass[counter] : -1;
+    return counter < 8 ? lastWorldPass[counter] : -1;
 }
 
 // A render target's ordinary sibling skips output. Run the scene post graph on
@@ -726,6 +733,11 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         std::fprintf(stdout, "%s\n", diagnostic.c_str());
     }
     if (drawn && samples != 1) recordWorld(renderer.lastFrame());
+    else if (drawn) {
+        // V8 runs AA in the world graph. Its input here is a separate copy of that world.
+        lastWorldPass[0] += renderer.lastFrame().postDraws;
+        lastWorldPass[1] += renderer.lastFrame().postDraws;
+    }
     return drawn;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());
@@ -1034,6 +1046,10 @@ extern "C" uint32_t playerPresent() try {
     // As in the V8 player, service asynchronous readbacks and retirements
     // even on frames without a screenshot or an explicit storage read.
     auto& state = playerRenderer();
+    for (int i = 0; i < 100000 && state.events.pending(); ++i) {
+        state.renderer.poll();
+        state.events.drain();
+    }
     state.renderer.poll();
     state.events.drain();
     if (meter.enabled) meter.finish(swap,cpuEnd,state.renderer);

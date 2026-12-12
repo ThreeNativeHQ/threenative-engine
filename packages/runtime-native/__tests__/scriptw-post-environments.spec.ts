@@ -23,3 +23,13 @@ describe("Scriptw post pass environments", () => {
     expect(post).toContain("renderer.environmentPending()");
   });
 });
+
+it("includes native AA effect passes in world stats without counting the input quad twice", () => {
+  const renderer = readFileSync(
+    path.resolve("packages/runtime-native/src/engine/renderer/renderer.cpp"),
+    "utf8",
+  );
+  expect(renderer).toContain("lastFrame_.postDraws = effectPasses;");
+  expect(post).toContain("lastWorldPass[0] += renderer.lastFrame().postDraws;");
+  expect(post).toContain("lastWorldPass[1] += renderer.lastFrame().postDraws;");
+});

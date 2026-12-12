@@ -885,6 +885,7 @@ public:
         uint64_t renderId = 0, sceneId = 0, cameraId = 0;
         std::vector<uint64_t> zeroRangeDraws;
         uint32_t draws = 0;
+        uint32_t postDraws = 0;  // Fullscreen effect triangles included in draws.
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
         /** Distinct static virtual shadow levels rendered, including depth clears. */

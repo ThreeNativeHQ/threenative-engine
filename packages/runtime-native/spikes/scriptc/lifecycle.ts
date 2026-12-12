@@ -271,8 +271,8 @@ export async function runGame(
           if (ctx.next) break;
           game.physics?.update(dt);
           if (ctx.next) break;
-          phase.run(dt);
-          if (!ctx.next && entered) game.afterTick?.();
+          if (entered) game.afterTick?.();
+          if (!ctx.next) phase.run(dt);
         }
       }
       if (settle > 0) {

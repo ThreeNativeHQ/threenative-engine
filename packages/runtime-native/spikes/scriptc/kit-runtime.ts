@@ -103,6 +103,7 @@ import {
   validateExposureSettings,
 } from "./exposure.js";
 import { COLOR_GRADE, type IColorGrade, nativeFilmic, resolveColorGrade } from "./filmic.js";
+import { setReadbackSettling } from "./gpu-readback.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
 import { SpectralOcean } from "./ocean.js";
@@ -1335,7 +1336,7 @@ function captureScene(
   }
   world.traverse((object) => {
     nodes++;
-    if (nodes > 20000) {
+    if (nodes > SCENE_WALK_OBJECT_CAP) {
       truncated = true;
       return;
     }
@@ -1346,7 +1347,7 @@ function captureScene(
       object instanceof HemisphereLight ||
       object instanceof SpotLight
     ) {
-      if (lights.length === 64) truncated = true;
+      if (lights.length === SCENE_LIGHT_CAP) truncated = true;
       else
         lights.push({
           color: `#${object.color.getHexString()}`,

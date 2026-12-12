@@ -21,7 +21,7 @@ import type {
  * silently capped would be read as a total, and a total nobody measured is exactly the confident
  * empty number this harness exists to prevent.
  */
-export const SCENE_WALK_OBJECT_CAP = 20_000;
+export const SCENE_WALK_OBJECT_CAP = 32_768;
 export const SCENE_LIGHT_CAP = 64;
 
 interface IColorLike {

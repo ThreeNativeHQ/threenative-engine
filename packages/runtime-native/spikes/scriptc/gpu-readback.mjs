@@ -19,6 +19,7 @@ export function stageGPUReadback(out,source) {
   }
   #tickets:{id:bigint;issuedFrame:number;data:Float32Array}[]=[];
   #poll():void {
+    if(settling)return;
     for(let i=this.#tickets.length-1;i>=0;i--){
       const t=this.#tickets[i];
       const status=playerGpuStoragePoll(t.id,new Uint8Array(t.data.buffer));
@@ -35,7 +36,9 @@ export function stageGPUReadback(out,source) {
  if(!code.includes("playerGpuStorageRead("))throw new Error("Missing GPUReadback request");
  writeFileSync(join(out,"gpu-readback.ts"),[
   'import type {ComputeNode,InstancedBufferAttribute} from "three/webgpu";',
-  `declare function playerGpuStorageRead(id:number):bigint;
+  `let settling=false;
+export function setReadbackSettling(value:boolean):void{settling=value;}
+declare function playerGpuStorageRead(id:number):bigint;
 declare function playerGpuStoragePoll(ticket:bigint,output:Uint8Array):number;
 declare function playerGpuStorageDrop(ticket:bigint):void;
 declare function playerGpuStorageRelease(id:number):void;

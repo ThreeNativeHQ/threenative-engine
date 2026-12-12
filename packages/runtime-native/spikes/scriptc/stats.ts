@@ -64,9 +64,12 @@ export interface IFrameBudgetWindow {
   substeps: ISummary;
   passes?: {
     main: { draws: ISummary; triangles: ISummary };
-    shadow: { draws: ISummary; triangles: ISummary };
+    shadow?: { draws: ISummary; triangles: ISummary };
   };
   gpu?: ISummary;
+  gpuMs?: number;
+  gpuAgeFrames?: number;
+  surface: { compiling: boolean };
   stages?: Record<string, ISummary>;
   renderSkips?: number;
   longTasks: { available: boolean; count: number };
@@ -78,6 +81,9 @@ export interface IFrameBudgetWindow {
   };
 }
 class NativeBudget {
+  readonly gpu: number[] = [];
+  private resolved = -1;
+  private compiles = 0;
   readonly update: number[] = [];
   readonly render: number[] = [];
   readonly substeps: number[] = [];
@@ -85,15 +91,25 @@ class NativeBudget {
   readonly triangles: number[] = [];
   readonly shadow: number[] = [];
   readonly shadowTriangles: number[] = [];
-  observe(update: number, render: number, paused: boolean) {
+  observe(update: number, render: number, substeps: number) {
+    // The same timestamp may be visible for several draws while the next readback resolves.
+    const resolved = playerWorldCounter(4);
+    if (resolved >= 0 && resolved !== this.resolved) {
+      this.resolved = resolved;
+      const ms = playerWorldCounter(5);
+      if (Number.isFinite(ms) && ms > 0) this.gpu.push(ms);
+    }
     this.update.push(update);
     this.render.push(render);
-    this.substeps.push(paused ? 0 : 1);
+    this.substeps.push(substeps);
     const draws = playerWorldCounter(0);
     if (draws > 0) {
       this.main.push(draws);
       this.triangles.push(playerWorldCounter(1));
-      this.shadow.push(playerWorldCounter(2));
+    }
+    const shadow = playerWorldCounter(2);
+    if (shadow > 0) {
+      this.shadow.push(shadow);
       this.shadowTriangles.push(playerWorldCounter(3));
     }
   }
@@ -109,7 +125,16 @@ class NativeBudget {
     const frames = frameMs.length;
     const hitches = intervals.filter((t) => t >= 2000).length;
     const presented = summary(intervals);
+    const gpu = this.gpu.length ? summary(this.gpu) : undefined;
+    const age = playerWorldCounter(6);
+    const compiles = playerWorldCounter(7);
+    const compiling = compiles !== this.compiles;
+    this.compiles = compiles;
     return {
+      gpu,
+      gpuMs: gpu?.mean,
+      gpuAgeFrames: gpu && age >= 0 ? age : undefined,
+      surface: { compiling },
       window,
       frames,
       hitches,
@@ -122,7 +147,9 @@ class NativeBudget {
       passes: this.main.length
         ? {
             main: { draws: summary(this.main), triangles: summary(this.triangles) },
-            shadow: { draws: summary(this.shadow), triangles: summary(this.shadowTriangles) },
+            shadow: this.shadow.length
+              ? { draws: summary(this.shadow), triangles: summary(this.shadowTriangles) }
+              : undefined,
           }
         : undefined,
     };

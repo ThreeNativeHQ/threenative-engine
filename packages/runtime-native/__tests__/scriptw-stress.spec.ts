@@ -144,6 +144,85 @@ it("submits the same resident shadow levels and refresh delays as core", () => {
   }
 });
 
+it("uses resolved GPU samples once per quality window and preserves measurement age", () => {
+  const source = readFileSync(new URL("../spikes/scriptc/stats.ts", import.meta.url), "utf8");
+  const output = ts.transpileModule(source.slice(source.indexOf("interface ISummary")), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+  }).outputText;
+  const counters = [3, 15, 2, 6, 1, 8, 2, 4];
+  const budget = runInNewContext(`${output}\nnew NativeBudget()`, {
+    exports: {},
+    playerWorldCounter: (i: number) => counters[i],
+  });
+  budget.observe(1, 2, 0);
+  counters[2] = 0;
+  counters[3] = 0;
+  budget.observe(1, 2, 3);
+  counters.splice(4, 3, 2, 12, 3);
+  budget.observe(1, 2, 1);
+  expect(budget.close(1, [12, 16], [3, 3, 3])).toMatchObject({
+    substeps: { samples: 3, mean: 1.33, p50: 1 },
+    passes: { shadow: { draws: { samples: 1, p50: 2 }, triangles: { p50: 6 } } },
+    gpu: { samples: 2, mean: 10 },
+    gpuMs: 10,
+    gpuAgeFrames: 3,
+    surface: { compiling: true },
+  });
+  budget.observe(1, 2, 1);
+  const second = budget.close(2, [12], [3]);
+  expect(second.gpuMs).toBeUndefined();
+  expect(second.passes.shadow).toBeUndefined();
+  expect(second.surface.compiling).toBe(false);
+});
+
+it("holds completed storage copies until the synchronous settle yields to a draw", async () => {
+  // @ts-expect-error The spike generator has no declaration file.
+  const { stageGPUReadback } = await import("../spikes/scriptc/gpu-readback.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "scriptw-readback-"));
+  try {
+    const source = readFileSync("packages/core/src/gpu-readback.ts", "utf8");
+    stageGPUReadback(
+      dir,
+      () => ts.createSourceFile("gpu-readback.ts", source, ts.ScriptTarget.Latest, true).statements,
+    );
+    const code = ts.transpileModule(readFileSync(join(dir, "gpu-readback.ts"), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const api = runInNewContext(`${code}\nexports`, {
+      exports: {},
+      playerGpuStorageRead: () => 1n,
+      playerGpuStoragePoll: () => 1,
+      playerGpuStorageDrop: () => {},
+    });
+    const copy = new api.GPUReadback({
+      attribute: { handle: { id: 1 }, count: 1, itemSize: 1 },
+      everyFrames: 2,
+    });
+    api.setReadbackSettling(true);
+    for (let i = 0; i < 60; i++) copy.request();
+    expect(copy.stats).toMatchObject({ requests: 1, lands: 0 });
+    api.setReadbackSettling(false);
+    expect(copy.stats).toMatchObject({ requests: 1, lands: 1 });
+    expect(copy.sample.staleFrames).toBe(59);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("closes a frozen budget on ticks and snapshots the GPU source before polling the swap", () => {
+  const stage = readFileSync(new URL("../spikes/scriptc/starter.mjs", import.meta.url), "utf8");
+  expect(stage).toContain("ticks - ticksAtStart");
+  expect(stage).toContain("windowTicks >= reportEvery");
+  const cpp = readFileSync(
+    new URL("../src/engine/player/scriptw_render.cpp", import.meta.url),
+    "utf8",
+  );
+  expect(cpp).toMatch(/lastWorldPass\[4\].*gpuSourceFrame\(\)/);
+  expect(
+    cpp.slice(cpp.indexOf("double playerWorldCounter"), cpp.indexOf("uint32_t playerDrawPost")),
+  ).not.toContain("renderer.gpuSamples()");
+});
+
 it("links the renderer's release Rapier archive and rejects debug physics", async () => {
   // @ts-expect-error The spike has no declarations.
   const { physicsArchive } = await import("../spikes/scriptc/physics.mjs");
@@ -163,4 +242,31 @@ it("links the renderer's release Rapier archive and rejects debug physics", asyn
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("observes the entire 24,575-object Max scene using playtest's walk and light limits", async () => {
+  const { Scene, PerspectiveCamera, AmbientLight, Object3D } = await import("three");
+  const { observeSceneResources } = await import("../../playtest/src/three/scene-observation.js");
+  const scene = new Scene();
+  const child = new Object3D();
+  scene.children.push(...Array(24573).fill(child));
+  scene.add(new AmbientLight());
+  const room = observeSceneResources(scene, new PerspectiveCamera());
+  expect(room.objects).toBe(24575);
+  expect(room.truncated).toBe(false);
+  expect(room.lights).toHaveLength(1);
+  const source = readFileSync(new URL("../spikes/scriptc/kit-runtime.ts", import.meta.url), "utf8");
+  expect(source).toContain("nodes > SCENE_WALK_OBJECT_CAP");
+  expect(source).toContain("lights.length === SCENE_LIGHT_CAP");
+});
+
+it("services pending readbacks before the next tick for the same bounded interval as V8", () => {
+  const player = new URL("../src/engine/player/", import.meta.url);
+  const v8 = readFileSync(new URL("run.cpp", player), "utf8");
+  const native = readFileSync(new URL("scriptw_render.cpp", player), "utf8");
+  const limit = /i < (\d+) && \(readbackInFlight \|\| events.pending\(\)\)/.exec(v8)?.[1];
+  expect(limit).toBeDefined();
+  expect(native.slice(native.indexOf("uint32_t playerPresent()"))).toContain(
+    `i < ${limit} && state.events.pending()`,
+  );
 });

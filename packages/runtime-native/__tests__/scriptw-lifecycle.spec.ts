@@ -62,6 +62,7 @@ async function play(
     hasWarmupNodes: () => warmup,
     afterTick() {
       computeTicks++;
+      events.push("compute");
     },
     config: { maxSteps },
     start: redirect ? "boot" : "play",
@@ -141,13 +142,14 @@ it("interpolates only live frames", async () => {
 
 it("settles an attached counted playtest after describe has observed destination entry", async () => {
   const { events } = await play(true, true, 5, false, true);
-  expect(events.slice(0, 7)).toEqual([
+  expect(events.slice(0, 8)).toEqual([
     "load boot",
     "enter boot",
     "load play",
     "enter play",
     "update play",
     "physics",
+    "compute",
     "phase",
   ]);
   expect(events.filter((e) => e === "update play")).toHaveLength(61);

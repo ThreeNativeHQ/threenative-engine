@@ -38,8 +38,7 @@ function stageTimers(out,core,source){
       tween(target:Vector3|import("three").Euler,to:{x?:number;y?:number;z?:number},seconds:number,opts?:ITweenOptions){return this.scheduler.tween(target,to,seconds,opts);}
 `)
   .replace("this.ctx?.renderCallbacks.clear();","this.ctx?.scheduler.clear();this.ctx?.renderCallbacks.clear();")
-  .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")
-  .replaceAll("active.frame = active.enter(ctx);","ctx.scheduler.tick(0);active.frame = active.enter(ctx);")}`
+  .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")}`
   );
 }
 export function stageControls(out,packages,core,context,timers=false){
@@ -72,7 +71,7 @@ export function stageControls(out,packages,core,context,timers=false){
   writeFileSync(join(out,"extras.ts"),[one,target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
   const budget=source("frame-budget");
   const period=budget.match(/const DEFAULT_REPORT_EVERY = (\d+);/)[1];
-  const round=budget.match(/function round\(value: number\): number \{[^}]*\}/)[0];
+  const stats=readFileSync(new URL("stats.ts",import.meta.url),"utf8");
   let text=readFileSync(core,"utf8");
   text=`${randomGenerator}\nexport * from "./extras.js";
 export type {IInputBindingDescription} from "./context.js";
@@ -89,29 +88,32 @@ ${text
         }
         return best;
       }`)
-  .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","active.render();")
+  .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","const simulationEnd=playerClock(); active.render();")
   .replace("class Scene {", "class Scene { applicationPaused(_ctx:ICtx):void{} applicationResumed(_ctx:ICtx):void{}")
-  .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:import("./kit/src/render/adaptiveQuality.js").IQualityWindow)=>void};`)
+  .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:IFrameBudgetWindow)=>void};`)
   .replace("  const dt = 1 / 60;",`  const dt = 1 / 60;
   const frameMs:number[]=[]; const intervals:number[]=[];
-  let window=0; let prior=0;
-  ${round}
+  let window=0; let prior=0; let windowTicks=0;
+  const budget=new NativeBudget();
   const reportEvery=${period};`)
   .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
+  .replace("if (settle === 0) ctx.beginDraw();","const ticksAtStart=ticks; $&")
   .replace("\n    ctx.startup.presented();",`\n    ctx.startup.presented();
   if(game.config.frameBudget){
     const endTime=playerClock();
     if(prior>0)intervals.push((startTime-prior)*1000);
     prior=startTime;
     frameMs.push((endTime-startTime)*1000);
-    if(frameMs.length===reportEvery){
-       const mean=round(intervals.reduce((n,x)=>n+x,0)/intervals.length);
-       const rank=(samples:number[])=>round(samples[Math.ceil(0.95*samples.length)-1]??0);
-       frameMs.sort((a,b)=>a-b); intervals.sort((a,b)=>a-b);
-       game.config.frameBudget.onWindow({window:++window,frames:reportEvery,fps:mean===0?0:round(1000/mean),presented:{p95:rank(intervals)},frame:{p95:rank(frameMs)}});
-       frameMs.length=0;intervals.length=0;
+    const substeps = ticks - ticksAtStart;
+    budget.observe((simulationEnd-startTime)*1000,(endTime-simulationEnd)*1000,substeps);
+    windowTicks += substeps;
+    // Core reports on simulation ticks. A live, entirely held window counts frames.
+    if(windowTicks >= reportEvery || (!clock && !windowTicks && frameMs.length>=reportEvery)){
+      game.config.frameBudget.onWindow(budget.close(++window,intervals,frameMs));
+      windowTicks=0;
     }
-  }`)}`;
+  }`)}
+${stats.slice(stats.indexOf("interface ISummary"))}`;
   writeFileSync(core,text);
   if(existsSync(join(out,"kit/src/scenes/Stress.ts")))stageStress(out,core,source);
 }
