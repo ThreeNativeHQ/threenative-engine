@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 
 const {
   abba,
   validateBlock,
+  recordBudgetWindows,
+  compareBlocks,
   closeStrayPages,
   fileName,
   parseArm,
@@ -339,6 +342,21 @@ describe("StressLab Extended matched blocks", () => {
         jsSha256: "cccc3333dddd",
         commit: "2916fd93bc",
       },
+      host: Array.from({ length: 2 }, () => ({
+        cpuC: 70,
+        cpuCores: 0.2,
+        gpuPercent: 1,
+        gpuThrottled: false,
+        thermalEvents: 2,
+        competitors: [],
+      })),
+      surfaces: Array.from({ length: 12 }, () => ({
+        resolutionScale: 1,
+        scaleSource: "pinned",
+        drawingBufferWidth: 1280,
+        drawingBufferHeight: 720,
+        targetFps: 0,
+      })),
       report: { ...baseline, windows: 10, seconds: 50 },
     }));
   const baseline = JSON.parse(readFileSync("docs/stress-loop/ledger.json", "utf8")).iterations.find(
@@ -358,6 +376,49 @@ describe("StressLab Extended matched blocks", () => {
     expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/load/u);
     block.splice(1, 1);
     expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/incomplete/u);
+  });
+  it("uses both orders, the largest A/A deviation and every candidate budget", () => {
+    const aa = runs();
+    const baab = () => {
+      const [a, b, c, d] = runs();
+      return [b, a, d, c];
+    };
+    const blocks = [aa, baab(), runs(), baab()];
+    let tick = 0;
+    for (const [i, block] of blocks.entries()) {
+      for (const run of block) {
+        run.at = new Date(++tick * 80000).toISOString();
+        run.report.metrics = { ...baseline.metrics, fps: 50 };
+        if (i >= 2 && run.url === arms[1].url) {
+          run.build.sha256 = "aaaabbbbcccc";
+          run.report.metrics.fps = 65;
+        }
+      }
+    }
+    aa[1].report.metrics.fps = 52;
+    const result = () => compareBlocks(arms, blocks, baseline).fps;
+    expect(result().noisePct).toBeCloseTo(8);
+    expect(result().medianGainPct).toBeCloseTo(30);
+    expect(result().withinBudget).toBe(true);
+    blocks[3][0].report.metrics.fps = 59;
+    expect(result().withinBudget).toBe(false);
+    blocks[3][0].report.metrics.fps = 30;
+    expect(result().bothOrdersImprove).toBe(false);
+    expect(() => compareBlocks(arms, [aa, aa], baseline)).toThrow();
+    expect(() => compareBlocks(arms, blocks.slice(0, 3), baseline)).toThrow();
+  });
+  it("collects production console.log windows as well as debug markers", () => {
+    const page = { console: { debug: () => {}, log: () => {} } };
+    const windows = runInNewContext(
+      `(${recordBudgetWindows.toString()})(); console.log('TN_FRAME_BUDGET:{"targetFps":0}');console.debug('TN_FRAME_BUDGET:{"targetFps":1}');globalThis.__TN_BUDGET__`,
+      page,
+    );
+    expect(windows).toHaveLength(2);
+  });
+  it("rejects scaling in a middle window", () => {
+    const block = runs();
+    block[1].surfaces[7].resolutionScale = 0.75;
+    expect(() => validateBlock(arms, block, "aa", baseline)).toThrow(/surface/u);
   });
   it("rejects drift and missing observations", () => {
     for (const change of [
@@ -383,5 +444,40 @@ describe("StressLab Extended matched blocks", () => {
       Object.assign(block[1].report, change);
       expect(() => validateBlock(arms, block, "aa", baseline)).toThrow();
     }
+  });
+});
+
+describe("Intel GPU quiet window", () => {
+  it("measures busy time outside RC6 and rejects a reset counter", async () => {
+    const { intelBusy } = await import(new URL("../stress-fair.mjs", import.meta.url).href);
+    expect(intelBusy(1000, 1900, 1000)).toBe(10);
+    expect(() => intelBusy(1000, 0, 1000)).toThrow();
+    expect(() => intelBusy(1000, Number.NaN, 1000)).toThrow();
+  });
+});
+
+describe("Extended host samples", () => {
+  it("rejects competition and throttling even under the load ceiling", async () => {
+    const { checkHostSamples } = await import(new URL("../stress-host.mjs", import.meta.url).href);
+    const sample = {
+      cpuCores: 0.5,
+      gpuPercent: 1,
+      cpuC: 70,
+      thermalEvents: 10,
+      gpuThrottled: false,
+      competitors: [],
+    };
+    expect(() => checkHostSamples([sample, sample])).not.toThrow();
+    for (const change of [
+      { cpuCores: Number.NaN },
+      { gpuPercent: 15 },
+      { thermalEvents: 11 },
+      { gpuThrottled: true },
+      { competitors: ["oha"] },
+      { cpuC: 100 },
+    ]) {
+      expect(() => checkHostSamples([sample, { ...sample, ...change }])).toThrow();
+    }
+    expect(() => checkHostSamples([])).toThrow();
   });
 });

@@ -33,6 +33,7 @@ import {
   writeLedger,
 } from "./stress-loop.mjs";
 
+import { checkHostSamples, hostSampler, intelHost, rc6 } from "./stress-host.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = process.env.TN_STRESS_DIR ?? join(homedir(), ".cache/tmp-tn/stress-loop");
 const SLOT = process.env.TN_GPU_SLOT ?? join(homedir(), ".cache/tmp-tn/gpu-measure.owner");
@@ -104,6 +105,28 @@ export async function waitQuiet({
   }
 }
 
+// A conservative upper bound. The GPU may be awake without submitting work.
+export function intelBusy(start, end, elapsed) {
+  const idle = end - start;
+  if (
+    !Number.isFinite(idle) ||
+    idle < 0 ||
+    !Number.isFinite(elapsed) ||
+    elapsed <= 0 ||
+    idle > elapsed + 5
+  )
+    throw new Error("invalid Intel RC6 residency sample");
+  return Math.max(0, (100 * (elapsed - idle)) / elapsed);
+}
+
+async function sampleIntelBusy() {
+  const read = () => Number.parseInt(readFileSync(rc6, "utf8"), 10);
+  const start = read();
+  const time = performance.now();
+  await sleep(1000);
+  return intelBusy(start, read(), performance.now() - time);
+}
+
 /** The busiest GPU's utilization in percent, from nvidia-smi. Throws when it cannot be read: no reading is no idle GPU. */
 export function readGpuUtilization() {
   const run = spawnSync(
@@ -121,7 +144,7 @@ export function readGpuUtilization() {
 
 /** Resolves once the GPU stayed under `limit` percent for `holdMs`; throws after `timeoutMs`. Fail closed before a run. */
 export async function waitGpuIdle({
-  read = readGpuUtilization,
+  read = intelHost ? sampleIntelBusy : readGpuUtilization,
   wait = sleep,
   now = Date.now,
   limit = GPU_IDLE_PERCENT,
@@ -133,7 +156,7 @@ export async function waitGpuIdle({
   const start = now();
   let idleSince;
   for (;;) {
-    const busy = read();
+    const busy = await read();
     if (busy < limit) idleSince ??= now();
     else idleSince = undefined;
     if (idleSince !== undefined && now() - idleSince >= holdMs) return busy;
@@ -174,11 +197,12 @@ async function clearForRun(browser, options, log) {
         closed.push(page.url());
         await page.close();
       }
-  try {
-    closed.push(...(await closeStrayPages(cdpPages(options.huntCdp))));
-  } catch {
-    // no hunt browser on this machine: nothing there to clear
-  }
+  if (!options.qualify)
+    try {
+      closed.push(...(await closeStrayPages(cdpPages(options.huntCdp))));
+    } catch {
+      // no hunt browser on this machine: nothing there to clear
+    }
   if (closed.length > 0) log(`closed stray pages: ${closed.join(", ")}`);
   await waitGpuIdle({ timeoutMs: options.gpuTimeoutMin * 60_000, log });
 }
@@ -333,6 +357,7 @@ async function launchBrowser({ pass, browser: executable }) {
   const connected = await playwright().chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   return {
     browser: connected,
+    group: child.pid,
     async close() {
       await connected.close().catch(() => undefined);
       signal("SIGTERM");
@@ -364,12 +389,14 @@ export function recordFrameStarts() {
 export function recordBudgetWindows() {
   const windows = [];
   globalThis.__TN_BUDGET__ = windows;
-  const debug = console.debug.bind(console);
-  console.debug = (...args) => {
-    if (typeof args[0] === "string" && args[0].startsWith("TN_FRAME_BUDGET:"))
-      windows.push(JSON.parse(args[0].slice("TN_FRAME_BUDGET:".length)));
-    debug(...args);
-  };
+  for (const level of ["debug", "log"]) {
+    const write = console[level].bind(console);
+    console[level] = (...args) => {
+      if (typeof args[0] === "string" && args[0].startsWith("TN_FRAME_BUDGET:"))
+        windows.push(JSON.parse(args[0].slice("TN_FRAME_BUDGET:".length)));
+      write(...args);
+    };
+  }
 }
 
 /** Windows a holdout report skips after load: shader compiles, first uploads, the scene's entry. */
@@ -469,31 +496,55 @@ export function presentedFromStarts(starts, seconds) {
 }
 
 /** One timing run: a fresh page at 1280x720, nothing attached but the page's own report. */
-async function measureArm(browser, arm, { pass, settle, commit }) {
+async function measureArm(browser, arm, { pass, settle, commit, qualify, group }) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
   if (pass === "uncapped") await page.addInitScript(recordFrameStarts);
   const holdout = holdoutOf(arm.variant);
-  if (holdout !== undefined) await page.addInitScript(recordBudgetWindows);
+  if (holdout !== undefined || qualify) await page.addInitScript(recordBudgetWindows);
   const scripts = [];
   const modules = [];
+  // An isolation reload can invalidate a CDP request before the settle timer ends.
+  // Handle it immediately and reject the run through normal browser/lock cleanup.
+  let responseError;
+  const bodyOf = (response) =>
+    response.body().then(
+      (body) => [response.url(), body],
+      (error) => {
+        responseError = error;
+      },
+    );
   page.on("response", (response) => {
     const url = response.url();
-    if (new URL(url).pathname.endsWith(".wasm"))
-      modules.push(response.body().then((body) => [url, body]));
+    if (new URL(url).pathname.endsWith(".wasm")) modules.push(bodyOf(response));
     else if (
       response.request().resourceType() === "script" &&
       url.startsWith(new URL(arm.url).origin)
     )
-      scripts.push(response.body().then((body) => [url, body]));
+      scripts.push(bodyOf(response));
   });
   try {
     await page.setViewportSize({ width: 1280, height: 720 });
     const t0 = Date.now();
-    const { load } = await withLoadSamples(async () => {
-      await page.goto(arm.url, { waitUntil: "load", timeout: 120_000 });
-      await page.waitForTimeout(settle * 1000);
-    });
+    const sample = qualify ? hostSampler(group) : undefined;
+    const host = [];
+    const read = () => {
+      if (sample) {
+        try {
+          host.push(sample());
+        } catch (error) {
+          host.push({ error: error.message });
+        }
+      }
+      return readLoad();
+    };
+    const { load } = await withLoadSamples(
+      async () => {
+        await page.goto(arm.url, { waitUntil: "load", timeout: 120_000 });
+        await page.waitForTimeout(settle * 1000);
+      },
+      { read, everyMs: qualify ? 5000 : 10000 },
+    );
     const report =
       holdout === undefined
         ? await page.evaluate(() => globalThis.__TN_STRESS__ ?? null)
@@ -517,7 +568,9 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
         ? [info.vendor, info.architecture, info.description].filter(Boolean).join(" / ")
         : "";
     });
-    const build = identifyBuild(await Promise.all(modules), await Promise.all(scripts), commit);
+    const [wasm, js] = await Promise.all([Promise.all(modules), Promise.all(scripts)]);
+    if (responseError) throw responseError;
+    const build = identifyBuild(wasm, js, commit);
     return {
       ...arm,
       at: new Date().toISOString(),
@@ -525,6 +578,15 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
       pass,
       dpr,
       adapterInfo,
+
+      ...(qualify
+        ? {
+            host,
+            surfaces: await page.evaluate(() =>
+              globalThis.__TN_BUDGET__.map(({ surface, targetFps }) => ({ ...surface, targetFps })),
+            ),
+          }
+        : {}),
       build,
       load,
       report,
@@ -609,8 +671,20 @@ function extendedWorkload(variant, baseline) {
   return { counts, layers: baseline.layers, preset: max ? "max" : light ? "realx0.1" : "real" };
 }
 
+function fixedSurface(surface) {
+  return (
+    surface?.resolutionScale === 1 &&
+    surface.scaleSource === "pinned" &&
+    surface.drawingBufferWidth === 1280 &&
+    surface.drawingBufferHeight === 720 &&
+    surface.targetFps === 0
+  );
+}
+
 function checkReport(run, first, expected, fail) {
   const { report } = run;
+  if (!(run.surfaces?.length >= report.windows + 2) || !run.surfaces.every(fixedSurface))
+    fail("missing or changed surface or frame cap");
   if (
     !run.adapterInfo?.trim() ||
     run.adapterInfo !== first.adapterInfo ||
@@ -635,18 +709,20 @@ function checkReport(run, first, expected, fail) {
   )
     fail("short measurement");
 }
+const timingKeys = [
+  "fps",
+  "frameP50Ms",
+  "frameP95Ms",
+  "frameP99Ms",
+  "renderP50Ms",
+  "gpuP50Ms",
+  "gpuP95Ms",
+  "presentedP95Ms",
+  "presentedP99Ms",
+];
+
 function checkMetrics(report, fail) {
-  for (const key of [
-    "fps",
-    "frameP50Ms",
-    "frameP95Ms",
-    "frameP99Ms",
-    "renderP50Ms",
-    "gpuP50Ms",
-    "gpuP95Ms",
-    "presentedP95Ms",
-    "presentedP99Ms",
-  ])
+  for (const key of timingKeys)
     if (!Number.isFinite(report.metrics?.[key]) || report.metrics[key] <= 0) fail(`missing ${key}`);
 }
 
@@ -673,6 +749,7 @@ export function validateBlock(arms, runs, mode, baseline) {
       load.some((value) => !Number.isFinite(value) || value < 0 || value > LOAD_VOID)
     )
       fail("missing or excessive load");
+    checkHostSamples(run.host);
     checkReport(run, runs[0], expected, fail);
     checkMetrics(report, fail);
     if (
@@ -688,6 +765,99 @@ export function validateBlock(arms, runs, mode, baseline) {
   }
   if ((runs[0].build.sha256 === runs[1].build.sha256) !== (mode === "aa"))
     throw new Error(`wrong fingerprints for ${mode}`);
+}
+
+const median = (values) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const mid = sorted.length / 2;
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+function pairedMetric(key, values, budget) {
+  const aa = values.slice(0, 8);
+  const center = median(aa);
+  const noisePct = Math.max(3, ...aa.map((value) => (200 * Math.abs(value - center)) / center));
+  if (values.length === 8) return { aa, center, noisePct };
+  const rest = values.slice(8);
+  // Adjacent pairs from A B B A | B A A B, expressed as [baseline, candidate].
+  const pairs = [
+    [0, 1],
+    [3, 2],
+    [5, 4],
+    [6, 7],
+  ].map(([i, j]) => [rest[i], rest[j]]);
+  const direction = key === "fps" ? 1 : -1;
+  const gains = pairs.map(([a, b]) => (direction * 100 * (b - a)) / a);
+  const medianGainPct = median(gains);
+  const bothOrdersImprove = median(gains.slice(0, 2)) > 0 && median(gains.slice(2)) > 0;
+  return {
+    aa,
+    center,
+    noisePct,
+    pairs,
+    gains,
+    medianGainPct,
+    bothOrdersImprove,
+    aboveNoise: bothOrdersImprove && medianGainPct > noisePct,
+    regression: medianGainPct < -noisePct,
+    ...(budget === undefined
+      ? {}
+      : { budget, withinBudget: pairs.every(([, b]) => direction * (b - budget) >= 0) }),
+  };
+}
+
+// Report only timing budgets. Memory, gameplay and visual checks are independent gates.
+export function compareBlocks(arms, blocks, baseline) {
+  if (![2, 4].includes(blocks.length))
+    throw new Error("need A/A in both orders, optionally followed by A/B in both orders");
+  for (const [i, block] of blocks.entries())
+    validateBlock(i % 2 ? arms.toReversed() : arms, block, i < 2 ? "aa" : "ab", baseline);
+  const runs = blocks.flat();
+  const first = runs[0];
+  checkRunOrder(arms, runs, first);
+  const budgets =
+    first.report.preset !== "real"
+      ? {}
+      : first.adapterInfo.startsWith("nvidia")
+        ? { fps: 60, frameP50Ms: 12, renderP50Ms: 8, presentedP95Ms: 20 }
+        : { fps: 30 };
+  return Object.fromEntries(
+    timingKeys.map((key) => [
+      key,
+      pairedMetric(
+        key,
+        runs.map((run) => run.report.metrics[key]),
+        budgets[key],
+      ),
+    ]),
+  );
+}
+
+function checkRunOrder(arms, runs, first) {
+  for (const [i, run] of runs.entries()) {
+    const reference = i >= 8 && run.url === arms[1].url ? runs[9] : first;
+    if (
+      !isDeepStrictEqual(run.build, reference.build) ||
+      run.adapterInfo !== first.adapterInfo ||
+      run.report.adapter !== first.report.adapter
+    )
+      throw new Error("build or adapter drift between blocks");
+    if (
+      !Number.isFinite(Date.parse(run.at)) ||
+      (i && Date.parse(run.at) <= Date.parse(runs[i - 1].at))
+    )
+      throw new Error("missing, repeated or out-of-order run");
+  }
+}
+
+function readBlock(options, tag) {
+  const runs = options.arms.flatMap((arm) => {
+    const file = (i) =>
+      join(options.outDir, fileName(tag, "uncapped", `${arm.engine} ${arm.url}`, i));
+    if (existsSync(file(2))) throw new Error("reused tag, supply one unique tag per block");
+    return [0, 1].map((i) => JSON.parse(readFileSync(file(i), "utf8")));
+  });
+  return runs.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function parseArgs(argv) {
@@ -714,6 +884,7 @@ function parseOptions(flags, specs) {
     if (flags.passes !== "uncapped" || !flags["no-record"])
       throw new Error("--qualify requires --passes uncapped --no-record");
   }
+  if (flags["second-commit"] && arms[1]) arms[1].commit = flags["second-commit"];
   return fairOptions(arms, passes, flags);
 }
 
@@ -721,7 +892,8 @@ function fairOptions(arms, passes, flags) {
   return {
     arms,
     qualify: flags.qualify,
-    secondCommit: flags["second-commit"],
+    compare: flags.compare,
+
     passes,
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
@@ -785,7 +957,7 @@ export function saveRun(options, pass, run) {
 
 /** One pass in one fresh browser: every arm in ABBA order, pooled per arm into a wrapper file. */
 async function measurePass(pass, options, order, { open, log }) {
-  const { browser, close } = await launchBrowser({ pass, browser: options.browser });
+  const { browser, close, group } = await launchBrowser({ pass, browser: options.browser });
   open.push(close);
   const runs = new Map();
   const sequence = [];
@@ -796,7 +968,9 @@ async function measurePass(pass, options, order, { open, log }) {
       const run = await measureArm(browser, arm, {
         pass,
         settle: options.settle,
-        commit: arm === options.arms[1] ? (options.secondCommit ?? options.commit) : options.commit,
+        qualify: options.qualify,
+        group,
+        commit: arm.commit ?? options.commit,
       }).catch((error) => {
         log(`${pass} ${arm.engine} ${arm.variant}: run failed, left out: ${error.message}`);
       });
@@ -807,7 +981,9 @@ async function measurePass(pass, options, order, { open, log }) {
         `${pass} ${arm.engine} ${arm.variant}: fps ${fps} frame p50 ${frameP50Ms} gpu p95 ${gpuP95Ms} load peak ${peak}${peak > LOAD_VOID ? " VOID" : ""}`,
       );
       saveRun(options, pass, run);
+      if (run.host) checkHostSamples(run.host);
       sequence.push(run);
+
       // By URL: two arms of one engine and the same flag keys are still two arms.
       runs.set(arm.url, [...(runs.get(arm.url) ?? []), run]);
     }
@@ -852,8 +1028,14 @@ function recordRows(rows, options, ledgerPath, log) {
 
 export async function runFair(argv, { ledgerPath }) {
   const options = parseArgs(argv);
-  if (options.qualify)
+  if (options.qualify || options.compare)
     options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
+  if (options.compare) {
+    checkArms(options.arms, "aa");
+    const blocks = options.compare.split(",").map((tag) => readBlock(options, tag));
+    console.log(JSON.stringify(compareBlocks(options.arms, blocks, options.baseline), null, 2));
+    return;
+  }
   mkdirSync(DIR, { recursive: true });
   if (!options.locked) runLocked(argv, options);
   const log = (message) => console.log(`fair: ${message}`);

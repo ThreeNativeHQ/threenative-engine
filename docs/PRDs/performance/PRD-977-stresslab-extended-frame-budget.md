@@ -92,6 +92,26 @@ available. A qualification run must fail closed if one arm is missing, even when
 `poolRuns` can still produce a mean. Test the failure with one noisy middle run.
 Pin the A/A observations before trying optimizations.
 
+**Measurement setup, 2026-12-11.** Engine `2916fd93bc`, sandbox `f2a76a0` with
+`display.maxFps: 0` and `renderer.resolutionScale: 1` pinned in the isolated copy.
+Both Wasm variants and the production web build passed. Artifact SHA-256
+`ea4e1cb00216128299159429e71c1a1923ad0a75ff83d654d8e6fca8e77513b7`.
+Serve the shipped COOP and COEP headers. Without them the isolation worker reloaded
+the page on Iris, invalidating the script fingerprint. That block was rejected.
+The host probe rejected 18.8 unrelated CPU cores on RTX and a 99°C Iris sample with
+315 package throttle events in 2.5 seconds while `oha` ran. The comparison uses
+five-second process samples, flags two or more unrelated busy cores, 10% other GPU
+use, competing benchmarks and thermal limits. Intel RC6 residency bounds idle GPU
+activity. The desktop uses NVIDIA process utilization and the Ryzen temperature sensor.
+61 focused tests passed. No throughput result qualifies yet.
+
+Add `--qualify aa` to both baseline commands above, with unique tags per block.
+Read saved runs without measuring again using
+`pnpm stress:loop fair "$A" "$B" --compare aa-abba,aa-baab` with the actual tags.
+Append the two A/B tags in the same order to report individual adjacent pairs,
+per-order gains, median changes and per-run timing budgets. Keep the URL order A, B
+for this read. Use the same `--out` directory as the measurements.
+
 - [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of AC-2.
 - [ ] AC-2 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
 
