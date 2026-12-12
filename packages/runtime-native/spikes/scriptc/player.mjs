@@ -465,6 +465,11 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
     return copy;
  }`);
 
+ // Scriptw has no Uint8Array.indexOf lowering yet; scan for the header newline instead.
+ const hdr=join(packages,"three-native/src/addons/hdr.ts");
+ writeFileSync(join(out,"hdr.ts"),readFileSync(hdr,"utf8")
+  .replace('"./data-utils.js"',JSON.stringify(join(packages,"three-native/src/addons/data-utils.js")))
+  .replace("const end = bytes.indexOf(0x0a, pos);","let end = pos;\n    while (end < bytes.length && bytes[end] !== 0x0a) end++;\n    if (end === bytes.length) end = -1;"));
  writeFileSync(join(out,"hdr-loader.ts"),`import {Assets} from "player-context";
  import {DataTexture,LinearFilter,LinearSRGBColorSpace,HalfFloatType,RGBAFormat} from "three";
  import {parseHDR} from "player-hdr";
@@ -486,7 +491,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
    }
  }`);
  const paths={
-  "player-hdr":[join(packages,"three-native/src/addons/hdr.ts")],
+  "player-hdr":[join(out,"hdr.ts")],
   "three/addons/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
   "three/examples/jsm/loaders/HDRLoader.js":[join(out,"hdr-loader.ts")],
   "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame,kit.spells,kit.fields)],

@@ -402,7 +402,8 @@ export default game;
          scene.environment = skyTexture();
          console.log(measureEnvironment(scene,32768).meanRadiance);`,
         ],
-        { cwd: "packages/core", encoding: "utf8" },
+        // FORCE_COLOR in the caller would wrap printed numbers in ANSI codes.
+        { cwd: "packages/core", encoding: "utf8", env: { ...process.env, FORCE_COLOR: "0" } },
       );
       expect(Number(log.match(/^sky (.+)$/m)?.[1])).toBeCloseTo(Number(reference), 6);
       const stageReference = execFileSync(
@@ -433,7 +434,7 @@ export default game;
          ${collapse}
          await plugin.dispose?.(ctx);`,
         ],
-        { cwd: "packages/physics", encoding: "utf8" },
+        { cwd: "packages/physics", encoding: "utf8", env: { ...process.env, FORCE_COLOR: "0" } },
       );
       const route = /^(?:merged|bounds|clouds|lobe|route|checkpoint|colliders) .+$/gm;
       expect(stageReference).toContain("merged 24 79176 200214");
