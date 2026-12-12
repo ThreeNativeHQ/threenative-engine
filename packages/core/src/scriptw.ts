@@ -1,9 +1,20 @@
 // Static entry for the opt-in scriptw host. Browser boot, DOM and UI stay in main.ts.
-import { OrthographicCamera, PerspectiveCamera, Texture, Vector2, Scene as World } from "three";
+import {
+  type Camera,
+  NoColorSpace,
+  OrthographicCamera,
+  PerspectiveCamera,
+  SRGBColorSpace,
+  Texture,
+  Vector2,
+  Scene as World,
+} from "three";
 
 declare function playerDecodeImage(id: number, bytes: Uint8Array): number;
 declare function playerSurfaceSize(): number;
+declare function playerSurfaceHeight(): number;
 declare function playerClock(): number;
+declare function playerLiveKeys(out: Uint8Array): number;
 declare function playerInput(out: Uint8Array): number;
 
 // One comma-separated TN_PLAYER_KEYS snapshot per tick. Hold the final snapshot.
@@ -19,14 +30,29 @@ declare function playerPoll(asset: bigint): number;
 declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 
 const encoder = new TextEncoder();
+export interface ITextureOptions {
+  readonly data?: boolean;
+  readonly wrap?: number;
+  readonly repeat?: number | readonly [number, number];
+  readonly anisotropy?: number;
+}
+
 class Assets {
-  async texture(path: string): Promise<Texture> {
+  async texture(path: string, options?: ITextureOptions): Promise<Texture> {
     const bytes = await this.load(path);
     const texture = new Texture();
     const native = texture as Texture & { handle: { id: number } };
     if (!playerDecodeImage(native.handle.id, bytes)) {
       texture.dispose();
       throw new Error(`TN_NATIVE_IMAGE_DECODE ${path}`);
+    }
+    if (options !== undefined) {
+      texture.colorSpace = options.data === true ? NoColorSpace : SRGBColorSpace;
+      if (options.wrap !== undefined) texture.wrapS = texture.wrapT = options.wrap;
+      const repeat = options.repeat;
+      if (typeof repeat === "number") texture.repeat.set(repeat, repeat);
+      else if (repeat !== undefined) texture.repeat.set(repeat[0], repeat[1]);
+      if (options.anisotropy !== undefined) texture.anisotropy = options.anisotropy;
     }
     return texture;
   }
@@ -65,7 +91,9 @@ export interface IAction {
     scroll?: boolean;
   };
 }
-interface IPointerEdge {
+export interface IRawInputPointerEdge {
+  id: number;
+  buttons: number;
   pointerType?: string;
   type: "down" | "up" | "cancel";
   position: Vector2;
@@ -76,9 +104,10 @@ class Input {
     keys: new Set<string>(),
     pointer: { captured: false, down: false, buttons: 0, position: new Vector2() },
     pointers: new Map<number, { position: Vector2; pointerType?: string }>(),
-    pointerEdges: new Map<number, IPointerEdge[]>(),
+    pointerEdges: new Map<number, IRawInputPointerEdge[]>(),
   };
   private actions: IAction[] = [];
+  private live = new Uint8Array(8192);
   private frames = inputFrames();
   private frame = 0;
   private codes = new Set<string>();
@@ -109,7 +138,11 @@ class Input {
     }
   }
   private sample(): void {
-    const line = this.frames[this.frame] ?? "";
+    const count = playerLiveKeys(this.live);
+    if (count < 0) throw new Error("TN_PLAYER_INPUT");
+    const line = count
+      ? new TextDecoder().decode(this.live.subarray(0, count))
+      : (this.frames[this.frame] ?? "");
     if (this.frame + 1 < this.frames.length) this.frame++;
     this.codes.clear();
     this.raw.keys.clear();
@@ -177,7 +210,13 @@ class Input {
       if (down) this.raw.pointers.set(1, { position: pointer.position, pointerType: "mouse" });
       else this.raw.pointers.delete(1);
       this.raw.pointerEdges.set(1, [
-        { type: down ? "down" : "up", position: pointer.position.clone(), pointerType: "mouse" },
+        {
+          id: 1,
+          buttons: pointer.buttons,
+          type: down ? "down" : "up",
+          position: pointer.position.clone(),
+          pointerType: "mouse",
+        },
       ]);
     }
   }
@@ -233,10 +272,11 @@ class Startup {
   }
 }
 
-// Fixed-size headless surface, using the pixel coordinates of CanvasLayer.
+// Fixed-size surface, using the pixel coordinates of CanvasLayer.
 function canvasLayer(size: number) {
   const half = size / 2;
-  const camera = new OrthographicCamera(-half, half, half, -half, 0, 2);
+  const top = playerSurfaceHeight() / 2;
+  const camera = new OrthographicCamera(-half, half, top, -top, 0, 2);
   camera.position.z = 1;
   return { camera, scene: new World(), opaque: false };
 }
@@ -249,7 +289,7 @@ export class ICtx {
   readonly assets = new Assets();
   readonly input = new Input();
   scene = new World();
-  camera = new PerspectiveCamera(60, 1, 0.1, 100);
+  camera: Camera = new PerspectiveCamera(60, 1, 0.1, 100);
   time = 0;
   tick(): void {
     this.time = playerClock();

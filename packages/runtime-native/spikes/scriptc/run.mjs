@@ -5,6 +5,7 @@
 // SPIKE_OUT, never into the repository.
 //
 //   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
+//   node run.mjs --player <installed-project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
 //   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
 //   node --experimental-wasm-rab-integration run.mjs --web --player <src/game.ts> [--host-render] [--ticks --runs 3]
 //   node run.mjs --churn [--fast]
@@ -39,6 +40,11 @@ if (args.includes("--build") || args.includes("--suite")) {
   process.exit(process.exitCode);
 }
 const player = flag("--player", null);
+const pack = args.includes("--package");
+if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
+  throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
+const hud = pack ? await (await import("./package.mjs")).packageHud(player) : undefined;
+const frames = Number(flag("--frames",pack ? "2147483647" : "1"));
 const tsl = flag("--tsl", null);
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
 
@@ -87,7 +93,7 @@ async function buildScriptw(fast, churn) {
     libraries: [join(gen, "libengine.a"), ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`))],
     system_libraries: ["stdc++", "m", "pthread"],
   };
-  const game = player ? (await import("./player.mjs")).playerEntry(out, player, ffi, Number(flag("--frames","1"))) : null;
+  const game = player ? (await import("./player.mjs")).playerEntry(out, player, ffi, frames,hud) : null;
   if (tsl || player) (await import("./tsl.mjs")).addTsl(out, ffi, tsl ?? player);
   const canvas = args.includes("--canvas") ? buildCanvas(runtimeNative, gen, ffi) : [];
   writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi, null, 2));
@@ -128,7 +134,7 @@ export function decodeModel(bytes:Uint8Array) {
     outDir: bin, outPath: join(bin, "game"), outputKind: "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
     nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
   });
-  if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+  if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}${d.loc?.file ? " (" + d.loc.file + "@" + d.loc.start + ")" : ""}`).join("\n"));
   return result.binaryPath;
 }
 
@@ -240,11 +246,16 @@ if (args.includes("--web")) {
   process.exit(seen.size === 1 ? 0 : 1);
 }
 const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.includes("--fast"), false) : null;
+if (pack && binary) {
+  const {packagePlayer}=await import("./package.mjs");
+  console.log(await packagePlayer(need("SPIKE_OUT"),player,binary,hud));
+  process.exit(0);
+}
 if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
   const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
   process.stdout.write(output);
-  if (player && !output.includes(`frame ${Number(flag("--frames","1"))} pixels `)) throw new Error("TN_PLAYER_INCOMPLETE");
+  if (player && !output.includes(`frame ${frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
   process.exit(0);
 }
 const results = [];

@@ -59,6 +59,7 @@ it("generates every kit and Stress Lab TSL export with the shared FFI", () => {
     "script_tsl_uniform",
     "script_tsl_release",
     "script_tsl_frames",
+    "script_tsl_hits",
   ]);
 });
 

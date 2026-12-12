@@ -217,3 +217,34 @@ export function curveFrames(id: number, segments: number, closed: boolean) {
   };
   return { tangents: vectors(0), normals: vectors(1), binormals: vectors(2) };
 }
+
+declare function scriptTslHits(
+  id: number,
+  objects: Uint8Array,
+  recursive: number,
+  output: Uint8Array,
+): number;
+
+export function rayHits(id: number, ids: number[], recursive: boolean) {
+  const hits: { distance: number; point: Vector3; face: { normal: Vector3 } | null }[] = [];
+  if (!ids.length) return hits;
+  const objects = new Uint8Array(new Float64Array(ids).buffer);
+  let lanes = new Float64Array(8 * 8);
+  let count = scriptTslHits(id, objects, recursive ? 1 : 0, new Uint8Array(lanes.buffer));
+  if (count > lanes.length / 8) {
+    lanes = new Float64Array(count * 8);
+    count = scriptTslHits(id, objects, recursive ? 1 : 0, new Uint8Array(lanes.buffer));
+  }
+  if (count < 0 || count > lanes.length / 8) throw new Error("TN_NATIVE_RAY_HITS");
+  for (let i = 0; i < count * 8; i += 8) {
+    hits.push({
+      distance: lanes[i],
+      point: new Vector3(lanes[i + 1], lanes[i + 2], lanes[i + 3]),
+      face:
+        lanes[i + 4] === 0
+          ? null
+          : { normal: new Vector3(lanes[i + 5], lanes[i + 6], lanes[i + 7]) },
+    });
+  }
+  return hits;
+}

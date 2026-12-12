@@ -1,9 +1,10 @@
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { stageFlight } from "./flight.mjs";
+import { stageSceneExtras } from "./scene-extra.mjs";
 
 function parse(path) {
   return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
@@ -89,7 +90,7 @@ function assetBuilders(entry, packages) {
   let layouts;
   const builders = new Map();
   function specialize(file, edits) {
-    if (!/\b(memo|range|pick|Vector2|Vector3|implements|interface|InstancedBatch)\b/.test(file.text)) return;
+    if (!/\b(memo|range|pick|Vector2|Vector3|implements|interface|InstancedBatch|state|position|order|Order)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
       strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -115,12 +116,12 @@ function assetBuilders(entry, packages) {
           if (clause?.types.length !== 1) continue;
           const d = declarationOf(clause.types[0].expression);
           if (!d || !ts.isInterfaceDeclaration(d) || d.typeParameters || d.heritageClauses ||
-              !d.members.some(ts.isMethodSignature) || dirname(d.getSourceFile().fileName) !== dirname(file.fileName)) continue;
+              !d.members.some(ts.isMethodSignature) || !d.getSourceFile().fileName.startsWith(dirname(entry)+"/")) continue;
           if (!layouts.has(d)) layouts.set(d, []);
           layouts.get(d).push(c);
         }
       }
-      for (const [d, classes] of layouts) if (classes.length < 2) layouts.delete(d);
+      for (const [d, classes] of layouts) if (classes.length < 2 && !d.members.some(ts.isPropertySignature)) layouts.delete(d);
       // A readonly interface used for arrays of one concrete class needs to
       // preserve identity and live getters when a caller keeps a member.
       const concreteArrays = new Map();
@@ -154,7 +155,10 @@ function assetBuilders(entry, packages) {
     for (const s of original.statements) {
       const classes = layouts.get(s);
       if (classes) {
-        const arms = classes.map(c => 'import("./'+basename(c.getSourceFile().fileName, ".ts")+'.js").'+c.name.text);
+        const arms = classes.map(c => {
+          const path = relative(dirname(file.fileName), c.getSourceFile().fileName).replace(/\.ts$/, ".js");
+          return 'import("'+(path.startsWith(".")?"":"./")+path+'").'+c.name.text;
+        });
         edits.push([s.getStart(),s.end,"export type "+s.name.text+" = "+arms.join(" | ")+";"]);
       }
       if (ts.isClassDeclaration(s)) for (const h of s.heritageClauses ?? []) {
@@ -184,6 +188,19 @@ function assetBuilders(entry, packages) {
     }
     function visit(node) {
       ts.forEachChild(node, visit);
+      // A pooled discriminated record must keep one writable layout when reused.
+      if (ts.isTypeAliasDeclaration(node) && node.name.text==="Order" && ts.isUnionTypeNode(node.type) &&
+          node.type.types.every(t=>ts.isTypeLiteralNode(t) && t.members[0]?.name?.getText()==="kind") &&
+          file.fileName.endsWith("/sim/types.ts")) {
+        const kinds = node.type.types.map(t=>t.members[0].type.getText());
+        edits.push([node.type.getStart(),node.type.end,'{kind:'+kinds.join("|")+';x?:number;z?:number;id?:number;phase?:"out"|"return"}']);
+      }
+      if (ts.isPropertyAccessExpression(node) && ["x","z","id"].includes(node.name.text) && file.fileName.includes("/sim/")) {
+        const declaration=checker.getSymbolAtLocation(node.name)?.declarations?.[0]?.parent?.parent?.parent;
+        if(declaration && ts.isTypeAliasDeclaration(declaration) && declaration.name.text==="Order" &&
+          !(ts.isBinaryExpression(node.parent)&&node.parent.left===node&&ts.isAssignmentOperator(node.parent.operatorToken.kind)))
+          edits.push([node.end,node.end,"!"]);
+      }
       if (ts.isArrayLiteralExpression(node)) {
         const expected = checker.getContextualType(node);
         const shape = expected?.aliasSymbol?.declarations?.[0];
@@ -244,13 +261,23 @@ function assetBuilders(entry, packages) {
       if(declaration && !declaration.getSourceFile().isDeclarationFile && declaration.getSourceFile().fileName.includes("/src/")) {
         node.arguments.forEach((arg,i)=>{
           const type=declaration.parameters[i]?.type;
-          if(!type||!ts.isTypeLiteralNode(type)||!type.members.length||!type.members.every(m=>
+          // Preserve the live game store receiver when passing a structural reader or writer.
+          if (type && ts.isPropertyAccessExpression(arg) && ts.isIdentifier(arg.expression) && arg.name.text==="state") {
+            const [reader,...rest]=checker.getTypeAtLocation(type).getProperties();
+            const method=reader?.declarations?.[0];
+            if (!rest.length && reader?.name==="getState" && method && ts.isMethodSignature(method) && !method.parameters.length)
+              edits.push([arg.getStart(),arg.end,"{getState:()=>"+arg.getText()+".getState()}"]);
+            if (!rest.length && reader?.name==="set" && method && ts.isMethodSignature(method) && method.parameters.length===1)
+              edits.push([arg.getStart(),arg.end,"{set:(patch)=>"+arg.getText()+".set(patch)}"]);
+          }
+          const shape=type&&ts.isTypeReferenceNode(type)?declarationOf(type.typeName):type;
+          if(!shape||!(ts.isTypeLiteralNode(shape)||ts.isInterfaceDeclaration(shape))||!shape.members.length||!shape.members.every(m=>
             ts.isPropertySignature(m)&&
             (m.modifiers?.some(t=>t.kind===ts.SyntaxKind.ReadonlyKeyword)||readsCoordinatesOnly(declaration,declaration.parameters[i]))&&
             m.type?.kind===ts.SyntaxKind.NumberKeyword&&/^[xyz]$/.test(m.name.getText())))return;
           const vector=checker.getTypeAtLocation(arg).symbol?.name;
           if(!["Vector2","Vector3"].includes(vector))return;
-          const keys=type.members.map(m=>m.name.text);
+          const keys=shape.members.map(m=>m.name.text);
           const helper="scriptw"+vector+keys.join("");
           projections.add("function "+helper+'(v:import("three").'+vector+'){return {'+keys.map(k=>k+":v."+k).join(",")+'};}');
           edits.push([arg.getStart(),arg.getStart(),helper+"("],[arg.end,arg.end,")"]);
@@ -356,6 +383,39 @@ function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
   stageFlight(file,edits);
+  stageSceneExtras(file,edits);
+  if (file.fileName.endsWith("/render/army.ts")) {
+    const declaration=file.text.indexOf("let camera: Camera;");
+    const quad=file.text.indexOf("const quad =");
+    if (quad>=0 && declaration>quad) edits.push([declaration,declaration+19,""],[quad,quad,"let camera: Camera;\n  "]);
+  }
+  if (file.fileName.endsWith("/sim/production.ts")) {
+    for(const m of file.text.matchAll(/e\.queue\.length -= 1;/g))
+      edits.push([m.index,m.index+m[0].length,"e.queue.pop();"]);
+  }
+  // Fields cleared with the undefined sentinel are optional in the native
+  // record. Copy the same declared fields directly to avoid dynamic indexing.
+  if (file.fileName.endsWith("/sim/types.ts")) {
+    const event=file.statements.find(s=>ts.isInterfaceDeclaration(s)&&s.name.text==="IGameEvent");
+    const keys=file.statements.find(s=>s.declarationList?.declarations[0]?.name.getText()==="EVENT_FIELDS");
+    if(event && keys) for (const field of event.members)
+      if (!field.questionToken && keys.getText().includes('"'+field.name.text+'"')) edits.push([field.name.end,field.name.end,"?"]);
+  }
+  if (file.fileName.endsWith("/sim/game.ts")) {
+    const empty = file.statements.find(s=>s.getText()==="const EMPTY = undefined as unknown as never;");
+    if (empty) {
+      const types=parse(join(dirname(file.fileName),"types.ts"));
+      const keys=types.statements.find(s=>s.declarationList?.declarations[0]?.name.getText()==="EVENT_FIELDS");
+      const game=file.statements.find(s=>ts.isClassDeclaration(s)&&s.name?.text==="Game");
+      const emit=game?.members.find(m=>m.name?.getText()==="emit");
+      const loop=emit?.body?.statements.find(s=>ts.isForStatement(s)&&s.getText().includes("payload[key] ?? EMPTY"));
+      const fields=[...(keys?.getText()??"").matchAll(/"(\w+)"/g)].map(m=>m[1]);
+      if (loop && fields.length) edits.push([empty.getStart(),empty.end,""],[loop.getStart(),loop.end,fields.map(k=>"slot."+k+"=payload."+k+";").join("\n")]);
+    }
+    const copy=file.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text==="copyOrder");
+    if(copy?.body?.statements[0]?.getText().startsWith("const to = record as unknown as"))
+      edits.push([copy.body.statements[0].getStart(),copy.body.statements[1].end,"const to = record; const from = next;"]);
+  }
   stageHandles(file,edits);
   assets.specialize(file,edits);
   const sunShape="{ color: { setRGB(r: number, g: number, b: number): unknown } }";
@@ -367,7 +427,9 @@ function stageScene(file, assets) {
     edits.push([0,0,definition+"\n"],[controls.getStart(),controls.end,
       "controls = new BacklightControls(key,scene,camera,settings,()=>"+predicate+")"]);
   }
-  if (file.text.includes("class GpuSkyNode extends Node")) {
+  if (file.text.includes("class GpuSkyNode extends Node") ||
+      (file.text.includes("type Node") && file.text.includes("three/tsl") && file.text.includes("Node<")) ||
+      (file.text.includes("births.toAttribute()") && file.text.includes("three/tsl"))) {
     // Each native offscreen draw already uses an isolated renderer. Only
     // the selected target is shared across the sky's nested quad passes.
     const reset = /RendererUtils\.resetRendererState\(\s*renderer,\s*RendererUtils\.saveRendererState\(renderer\),?\s*\)/.exec(file.text);
@@ -392,9 +454,20 @@ function stageScene(file, assets) {
   const at=file.text.indexOf(original);
   if(at>=0) edits.push([at,at+original.length,"originalOf = new Map<Material, Material>()"]);
   for (const node of file.statements) {
+    // A literal table's values may have different optional fields. Give
+    // Scriptw the declared common layout for lookup by key or Object.values.
+    if (ts.isVariableStatement(node)) for(const entry of node.declarationList.declarations) {
+      const value=entry.initializer;
+      if (!value || !ts.isSatisfiesExpression(value) || !ts.isAsExpression(value.expression) ||
+          value.expression.type.getText()!=="const" || !ts.isObjectLiteralExpression(value.expression.expression) ||
+          !ts.isTypeReferenceNode(value.type) || value.type.typeName.getText()!=="Record" ||
+          !file.text.includes("Object.values("+entry.name.getText()+")")) continue;
+      edits.push([entry.name.end,entry.name.end,": "+value.type.getText()],
+        [value.expression.expression.end,value.end,""]);
+    }
     // Only the production collector injects this global. The standalone player uses
     // the actual adapter and any explicit tier supplied by the game.
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "setupPost") {
+    if (ts.isFunctionDeclaration(node) && (node.name?.text === "setupPost" || node.name?.text === "postTier")) {
       for (const statement of node.body?.statements ?? []) {
         if (!ts.isVariableStatement(statement)) continue;
         for (const declaration of statement.declarationList.declarations) {
@@ -404,7 +477,15 @@ function stageScene(file, assets) {
         }
       }
     }
+    // The native binding takes range coordinates through the Three API.
+    if (ts.isFunctionDeclaration(node) && node.parameters[0]?.type?.getText()==="BufferAttribute") {
+      const call = node.body?.statements.find(s=>s.getText()==="attribute.updateRanges.push(range);");
+      if (call) edits.push([call.getStart(),call.end,"attribute.addUpdateRange(range.start,range.count);"]);
+    }
     // ReadonlyMap values need one layout across the producer and consumer.
+    if (ts.isInterfaceDeclaration(node) && node.name.text==="ITouchPointerEdge" &&
+        node.members.map(m=>m.name?.getText()).join(",")==="pointerType,position,type")
+      edits.push([node.getStart(),node.end,'type ITouchPointerEdge = import("@threenative/core").IRawInputPointerEdge;']);
     if(ts.isInterfaceDeclaration(node) && node.name.text==="ITouchPointer" &&
         node.members.length===1 && node.members[0].name?.text==="position" && node.members[0].type?.getText()==="Vector2")
       edits.push([node.members.pos,node.members.pos,"readonly pointerType?: string;"]);
@@ -451,13 +532,13 @@ function stageScene(file, assets) {
     const enter = node.members.find((m) => m.name?.text === "enter");
     if (enter?.type && enter.body) {
       if (file.text.includes("new Sentry(")) stageTarget(enter,edits);
-      if (enter.type.kind === ts.SyntaxKind.VoidKeyword) {
+      if (enter.type.kind === ts.SyntaxKind.VoidKeyword || enter.type.kind === ts.SyntaxKind.UndefinedKeyword) {
         edits.push([
           enter.type.getStart(),
           enter.type.end,
           'import("@threenative/core").SceneFrame | undefined',
         ]);
-        edits.push([enter.body.end - 1, enter.body.end - 1, "\nreturn undefined;\n"]);
+        if (enter.type.kind === ts.SyntaxKind.VoidKeyword) edits.push([enter.body.end - 1, enter.body.end - 1, "\nreturn undefined;\n"]);
       } else if (
         ts.isTypeReferenceNode(enter.type) &&
         enter.type.typeName.getText() === "SceneFrame"
@@ -538,15 +619,46 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const dest = join(root, "src");
   mkdirSync(dest, { recursive: true });
   const assets = assetBuilders(game.fileName, packages);
+  let spells=false;
+  let storage=false;
+  let audio=false;
   const visited = new Set();
   function stage(file) {
     if (visited.has(file.fileName)) return;
     visited.add(file.fileName);
     const target = join(dest, file.fileName.slice(source.length + 1));
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, file === game ? edit(game.text, edits) : stageScene(file, assets));
+    let code=file === game ? edit(game.text, edits) : stageScene(file, assets);
+    if (code.includes("globalThis.localStorage")) {
+      const access=[];
+      function visit(n){
+        if(ts.isPropertyAccessExpression(n) && n.getText()==="globalThis.localStorage")
+          access.push([n.getStart(),n.end,"nativeStorage"]);
+        ts.forEachChild(n,visit);
+      }
+      visit(ts.createSourceFile(target,code,ts.ScriptTarget.Latest,true));
+      if(access.length) {
+        storage=true;
+        code='import {localStorage as nativeStorage} from "@threenative/backend";\n'+edit(code,access);
+      }
+    }
+    if(file.statements.some(item=>item.moduleSpecifier?.text==="@threenative/core" && item.importClause?.namedBindings?.elements?.some(i=>(i.propertyName??i.name).text==="AudioBus"))) {
+      audio=true;
+      const imports=[];
+      for(const item of ts.createSourceFile(target, code, ts.ScriptTarget.Latest,true).statements){
+        if(item.moduleSpecifier?.text!=="three" || !item.importClause?.isTypeOnly)continue;
+        const names=item.importClause.namedBindings?.elements;
+        if(!names?.some(i=>i.name.text==="Audio"))continue;
+        const rest=names.filter(i=>i.name.text!=="Audio").map(i=>i.getText());
+        imports.push([item.getStart(),item.end,rest.length?'import type {'+rest.join(",")+'} from "three";':""]);
+      }
+      code='import type {Audio,AudioBuffer} from "player-audio";\n'+edit(code,imports);
+    }
+    writeFileSync(target,code);
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
+      if(path==="@threenative/core/spells") spells=true;
+      if(path==="@threenative/backend") storage=true;
       if (!path?.startsWith(".")) continue;
       const child = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
       if (child === resolve(source, "../threenative.config.ts")) {
@@ -557,7 +669,26 @@ export function nativeKit(out, entry, packages, lifecycle) {
   stage(game);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
   const context = join(out,"context.ts");
-  writeFileSync(context, 'import {decodeModel} from "./gen/bindings.js";\n' + scriptw.text.replace("class Assets {", "export class Assets {\nasync model<T>(path:string):Promise<T>{return decodeModel(await this.load(path)) as T;}\n" + [...assets.builders.values()].join("\n")));
+  const sound = audio ? `
+      private pendingAudio=0;
+      private decoded=new Map<string,AudioBuffer>();
+      async audio(path:string):Promise<AudioBuffer> {
+        const prior=this.decoded.get(path);
+        if(prior!==undefined) return prior;
+        this.pendingAudio++;
+        try {
+          const clip=decodeAudio(await this.load(path),path);
+          this.decoded.set(path,clip);
+          return clip;
+        } finally { this.pendingAudio--; }
+      }
+      async waitAudio():Promise<void>{
+        while(this.pendingAudio) await new Promise<void>((resolve)=>{setTimeout(resolve,0);});
+      }
+  ` : "";
+  const imports='import {decodeModel} from "./gen/bindings.js";\n'+
+    (audio ? 'import {AudioBuffer,decodeAudio} from "player-audio";\n' : "");
+  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string):Promise<T>{return decodeModel(await this.load(path)) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   // Reuse core's portable transform history. The linked player has no JS
@@ -603,6 +734,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const rapier = readFileSync(new URL("physics.c", import.meta.url),"utf8")
     .match(/strcmp\(tn_physics_version\(\), "([^"]+)"/u)?.[1];
   if (!rapier) throw new Error("TN_PLAYER_REPLAY missing native Rapier version");
+  const camera = parse(join(packages,"core/src/game-validate.ts"));
+  const configTypes = parse(join(packages,"core/src/game.ts"));
   const core = join(out, "kit-runtime.ts");
   writeFileSync(
     core,
@@ -610,10 +743,15 @@ export function nativeKit(out, entry, packages, lifecycle) {
       parse(join(packages, "core/src/playtest.ts")).statements.find((s) =>
         s.declarationList?.declarations[0].name.text === "PLAYTEST_RUNNER_EXPECTED_GLOBAL").getText(),
       version,
+      ...configTypes.statements.filter(s=>["IPerspectiveCameraConfig","IOrthogonalCameraConfig","CameraConfig"].includes(s.name?.text)).map(s=>s.getText()),
+      ...camera.statements.filter(s=>["positiveCameraValue","validateCameraConfig","createCamera"].includes(s.name?.text)).map(s=>s.getText()),
+      audio?'export {AudioBus} from "player-audio"; import {playerAudioClose,playerAudioPaused} from "player-audio";':"",
       `const PLAYER_RAPIER = ${JSON.stringify(rapier)};`,
       ...wire.statements.filter(s=>["IReplayRecording","IReplayRecordingSample","ReplayPointer"].includes(s.name?.text)).map(s=>s.getText()),
       ...replay.statements.filter(s=>["Pointer","sameKeys","samePointer","IReplayOptions"].includes(s.name?.text)).map(s=>s.getText()),
       readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8")
+      .replace("this.paused = true;", audio?"this.paused = true; playerAudioPaused(true);":"this.paused = true;")
+      .replace("this.paused = false;", audio?"this.paused = false; playerAudioPaused(false);":"this.paused = false;")
       .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
       .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")
       .replace("game.physics?.physics", physics ? "game.physics.physics" : "undefined")
@@ -635,16 +773,19 @@ export function nativeKit(out, entry, packages, lifecycle) {
           "class Scene { static readonly initialState: GameState | undefined = undefined;",
         ),
       ...loop.statements
-        .filter((s) => ["enterScene", "runGame"].includes(s.name?.text))
+        .filter((s) => ["enterScene", "runGame", "playerPresent"].includes(s.name?.text))
         .map((s) => s.getText()
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
+          // Startup audio callbacks must run before a short headless loop can tear the scene down.
+          .replace("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
+          .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
           .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame);","tslUpdateReferences(ctx.camera,ctx.scene,frame,ctx.renderer.quadRenderer);")
           .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")
           // Headless frames land on the solved tick, with no fractional remainder.
           .replace("let pixels = render(ctx.scene, ctx.camera);",
-          "let pixels = ctx.interpolation.render(1, () => ctx.renderer.draw(ctx.scene, ctx.camera, render));")),
+          "let pixels = ctx.interpolation.render(ctx.alpha, () => ctx.renderer.draw(ctx.scene, ctx.camera, render));")),
     ].join("\n"),
   );
-  return { game: join(dest, "game.ts"), core, context };
+  return { game: join(dest, "game.ts"), core, context, storage, spells, audio };
 }

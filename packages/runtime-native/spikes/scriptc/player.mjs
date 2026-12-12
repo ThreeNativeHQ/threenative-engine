@@ -1,6 +1,9 @@
+import { stageEdges } from "./edges.mjs";
+import {stageScreen} from "./screen.mjs";
 import {stageParticles} from "./particles.mjs";
 import {stageFilmic} from "./filmic.mjs";
 import {stageBloom} from "./bloom.mjs";
+import {stageSpells} from "./spells.mjs";
 import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
 import {stageWorld} from "./world.mjs";
@@ -13,13 +16,14 @@ import {buildPhysics,physicsEntry} from "./physics.mjs";
 import {buildRenderer} from "./render.mjs";
 
 // Keep the renderer implementation out of the player when importing its public option types.
-function coreEntry(out,packages,typed) {
+function coreEntry(out,packages,typed,spells) {
  if(process.platform!=="linux") throw new Error("Scriptw player requires the Linux headless host");
  const source=(name)=> {
   const path=join(packages,"core/src",`${name}.ts`);
   return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
  };
  stagePose(out,source);
+ if(spells) stageSpells(out,source);
  // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
  writeFileSync(join(out,"entity-snapshot.ts"),source("entity-snapshot").map(s=>s.getText()).join("\n")
    .replace(/result\[name\] = \{[\s\S]*?\};/,`const copy: Record<string,unknown> = {};
@@ -49,13 +53,19 @@ function coreEntry(out,packages,typed) {
  const ctor=spring.members.find(ts.isConstructorDeclaration);
  const branch=ctor.body.statements.find(s=>s.elseStatement);
  writeFileSync(join(out,"spring-arm.ts"),[
-  'import {Vector3} from "three";',
+  'import {MathUtils,PerspectiveCamera,Vector3} from "three";',
   'import {reportMarkerOnce} from "player-report";',
   arm.find(s=>s.name?.text==="SpringArmProbe").getText(),
   ...arm.filter(ts.isVariableStatement).filter(s=>["SPRING_ARM_MARKER","DEFAULT_MARGIN"].includes(s.declarationList.declarations[0].name.text)).map(s=>s.getText()),
   'interface ISpringArm3DOptions { readonly probe?: SpringArmProbe;',
   ...optionsArm.members.filter(m=>["margin","minLength","collision"].includes(m.name.text)).map(m=>m.getText()),'}',
   spring.getText().replace(branch.getText(),branch.thenStatement.getText()),
+  ...arm.slice(arm.findIndex(s=>s.name?.text==="IFollowOffset")).map(s=>s.getText()),
+ ].join("\n"));
+ const bake=source("bake");
+ writeFileSync(join(out,"loft.ts"),[
+  'import {BufferAttribute,BufferGeometry} from "three";',
+  ...bake.filter(s=>["ILoftSection","ILoftSectionOptions","LOFT_SEGMENTS","LOFT_SHARPNESS","loftPoint","loftSections"].includes(s.name?.text ?? s.declarationList?.declarations[0].name.text)).map(s=>s.getText()),
  ].join("\n"));
  // The static player has no streamed mesh recycling or baked LOD loader. Keep
  // core's capacity policy, placement validation, instance writes and bounds.
@@ -134,24 +144,26 @@ function coreEntry(out,packages,typed) {
    .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
   `interface IMergePart { geometry:BufferGeometry; matrix:Matrix4 }
-  declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number):number;
+  declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
   export function mergeGeometries(parts:readonly BufferGeometry[],useGroups=false):BufferGeometry {
     if(!parts.length)throw new Error("TN_NATIVE_MERGE_EMPTY");
     const first=parts[0]!;
     const indexed=first.index!==null;
     const normal=first.hasAttribute("normal");
     const uv=first.hasAttribute("uv");
+    const color=first.hasAttribute("color");
     const ids=new Float64Array(parts.length);
     const result=new BufferGeometry();
     let offset=0;
     for(let i=0;i<parts.length;i++){
       const part=parts[i]!;
       if((part.index!==null)!==indexed||part.hasAttribute("normal")!==normal||part.hasAttribute("uv")!==uv||
-         !part.hasAttribute("position")||Object.keys(part.attributes).length!==1+Number(normal)+Number(uv)||
+         part.hasAttribute("color")!==color||!part.hasAttribute("position")||
+         Object.keys(part.attributes).length!==1+Number(normal)+Number(uv)+Number(color)||
          Object.keys(part.morphAttributes).length>0)throw new Error("TN_NATIVE_MERGE_ATTRIBUTES "+i);
       ids[i]=part.handle.id;
     }
-    if(!playerMerge(result.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0))
+    if(!playerMerge(result.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0,color?1:0))
       throw new Error("TN_NATIVE_MERGE_FAILED");
     if(useGroups)for(let i=0;i<parts.length;i++){
       const part=parts[i]!;
@@ -165,6 +177,7 @@ function coreEntry(out,packages,typed) {
     const indexed=parts.every(part=>part.geometry.index!==null);
     const normal=options.preserve.includes("normal");
     const uv=options.preserve.includes("uv");
+    const color=options.preserve.includes("color");
     const out=new BufferGeometry();
     const temp:BufferGeometry[]=[];
     const ids=new Float64Array(parts.length);
@@ -172,13 +185,14 @@ function coreEntry(out,packages,typed) {
       for(let i=0;i<parts.length;i++){
         const part=parts[i]!;
         const source=part.geometry;
+        if(color && !source.hasAttribute("color")) throw new Error(options.label+" missing color");
         if(uv && !source.hasAttribute("uv")) throw new Error(options.label+" missing uv");
         const placed=!indexed && source.index!==null ? source.toNonIndexed() : source.clone();
         temp.push(placed);
         placed.applyMatrix4(part.matrix);
         ids[i]=placed.handle.id;
       }
-      if(!playerMerge(out.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0))
+      if(!playerMerge(out.handle.id,new Uint8Array(ids.buffer),indexed?1:0,normal?1:0,uv?1:0,color?1:0))
         throw new Error("TN_NATIVE_MERGE_FAILED "+options.label);
       if(!normal)out.computeVertexNormals();
       return out;
@@ -190,6 +204,7 @@ function coreEntry(out,packages,typed) {
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
+   stageScreen(out,source);
    stageParticles(out,source);
    stageBloom(out,source);
    stageFilmic(out,source);
@@ -221,11 +236,11 @@ function coreEntry(out,packages,typed) {
      .replace("middleGrey: exposureSettings.key,", "get middleGrey(){return exposureSettings.key;},")
      .replace(' extends Node<"float">',"")
      .replace(/ {2}readonly #exposure:.*| {2}#rendererState:.*| {4}super\(.+| {4}this\.#exposure = exposure;| {4}this\.updateBeforeType = .*| {4}super\.dispose\(\);/g,"")
-     .replace('constructor(input: ColourTexture, exposure: Node<"float">)',"constructor(input: ColourTexture, side:number)")
-     .replace(/ {2}}\s+override setup[\s\S]*?super\.setup\(builder\);/,"this.resize(side);\n  }\n  gain(exposure:TslNode):TslNode {")
+     .replace('constructor(input: ColourTexture, exposure: Node<"float">)',"constructor(input: ColourTexture, side:number,height:number)")
+     .replace(/ {2}}\s+override setup[\s\S]*?super\.setup\(builder\);/,"this.resize(side,height);\n  }\n  gain(exposure:TslNode):TslNode {")
      .replace("this.#exposure.log2()","exposure.log2()")
      .replace("const weight = (dx ? fx : fx.oneMinus()).mul","const wx=dx ? fx : fx.oneMinus(); const weight = wx.mul")
-     .replace(/ {2}get gainNode[\s\S]*?renderer\.getDrawingBufferSize\(this\.#size\);/,"  private resize(side:number):void { this.#size.set(side,side);")
+     .replace(/ {2}get gainNode[\s\S]*?renderer\.getDrawingBufferSize\(this\.#size\);/,"  private resize(side:number,height:number):void { this.#size.set(side,height);")
      .replace(/ {4}this\.#rendererState \?\?=[\s\S]*?override dispose/,`  }\n  update(draw:(m:NodeMaterial,t:RenderTarget)=>void):void {\n${draws.join("\n")}\n  }\n  dispose`)
      .replace(/Node<"\w+">/g,"TslNode")
      .replace(/const inRange = logs[\s\S]*?;/,`const inRange = ${[..."xyzw"].map(c=>`logs.${c}.greaterThanEqual(LOG_MIN).and(logs.${c}.lessThanEqual(128))`).join(".and(")})));`));
@@ -275,7 +290,8 @@ function coreEntry(out,packages,typed) {
   'export * from "./pose.js";',
   'export { WaveField } from "./wave-field.js";',
   'export * from "player-instances";',
-  'export { SpringArm3D, type SpringArmProbe } from "player-arm";',
+  'export { SpringArm3D, type SpringArmProbe, FollowCamera3D } from "player-arm";',
+  'export * from "player-vehicle-mount";',
   source("debug").find(s=>s.name?.text==="envName").getText(),
   `declare function playerDebugFlag(key:Uint8Array):number;
   export function debugFlag(name:string):boolean {
@@ -293,12 +309,27 @@ function coreEntry(out,packages,typed) {
  return path;
 }
 
-export function playerEntry(out,sourceGame,ffi,frames){
+export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerRayDistance",symbol:"playerRayDistance",params:Array(8).fill("f64"),returns:"f64"});
- ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32"],returns:"f64"});
+ ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
+ if (hud) {
+   if (!kit.context) throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
+   hud(out,resolve(sourceGame));
+   ffi.functions.push({name:"playerHud",symbol:"playerHud",params:["bytes"],returns:"u32"});
+   ffi.functions.push({name:"playerHudClose",symbol:"playerHudClose",params:[],returns:"void"});
+   const present="const presented = playerPresent();";
+   const staged=readFileSync(core,"utf8");
+   if(!staged.includes(present))throw new Error("Missing native presentation");
+   writeFileSync(core, `import {renderHud} from "./hud.js";
+declare function playerHud(batch:Uint8Array):number;
+declare function playerHudClose():void;
+const hudEncoder=new TextEncoder();
+`+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(present,`if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState()))))throw new Error("TN_SCRIPTW_HUD_POST");
+    ${present}`));
+ }
  const game=kit.game;
  // Three's Matrix4.setPosition accepts one Vector3 or three coordinates.
  // Generated Scriptw math implements both, but requires y/z on the vector arm.
@@ -314,7 +345,7 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
 `);
  const addons=join(packages,"three-native/src/addons");
  const paths={
-  "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame)],
+  "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame,kit.spells)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
   "@threenative/core/world":[join(out,"world.ts")],
   "player-lifecycle":[core],
@@ -325,7 +356,10 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "player-path":[join(packages,"core/src/path-follow.ts")],
   "player-shake":[join(packages,"core/src/camera-shake.ts")],
   "player-instances":[join(out,"instances.ts")],
+  "player-edges":[stageEdges(out)],
   "player-arm":[join(out,"spring-arm.ts")],
+  "player-vehicle-mount":[join(packages,"core/src/vehicle-mount.ts")],
+  "@threenative/core/bake":[join(out,"loft.ts")],
   "player-report":[join(packages,"core/src/report-once.ts")],
   "player-entities":[join(out,"entity-snapshot.ts")],
   "player-loop":[join(out,"loop.ts")],
@@ -338,7 +372,20 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "three/addons/geometries/DecalGeometry.js":[join(addons,"decal-geometry.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
  };
- for(const lib of [buildHost(out),buildPhysics(out),buildRenderer(out)]){
+ if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
+ if(kit.spells) paths["@threenative/core/spells"]=[join(out,"spells/index.ts")];
+ if(kit.storage) {
+  const backend=join(packages,"backend/src");
+  const select=(name,keys)=>ts.createSourceFile(name,readFileSync(join(backend,name+".ts"),"utf8"),ts.ScriptTarget.Latest,true)
+    .statements.filter(s=>keys.includes(s.name?.text ?? s.declarationList?.declarations[0].name.text)).map(s=>s.getText());
+  writeFileSync(join(out,"cache.ts"),[
+    ...select("protocol",["NAME_RE","isValidName","isRecord"]),
+    ...select("cache",["NAMESPACE","ICachedValue","IStorageContext","item","putItem"])
+  ].join("\n").replace("Storage | null",'typeof import("@threenative/backend").localStorage | null'));
+  paths["@threenative/backend"]=[join(packages,"runtime-native/spikes/scriptc/backend.ts")];
+  paths["player-cache"]=[join(out,"cache.ts")];
+ }
+ for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,Boolean(hud),kit.audio)]){
   ffi.ffi_format=lib.ffi_format??ffi.ffi_format;
   ffi.functions.push(...lib.functions);
   ffi.libraries.splice(1,0,...lib.libraries);

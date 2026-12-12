@@ -94,6 +94,12 @@ export function buildPhysics(out) {
         "i32",
         "tn_physics_set_body_linear_velocity",
       ),
+      fn(
+        "physicsForce",
+        ["pointer", "u32", "f32", "f32", "f32"],
+        "i32",
+        "tn_physics_apply_body_force",
+      ),
       fn("physicsRemove", ["pointer", "u32"], "bool", "tn_physics_remove_body"),
       fn("physicsAreas", ["pointer", "mutable-bytes"], "i32"),
       fn("physicsDrain", ["pointer", "mutable-bytes"], "i32"),
@@ -138,7 +144,6 @@ export function physicsEntry(out) {
     "#interpolate",
     "buoyancy",
     "applyImpulse",
-    "applyForce",
     "applyForceAtPoint",
     "position",
   ];
@@ -212,8 +217,9 @@ export function physicsEntry(out) {
   const shape = select(
     "CollisionShape3D",
     ["finitePositive", "CollisionShape3D"],
-    ["#backendRaw", "raw", "bindRaw", "heightfield", "setSensor", "fromMesh"],
+    ["#backendRaw", "raw", "bindRaw", "setSensor", "fromMesh"],
   )
+    .replace("shape: { ncols: columns - 1, nrows: rows - 1, scale },", "")
     .replace('applyRaw(this.#backendRaw, "setCollisionGroups", groups);', "")
     .replace(
       /\}$/,

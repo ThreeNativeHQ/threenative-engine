@@ -1,3 +1,10 @@
+#include "engine/renderer/presentation.h"
+#include <SDL3/SDL.h>
+#include "mystral/platform/input.h"
+#include "mystral/platform/window.h"
+#ifdef TN_SCRIPTW_HUD
+#include "mystral/platform/ui_overlay.h"
+#endif
 // The in-process player resolves handles just as the V8 and Wasm hosts do.
 // The generated scriptw module sees only its numeric object IDs.
 #include "engine/abi/abi_internal.h"
@@ -9,6 +16,7 @@
 #include "mystral/webgpu/context.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -19,7 +27,19 @@ extern "C" tn_handle_t bind_handle(double id);
 
 using namespace tn::engine;
 
-extern "C" uint32_t playerSurfaceSize() { return 128; }
+// The two qualification surfaces are fixed for the lifetime of the player.
+extern "C" uint32_t playerSurfaceSize() {
+    const char* mode = std::getenv("TN_SCRIPTW_WINDOW");
+    if (!mode) return 128;
+    if (!std::strcmp(mode, "1920x1080")) return 1920;
+    if (!std::strcmp(mode, "1280x720")) return 1280;
+    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects 1920x1080 or 1280x720\n");
+    std::exit(2);
+}
+extern "C" uint32_t playerSurfaceHeight() {
+    const auto width = playerSurfaceSize();
+    return width == 128 ? width : width * 9 / 16;
+}
 
 extern "C" uint32_t playerDecodeImage(double textureId, const uint8_t* bytes, size_t size) try {
     auto* object = tn::abi::objectOf(bind_handle(textureId));
@@ -72,17 +92,59 @@ extern "C" double playerModelClip(uint32_t index) try {
     return -1;
 }
 
-static mystral::webgpu::Context& playerDevice() {
-    // Register destruction after Dawn loads Vulkan so the device dies before the driver.
-    static auto context = [] {
-        auto device = std::make_unique<mystral::webgpu::Context>();
-        if (!device->initializeHeadless())
-            throw std::runtime_error("headless initialization failed");
-        return device;
-    }();
-    return *context;
-}
+struct Desktop {
+    SDL_Window* window = nullptr;
+    bool hudActive = false;
+    std::unique_ptr<mystral::webgpu::Context> device = std::make_unique<mystral::webgpu::Context>();
+    std::unique_ptr<Presenter> presenter;
+    ~Desktop() {
+        presenter.reset();
+        device.reset();
+        if (window) {
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+        }
+    }
+    void open() {
+        if (!std::getenv("TN_SCRIPTW_WINDOW")) {
+#ifdef TN_SCRIPTW_HUD
+            throw std::runtime_error("TN_SCRIPTW_HUD requires a window");
+#endif
+            if (!device->initializeHeadless()) throw std::runtime_error("headless initialization failed");
+            return;
+        }
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
+        const auto size = playerSurfaceSize();
+        window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), SDL_WINDOW_VULKAN);
+        if (!window) throw std::runtime_error(SDL_GetError());
+        auto properties = SDL_GetWindowProperties(window);
+        auto display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+        auto id = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+        if (!display || !id || !device->initialize() ||
+            !device->createSurfaceWithDisplay(display, reinterpret_cast<void*>(static_cast<uintptr_t>(id)),
+                                              mystral::webgpu::Context::PLATFORM_XLIB) ||
+            !device->configureSurface(size, playerSurfaceHeight(), true))
+            throw std::runtime_error("TN_SCRIPTW_SURFACE");
+        presenter = std::make_unique<Presenter>(*device);
+#ifdef TN_SCRIPTW_HUD
+        mystral::platform::setUiOverlayWindow(window);
+        const char* dir = std::getenv("TN_SCRIPTW_UI");
+        if (!dir || !mystral::platform::attachDesktopCssUi(dir))
+            throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+#endif
+    }
+};
 
+static Desktop& desktop() {
+    static auto state = [] {
+        auto app = std::make_unique<Desktop>();
+        app->open();
+        return app;
+    }();
+    return *state;
+}
+static mystral::webgpu::Context& playerDevice() { return *desktop().device; }
 extern "C" uint32_t playerAdapter() try {
     WGPUAdapterInfo info = {};
     if (wgpuAdapterGetInfo(playerDevice().getAdapter(), &info) != WGPUStatus_Success) return 0;
@@ -186,13 +248,22 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
 
     const uint32_t size = playerSurfaceSize();
     auto& [owner, events, renderer, database] = playerRenderer();
-    renderer.setSize(size, size);
+    renderer.setSize(size, playerSurfaceHeight());
     if (target) {
-        const auto refused =
-            renderToTarget(renderer, *target, *static_cast<Object3D*>(scene->ptr.get()),
-                           *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1}, database.shadowMapEnabled);
-        if (!refused.empty())
-            throw std::runtime_error(refused.front());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;) {
+            const auto refused =
+                renderToTarget(renderer, *target, *static_cast<Object3D*>(scene->ptr.get()),
+                               *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1}, database.shadowMapEnabled);
+            if (!refused.empty()) throw std::runtime_error(refused.front());
+            if (!renderTargetEnvironmentPending(*target)) break;
+            // Target renderers batch submits until presentation. This bake waits on its own serial.
+            renderer.gpu().flushSubmits();
+            renderer.poll();
+            events.drain();
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error("target environment bake timed out");
+        }
         return 1;
     }
     if (warmup) {
@@ -217,8 +288,9 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         !renderer.lastFrame().draws)
         return 0;
 
-    const auto pixels = readPixels(nullptr, 0, 0, size, size);
-    if (pixels.size() != size * size * 4)
+    if (desktop().presenter) return 1;
+    const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
+    if (pixels.size() != size * playerSurfaceHeight() * 4)
         return 0;
     // A clear-only frame has a checksum too. Require visible variation for this first-tick probe.
     bool varied = false;
@@ -328,5 +400,74 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     return drawn;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());
+    return 0;
+}
+
+#ifdef TN_SCRIPTW_HUD
+// The CSS document is thread-local. Release it before C++ static destruction.
+extern "C" void playerHudClose() {
+    mystral::platform::detachDesktopUiOverlay();
+    mystral::platform::setUiOverlayWindow(nullptr);
+}
+
+extern "C" uint32_t playerHud(const uint8_t* bytes, size_t length) try {
+    if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
+    if (!mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length))) return 0;
+    desktop().hudActive = true;
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_HUD: %s\n", error.what());
+    return 0;
+}
+#endif
+
+void mystral::platform::getWindowSize(int* width, int* height) {
+    *width = playerSurfaceSize();
+    *height = playerSurfaceHeight();
+}
+
+extern "C" int32_t playerLiveKeys(uint8_t* out, size_t capacity) try {
+    if (std::getenv("TN_PLAYER_KEYS") || !std::getenv("TN_SCRIPTW_WINDOW")) return 0;
+    int count = 0;
+    const bool* held = SDL_GetKeyboardState(&count);
+    size_t used = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!held[i]) continue;
+        auto code = mystral::platform::sdlKeyToDOMCode(0, i);
+        if (code == "Unidentified") continue;
+        if (used + code.size() + 1 > capacity) return -1;
+        if (used) out[used++] = ',';
+        std::memcpy(out + used, code.data(), code.size());
+        used += code.size();
+    }
+    return static_cast<int32_t>(used);
+} catch (...) {
+    return -1;
+}
+
+extern "C" uint32_t playerPresent() try {
+    auto& app = desktop();
+    if (!app.presenter) return 1;
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) if (event.type == SDL_EVENT_QUIT) return 3;
+    Presenter::Frame frame;
+#ifdef TN_SCRIPTW_HUD
+    if (app.hudActive) {
+        mystral::platform::pumpUiOverlay();
+        mystral::platform::UiOverlayFrame ui;
+        if (!mystral::platform::uiOverlayFrame(ui)) return 0;
+        playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+    }
+#endif
+    if (!app.presenter->begin(frame)) return 0;
+    playerRenderer().renderer.blitTo(app.device->getQueue(), frame.color,
+        static_cast<WGPUTextureFormat>(app.device->getPreferredFormat()));
+    if (!app.presenter->present()) return 0;
+    static bool first = true;
+    if (first) std::printf("TN_SCRIPTW_PRESENT %ux%u\n", frame.width, frame.height);
+    first = false;
+    return 2;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_PRESENT_FAILED: %s\n", error.what());
     return 0;
 }

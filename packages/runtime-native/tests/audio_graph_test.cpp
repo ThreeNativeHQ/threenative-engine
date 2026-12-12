@@ -63,6 +63,28 @@ int main() {
 
     AudioContext context;
 
+    // A loop at fractional speed keeps both phase and interpolation through a live rate change.
+    {
+        auto samples = constantBuffer(context);
+        for (int i = 0; i < 4; ++i) samples->getChannelData(0)[i] = 0.2f * i;
+        auto loop = context.createBufferSource();
+        loop->setBuffer(samples);
+        loop->setLoop(true);
+        loop->setPlaybackRate(0.5);
+        loop->start();
+        float output[14] = {};
+        loop->process(output, 3, 2);
+        loop->setPlaybackRate(1.75);
+        loop->process(output + 6, 4, 2);
+        const float expected[] = {0, 0.1f, 0.2f, 0.3f, 0.45f, 0.2f, 0.55f};
+        for (int i = 0; i < 7; ++i) {
+            if (!closeTo(output[2 * i], expected[i]) || !closeTo(output[2 * i + 1], expected[i])) {
+                std::cerr << "audio rate or loop phase lost at frame " << i << '\n';
+                return 1;
+            }
+        }
+    }
+
     mystral::audio::AudioParam ramp(0.0f);
     ramp.setValueAtTime(0.0f, 0.0);
     ramp.linearRampToValueAtTime(1.0f, 1.0);

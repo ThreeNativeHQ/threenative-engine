@@ -178,6 +178,7 @@ export class IPhysicsContext {
     else if (s.kind === "sphere") kind = 1;
     else if (s.kind === "capsule") kind = 2;
     else if (s.kind === "trimesh") kind = 3;
+    else if (s.kind === "heightfield") kind = 4;
     const type = o.type === "dynamic" ? 0 : o.type === "fixed" ? 1 : o.type === "kinematic" ? 2 : 3;
     const id = this.directSpaceState.createBody(
       type,
@@ -185,17 +186,17 @@ export class IPhysicsContext {
       o.position.x,
       o.position.y,
       o.position.z,
-      s.x,
-      s.y,
-      s.z,
+      s.scale?.x ?? s.x,
+      s.scale?.y ?? s.y,
+      s.scale?.z ?? s.z,
       o.mass,
       o.rotation,
       s.collisionLayer,
       s.collisionMask,
       o.continuousCollision ?? false,
       o.sensor,
-      s.vertices,
-      s.indices,
+      kind === 4 ? s.heights : s.vertices,
+      kind === 4 ? new Uint32Array([s.rows ?? 0, s.columns ?? 0]) : s.indices,
     );
     if (o.entity !== undefined) this.directSpaceState.entities.set(id, o.entity);
     const body: IBody = { id };
@@ -239,6 +240,9 @@ export class IPhysicsContext {
   }
   readBodyLinearVelocity(id: number): IVector {
     return this.directSpaceState.readBodyLinearVelocity(id);
+  }
+  applyBodyForce(id: number, v: IVector): void {
+    this.directSpaceState.applyBodyForce(id, v);
   }
   setBodyLinearVelocity(id: number, v: IVector): void {
     this.directSpaceState.setBodyLinearVelocity(id, v);

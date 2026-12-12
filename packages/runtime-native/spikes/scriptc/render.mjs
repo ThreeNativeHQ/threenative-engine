@@ -6,14 +6,17 @@ import { fileURLToPath } from "node:url";
 
 const runtime = fileURLToPath(new URL("../../", import.meta.url));
 
-export function buildRenderer(out) {
+export function buildRenderer(out, hud=false, audio=false) {
   const libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
   const root = join(runtime, "third_party/dawn");
+  const sdl = join(runtime,"third_party/sdl3");
+  const version = readdirSync(sdl).filter(name=>name.startsWith("SDL3-"));
+  if (version.length !== 1) throw new Error("Expected the pinned Linux SDL dependency");
   const dawn = readdirSync(root).filter((name) => /^Dawn-.*-ubuntu-.*-Release$/.test(name));
   if (dawn.length !== 1) throw new Error("Expected the pinned Linux Dawn dependency");
   const object = join(out, "render.o");
-  const glue = join(out, "librender.a");
-  execFileSync("clang++", [
+  const glue = join(out, hud ? "librender-ui.a" : "librender.a");
+  const flags = [
     "-std=c++20",
     "-DNDEBUG",
     "-DMYSTRAL_WEBGPU_DAWN",
@@ -24,14 +27,45 @@ export function buildRenderer(out) {
     join(runtime, "include"),
     "-isystem",
     join(root, dawn[0], "include"),
+    "-isystem", join(sdl,version[0],"include"),
     "-c",
-    join(runtime, "src/engine/player/scriptw_render.cpp"),
-    "-o",
-    object,
-  ]);
-  execFileSync("ar", ["rcs", glue, object]);
+  ];
+  const input = join(out,"input.o");
+  execFileSync("clang++",[...flags,join(runtime,"src/platform/input.cpp"),"-o",input]);
+  const objects = [object,input];
+  const extra = [];
+  const sound=[];
+  if(audio){
+    for(const source of ["src/audio/audio_context.cpp","spikes/scriptc/audio.cpp","src/audio/vorbis_impl.c"]){
+      const object=join(out,source.split("/").at(-1)+".o");
+      if(source.endsWith(".cpp"))execFileSync("clang++",[...flags,join(runtime,source),"-o",object]);
+      else execFileSync("clang",["-O2","-I",join(runtime,"third_party/stb"),"-c",join(runtime,source),"-o",object]);
+      objects.push(object);
+    }
+    const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
+    fn("playerAudioDecode",["bytes"],"u32");
+    fn("playerAudioBus",[],"u32");
+    fn("playerAudioPlay",["u32","u32","bool","f64","f64"],"u32");
+    fn("playerAudioLevel",["u32","f64","f64"]);
+    fn("playerAudioGain",["u32","f64"]);
+    fn("playerAudioRate",["u32","f64"]);
+    fn("playerAudioDispose",["u32"]);
+    fn("playerAudioPaused",["bool"]);
+    fn("playerAudioClose",[]);
+  }
+  if (hud) {
+    flags.push("-DTN_SCRIPTW_HUD", "-DTN_ENABLE_CSS_UI=1");
+    const overlay = join(out,"overlay.o");
+    execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
+    objects.push(overlay);
+    extra.push(join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a"));
+  }
+  execFileSync("clang++", [...flags,join(runtime,"src/engine/player/scriptw_render.cpp"),"-o",object]);
+  execFileSync("ar", ["rcs", glue, ...objects]);
   return {
     functions: [
+      ...sound,
+      { name:"playerLiveKeys",symbol:"playerLiveKeys",params:["mutable-bytes"],returns:"i32" },
       { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
       {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes"],returns:"f64"},
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
@@ -43,11 +77,13 @@ export function buildRenderer(out) {
       { name: "playerAdapter", symbol: "playerAdapter", params: [], returns: "u32" },
       { name: "playerShadows", symbol: "playerShadows", params: ["u32", "u32"], returns: "u32" },
       { name: "playerCompile", symbol: "playerCompile", params: ["f64", "f64"], returns: "u32" },
+      { name: "playerSurfaceHeight", symbol: "playerSurfaceHeight", params: [], returns: "u32" },
+      { name: "playerPresent", symbol: "playerPresent", params: [], returns: "u32" },
       { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
     ],
     libraries: [
-      glue,
+      glue, ...extra,
       ...[
         "engine_renderer",
         "host_services",

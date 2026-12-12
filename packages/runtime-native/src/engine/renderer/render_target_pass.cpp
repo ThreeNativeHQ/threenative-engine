@@ -105,6 +105,10 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
 
 }  // namespace
 
+bool renderTargetEnvironmentPending(const RenderTarget& target) {
+    return target.gpu && static_cast<const TargetGpu*>(target.gpu.get())->renderer->environmentPending();
+}
+
 std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Object3D& root, Camera& camera,
                                         std::array<double, 4> clear, bool shadowMap, bool deferred, bool primary,
                                         bool autoClear, uint32_t layer) {

@@ -44,6 +44,7 @@ import {
   min,
   pipelineOutput,
   postTexture,
+  smoothstep,
   bloom as stockBloom,
   texture,
   textureLoad,
@@ -73,6 +74,13 @@ import { nativeFilmic } from "./filmic.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
 import { GPUParticles3D } from "./particles.js";
+import {
+  REFLECTION_CUTOFF,
+  REFLECTION_FADE,
+  chainSettings,
+  gather,
+  reflections,
+} from "./screen.js";
 export { GPUParticles3D };
 import { LocalExposureNode } from "./local.js";
 export type { IThreeNativeConfig } from "player-config";
@@ -100,7 +108,7 @@ class Replay {
     this.seed = seed;
     this.rapier = physics ? PLAYER_RAPIER : null;
     const size = playerSurfaceSize();
-    this.previousPointer = [0, 0, 0, size, size];
+    this.previousPointer = [0, 0, 0, size, playerSurfaceHeight()];
     this.previousKeys = [];
     this.samples = [];
     this.ticks = 0;
@@ -153,7 +161,8 @@ interface IConfig {
   step?: number;
   autoBatch?: boolean;
   render?: IThreeNativeConfig["renderer"];
-  camera?: { projection: "perspective"; fov: number; near: number; far: number };
+  camera?: CameraConfig;
+  stateFlushMs?: number;
   display?: IThreeNativeConfig["display"];
   renderer?: IThreeNativeConfig["renderer"];
 }
@@ -184,14 +193,15 @@ class State {
 }
 class IntentChannel {
   readonly connected = false;
-  private listeners: ((name: string) => void)[] = [];
-  onIntent(listener: (name: string) => void): void {
+  private listeners: ((name: string, payload?: unknown) => void)[] = [];
+  onIntent(listener: (name: string, payload?: unknown) => void): void {
     this.listeners.push(listener);
   }
-  send(name: string): void {
-    for (const listener of this.listeners) listener(name);
+  send(name: string, payload?: unknown): void {
+    for (const listener of this.listeners) listener(name, payload);
   }
 }
+export type { IRawInputPointerEdge } from "player-context";
 export type InputMap = BaseContext["input"];
 class Game {
   readonly random: () => number;
@@ -224,6 +234,7 @@ class Game {
     this.ctx?.entities.clear();
     this.ctx?.interpolation.clear();
   }
+  private lastFlush = Number.NEGATIVE_INFINITY;
   finishFrame(): void {
     if (this.ctx) {
       for (const emitter of [...this.ctx.particles]) {
@@ -234,7 +245,11 @@ class Game {
       }
     }
     this.ctx?.renderer.syncShadows();
-    this.state.flush();
+    const now = this.ctx?.frameTime ?? 0;
+    if (now - this.lastFlush >= (this.config.stateFlushMs ?? 0)) {
+      this.state.flush();
+      this.lastFlush = now;
+    }
     if (this.probe) for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
@@ -274,9 +289,10 @@ declare function playerRayDistance(
   target: number,
 ): number;
 declare function playerSurfaceSize(): number;
-function headlessViewport(ctx: BaseContext) {
+declare function playerSurfaceHeight(): number;
+function playerViewport(ctx: BaseContext) {
   const width = playerSurfaceSize();
-  const height = width;
+  const height = playerSurfaceHeight();
   const size = { width, height, aspect: width / height };
   const safeArea = { width, height, x: 0, y: 0 };
   return {
@@ -285,10 +301,20 @@ function headlessViewport(ctx: BaseContext) {
     resize: () => {
       const edge = playerSurfaceSize();
       size.width = safeArea.width = edge;
-      size.height = safeArea.height = edge;
+      size.height = safeArea.height = playerSurfaceHeight();
       size.aspect = size.width / size.height;
-      ctx.camera.aspect = size.aspect;
-      ctx.camera.updateProjectionMatrix();
+      const camera = ctx.camera;
+      if (camera instanceof PerspectiveCamera) {
+        camera.aspect = size.aspect;
+        camera.updateProjectionMatrix();
+      } else if (camera instanceof OrthographicCamera) {
+        const half = (camera.top - camera.bottom) / 2;
+        camera.left = -half * size.aspect;
+        camera.right = half * size.aspect;
+        camera.top = half;
+        camera.bottom = -half;
+        camera.updateProjectionMatrix();
+      }
     },
   };
 }
@@ -328,11 +354,11 @@ export class WorldEnvironment {
     const stock = bloom && !(o.unrealBloomEnabled ?? preset.unrealBloomEnabled);
     const vignette = o.vignetteAmount ?? preset.vignetteAmount ?? 0;
     if (!Number.isFinite(vignette)) throw new Error("Invalid vignette");
+    const gi =
+      o.ssgiEnabled ?? (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather";
+    const reflection = o.ssrEnabled ?? preset.ssrEnabled ?? true;
     if (
-      // A scene installs its own irradiance field. Only the screen probe tier schedules a post gather.
-      (o.ssgiEnabled ??
-        (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather") ||
-      (o.ssrEnabled ?? preset.ssrEnabled ?? true) ||
+      (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined)) ||
       o.godraysEnabled ||
       o.sharpenEnabled ||
       o.motionBlurEnabled ||
@@ -364,6 +390,8 @@ export class WorldEnvironment {
     if (auto) stages.push("autoExposure");
     if (local) stages.push("localExposure");
     if (contact) stages.push("ambientOcclusion");
+    if (gi) stages.push("ssgi");
+    if (reflection) stages.push("ssr");
     if (bloom) stages.push("bloom");
     if (vignette > 0) stages.push("vignette");
     const meter =
@@ -376,8 +404,8 @@ export class WorldEnvironment {
             auto,
             bloom && !stock,
             vignette,
-            contact || stock
-              ? new ContactPass(_scene, _camera, o, preset, contact, stock)
+            contact || stock || gi || reflection
+              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection)
               : undefined,
           )
         : undefined;
@@ -441,7 +469,7 @@ declare function playerDrawPost(
 // The meter needs unoccluded HDR. Render the scene with its depth, normals and
 // emission in the native post graph after the meter has resolved the frame's gain.
 class ContactPass {
-  readonly output = new RenderTarget(playerSurfaceSize(), playerSurfaceSize(), {
+  readonly output = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
     type: HalfFloatType,
     depthBuffer: false,
   });
@@ -454,10 +482,12 @@ class ContactPass {
   constructor(
     private readonly root: World,
     private readonly camera: Camera,
-    o: IWorldEnvironmentOptions,
+    private readonly o: IWorldEnvironmentOptions,
     preset: IWorldEnvironmentOptions,
     enabled: boolean,
     stock: boolean,
+    private readonly gi: boolean,
+    private readonly reflection: boolean,
   ) {
     this.samples = o.samples ?? preset.samples ?? 0;
     this.indirect = o.gtaoIndirectOnly ?? preset.gtaoIndirectOnly ?? true;
@@ -504,11 +534,17 @@ class ContactPass {
       this.occlusion = filtered.r;
     } else this.occlusion = contact.r;
   }
-  private bounce(factor: TslNode): TslNode {
+  private surface() {
     // PassNode stores the 3-bit metalness level in the surface normal's alpha.
     const alpha = postTexture("normal").a;
     const metal = alpha.greaterThan(0.125).select(alpha.mul(0.5).floor().div(7), 0);
-    const base = min(postTexture("albedo").rgb.mul(metal.oneMinus()), this.cap);
+    const rough = alpha
+      .greaterThan(0.125)
+      .select(alpha.sub(alpha.mul(0.5).floor().mul(2)).sub(0.25).mul(2).clamp(0, 1), 1);
+    return { metal, rough };
+  }
+  private bounce(factor: TslNode): TslNode {
+    const base = min(postTexture("albedo").rgb.mul(this.surface().metal.oneMinus()), this.cap);
     const a = base.mul(AO_MULTIBOUNCE_FIT.a[0]).add(AO_MULTIBOUNCE_FIT.a[1]);
     const b = base.mul(AO_MULTIBOUNCE_FIT.b[0]).add(AO_MULTIBOUNCE_FIT.b[1]);
     const c = base.mul(AO_MULTIBOUNCE_FIT.c[0]).add(AO_MULTIBOUNCE_FIT.c[1]);
@@ -526,9 +562,87 @@ class ContactPass {
     const opaque = input.rgb.sub(translucent);
     return vec4(max(opaque.sub(indirect.mul(keeps.oneMinus())).add(translucent), lit.rgb), input.a);
   }
+  private reflections(input: TslNode): TslNode {
+    const base = convertToTexture(input);
+    const { metal, rough } = this.surface();
+    const camera = this.camera;
+    if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_SSR_CAMERA");
+    const tier = chainSettings(this.o.renderChainTier ?? "high");
+    const ray = reflections(
+      camera,
+      base,
+      postTexture("depth"),
+      postTexture("normal"),
+      metal,
+      rough,
+      this.o.ssrResolutionScale ?? 1,
+      this.o.ssrMaxDistance ?? 30,
+      this.o.ssrMaxSteps ?? tier.ssrMaxSteps,
+    );
+    const traced = smoothstep(
+      REFLECTION_CUTOFF - REFLECTION_FADE,
+      REFLECTION_CUTOFF,
+      rough,
+    ).oneMinus();
+    return base.add(ray.mul(traced));
+  }
+  private indirectLight(input: TslNode, gain: TslNode): TslNode {
+    const camera = this.camera;
+    if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_GI_CAMERA");
+    const o = this.o;
+    const base = convertToTexture(input);
+    const depth = postTexture("depth");
+    const normal = postTexture("normal");
+    const scale = o.ssgiResolutionScale ?? 0.5;
+    const gathered = gather(
+      camera,
+      base,
+      depth,
+      normal,
+      scale,
+      o.ssgiRadius ?? 4,
+      o.ssgiQuality ?? "medium",
+    );
+    const tier = chainSettings(o.renderChainTier ?? "high");
+    const passes = (o.denoiseEnabled ?? true) ? (o.giDenoisePasses ?? tier.denoiseIterations) : 0;
+    const filter = (node: TslNode, index: number, layout?: number): TslNode => {
+      const f = denoise(node, depth, normal, camera, layout);
+      effectParameter(f, "index", index);
+      effectParameter(f, "resolutionScale", scale);
+      effectParameter(f, "stage", 1);
+      return f;
+    };
+    let indirect = gathered;
+    let visibility = gathered.a.oneMinus().clamp(0, 1);
+    if (passes >= 2 && o.ssgiDenoiseRadius === undefined) {
+      for (let j = 0; j < passes; j++) indirect = filter(indirect, j, j === 0 ? 2 : 1);
+      visibility = indirect.a;
+    } else if (passes > 0) {
+      let aoNode = vec4(visibility, visibility, visibility, 1);
+      for (let j = 0; j < passes; j++) {
+        indirect = filter(indirect, j);
+        aoNode = filter(aoNode, j);
+      }
+      if (o.ssgiDenoiseRadius !== undefined)
+        effectParameter(indirect, "radius", o.ssgiDenoiseRadius);
+      visibility = aoNode.r;
+    }
+    const emitted = postTexture("emissive").rgb.add(postTexture("translucent").rgb).mul(gain);
+    let bounce = postTexture("albedo")
+      .rgb.mul(this.surface().metal.oneMinus())
+      .mul(indirect.rgb)
+      .mul(o.ssgiIntensity ?? 1);
+    const factor = this.occlusion;
+    if (factor) bounce = bounce.mul(this.indirect && this.cap > 0 ? this.bounce(factor) : factor);
+    return base
+      .mul(vec4(visibility, visibility, visibility, 1))
+      .add(vec4(bounce.add(emitted.mul(visibility.oneMinus())), 0));
+  }
   add(gain: TslNode, frameGain: TslNode): TslNode {
     const input = applyExposure(postTexture("scene"), frameGain);
-    const colour = this.occlusion ? this.composite(input, gain, frameGain, this.occlusion) : input;
+    let colour = this.occlusion ? this.composite(input, gain, frameGain, this.occlusion) : input;
+    if (this.gi) colour = this.indirectLight(colour, gain);
+    if (this.reflection) colour = this.reflections(colour);
     const stock = this.stock;
     // Auxiliary targets are allocated for effect inputs. Stock bloom already requests this resolve.
     const lit = stock
@@ -560,7 +674,9 @@ class ContactPass {
 // The headless surface and step are fixed. Build both history directions
 // once, so no draw samples its own output or needs a texture rebind.
 class ExposurePass {
-  readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceSize(), { type: FloatType });
+  readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
+    type: FloatType,
+  });
   readonly scene = new World();
   private readonly quad = new QuadMesh(new NodeMaterial());
   private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
@@ -596,8 +712,8 @@ class ExposurePass {
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
       throw new Error("Invalid exposure");
     const colour = texture(this.input.texture);
-    this.local = local ? new LocalExposureNode(colour, side) : undefined;
-    this.bloom = bloom ? new BloomPass(side) : undefined;
+    this.local = local ? new LocalExposureNode(colour, side, playerSurfaceHeight()) : undefined;
+    this.bloom = bloom ? new BloomPass(side, playerSurfaceHeight()) : undefined;
     const finish = (input: TslNode): TslNode =>
       vignette > 0 ? vec4(input.rgb.mul(vignetteMask(vignette)), input.a) : input;
     this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
@@ -621,9 +737,9 @@ class ExposurePass {
     this.history.push(exposureTarget(), exposureTarget());
     const gains: TslNode[] = [];
     let source = colour;
-    let size = vec2(side, side);
+    let size = vec2(side, playerSurfaceHeight());
     let first = true;
-    for (const [w, h] of exposureReductionSizes(side, side).slice(0, 2)) {
+    for (const [w, h] of exposureReductionSizes(side, playerSurfaceHeight()).slice(0, 2)) {
       const reduced = first
         ? reduceExposure(source, size, exposureMeter)
         : reduceExposure(source, size);
@@ -811,7 +927,12 @@ class KitContext extends BaseContext {
   }
   readonly random: () => number;
   readonly renderer = new KitRenderer(this.startup);
-  readonly viewport = headlessViewport(this);
+  readonly viewport = playerViewport(this);
+  get frameTime(): number {
+    return this.time * 1000;
+  }
+  // The native player draws the solved tick, with no fractional remainder.
+  readonly alpha = 1;
   readonly entities = new Registry();
   readonly interpolation: PhysicsInterpolation;
   interpolate(object: Object3D): () => void {
@@ -841,8 +962,8 @@ class KitContext extends BaseContext {
   readonly physics: IPhysicsContext | undefined;
   constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
     super(register);
-    const camera = game.config.camera;
-    if (camera) this.camera = new PerspectiveCamera(camera.fov, 1, camera.near, camera.far);
+    this.camera = createCamera(game.config.camera);
+    this.viewport.resize();
     this.random = game.random;
     this.physics = game.physics?.physics;
     this.interpolation = new PhysicsInterpolation(game.config.physicsInterpolation ?? true);

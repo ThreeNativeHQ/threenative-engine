@@ -6,7 +6,7 @@ import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
 const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
 const functions = "bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const methods = "cross setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
@@ -43,9 +43,14 @@ export function addTsl(out, ffi, entry) {
     uniform: ["f64", "u32", "f64", "f64", "f64", "f64"],
     release: ["f64"],
     frames: ["f64","u32","mutable-bytes"],
+    hits: ["f64","bytes","u32","mutable-bytes"],
   })) ffi.functions.push({ name: `scriptTsl${name[0].toUpperCase()}${name.slice(1)}`, symbol: `script_tsl_${name}`, params, returns: "f64" });
   const catalog = JSON.parse(readFileSync(new URL("../../../three-native/api/catalog.json", import.meta.url), "utf8"));
   let parts = readFileSync(new URL("parts.ts", import.meta.url), "utf8");
+  parts = parts.replace("class Raycaster {", `class Raycaster {
+  intersectObjects(objects: readonly Object3D[], recursive = true) {
+    return rayHits(this.handle.id, objects.map(object => object.handle.id), recursive);
+  }`);
   parts += `
 class Shape {
   readonly holes = new ShapeHoles(() => { get(this.handle,"holes"); return resultObjects(); }, () => set(this.handle, "holes"));
@@ -124,6 +129,11 @@ export class TslNode {
   updateBefore(frame:NodeFrame):undefined { throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE"); }
   dispose():void { this.id = -1; const index = customNodes.indexOf(this); if (index >= 0) customNodes.splice(index,1); }
   setGroup(group:TslNode):this { tslCall("setGroup", this.nodeId, [group]); return this; }
+  Else(body:()=>void):TslNode {
+    tslCall("scope:open", 0, []);
+    body();
+    return tslCall("Else", this.nodeId, [tslCall("scope:close", 0, [])]);
+  }
   get(name:string):TslNode { return tslCall("struct:get", this.nodeId, [name]); }
   ${map(methods, n => `${n}(...args:TslArg[]):TslNode { return tslCall("${n}", this.nodeId, args); }`)}
   ${map(swizzles, n => `get ${n}():TslNode { return tslCall("swizzle:${n}", this.nodeId, []); }`)}
@@ -241,8 +251,8 @@ export function pipelineOutput(node:TslNode, transform:number):TslNode {
 export function ao(depth:TslNode, normal:TslNode|null, camera:Camera):TslNode {
   return tslCall("ao",0,[depth,normal??0,camera]);
 }
-export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera):TslNode {
-  return tslCall("denoise",0,[input,depth,normal??0,camera]);
+export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera,layout?:number):TslNode {
+  return tslCall("denoise",0,layout===undefined ? [input,depth,normal??0,camera] : [input,depth,normal??0,camera,layout]);
 }
 export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(scene, camera); }
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.

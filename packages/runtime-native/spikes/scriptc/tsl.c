@@ -169,7 +169,8 @@ double script_tsl_frames(double id, uint32_t closed, uint8_t* bytes, size_t size
 }
 
 /* BufferGeometry.__mergeFrom expects two arrays. Only handles cross the boundary for the parts. */
-double playerMerge(double target, const uint8_t* bytes, size_t size, uint32_t indexed, uint32_t normal, uint32_t uv) {
+double playerMerge(double target, const uint8_t* bytes, size_t size, uint32_t indexed, uint32_t normal, uint32_t uv,
+                   uint32_t color) {
     size_t count = size / sizeof(double);
     if (!valid_id(target) || !count || count > UINT32_MAX || size % sizeof(double)) return 0;
     tn_value_t* parts = calloc(count, sizeof(*parts));
@@ -183,10 +184,11 @@ double playerMerge(double target, const uint8_t* bytes, size_t size, uint32_t in
         }
         parts[i] = (tn_value_t){.kind = TN_VALUE_HANDLE, .handle = bind_handle(id)};
     }
-    tn_value_t names[3] = {{.kind = TN_VALUE_STRING, .text = "position", .count = 8}};
+    tn_value_t names[4] = {{.kind = TN_VALUE_STRING, .text = "position", .count = 8}};
     size_t n = 1;
     if (normal) names[n++] = (tn_value_t){.kind = TN_VALUE_STRING, .text = "normal", .count = 6};
     if (uv) names[n++] = (tn_value_t){.kind = TN_VALUE_STRING, .text = "uv", .count = 2};
+    if (color) names[n++] = (tn_value_t){.kind = TN_VALUE_STRING, .text = "color", .count = 5};
     tn_value_t args[] = {{.kind = TN_VALUE_ARRAY, .values = parts, .count = count},
                          {.kind = TN_VALUE_BOOL, .boolean = indexed},
                          {.kind = TN_VALUE_ARRAY, .values = names, .count = n}};
@@ -241,4 +243,57 @@ double script_tsl_effect(double id, const uint8_t* name, size_t length, double v
     tn_diagnostic_t d = {0};
     double result = 0;
     return checked(tn_tsl_effect_parameter(tn_context(), &node, (const char*)name, &value, &result, &d), &d);
+}
+
+static const tn_value_t* hit_field(const tn_value_t* record, const char* name) {
+    if (!record || record->kind != TN_VALUE_RECORD) return NULL;
+    const size_t n = strlen(name);
+    for (size_t i = 0; i < record->count; ++i) {
+        const tn_value_t* key = record->values + 2*i;
+        if (key->kind == TN_VALUE_STRING && key->count == n && !memcmp(key->text, name, n)) return key + 1;
+    }
+    return NULL;
+}
+
+/* Return all hits in engine distance order. Each row is distance, point, face flag and face normal.
+   If the output is too small the caller retries with the reported row count. */
+double script_tsl_hits(double id, const uint8_t* bytes, size_t size, uint32_t recursive, uint8_t* out, size_t capacity) {
+    const size_t count = size / sizeof(double);
+    if (!valid_id(id) || !count || count > UINT32_MAX || size % sizeof(double)) return -1;
+    tn_value_t* objects = calloc(count, sizeof(*objects));
+    if (!objects) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        double object;
+        memcpy(&object, bytes + i * sizeof(double), sizeof(double));
+        if (!valid_id(object)) {
+            free(objects);
+            return -1;
+        }
+        objects[i] = (tn_value_t){.kind = TN_VALUE_HANDLE, .handle = bind_handle(object)};
+    }
+    tn_value_t args[] = {{.kind = TN_VALUE_ARRAY, .values = objects, .count = count},
+                         {.kind = TN_VALUE_BOOL, .boolean = recursive}};
+    tn_value_t hits = {0};
+    tn_diagnostic_t d = {0};
+    int ok = checked(tn_invoke(bind_handle(id), "__tnIntersectObjects", args, 2, &hits, &d), &d);
+    free(objects);
+    if (!ok || hits.kind != TN_VALUE_ARRAY) return -1;
+    if (hits.count > capacity / (8 * sizeof(double))) return hits.count;
+    for (size_t i = 0; i < hits.count; ++i) {
+        const tn_value_t* hit = hits.values + i;
+        const tn_value_t* distance = hit_field(hit, "distance");
+        const tn_value_t* point = hit_field(hit, "point");
+        const tn_value_t* face = hit_field(hit, "face");
+        if (!distance || distance->kind != TN_VALUE_NUMBER || !point || point->kind != TN_VALUE_NUMBERS ||
+            point->count != 3 || !face) return -1;
+        double row[8] = {distance->number, point->numbers[0], point->numbers[1], point->numbers[2]};
+        if (face->kind != TN_VALUE_NULL && face->kind != TN_VALUE_UNDEFINED) {
+            const tn_value_t* normal = hit_field(face, "normal");
+            if (!normal || normal->kind != TN_VALUE_NUMBERS || normal->count != 3) return -1;
+            row[4] = 1;
+            memcpy(row + 5, normal->numbers, 3 * sizeof(double));
+        }
+        memcpy(out + i * sizeof(row), row, sizeof(row));
+    }
+    return hits.count;
 }

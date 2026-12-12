@@ -33,26 +33,26 @@ export class BloomPass {
   readonly input: RenderTarget;
   readonly colour: TslNode;
   private readonly passes:{material:NodeMaterial;target:RenderTarget}[]=[];
-  constructor(side:number){
+  constructor(side:number,height:number){
     this.input=scratch();
-    this.input.setSize(side,side);
+    this.input.setSize(side,height);
     const colour=texture(this.input.texture);
     const levels:ColourTexture[]=[colour];
     for(let level=1;level<=STAGES;level++){
       const target=scratch();
-      const w=levelSize(side,level);
-      target.setSize(w,w);
+      const w=levelSize(side,level), h=levelSize(height,level);
+      target.setSize(w,h);
       const source=levels[level-1]!;
-      const step=vec2(0.5/levelSize(side,level-1));
+      const step=vec2(0.5/levelSize(side,level-1),0.5/levelSize(height,level-1));
       const material=new NodeMaterial();
       ${down}
       levels.push(texture(target.texture));
       this.passes.push({material,target});
     }
     ${section("const { sizes, tints, intensity, gaussianIntensity }", "const radius = uniform(1)")}
-      const w=levelSize(side,level);
-      across.setSize(w,w);
-      out.setSize(w,w);
+      const w=levelSize(side,level), h=levelSize(height,level);
+      across.setSize(w,h);
+      out.setSize(w,h);
       const r=bloomRadius(w,sizes[stageIndex]??0);
       const taps=Math.min(Math.ceil(r),MAX_RADIUS)+1;
       let total=0;
@@ -60,7 +60,7 @@ export class BloomPass {
       const radius=float(r);
       const reach=float(taps-1);
       const norm=float(1/total);
-      const texel=vec2(1/w);
+      const texel=vec2(1/w,1/h);
       const downSource=levels[level]!;
       const acrossTexture=texture(across.texture);
       const additive=previous;

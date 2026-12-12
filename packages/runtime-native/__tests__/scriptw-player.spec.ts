@@ -73,7 +73,8 @@ import { PathFollow3D, type IPathFollow3DSample, CameraShake, mergeByMaterial, I
 import { playtest } from "@threenative/core/playtest";
 import { rapier, Area3D, VehicleBody3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
-import { Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
+import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
+import { BufferAttribute, Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
 if(isMobile() || isTouchscreenAvailable() || getPlatform().runtime!=="native" || getPlatform().os!=="linux")throw new Error("scriptw platform mismatch");
 const config:IThreeNativeConfig={display:{maxFps:60}};
 if(config.display?.maxFps!==60)throw new Error("scriptw config mismatch");
@@ -91,6 +92,17 @@ if(platformer(tier).exposurePolicy?.key!==0.18 || collectathon(tier).exposurePol
  throw new Error("scriptw kit overrides mismatch");
 if(materialLightingEnabled("high",{web:getPlatform().runtime==="web",rendererKind:"webgpu"}) || !materialLightingEnabled("high",{web:true,rendererKind:"webgpu"}))throw new Error("scriptw material gate mismatch");
 ${clouds}
+const painted=new BoxGeometry();
+const vertexCount=painted.getAttribute("position").count;
+const colors=new Float32Array(3*vertexCount);
+colors[0]=0.5;
+painted.setAttribute("color",new BufferAttribute(colors,3));
+const colorMerge=mergeGeometries([painted,painted],false);
+const mergedColor=colorMerge.getAttribute("color");
+if(mergedColor.count!==2*vertexCount || mergedColor.getX(vertexCount)!==0.5)throw new Error("lost vertex colors on native merge");
+let mixedColor=false;
+try{mergeGeometries([painted,new BoxGeometry()],false);}catch{mixedColor=true;}
+if(!mixedColor)throw new Error("accepted inconsistent color attributes");
 const mixed=new Group();
 const shared=new MeshBasicMaterial();
 mixed.add(new Mesh(new BoxGeometry(),shared),new Mesh(new BoxGeometry().deleteAttribute("uv"),shared));
@@ -185,6 +197,15 @@ class Boot extends Scene {
   physics.update(1/60);
   if(!Number.isFinite(car.speed)||Math.abs(car.wheelSuspensionLength(0)-0.5)>0.001)throw new Error("vehicle");
   car.dispose();
+  const grass=CollisionShape3D.heightfield(2,2,new Float32Array([1,1,1,1]),{x:10,y:2,z:10});
+  const field=new RigidBody3D({physics:world,type:"fixed",position:{x:20,y:1,z:0},shape:grass});
+  const ball=new Group();ball.position.set(22,6,0);
+  const pushed=new RigidBody3D({physics:world,type:"dynamic",object:ball,shape:CollisionShape3D.sphere(0.25),mass:1});
+  pushed.applyForce({x:60,y:0,z:0});
+  physics.update(1/60);
+  const ground=world.directSpaceState.intersectRay({from:new Vector3(20,8,0),to:{x:20,y:0,z:0},collisionMask:1});
+  if(!ground||Math.abs(ground.distance-5)>0.001||pushed.linearVelocity.x<=0)throw new Error("heightfield or applied force");
+  pushed.dispose();field.dispose();
   playtest("physics");
   afterPhysics(ctx,()=>{throw new Error("callback survived scene exit");});
   ctx.goto("route");
@@ -208,10 +229,12 @@ class Route extends Scene {
   console.log("colliders "+(world.numBodies()-before));
   ${collapse}
   ctx.scene.add(stage.group);
-  setupCamera(ctx.camera);
+  const camera=ctx.camera;
+  if(!(camera instanceof PerspectiveCamera))throw new Error("default perspective");
+  setupCamera(camera);
   const track=createFollowCamera((origin,direction,far)=>world.directSpaceState.intersectRay({from:origin,to:origin.clone().addScaledVector(direction,far)})?.distance);
   afterPhysics(ctx,(dt)=>{
-   track(ctx.camera,stage.spawn,0,dt);
+   track(camera,stage.spawn,0,dt);
    ctx.goto("play");
   });
   return undefined;
@@ -364,6 +387,19 @@ export default game;
       expect(pixels[2]).not.toBe(pixels[1]);
       expect(pixels[3]).toBe(pixels[1]);
       expect(log.match(/Initializing headless mode/g)).toHaveLength(1);
+      const presented = execFileSync("sh", ["scripts/xvfb.sh", join(out, "player/bin/game")], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TN_SCRIPTW_WINDOW: "1280x720",
+          TN_PLAYER_KEYS: "Space",
+          TN_PLAYER_ASSETS: out,
+        },
+      });
+      expect(presented).toContain("TN_SCRIPTW_PRESENT 1280x720");
+      expect(presented).toContain("event tick");
+      expect(presented).toContain("frame 4 presented");
+      expect(presented).not.toMatch(/frame \d+ pixels/);
       expect(log).toMatch(
         /event physics[\s\S]*event exit[\s\S]*frame 1 pixels [1-9]\d*[\s\S]*event loaded[\s\S]*event tick[\s\S]*event solved[\s\S]*frame 2 pixels [1-9]\d*/,
       );
@@ -382,6 +418,7 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
       const kit = resolve("packages/create-threenative/templates/platformer");
       mkdirSync(join(out, "src/scenes"), { recursive: true });
       cpSync(join(kit, "src/render"), join(out, "src/render"), { recursive: true });
+      copyFileSync(join(kit, "../kart/src/render/effects.ts"), join(out, "src/render/effects.ts"));
       writeFileSync(
         join(out, "pixel.png"),
         Buffer.from(
@@ -401,9 +438,12 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         join(out, "src/scenes/Play.ts"),
         `
 import {GPUParticles3D} from "@threenative/core";
+import {EdgesGeometry as Edges,SphereGeometry,NoColorSpace,RepeatWrapping,SRGBColorSpace} from "three";
+import {dustEffect} from "../render/effects.js";
 import {Fn,instanceIndex,vec3} from "three/tsl";
 import {SpriteNodeMaterial,type StorageBufferNode} from "three/webgpu";
 import {setupPost} from "../render/postprocessing.js";
+import {skyTexture} from "../render/sky.js";
 import {Scene, WaveField, WorldEnvironment, type ICtx, type SceneFrame} from "@threenative/core";
 import type {IPhysicsContext} from "@threenative/physics";
 import {FloatType,HalfFloatType,RenderTarget,QuadMesh,NodeMaterial} from "three/webgpu";
@@ -430,8 +470,23 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const pixel=await ctx.assets.texture("pixel.png");
   if(pixel.image.width!==1 || pixel.image.height!==1)throw new Error("bad texture size");
   pixel.dispose();
+  const tiled=await ctx.assets.texture("pixel.png",{repeat:6.5,wrap:RepeatWrapping,anisotropy:8});
+  if(tiled.colorSpace!==SRGBColorSpace||tiled.wrapS!==RepeatWrapping||tiled.wrapT!==RepeatWrapping||tiled.repeat.x!==6.5||tiled.repeat.y!==6.5||tiled.anisotropy!==8)throw new Error("tiled texture");
+  tiled.dispose();
+  const normal=await ctx.assets.texture("pixel.png",{data:true,repeat:[2,3]});
+  if(normal.colorSpace!==NoColorSpace||normal.repeat.x!==2||normal.repeat.y!==3)throw new Error("data texture");
+  normal.dispose();
   if(ctx.renderer.kind!=="webgpu")throw new Error("wrong renderer");
   {
+  const cube=new BoxGeometry(1,2,3);
+  const outline=new Edges(cube);
+  const vertices=outline.getAttribute("position");
+  if(vertices.count!==24 || vertices.getX(0)!==-0.5 || vertices.getZ(1)!==1.5 ||
+     outline.type!=="EdgesGeometry" || outline.parameters.geometry!==cube || outline.parameters.thresholdAngle!==1)
+    throw new Error("wrong indexed box edges");
+  const sphere=new SphereGeometry(1,8,6).toNonIndexed();
+  if(new Edges(sphere,15).getAttribute("position").count!==144 || new Edges().hasAttribute("position"))
+    throw new Error("wrong edge threshold or empty source");
   const view=new PerspectiveCamera(50,1,0.1,100);
   view.position.z=4;
   const material=new SpriteNodeMaterial({toneMapped:false});
@@ -452,6 +507,16 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   }
   emitter.removeFromParent();
   emitter.detach();
+  const dust=new GPUParticles3D({...dustEffect(),maxSpawnPerFrame:7});
+  dust.emitParticle({count:3});
+  ctx.add(dust);
+  dust.emitParticle({count:5,origin:{x:1,y:2,z:3},direction:{x:2,y:4,z:2}});
+  if(dust.stats.spawned!==7 || dust.stats.clamped!==1)throw new Error("lost queued particles or frame clamp");
+  dust.process();
+  dust.emitParticle({count:3});
+  if(Number(dust.stats.spawned)!==10)throw new Error("particle budget did not reset");
+  dust.removeFromParent();
+  dust.detach();
   target.dispose();
   material.dispose();
   }
@@ -474,6 +539,12 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   back.position.z=0.24;
   world.add(block); world.add(back);
   const output=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  // A fresh PMREM skips the target draw until its bake completes. The first synchronous sample must see the scene.
+  world.environment=skyTexture();
+  ctx.renderer.renderTarget(output,world,view);
+  const lit=await ctx.renderer.readRenderTargetPixelsAsync(output,64,64,1,1);
+  if(!(lit[0]>0))throw new Error("pending environment left the meter black");
+  world.environment=null;
   for(let i=0;i<5;i++){
     const post=new WorldEnvironment({renderChainTier:"high",finalGatherMethod:"none",ssrEnabled:false,
     gtaoResolutionScale:0.5,gtaoScale:4,gtaoRadius:1,autoExposureEnabled:false,exposure:1,localExposureEnabled:false,
@@ -492,6 +563,37 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   }
   if(!(sums[1]>sums[0]&&sums[4]>sums[1]))throw new Error("lost indirect AO or multi-bounce");
   if(!(sums[3]>sums[4]&&sums[2]<sums[4]))throw new Error("lost stock bloom threshold or occlusion");
+  output.dispose();
+  }
+  {
+  const world=new PostWorld();
+  const view=new PerspectiveCamera(60,1,0.1,100);
+  const reds:number[]=[],greens:number[]=[];
+  view.position.set(0,1.6,4);
+  view.lookAt(0,-0.1,0);
+  world.add(new AmbientLight(0xffffff,1.5));
+  const block=new Mesh(new BoxGeometry(1.4,1.5,1.2),new MeshStandardMaterial({color:0xff3311}));
+  const floor=new Mesh(new BoxGeometry(10,0.25,10),new MeshStandardMaterial({color:0xaaaaaa,roughness:0.1,metalness:0}));
+  floor.position.y=-0.875;
+  world.add(block);world.add(floor);
+  const output=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
+  for(let i=0;i<4;i++){
+    const post=new WorldEnvironment({renderChainTier:"high",finalGatherMethod:"none",ssrEnabled:i===1||i===3,ssgiEnabled:i>=2,
+    gtaoResolutionScale:0.5,gtaoRadius:1,autoExposureEnabled:false,exposure:1,localExposureEnabled:false,
+    gtaoEnabled:true,bloomEnabled:false,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,world,view);
+    const meter=ctx.renderer.meter;
+    if(!meter)throw new Error("no meter");
+    world.updateMatrixWorld();view.updateMatrixWorld();
+    ctx.renderer.renderTarget(meter.input,world,view);
+    meter.draw(ctx.renderer,(world,camera)=>{ctx.renderer.renderTarget(output,world,camera);return 1;});
+    const pixels=await ctx.renderer.readRenderTargetPixelsAsync(output,0,0,128,128);
+    let sum=0;let green=0;
+    for(let j=0;j<pixels.length;j+=4){sum+=pixels[j];green+=pixels[j+1];}
+    reds.push(sum);greens.push(green);
+    post.dispose();
+  }
+  if(!(reds[1]>reds[0]+1&&reds[3]>reds[2]+1))throw new Error("lost reflection on polished nonmetal");
+  if(!(greens[2]+1<greens[0]&&greens[3]+1<greens[1]))throw new Error("lost indirect gather");
   output.dispose();
   }
   let stageRefused=false;
@@ -750,15 +852,29 @@ export default game;
 `,
       );
       writeFileSync(
+        join(out, "src/progress.ts"),
+        `
+export interface IProgress {readonly ready:boolean; advance():void;}
+interface IStore {set(patch:Partial<{status:string}>):void;}
+export function publish(state:IStore,progress:IProgress):void{
+ progress.advance();
+ state.set({status:progress.ready?"started":"wrong"});
+}
+`,
+      );
+      writeFileSync(
         join(out, "src/scenes/Start.ts"),
         `
+import {publish,type IProgress} from "../progress.js";
 import type {InputMap} from "@threenative/core";
+import {createBackend} from "@threenative/backend";
 import {mergeGeometries,mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
 import {type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransforms} from "@threenative/core";
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
 import {AnimationPlayer,SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import {AdmissionBudget,Heightfield} from "@threenative/core/world";
+import {CastPool,SpellWorld,createFireball} from "@threenative/core/spells";
 import type {WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
 interface IPlanting { trees:Float64Array; }
@@ -766,6 +882,10 @@ async function plant(memo:IAssetLoader["memo"]|undefined, offset:number):Promise
  if(!memo)throw new Error("missing asset builder");
  const planting:IPlanting=await memo("planting",()=>({trees:new Float64Array([offset,3])}));
  return planting.trees[0] ?? -1;
+}
+export class Progress implements IProgress {
+ ready=false;
+ advance():void{this.ready=true;}
 }
 export type GameState={status:string};
 export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
@@ -777,6 +897,12 @@ export class Start extends Scene<GameState,undefined>{
   super.exit(ctx);
  }
  override async load(ctx:ICtx<GameState,undefined>):Promise<void>{
+  const backend=createBackend();
+  const saved=await backend.db.get("save");
+  const legacy=globalThis.localStorage.getItem("save");
+  console.log("stored "+JSON.stringify(saved??null)+" "+(legacy??"none"));
+  globalThis.localStorage.setItem("save","old café");
+  await backend.db.set("save",{level:3});
   const asset=await ctx.assets.model<{scene:T.Object3D,animations:readonly T.AnimationClip[]}>("mannequin.glb");
   let bones=0;
   asset.scene.traverse((node)=>{
@@ -870,6 +996,7 @@ export class Start extends Scene<GameState,undefined>{
   if(frozen.matrixAutoUpdate||frozen.matrixWorld.elements[12]!==3)throw new Error("static changed");
   unmarkStatic(frozen);if(!frozen.matrixAutoUpdate)throw new Error("static thaw");
   rounded.dispose();
+  if(!(ctx.camera instanceof T.PerspectiveCamera))throw new Error("perspective");
   ctx.camera.aspect=4;
   ctx.viewport.resize();
   if(ctx.camera.aspect!==ctx.viewport.size.width/ctx.viewport.size.height)throw new Error("resize");
@@ -877,6 +1004,17 @@ export class Start extends Scene<GameState,undefined>{
   if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");
   const ortho=new T.OrthographicCamera(-1,1,2,-2,0.1,10);
   if(!ortho.isOrthographicCamera||ortho.isPerspectiveCamera||!ctx.camera.isPerspectiveCamera||ctx.camera.isOrthographicCamera)throw new Error("camera type");
+  const original=ctx.camera;
+  ctx.camera=ortho;
+  ctx.viewport.resize();
+  if(ortho.left!==-2*ctx.viewport.size.aspect||ortho.right!==2*ctx.viewport.size.aspect||ortho.top!==2||ortho.bottom!==-2)throw new Error("orthogonal resize");
+  ortho.position.set(3,4,5);
+  ortho.updateMatrixWorld();
+  const projected=new T.Vector3(3.25,4.5,4).project(ortho);
+  if(Math.abs(projected.x-0.25/ortho.right)>0.00001||Math.abs(projected.y-0.25)>0.00001)throw new Error("project camera");
+  projected.unproject(ortho);
+  if(!(projected.distanceTo(new T.Vector3(3.25,4.5,4))<0.00001))throw new Error("unproject camera");
+  ctx.camera=original;
   const light=new T.PointLight();
   if(!light.isPointLight||ortho.isPointLight)throw new Error("light type");
   const walk=new T.Scene();
@@ -920,6 +1058,15 @@ export class Start extends Scene<GameState,undefined>{
   const ray=new T.Raycaster(new T.Vector3(0,0,4),new T.Vector3(0,0,-1));
   const hits=ray.intersectObject(group,true);
   if(ray.intersectObject(group,false).length!==0||hits.length===0||hits[0].distance!==3.5||hits[0].point.z!==0.5)throw new Error("ray hit");
+  const distant=makeBox(T,1);
+  distant.position.z=-4;distant.updateMatrixWorld(true);
+  ray.set(new T.Vector3(0.1,0.2,4),new T.Vector3(0,0,-1));
+  const roadHits=ray.intersectObjects([distant,box],false);
+  if(roadHits.length!==2||roadHits[0].distance!==3.5||roadHits[0].point.z!==0.5||roadHits[0].face?.normal.z!==1||roadHits[1].distance!==7.5)throw new Error("sorted mesh normals");
+  if(ray.intersectObjects([group],false).length||ray.intersectObjects([group],true).length!==1||ray.intersectObjects([],false).length)throw new Error("recursive mesh rays");
+  const targets:T.Mesh[]=[];
+  for(let i=0;i<12;i++)targets.push(box);
+  if(ray.intersectObjects(targets,false).length!==12)throw new Error("mesh ray capacity");
   const clip=new T.AnimationClip("test",1,[new T.NumberKeyframeTrack(".x",[0,1],[0,1]),new T.VectorKeyframeTrack(".position",[0],[0,1,2]),new T.QuaternionKeyframeTrack(".quaternion",[0],[0,0,0,1])]);
   const tracks=clip.tracks;
   if(tracks.length!==3||!(tracks[0] instanceof T.NumberKeyframeTrack)||!(tracks[1] instanceof T.VectorKeyframeTrack)||!(tracks[2] instanceof T.QuaternionKeyframeTrack))throw new Error("track types");
@@ -959,12 +1106,25 @@ export class Start extends Scene<GameState,undefined>{
   const tex=new T.Texture();
   if(!bone.isBone||!skin.isSkinnedMesh||!instances.isInstancedMesh||!tex.isTexture||box.isBone||box.isSkinnedMesh||box.isInstancedMesh)throw new Error("wrong type tag");
   tex.dispose();
-  ctx.state.set((previous)=>({status:previous.status==="boot"?"ready":"wrong"}));
+  const spells=new SpellWorld({scene:ctx.scene,add:(object)=>void ctx.add(object),groundAt:()=>0,castSlots:2,camera:ctx.camera});
+  const pool=new CastPool(spells);
+  spells.focus.set(0,1,0);
+  const cast=pool.cast(createFireball(spells),new T.Vector3(2,1,0));
+  console.log("spell "+cast.phase+" "+pool.count);
+  for(let i=0;i<60;i++){pool.update(1/60);spells.update(1/60);}
+  console.log("spell "+cast.phase+" "+cast.pos.x+" "+spells.lights.active+" "+((spells.reaction?.sample("heat",2,0)??0)>0));
+  if(ctx.state.getState().status!=="boot")throw new Error("initial state");
+  const progress=new Progress();
+  publish(ctx.state,progress);
+  if(!progress.ready)throw new Error("lost progress receiver");
+  ctx.state.set((previous)=>({status:previous.status==="started"?"ready":"wrong"}));
  }
  override update(ctx:ICtx<GameState,undefined>,dt:number):void{
   if(!ctx.input.justPressed("go")||!ctx.input.justPressed("confirm"))throw new Error("keys");
   if(!ctx.input.justPressed("click")||ctx.input.pressed("pad")||!ctx.input.justPressed("padOne"))throw new Error("button routing");
   if(!ctx.input.raw.pointer.down||ctx.input.raw.pointer.buttons!==1||ctx.input.raw.pointerEdges.get(1)?.[0]?.type!=="down"||ctx.input.raw.pointers.get(1)?.pointerType!=="mouse")throw new Error("mouse down");
+  const edge=ctx.input.raw.pointerEdges.get(1)?.[0];
+  if(edge?.id!==1||edge.buttons!==1||ctx.alpha!==1||ctx.frameTime!==ctx.time*1000)throw new Error("pointer frame");
   ctx.input.captureMouse();
   if(!ctx.input.raw.pointer.captured)throw new Error("mouse capture");
   console.log("no physics "+ctx.state.getState().status+" "+Math.round(dt*60));
@@ -973,19 +1133,24 @@ export class Start extends Scene<GameState,undefined>{
 `,
       );
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
+      const env = {
+        ...process.env,
+        XDG_DATA_HOME: join(out, "data"),
+        SPIKE_OUT: out,
+        TN_PLAYER_ASSETS: resolve("examples/abyss-framework/assets"),
+        TN_DEBUG_STRESS: "1",
+        TN_DEBUG_FREE_CAM: "yes",
+        TN_DEBUG_PLAIN_SHADOW: "false",
+        TN_DEBUG_NO_LODS: "0",
+        TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1,MouseX=12,MouseY=8",
+      };
       const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
         encoding: "utf8",
-        env: {
-          ...process.env,
-          SPIKE_OUT: out,
-          TN_PLAYER_ASSETS: resolve("examples/abyss-framework/assets"),
-          TN_DEBUG_STRESS: "1",
-          TN_DEBUG_FREE_CAM: "yes",
-          TN_DEBUG_PLAIN_SHADOW: "false",
-          TN_DEBUG_NO_LODS: "0",
-          TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1,MouseX=12,MouseY=8",
-        },
+        env,
       });
+      expect(log).toContain("stored null none");
+      const restored = execFileSync(join(out, "player/bin/game"), [], { encoding: "utf8", env });
+      expect(restored).toContain('stored {"level":3} old café');
       const recording = parseReplayRecording(
         JSON.parse(log.match(/^TN_REPLAY (.+)$/m)?.[1] ?? "null"),
       );
@@ -996,6 +1161,8 @@ export class Start extends Scene<GameState,undefined>{
         input: [{ keys: ["Enter", "KeyG"], pointer: [12, 8, 1, 128, 128], tick: 0 }],
         runtime: { agent: "scriptw-linux", rapier: null, step: 1 / 60 },
       });
+      expect(log).toContain("spell charge 1");
+      expect(log).toContain("spell impact 2 true true");
       expect(log).toContain("volume 1 1,2,3,4,5,6,7,8");
       expect(log).toContain("mannequin 65 7 Idle_Loop");
       expect(log).toContain("played Idle_Loop 1");

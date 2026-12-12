@@ -53,6 +53,7 @@ async function enterScene(
   if (active === null) throw new Error("TN_PLAYER_START");
   return active;
 }
+declare function playerPresent(): number;
 export async function runGame(
   game: IGame,
   frames: number,
@@ -83,10 +84,15 @@ export async function runGame(
       pixels = render(layer.scene, layer.camera);
     } else if (layer.scene.children.length) throw new Error("TN_PLAYER_TRANSPARENT_OVERLAY");
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    const presented = playerPresent();
+    if (presented === 3) break;
+    if (!presented) throw new Error("TN_PLAYER_PRESENT");
     ctx.startup.presented();
     // Run startup callbacks while the first scene and its physics world are still live.
     if (frame === 1) await ctx.startup.whenReady();
-    console.log(`frame ${frame} pixels ${pixels}`);
+    if (presented === 2) {
+      if (frame === frames) console.log(`frame ${frame} presented`);
+    } else console.log(`frame ${frame} pixels ${pixels}`);
   }
   if (active !== null) {
     active.frame = undefined;

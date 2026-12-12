@@ -1,5 +1,16 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
+class Camera {
+  // Vector3.project and unproject use these live matrix views on EngineObject.
+  override viewMatrix(which: number): Matrix4["numbers"] {
+    if (which === 0) return this.matrixWorldInverse.numbers;
+    if (which === 1) return this.projectionMatrix.numbers;
+    if (which === 2) return this.projectionMatrixInverse.numbers;
+    if (which === 3) return this.matrixWorld.numbers;
+    throw new Error(`TN_PLAYER_CAMERA_MATRIX ${which}`);
+  }
+}
+
 class Object3D {
   get isOrthographicCamera(): boolean {
     return this instanceof OrthographicCamera;

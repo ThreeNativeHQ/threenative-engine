@@ -10,7 +10,7 @@ TnPhysicsSimulation* physicsCreate(float x, float y, float z) {
 bool physicsBody(TnPhysicsSimulation* world, uint32_t id, uint32_t type, uint32_t shape, const float* data,
                  size_t length, const float* vertices, size_t verticesBytes, const uint32_t* indices,
                  size_t indicesBytes) {
-    if (length != sizeof(float) * 15 || verticesBytes % 12 || indicesBytes % 12 || verticesBytes / 4 > UINT32_MAX ||
+    if (length != sizeof(float) * 15 || verticesBytes % 4 || indicesBytes % 4 || verticesBytes / 4 > UINT32_MAX ||
         indicesBytes / 4 > UINT32_MAX)
         return false;
     TnPhysicsBodyOptions options = {.id = id,
@@ -31,6 +31,14 @@ bool physicsBody(TnPhysicsSimulation* world, uint32_t id, uint32_t type, uint32_
                                     .collision_mask = data[12],
                                     .continuous_collision = data[13] != 0,
                                     .sensor = data[14] != 0};
+    if (shape == 4) {
+        if (indicesBytes != sizeof(uint32_t) * 2)
+            return false;
+        return tn_physics_add_heightfield_body(world, &options, vertices, verticesBytes / 4, indices[0],
+                                                indices[1], data[3], data[4], data[5]);
+    }
+    if (verticesBytes % 12 || indicesBytes % 12)
+        return false;
     if (shape == 3)
         return tn_physics_add_trimesh_body(world, &options, vertices, verticesBytes / 4, indices, indicesBytes / 4);
     return tn_physics_add_body(world, &options);

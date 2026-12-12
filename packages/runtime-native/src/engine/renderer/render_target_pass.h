@@ -16,6 +16,9 @@
 
 namespace tn::engine {
 
+/** A pending environment bake skipped this target's draw. Pump it before sampling a synchronous frame. */
+bool renderTargetEnvironmentPending(const RenderTarget& target);
+
 class Camera;
 class Object3D;
 

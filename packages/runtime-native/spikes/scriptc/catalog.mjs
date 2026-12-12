@@ -151,15 +151,43 @@ ${slots.join("\n")}
 export class Mesh$1 extends MeshBase {`);
 }
 
+// A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve
+// the concrete constructors and use the common geometry accessor at the guard.
+export function stageMeshTraversal(gen) {
+  for (const [name, guard] of [
+    ["course", "if (!(object instanceof Mesh)) return;\n    const geometry = object.geometry as BufferGeometry;"],
+    ["touch-controls", "if (child instanceof Mesh) child.geometry.dispose();"],
+  ]) {
+    const path = join(gen, "../kit/src/render/", name + ".ts");
+    if (!existsSync(path)) continue;
+    const scene = readFileSync(path,"utf8");
+    if (!scene.includes(guard)) continue;
+    const shared = guard.replace("instanceof Mesh", "instanceof MeshBase").replace(".geometry", ".meshGeometry");
+    const result = scene.replace(guard, shared);
+    writeFileSync(path, 'import { MeshBase } from "three";\n' + result);
+  }
+}
+
 // scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
 // and expose the record and material-array overloads on the generated consumer.
 export function finishCatalog(gen) {
   // Validate the public Three API first. Only generated bindings expose MeshBase.
+  stageMeshTraversal(gen);
   const pose = join(gen, "../pose.ts");
   if (existsSync(pose)) {
     writeFileSync(pose, readFileSync(pose, "utf8")
       .replace(",Mesh,Object3D", ",MeshBase as Mesh,Object3D")
       .replaceAll("mesh.geometry", "mesh.meshGeometry"));
+  }
+  const models = join(gen, "../kit/src/render/models.ts");
+  if (existsSync(models)) {
+    const scene = readFileSync(models, "utf8");
+    const guard = "if ((child as Mesh).isMesh !== true) return;\n    const mesh = child as Mesh;";
+    if (scene.includes(guard))
+      writeFileSync(models, 'import { MeshBase } from "three";\n' + scene
+        .replace(guard, "if (!(child instanceof MeshBase)) return; const mesh = child;")
+        .replaceAll("mesh.material", "mesh.meshMaterial")
+        .replaceAll("mesh.geometry", "mesh.meshGeometry"));
   }
   const assignments = join(gen, "../kit/src/render/materialAssignments.ts");
   if (existsSync(assignments)) {

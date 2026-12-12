@@ -17,6 +17,7 @@ declare function physicsTeleport(
   y: number,
   z: number,
 ): boolean;
+declare function physicsForce(world: bigint, id: number, x: number, y: number, z: number): number;
 declare function physicsVelocity(
   world: bigint,
   id: number,
@@ -107,7 +108,7 @@ export class ScriptwSimulation {
     if (this.world === 0n) throw new Error("TN_NATIVE_PHYSICS_INVALID: gravity or Rapier version");
   }
 
-  // Types 0…3 are dynamic, fixed, kinematic and character. Shapes 0…3 are box (half extents), sphere (radius), capsule (half-height, radius) and trimesh.
+  // Types 0…3 are dynamic, fixed, kinematic and character. Shapes 0…4 are box (half extents), sphere (radius), capsule (half-height, radius) trimesh and heightfield (heights, [rows, columns], scale).
   createBody(
     type: number,
     shape: number,
@@ -134,7 +135,7 @@ export class ScriptwSimulation {
       type < 0 ||
       type > 3 ||
       shape < 0 ||
-      shape > 3 ||
+      shape > 4 ||
       !Number.isInteger(layer) ||
       layer < 0 ||
       layer > 65535 ||
@@ -142,6 +143,7 @@ export class ScriptwSimulation {
       mask < 0 ||
       mask > 65535 ||
       (shape === 3 && (vertices === undefined || indices === undefined)) ||
+      (shape === 4 && (type !== 1 || vertices === undefined || indices?.length !== 2)) ||
       !physicsBody(
         this.world,
         id,
@@ -212,6 +214,10 @@ export class ScriptwSimulation {
   setBodyTransform(id: number, p: IVector): void {
     if (!this.validId(id) || !physicsTeleport(this.world, id, p.x, p.y, p.z))
       throw new Error("TN_NATIVE_PHYSICS_INVALID: teleport");
+  }
+  applyBodyForce(id: number, v: IVector): void {
+    if (!this.validId(id) || physicsForce(this.world, id, v.x, v.y, v.z) !== 1)
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: force");
   }
   setBodyLinearVelocity(id: number, v: IVector): void {
     if (!this.validId(id) || physicsVelocity(this.world, id, v.x, v.y, v.z) !== 1)
