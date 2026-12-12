@@ -60,6 +60,46 @@ describe("crossing counter", () => {
 });
 
 describe("FrameCounters", () => {
+  it("keeps no per-encoder restoration list and releases live methods on teardown", () => {
+    class Encoder {
+      finish() {}
+    }
+    const device = { queue: {}, createCommandEncoder: () => new Encoder() };
+    const counters = FrameCounters.install(device);
+    let weakRefs = 0;
+    vi.stubGlobal(
+      "WeakRef",
+      class extends WeakRef<object> {
+        constructor(target: object) {
+          super(target);
+          weakRefs++;
+        }
+      },
+    );
+    const live = device.createCommandEncoder();
+    for (let i = 0; i < 100_000; i++) device.createCommandEncoder().finish();
+    expect(counters?.read().hostCalls).toBe(200_001);
+    counters?.uninstall();
+    expect(live.finish).toBe(Encoder.prototype.finish);
+    expect(weakRefs).toBe(0);
+  });
+
+  it("preserves a newer owner on a shared device, including existing encoders", () => {
+    const device = fakeDevice();
+    const original = device.createCommandEncoder;
+    const a = FrameCounters.install(device);
+    const b = FrameCounters.install(device);
+    const encoder = device.createCommandEncoder();
+    a?.uninstall();
+    encoder.drawIndexed();
+    device.createCommandEncoder().drawIndexed();
+    expect(a?.read().hostCalls).toBe(1);
+    expect(b?.read().hostCalls).toBe(4);
+    b?.uninstall();
+    expect(device.createCommandEncoder).toBe(original);
+    encoder.drawIndexed();
+    expect(b?.read().hostCalls).toBe(0);
+  });
   it("counts typed writeBuffer offsets in source elements, including debug GPU resource calls", () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnEngineCost", {});

@@ -35,7 +35,7 @@ import { MatrixWorldPass } from "./matrix-world.js";
 import { ScenePicker } from "./picking.js";
 import { getPlatform, hostDocument, hostWindow } from "./platform.js";
 import { PointerEvents3D } from "./pointer-events.js";
-import { debugRequested } from "./profiling/debug-telemetry.js";
+import { debugRequested, startDebugSession } from "./profiling/debug-telemetry.js";
 import {
   UNLIT_FOLIAGE_FIX,
   formatUnlitFoliageWarning,
@@ -155,6 +155,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
     worldRendered: false,
   };
   const debug = debugRequested();
+  const debugSession = debug ? startDebugSession() : undefined;
+  if (debugSession) game.cleanup.push(debugSession.dispose);
   const bootSceneName = game.resumeScene ?? game.config.start;
   game.resumeScene = undefined;
   const SceneType = game.config.scenes[bootSceneName];
@@ -964,6 +966,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     checkStartupFailure,
     ctx,
     debug,
+    debugSession,
     game: loopPhase,
     input,
     interpolation,

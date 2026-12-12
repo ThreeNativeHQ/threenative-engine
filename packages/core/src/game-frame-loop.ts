@@ -32,6 +32,7 @@ import {
   beginSpan,
   endSpan,
   formatSpansWindow,
+  ownSpanRecorder,
   setSpanRecorder,
   spanNow,
   spansRequested,
@@ -80,6 +81,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
     checkStartupFailure,
     ctx,
     debug,
+    debugSession,
     input,
     interpolation,
     loopState,
@@ -294,7 +296,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
   // three's own render path rather than reimplementing it, so what they measure is the path that
   // ships, and they are removed with the game.
   const spans = spansRequested() ? new SpanRecorder() : undefined;
-  if (spans !== undefined) setSpanRecorder(spans);
+  const spanOwner = spans && ownSpanRecorder(spans);
   const removeSpanProbes =
     spans === undefined
       ? undefined
@@ -309,6 +311,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
   // Every engine work counter, per frame, when a playtest bounds them (PRD-748 engine-cost row).
   const engineCounters = createEngineCounterReader();
   if (debug) engineCounters();
+  game.cleanup.push(engineCounters.dispose);
   // The parity oracle for the static freeze. Off by default and expensive on purpose: it
   // recomputes every world matrix the long way and throws on the first that disagrees with what
   // the frame is about to draw.
@@ -318,7 +321,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
   if (removeSpanProbes !== undefined) {
     game.cleanup.push(() => {
       removeSpanProbes();
-      setSpanRecorder(undefined);
+      spanOwner?.dispose();
     });
   }
   if (frameCounters !== undefined) game.cleanup.push(() => frameCounters.uninstall());
@@ -349,6 +352,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
     ...(spans === undefined ? {} : { spans }),
     maxSteps: game.config.maxSteps,
     onBeginFrame: () => {
+      debugSession?.activate();
+      spanOwner?.activate();
       // The engine owns this requestAnimationFrame loop instead of delegating to Three's
       // setAnimationLoop(). Three's renderer therefore cannot reset its frame counters for us;
       // a concurrent internal renderer callback can otherwise leave stale work in the first

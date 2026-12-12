@@ -1,4 +1,4 @@
-import { countDebug, debugRequested, isContentScaled } from "./debug-telemetry.js";
+import { countDebug, debugRequested, isContentScaled, ownDiagnostic } from "./debug-telemetry.js";
 
 /**
  * Host-boundary counters, default-off, on the frame budget's own record.
@@ -87,6 +87,14 @@ const GPU_COUNTERS: Readonly<Record<string, string>> = {
   beginRenderPass: "gpuRenderPasses",
 };
 
+// Only our own getters can be read while enumerating a second owner's device.
+const counterGetter = Symbol("counterGetter");
+function methodValue(descriptor: PropertyDescriptor): unknown {
+  return descriptor.get && Object.hasOwn(descriptor.get, counterGetter)
+    ? descriptor.get()
+    : descriptor.value;
+}
+
 /**
  * Every function-valued method name on an object and its prototype chain.
  *
@@ -107,7 +115,7 @@ function methodNames(target: object): string[] {
       // measured, as a blank page with the flag on. A descriptor read cannot run user code, so
       // an accessor is simply not a method and is skipped.
       const descriptor = Object.getOwnPropertyDescriptor(node, name);
-      if (descriptor === undefined || typeof descriptor.value !== "function") continue;
+      if (descriptor === undefined || typeof methodValue(descriptor) !== "function") continue;
       names.push(name);
     }
     node = Object.getPrototypeOf(node) as object | null;
@@ -123,10 +131,10 @@ function resolveMethod(owner: object, name: string): ((...args: unknown[]) => un
   let node: object | null = owner;
   while (node !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(node, name);
-    if (descriptor !== undefined)
-      return typeof descriptor.value === "function"
-        ? (descriptor.value as (...args: unknown[]) => unknown)
-        : undefined;
+    if (descriptor !== undefined) {
+      const method = methodValue(descriptor);
+      return typeof method === "function" ? (method as (...args: unknown[]) => unknown) : undefined;
+    }
     node = Object.getPrototypeOf(node) as object | null;
   }
   return undefined;
@@ -149,6 +157,7 @@ export class FrameCounters {
   #hostCalls = 0;
   #gpuBytes = 0;
   #lastHeapBytes: number | undefined;
+  #active = true;
   readonly #restore: (() => void)[] = [];
   readonly #wrappedEncoders = new WeakSet<object>();
 
@@ -161,7 +170,8 @@ export class FrameCounters {
       (name, result) => {
         if (typeof result !== "object" || result === null) return;
         if (name.endsWith("Encoder")) this.#wrapEncoder(result);
-        if (this.#debug && name === "createBuffer") this.#wrap(result, ["mapAsync"], undefined);
+        if (this.#debug && name === "createBuffer")
+          this.#wrap(result, ["mapAsync"], undefined, true);
       },
     );
     const queue = device.queue;
@@ -180,13 +190,14 @@ export class FrameCounters {
   #wrapEncoder(encoder: object): void {
     if (this.#wrappedEncoders.has(encoder)) return;
     this.#wrappedEncoders.add(encoder);
-    this.#wrap(encoder, methodNames(encoder), undefined);
+    this.#wrap(encoder, methodNames(encoder), undefined, true);
   }
 
   #wrap(
     owner: object,
     names: readonly string[],
     after: ((name: string, result: unknown) => void) | undefined,
+    transient = false,
   ): void {
     const target = owner as Record<string, unknown>;
     for (const name of names) {
@@ -194,7 +205,9 @@ export class FrameCounters {
       // than through a property read, so an accessor anywhere on the chain cannot be invoked.
       const original = resolveMethod(owner, name);
       if (original === undefined) continue;
+      const prior = Object.getOwnPropertyDescriptor(target, name);
       const wrapped = (...args: unknown[]): unknown => {
+        if (!this.#active) return original.apply(owner, args);
         this.#hostCalls += 1;
         const start = this.#debug ? performance.now() : undefined;
         if (name === "writeBuffer") {
@@ -232,12 +245,37 @@ export class FrameCounters {
         return result;
       };
       try {
-        target[name] = wrapped;
-        const weak = new WeakRef(target);
-        this.#restore.push(() => {
-          const live = weak.deref();
-          if (live !== undefined) live[name] = original;
+        if (prior?.writable === false) throw new TypeError("read-only method");
+        // Transients own their cleanup. Restore on the first lookup after disposal, including
+        // a still-live encoder buried under a later owner's wrapper.
+        const restore = () => {
+          if (Object.getOwnPropertyDescriptor(target, name)?.get !== get) return;
+          if (prior) Object.defineProperty(target, name, prior);
+          else delete target[name];
+        };
+        const get = (): unknown => {
+          if (this.#active) return wrapped;
+          restore();
+          return target[name];
+        };
+        Object.defineProperty(get, counterGetter, { value: true });
+        Object.defineProperty(target, name, {
+          configurable: true,
+          enumerable: prior?.enumerable ?? false,
+          get,
+          set(value: unknown) {
+            Object.defineProperty(target, name, {
+              value,
+              configurable: true,
+              writable: true,
+              enumerable: prior?.enumerable ?? false,
+            });
+          },
         });
+        if (!transient)
+          this.#restore.push(() => {
+            if (Object.getOwnPropertyDescriptor(target, name)?.get === get) get();
+          });
       } catch {
         // A native binding may expose a non-writable method. Losing that one from the count is a
         // smaller error than throwing on a diagnostic install, and the report says how many were
@@ -277,6 +315,7 @@ export class FrameCounters {
 
   /** Removes every wrapper. A game that disposes its renderer must not leave the counters behind. */
   uninstall(): void {
+    this.#active = false;
     for (let index = this.#restore.length - 1; index >= 0; index -= 1) this.#restore[index]?.();
     this.#restore.length = 0;
   }
@@ -341,18 +380,19 @@ export function discardEngineCountsSinceLastFrame(
  */
 export function createEngineCounterReader(
   host: IEngineCounterHost = globalThis as IEngineCounterHost,
-): () => Record<string, number> | undefined {
+) {
   const debug = debugRequested();
   let last: Record<string, number> | undefined;
   const read = (): Record<string, number> => ({
     ...host.__tnEngineCost,
     ...host.__tnEngineCounters?.(),
   });
-  return () => {
+  let hook: ReturnType<typeof ownDiagnostic> | undefined;
+  const sample = (): Record<string, number> | undefined => {
     if (!debug && host.__THREENATIVE_ENGINE_COST__ !== true) return undefined;
-    host.__tnEngineCounterRebase ??= () => {
+    hook ??= ownDiagnostic(host, "__tnEngineCounterRebase", () => {
       if (last !== undefined) last = read();
-    };
+    });
     const totals = read();
     const previous = last;
     last = totals;
@@ -372,6 +412,12 @@ export function createEngineCounterReader(
     }
     return frame;
   };
+  return Object.assign(sample, {
+    dispose() {
+      hook?.dispose();
+      last = undefined;
+    },
+  });
 }
 
 export function createCrossingReader(

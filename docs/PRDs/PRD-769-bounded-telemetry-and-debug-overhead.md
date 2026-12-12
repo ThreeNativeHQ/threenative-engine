@@ -1,8 +1,8 @@
 # PRD-769 — Bounded telemetry, debug mode and one query surface
 
-**Status:** PROPOSED
+**Status:** PARTIAL
 **Priority:** P1 — bound diagnostic memory and frame cost while making incumbent measurements queryable by agents.
-**Progress:** 0/3 phases; planning complete, implementation not started.
+**Progress:** 0/3 phases; 1/8 checks complete.
 **Owner:** Engine maintainers
 **Depends on:** None; preserves PRD-762 contracts already in source. Its unresolved platform qualification remains separate.
 **Complexity:** 6 → MEDIUM; risk override: none. Estimated 6–10 implementation files (+2), bounded-state lifecycle (+2), JS/native build boundary (+2). No new telemetry service.
@@ -79,17 +79,17 @@ Limit bytes before parsing. Reject paths escaping the configured capture root, i
 
 ## Acceptance Criteria
 
-Phase boxes below are the canonical checklist; all evidence is pending. Local actor: implementation agent. Shared actor: repository CI for required target checks unavailable locally. Estimate: 3–5 engineering days, excluding unavailable target qualification.
+Phase boxes below are the canonical checklist; evidence accompanies each completed item. Local actor: implementation agent. Shared actor: repository CI for required target checks unavailable locally. Estimate: 3–5 engineering days, excluding unavailable target qualification.
 
 ## Execution Phases
 
 ### Phase 1: Bounded state and lifecycle
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/core/src/profiling/debug-telemetry.ts`, `FrameCounters.ts`, `frame-budget.ts`, `game.ts`; only bridge/native producer owners retaining dynamic names; adjacent tests.
 **Implementation:** Census actual producer names and consumers, reproduce growth with failing tests, bound incumbent structures and remove replaced global ownership. Keep compatibility views only for actual callers. Verify scout hypotheses before editing.
 
 - [ ] AC-1 [local]: A million unique observations stay within stated cardinality, string, payload and serialized limits; overflow is observable and missing/dropped required metrics fail assertions. proof: `pnpm exec vitest run packages/core/__tests__/debug-telemetry.spec.ts packages/core/__tests__/frame-budget.spec.ts packages/playtest/__tests__/engine-cost.spec.ts` with boundedness cases — Evidence: pending.
-- [ ] AC-2 [local]: A 100,000-encoder run and 100 Game create/dispose cycles leave bounded cleanup state; disposing one owner preserves another owner's hooks/counters. proof: `pnpm exec vitest run packages/core/__tests__/frame-counters.spec.ts packages/core/__tests__/debug-telemetry.spec.ts` with lifecycle cases — Evidence: pending.
+- [x] AC-2 [local]: A 100,000-encoder run and 100 Game create/dispose cycles leave bounded cleanup state; disposing one owner preserves another owner's hooks/counters. proof: `pnpm exec vitest run packages/core/__tests__/frame-counters.spec.ts packages/core/__tests__/debug-telemetry.spec.ts` with lifecycle cases. The new tests reproduced unbounded encoder cleanup and broken overlapping owners. The two suites plus spans, spans-coverage and game-frame-budget-surface passed 69/69, including 100,000 encoders and 100 Game starts/stops. Core typecheck passed. Forced GC with 30,000 synthetic encoders retained 5.69 MiB total heap versus 55.36 MiB before. This is separate from AC-8.
 
 ### Phase 2: Query through existing consumers
 **Status:** NOT STARTED
@@ -124,6 +124,9 @@ Telemetry-owned retained payload stays ≤8 MiB. After comparable GC observation
 Preserve gameplay and appearance. Capture identical poses at least twice/arm, headed WebGPU, adapter checked, BEFORE/AFTER burned in. A fresh read-only visual judge must return NEUTRAL or IMPROVEMENT with no regression. Save images in `~/Downloads/PRD-769-telemetry/`; attach to the implementation PR through the repository screenshot workflow. Record measurements/verdicts in this PRD or PR, not a separate evidence report.
 
 ## Decisions
+
+- 2026-12-11 (João) authorized execution. Use develop be0ebcb2bc. PRs #907 and #908 change stress flags and StressLab respectively. The desktop player already forwards TN_DEBUG. Keep all performance bars as written.
+- 2026-12-11 (baseline) The runner settles 60 simulation steps at boot. The original smoke failed at 60 callbacks against a steady-frame limit of five. Require three readable windows over 960 ticks and apply the unchanged bound after settlement. Headed NVIDIA Turing WebGPU baseline passed with three windows and a steady maximum of one. AC-6 still requires the new query.
 
 - 2026-10-29 (planning recommendation): Local bounded recording with shared query semantics; MCP reads captures first. Live remote MCP attachment, persistent ingestion, cloud exporters and runtime mode switching are deferred.
 - 2026-10-29 (scope): Preserve PRD-762 producer coverage. Browser and owned Linux desktop are required here. Modified portable/native producers still need matching conformance checks; supported-platform regressions block closure. Android/iOS qualification from PRD-762 remains open and is not satisfied by desktop.

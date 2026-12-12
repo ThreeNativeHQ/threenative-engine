@@ -4,7 +4,7 @@ import { createAssetLoader } from "../src/assets.js";
 import { FrameBudget } from "../src/frame-budget.js";
 import { defineGame } from "../src/game.js";
 import { createEngineCounterReader } from "../src/profiling/FrameCounters.js";
-import { spansRequested } from "../src/profiling/Spans.js";
+import { spanRecorder, spansRequested } from "../src/profiling/Spans.js";
 import { SPANS, SpanRecorder } from "../src/profiling/Spans.js";
 import { countDebug, observeDebugGc } from "../src/profiling/debug-telemetry.js";
 import { Scene } from "../src/scene.js";
@@ -236,6 +236,65 @@ describe("one engine debug switch", () => {
     ).toBe(true);
     budget.dispose();
   });
+  it("releases debug hooks across 100 game lifetimes without clearing a newer owner", async () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("__tnEngineCounterRebase", undefined);
+    vi.stubGlobal("__tnEngineCost", undefined);
+    vi.stubGlobal("__tnDebugSources", undefined);
+    for (const level of ["log", "warn", "info", "debug"] as const)
+      vi.spyOn(console, level).mockImplementation(() => undefined);
+    class Empty extends Scene {
+      static override readonly initialState = {};
+    }
+    const boot = async () => {
+      const canvas = Object.assign(new EventTarget(), {
+        clientHeight: 180,
+        clientWidth: 320,
+        parentElement: null,
+      }) as HTMLCanvasElement;
+      const game = defineGame({
+        renderer: {
+          canvas,
+          preferWebGPU: false,
+          webgl2Factory: () => ({
+            domElement: canvas,
+            render: () => undefined,
+            setSize: () => undefined,
+          }),
+        },
+        scenes: { empty: Empty },
+        start: "empty",
+      });
+      await game.start();
+      return game;
+    };
+    const host = globalThis as {
+      __tnEngineCounterRebase?: () => void;
+      __tnEngineCost?: Record<string, number>;
+      __tnDebugSources?: unknown;
+    };
+    for (let i = 0; i < 50; i++) {
+      const first = await boot();
+      const second = await boot();
+      const latest = spanRecorder();
+      expect(latest).toBeDefined();
+      countDebug("owned", 1, "test", "test");
+      try {
+        first.stop();
+        expect(spanRecorder()).toBe(latest);
+        expect(host.__tnEngineCost?.owned).toBe(1);
+        expect(host.__tnEngineCounterRebase).toBeTypeOf("function");
+      } finally {
+        second.stop();
+      }
+      expect(spanRecorder()).toBeUndefined();
+      expect(host.__tnEngineCounterRebase).toBeUndefined();
+      expect(host.__tnEngineCost).toBeUndefined();
+      expect(host.__tnDebugSources).toBeUndefined();
+    }
+  }, 30000);
   it("feeds named game systems from the actual loop to the budget", async () => {
     vi.stubEnv("TN_DEBUG", "1");
     vi.stubGlobal("__tnEngineCost", {});

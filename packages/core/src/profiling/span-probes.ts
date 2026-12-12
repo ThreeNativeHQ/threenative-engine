@@ -15,6 +15,31 @@
 import type { Object3D } from "three";
 import { SPANS, type SpanId, beginSpan, endSpan, spanRecorder } from "./Spans.js";
 
+// A scene or render-list prototype can serve multiple renderers. Patch it just once.
+const probes = new WeakMap<object, { references: number; restore: () => void }>();
+function shareProbe(target: object, key: string, wrapper: object, cleanup: (() => void)[]) {
+  const original = Reflect.get(target, key);
+  let probe = probes.get(original);
+  if (!probe) {
+    const prior = Object.getOwnPropertyDescriptor(target, key);
+    probe = {
+      references: 0,
+      restore() {
+        probes.delete(wrapper);
+        if (Reflect.get(target, key) !== wrapper) return;
+        if (prior) Object.defineProperty(target, key, prior);
+        else Reflect.deleteProperty(target, key);
+      },
+    };
+    probes.set(wrapper, probe);
+    Reflect.set(target, key, wrapper);
+  }
+  probe.references++;
+  cleanup.push(() => {
+    if (--probe.references === 0) probe.restore();
+  });
+}
+
 /** The render call's span, by what three already calls the scene it was handed. */
 function passSpan(scene: unknown, depth: number): SpanId {
   if (depth === 0) return SPANS.mainPass;
@@ -50,17 +75,19 @@ function patchRenderListSort(list: unknown, restore: (() => void)[]): void {
   )
     return;
   const originalSort = prototype.sort;
-  prototype.sort = function spanSort(this: unknown, ...sortArgs: unknown[]): unknown {
-    beginSpan(SPANS.sort);
-    try {
-      return originalSort.apply(this, sortArgs);
-    } finally {
-      endSpan(SPANS.sort);
-    }
-  };
-  restore.push(() => {
-    prototype.sort = originalSort;
-  });
+  shareProbe(
+    prototype,
+    "sort",
+    function spanSort(this: unknown, ...sortArgs: unknown[]): unknown {
+      beginSpan(SPANS.sort);
+      try {
+        return originalSort.apply(this, sortArgs);
+      } finally {
+        endSpan(SPANS.sort);
+      }
+    },
+    restore,
+  );
 }
 
 /** The slice of the raw three renderer the probes wrap. Structural, so a test can stand in a fake. */
@@ -97,8 +124,9 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
       endSpan(id);
     }
   };
+  const installedrender = target.render;
   restore.push(() => {
-    target.render = previousRender;
+    if (target.render === installedrender) target.render = previousRender;
   });
 
   const projectObject = target._projectObject;
@@ -123,8 +151,9 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
         endSpan(SPANS.projectObject);
       }
     };
+    const installedProjectObject = target._projectObject;
     restore.push(() => {
-      target._projectObject = projectObject;
+      if (target._projectObject === installedProjectObject) target._projectObject = projectObject;
     });
   }
 
@@ -141,8 +170,10 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
         endSpan(SPANS.draw);
       }
     };
+    const installedRenderObjectDirect = target._renderObjectDirect;
     restore.push(() => {
-      target._renderObjectDirect = renderObjectDirect;
+      if (target._renderObjectDirect === installedRenderObjectDirect)
+        target._renderObjectDirect = renderObjectDirect;
     });
   }
 
@@ -159,33 +190,33 @@ export function installSpanProbes(target: ISpanProbeTarget, root: Object3D): () 
   ) {
     const sceneUpdate = scenePrototype.updateMatrixWorld;
     let walkDepth = 0;
-    scenePrototype.updateMatrixWorld = function spanUpdateMatrixWorld(
-      this: Object3D,
-      force?: boolean,
-    ): void {
-      const active = spanRecorder();
-      // Only the outermost walk, and only inside the render phase: a walk run from a game's own
-      // update tick is not render-phase work, and attributing it here would silently inflate the
-      // phase the spans exist to explain.
-      if (walkDepth > 0 || active === undefined || active.depth === 0) {
-        sceneUpdate.call(this, force);
-        return;
-      }
-      walkDepth += 1;
-      beginSpan(SPANS.sceneUpdate);
-      try {
-        sceneUpdate.call(this, force);
-      } finally {
-        walkDepth -= 1;
-        endSpan(SPANS.sceneUpdate);
-      }
-    };
-    restore.push(() => {
-      scenePrototype.updateMatrixWorld = sceneUpdate;
-    });
+    shareProbe(
+      scenePrototype,
+      "updateMatrixWorld",
+      function spanUpdateMatrixWorld(this: Object3D, force?: boolean): void {
+        const active = spanRecorder();
+        // Only the outermost walk, and only inside the render phase: a walk run from a game's own
+        // update tick is not render-phase work, and attributing it here would silently inflate the
+        // phase the spans exist to explain.
+        if (walkDepth > 0 || active === undefined || active.depth === 0) {
+          sceneUpdate.call(this, force);
+          return;
+        }
+        walkDepth += 1;
+        beginSpan(SPANS.sceneUpdate);
+        try {
+          sceneUpdate.call(this, force);
+        } finally {
+          walkDepth -= 1;
+          endSpan(SPANS.sceneUpdate);
+        }
+      },
+      restore,
+    );
   }
 
   return () => {
     for (let index = restore.length - 1; index >= 0; index -= 1) restore[index]?.();
+    restore.length = 0;
   };
 }

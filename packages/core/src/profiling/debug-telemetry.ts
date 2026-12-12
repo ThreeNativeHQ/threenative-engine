@@ -16,6 +16,59 @@ interface IDebugHost {
   __tnEngineCounters?: () => Readonly<Record<string, number>>;
 }
 
+// Owners may stop in either order. Retain only live slots, and leave external replacements alone.
+const slots = new WeakMap<
+  object,
+  Map<PropertyKey, { original?: PropertyDescriptor; owners: Map<object, unknown> }>
+>();
+export function ownDiagnostic(host: object, key: PropertyKey, value: unknown) {
+  let fields = slots.get(host);
+  if (!fields) {
+    fields = new Map();
+    slots.set(host, fields);
+  }
+  let slot = fields.get(key);
+  if (!slot) {
+    const original = Object.getOwnPropertyDescriptor(host, key);
+    slot = { ...(original ? { original } : {}), owners: new Map() };
+    fields.set(key, slot);
+  }
+  const owner = {};
+  const activate = () => {
+    if (Reflect.get(host, key) === value && slot.owners.has(owner)) return;
+    slot.owners.delete(owner);
+    slot.owners.set(owner, value);
+    Reflect.set(host, key, value);
+  };
+  activate();
+  return {
+    activate,
+    dispose() {
+      if (!slot.owners.delete(owner)) return;
+      if (!slot.owners.size) fields.delete(key);
+      if (Reflect.get(host, key) !== value) return;
+      if (slot.owners.size) Reflect.set(host, key, [...slot.owners.values()].at(-1));
+      else if (slot.original) Object.defineProperty(host, key, slot.original);
+      else Reflect.deleteProperty(host, key);
+    },
+  };
+}
+
+export function startDebugSession() {
+  const costs = ownDiagnostic(globalThis, "__tnEngineCost", Object.create(null));
+  const sources = ownDiagnostic(globalThis, "__tnDebugSources", Object.create(null));
+  return {
+    activate() {
+      costs.activate();
+      sources.activate();
+    },
+    dispose() {
+      costs.dispose();
+      sources.dispose();
+    },
+  };
+}
+
 /** The biggest content-scaled names one report lists; a series for each would never stop growing. */
 const CONTENT_SCALED_LIMIT = 10;
 
