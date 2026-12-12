@@ -308,6 +308,8 @@ class Game {
     }
     if (this.probe && !this.checkpointEvents)
       for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+  }
+  beforeRender(): void {
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
   }

@@ -124,6 +124,22 @@ it("settles on a redirecting start scene before the next scene loads, as V8 does
   );
 });
 
+it("runs ctx.beforeRender on render-only warmup draws, as core's frame loop does", () => {
+  // Adventure's grass and scatter fields stream in beforeRender: V8 had 25488 blades at the
+  // warmup checkpoint, Scriptw 0, because only finishFrame (after warmup) ran the callbacks.
+  const dir = resolve(import.meta.dirname, "../spikes/scriptc");
+  const lifecycle = readFileSync(resolve(dir, "lifecycle.ts"), "utf8");
+  const runtime = readFileSync(resolve(dir, "kit-runtime.ts"), "utf8");
+  expect(lifecycle).toMatch(
+    /if \(frame > warmup\) game\.finishFrame\?\.\(\);\s+\/\/[^\n]*\n\s+game\.beforeRender\?\.\(\);/,
+  );
+  const finish = runtime.slice(
+    runtime.indexOf("finishFrame(): void {"),
+    runtime.indexOf("beforeRender(): void {"),
+  );
+  expect(finish).not.toContain("renderCallbacks");
+});
+
 it("clears an Object3D through the mirrored remove", () => {
   // Car-combat clears its arena root before adding the merged meshes: V8 saw 82 nodes, Scriptw 112.
   const parts = readFileSync(resolve(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");

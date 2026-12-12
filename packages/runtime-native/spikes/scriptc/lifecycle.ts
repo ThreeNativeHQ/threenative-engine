@@ -13,6 +13,7 @@ interface IGame {
   paused?: boolean;
   state?: { flush?(): void; getPublishedState(): object };
   finishFrame?: () => void;
+  beforeRender?: () => void;
   clearEntities?: () => void;
 }
 export function defineGame(game: IGame): IGame {
@@ -172,6 +173,8 @@ export async function runGame(
     }
     active.render(ctx);
     if (frame > warmup) game.finishFrame?.();
+    // As core's frame loop: ctx.beforeRender runs on every world draw, render-only warmup included.
+    game.beforeRender?.();
     ctx.scene.updateMatrixWorld();
     tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);
     let pixels = render(ctx.scene, ctx.camera);
