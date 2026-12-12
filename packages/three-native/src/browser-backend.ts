@@ -92,6 +92,9 @@ const FULL_PASS_EVERY = 512;
 
 /** An engine object's address, kept on it after the first ask: every lane read and write needs it. */
 const ADDRESS = Symbol("tn.engineAddress");
+// Debug only: an Object3D's position/scale/rotation/quaternion carries this own flag, so a lane
+// write asks one property load instead of a WeakSet lookup (PRD-769 web L2: 24,576 writes a frame).
+const SHARED_TRANSFORM = Symbol("tn.sharedTransform");
 
 export interface IWrapped {
   [REF]: IEngineRef;
@@ -407,7 +410,6 @@ export function defineBrowserClasses(
   // Each object's kept `rotation` Euler (or `quaternion`) -> the object, whose other form a write syncs.
   const rotations = new WeakMap<object, object>();
   const quaternions = new WeakMap<object, object>();
-  const sharedTransforms = debug === undefined ? undefined : new WeakSet<object>();
   // Every moving transform is written each frame (12 288 writes at 4 096 cubes): a write bumps an
   // integer, and `counters()` folds both into the debug totals once. Two `add` calls a write cost
   // the PRD-769 web L2 bench 1.3 ms a frame.
@@ -417,7 +419,7 @@ export function defineBrowserClasses(
     debug === undefined
       ? undefined
       : (self: object, address: number, value: number): void => {
-          if (!sharedTransforms?.has(self)) return;
+          if ((self as { [SHARED_TRANSFORM]?: true })[SHARED_TRANSFORM] !== true) return;
           sharedWrites++;
           if (source.readDoubles !== undefined && Object.is(source.readDoubles(address, 1), value))
             unchangedSharedWrites++;
@@ -614,7 +616,8 @@ export function defineBrowserClasses(
           property === "rotation" ||
           property === "quaternion"
         )
-          sharedTransforms?.add(member as object);
+          if (debug !== undefined)
+            Object.defineProperty(member as object, SHARED_TRANSFORM, { value: true });
         if (property === "rotation") rotations.set(member as object, this);
         if (property === "quaternion") quaternions.set(member as object, this);
         return member;
