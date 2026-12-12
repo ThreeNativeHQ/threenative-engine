@@ -215,6 +215,35 @@ class Source {
   }
 }
 
+class CompressedTexture extends Texture {
+  readonly isCompressedTexture = true;
+  mipmaps: { width: number; height: number; data: Uint8Array }[] = [];
+  private readonly sent: Uint8Array[] = [];
+
+  private sendLevels(): void {
+    if (this.mipmaps.length > 16) throw new RangeError("TN_NATIVE_TEXTURE_INVALID mip count");
+    for (let level = this.mipmaps.length - 1; level >= 0; level--) {
+      const data = this.mipmaps[level]?.data;
+      if (!data) throw new Error("TN_NATIVE_TEXTURE_INVALID missing mip data");
+      if (data !== this.sent[level]) {
+        pushTexturePixels(data);
+        // Each ABI path is interned by the generator before compilation.
+        /* mip level setters */
+      }
+      this.sent[level] = data;
+    }
+  }
+  override set needsUpdate(value: boolean) {
+    if (value) {
+      // Each internal mip write bumps the engine version. Three counts the public update once.
+      const version = this.version;
+      this.sendLevels();
+      this.version = version;
+    }
+    super.needsUpdate = value;
+  }
+}
+
 class DataTexture extends Texture {
   override set needsUpdate(value: boolean) {
     const data = value ? this.pixelImage().data : null;

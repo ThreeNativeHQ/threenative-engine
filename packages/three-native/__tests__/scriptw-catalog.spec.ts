@@ -114,7 +114,7 @@ it.skipIf(!process.env.SCRIPTW_SRC || !process.env.TN_ENGINE_LIBS)(
     try {
       const fixture = join(out, "catalog.ts");
       const game = `
-import { AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, LineCurve, Path, Shape, ShapeGeometry, SplineCurve, CatmullRomCurve3, Vector3, TubeGeometry, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
+import { CompressedTexture, Bone, Skeleton, Matrix4, AnimationClip, AnimationMixer, MeshStandardMaterial, QuaternionKeyframeTrack, VectorKeyframeTrack, BoxGeometry, DataTexture, DataUtils, EventDispatcher, MeshBasicMaterial, Object3D, RenderTarget, Texture, Scene, FogExp2, Material, Color, Mesh, LineCurve, Path, Shape, ShapeGeometry, SplineCurve, CatmullRomCurve3, Vector3, TubeGeometry, ExtrudeGeometry, Float32BufferAttribute, Vector2, LatheGeometry, HalfFloatType, EquirectangularReflectionMapping, RepeatWrapping, LinearFilter, SRGBColorSpace } from "three";
 const geometry = new BoxGeometry();
 const position = geometry.attributes.position!;
 const half = [1.75, -0.75].map(DataUtils.toHalfFloat);
@@ -182,6 +182,28 @@ function checkDispatcher(dispatcher:EventDispatcher):void {
  if(dispatcher.hasEventListener("probe",onEvent))throw new Error("retained listener");
  dispatcher.dispatchEvent({type:"probe"});
 }
+const blocks = new Uint8Array(32);
+const levels = [{width:4,height:4,data:blocks.subarray(16)},{width:2,height:2,data:new Uint8Array(16)}];
+const compressed = new CompressedTexture(levels,4,4,36492,1009,300,1000,1000,1006,1008,2,"srgb");
+compressed.needsUpdate = true;
+levels[0]!.data = new Uint8Array(16);
+compressed.needsUpdate = true;
+console.log(\`bc7 \${compressed.image.width} \${compressed.image.height} \${compressed.format} \${compressed.flipY} \${compressed.generateMipmaps} \${compressed.wrapS} \${compressed.anisotropy} \${compressed.colorSpace} \${compressed.version} \${compressed.mipmaps===levels}\`);
+const hip = new Bone();
+const knee = new Bone();
+hip.add(knee);
+hip.position.x = 2;
+knee.position.y = 3;
+hip.updateMatrixWorld(true);
+const rig = new Skeleton([hip,knee]);
+hip.position.x = 5;
+knee.position.y = 7;
+rig.pose();
+console.log(\`skeleton \${hip.position.x} \${knee.position.y}\`);
+const posed = new Skeleton([hip,knee],[new Matrix4().makeTranslation(-4,0,0),new Matrix4().makeTranslation(-4,-6,0)]);
+posed.pose();
+new Skeleton().update();
+console.log(\`inverses \${hip.position.x} \${knee.position.y}\`);
 const root = new Object3D();
 const motion = new AnimationClip("jump",-1,[
  new VectorKeyframeTrack(".position",[0,2],[0,0,0,0,4,0]),
@@ -208,7 +230,15 @@ original.removeFromParent();
 console.log(\`detached \${original.parent===null} \${root.children.length}\`);
 console.log(\`catalog \${half[0]} \${half[1]} \${position.count} \${geometry.attributes.normal!.count} \${geometry.attributes.uv!.count} \${position.version-before} \${texture.version-initial} \${clip.name} \${clip.duration} \${count} \${base.hasEventListener("dispose",onEvent)}\`);
 `;
-      writeFileSync(fixture, game);
+      writeFileSync(
+        fixture,
+        `${game}
+levels[0]!.data = new Uint8Array(15);
+let rejected = false;
+try { compressed.needsUpdate = true; } catch { rejected = true; }
+if (!rejected) throw new Error("missing BC7 block validation");
+`,
+      );
       const reference = execFileSync(
         process.execPath,
         [

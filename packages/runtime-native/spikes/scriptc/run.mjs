@@ -42,6 +42,11 @@ function generate(out,entry,fast,{churn,paths,link}) {
   const gen = join(out,"gen");
   const three = resolve(repo,"packages/core/node_modules/three");
   const config = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8"));
+  const parts = join(out, "parts.ts");
+  const template = tsl || player ? join(out, "tsl-parts.ts") : join(here, "parts.ts");
+  const setters = Array.from({length:16}, (_, i) =>
+    `if (level === ${i}) set(this.handle, "mipmaps.${i}.data");`).join("\n        else ");
+  writeFileSync(parts, readFileSync(template, "utf8").replace("/* mip level setters */", setters));
   const absolute = {
     ...config,
     link,
@@ -50,7 +55,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
     memory: fast ? config.memory : {},
     ...(churn || player ? { callbacks: ["onBeforeRender"], flush: ["Object3D.updateMatrixWorld"] } : {}),
     support: join(out, "support.ts"),
-    parts: tsl || player ? join(out, "tsl-parts.ts") : join(here, "parts.ts"),
+    parts,
     ffi: join(out, "engine.ffi.json"),
     declarations: resolve(repo, "packages/core/node_modules/@types/three"),
     compilerOptions: {

@@ -36,6 +36,11 @@ export function scriptwCatalog(out, three) {
   entry("AnimationClip").constructor = [
     arg("name", "string"), arg("duration"), arg("tracks", "number[]"), arg("blendMode"),
   ];
+  entry("CompressedTexture").constructor = [
+    ...["levelCount","width","height","format","type","mapping","wrapS","wrapT","magFilter","minFilter","anisotropy"].map(name=>arg(name)),
+    arg("colorSpace","string"),
+  ];
+  entry("Skeleton").constructor = [arg("bones", "number[]", false), arg("boneInverses", "Matrix4[]", false)];
   entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
   for (const name of ["Path", "Shape", "SplineCurve"])
     entry(name).constructor = [arg("points", "Vector2[]", false)];
@@ -205,6 +210,28 @@ export function finishCatalog(gen) {
   section("export class DataTexture extends Texture {", "\n}\n", (block) =>
     block.replace(/(super\(.*made \?\? makeDataTexture.*;)/, "$1\n    if (data != null) this.pixelImage().data = data;"),
   );
+  // The engine allocates compressed storage from four numbers. Upload the actual
+  // levels coarse first, matching three-native's browser facade.
+  section("function makeCompressedTexture(", "\n}\n\n", (block) =>
+    block.replace(/  pushNumber\(type\);[\s\S]*?return construct\((\d+), 12\);/, "  return construct($1, 4);")
+      .replace("constructor(levelCount?: number", 'constructor(mipmaps?: {width:number;height:number;data:Uint8Array}[]')
+      .replace("makeCompressedTexture(levelCount,", "makeCompressedTexture(mipmaps?.length ?? 0,")
+      .replace(/(super\(.*made \?\? makeCompressedTexture.*;)/, `$1
+    if (!made) {
+      this.mipmaps = mipmaps ?? [];
+      ${["type","mapping","wrapS","wrapT","magFilter","minFilter","anisotropy","colorSpace"].map(k=>`if (${k} !== undefined) this.${k} = ${k};`).join("\n      ")}
+      this.sendLevels();
+      this.version = 0;
+    }`),
+  );
+  // Bones are engine handles. The generator lends the matrix values until construction ends.
+  section("function makeSkeleton(", "\n}\n\n", (block) =>
+    block
+      .replaceAll(/bones\??: number\[\]/g, "bones?: Bone[]")
+      .replaceAll("boneInverses: Matrix4[]", "boneInverses?: Matrix4[]")
+      .replace("boneInverses.map(", "(boneInverses ?? []).map(")
+      .replace("pushNumbers(bones);", "pushBones(bones ?? []);"),
+  );
   section("function makeAnimationClip(", "\n}\n\n", (block) =>
     block
       .replaceAll("tracks?: number[]", "tracks?: (NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack)[]")
@@ -253,5 +280,5 @@ export function finishCatalog(gen) {
     "get normalScale(): Vector2 {",
     "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
   );
-  writeFileSync(path, `import { pushMaterials, pushTracks } from "./support.js";\n${source}`);
+  writeFileSync(path, `import { pushBones, pushMaterials, pushTracks } from "./support.js";\n${source}`);
 }
