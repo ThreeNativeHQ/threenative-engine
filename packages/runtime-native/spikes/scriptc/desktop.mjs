@@ -91,14 +91,15 @@ async function compile(dir, entry, release) {
   return digest;
 }
 
-function labRevision(lab) {
-  const revision = git(lab, "rev-parse", "HEAD");
+// Pin the lab's own tree: a commit to another sandbox game moves HEAD and changes nothing here.
+export function labRevision(lab, pin = "f2a76a0e6f49bd99aa8eb88199e62068542cb09d") {
+  const prefix = git(lab, "rev-parse", "--show-prefix");
   if (
-    revision !== "f2a76a0e6f49bd99aa8eb88199e62068542cb09d" ||
+    git(lab, "rev-parse", `HEAD:${prefix}`) !== git(lab, "rev-parse", `${pin}:${prefix}`) ||
     git(lab, "status", "--porcelain", "--", ".")
   )
-    throw new Error("expected clean Stress Lab f2a76a0");
-  return revision;
+    throw new Error(`expected clean Stress Lab ${pin.slice(0, 7)}`);
+  return pin;
 }
 
 export async function buildDesktop(out, src, mode="desktop",locked=false) {

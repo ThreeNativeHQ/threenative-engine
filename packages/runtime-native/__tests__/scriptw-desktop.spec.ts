@@ -15,7 +15,12 @@ import { createProject, discoverTemplateNames } from "../../create-threenative/s
 // @ts-expect-error The spike generator has no declarations.
 import { stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
 // @ts-expect-error The spike generator has no declarations.
-import { compileFailure, desktopCases, desktopMode } from "../spikes/scriptc/desktop.mjs";
+import {
+  compileFailure,
+  desktopCases,
+  desktopMode,
+  labRevision,
+} from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
 
@@ -29,6 +34,34 @@ it("separates diagnostic binaries from complete desktop package inspections", ()
   expect(() => desktopMode(["--inspect", "desktop", "--suite", "starter"])).toThrow();
   expect(() => desktopMode(["--inspect", ...suite, "--compile-only"])).toThrow();
   expect(() => desktopMode(["--inspect", "web", "--suite", "all"])).toThrow();
+});
+
+it("pins the lab by its own tree, so commits to other sandbox games do not stale it", () => {
+  const repo = mkdtempSync(join(tmpdir(), "tn-lab-pin-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q");
+    for (const dir of ["lab", "other"]) execFileSync("mkdir", [join(repo, dir)]);
+    writeFileSync(join(repo, "lab/game.ts"), "lab");
+    git("add", ".");
+    git("commit", "-qm", "lab");
+    const pin = git("rev-parse", "HEAD");
+    writeFileSync(join(repo, "other/game.ts"), "other");
+    git("add", ".");
+    git("commit", "-qm", "another game");
+    const lab = join(repo, "lab");
+    expect(labRevision(lab, pin)).toBe(pin);
+    writeFileSync(join(repo, "lab/game.ts"), "edited");
+    expect(() => labRevision(lab, pin)).toThrow("expected clean Stress Lab");
+    git("commit", "-qam", "lab edit");
+    expect(() => labRevision(lab, pin)).toThrow("expected clean Stress Lab");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 it("requires every original kit once, includes new kits and adds the lab", () => {
