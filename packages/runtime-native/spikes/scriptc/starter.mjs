@@ -39,7 +39,7 @@ function stageTimers(out,core,source){
 `)
   .replace("this.ctx?.renderCallbacks.clear();","this.ctx?.scheduler.clear();this.ctx?.renderCallbacks.clear();")
   .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")
-  .replace("active.frame = active.enter(ctx);","ctx.scheduler.tick(0);active.frame = active.enter(ctx);")}`
+  .replaceAll("active.frame = active.enter(ctx);","ctx.scheduler.tick(0);active.frame = active.enter(ctx);")}`
   );
 }
 export function stageControls(out,packages,core,context,timers=false){
@@ -98,7 +98,7 @@ ${text
   ${round}
   const reportEvery=${period};`)
   .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
-  .replace("ctx.startup.presented();",`ctx.startup.presented();
+  .replace("\n    ctx.startup.presented();",`\n    ctx.startup.presented();
   if(game.config.frameBudget){
     const endTime=playerClock();
     if(prior>0)intervals.push((startTime-prior)*1000);

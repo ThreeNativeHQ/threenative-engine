@@ -31,3 +31,16 @@ it("ports GPUParticles3D view culling instead of refusing its options", () => {
   const parts = readFileSync(join(import.meta.dirname, "../spikes/scriptc/parts.ts"), "utf8");
   expect(parts).toContain('invoke(this.handle, "__boundsInView", 3)');
 });
+
+it("keeps authored visibility separate from temporary culling and uses simulated seconds", () => {
+  const out = makeTempDirSync("scriptw-particle-hide-");
+  stageParticles(out, source);
+  const code = readFileSync(join(out, "particles.ts"), "utf8");
+  expect(code).toContain("this.#authoredVisible = value");
+  expect(code).toContain("this.#authoredVisible && !this.#hiddenByCull");
+  const runtime = readFileSync(
+    join(import.meta.dirname, "../spikes/scriptc/kit-runtime.ts"),
+    "utf8",
+  );
+  expect(runtime).toContain("emitter.process(this.ctx.camera, this.ctx.simulatedTime)");
+});

@@ -238,8 +238,18 @@ struct Desktop {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         const auto size = playerSurfaceSize();
-        window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), SDL_WINDOW_VULKAN);
+        SDL_WindowFlags flags = SDL_WINDOW_VULKAN;
+        // A capture reads the window, and a window manager fits a display-sized window into its work
+        // area (1920x1016 under KWin's panel and title bar). Borderless fullscreen at the display's own
+        // size keeps the requested client area. A smaller window already fits.
+        if (const char* hold = std::getenv("TN_SCRIPTW_CAPTURE_FRAME"); hold && *hold) {
+            const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+            if (mode && mode->w == static_cast<int>(size) && mode->h == static_cast<int>(playerSurfaceHeight()))
+                flags |= SDL_WINDOW_FULLSCREEN;
+        }
+        window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), flags);
         if (!window) throw std::runtime_error(SDL_GetError());
+        if (flags & SDL_WINDOW_FULLSCREEN) SDL_SyncWindow(window);
         auto properties = SDL_GetWindowProperties(window);
         auto display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
         auto id = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
@@ -635,10 +645,11 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         }
     };
     // Adaptation swaps between two graphs bound to different history targets.
-    static std::unique_ptr<Post> current, previous;
+    static std::unique_ptr<Post> current, previous, antialias;
     if (!graphId && !targetId && !rootId && !cameraId && !samples) {
         current.reset();
         previous.reset();
+        antialias.reset();
         return 1;
     }
     if (!(graphId >= 1 && graphId <= 9007199254740991. && graphId == std::floor(graphId)) ||
@@ -651,7 +662,11 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         target->texture->format != kTextureRGBAFormat || target->layers > 1 || !target->more.empty() ||
         !root || !tn::binding::isObject3DClass(root->cls) || !camera ||
         (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera")) return 0;
-    if (!current || current->graph != graph) {
+    // The final fullscreen AA pass is independent of the two alternating exposure histories.
+    auto& selected = samples == 1 ? antialias : current;
+    if (samples == 1) {
+        if (!antialias || antialias->graph != graph) antialias = std::make_unique<Post>(main.renderer, graph);
+    } else if (!current || current->graph != graph) {
         if (previous && previous->graph == graph) current.swap(previous);
         else {
             auto next = std::make_unique<Post>(main.renderer, graph);
@@ -659,8 +674,8 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
             current = std::move(next);
         }
     }
-    auto& renderer = *current->renderer;
-    auto& database = current->database;
+    auto& renderer = *selected->renderer;
+    auto& database = selected->database;
     database.shadowMapEnabled = main.database.shadowMapEnabled;
     database.shadowMapType = main.database.shadowMapType;
     renderer.setSampleCount(samples ? samples : 1);
@@ -688,7 +703,7 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         if (!diagnostic.starts_with("TN_POST_NORMAL_SKIPPED: ")) throw std::runtime_error(diagnostic);
         std::fprintf(stdout, "%s\n", diagnostic.c_str());
     }
-    if (drawn) recordWorld(renderer.lastFrame());
+    if (drawn && samples != 1) recordWorld(renderer.lastFrame());
     return drawn;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());

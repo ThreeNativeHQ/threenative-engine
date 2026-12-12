@@ -8,6 +8,7 @@ export { ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/script
 export type { IThreeNativeConfig } from "../../../core/src/config.js";
 interface IGame {
   start: string;
+  config?: { maxSteps?: number };
   scenes: Scene[];
   physics: PhysicsPlugin;
   paused?: boolean;
@@ -31,11 +32,18 @@ async function enterScene(
   ctx: ICtx,
   current: Scene | null,
   phase: IAfterPhysicsPhase,
-  once = false,
+  // A redirect's destination: V8's settle steps its physics and runs no scene frame.
+  held: { scene: Scene | null },
+  settling = false,
 ): Promise<Scene> {
   let active = current;
   let transitions = 0;
-  while (ctx.next !== "" && !(once && active !== current)) {
+  if (active !== null && active === held.scene) {
+    held.scene = null;
+    active.frame = active.enter(ctx);
+    if (!ctx.next) ctx.sceneLoad.progress = 1;
+  }
+  while (ctx.next !== "") {
     if (++transitions > game.scenes.length) throw new Error("TN_PLAYER_TRANSITION_CYCLE");
     if (active !== null) {
       active.frame = undefined;
@@ -54,6 +62,10 @@ async function enterScene(
       await active.load(ctx);
     } finally {
       sceneLoading(false);
+    }
+    if (settling && transitions > 1) {
+      held.scene = active;
+      return active;
     }
     active.frame = active.enter(ctx);
     if (!ctx.next) ctx.sceneLoad.progress = 1;
@@ -121,7 +133,7 @@ export async function runGame(
   const warmup = draws.length ? (draws[0] as number) : 0;
   if (draws.length > 1 || warmup >= frames) throw new Error("TN_PLAYER_WARMUP");
   const clock = launchText(4, "TN_PLAYER_CLOCK");
-  if (clock && clock !== "fixed-step") throw new Error("TN_PLAYER_CLOCK");
+  if (clock && clock !== "fixed-step" && clock !== "frame-step") throw new Error("TN_PLAYER_CLOCK");
   let settle = clock === "fixed-step" ? FROZEN_SETTLE_STEPS : 0;
   const wait = launchWait(warmup);
   let waiting = wait !== undefined;
@@ -137,20 +149,36 @@ export async function runGame(
   const dt = 1 / 60;
   // core loop.ts MAX_PHYSICS_DELTA_SECONDS and the FixedStepLoop maxSteps default.
   const MAX_PHYSICS_DELTA_SECONDS = 1 / 20;
-  const MAX_STEPS = 5;
+  const MAX_STEPS = game.config?.maxSteps ?? 5;
+  let ticks = 0;
   let banked = 0;
   let lastClock = -1;
   let active: Scene | null = null;
+  const held: { scene: Scene | null } = { scene: null };
   ctx.goto(game.start);
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
-    // Playtest.describe() settles once the start scene has entered. A start scene that only
-    // redirects settles before the next scene loads, as on V8, where that load is asynchronous.
     if (settle === 0 || active === null)
-      active = await enterScene(game, ctx, active, phase, settle > 0);
+      active = await enterScene(game, ctx, active, phase, held, settle > 0);
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
     // simulation ticks. Only then do render-only warmup and the scripted input begin.
     if (settle > 0 || frame > warmup) {
+      if (settle === 0 && clock === "fixed-step" && ctx.startup.phase !== "ready") {
+        // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
+        while (ctx.startup.phase !== "ready") {
+          await new Promise<void>((done) => setTimeout(done, 0));
+          if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
+          game.beforeRender?.();
+          ctx.scene.updateMatrixWorld();
+          render(ctx.scene, ctx.camera);
+          const startupPresent = playerPresent();
+          if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
+          flushAnimationFrames(playerClock() * 1000);
+          ctx.startup.presented();
+        }
+        await ctx.startup.whenReady();
+        if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
+      }
       if (settle === 0 && waiting && wait !== undefined) {
         const now = playerClock();
         if (!waited) waitStart = now;
@@ -168,7 +196,7 @@ export async function runGame(
       // and runs whole 1/60 steps, at most MAX_STEPS a frame. One step per frame ran the game slow
       // below 60 fps and fast above it. A fixed-step replay and a settle still take exactly one.
       let steps = 1;
-      if (clock !== "fixed-step" && settle === 0) {
+      if (!clock) {
         const now = playerClock();
         banked += Math.min(
           Math.max(0, now - (lastClock < 0 ? now : lastClock)),
@@ -182,12 +210,19 @@ export async function runGame(
         }
         if (steps === MAX_STEPS && banked >= dt) banked = 0;
       }
-      for (let step = 0; step < steps; step++) {
+      for (let step = 0; step < steps && !ctx.next; step++) {
         ctx.tick();
+        ctx.simulatedTime = ++ticks * dt;
+        if (ctx.next) break;
         if (!game.paused) {
-          if (active.frame !== undefined) active.frame(ctx, dt);
-          else active.update(ctx, dt);
+          // Core runs neither frame nor update before enter, only the physics step.
+          if (active !== held.scene) {
+            if (active.frame !== undefined) active.frame(ctx, dt);
+            else active.update(ctx, dt);
+          }
+          if (ctx.next) break;
           game.physics?.update(dt);
+          if (ctx.next) break;
           phase.run(dt);
         }
       }
@@ -197,6 +232,7 @@ export async function runGame(
         continue;
       }
     }
+    ctx.alpha = clock || game.paused ? 1 : Math.max(0, Math.min(1 - Number.EPSILON, banked / dt));
     active.render(ctx);
     if (frame > warmup) game.finishFrame?.();
     // As core's frame loop: ctx.beforeRender runs on every world draw, render-only warmup included.
@@ -219,19 +255,6 @@ export async function runGame(
     // Run startup callbacks while the first scene and its physics world are still live.
     if (frame === 1) {
       await ctx.startup.whenFrameworkReady();
-      // A counted replay reveals the game before its first scripted tick, as the V8 runner's
-      // render-only startup pump: a game that holds startup (Midway's warm passes) draws, ticks nothing.
-      while (clock === "fixed-step" && ctx.startup.phase !== "ready") {
-        await new Promise<void>((done) => setTimeout(done, 0));
-        if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
-        game.beforeRender?.();
-        ctx.scene.updateMatrixWorld();
-        // A loading frame may draw nothing (the warm passes hide their roots); the counted frames still must.
-        render(ctx.scene, ctx.camera);
-        if (!playerPresent()) throw new Error("TN_PLAYER_PRESENT");
-        flushAnimationFrames(playerClock() * 1000);
-        ctx.startup.presented();
-      }
       if (ctx.startup.phase === "ready") await ctx.startup.whenReady();
     }
     if (waiting && frame > warmup) {

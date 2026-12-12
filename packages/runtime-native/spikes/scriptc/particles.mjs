@@ -71,6 +71,11 @@ function dispatch(node: ComputeNode): void {
 }
 export class GPUParticles3D extends Sprite {
   ${fields.map(member).join("\n")}
+  override get visible(): boolean { return this.#authoredVisible && !this.#hiddenByCull; }
+  override set visible(value: boolean) {
+    this.#authoredVisible = value;
+    super.visible = this.visible;
+  }
   private attached = false;
   ${member("stats")}
   ${member("#countRecycled")}
@@ -149,8 +154,7 @@ export class GPUParticles3D extends Sprite {
       this.#measuredBounds = readback.data === undefined ? undefined : foldBounds(readback.data);
     }
     let reason: "outside-view" | "over-budget" | undefined;
-    const authored = this.#hiddenByCull ? this.#authoredVisible : this.visible;
-    if (camera !== undefined && !this.castShadow && authored) {
+    if (camera !== undefined && !this.castShadow && this.#authoredVisible) {
       const bounds = this.measuredBounds;
       if (bounds !== undefined && this.#graceSeconds !== Number.POSITIVE_INFINITY) {
         if (this.__boundsInView(camera, bounds, this.#padding ?? Number.NaN)) this.#outsideSince = undefined;
@@ -170,18 +174,11 @@ export class GPUParticles3D extends Sprite {
       readback = this.#readback;
     }
     this.#reason = reason;
-    if (reason !== undefined) {
-      if (!this.#hiddenByCull) {
-        this.#authoredVisible = this.visible;
-        this.#hiddenByCull = true;
-        this.visible = false;
-      }
-      return;
+    if (this.#hiddenByCull !== (reason !== undefined)) {
+      this.#hiddenByCull = reason !== undefined;
+      super.visible = this.visible;
     }
-    if (this.#hiddenByCull) {
-      this.#hiddenByCull = false;
-      this.visible = this.#authoredVisible;
-    }
+    if (reason !== undefined) return;
     if (!playerCompute(this.processNode.nodeId)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
     this.#spawnedThisFrame = 0;
     this.dispatches++;

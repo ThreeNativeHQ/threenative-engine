@@ -385,7 +385,13 @@ export default game;
         [runner, "--player", game, "--canvas", "--frames", "4"],
         {
           encoding: "utf8",
-          env: { ...process.env, SPIKE_OUT: out, TN_PLAYER_KEYS: "Space", TN_PLAYER_ASSETS: out },
+          env: {
+            ...process.env,
+            TN_PLAYER_CLOCK: "frame-step",
+            SPIKE_OUT: out,
+            TN_PLAYER_KEYS: "Space",
+            TN_PLAYER_ASSETS: out,
+          },
         },
       );
       const reference = execFileSync(
@@ -461,6 +467,7 @@ export default game;
         encoding: "utf8",
         env: {
           ...process.env,
+          TN_PLAYER_CLOCK: "frame-step",
           TN_SCRIPTW_WINDOW: "1280x720",
           TN_PLAYER_KEYS: "Space",
           TN_PLAYER_ASSETS: out,
@@ -774,7 +781,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const metered=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,localExposureEnabled:true,bloomEnabled:false,vignetteAmount:0,tonemapMode:"aces"});
   const installed=metered.apply(ctx.renderer,ctx.scene,ctx.camera);
   const meter=ctx.renderer.meter;
-  if(!meter||installed.stages[1]!=="localExposure"||installed.stages[0]!=="autoExposure")throw new Error("no meter");
+  if(!meter||installed.stages.length!==0||!meter.local||installed.exposure!==meter)throw new Error("no meter");
   const grey=new NodeMaterial();
   grey.fragmentNode=vec4(0.18,0.18,0.18,1);
   quad.material=grey;
@@ -800,7 +807,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   installed.dispose();
   const post = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,bloomEnabled:true,vignetteAmount:0.4,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
   const chain = ctx.renderer.meter;
-  if (!chain || post.stages.join(",")!=="autoExposure,bloom,vignette") throw new Error("missing post stages");
+  if (!chain || post.stages.join(",")!=="bloom,vignette,antialias") throw new Error("missing post stages");
   const targetHDR = new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
   quad.material=grey;
   ctx.renderer.renderTarget(chain.input,quad.mesh,quad.camera);
@@ -813,7 +820,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   post.dispose();
   const fixedBloom = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,exposure:1,bloomEnabled:true,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
   const fixedChain = ctx.renderer.meter;
-  if(!fixedChain || fixedBloom.stages.join(",")!=="bloom")throw new Error("unexpected fixed bloom chain");
+  if(!fixedChain || fixedBloom.stages.join(",")!=="bloom,antialias")throw new Error("unexpected fixed bloom chain");
   const stripe = new NodeMaterial();
   stripe.fragmentNode=vec4(screenCoordinate.x.sub(64).abs().lessThan(8).select(8,0),0,0,1);
   quad.material=stripe;
@@ -950,6 +957,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
           encoding: "utf8",
           env: {
             ...process.env,
+            TN_PLAYER_CLOCK: "frame-step",
             SPIKE_OUT: out,
             TN_PLAYER_KEYS: "KeyD,Space",
             TN_PLAYER_ASSETS: out,
@@ -1056,7 +1064,8 @@ export class Start extends Scene<GameState,undefined>{
   let bones=0;
   asset.scene.traverse((node)=>{
     if(node instanceof T.SkinnedMesh) {
-      if(node.material.type==="MeshStandardMaterial"&&!(node.material instanceof T.MeshStandardMaterial))throw new Error("lost native GLB material type");
+      for(const material of Array.isArray(node.material)?node.material:[node.material])
+        if(material.type==="MeshStandardMaterial"&&!(material instanceof T.MeshStandardMaterial))throw new Error("lost native GLB material type");
       bones=node.skeleton.bones.length;
       if(node.skeleton.bones[0].parent===null)throw new Error("detached bone");
     }
@@ -1328,6 +1337,7 @@ export class Start extends Scene<GameState,undefined>{
       const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
       const env = {
         ...process.env,
+        TN_PLAYER_CLOCK: "frame-step",
         XDG_DATA_HOME: join(out, "data"),
         SPIKE_OUT: out,
         TN_PLAYER_ASSETS: resolve("examples/abyss-framework/assets"),
@@ -1437,7 +1447,7 @@ export class Start extends Scene<GameState,undefined>{
         [runner, "--player", game, "--canvas", "--frames", "5"],
         {
           encoding: "utf8",
-          env: { ...process.env, SPIKE_OUT: out },
+          env: { ...process.env, TN_PLAYER_CLOCK: "frame-step", SPIKE_OUT: out },
         },
       );
       expect(log).toMatch(/cloth position [\d.]+ frame 4/);
@@ -1515,7 +1525,7 @@ export class Start extends Scene<GameState>{
         [runner, "--player", game, "--canvas", "--frames", "2"],
         {
           encoding: "utf8",
-          env: { ...process.env, SPIKE_OUT: out },
+          env: { ...process.env, TN_PLAYER_CLOCK: "frame-step", SPIKE_OUT: out },
         },
       );
       expect(log).toContain("POSE_OK");
@@ -1528,6 +1538,7 @@ export class Start extends Scene<GameState>{
       const binary = join(out, "player/bin/game");
       const env = {
         ...process.env,
+        TN_PLAYER_CLOCK: "frame-step",
         TN_PLAYER_FRAMES: "3",
         TN_PLAYER_KEYS: ";ArrowRight;",
         TN_PLAYER_CHECKPOINTS: "1,2,3",

@@ -29,11 +29,17 @@ describe("Scriptw post chain matches the V8 path", () => {
     expect(tsl).toContain('tslCall("ssr"');
   });
   it("ends the chain with the native SMAANode, as the antialias stage does", () => {
-    expect(contact).toContain("smaa(convertToTexture(");
+    expect(runtime).toContain("smaa(convertToTexture(");
     expect(tsl).toContain('tslCall("smaa"');
     expect(runtime).toContain('stages.push("antialias")');
   });
   it("reports the chain stages as V8 does, with no exposure entry", () => {
     expect(runtime).toContain("      stages,\n      exposure: auto ? meter");
   });
+});
+
+it("feeds the finished quad including authored effects to the native AA graph", () => {
+  expect(contact).not.toContain("this.smooth(lit)");
+  const update = runtime.slice(runtime.indexOf("this.contact?.draw(this.index)"));
+  expect(update).toMatch(/this\.quad\.material = this\.authored\.material;[\s\S]*playerDrawPost\(/);
 });

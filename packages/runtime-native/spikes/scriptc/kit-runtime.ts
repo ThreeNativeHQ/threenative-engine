@@ -246,7 +246,6 @@ class Game {
   checkpointEvents = false;
   paused = false;
   constructor(readonly config: IConfig) {
-    // This host executes exactly one simulation step per frame.
     if (
       config.maxSteps !== undefined &&
       !(Number.isInteger(config.maxSteps) && config.maxSteps >= 1)
@@ -294,7 +293,7 @@ class Game {
         if (emitter.released || emitter.parent === null) {
           this.ctx.particles.delete(emitter);
           emitter.detach();
-        } else emitter.process(this.ctx.camera, this.ctx.time);
+        } else emitter.process(this.ctx.camera, this.ctx.simulatedTime);
       }
     }
     this.ctx?.renderer.syncShadows();
@@ -467,7 +466,11 @@ export class WorldEnvironment {
     if (aaMode === "fxaa") throw new Error("TN_NATIVE_POST_UNSUPPORTED fxaa");
     const antialias = aaMode !== "disabled" && stages.length > 0;
     if (antialias) stages.push("antialias");
-    const meterStages = [...(auto ? ["autoExposure"] : []), ...(local ? ["localExposure"] : []), ...stages];
+    const meterStages = [
+      ...(auto ? ["autoExposure"] : []),
+      ...(local ? ["localExposure"] : []),
+      ...stages,
+    ];
     const meter =
       meterStages.length > 0
         ? new ExposurePass(
@@ -478,9 +481,10 @@ export class WorldEnvironment {
             auto,
             bloom && !stock,
             vignette,
-            contact || stock || gi || reflection || antialias
-              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection, antialias)
+            contact || stock || gi || reflection
+              ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection)
               : undefined,
+            antialias,
           )
         : undefined;
     if (last?.build && meter) {
@@ -683,7 +687,6 @@ class ContactPass {
     stock: boolean,
     private readonly gi: boolean,
     private readonly reflection: boolean,
-    private readonly antialias: boolean,
   ) {
     // The native engine draws the world with the renderer's multisampling (4x, `antialias` defaults on) and ignores the
     // look's per-pass `samples`, which only three's own pass reads. V8 does the same, so both arms run the aux pass.
@@ -777,13 +780,6 @@ class ContactPass {
     ).oneMinus();
     return base.add(reflected.mul(traced));
   }
-  // The chain's last stage. SMAA expects display-range colour, so the Karis weighting squeezes the HDR frame and expands it back.
-  private smooth(input: TslNode): TslNode {
-    const peak = max(input.r, max(input.g, input.b));
-    const filtered = smaa(convertToTexture(vec4(input.rgb.div(peak.add(1)), input.a)));
-    const back = max(filtered.r, max(filtered.g, filtered.b));
-    return vec4(filtered.rgb.div(float(1).sub(back).max(1e-4)), filtered.a);
-  }
   private indirectLight(input: TslNode, gain: TslNode): TslNode {
     const camera = this.camera;
     if (!(camera instanceof PerspectiveCamera)) throw new Error("TN_NATIVE_GI_CAMERA");
@@ -843,10 +839,9 @@ class ContactPass {
     if (this.reflection) colour = this.reflections(colour);
     const stock = this.stock;
     // Auxiliary targets are allocated for effect inputs. Stock bloom already requests this resolve.
-    let lit = stock
+    const lit = stock
       ? colour.add(stockBloom(colour, stock.strength, stock.radius, stock.threshold))
       : convertToTexture(colour);
-    if (this.antialias) lit = this.smooth(lit);
     this.graphs.push(pipelineOutput(lit, 0));
     return texture(this.output.texture);
   }
@@ -893,6 +888,14 @@ class ExposurePass {
   private readonly history: RenderTarget[] = [];
   private readonly bloom: BloomPass | undefined;
   private readonly composite: NodeMaterial | undefined;
+  private readonly aa?: { graph: TslNode; target: RenderTarget; material: NodeMaterial };
+  // The chain's last stage. SMAA expects display-range colour, so the Karis weighting squeezes the HDR frame and expands it back.
+  private smooth(input: TslNode): TslNode {
+    const peak = max(input.r, max(input.g, input.b));
+    const filtered = smaa(convertToTexture(vec4(input.rgb.div(peak.add(1)), input.a)));
+    const back = max(filtered.r, max(filtered.g, filtered.b));
+    return vec4(filtered.rgb.div(float(1).sub(back).max(1e-4)), filtered.a);
+  }
   private authored?: { input: RenderTarget; material: NodeMaterial; passes: PassNode[] };
   finishWith(build: (input: TslNode) => unknown): void {
     const input = new RenderTarget(this.input.width, this.input.height, {
@@ -929,7 +932,19 @@ class ExposurePass {
     bloom: boolean,
     vignette: number,
     private readonly contact: ContactPass | undefined,
+    antialias: boolean,
   ) {
+    if (antialias) {
+      const target = new RenderTarget(side, playerSurfaceHeight(), {
+        type: HalfFloatType,
+        depthBuffer: false,
+      });
+      this.aa = {
+        graph: pipelineOutput(this.smooth(postTexture("scene")), 0),
+        target,
+        material: this.material(texture(target.texture)),
+      };
+    }
     if (auto) validateExposureSettings(policy);
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
       throw new Error("Invalid exposure");
@@ -1029,6 +1044,20 @@ class ExposurePass {
       this.quad.material = this.authored.material;
     }
     this.scene.updateMatrixWorld();
+    if (this.aa) {
+      // Run the native effect on the final fullscreen quad, including bloom, vignette and game stages.
+      if (
+        !playerDrawPost(
+          this.aa.target.handle.id,
+          this.scene.handle.id,
+          this.quad.camera.handle.id,
+          this.aa.graph.nodeId,
+          1,
+        )
+      )
+        throw new Error("TN_NATIVE_ANTIALIAS_PASS");
+      this.quad.material = this.aa.material;
+    }
     if (this.history.length) this.index = 1 - this.index;
   }
   draw(renderer: KitRenderer, render: (world: World, camera: Camera) => number): number {
@@ -1036,6 +1065,11 @@ class ExposurePass {
     return render(this.scene, this.quad.camera);
   }
   dispose(): void {
+    if (this.aa) {
+      playerDrawPost(0, 0, 0, 0, 0);
+      this.aa.material.dispose();
+      this.aa.target.dispose();
+    }
     this.contact?.dispose();
     this.disposed = true;
     this.local?.dispose();
@@ -1182,8 +1216,6 @@ class KitContext extends BaseContext {
   get frameTime(): number {
     return this.time * 1000;
   }
-  // The native player draws the solved tick, with no fractional remainder.
-  readonly alpha = 1;
   readonly entities = new Registry();
   autoBatch?: AutoBatch;
   settleBatches(config: IConfig["autoBatch"]): void {

@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { expect, it } from "vitest";
+
+// Run the actual staged loop with a deterministic host clock and no graphics device.
+async function play(fixed: boolean, redirect = false, maxSteps = 5, restart = false) {
+  const events: string[] = [];
+  const alphas: number[] = [];
+  const ctx = {
+    next: "",
+    sceneLoad: { progress: 0 },
+    input: { waitingForState: false },
+    alpha: 1,
+    goto(name: string) {
+      this.next = name;
+    },
+    tick() {
+      if (!this.input.waitingForState) events.push("input");
+    },
+    canvasLayer: { scene: { children: [] } },
+    startup: {
+      phase: "loading",
+      presented() {
+        this.phase = "ready";
+        events.push("present");
+      },
+      whenFrameworkReady() {},
+      whenReady() {},
+    },
+  };
+  const scene = (name: string) => ({
+    name,
+    load() {
+      events.push(`load ${name}`);
+    },
+    enter() {
+      events.push(`enter ${name}`);
+      if (name === "boot") ctx.goto("play");
+    },
+    exit() {},
+    update() {
+      events.push(`update ${name}`);
+      if (restart) ctx.goto("play");
+    },
+    render() {
+      alphas.push(ctx.alpha);
+    },
+  });
+  const game = {
+    config: { maxSteps },
+    start: redirect ? "boot" : "play",
+    scenes: [scene("boot"), scene("play")],
+    physics: {
+      exit() {},
+      dispose() {},
+      update() {
+        events.push("physics");
+      },
+    },
+  };
+  let now = 0;
+  const noop = () => {};
+  const host = {
+    ICtx: function Context() {
+      return ctx;
+    },
+    World: class {
+      updateMatrixWorld() {}
+    },
+    FROZEN_SETTLE_STEPS: 60,
+    createAfterPhysicsPhase: () => ({ clear: noop, run: () => events.push("phase") }),
+    sceneLoading: noop,
+    tslUpdateReferences: noop,
+    tslRelease: noop,
+    flushAnimationFrames: noop,
+    playerBeginFrame: (frame: number) => {
+      now = frame === 1 ? 0 : maxSteps === 2 ? 0.05 : 2.5 / 60;
+      return 1;
+    },
+    playerClock: () => now,
+    playerPresent: () => 2,
+    playerLaunchOption: (which: number, out: Uint8Array) => {
+      const text = which === 4 && fixed ? "fixed-step" : "";
+      if (out.length) out.set(new TextEncoder().encode(text));
+      return text.length;
+    },
+  };
+  const source = readFileSync(new URL("../spikes/scriptc/lifecycle.ts", import.meta.url), "utf8");
+  const js = ts.transpileModule(source.slice(source.indexOf("interface IGame")), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const run = new Function("exports", ...Object.keys(host), `${js};return runGame;`)(
+    {},
+    ...Object.values(host),
+  );
+  await run(game, fixed ? 1 : 2, () => 1);
+  return { events, alphas };
+}
+
+it("loads a redirect before settling physics and enters it after settle", async () => {
+  const { events } = await play(true, true);
+  expect(events.slice(0, 3)).toEqual(["load boot", "enter boot", "load play"]);
+  expect(events.slice(3, 123)).toEqual(Array(60).fill(["physics", "phase"]).flat());
+  expect(events[123]).toBe("enter play");
+});
+it("presents held startup before consuming input without warmup", async () => {
+  const { events } = await play(true);
+  expect(events.indexOf("present")).toBeLessThan(events.indexOf("input"));
+  expect(events.filter((e) => e === "input")).toHaveLength(1);
+});
+it("stops outgoing substeps and physics on a restart", async () => {
+  const { events } = await play(false, false, 5, true);
+  expect(events.filter((e) => ["input", "update play", "physics", "phase"].includes(e))).toEqual([
+    "input",
+    "update play",
+  ]);
+});
+it("respects the configured live step limit", async () => {
+  expect((await play(false, false, 2)).events.filter((e) => e === "physics")).toHaveLength(2);
+});
+it("interpolates only live frames", async () => {
+  expect((await play(false)).alphas[1]).toBeCloseTo(0.5);
+  expect((await play(true)).alphas).toEqual([1]);
+});

@@ -378,6 +378,8 @@ export class ICtx {
   scene = new World();
   camera: Camera = new PerspectiveCamera(60, 1, 0.1, 100);
   time = 0;
+  simulatedTime = 0;
+  alpha = 1;
   fps = 0;
   tick(): void {
     const previous = this.time;

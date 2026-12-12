@@ -183,7 +183,10 @@ fn rayZ(s: f32, start: f32, end: f32, perspective: bool) -> f32 {
     if (distanceToPlane>u.maxDistance) { return vec4<f32>(0.0); }
     let ratio = 1.0-distanceToPlane/u.maxDistance;
     let fresnel = (dot(incident,direction)+1.0)*0.5;
-    var color = textureSampleLevel(t_input,smp_input,hitUV,0.0).rgb*metalness*ratio*ratio*fresnel;
+    // Match the screen-space trace's Schlick term for polished dielectrics. Metalness alone erased every non-metal hit.
+    let dielectric = (0.04+0.96*pow(1.0-clamp(facing,0.0,1.0),5.0))*u.reflectNonMetals;
+    let weight = mix(dielectric,fresnel,metalness);
+    var color = textureSampleLevel(t_input,smp_input,hitUV,0.0).rgb*weight*ratio*ratio;
     let lum = max(dot(color,vec3<f32>(0.2126,0.7152,0.0722)),0.0001);
     color *= min(u.maxLuminance/lum,1.0)*u.intensity*u.opacity;
     let worldDelta = (u._cameraWorldMatrix*vec4<f32>(point-position,0.0)).xyz;
