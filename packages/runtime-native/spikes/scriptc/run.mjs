@@ -5,7 +5,8 @@
 // SPIKE_OUT, never into the repository.
 //
 //   node run.mjs --arm scriptw|v8 [--fast] [--count 4000] [--check-against v8] [--runs 3]
-//   node run.mjs --player <installed-project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
+//   node run.mjs --build desktop --suite all  (diagnostics) or --inspect desktop --suite all  (windowed packages)
+//   node run.mjs --player <project/src/game.ts> --canvas --package [--frames N]  (Linux X11, native CSS HUD)
 //   node run.mjs --player <src/game.ts> [--frames 1] [--canvas]  (Linux headless, TN_PLAYER_ASSETS, TN_PLAYER_KEYS)
 //   node --experimental-wasm-rab-integration run.mjs --web --player <src/game.ts> [--host-render] [--ticks --runs 3]
 //   node run.mjs --churn [--fast]
@@ -33,10 +34,10 @@ const flag = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 
-if (args.includes("--build") || args.includes("--suite")) {
-  if (args.length !== 4 || flag("--build") !== "desktop" || flag("--suite") !== "all") throw new Error("Expected --build desktop --suite all");
-  const { buildDesktop } = await import("./desktop.mjs");
-  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC")) ? 0 : 1;
+if (args.includes("--build") || args.includes("--inspect") || args.includes("--suite")) {
+  const { buildDesktop, desktopMode } = await import("./desktop.mjs");
+  const mode = desktopMode(args);
+  process.exitCode = await buildDesktop(need("SPIKE_OUT"), need("SCRIPTW_SRC"),mode) ? 0 : 1;
   process.exit(process.exitCode);
 }
 const player = flag("--player", null);
@@ -78,6 +79,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
   execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
   finishCatalog(gen);
+  if (tsl || player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
 }
 
 async function buildScriptw(fast, churn) {
@@ -99,7 +101,6 @@ async function buildScriptw(fast, churn) {
   writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi, null, 2));
   const entry=game?.entry ?? flag("--fixture", tsl) ?? join(here, churn ? "churn.ts" : "game.ts");
   generate(out,entry,fast,{churn,paths:game?.paths});
-  if (player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
   if (player) appendFileSync(join(gen, "bindings.ts"), `
 declare function playerDecodeModel(bytes:Uint8Array):number;
 declare function playerModelClip(index:number):number;

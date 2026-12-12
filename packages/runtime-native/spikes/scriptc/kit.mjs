@@ -1,8 +1,11 @@
+import {stageControls} from "./starter.mjs";
+import {stagePost} from "./post.mjs";
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
+import {stageSnowSurface} from "./world.mjs";
 import { stageFlight } from "./flight.mjs";
 import { stageSceneExtras } from "./scene-extra.mjs";
 
@@ -90,7 +93,7 @@ function assetBuilders(entry, packages) {
   let layouts;
   const builders = new Map();
   function specialize(file, edits) {
-    if (!/\b(memo|range|pick|Vector2|Vector3|implements|interface|InstancedBatch|state|position|order|Order)\b/.test(file.text)) return;
+    if (!/\b(memo|range|pick|performance|toArray|Vector2|Vector3|implements|interface|InstancedBatch|Fn|state|position|order|Order)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
       strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -169,11 +172,16 @@ function assetBuilders(entry, packages) {
       }
     }
     const projections = new Set();
-    function readsCoordinatesOnly(fn,parameter) {
+    function readsCoordinatesOnly(fn,parameter,forwarded=false) {
       if(!fn.body || !ts.isIdentifier(parameter.name))return false;
       function unsafe(node) {
         if(ts.isIdentifier(node) && node.text===parameter.name.text){
           const field=node.parent;
+          if (!forwarded && ts.isCallExpression(field) && ts.isIdentifier(field.expression)) {
+            const callee=checker.getResolvedSignature(field)?.declaration;
+            const next=callee?.parameters[field.arguments.indexOf(node)];
+            if(next && callee.getSourceFile()===fn.getSourceFile() && readsCoordinatesOnly(callee,next,true))return false;
+          }
           if(!ts.isPropertyAccessExpression(field) || field.expression!==node)return true;
           // Only accept numeric operands. Writes or passing the object through
           // would change behaviour if the caller projected a copy.
@@ -188,6 +196,26 @@ function assetBuilders(entry, packages) {
     }
     function visit(node) {
       ts.forEachChild(node, visit);
+      // A clock alias cannot carry the browser Performance object through Scriptw.
+      // The player clock is monotonic in seconds. Preserve now()'s milliseconds.
+      if(ts.isConditionalExpression(node) && node.getText()==='typeof performance === "undefined" ? Date : performance'){
+        projections.add("declare function playerClock(): number;");
+        edits.push([node.getStart(),node.end,"{ now: () => playerClock() * 1000 }"]);
+      }
+      // A fresh Vector3 passed as a Vector3Like field needs only its coordinates.
+      if(ts.isNewExpression(node) && ts.isPropertyAssignment(node.parent) &&
+         node.arguments?.length===3 && node.arguments.every(a=>!ts.isSpreadElement(a)) &&
+         checker.getTypeAtLocation(node).symbol?.name==="Vector3" &&
+         checker.getContextualType(node)?.symbol?.name==="Vector3Like"){
+        edits.push([node.getStart(),node.arguments[0].getStart(),"{x:"],
+          [node.arguments[1].getStart(),node.arguments[1].getStart(),"y:"],
+          [node.arguments[2].getStart(),node.arguments[2].getStart(),"z:"],
+          [node.end-1,node.end,"}"]);
+      }
+      // A Pick of InputMap still needs the live receiver for each action.
+      if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Pick" &&
+          node.typeArguments?.[0].getText()==="InputMap" && ts.isParameter(node.parent))
+        edits.push([node.getStart(),node.end,"InputMap"]);
       // A pooled discriminated record must keep one writable layout when reused.
       if (ts.isTypeAliasDeclaration(node) && node.name.text==="Order" && ts.isUnionTypeNode(node.type) &&
           node.type.types.every(t=>ts.isTypeLiteralNode(t) && t.members[0]?.name?.getText()==="kind") &&
@@ -240,6 +268,24 @@ function assetBuilders(entry, packages) {
       }
       if (!ts.isCallExpression(node)) return;
       const callee = node.expression;
+      // The optional no-argument overload returns a number array, not the
+      // union of all typed-array destinations accepted by the implementation.
+      if(ts.isPropertyAccessExpression(callee) && callee.questionDotToken &&
+         callee.name.text==="toArray" && !node.arguments.length &&
+         checker.getNonNullableType(checker.getTypeAtLocation(callee.expression)).symbol?.name==="Vector3"){
+        projections.add('function scriptwVector3Array(v:import("three").Vector3|null|undefined):number[]|undefined{return v==null?undefined:[v.x,v.y,v.z];}');
+        edits.push([node.getStart(),node.getStart(),"scriptwVector3Array("],
+          [callee.expression.end,node.end,")"]);
+      }
+      // Function inputs are carried in the shader argument array; a fixed tuple
+      // has a different LLVM layout even when every value is a TSL node.
+      if (ts.isIdentifier(callee) && callee.text==="Fn" && node.arguments.length===1) {
+        const callback=node.arguments[0];
+        const arg=ts.isArrowFunction(callback) && callback.parameters[0];
+        if(arg && ts.isArrayBindingPattern(arg.name) && arg.type && ts.isTupleTypeNode(arg.type) &&
+            arg.type.elements.every(t=>ts.isTypeReferenceNode(t)&&t.typeName.getText()==="Node"))
+          edits.push([arg.type.getStart(),arg.type.end,'import("three/tsl").TslNode[]']);
+      }
       // A spread of fixed numeric triples has six scalar arguments in the
       // tracer ABI. Evaluate each readonly tuple only at its original call.
       if (ts.isPropertyAccessExpression(callee) && callee.name.text === "aim" &&
@@ -362,7 +408,13 @@ function stageHandles(file, edits) {
     if (!type) continue;
     const shape = type.getText();
     const name = fn.name?.text;
-    if (name === "pushOutOfRocks" && shape === "{ x: number; z: number }")
+    if (name === "scatter" && fn.type?.getText() === "InstancedMesh" && fn.parameters[1]?.type?.getText() === "Material") {
+      const material=fn.parameters[1].type;
+      edits.push([material.getStart(),material.end,'import("three").Material']);
+    }
+    // Mutable x/z movement must write the live vector, including early returns.
+    if ((name === "pushOutOfRocks" || (name === "groundMove" && fn.parameters.length===5 && fn.parameters[0].name.getText()==="velocity")) &&
+        shape === "{ x: number; z: number }")
       edits.push([type.getStart(),type.end,'import("three").Vector3']);
     if (name === "dress" && shape === "{ traverse: (visit: (object: unknown) => void) => void }") {
       edits.push([type.getStart(),type.end,'import("three").Object3D']);
@@ -383,6 +435,7 @@ function stageScene(file, assets) {
   const edits = [];
   specializeNamespace(file,edits);
   stageFlight(file,edits);
+  stageSnowSurface(file,edits);
   stageSceneExtras(file,edits);
   if (file.fileName.endsWith("/render/army.ts")) {
     const declaration=file.text.indexOf("let camera: Camera;");
@@ -427,7 +480,8 @@ function stageScene(file, assets) {
     edits.push([0,0,definition+"\n"],[controls.getStart(),controls.end,
       "controls = new BacklightControls(key,scene,camera,settings,()=>"+predicate+")"]);
   }
-  if (file.text.includes("class GpuSkyNode extends Node") ||
+  if (file.text.includes('import type { Node } from "three/webgpu"') ||
+      file.text.includes("class GpuSkyNode extends Node") ||
       (file.text.includes("type Node") && file.text.includes("three/tsl") && file.text.includes("Node<")) ||
       (file.text.includes("births.toAttribute()") && file.text.includes("three/tsl"))) {
     // Each native offscreen draw already uses an isolated renderer. Only
@@ -439,7 +493,7 @@ function stageScene(file, assets) {
       [end,end+restore.length,"renderer.setRenderTarget(state)"]);
     // Keep the Node base class. TSL expressions return its non-generic base.
     function specialize(node) {
-      if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Node")
+      if (ts.isTypeReferenceNode(node) && node.typeName.getText()==="Node" && !edits.some(([start,end])=>start<=node.getStart()&&node.end<=end))
         edits.push([node.getStart(),node.end,'import("three").TslNode']);
       if (ts.isCallExpression(node) && ["viewDistanceSkyLight","bakeSkyRadiance","bakeCloudRadiance"].includes(node.expression.getText())) {
         const sun=node.arguments.find(a=>a.getText()==="sun");
@@ -580,14 +634,13 @@ export function nativeKit(out, entry, packages, lifecycle) {
     throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState with optional IPhysicsContext`);
   const config = call.arguments[0];
   const plugins = field(config, "plugins");
-  const recorder = ts.isArrayLiteralExpression(plugins) && plugins.elements.at(-2)?.expression?.getText()==="replay"
-    ? plugins.elements.at(-2) : undefined;
-  if (
-    !ts.isArrayLiteralExpression(plugins) ||
-    plugins.elements.length !== (physics ? 2 : 1) + (recorder ? 1 : 0) ||
-    plugins.elements.at(-1).expression?.getText() !== "playtest"
-  )
+  if (!ts.isArrayLiteralExpression(plugins) || plugins.elements.at(-1)?.expression?.getText() !== "playtest")
     return { game: entry, core: lifecycle };
+  const extra = plugins.elements.slice(physics ? 1 : 0,-1);
+  const replayIndex=extra.findIndex(c=>ts.isCallExpression(c) && c.expression.getText()==="replay");
+  const recorder=replayIndex===-1?undefined:extra[replayIndex];
+  const hooks=extra.filter(c=>c!==recorder);
+  if(hooks.some(c=>!ts.isIdentifier(c)))throw new Error("TN_SCRIPTW_PLUGIN expected named hooks");
   const scenes = field(config, "scenes");
   const start = field(config, "start");
   const initial = ts.isConditionalExpression(start)
@@ -599,7 +652,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
     [
       plugins.parent.getStart(),
       plugins.end,
-      (physics ? `physics:${plugins.elements[0].getText()},` : "") + (recorder ? `recorder:${recorder.getText()},` : "") + `probe:${plugins.elements.at(-1).getText()}`,
+      (physics ? `physics:${plugins.elements[0].getText()},` : "") + (recorder ? `recorder:${recorder.getText()},` : "") + (hooks.length?`hooks:[${hooks.map(c=>c.getText())}],`:"") + `probe:${plugins.elements.at(-1).getText()}`,
     ],
     [
       scenes.getStart(),
@@ -620,14 +673,18 @@ export function nativeKit(out, entry, packages, lifecycle) {
   mkdirSync(dest, { recursive: true });
   const assets = assetBuilders(game.fileName, packages);
   let spells=false;
+  let fields=false;
   let storage=false;
-  let audio=false;
+  let audio=false;let timers=false;
+  let pointer=false;
   const visited = new Set();
   function stage(file) {
     if (visited.has(file.fileName)) return;
     visited.add(file.fileName);
+    if(/\b(GrassField3D|ScatterField3D)\b/.test(file.text))fields=true;
     const target = join(dest, file.fileName.slice(source.length + 1));
     mkdirSync(dirname(target), { recursive: true });
+    if (/\.pointer\??\.on\(/.test(file.text)) pointer=true;
     let code=file === game ? edit(game.text, edits) : stageScene(file, assets);
     if (code.includes("globalThis.localStorage")) {
       const access=[];
@@ -654,11 +711,12 @@ export function nativeKit(out, entry, packages, lifecycle) {
       }
       code='import type {Audio,AudioBuffer} from "player-audio";\n'+edit(code,imports);
     }
-    writeFileSync(target,code);
+    if(/\.(?:after|tween)\s*\(/u.test(code))timers=true;
+    writeFileSync(target,lowerSnow(file,stagePost(file,code)));
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
       if(path==="@threenative/core/spells") spells=true;
-      if(path==="@threenative/backend") storage=true;
+      if(file.text.includes("localStorage.") || path==="@threenative/backend") storage=true;
       if (!path?.startsWith(".")) continue;
       const child = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
       if (child === resolve(source, "../threenative.config.ts")) {
@@ -736,6 +794,35 @@ export function nativeKit(out, entry, packages, lifecycle) {
   if (!rapier) throw new Error("TN_PLAYER_REPLAY missing native Rapier version");
   const camera = parse(join(packages,"core/src/game-validate.ts"));
   const configTypes = parse(join(packages,"core/src/game.ts"));
+  // Preserve the shared pointer dispatcher's hover, press, tap, drag and bubbling.
+  if (pointer) writeFileSync(join(out,"pointer.ts"),
+    readFileSync(join(packages,"core/src/pointer-events.ts"),"utf8")
+      .replace("type Intersection, ", "type Camera, Raycaster, ")
+      .replace('"./input.js"', '"player-context"')
+      .replace('import type { IRaycastOptions, ScenePicker } from "./picking.js";', `
+interface Intersection {object:Object3D;distance:number;point:Vector3;face:{normal:Vector3}|null}
+interface IRaycastOptions {screen:Vector2; targets:Object3D[]}
+`)
+      .replace('Pick<ScenePicker, "raycastAll"> | IPointerEvents3DPicker', 'NativePicker')
+      .replaceAll('this.#pointers.keys().next().value', '[...this.#pointers.keys()][0]') + `
+export class NativePicker {
+  private ray = new Raycaster();
+  private ndc = new Vector2();
+  private pointers = new Map<number, IPointerState>();
+  constructor(readonly camera:Camera, readonly size:{width:number;height:number;aspect:number}) {}
+  raycastAll(options:IRaycastOptions):Intersection[] {
+    this.camera.updateWorldMatrix(true,false);
+    this.ndc.set(2*options.screen.x/this.size.width-1,1-2*options.screen.y/this.size.height);
+    this.ray.setFromCamera(this.ndc,this.camera);
+    for(const target of options.targets) target.updateWorldMatrix(true,true);
+    return this.ray.intersectObjects(options.targets,true);
+  }
+  dispatch(events:PointerEvents3D, buttons:number, position:Vector2, edges:PointerEdges) {
+    this.pointers.set(1,{id:1,buttons,position});
+    events.tick(this.pointers,this,undefined,edges);
+  }
+}
+`);
   const core = join(out, "kit-runtime.ts");
   writeFileSync(
     core,
@@ -743,6 +830,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
       parse(join(packages, "core/src/playtest.ts")).statements.find((s) =>
         s.declarationList?.declarations[0].name.text === "PLAYTEST_RUNNER_EXPECTED_GLOBAL").getText(),
       version,
+      pointer?'import {NativePicker, PointerEvents3D} from "./pointer.js";':"",
       ...configTypes.statements.filter(s=>["IPerspectiveCameraConfig","IOrthogonalCameraConfig","CameraConfig"].includes(s.name?.text)).map(s=>s.getText()),
       ...camera.statements.filter(s=>["positiveCameraValue","validateCameraConfig","createCamera"].includes(s.name?.text)).map(s=>s.getText()),
       audio?'export {AudioBus} from "player-audio"; import {playerAudioClose,playerAudioPaused} from "player-audio";':"",
@@ -750,6 +838,11 @@ export function nativeKit(out, entry, packages, lifecycle) {
       ...wire.statements.filter(s=>["IReplayRecording","IReplayRecordingSample","ReplayPointer"].includes(s.name?.text)).map(s=>s.getText()),
       ...replay.statements.filter(s=>["Pointer","sameKeys","samePointer","IReplayOptions"].includes(s.name?.text)).map(s=>s.getText()),
       readFileSync(new URL("kit-runtime.ts", import.meta.url), "utf8")
+      .replace("readonly viewport = playerViewport(this);", pointer?`$&
+        readonly pointer = new PointerEvents3D();
+        readonly picker:NativePicker;`:"$&")
+      .replace("this.viewport.resize();",pointer?"$& this.picker = new NativePicker(this.camera,this.viewport.size);":"$&")
+      .replace("this.ctx?.renderCallbacks.clear();",pointer?"this.ctx?.pointer.clear(); $&":"$&")
       .replace("this.paused = true;", audio?"this.paused = true; playerAudioPaused(true);":"this.paused = true;")
       .replace("this.paused = false;", audio?"this.paused = false; playerAudioPaused(false);":"this.paused = false;")
       .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
@@ -775,6 +868,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
       ...loop.statements
         .filter((s) => ["enterScene", "runGame", "playerPresent"].includes(s.name?.text))
         .map((s) => s.getText()
+          .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
           // Startup audio callbacks must run before a short headless loop can tear the scene down.
@@ -787,5 +881,59 @@ export function nativeKit(out, entry, packages, lifecycle) {
           "let pixels = ctx.interpolation.render(ctx.alpha, () => ctx.renderer.draw(ctx.scene, ctx.camera, render));")),
     ].join("\n"),
   );
-  return { game: join(dest, "game.ts"), core, context, storage, spells, audio };
+  stageControls(out,packages,core,context,timers);
+  if(hooks.length) {
+    const observations=parse(join(packages,"core/src/game-startup.ts")).statements.find(s=>s.name?.text==="createRuntimeObservations");
+    const definitions=`
+interface IGameObservationContribution{capabilities:readonly string[];sample:()=>Record<string,unknown>}
+interface IGameRuntimeObservations{
+ contribute(contribution:IGameObservationContribution):()=>void;
+ contributions():readonly IGameObservationContribution[];
+}
+export interface IGamePluginRuntime{observations:IGameRuntimeObservations;}
+interface IGamePluginHooks{
+ setup?:(ctx:ICtx,runtime:IGamePluginRuntime)=>(()=>void)|undefined;
+ beforeUpdate?:(ctx:ICtx,dt:number)=>void;
+ update?:(ctx:ICtx,dt:number)=>void;
+ sceneExit?:(ctx:ICtx)=>void;
+ dispose?:(ctx:ICtx)=>void;
+}
+${observations.getText()}
+`;
+    writeFileSync(core,definitions+readFileSync(core,"utf8")
+      .replace("interface IConfig {","interface IConfig { hooks:IGamePluginHooks[];")
+      .replace("ctx.goto(game.start);",`const pluginRuntime={observations:createRuntimeObservations()};
+ const cleanup:(()=>void)[]=[];
+ for(const plugin of game.config.hooks){
+    const disposer=plugin.setup?.(ctx,pluginRuntime);
+    if(disposer)cleanup.push(disposer);
+ }
+ ctx.goto(game.start);`)
+      .replace("game.config.recorder?.beforeUpdate(ctx);","game.config.recorder?.beforeUpdate(ctx);for(const hook of game.config.hooks)hook.beforeUpdate?.(ctx,dt);")
+      .replace("game.physics?.update(dt);","game.physics?.update(dt);for(const hook of game.config.hooks)hook.update?.(ctx,dt);")
+      .replaceAll("active.exit(ctx);","active.exit(ctx);for(const hook of game.config.hooks)hook.sceneExit?.(ctx);")
+      .replace("game.physics?.dispose();","for(const hook of game.config.hooks)hook.dispose?.(ctx);for(const done of cleanup.reverse())done();game.physics?.dispose();"));
+  }
+  return { game: join(dest, "game.ts"), core, context, storage, spells, fields, audio };
+}
+
+// Scriptw requires concrete class layouts, callable record fields and static patch keys.
+function lowerSnow(file, code) {
+  if (file.fileName.endsWith("/render/weather.ts") && code.includes("interface ISnowWeather"))
+    return code.replace(/export type ParticleSystem = Sprite & \{[\s\S]*?\n\};/,'export type ParticleSystem = import("@threenative/core").GPUParticles3D;')
+      .replace(/readonly (wind|storm): number;(?=[\s\S]*?\n {2}update\()/g,"$1(): number;")
+      .replace(/get (wind|storm)\(\)/g,"$1()");
+  if (file.fileName.endsWith("/scenes/Snow.ts")) {
+    const record=(source,keys)=>"{"+keys.split("").map(key=>key+":ballObject."+source+"."+key).join(",")+"}";
+    return code.replace(/weather\.(wind|storm)\b/g,"weather.$1()")
+      .replace("position: ballObject.position,", "position:"+record("position","xyz")+",")
+      .replace("rotation: ballObject.quaternion,", "rotation:"+record("quaternion","xyzw")+",");
+  }
+  const patch = "game.state.set({ [key as string]: value } as Partial<GameState>);";
+  if (code.includes(patch) && code.includes('COMMANDS.has(intent as Command)')) {
+    const keys = code.match(/const SETTINGS = new Set<keyof GameState>\((\[[^\]]+\])\)/)?.[1];
+    if (keys) return code.replace(patch,"{"+Array.from(keys.matchAll(/"(\w+)"/g),([,k])=>
+      `if(key==="${k}"&&typeof value==="${k==="compaction"?"boolean":"number"}")game.state.set({${k}:value});`).join("\n")+"}");
+  }
+  return code;
 }

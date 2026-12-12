@@ -61,7 +61,44 @@ interface IShapeHit {
   position: IVector;
 }
 export type PhysicsDirectSpaceState3D = PlayerSimulation;
+declare function physicsImpulse(world: bigint, id: number, x: number, y: number, z: number): number;
+declare function physicsHeightfield(
+  world: bigint,
+  id: number,
+  data: Uint8Array,
+  rows: number,
+  columns: number,
+  x: number,
+  y: number,
+  z: number,
+): boolean;
 class PlayerSimulation extends ScriptwSimulation {
+  applyBodyImpulse(id: number, value: IVector): void {
+    if (physicsImpulse(this.world, id, value.x, value.y, value.z) !== 1)
+      throw new Error("TN_SCRIPTW_IMPULSE");
+  }
+  setColliderShape(body: IBody, shape: IPhysicsShapeDescriptor): void {
+    const h = shape.heights;
+    const scale = shape.scale;
+    if (
+      shape.kind !== "heightfield" ||
+      !h ||
+      !scale ||
+      !shape.rows ||
+      !shape.columns ||
+      !physicsHeightfield(
+        this.world,
+        body.id,
+        new Uint8Array(h.buffer, h.byteOffset, h.byteLength),
+        shape.rows,
+        shape.columns,
+        scale.x,
+        scale.y,
+        scale.z,
+      )
+    )
+      throw new Error("TN_SCRIPTW_SET_HEIGHTFIELD");
+  }
   readonly entities = new Map<number, string>();
   constructor(x: number, y: number, z: number) {
     super(x, y, z);
@@ -163,6 +200,16 @@ class PlayerSimulation extends ScriptwSimulation {
 export class IPhysicsContext {
   readonly directSpaceState: PlayerSimulation;
   private areas: Area3D[] = [];
+  private readonly buoyancy = new Set<Buoyancy3D>();
+  addBuoyancy(node: Buoyancy3D): void {
+    this.buoyancy.add(node);
+  }
+  removeBuoyancy(node: Buoyancy3D): void {
+    this.buoyancy.delete(node);
+  }
+  applyBodyForceAtPoint(id: number, v: IVector, p: IVector): void {
+    this.directSpaceState.applyBodyForceAtPoint(id, v, p);
+  }
   private nodes: PhysicsNode[] = [];
   private states = new Float32Array(0);
   private transforms = new Float32Array(0);
@@ -229,6 +276,26 @@ export class IPhysicsContext {
     if (i < 0) throw new Error("TN_SCRIPTW_BODY");
     this.nodes.splice(i, 1);
   }
+  get simulation(): IPhysicsContext {
+    return this;
+  }
+  applyBodyImpulse(id: number, value: IVector): void {
+    this.directSpaceState.applyBodyImpulse(id, value);
+  }
+  readBodyTransform(id: number) {
+    const n = this.nodes.length;
+    if (this.transforms.length < n * 8) this.transforms = new Float32Array(n * 8);
+    const t = this.transforms;
+    if (this.directSpaceState.readVisibleTransforms(t) !== n)
+      throw new Error("TN_SCRIPTW_BODY_COUNT");
+    for (let i = 0; i < n * 8; i += 8)
+      if (t[i] === id)
+        return {
+          position: { x: t[i + 1], y: t[i + 2], z: t[i + 3] },
+          rotation: { x: t[i + 4], y: t[i + 5], z: t[i + 6], w: t[i + 7] },
+        };
+    return undefined;
+  }
   numBodies(): number {
     return this.nodes.length;
   }
@@ -284,7 +351,7 @@ export class IPhysicsContext {
   }
   update(dt: number): void {
     const n = this.nodes.length;
-    if (this.transforms.length < n * 8) {
+    if (this.motion.length < n * 8) {
       this.transforms = new Float32Array(n * 8);
       this.motion = new Float32Array(n * 8);
       this.states = new Float32Array(n * 6);
@@ -295,6 +362,7 @@ export class IPhysicsContext {
         node.writeKinematic(this.motion, k);
         k += 8;
       }
+    for (const lift of this.buoyancy) lift.apply(dt);
     this.directSpaceState.step(dt, this.motion.subarray(0, k));
     this.directSpaceState.drainEvents();
     this.characters = this.directSpaceState.readCharacterStates(this.states);

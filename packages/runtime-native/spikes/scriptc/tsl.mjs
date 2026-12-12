@@ -4,10 +4,10 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
 const functions = "bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "cross setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
-const swizzles = "gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
+const methods = "step sign cross setName subAssign log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
 function wgslBindings(entry) {
@@ -129,6 +129,11 @@ export class TslNode {
   updateBefore(frame:NodeFrame):undefined { throw new Error("TN_NATIVE_TEMPNODE_UPDATE_TYPE"); }
   dispose():void { this.id = -1; const index = customNodes.indexOf(this); if (index >= 0) customNodes.splice(index,1); }
   setGroup(group:TslNode):this { tslCall("setGroup", this.nodeId, [group]); return this; }
+  ElseIf(condition:TslNode, body:()=>void):TslNode {
+    tslCall("scope:open", 0, []);
+    body();
+    return tslCall("ElseIf", this.nodeId, [condition, tslCall("scope:close", 0, [])]);
+  }
   Else(body:()=>void):TslNode {
     tslCall("scope:open", 0, []);
     body();
@@ -206,18 +211,28 @@ export class StorageBufferNode<T extends string = string> {
   }
   toAttribute():TslNode { return varying(this.element(instanceIndex)); }
 }
-export function instancedArray<T extends string>(count:number, type:T):StorageBufferNode<T> {
-  if (!(count > 0 && Number.isSafeInteger(count))) throw new Error("TN_TSL_ARGUMENT instancedArray");
-  const size = type === "float" || type === "int" || type === "uint" ? 1 : type === "vec2" ? 2 : type === "vec3" || type === "vec4" ? 4 : 0;
+export function instancedArray<T extends string>(count:number | Float32Array | Uint32Array, type:T):StorageBufferNode<T> {
+  const size = type === "float" || type === "int" || type === "uint" ? 1 : type === "vec2" || type === "uvec2" ? 2 : type === "vec3" || type === "vec4" || type === "uvec4" ? 4 : 0;
   if (size === 0) throw new Error("TN_TSL storage: unsupported type " + type);
-  const data = type === "uint" ? new Uint32Array(count) : type === "int" ? new Int32Array(count) : new Float32Array(count * size);
+  if (typeof count !== "number") {
+    const width = type === "vec3" ? 3 : size;
+    if (!count.length || count.length % width || (type.startsWith("u") !== (count instanceof Uint32Array)) || type === "int") throw new Error("TN_TSL_ARGUMENT instancedArray data");
+    if (width !== size) {
+      const padded = new Float32Array(count.length / 3 * 4);
+      for(let i=0;i<count.length;i++) padded[Math.floor(i / 3)*4 + i%3] = count[i];
+      return new StorageBufferNode(new InstancedBufferAttribute(padded, size), type);
+    }
+    return new StorageBufferNode(new InstancedBufferAttribute(count, size), type);
+  }
+  if (!(count > 0 && Number.isSafeInteger(count))) throw new Error("TN_TSL_ARGUMENT instancedArray");
+  const data = type.startsWith("u") ? new Uint32Array(count * size) : type === "int" ? new Int32Array(count) : new Float32Array(count * size);
   return new StorageBufferNode(new InstancedBufferAttribute(data, size), type);
 }
 export function attribute<T extends string>(name:string, type:T):TslNode { return tslCall("attribute",0,[name,type]); }
 export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Camera):TslNode {
   return tslCall("traa", 0, [input, depth, velocity, camera]);
 }
-// The same scene attachments as three-native/pass-node.ts. No offscreen passes.
+// The factory samples the frame attachments. Explicit COLOR passes own separate targets.
 export const output = "output";
 interface ISceneMrt { output:string; normal:TslNode; }
 export function mrt(slots:ISceneMrt):ISceneMrt {
@@ -226,14 +241,50 @@ export function mrt(slots:ISceneMrt):ISceneMrt {
 }
 export class PassNode {
   private slots:ISceneMrt | null = null;
-  constructor(readonly scene:Scene, readonly camera:Camera) {}
+  static readonly COLOR = "color";
+  private scale=1;
+  private target:RenderTarget | undefined;
+  private disposed=false;
+  constructor(private readonly scope:string, readonly scene:Scene, readonly camera:Camera, options?:{depthBuffer?:boolean;samples?:number}) {
+    if (scope==="frame")return;
+    if (scope!==PassNode.COLOR || options?.samples)throw new Error("TN_NATIVE_PASS_UNSUPPORTED");
+    this.target=new RenderTarget(1,1,{type:1016,depthBuffer:options?.depthBuffer});
+  }
+  get renderTarget():RenderTarget {
+    if(!this.target)throw new Error("TN_NATIVE_PASS_TARGET");
+    return this.target;
+  }
+  setResolutionScale(scale:number):this {
+    if(!this.target || !Number.isFinite(scale) || scale<=0)throw new Error("TN_NATIVE_PASS_RESOLUTION_SCALE");
+    this.scale=scale;
+    return this;
+  }
+  setSize(width:number,height:number):void {
+    const target=this.renderTarget;
+    const w=Math.max(1,Math.floor(width*this.scale));
+    const h=Math.max(1,Math.floor(height*this.scale));
+    if(target.width!==w || target.height!==h)target.setSize(w,h);
+  }
+  dispose():void {
+    this.disposed=true;
+    scenePasses.delete(this);
+    this.target?.dispose();
+    this.target=undefined;
+  }
   setMRT(layout:ISceneMrt):void { this.slots = layout; }
   getTextureNode(name:string = "output"):TslNode {
+    if(this.disposed)throw new Error("TN_NATIVE_PASS_DISPOSED");
+    if(this.target) {
+      if(name!=="output")throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED "+name);
+      scenePasses.add(this);
+      return texture(this.target.texture);
+    }
     if (name !== "output" && name !== "depth" && name !== "velocity" && !(name === "normal" && this.slots !== null))
       throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
     return postTexture(name === "output" ? "scene" : name);
   }
 }
+export const scenePasses = new Set<PassNode>();
 declare function scriptTslEffect(node:number,name:Uint8Array,value:number):number;
 export function effectParameter(node:TslNode, name:string, value:number):void {
   if(!scriptTslEffect(node.nodeId,tslEncoder.encode(name+"\\0"),value)) throw new Error("TN_TSL_EFFECT_PARAMETER "+name);
@@ -254,7 +305,7 @@ export function ao(depth:TslNode, normal:TslNode|null, camera:Camera):TslNode {
 export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera,layout?:number):TslNode {
   return tslCall("denoise",0,layout===undefined ? [input,depth,normal??0,camera] : [input,depth,normal??0,camera,layout]);
 }
-export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(scene, camera); }
+export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode("frame", scene, camera); }
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.
 export function context():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_CONTEXT"); }
 export function velocity():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); }
@@ -290,10 +341,10 @@ export function densityFogFactor(density:TslArg):TslNode {
   const viewZ = near.add(linearDepth().mul(tslCall("cameraFar", 0, []).sub(near)));
   return float(density).mul(density).mul(viewZ).mul(viewZ).negate().exp().oneMinus();
 }
-export function Fn(body:()=>TslNode | void):()=>TslNode {
-  return () => {
+export function Fn(body:(params:TslNode[])=>TslNode | void):(...args:(TslNode | number)[])=>TslNode {
+  return (...args:(TslNode | number)[]) => {
     tslCall("scope:open", 0, ["Fn"]);
-    const result = body();
+    const result = body(args.map(noiseScalar));
     return tslCall("scope:close", 0, result === undefined ? [] : [result]);
   };
 }
@@ -302,11 +353,24 @@ export function If(condition:TslNode, body:()=>void):TslNode {
   body();
   return tslCall("If", 0, [condition, tslCall("scope:close", 0, [])]);
 }
-export function Loop(end:number | TslNode, body:(index:{i:TslNode})=>void):TslNode {
-  const index = tslCall("Loop:index", 0, []);
+interface LoopSpec {start:number|TslNode;end:number|TslNode;condition?:string;type?:string;}
+function loopBody(count:number|TslNode|LoopSpec, body:(index:{i:TslNode})=>void, type:string):TslNode {
+  const spec=typeof count==="number" || count instanceof TslNode ? undefined : count;
+  if(spec?.condition!==undefined && spec.condition!=="<" && spec.condition!=="<=")throw new Error("TN_TSL_LOOP_CONDITION");
+  if(spec?.type!==undefined)type=spec.type;
+  const limit=typeof count==="number" || count instanceof TslNode ? count : count.end;
+  const end=spec?.condition==="<=" ? typeof limit==="number"?limit+1:limit.add(1) : limit;
+  const index = tslCall("Loop:index", 0, [type]);
   tslCall("scope:open", 0, []);
   body({i:index});
-  return tslCall("Loop", 0, [end, index, tslCall("scope:close", 0, [])]);
+  const block=tslCall("scope:close",0,[]);
+  return spec===undefined ? tslCall("Loop",0,[end,index,block])
+    : tslCall("Loop",0,[end,index,block,spec.start]);
+}
+export function Loop(count:number|TslNode|LoopSpec, second:LoopSpec|((index:{i:TslNode})=>void), third?:string|((index:{i:TslNode;j:TslNode})=>void)):TslNode {
+  if(typeof second==="function")return loopBody(count,second,typeof third==="string"?third:"int");
+  if(typeof third!=="function")throw new Error("TN_TSL_LOOP_BODY");
+  return loopBody(count,({i})=>{loopBody(second,({i:j})=>third({i,j}),"int");},"int");
 }
 `);
   const renderer = readFileSync(new URL("../../../three-native/src/renderer-utils.ts", import.meta.url), "utf8");

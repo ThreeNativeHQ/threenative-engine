@@ -10,6 +10,131 @@ export function stageSceneExtras(file,edits) {
     const start=file.text.indexOf(text);
     if(start>=0) edits.push([start,start+text.length,replacement]);
   };
+  // A heterogeneous native userData record cannot store game classes. Keep
+  // the original owner by object identity and release it with that instance.
+  for(const [type,member] of [["Enemy","hitbox"],["Target","plate"]]){
+    const key=type.toLowerCase();
+    const assign=`this.${member}.userData.${key} = this;`;
+    if(file.text.includes(assign)){
+      swap(`export class ${type} {`,`export const ${key}Owners=new Map<import("three").Object3D,${type}>();\nexport class ${type} {`);
+      swap(assign,`${key}Owners.set(this.${member},this);`);
+      swap("dispose(): void {",`dispose(): void {${key}Owners.delete(this.${member});`);
+    }
+    if(file.text.includes(`hit.object.userData.${key} as ${type} | undefined`)){
+      swap(`import { ${type} }`,`import { ${type}, ${key}Owners }`);
+      swap(`hit.object.userData.${key} as ${type} | undefined`,`${key}Owners.get(hit.object)`);
+    }
+  }
+  if(file.text.includes("hitMesh.userData.breakable = prop;")){
+    swap("export class BreakableField {",'export class BreakableField { private owners=new Map<import("three").Object3D,Prop>();');
+    swap("hitMesh.userData.breakable = prop;","this.owners.set(hitMesh,prop);");
+    swap("struck.userData.breakable as Prop | undefined","this.owners.get(struck)");
+    swap("dispose(): void {","dispose(): void {this.owners.clear();");
+  }
+  if(file.text.includes("type DecalMesh = Mesh<BufferGeometry, MeshBasicMaterial>"))
+    swap("new Mesh(this.#geometry, material.clone())","new Mesh<BufferGeometry,MeshBasicMaterial>(this.#geometry, material.clone())");
+  // The full-resolution environment is the source's native fallback.
+  if(file.text.includes("function environmentOf(sky: Texture)") && file.text.includes("sky.image as CanvasImageSource")){
+    const start=file.text.indexOf("if (typeof OffscreenCanvas");
+    const end=file.text.indexOf("return environment;",start);
+    if(start>=0 && end>=0)edits.push([start,end+"return environment;".length,"return sky;"]);
+  }
+  // Map keys must retain native Material identity through narrowing.
+  if(file.text.includes("byMaterial.set(value as Material,")){
+    swap('import type { Material, Mesh, Object3D } from "three";','import { Material, type Mesh, type Object3D } from "three";');
+    swap('typeof value === "object" &&\n      value !== null &&\n      (value as { isMaterial?: boolean }).isMaterial === true', 'value instanceof Material');
+    swap("byMaterial.set(value as Material,", "byMaterial.set(value,");
+  }
+  // Optional access still indexes a non-nullable Scriptw record. Ask the
+  // native geometry whether the attribute exists before fetching it.
+  for(const m of file.text.matchAll(/\b(\w+)\.attributes\.(\w+)\?\.array \?\? \[\]/g)){
+    const [,g,name]=m;
+    edits.push([m.index,m.index+m[0].length,`(${g}.hasAttribute("${name}")?${g}.getAttribute("${name}").array:new Float32Array(0))`]);
+  }
+
+  swap("const mesh = object as Mesh;\n    if (mesh.isMesh !== true) return;",
+    "if (!(object instanceof Mesh)) return; const mesh = object;");
+  if(file.text.includes("buildWoodlandFloor(ctx.assets, vale)")){
+    swap("buildWoodlandFloor(ctx.assets, vale)", "buildWoodlandFloor({model:(path:string)=>ctx.assets.model<{scene:import('three').Object3D}>(path)},vale)");
+    swap("warmUnculled(ctx, grass)", "warmUnculled({beforeRender:(fn:()=>void)=>{ctx.beforeRender(fn);}},grass)");
+    swap("rig.yaw,", "rig.yaw(),");
+  }
+  if(file.fileName.endsWith("/render/camera.ts") && file.text.includes("get yaw(): number")){
+    swap("readonly yaw: number;", "yaw(): number;");
+    swap("get yaw(): number", "yaw(): number");
+  }
+  if(file.fileName.endsWith("/render/foliage.ts") && file.text.includes("const cluster = (head: number)")){
+    swap("g.attributes.uv !== undefined",'g.hasAttribute("uv")');
+    for(const m of file.text.matchAll(/g\.attributes\.normal === undefined/g))edits.push([m.index,m.index+m[0].length,'!g.hasAttribute("normal")']);
+    swap("Array.from({ length: 5 }, (_, i) => {","Array.from({ length: 5 }, (_, i): [BufferGeometry,number][] => {");
+    swap("] as const;\n      }).flat(),","];\n      }).flat(),");
+  }
+  if(file.text.includes("color as colorNode") && file.text.includes("colorNode(new Color(color))")) {
+    swap("type Mesh,", "Mesh,");
+    swap("type MeshStandardMaterial,", "MeshStandardMaterial,");
+    swap("String(color)", "String(new Color(color).getHex())");
+    swap("if (!(object as Mesh).isMesh) return;", "if (!(object instanceof Mesh)) return;");
+    swap("[(object as Mesh).material].flat()", "[object.material]");
+    swap("const plain = material as MeshStandardMaterial | null;", "if(!(material instanceof MeshStandardMaterial))continue; const plain = material;");
+    edits.push([0,0,'function linearColour(c:Color){return vec3(c.r,c.g,c.b); }\n']);
+    const start=file.text.indexOf("colorNode(new Color(color))");
+    edits.push([start,start+"colorNode".length,"linearColour"]);
+  }
+  // Scriptw records snapshot getters. Preserve live camera state and draw counts.
+  if (file.fileName.endsWith("/render/camera.ts") && file.text.includes("interface ICameraRig")) {
+    swap("readonly heading: number;", "heading(): number;");
+    swap("readonly manual: boolean;", "manual(): boolean;");
+    swap("get heading()", "heading()");
+    swap("get manual()", "manual()");
+    swap("input: ICameraInput", 'input: import("@threenative/core").InputMap');
+  }
+  if (file.fileName.endsWith("/render/rain.ts")) {
+    swap("readonly instanceCount: number;", "instanceCount(): number;");
+    swap("get instanceCount()", "instanceCount()");
+  }
+  if (file.fileName.endsWith("/scenes/Boot.ts") && file.text.includes("createCameraRig(")) {
+    for(const match of file.text.matchAll(/\b(?:rig\.(?:manual|heading)|rain\.instanceCount)\b/g))
+      edits.push([match.index,match.index+match[0].length,match[0]+"()"]);
+  }
+  if (file.fileName.endsWith("/render/postprocessing.ts") && file.text.includes("interface IStormPost")) {
+    swap("OutputRenderer & IRendererSurface", "OutputRenderer");
+    swap("function stormStage(): ChainStage", "function stormStage()");
+    swap('get applied(): IStormPost["applied"] {\n      return applied;\n    },',"applied,");
+  }
+  if (file.fileName.endsWith("/render/lightning.ts"))
+    swap(": String(v);", ': "[object Object]";');
+  if (file.fileName.endsWith("/render/ocean.ts") && file.text.includes("function cascadeAt(")) {
+    for(const found of file.text.matchAll(/\bNode<"(?:float|vec[234])">/g))
+      edits.push([found.index,found.index+found[0].length,'import("three").TslNode']);
+  }
+  if (file.fileName.endsWith("/scenes/Sailing.ts"))
+    swap("followSun(sun, ship.visual.position);", "const sunTarget=ship.visual.position; followSun(sun,{x:sunTarget.x,y:sunTarget.y,z:sunTarget.z});");
+  if (file.fileName.endsWith("/scenes/Boot.ts") && file.text.includes("loadShipModel(ctx.assets)")) {
+    const options=file.text.match(/override async load\(ctx: \{[\s\S]+?\}\): Promise<void>/);
+    if(options)swap(options[0],'override async load(ctx: import("@threenative/core").ICtx): Promise<void>');
+    swap('ctx: Parameters<Sailing["enter"]>[0]', 'ctx: import("@threenative/core").ICtx');
+  }
+  if (file.fileName.endsWith("/render/props.ts"))
+    swap('assets: {\n  model<T>(path: string): Promise<T>;\n}', 'assets: import("player-context").Assets');
+  if (file.fileName.endsWith("/render/sky.ts"))
+    swap('loadSky(assets: { texture(path: string): Promise<Texture> })', 'loadSky(assets: import("player-context").Assets)');
+  if (file.fileName.endsWith("/render/sky.ts")) {
+    swap("scene.backgroundRotation = new Euler(0, SKY_YAW, 0);", "scene.backgroundRotation.x=0; scene.backgroundRotation.y=SKY_YAW; scene.backgroundRotation.z=0;");
+    swap("scene.environmentRotation = new Euler(0, SKY_YAW, 0);", "scene.environmentRotation.x=0; scene.environmentRotation.y=SKY_YAW; scene.environmentRotation.z=0;");
+  }
+  if (file.fileName.endsWith("/render/props.ts"))
+    swap("const mesh = child as Partial<Mesh> & { readonly isMesh?: boolean };\n    if (mesh.isMesh !== true) return;",
+      "if (!(child instanceof Mesh)) return; const mesh = child;");
+  if (file.fileName.endsWith("/render/ocean.ts"))
+    swap("mirror: ISeaMirror,", 'mirror: import("@threenative/core").WaterSurface3D,');
+  if (file.fileName.endsWith("/scenes/ocean-readiness.ts")) {
+    swap('Pick<ICtx, "beforeRender" | "startup">', 'ICtx');
+    swap('Pick<SpectralOcean, "process" | "sampleHeight">', 'SpectralOcean');
+  }
+  if(file.fileName.endsWith("/audio/storm.ts")) {
+    const ramp=/const param = voice.gain.gain;[\s\S]*?else voice.setVolume\(target\);/.exec(file.text);
+    if(ramp)swap(ramp[0],"voice.setVolume(target,tau);");
+  }
   // Scriptw separates class handles from structural records. Project coordinates
   // read this step, but delegate suspension and rescue methods to the live car.
   if (file.fileName.endsWith("/scenes/Race.ts") && file.text.includes("sector.rescue(car)")) {

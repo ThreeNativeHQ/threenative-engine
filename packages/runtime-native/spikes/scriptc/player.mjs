@@ -1,6 +1,10 @@
+import {stageOcean} from "./ocean.mjs";
 import { stageEdges } from "./edges.mjs";
 import {stageScreen} from "./screen.mjs";
 import {stageParticles} from "./particles.mjs";
+import {stageGPUReadback} from "./gpu-readback.mjs";
+import {stageSoftBody} from "./softbody.mjs";
+import {stageWater} from "./water.mjs";
 import {stageFilmic} from "./filmic.mjs";
 import {stageBloom} from "./bloom.mjs";
 import {stageSpells} from "./spells.mjs";
@@ -16,12 +20,13 @@ import {buildPhysics,physicsEntry} from "./physics.mjs";
 import {buildRenderer} from "./render.mjs";
 
 // Keep the renderer implementation out of the player when importing its public option types.
-function coreEntry(out,packages,typed,spells) {
+function coreEntry(out,packages,typed,spells,tileFields) {
  if(process.platform!=="linux") throw new Error("Scriptw player requires the Linux headless host");
  const source=(name)=> {
   const path=join(packages,"core/src",`${name}.ts`);
   return ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true).statements;
  };
+ writeFileSync(join(out,"ui-layer.ts"),source("ui-bridge").find(s=>s.declarationList?.declarations[0].name.text==="UI_READY_INTENT").getText());
  stagePose(out,source);
  if(spells) stageSpells(out,source);
  // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
@@ -30,7 +35,19 @@ function coreEntry(out,packages,typed,spells) {
      for(const key of Object.keys(fields))copy[key]=fields[key];
      if(Array.isArray(tags) && tags.every((tag)=>typeof tag === "string"))copy.tags=[...tags];
      result[name]=copy;`));
- writeFileSync(join(out,"world.ts"),stageWorld(source));
+ writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";');
+ for(const module of ["world-warm",...(tileFields?["grass-field","scatter-field","tile-ring"]:[])])
+   writeFileSync(join(out,module+".ts"),source(module).map(s=>s.getText()).join("\n")
+     .replace(/\bNode<"\w+">/g,'import("three").TslNode')
+     .replace('node: { value: number }','node: UniformNode<"float",number>')
+     .replace(/get (buildBudgetMs|chunkSize|drawDistance)\(\)/g,'$1()')
+     .replace(/readonly (buildBudgetMs|chunkSize|drawDistance): number;/g,'$1(): number;')
+     .replace(/(field|this\.#field)\.(buildBudgetMs|chunkSize|drawDistance)\b/g,(value)=>module==="tile-ring"?value+"()":value)
+     // Field meshes are decorative. Native camera probes use explicit targets.
+     .replace("mesh.raycast = () => {};", "")
+     .replace(/override (receiveShadow|castShadow): boolean;/g,"")
+     .replace("override dispose():","dispose():")
+     .replace("mesh.dispose();","mesh.instanceMatrix.dispose();"));
  const loop=source("loop").filter(s=>["IAfterPhysicsPhase","IAfterPhysicsContext","AfterPhysicsCallback","createAfterPhysicsPhase","afterPhysics"].includes(s.name?.text));
  writeFileSync(join(out,"loop.ts"),loop.map(s=>s.getText()).join("\n"));
  // Kits use the callable part of IRandom. Scriptw cannot attach properties to a closure.
@@ -201,11 +218,16 @@ function coreEntry(out,packages,typed,spells) {
     }
   }`,
  ].join("\n"));
- const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isTouchscreenAvailable"].includes(s.name?.text));
+ const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
    stageScreen(out,source);
    stageParticles(out,source);
+   writeFileSync(join(out,"tracers.ts"),source("tracers").map(s=>s.getText()).join("\n"));
+   stageGPUReadback(out,source);
+   stageSoftBody(out,source);
+   stageWater(out,source);
+   stageOcean(out,source);
    stageBloom(out,source);
    stageFilmic(out,source);
    // Use the same screen-space reach and Jimenez fit as core's indirect AO composite.
@@ -275,14 +297,15 @@ function coreEntry(out,packages,typed,spells) {
  // Callback graphs and mapped grading types have no static layout in Scriptw 0.5.1.
  const unsupported=new Set(["authoredStages","colorGrade","filmicCurve","giVisualize"]);
  const fields=options.members.filter(m=>!unsupported.has(m.name.text)).map(m=>m.getText());
- // A zero-argument factory may yield no stages on the fixed surface. The player
- // refuses nonempty graphs before drawing, including ones without declared names.
- fields.push("readonly authoredStages?: () => readonly {readonly name: string}[];");
+ // The fixed surface can build a final, scene-linear stage after the built-in graph.
+ fields.push("readonly authoredStages?: () => readonly {readonly name: string;after?:string;before?:string;afterOutputTransform?:boolean;build?:(input:unknown,context:{tier:ChainTier})=>unknown;dispose?:()=>void}[];");
  const types=world.filter(s=>["ChainTier","ScreenSpaceAA","SsgiQuality","TonemapMode"].includes(s.name?.text));
  types.push(source("look/default-tone-mapping").find(s=>s.name?.text==="RendererToneMapping"));
  const path=join(out,"core.ts");
  writeFileSync(path,[
   'export * from "player-lifecycle";',
+  typed?'export * from "./tracers.js";export {softCircleDataTexture} from "./particles.js";':"",
+  tileFields?'export * from "./grass-field.js"; export * from "./scatter-field.js";':"",
   'export * from "player-random";',
   'export * from "player-flight";',
   'export * from "player-path";',
@@ -311,7 +334,6 @@ function coreEntry(out,packages,typed,spells) {
 
 export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
- ffi.functions.push({name:"playerRayDistance",symbol:"playerRayDistance",params:Array(8).fill("f64"),returns:"f64"});
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
@@ -343,10 +365,30 @@ export type Renderer = import("player-lifecycle").RawRenderer;
 export type WebGPURenderer = import("player-lifecycle").RawRenderer;
 export type WebGLRenderer = import("player-lifecycle").RawRenderer;
 `);
- const addons=join(packages,"three-native/src/addons");
+ // Specialize the shared ThreeNative clipping factory to the player's
+ // concrete classes. Scriptw cannot pass constructors inside a record.
+ const decalFile=join(packages,"three-native/src/addons/decal.ts");
+ const decal=ts.createSourceFile(decalFile,readFileSync(decalFile,"utf8"),ts.ScriptTarget.Latest,true)
+   .statements.find(s=>s.name?.text==="defineDecalGeometry").body.statements;
+ writeFileSync(join(out,"decal.ts"),[
+   'import {BufferGeometry,Euler,Float32BufferAttribute,Matrix3,Matrix4,Mesh,Vector3} from "three";',
+   ...decal.slice(1,-1).map(s=>(ts.isClassDeclaration(s)?"export ":"")+s.getText()
+     .replace('const normalAttribute = geometry.getAttribute("normal");',
+       'const normalAttribute = geometry.hasAttribute("normal") ? geometry.getAttribute("normal") : null;')
+     .replace('const positionAttribute = geometry.getAttribute("position");',
+       'if(!geometry.hasAttribute("position"))return; const positionAttribute = geometry.getAttribute("position");')),
+ ].join("\n"));
+ writeFileSync(join(out,"skeleton-clone.ts"),`import {Object3D,SkeletonUtils} from "three";
+ export function clone(object:Object3D):Object3D{
+    const copy=new SkeletonUtils().clone(object);
+    copy.readModelChildren();
+    return copy;
+ }`);
+
  const paths={
-  "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame,kit.spells)],
+  "@threenative/core":[coreEntry(out,packages,kit.game!==sourceGame,kit.spells,kit.fields)],
   "@threenative/core/render/environment":[join(out,"gate.ts")],
+  "@threenative/core/ui-layer":[join(out,"ui-layer.ts")],
   "@threenative/core/world":[join(out,"world.ts")],
   "player-lifecycle":[core],
   "player-context":[kit.context ?? join(packages,"core/src/scriptw.ts")],
@@ -366,10 +408,12 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "core-types":[join(packages,"core/dist/index.d.ts")],
   "@threenative/core/playtest":[core],
   "@threenative/physics":[physicsEntry(out)],
+  "three/examples/jsm/utils/SkeletonUtils.js":[join(out,"skeleton-clone.ts")],
+  "three/addons/utils/SkeletonUtils.js":[join(out,"skeleton-clone.ts")],
   "three/addons/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/examples/jsm/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/addons/geometries/RoundedBoxGeometry.js":[join(out,"gen/bindings.ts")],
-  "three/addons/geometries/DecalGeometry.js":[join(addons,"decal-geometry.ts")],
+  "three/addons/geometries/DecalGeometry.js":[join(out,"decal.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
  };
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];

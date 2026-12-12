@@ -7,6 +7,7 @@ import { join } from "node:path";
 export function stagePose(out, source) {
   const pose = source("pose-measure");
   const names = [
+    "ThreePoseVector","ThreePoseQuaternion","IThreePoseBounds","IThreePoseMeasurement","IMeasureThreePoseOptions","vector","measureThreePose",
     "IBoneSphere",
     "IStaticSphere",
     "IPosedBoundsResult",
@@ -22,6 +23,7 @@ export function stagePose(out, source) {
   const helpers = names
     .map((name) => pose.find((s) => s.name?.text === name).getText())
     .join("\n")
+    .replace("flushAnimationTicks();","").replace("type ThreePoseVector = readonly", "type ThreePoseVector =")
     .replace('IPosedBoundsEnvelope["selection"]', '"default" | "explicit"')
     .replaceAll('ReturnType<Mesh["geometry"]["getAttribute"]>', "BufferAttribute")
     .replace(
@@ -31,7 +33,7 @@ export function stagePose(out, source) {
     .replace("addSkinnedMesh(mesh: Mesh,", "addSkinnedMesh(mesh: Object3D,")
     .replace("addSkinnedMesh(mesh, radii,", "addSkinnedMesh(object, radii,")
     .replaceAll(/\bskinned\b/gu, "mesh");
-  const boneMethods = ["bonesIn", "requireBone", "preserveScale", "skeletonBones", "attachToBone"];
+  const boneMethods = ["IBoneContactReport","boneContact","bonesIn", "requireBone", "preserveScale", "skeletonBones", "attachToBone"];
   const skeleton = source("skeleton")
     .filter((s) => boneMethods.includes(s.name?.text))
     .map((s) => s.getText())
@@ -72,7 +74,7 @@ export function stagePose(out, source) {
   writeFileSync(
     join(out, "pose.ts"),
     `
- import {Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ import {Quaternion,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
  function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
  function syncSkinBindings(root:Object3D):void{
  root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});

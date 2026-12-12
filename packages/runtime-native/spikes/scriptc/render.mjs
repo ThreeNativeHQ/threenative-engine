@@ -45,9 +45,13 @@ export function buildRenderer(out, hud=false, audio=false) {
     const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
     fn("playerAudioDecode",["bytes"],"u32");
     fn("playerAudioBus",[],"u32");
-    fn("playerAudioPlay",["u32","u32","bool","f64","f64"],"u32");
+    fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool"],"u32");
     fn("playerAudioLevel",["u32","f64","f64"]);
-    fn("playerAudioGain",["u32","f64"]);
+    fn("playerAudioGain",["u32","f64","f64"]);
+    fn("playerAudioCompress",["u32",...Array(5).fill("f64")]);
+    fn("playerAudioCount",["u32","u32"],"u32");
+    fn("playerAudioHold",["u32","bool"]);
+    fn("playerAudioStop",["u32","u32"],"bool");
     fn("playerAudioRate",["u32","f64"]);
     fn("playerAudioDispose",["u32"]);
     fn("playerAudioPaused",["bool"]);
@@ -65,7 +69,12 @@ export function buildRenderer(out, hud=false, audio=false) {
   return {
     functions: [
       ...sound,
-      { name:"playerLiveKeys",symbol:"playerLiveKeys",params:["mutable-bytes"],returns:"i32" },
+      { name:"playerLiveKeys",symbol:"playerLiveKeys",params:["bool","mutable-bytes"],returns:"i32" },
+      { name:"playerGpuStorageRead", symbol:"playerGpuStorageRead", params:["f64"], returns:"pointer" },
+      { name:"playerGpuStoragePoll", symbol:"playerGpuStoragePoll", params:["pointer","mutable-bytes"], returns:"i32" },
+      { name:"playerGpuStorageDrop", symbol:"playerGpuStorageDrop", params:["pointer"], returns:"void" },
+      { name:"playerGpuStorageRelease", symbol:"playerGpuStorageRelease", params:["f64"], returns:"void" },
+      { name:"playerComputeBatch", symbol:"playerComputeBatch", params:["bytes"], returns:"u32" },
       { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
       {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes"],returns:"f64"},
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
@@ -73,6 +82,9 @@ export function buildRenderer(out, hud=false, audio=false) {
       {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},
       {name:"playerReadTarget",symbol:"playerReadTarget",params:["f64","u32","u32","u32","u32","mutable-bytes"],returns:"u32"},
+      {name:"playerVirtualShadow",symbol:"playerVirtualShadow",params:["f64","f64","bytes"],returns:"u32"},
+      {name:"playerRecordWorld",symbol:"playerRecordWorld",params:["f64"],returns:"u32"},
+      {name:"playerWorldCounter",symbol:"playerWorldCounter",params:["u32"],returns:"f64"},
       {name:"playerDecodeImage",symbol:"playerDecodeImage",params:["f64","bytes"],returns:"u32"},
       { name: "playerAdapter", symbol: "playerAdapter", params: [], returns: "u32" },
       { name: "playerShadows", symbol: "playerShadows", params: ["u32", "u32"], returns: "u32" },
@@ -90,8 +102,8 @@ export function buildRenderer(out, hud=false, audio=false) {
         "engine_graph",
         "engine_probes",
         "engine_assets",
-        "engine_meshopt",
         "engine_gltf",
+        "engine_meshopt",
         "engine_basisu",
       ].map((name) => join(libs, `libtn_${name}.a`)),
       join(libs,"libwebp-build/libwebp.a"),

@@ -183,6 +183,77 @@ extern "C" uint32_t playerCompute(double id) try {
     return 0;
 }
 
+// The event queue owns the completion, so disposing an in-flight copy only
+// drops the script's reference. No script memory is retained across frames.
+struct PlayerStorageRead {
+    bool ready = false;
+    std::vector<uint8_t> bytes;
+};
+using StorageTicket = std::shared_ptr<PlayerStorageRead>;
+
+static BufferAttribute* playerGpuStorage(double id) {
+    auto* object = tn::abi::objectOf(bind_handle(id));
+    return object && object->cls == "InstancedBufferAttribute"
+               ? static_cast<BufferAttribute*>(object->ptr.get()) : nullptr;
+}
+
+extern "C" StorageTicket* playerGpuStorageRead(double id) try {
+    auto* attribute = playerGpuStorage(id);
+    if (!attribute) return nullptr;
+    auto copy = std::make_shared<PlayerStorageRead>();
+    auto status = playerRenderer().renderer.readStorage(*attribute, [copy](GpuStatus result, std::vector<uint8_t> bytes) {
+        if (result == GpuStatus::Ok) copy->bytes = std::move(bytes);
+        copy->ready = true;
+    });
+    return status == GpuStatus::Ok ? new StorageTicket(copy) : nullptr;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_STORAGE_READ: %s\n", error.what());
+    return nullptr;
+}
+
+extern "C" int32_t playerGpuStoragePoll(StorageTicket* ticket, uint8_t* out, size_t size) try {
+    if (!ticket) return -1;
+    auto& state = playerRenderer();
+    state.renderer.poll();
+    state.events.drain();
+    if (!(*ticket)->ready) return 0;
+    if ((*ticket)->bytes.size() != size || !size) return -1;
+    std::memcpy(out, (*ticket)->bytes.data(), size);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_STORAGE_POLL: %s\n", error.what());
+    return -1;
+}
+
+extern "C" void playerGpuStorageDrop(StorageTicket* ticket) { delete ticket; }
+
+extern "C" void playerGpuStorageRelease(double id) {
+    if (auto* attribute = playerGpuStorage(id)) playerRenderer().renderer.releaseStorage(*attribute);
+}
+
+extern "C" uint32_t playerComputeBatch(const uint8_t* input, size_t size) try {
+    if (size % sizeof(double)) return 0;
+    std::vector<ComputeDispatch> passes;
+    passes.reserve(size / sizeof(double));
+    for (size_t offset = 0; offset < size; offset += sizeof(double)) {
+        double id;
+        std::memcpy(&id, input + offset, sizeof(id));
+        if (!(id >= 1 && id <= 9007199254740991. && id == std::floor(id))) return 0;
+        auto node = tn::abi::tslNode(tn_context(), static_cast<uint64_t>(id));
+        if (!node) return 0;
+        passes.push_back(ComputeDispatch::of(node));
+    }
+    bool ok = true;
+    playerRenderer().renderer.dispatchCompute(passes, [&](const std::string& reason) {
+        std::fprintf(stderr, "TN_NATIVE_COMPUTE: %s\n", reason.c_str());
+        ok = false;
+    });
+    return ok;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_COMPUTE: %s\n", error.what());
+    return 0;
+}
+
 extern "C" uint32_t playerShadows(uint32_t enabled, uint32_t type) try {
     auto& database = playerRenderer().database;
     if (enabled > 1 || (type != 1 && type != 2)) return 0;
@@ -331,6 +402,72 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
     return 0;
 }
 
+// Reuse the engine's shadowNode record setter, including all atlas validation.
+extern "C" uint32_t playerVirtualShadow(double shadow, double mapSize, const uint8_t* bytes, size_t size) {
+    if (!bytes || size % sizeof(double)) return 0;
+    const size_t count = size / sizeof(double);
+    if (count < 5 || (count - 3) % 2) return 0;
+    const size_t levels = (count - 3) / 2;
+    std::vector<double> data(count);
+    std::memcpy(data.data(), bytes, size);
+    tn_value_t fields[22]{};
+    size_t used = 0;
+    auto field = [&](const char* name, uint32_t kind) -> tn_value_t& {
+        auto& key = fields[used++];
+        key.kind = TN_VALUE_STRING;
+        key.text = name;
+        key.count = std::strlen(name);
+        auto& value = fields[used++];
+        value.kind = kind;
+        return value;
+    };
+    auto& clips = field("clipExtents", TN_VALUE_NUMBERS);
+    clips.numbers = data.data(); clips.count = levels;
+    auto& delays = field("invalidationDelay", TN_VALUE_NUMBERS);
+    delays.numbers = data.data() + levels; delays.count = levels;
+    field("minCasterTexels", TN_VALUE_NUMBER).number = data[count-3];
+    field("staticAfterFrames", TN_VALUE_NUMBER).number = data[count-2];
+    field("expensiveRefreshShare", TN_VALUE_NUMBER).number = data[count-1];
+    field("mapSize", TN_VALUE_NUMBER).number = mapSize;
+    field("moverMapSize", TN_VALUE_NUMBER).number = mapSize;
+    for (const auto* flag : {"adaptiveCasterGate", "adaptiveRefresh", "shadowLodBias", "followViewFocus"})
+        field(flag, TN_VALUE_BOOL).boolean = 1;
+    tn_value_t record{};
+    record.kind = TN_VALUE_RECORD;
+    record.count = used / 2;
+    record.values = fields;
+    tn_diagnostic_t diagnostic{};
+    if (tn_set(bind_handle(shadow), "shadowNode", &record, &diagnostic) == TN_OK) return 1;
+    std::fprintf(stderr,"TN_NATIVE_VSM: %s\n",diagnostic.message);
+    tn_diagnostic_release(&diagnostic);
+    return 0;
+}
+
+static double lastWorldPass[4]{};
+static void recordWorld(const Renderer::FrameStats& stats) {
+    lastWorldPass[0] = double(stats.draws);
+    lastWorldPass[1] = double(stats.triangles);
+    lastWorldPass[2] = double(stats.shadowDraws);
+    lastWorldPass[3] = double(stats.shadowTriangles);
+}
+
+// Snapshot only the world draw, before the fullscreen resolve and canvas overlay.
+extern "C" uint32_t playerRecordWorld(double targetId) {
+    if (targetId == 0) {
+        recordWorld(playerRenderer().renderer.lastFrame());
+        return 1;
+    }
+    const auto* target = targetOf(targetId);
+    const auto* stats = target ? renderTargetFrameStats(*target) : nullptr;
+    if (!stats) return 0;
+    recordWorld(*stats);
+    return 1;
+}
+
+extern "C" double playerWorldCounter(uint32_t counter) {
+    return counter < 4 ? lastWorldPass[counter] : -1;
+}
+
 // A render target's ordinary sibling skips output. Run the scene post graph on
 // an output-capable sibling instead, borrowing the HDR target for this draw.
 extern "C" uint32_t playerDrawPost(double targetId, double rootId, double cameraId,
@@ -397,6 +534,7 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         if (!diagnostic.starts_with("TN_POST_NORMAL_SKIPPED: ")) throw std::runtime_error(diagnostic);
         std::fprintf(stdout, "%s\n", diagnostic.c_str());
     }
+    if (drawn) recordWorld(renderer.lastFrame());
     return drawn;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());
@@ -426,11 +564,31 @@ void mystral::platform::getWindowSize(int* width, int* height) {
     *height = playerSurfaceHeight();
 }
 
-extern "C" int32_t playerLiveKeys(uint8_t* out, size_t capacity) try {
+// Event deltas last one tick. Buttons and position are sampled alongside the held keys.
+static float wheel = 0;
+extern "C" int32_t playerLiveKeys(bool captured, uint8_t* out, size_t capacity) try {
     if (std::getenv("TN_PLAYER_KEYS") || !std::getenv("TN_SCRIPTW_WINDOW")) return 0;
+    SDL_PumpEvents();
+    auto* window = SDL_GetKeyboardFocus();
+    if (window && SDL_GetWindowRelativeMouseMode(window) != captured &&
+        !SDL_SetWindowRelativeMouseMode(window, captured))
+        throw std::runtime_error(SDL_GetError());
+    float x, y, dx, dy;
+    const auto buttons = SDL_GetMouseState(&x, &y);
+    SDL_GetRelativeMouseState(&dx, &dy);
+    const int length = std::snprintf(reinterpret_cast<char*>(out), capacity,
+        "MouseX=%g,MouseY=%g,MouseDX=%g,MouseDY=%g,Scroll=%g%s%s%s%s%s",
+        x, y, dx, dy, wheel,
+        buttons & SDL_BUTTON_LMASK ? ",Mouse0" : "",
+        buttons & SDL_BUTTON_MMASK ? ",Mouse1" : "",
+        buttons & SDL_BUTTON_RMASK ? ",Mouse2" : "",
+        buttons & SDL_BUTTON_X1MASK ? ",Mouse3" : "",
+        buttons & SDL_BUTTON_X2MASK ? ",Mouse4" : "");
+    if (length < 0 || size_t(length) >= capacity) return -1;
+    wheel = 0;
+    size_t used = size_t(length);
     int count = 0;
     const bool* held = SDL_GetKeyboardState(&count);
-    size_t used = 0;
     for (int i = 0; i < count; ++i) {
         if (!held[i]) continue;
         auto code = mystral::platform::sdlKeyToDOMCode(0, i);
@@ -449,7 +607,11 @@ extern "C" uint32_t playerPresent() try {
     auto& app = desktop();
     if (!app.presenter) return 1;
     SDL_Event event;
-    while (SDL_PollEvent(&event)) if (event.type == SDL_EVENT_QUIT) return 3;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT) return 3;
+        // Same units as the host DOM wheel mapping and core InputMap.
+        if (event.type == SDL_EVENT_MOUSE_WHEEL) wheel += event.wheel.y * 1.2f;
+    }
     Presenter::Frame frame;
 #ifdef TN_SCRIPTW_HUD
     if (app.hudActive) {

@@ -29,6 +29,7 @@ import {
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
+  Raycaster,
   RenderTarget,
   type Vector3,
   Scene as World,
@@ -44,16 +45,18 @@ import {
   min,
   pipelineOutput,
   postTexture,
+  scenePasses,
   smoothstep,
   bloom as stockBloom,
   texture,
   textureLoad,
+  uniform,
   vec2,
   vec3,
   vec4,
 } from "three/tsl";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
-import { NodeMaterial, QuadMesh, type TslNode } from "three/webgpu";
+import { NodeMaterial, type PassNode, QuadMesh, TslNode } from "three/webgpu";
 import { BloomPass, vignetteMask } from "./bloom.js";
 import { AO_MULTIBOUNCE_FIT, UNREAL_AO_MULTIBOUNCE_ALBEDO, UNREAL_AO_REACH_PX } from "./contact.js";
 import {
@@ -73,6 +76,10 @@ import {
 import { nativeFilmic } from "./filmic.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
+import { SpectralOcean } from "./ocean.js";
+export type { ISpectralOceanHeight, ISpectralOceanOptions } from "./ocean.js";
+import { SoftBody3D } from "./softbody.js";
+export { WaterSurface3D } from "./water.js";
 import { GPUParticles3D } from "./particles.js";
 import {
   REFLECTION_CUTOFF,
@@ -81,7 +88,7 @@ import {
   gather,
   reflections,
 } from "./screen.js";
-export { GPUParticles3D };
+export { GPUParticles3D, SoftBody3D, SpectralOcean };
 import { LocalExposureNode } from "./local.js";
 export type { IThreeNativeConfig } from "player-config";
 export type { Assets as IAssetLoader } from "player-context";
@@ -158,6 +165,7 @@ interface IConfig {
   probe: IProbe | undefined;
   initialState: GameState;
   seed?: number;
+  maxSteps?: number;
   step?: number;
   autoBatch?: boolean;
   render?: IThreeNativeConfig["renderer"];
@@ -214,6 +222,12 @@ class Game {
   readonly probe: IProbe | undefined;
   paused = false;
   constructor(readonly config: IConfig) {
+    // This host executes exactly one simulation step per frame.
+    if (
+      config.maxSteps !== undefined &&
+      !(Number.isInteger(config.maxSteps) && config.maxSteps >= 1)
+    )
+      throw new Error("TN_PLAYER_MAX_STEPS");
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
     if (config.autoBatch) throw new Error("TN_PLAYER_AUTO_BATCH");
     this.random = createRandom(config.seed);
@@ -229,6 +243,10 @@ class Game {
     if (this.ctx) {
       for (const emitter of this.ctx.particles) emitter.detach();
       this.ctx.particles.clear();
+      for (const cloth of this.ctx.cloths) cloth.detach();
+      this.ctx.cloths.clear();
+      for (const sea of this.ctx.oceans) sea.detach();
+      this.ctx.oceans.clear();
     }
     this.ctx?.renderCallbacks.clear();
     this.ctx?.entities.clear();
@@ -237,6 +255,18 @@ class Game {
   private lastFlush = Number.NEGATIVE_INFINITY;
   finishFrame(): void {
     if (this.ctx) {
+      for (const sea of [...this.ctx.oceans]) {
+        if (sea.released || sea.parent === null) {
+          this.ctx.oceans.delete(sea);
+          sea.detach();
+        } else sea.process();
+      }
+      for (const cloth of [...this.ctx.cloths]) {
+        if (cloth.released || cloth.parent === null) {
+          this.ctx.cloths.delete(cloth);
+          cloth.detach();
+        } else cloth.process();
+      }
       for (const emitter of [...this.ctx.particles]) {
         if (emitter.released || emitter.parent === null) {
           this.ctx.particles.delete(emitter);
@@ -278,16 +308,6 @@ function createContext(game: Game, phase: IAfterPhysicsPhase): KitContext {
 export function defineGame(config: IConfig): Game {
   return new Game(config);
 }
-declare function playerRayDistance(
-  x: number,
-  y: number,
-  z: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  far: number,
-  target: number,
-): number;
 declare function playerSurfaceSize(): number;
 declare function playerSurfaceHeight(): number;
 function playerViewport(ctx: BaseContext) {
@@ -334,6 +354,11 @@ declare function playerReadTarget(
 declare function playerOutput(mapping: number, exposure: number, custom: number): number;
 export type OutputRenderer = KitRenderer;
 
+export function alwaysRender(object: Object3D, enabled = true): void {
+  object.userData.alwaysRender = enabled;
+  object.__alwaysRender = enabled;
+}
+
 // Direct output follows WorldEnvironment.apply when there are no node passes.
 export class WorldEnvironment {
   constructor(private readonly options: IWorldEnvironmentOptions = {}) {}
@@ -362,14 +387,22 @@ export class WorldEnvironment {
       o.godraysEnabled ||
       o.sharpenEnabled ||
       o.motionBlurEnabled ||
-      o.temporalAA ||
-      o.authoredStageNames?.length
+      o.temporalAA
     )
       throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
-    if (o.authoredStages) {
-      const stages = o.authoredStages();
-      if (stages.length) throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
-    }
+    const authored = o.authoredStages?.() ?? [];
+    const last = authored[0];
+    if (
+      authored.length > 1 ||
+      (last &&
+        (last.after !== "gradualBackground" ||
+          last.before ||
+          last.afterOutputTransform ||
+          !last.build)) ||
+      (o.authoredStageNames?.length &&
+        (o.authoredStageNames.length !== 1 || o.authoredStageNames[0] !== last?.name))
+    )
+      throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
     const mode = o.tonemapMode ?? preset.tonemapMode ?? "filmic";
     const mapping =
       mode === "filmic"
@@ -394,6 +427,7 @@ export class WorldEnvironment {
     if (reflection) stages.push("ssr");
     if (bloom) stages.push("bloom");
     if (vignette > 0) stages.push("vignette");
+    if (last) stages.push(last.name);
     const meter =
       stages.length > 0
         ? new ExposurePass(
@@ -409,6 +443,10 @@ export class WorldEnvironment {
               : undefined,
           )
         : undefined;
+    if (last?.build && meter) {
+      const build = last.build;
+      meter.finishWith((input) => build(input, { tier: o.renderChainTier ?? "high" }));
+    }
     const previousMeter = renderer.meter;
     renderer.output(mapping, meter ? 1 : fixed);
     renderer.meter = meter;
@@ -416,11 +454,13 @@ export class WorldEnvironment {
     let active = true;
     return {
       stages,
+      exposure: auto ? meter : undefined,
       dropped: [] as { name: string; reason: string }[],
       dispose: () => {
         if (active) {
           renderer.meter = previousMeter;
           renderer.output(previous, exposure);
+          last?.dispose?.();
           meter?.dispose();
         }
         active = false;
@@ -428,8 +468,41 @@ export class WorldEnvironment {
     };
   }
 }
+declare function playerRecordWorld(target: number): number;
+declare function playerWorldCounter(counter: number): number;
+
+// Keep captured references live across frames, as in the native WebGPU facade.
+class WorldDrawStats {
+  get mainDraws(): number {
+    return playerWorldCounter(0);
+  }
+  get mainTriangles(): number {
+    return playerWorldCounter(1);
+  }
+  get shadowDraws(): number {
+    return playerWorldCounter(2);
+  }
+  get shadowTriangles(): number {
+    return playerWorldCounter(3);
+  }
+  get drawCalls(): number {
+    return this.mainDraws + this.shadowDraws;
+  }
+  get calls(): number {
+    return this.drawCalls;
+  }
+  get triangles(): number {
+    return this.mainTriangles + this.shadowTriangles;
+  }
+}
+class RendererInfo {
+  readonly render = new WorldDrawStats();
+  readonly engine = { frameSplit: this.render };
+}
+
 // The same WebGPU sampler limit and fixed backing size as core-webgpu.mjs.
 export class RawRenderer {
+  readonly info = new RendererInfo();
   toneMapping = 0;
   toneMappingExposure = 1;
   outputColorSpace = "srgb";
@@ -673,7 +746,16 @@ class ContactPass {
 
 // The headless surface and step are fixed. Build both history directions
 // once, so no draw samples its own output or needs a texture rebind.
+export type AutoExposureNode = ExposurePass;
 class ExposurePass {
+  private readonly bias = uniform(0);
+  private disposed = false;
+  setExposureBias(stops: number): void {
+    if (this.disposed) throw new Error("Exposure node is disposed.");
+    if (!Number.isFinite(Math.fround(stops)))
+      throw new Error("Exposure bias must be a finite float32 number of stops.");
+    this.bias.value = stops;
+  }
   readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
     type: FloatType,
   });
@@ -685,6 +767,20 @@ class ExposurePass {
   private readonly history: RenderTarget[] = [];
   private readonly bloom: BloomPass | undefined;
   private readonly composite: NodeMaterial | undefined;
+  private authored?: { input: RenderTarget; material: NodeMaterial; passes: PassNode[] };
+  finishWith(build: (input: TslNode) => unknown): void {
+    const input = new RenderTarget(this.input.width, this.input.height, {
+      type: HalfFloatType,
+      depthBuffer: false,
+    });
+    const before = [...scenePasses];
+    const node = build(texture(input.texture));
+    if (!(node instanceof TslNode)) throw new Error("TN_NATIVE_POST_STAGE_OUTPUT");
+    // Passes first sampled by this graph read the resolved colour, not the raw scene.
+    const passes = [...scenePasses].filter((pass) => !before.includes(pass));
+    for (const pass of passes) scenePasses.delete(pass);
+    this.authored = { input, material: this.material(node), passes };
+  }
   private index = 0;
   private material(node: TslNode): NodeMaterial {
     const material = new NodeMaterial();
@@ -759,6 +855,7 @@ class ExposurePass {
         float(Math.min(1 / 60, policy.maxDelta)),
         policy,
         exposureLuminance,
+        this.bias,
       );
       this.adapt.push(this.material(gain));
       const value = textureLoad(
@@ -800,6 +897,11 @@ class ExposurePass {
       });
       this.quad.material = this.composite;
     }
+    if (this.authored) {
+      renderer.renderTarget(this.authored.input, this.quad.mesh, this.quad.camera);
+      for (const pass of this.authored.passes) renderer.drawPass(pass);
+      this.quad.material = this.authored.material;
+    }
     this.scene.updateMatrixWorld();
     if (this.history.length) this.index = 1 - this.index;
   }
@@ -809,9 +911,12 @@ class ExposurePass {
   }
   dispose(): void {
     this.contact?.dispose();
+    this.disposed = true;
     this.local?.dispose();
     this.bloom?.dispose();
     this.composite?.dispose();
+    this.authored?.input.dispose();
+    this.authored?.material.dispose();
     this.input.dispose();
     for (const pass of this.passes) {
       pass.target.dispose();
@@ -823,7 +928,7 @@ class ExposurePass {
     this.quad.mesh.geometry.dispose();
   }
 }
-class KitRenderer {
+export class KitRenderer {
   private quadTarget: RenderTarget | null = null;
   readonly quadRenderer = {
     getRenderTarget: (): RenderTarget | null => this.quadTarget,
@@ -836,11 +941,21 @@ class KitRenderer {
     },
   };
   meter: ExposurePass | undefined;
+  drawPass(pass: PassNode): void {
+    pass.setSize(playerSurfaceSize(), playerSurfaceHeight());
+    this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
+  }
   draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
     refreshStaticTransforms();
+    for (const pass of [...scenePasses]) this.drawPass(pass);
     const meter = this.meter;
-    if (!meter) return render(scene, camera);
+    if (!meter) {
+      const pixels = render(scene, camera);
+      if (pixels && !playerRecordWorld(0)) throw new Error("TN_NATIVE_WORLD_STATS");
+      return pixels;
+    }
     this.renderTarget(meter.input, scene, camera);
+    if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
     return meter.draw(this, render);
   }
   // One fixed-size offscreen surface. There is no upscaling pass.
@@ -848,7 +963,11 @@ class KitRenderer {
     return false;
   }
   surface() {
-    return { resolutionScale: 1 };
+    return {
+      resolutionScale: 1,
+      drawingBufferWidth: playerSurfaceSize(),
+      drawingBufferHeight: playerSurfaceHeight(),
+    };
   }
   output(mapping: number, exposure: number): void {
     const custom = mapping === CustomToneMapping ? nativeFilmic().nodeId : 0;
@@ -893,6 +1012,7 @@ class KitRenderer {
   }
   readonly kind = "webgpu";
   readonly raw = new RawRenderer();
+  readonly info = this.raw.info;
   private appliedShadows = 0;
   syncShadows(): void {
     if (this.raw.outputColorSpace !== "srgb") throw new Error("TN_PLAYER_COLOR_SPACE");
@@ -941,22 +1061,17 @@ class KitContext extends BaseContext {
   resetInterpolation(object: Object3D): void {
     this.interpolation.reset(object);
   }
-  raycast(ray: { origin: Vector3; direction: Vector3; far: number; targets: Object3D }):
-    | { distance: number }
-    | undefined {
-    const distance = playerRayDistance(
-      ray.origin.x,
-      ray.origin.y,
-      ray.origin.z,
-      ray.direction.x,
-      ray.direction.y,
-      ray.direction.z,
-      ray.far,
-      ray.targets.handle.id,
-    );
-    if (distance === -1) return undefined;
-    if (!(distance >= 0)) throw new Error("TN_PLAYER_RAYCAST");
-    return { distance };
+  private readonly worldRay = new Raycaster();
+  raycast(ray: {
+    origin: Vector3;
+    direction: Vector3;
+    far: number;
+    targets: Object3D | Object3D[];
+  }) {
+    this.worldRay.set(ray.origin, ray.direction);
+    this.worldRay.far = ray.far;
+    const targets = Array.isArray(ray.targets) ? ray.targets : [ray.targets];
+    return this.worldRay.intersectObjects(targets, true)[0];
   }
   readonly state: State;
   readonly physics: IPhysicsContext | undefined;
@@ -971,7 +1086,14 @@ class KitContext extends BaseContext {
     this.input.bind(game.config.input);
   }
   readonly particles = new Set<GPUParticles3D>();
+  readonly oceans = new Set<SpectralOcean>();
+  readonly cloths = new Set<SoftBody3D>();
   private attach(object: Object3D): void {
+    if (object instanceof SpectralOcean && !this.oceans.has(object)) {
+      object.attachRenderer(this.renderer);
+      this.oceans.add(object);
+    }
+    if (object instanceof SoftBody3D) this.cloths.add(object);
     if (object instanceof GPUParticles3D && !this.particles.has(object)) {
       object.restart();
       this.particles.add(object);

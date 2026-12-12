@@ -29,9 +29,17 @@ export function stageParticles(out, source) {
   writeFileSync(
     join(out, "particles.ts"),
     [
-      'import { Sprite, Vector3, Matrix4, type UniformNode, type Box3, type SpriteNodeMaterial, type StorageBufferNode, type ComputeNode, type TslNode } from "three/webgpu";',
+      'import { DataTexture, RGBAFormat, UnsignedByteType, Sprite, Vector3, Matrix4, type UniformNode, type Box3, type SpriteNodeMaterial, type StorageBufferNode, type ComputeNode, type TslNode } from "three/webgpu";',
       'import { time, deltaTime, instancedArray, If, Fn, instanceIndex, uint, uniform } from "three/tsl";',
       'import { reportMarkerOnce } from "player-report";',
+      source("textures").find(s=>s.name?.text==="softCircleDataTexture").getText(),
+      "let sharedSoftSprite: DataTexture | undefined; let softSpriteReported=false;",
+      // Native SpriteNodeMaterial exposes map and node channels, no alphaMap slot.
+      part("applySoftSprite").getText()
+        .replace('IGPUParticles3DBaseOptions["softSprite"]', 'boolean | {readonly size?:number; readonly hardness?:number} | undefined')
+        .replace("material.alphaMap != null || ", "")
+        .replace("const shape =", "const shape: {readonly size?:number;readonly hardness?:number} =")
+        .replace("console.info(","console.log("),
       part("reportUnattached").getText(),
       part("IGPUParticles3DBuffers").getText(),
       part("IGPUParticles3DRuntime").getText().replaceAll('Node<"float">', "TslNode"),
@@ -83,10 +91,7 @@ export class GPUParticles3D extends Sprite {
       this.startNode = options.start(this.buffers);
       this.processNode = options.process(this.buffers, { time, delta: deltaTime });
     } else throw new Error("TN_NATIVE_PARTICLES_BIRTHS");
-    const material = options.material;
-    if (options.softSprite !== false && material.map === null &&
-        (options.softSprite !== undefined || (!material.colorNode && !material.opacityNode)))
-      throw new Error("TN_PARTICLES_UNSUPPORTED softSprite");
+    applySoftSprite(options.material,options.softSprite);
   }
   restart(): void {
     if (this.released) throw new Error("TN_NATIVE_PARTICLES_START");

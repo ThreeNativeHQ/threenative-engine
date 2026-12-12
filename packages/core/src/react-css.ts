@@ -59,7 +59,59 @@ export const CSS_UI_TAGS = [
   "b",
   "i",
   "small",
+  "dl",
+  "dt",
+  "dd",
+  "output",
+  "kbd",
+  "br",
+  "svg",
+  "g",
+  "text",
+  "path",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "rect",
 ] as const;
+
+/** Geometry and paint attributes for native inline SVG. No document references. */
+export const CSS_UI_SVG_ATTRIBUTES = {
+  viewBox: "viewBox",
+  preserveAspectRatio: "preserveAspectRatio",
+  points: "points",
+  d: "d",
+  fill: "fill",
+  stroke: "stroke",
+  opacity: "opacity",
+  width: "width",
+  height: "height",
+  x: "x",
+  x1: "x1",
+  x2: "x2",
+  y: "y",
+  y1: "y1",
+  y2: "y2",
+  r: "r",
+  cx: "cx",
+  cy: "cy",
+  rx: "rx",
+  ry: "ry",
+  transform: "transform",
+  strokeLinecap: "stroke-linecap",
+  strokeLinejoin: "stroke-linejoin",
+  strokeWidth: "stroke-width",
+  textAnchor: "text-anchor",
+  fontSize: "font-size",
+  fontWeight: "font-weight",
+  fillRule: "fill-rule",
+  strokeOpacity: "stroke-opacity",
+  fillOpacity: "fill-opacity",
+  strokeDasharray: "stroke-dasharray",
+  strokeDashoffset: "stroke-dashoffset",
+} as const;
 
 /** One mutation for the CSS engine. The op set is closed and every one of these is legal to send. */
 type CssOp =
@@ -205,7 +257,11 @@ function styleAttribute(style: unknown): string | undefined {
 }
 
 /** One prop as one attribute, or nothing for a prop that crosses as no attribute at all. */
-function attrFor(name: string, value: unknown): readonly [string, string] | undefined {
+function attrFor(
+  name: string,
+  value: unknown,
+  vector: boolean,
+): readonly [string, string] | undefined {
   if (value === null || value === undefined) return undefined;
   if (name.startsWith("data-") || name.startsWith("aria-")) return [name, String(value)];
   if (name === "disabled") return value ? [name, ""] : undefined;
@@ -213,6 +269,8 @@ function attrFor(name: string, value: unknown): readonly [string, string] | unde
     const css = typeof value === "string" ? value : styleAttribute(value);
     return css === undefined ? undefined : [name, css];
   }
+  if (vector && Object.hasOwn(CSS_UI_SVG_ATTRIBUTES, name))
+    return [CSS_UI_SVG_ATTRIBUTES[name as keyof typeof CSS_UI_SVG_ATTRIBUTES], String(value)];
   const named = PASSTHROUGH_ATTRS.has(name) ? name : RENAMED_ATTRS[name];
   return named === undefined ? undefined : [named, String(value)];
 }
@@ -221,10 +279,22 @@ function attrFor(name: string, value: unknown): readonly [string, string] | unde
  * What the props say the engine should hold, as attributes. An allowlist, not a sweep: `children`,
  * an unknown `on*` prop and anything else React owns is absent here rather than crossing as noise.
  */
-function desiredAttrs(props: Record<string, unknown>): Map<string, string> {
+const VECTOR_TAGS: ReadonlySet<string> = new Set([
+  "svg",
+  "g",
+  "text",
+  "path",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "rect",
+]);
+function desiredAttrs(props: Record<string, unknown>, vector: boolean): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const [name, value] of Object.entries(props)) {
-    const attr = attrFor(name, value);
+    const attr = attrFor(name, value, vector);
     if (attr !== undefined) attrs.set(attr[0], attr[1]);
   }
   return attrs;
@@ -232,7 +302,7 @@ function desiredAttrs(props: Record<string, unknown>): Map<string, string> {
 
 /** Attributes that differ from what the engine holds, plus a `null` for each one it should drop. */
 function attrOps(element: ICssElement, props: Record<string, unknown>): CssOp[] {
-  const desired = desiredAttrs(props);
+  const desired = desiredAttrs(props, VECTOR_TAGS.has(element.tag));
   const ops: CssOp[] = [];
   for (const [name, value] of desired) {
     if (element.attrs.get(name) === value) continue;

@@ -44,6 +44,13 @@ bool physicsBody(TnPhysicsSimulation* world, uint32_t id, uint32_t type, uint32_
     return tn_physics_add_body(world, &options);
 }
 
+bool physicsHeightfield(TnPhysicsSimulation* world, uint32_t id, const float* heights, size_t bytes,
+                        uint32_t rows, uint32_t columns, float sx, float sy, float sz) {
+    if (bytes % sizeof(float) || bytes / sizeof(float) > UINT32_MAX)
+        return false;
+    return tn_physics_set_heightfield_shape(world, id, heights, bytes / sizeof(float), rows, columns, sx, sy, sz);
+}
+
 bool physicsCharacter(TnPhysicsSimulation* world, uint32_t id, float offset, float slope, bool autostep, float height,
                       float width, bool dynamic, bool snap, float distance, uint32_t layers, bool pushes) {
     return tn_physics_configure_character(world,

@@ -1121,7 +1121,8 @@ impl Node {
                         writer.push_str(INDENT);
                     }
                 }
-                writer.push_str(data.content.as_str());
+                // outer_html can be parsed again as an SVG document. Text is not markup.
+                html_escape::encode_text_to_string(data.content.as_str(), writer);
                 if matches!(style, OutputStyle::Pretty) {
                     writer.push('\n');
                 }
@@ -1135,12 +1136,83 @@ impl Node {
                 writer.push('<');
                 writer.push_str(&data.name.local);
 
+                // Inline vectors become standalone documents in usvg. Carry the
+                // resolved CSS paints across that boundary, never paint servers.
+                let vector = data.name.ns == markup5ever::ns!(svg);
+                if vector {
+                    if let Some(styles) = self.primary_styles() {
+                        use style::values::computed::svg::SVGPaintKind;
+                        for (name, paint) in [
+                            ("fill", styles.clone_fill()),
+                            ("stroke", styles.clone_stroke()),
+                        ] {
+                            if data
+                                .attrs()
+                                .iter()
+                                .any(|attr| attr.name.local.as_ref() == name)
+                            {
+                                continue;
+                            }
+                            let value = match paint.kind {
+                                SVGPaintKind::Color(color) => color
+                                    .resolve_to_absolute(&styles.clone_color())
+                                    .to_css_string(),
+                                SVGPaintKind::None => "none".to_string(),
+                                _ => continue,
+                            };
+                            if (name == "fill" && value == "rgb(0, 0, 0)")
+                                || (name == "stroke" && value == "none")
+                            {
+                                continue;
+                            }
+                            writer.push_str(&format!(" {name}=\"{value}\""));
+                        }
+                        if !data
+                            .attrs()
+                            .iter()
+                            .any(|attr| attr.name.local.as_ref() == "stroke-width")
+                        {
+                            let width = styles.clone_stroke_width().to_css_string();
+                            if width != "1px" {
+                                writer.push_str(&format!(" stroke-width=\"{width}\""));
+                            }
+                        }
+                    }
+                }
                 for attr in data.attrs() {
                     writer.push(' ');
                     writer.push_str(&attr.name.local);
                     writer.push_str("=\"");
                     #[allow(clippy::unnecessary_unwrap)] // Convert to if-let chain once stabilised
-                    if current_color.is_some() && attr.value.contains("currentColor") {
+                    let variable = if vector
+                        && matches!(attr.name.local.as_ref(), "fill" | "stroke")
+                    {
+                        attr.value
+                            .trim()
+                            .strip_prefix("var(--")
+                            .and_then(|s| s.strip_suffix(')'))
+                            .and_then(|key| {
+                                let styles = self.primary_styles()?;
+                                let name = Atom::from(key);
+                                let vars = styles.custom_properties();
+                                let value = vars
+                                    .inherited
+                                    .get(&name)
+                                    .or_else(|| vars.non_inherited.get(&name))?
+                                    .to_css_string();
+                                value
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || "#.,% +-()".contains(c))
+                                    .then_some(value)
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some(value) = variable {
+                        if !value.to_ascii_lowercase().contains("url") {
+                            encode_quoted_attribute_to_string(value.trim(), writer);
+                        }
+                    } else if current_color.is_some() && attr.value.contains("currentColor") {
                         let value = attr
                             .value
                             .replace("currentColor", current_color.as_ref().unwrap());

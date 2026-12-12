@@ -12,6 +12,10 @@ class Camera {
 }
 
 class Object3D {
+  set __alwaysRender(enabled: boolean) {
+    pushBool(enabled);
+    set(this.handle, "__alwaysRender");
+  }
   get isOrthographicCamera(): boolean {
     return this instanceof OrthographicCamera;
   }

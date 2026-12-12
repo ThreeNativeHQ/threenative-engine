@@ -14,7 +14,7 @@ declare function playerDecodeImage(id: number, bytes: Uint8Array): number;
 declare function playerSurfaceSize(): number;
 declare function playerSurfaceHeight(): number;
 declare function playerClock(): number;
-declare function playerLiveKeys(out: Uint8Array): number;
+declare function playerLiveKeys(captured: boolean, out: Uint8Array): number;
 declare function playerInput(out: Uint8Array): number;
 
 // One comma-separated TN_PLAYER_KEYS snapshot per tick. Hold the final snapshot.
@@ -38,6 +38,7 @@ export interface ITextureOptions {
 }
 
 class Assets {
+  readonly progress = { requested: 0 };
   async texture(path: string, options?: ITextureOptions): Promise<Texture> {
     const bytes = await this.load(path);
     const texture = new Texture();
@@ -57,6 +58,7 @@ class Assets {
     return texture;
   }
   async load(path: string): Promise<Uint8Array> {
+    this.progress.requested++;
     const asset = playerLoad(encoder.encode(path));
     if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${path}`);
     for (;;) {
@@ -86,6 +88,7 @@ export interface IAction {
     up?: string[];
     down?: string[];
     pointerRelative?: boolean;
+    captureOnClick?: boolean;
     gamepadAxes?: number[];
     pinch?: boolean;
     scroll?: boolean;
@@ -115,6 +118,8 @@ class Input {
   private held = new Set<string>();
   private edges = new Set<string>();
   private released = new Set<string>();
+  private readonly relative = new Vector2();
+  private positioned = false;
   private vectors = new Map<string, Vector2>();
   bind(actions: IAction[]): void {
     this.vectors.clear();
@@ -133,12 +138,12 @@ class Input {
       },
     }));
     for (const { name, binding } of actions) {
-      if (binding.left || binding.right || binding.up || binding.down)
+      if (binding.pointerRelative || binding.left || binding.right || binding.up || binding.down)
         this.vectors.set(name, new Vector2());
     }
   }
   private sample(): void {
-    const count = playerLiveKeys(this.live);
+    const count = playerLiveKeys(this.raw.pointer.captured, this.live);
     if (count < 0) throw new Error("TN_PLAYER_INPUT");
     const line = count
       ? new TextDecoder().decode(this.live.subarray(0, count))
@@ -152,10 +157,18 @@ class Input {
       this.readCode(code);
     }
     const position = this.raw.pointer.position;
+    this.relative.copy(position);
     position.set(
       this.samples.get("MouseX") ?? position.x,
       this.samples.get("MouseY") ?? position.y,
     );
+    if (this.samples.has("MouseDX") || this.samples.has("MouseDY"))
+      this.relative.set(this.samples.get("MouseDX") ?? 0, this.samples.get("MouseDY") ?? 0);
+    else if (this.positioned) this.relative.subVectors(position, this.relative);
+    else {
+      this.relative.set(0, 0);
+      this.positioned = this.samples.has("MouseX") || this.samples.has("MouseY");
+    }
   }
   private readCode(code: string): void {
     const at = code.indexOf("=");
@@ -207,6 +220,13 @@ class Input {
     this.raw.pointerEdges.clear();
     if (down !== pointer.down) {
       pointer.down = down;
+      if (
+        down &&
+        this.actions.some(
+          ({ binding }) => binding.pointerRelative === true && binding.captureOnClick !== false,
+        )
+      )
+        this.captureMouse();
       if (down) this.raw.pointers.set(1, { position: pointer.position, pointerType: "mouse" });
       else this.raw.pointers.delete(1);
       this.raw.pointerEdges.set(1, [
@@ -233,7 +253,11 @@ class Input {
         this.held.add(name);
       } else if (this.held.delete(name)) this.released.add(name);
       const v = this.vectors.get(name);
-      if (v) v.set(this.direction(b.right, b.left), this.direction(b.up, b.down)).clampLength(0, 1);
+      if (v) {
+        v.set(this.direction(b.right, b.left), this.direction(b.up, b.down));
+        if (b.pointerRelative) v.add(this.relative);
+        else v.clampLength(0, 1);
+      }
     }
   }
   vector(name: string): Vector2 {
@@ -257,18 +281,55 @@ class Startup {
     return false;
   }
   progress = 0;
+  private readonly holds = new Map<string, number>();
+  private frameworkDone = false;
+  private finishFramework?: () => void;
+  private framework = new Promise<void>((resolve) => {
+    this.finishFramework = resolve;
+  });
   private complete?: () => void;
   private ready = new Promise<void>((resolve) => {
     this.complete = resolve;
   });
+  get phase(): string {
+    return this.progress === 1 ? "ready" : "loading";
+  }
+  whenFrameworkReady(): Promise<void> {
+    return this.framework;
+  }
+  hold(label: string, work: Promise<void>, budgetMs = 45_000): void {
+    if (!label.trim()) throw new Error("TN_STARTUP_HOLD_LABEL_INVALID");
+    if (this.holds.has(label)) throw new Error(`TN_STARTUP_HOLD_DUPLICATE ${label}`);
+    if (this.progress === 1) throw new Error(`TN_STARTUP_HOLD_TOO_LATE ${label}`);
+    if (!(budgetMs > 0 && Number.isFinite(budgetMs))) throw new Error("TN_STARTUP_HOLD_BUDGET");
+    this.holds.set(label, playerClock() + budgetMs / 1000);
+    const release = (): void => {
+      this.holds.delete(label);
+      this.checkReady();
+    };
+    void work.then(release, release);
+  }
+  private checkReady(): void {
+    if (!this.frameworkDone || this.holds.size || this.progress === 1) return;
+    this.progress = 1;
+    this.complete?.();
+  }
   whenReady(): Promise<void> {
     return this.ready;
   }
   presented(): void {
     this.compileSettled = true;
     if (this.progress === 1) return;
-    this.progress = 1;
-    this.complete?.();
+    if (!this.frameworkDone) {
+      this.frameworkDone = true;
+      this.finishFramework?.();
+    }
+    for (const [label, deadline] of this.holds) {
+      if (playerClock() < deadline) continue;
+      console.warn(`TN_STARTUP_HOLD_EXPIRED ${label}`);
+      this.holds.delete(label);
+    }
+    this.checkReady();
   }
 }
 
@@ -291,8 +352,12 @@ export class ICtx {
   scene = new World();
   camera: Camera = new PerspectiveCamera(60, 1, 0.1, 100);
   time = 0;
+  fps = 0;
   tick(): void {
+    const previous = this.time;
     this.time = playerClock();
+    if (previous > 0 && this.time > previous)
+      this.fps += (1 / (this.time - previous) - this.fps) * 0.1;
     this.input.tick();
   }
   next = "";
@@ -311,6 +376,7 @@ export class Scene {
   }
   exit(_ctx: ICtx): void {}
   update(_ctx: ICtx, _dt: number): void {}
+  render(_ctx: ICtx): void {}
 }
 export function playtest(event: string): void {
   console.log(`event ${event}`);

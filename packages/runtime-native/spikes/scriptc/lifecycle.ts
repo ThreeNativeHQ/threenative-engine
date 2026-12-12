@@ -73,6 +73,7 @@ export async function runGame(
       game.physics?.update(dt);
       phase.run(dt);
     }
+    active.render(ctx);
     game.finishFrame?.();
     ctx.scene.updateMatrixWorld();
     tslUpdateReferences(ctx.camera, ctx.scene, frame);
@@ -89,7 +90,10 @@ export async function runGame(
     if (!presented) throw new Error("TN_PLAYER_PRESENT");
     ctx.startup.presented();
     // Run startup callbacks while the first scene and its physics world are still live.
-    if (frame === 1) await ctx.startup.whenReady();
+    if (frame === 1) {
+      await ctx.startup.whenFrameworkReady();
+      if (ctx.startup.phase === "ready") await ctx.startup.whenReady();
+    }
     if (presented === 2) {
       if (frame === frames) console.log(`frame ${frame} presented`);
     } else console.log(`frame ${frame} pixels ${pixels}`);

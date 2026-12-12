@@ -8,12 +8,16 @@ struct Voice {
     uint32_t bus;
     std::unique_ptr<GainNode> gain;
     std::unique_ptr<AudioBufferSourceNode> source;
+    std::unique_ptr<BiquadFilterNode> filter;
+    double rate;
+    bool paused;
 };
 struct Mixer {
     AudioContext context;
     uint32_t next = 0;
     std::unordered_map<uint32_t, std::shared_ptr<AudioBuffer>> buffers;
     std::unordered_map<uint32_t, std::unique_ptr<GainNode>> buses;
+    std::unordered_map<uint32_t, std::unique_ptr<DynamicsCompressorNode>> compressors;
     std::unordered_map<uint32_t, Voice> voices;
     ~Mixer() { context.close(); }
 
@@ -44,6 +48,17 @@ extern "C" uint32_t playerAudioBus() {
     m.buses.emplace(++m.next, std::move(gain));
     return m.next;
 }
+extern "C" void playerAudioCompress(uint32_t bus, double threshold, double knee, double ratio, double attack, double release) {
+    auto& m = mixer();
+    auto compressor = m.context.createDynamicsCompressor();
+    compressor->threshold().setValue(threshold);
+    compressor->knee().setValue(knee);
+    compressor->ratio().setValue(ratio);
+    compressor->attack().setValue(attack);
+    compressor->release().setValue(release);
+    compressor->connect(m.buses.at(bus).get());
+    m.compressors.emplace(bus, std::move(compressor));
+}
 extern "C" uint32_t playerAudioDecode(const uint8_t* bytes, size_t size) {
     auto& m = mixer();
     auto buffer = decodeAudioFile(bytes, size, m.context.sampleRate());
@@ -51,29 +66,61 @@ extern "C" uint32_t playerAudioDecode(const uint8_t* bytes, size_t size) {
     m.buffers.emplace(++m.next, std::move(buffer));
     return m.next;
 }
-extern "C" uint32_t playerAudioPlay(uint32_t bus, uint32_t buffer, bool loop, double volume, double rate) {
+extern "C" uint32_t playerAudioPlay(uint32_t bus, uint32_t buffer, bool loop, double volume, double rate, double lowpass, bool paused) {
     auto& m = mixer();
     if (!m.buses.contains(bus) || !m.buffers.contains(buffer)) return 0;
     m.collect();
-    Voice v{bus, m.context.createGain(), m.context.createBufferSource()};
+    Voice v{bus, m.context.createGain(), m.context.createBufferSource(), nullptr, rate, paused};
     v.gain->gain().setValue(volume);
-    v.gain->connect(m.buses.at(bus).get());
-    v.source->connect(v.gain.get());
+    if (m.compressors.contains(bus)) v.gain->connect(m.compressors.at(bus).get());
+    else v.gain->connect(m.buses.at(bus).get());
+    if (lowpass > 0 && lowpass < 20000) {
+        v.filter = m.context.createBiquadFilter();
+        v.filter->frequency().setValue(lowpass);
+        v.filter->connect(v.gain.get());
+        v.source->connect(v.filter.get());
+    } else v.source->connect(v.gain.get());
     v.source->setLoop(loop);
     v.source->setBuffer(m.buffers.at(buffer));
-    v.source->setPlaybackRate(rate);
+    v.source->setPlaybackRate(paused ? 0 : rate);
     v.source->start();
     m.voices.emplace(++m.next, std::move(v));
     return m.next;
 }
-extern "C" void playerAudioGain(uint32_t voice, double volume) {
+extern "C" void playerAudioGain(uint32_t voice, double volume, double tau) {
     auto& m = mixer();
     if (auto v = m.voices.find(voice); v != m.voices.end())
-        v->second.gain->gain().setTargetAtTime(volume, m.context.currentTime(), 0.01);
+        v->second.gain->gain().setTargetAtTime(volume, m.context.currentTime(), tau);
 }
 extern "C" void playerAudioRate(uint32_t voice, double rate) {
     auto& m = mixer();
-    if (auto v = m.voices.find(voice); v != m.voices.end()) v->second.source->setPlaybackRate(rate);
+    if (auto v = m.voices.find(voice); v != m.voices.end()) {
+        v->second.rate = rate;
+        if (!v->second.paused) v->second.source->setPlaybackRate(rate);
+    }
+}
+extern "C" void playerAudioHold(uint32_t bus, bool paused) {
+    for (auto& [id,v] : mixer().voices) if (v.bus == bus) {
+        v.paused = paused;
+        v.source->setPlaybackRate(paused ? 0 : v.rate);
+    }
+}
+extern "C" uint32_t playerAudioCount(uint32_t bus, uint32_t voice) {
+    auto& m = mixer();
+    m.collect();
+    uint32_t count = 0;
+    for (auto& [id,v] : m.voices)
+        if (v.bus == bus && (!voice || (voice == id && !v.paused))) ++count;
+    return count;
+}
+extern "C" bool playerAudioStop(uint32_t bus, uint32_t voice) {
+    auto& m = mixer();
+    if (!voice) { m.collect(bus); return true; }
+    auto v = m.voices.find(voice);
+    if (v == m.voices.end() || v->second.bus != bus) return false;
+    m.context.unregisterSource(v->second.source.get());
+    m.voices.erase(v);
+    return true;
 }
 extern "C" void playerAudioLevel(uint32_t bus, double volume, double fade) {
     auto& m = mixer();
@@ -87,6 +134,7 @@ extern "C" void playerAudioLevel(uint32_t bus, double volume, double fade) {
 extern "C" void playerAudioDispose(uint32_t bus) {
     auto& m = mixer();
     m.collect(bus);
+    m.compressors.erase(bus);
     m.buses.erase(bus);
 }
 extern "C" void playerAudioPaused(bool paused) {
@@ -98,5 +146,6 @@ extern "C" void playerAudioClose() {
     m.context.close();
     m.voices.clear();
     m.buffers.clear();
+    m.compressors.clear();
     m.buses.clear();
 }

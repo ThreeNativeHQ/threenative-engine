@@ -1,15 +1,31 @@
 // Linux diagnostic package. The native CSS host gets only the active styles,
 // while the authored HUD and game share the Scriptw executable.
 import {execFileSync} from "node:child_process";
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {tsImport} from "tsx/esm/api";
 
+function linkEntries(source, destination) {
+  for (const name of readdirSync(source)) {
+    if (!name.startsWith(".")) symlinkSync(join(source,name),join(destination,name));
+  }
+}
+
 export async function packageHud(sourceGame) {
   const root=resolve(sourceGame,"../..");
   const {loadConfig}=await tsImport("../../../create-threenative/src/config.ts",import.meta.url);
-  const config=await loadConfig(root);
+  // loadConfig generates an ESM file beside the config. Keep the original
+  // scaffold read-only while preserving its relative imports.
+  const mirror=mkdtempSync(join(tmpdir(),"tn-scriptw-config-"));
+  let config;
+  try {
+    linkEntries(root,mirror);
+    config=await loadConfig(mirror);
+  } finally {
+    rmSync(mirror,{recursive:true,force:true});
+  }
   if(config.ui.renderer==="native"){
     // A configured native game can still have a separate UI. Do not omit it.
     if(existsSync(join(root,"src/ui"))) throw new Error("TN_HUD_UNSUPPORTED separate native UI");
@@ -28,7 +44,13 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       const {buildUi,extractUiStylesheets}=await tsImport("../../../create-threenative/src/build.ts",import.meta.url);
       for(const path of ["src","index.html","vite.config.ts","tailwind.config.ts","package.json"])
         cpSync(join(root,path),join(work,path),{recursive:true});
-      symlinkSync(join(root,"node_modules"),join(work,"node_modules"),"dir");
+      // This workspace example installs the kits' UI and Vite dependencies.
+      // Keep Vite's .vite-temp in scratch even for installed projects.
+      const installed=join(root,"node_modules");
+      const workspace=fileURLToPath(new URL("../../../../examples/abyss-framework/node_modules",import.meta.url));
+      const modules=join(work,"node_modules");
+      mkdirSync(modules);
+      linkEntries(existsSync(installed) ? installed : workspace,modules);
       const sheet=join(work,"src/style.css");
       // Game and renderer comments can contain Tailwind tokens such as 'table'.
       const style=readFileSync(sheet,"utf8")

@@ -144,11 +144,13 @@ export function rigSource(source) {
  }
  dispose():void{this.mixer.stopAllAction();this.mixer.uncacheRoot(this.root);}
  }
+ ${source("skeletal-mesh").find(s=>s.name?.text==="mapSizeToClone").getText()}
  export class SkeletalMesh3D extends AnimationPlayer {
- constructor(options:{source:Object3D;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean}) {
+ constructor(options:{source:Object3D;size?:INormaliseToMetresOptions;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean}) {
   const root=new SkeletonUtils().clone(options.source);
   root.readModelChildren();
   super({root,clips:options.clips,requiredClips:options.requiredClips,strideRoot:options.strideRoot,strideSync:options.strideSync});
+  if(options.size!==undefined)normaliseToMetres(root,mapSizeToClone(options.source,root,options.size));
  }
  }
  `;

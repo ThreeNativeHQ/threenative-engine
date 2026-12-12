@@ -1,4 +1,4 @@
-// PRD-976. Compile diagnostics only. The readback player cannot qualify a desktop package.
+// PRD-976. Keep diagnostic builds separate from the inspected windowed packages.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { openSync, closeSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -38,7 +38,15 @@ function hash(root) {
   return digest.digest("hex");
 }
 
-async function compile(dir, entry) {
+export function desktopMode(args) {
+  const [action, target, suite, selection] = args;
+  if (args.length !== 4 || !["--build", "--inspect"].includes(action) ||
+      target !== "desktop" || suite !== "--suite" || selection !== "all")
+    throw new Error("Expected --build or --inspect desktop --suite all");
+  return action === "--inspect" ? "release" : "desktop";
+}
+
+async function compile(dir, entry, release) {
   const log = join(dir, "compile.log");
   const fd = openSync(log, "wx");
   let code;
@@ -50,7 +58,7 @@ async function compile(dir, entry) {
         "--player",
         entry,
         "--canvas",
-        "--compile-only",
+        release ? "--package" : "--compile-only",
       ],
       { stdio: ["ignore", fd, fd], env: { ...process.env, SPIKE_OUT: dir } },
     );
@@ -68,9 +76,16 @@ async function compile(dir, entry) {
         `compiler exit ${code}`,
     );
   }
-  return createHash("sha256")
-    .update(readFileSync(join(dir, "player/bin/game")))
-    .digest("hex");
+  const binary = join(dir, release ? "linux/tn-scriptw-player" : "player/bin/game");
+  const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");
+  if (release) {
+    const launcher = join(dir,"linux/play");
+    const output = readFileSync(log,"utf8").split("\n");
+    if (!(statSync(launcher).mode & 0o111) ||
+        !output.some(line=>line.startsWith("JS_FREE_OK "+binary+" sha256="+digest+" ")))
+      throw new Error("Missing executable launcher or inspection for "+binary);
+  }
+  return digest;
 }
 
 function labRevision(lab) {
@@ -83,7 +98,8 @@ function labRevision(lab) {
   return revision;
 }
 
-export async function buildDesktop(out, src) {
+export async function buildDesktop(out, src, mode="desktop") {
+  const release=mode==="release";
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const primary = dirname(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   const lab = resolve(primary, "../threenative-sandbox/stress-lab");
@@ -97,11 +113,12 @@ export async function buildDesktop(out, src) {
   if (compiler !== "1372cc95b1bf4e4d555b7d060f61cadad8500360" || git(src, "status", "--porcelain"))
     throw new Error("expected clean Scriptw 1372cc9");
   mkdirSync(out, { recursive: true });
-  const suite = join(out, "desktop");
+  const suite = resolve(out,mode);
   mkdirSync(suite);
   console.log(
     JSON.stringify({
       names,
+      mode,
       compiler,
       engine: git(root, "rev-parse", "HEAD"),
       backend: "llvm",
@@ -127,7 +144,8 @@ export async function buildDesktop(out, src) {
         row.entry = createHash("sha256")
           .update(readFileSync(join(target, "src/game.ts")))
           .digest("hex");
-        row.binary = await compile(dir, join(target, "src/game.ts"));
+        row.binary = await compile(dir, join(target, "src/game.ts"),release);
+        if(release) row.resources = hash(join(dir,"linux"));
       } catch (error) {
         row.failure = error.message.split("\n")[0];
         failures++;
@@ -136,6 +154,8 @@ export async function buildDesktop(out, src) {
     }
   }
   await Promise.all([worker(), worker()]);
-  console.log(`Linked ${names.length - failures}/${names.length} diagnostic players`);
+  console.log(release
+    ? `Inspected ${names.length - failures}/${names.length} Linux packages`
+    : `Linked ${names.length - failures}/${names.length} diagnostic players`);
   return failures === 0;
 }

@@ -63,7 +63,7 @@ const MAX_DIMENSION: u32 = 65_535;
 const TAGS: &[&str] = &[
     "div", "section", "aside", "header", "footer", "main", "nav", "article", "h1", "h2", "h3",
     "h4", "h5", "h6", "p", "span", "button", "img", "ul", "ol", "li", "a", "label", "strong",
-    "em", "b", "i", "small",
+    "em", "b", "i", "small", "dl", "dt", "dd", "output", "kbd", "br",
     // A scoreboard, an inventory grid and a stats page are tables, and blitz-dom lays them out
     // (`layout/table.rs`); refusing the tag made a whole Tailwind layout family unmeasurable rather
     // than unsupported. PRD-848 is what proves the layout, so the tag is allowed and the fixtures
@@ -73,6 +73,44 @@ const TAGS: &[&str] = &[
     // `appearance-*`, `field-sizing-*` or `resize-*` utility can apply to. What they *paint* is
     // PRD-851's subject; refusing the tag would make the question unaskable.
     "input", "textarea", "select", "option", "details", "summary",
+];
+
+const VECTOR_TAGS: &[&str] = &[
+    "svg", "g", "text", "path", "circle", "ellipse", "line", "polyline", "polygon", "rect",
+];
+const VECTOR_ATTRS: &[&str] = &[
+    "viewBox",
+    "preserveAspectRatio",
+    "points",
+    "d",
+    "fill",
+    "stroke",
+    "opacity",
+    "width",
+    "height",
+    "x",
+    "x1",
+    "x2",
+    "y",
+    "y1",
+    "y2",
+    "r",
+    "cx",
+    "cy",
+    "rx",
+    "ry",
+    "transform",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-width",
+    "text-anchor",
+    "font-size",
+    "font-weight",
+    "fill-rule",
+    "stroke-opacity",
+    "fill-opacity",
+    "stroke-dasharray",
+    "stroke-dashoffset",
 ];
 
 /// The attribute names an `attr` op may set, besides any `data-*` or `aria-*`. Everything else
@@ -746,23 +784,31 @@ impl CssUi {
             };
             match op {
                 Op::Create { id, tag } => {
-                    if !TAGS.contains(&tag.as_str()) {
+                    if !TAGS.contains(&tag.as_str()) && !VECTOR_TAGS.contains(&tag.as_str()) {
                         return Err(format!("{}: unsupported tag \"{tag}\"", op.name()));
                     }
                     fresh(*id)?;
                     tree.create(*id);
+                    tree.record_vector(*id, tag);
                 }
                 Op::Text { id, .. } => {
                     fresh(*id)?;
                     tree.create(*id);
+                    tree.text.insert(*id);
                 }
-                Op::SetText { id, .. } => need(*id)?,
+                Op::SetText { id, .. } => {
+                    need(*id)?;
+                    if !tree.text.contains(id) {
+                        return Err("setText: expected text node".into());
+                    }
+                }
                 Op::Append { parent, child } => {
                     need(*parent)?;
                     need(*child)?;
                     if parent == child {
                         return Err(format!("append: id {child} is its own parent"));
                     }
+                    tree.validate_vector_child(*parent, *child)?;
                     tree.attach(*parent, *child);
                 }
                 Op::InsertBefore {
@@ -781,6 +827,7 @@ impl CssUi {
                             "insertBefore: id {before} is not a child of id {parent}"
                         ));
                     }
+                    tree.validate_vector_child(*parent, *child)?;
                     tree.attach(*parent, *child);
                 }
                 Op::Remove { id } => {
@@ -792,7 +839,9 @@ impl CssUi {
                 }
                 Op::Attr { id, name, value } => {
                     need(*id)?;
-                    if !is_allowed_attr(name) {
+                    if tree.vector.contains_key(id) {
+                        validate_vector_attr(name, value.as_deref())?;
+                    } else if !is_allowed_attr(name) {
                         return Err(format!("attr: unsupported attribute \"{name}\""));
                     }
                     // An `<img src>` is resolved as the batch applies, so the only moment to name a
@@ -1523,6 +1572,8 @@ impl CssUi {
     fn shadow(&self) -> Shadow {
         let mut tree = Shadow {
             live: self.ids.keys().copied().collect(),
+            vector: HashMap::new(),
+            text: HashSet::new(),
             parent: HashMap::new(),
             children: HashMap::new(),
         };
@@ -1532,6 +1583,11 @@ impl CssUi {
             let Some(dom) = self.doc.get_node(node) else {
                 continue;
             };
+            if let Some(el) = dom.element_data() {
+                tree.record_vector(parent_id, el.name.local.as_ref());
+            } else if dom.text_data().is_some() {
+                tree.text.insert(parent_id);
+            }
             for child in dom.children.iter() {
                 if let Some(&child_id) = self.callers.get(child) {
                     tree.attach(parent_id, child_id);
@@ -1555,11 +1611,42 @@ impl CssUi {
 #[derive(Default)]
 struct Shadow {
     live: HashSet<u32>,
+    vector: HashMap<u32, &'static str>,
+    text: HashSet<u32>,
     parent: HashMap<u32, u32>,
     children: HashMap<u32, Vec<u32>>,
 }
 
 impl Shadow {
+    fn record_vector(&mut self, id: u32, tag: &str) {
+        if let Some(&tag) = VECTOR_TAGS.iter().find(|&&candidate| candidate == tag) {
+            self.vector.insert(id, tag);
+        }
+    }
+
+    fn validate_vector_child(&self, parent: u32, child: u32) -> Result<(), String> {
+        if self.text.contains(&parent) {
+            return Err("inline svg: text cannot contain elements".into());
+        }
+        let mut ancestor = self.parent.get(&parent);
+        while let Some(id) = ancestor {
+            if *id == child {
+                return Err("inline svg: invalid cycle".into());
+            }
+            ancestor = self.parent.get(id);
+        }
+        let legal = match self.vector.get(&parent).copied() {
+            None => matches!(self.vector.get(&child).copied(), None | Some("svg")),
+            Some("svg" | "g") => self.vector.contains_key(&child) && self.vector[&child] != "svg",
+            Some("text") => self.text.contains(&child),
+            Some(_) => false,
+        };
+        if !legal {
+            return Err(format!("inline svg: invalid child {child} of {parent}"));
+        }
+        Ok(())
+    }
+
     fn create(&mut self, id: u32) {
         self.live.insert(id);
     }
@@ -1584,6 +1671,8 @@ impl Shadow {
         let mut stack = vec![id];
         while let Some(node) = stack.pop() {
             self.live.remove(&node);
+            self.vector.remove(&node);
+            self.text.remove(&node);
             self.parent.remove(&node);
             if let Some(kids) = self.children.remove(&node) {
                 stack.extend(kids);
@@ -1614,6 +1703,41 @@ fn tag_name(node: &Node) -> LocalName {
         .downcast_element()
         .map(|el| el.name.local.clone())
         .unwrap_or_default()
+}
+
+// SVG is re-parsed by usvg after layout. Keep its input to static geometry,
+// paint and text. Reject events, external resources and IRI references.
+fn validate_vector_attr(name: &str, value: Option<&str>) -> Result<(), String> {
+    if !VECTOR_ATTRS.contains(&name)
+        && !matches!(name, "id" | "class" | "style" | "role" | "title")
+        && !((name.starts_with("aria-") || name.starts_with("data-"))
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    {
+        return Err(format!("attr: unsupported svg attribute {name}"));
+    }
+    if let Some(value) = value {
+        if matches!(name, "class" | "title" | "id" | "role")
+            || name.starts_with("aria-")
+            || name.starts_with("data-")
+        {
+            return Ok(());
+        }
+        let key: String = value
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if key.contains("url(")
+            || key.contains("javascript:")
+            || key.contains("data:")
+            || key.contains("//")
+            || key.contains("/*")
+            || key.contains(['\\', '@', '<', '>'])
+        {
+            return Err(format!("attr: forbidden svg reference in {name}"));
+        }
+    }
+    Ok(())
 }
 
 fn is_allowed_attr(name: &str) -> bool {
@@ -1663,7 +1787,15 @@ const UA_CSS: &str = "button { box-sizing: border-box; border-width: 2px; border
      font: 400 13.3333px Arial; }";
 
 fn qual(tag: &str) -> QualName {
-    QualName::new(None, ns!(html), LocalName::from(tag))
+    QualName::new(
+        None,
+        if VECTOR_TAGS.contains(&tag) {
+            ns!(svg)
+        } else {
+            ns!(html)
+        },
+        LocalName::from(tag),
+    )
 }
 
 /// Attributes are un-namespaced, unlike the elements they sit on.
@@ -1781,6 +1913,105 @@ mod tests {
     }
 
     #[test]
+    fn inline_svg_rejects_references_before_mutating() {
+        let mut ui = ui();
+        for (name, value) in [
+            ("onload", "x"),
+            ("href", "#x"),
+            ("src", "x"),
+            ("fill", "url(#id)"),
+            ("stroke", "URL(https://example.invalid/)"),
+            ("style", "fill:u/**/rl(#x)"),
+            ("style", r"fill:u\72l(#x)"),
+        ] {
+            let ops = serde_json::json!({"ops":[{"op":"create","id":1,"tag":"svg"},
+                {"op":"attr","id":1,"name":name,"value":value}]});
+            assert!(
+                ui.post(&ops.to_string()).unwrap_err().contains("svg"),
+                "{name}"
+            );
+        }
+        for tag in [
+            "script",
+            "style",
+            "image",
+            "foreignObject",
+            "use",
+            "animate",
+        ] {
+            assert!(ui
+                .post(&format!(r#"{{"ops":[{}]}}"#, make(1, tag)))
+                .is_err());
+        }
+        ui.post(r#"{"ops":[{"op":"create","id":1,"tag":"svg"}]}"#)
+            .unwrap();
+        assert!(ui.post(r#"{"ops":[{"op":"create","id":2,"tag":"img"},{"op":"append","parent":1,"child":2}]}"#).is_err());
+    }
+
+    #[test]
+    fn inline_svg_uses_theme_colours_and_escapes_text() {
+        let mut ui = ui();
+        ui.post(r##"{"ops":[
+            {"op":"sheet","key":"hud","css":":root{--accent:#ff0000} .gauge{fill:none;stroke:#00ff00;stroke-width:4}"},
+            {"op":"create","id":1,"tag":"svg"},
+            {"op":"attr","id":1,"name":"viewBox","value":"0 0 32 32"},
+            {"op":"attr","id":1,"name":"style","value":"display:block;width:32px;height:32px"},
+            {"op":"create","id":2,"tag":"rect"},
+            {"op":"attr","id":2,"name":"width","value":"16"},
+            {"op":"attr","id":2,"name":"height","value":"16"},
+            {"op":"attr","id":2,"name":"fill","value":"var(--accent)"},
+            {"op":"append","parent":1,"child":2},
+            {"op":"create","id":3,"tag":"polyline"},
+            {"op":"attr","id":3,"name":"points","value":"16,8 22,8 32,8"},
+            {"op":"attr","id":3,"name":"class","value":"gauge"},
+            {"op":"append","parent":1,"child":3},
+            {"op":"create","id":4,"tag":"text"},
+            {"op":"text","id":5,"text":"<&</text><image/>"},
+            {"op":"append","parent":4,"child":5},
+            {"op":"append","parent":1,"child":4},
+            {"op":"append","parent":0,"child":1}
+        ]}"##).unwrap();
+        assert!(ui.render());
+        let markup = ui.doc.get_node(ui.ids[&1]).unwrap().outer_html();
+        assert!(!markup.contains("<image"), "{markup}");
+        let pixel = |x: usize| &ui.pixels()[4 * (8 * 480 + x)..4 * (8 * 480 + x) + 4];
+        assert_eq!(pixel(8), [255, 0, 0, 255], "{markup}");
+        assert_eq!(pixel(24), [0, 255, 0, 255], "{markup}");
+    }
+    #[test]
+    fn inline_svg_paints_and_reacts_to_attributes() {
+        let mut ui = ui();
+        ui.post(
+            r##"{"ops":[
+            {"op":"create","id":1,"tag":"svg"},
+            {"op":"attr","id":1,"name":"viewBox","value":"0 0 16 16"},
+            {"op":"attr","id":1,"name":"style","value":"display:block;width:32px;height:32px"},
+            {"op":"create","id":2,"tag":"path"},
+            {"op":"attr","id":2,"name":"d","value":"M0 0H8V16H0Z"},
+            {"op":"attr","id":2,"name":"fill","value":"#ff0000"},
+            {"op":"append","parent":1,"child":2},
+            {"op":"append","parent":0,"child":1}
+        ]}"##,
+        )
+        .unwrap();
+        assert!(ui.render());
+        let pixel =
+            |ui: &CssUi, x: usize| ui.pixels()[4 * (8 * 480 + x)..4 * (8 * 480 + x) + 4].to_vec();
+        assert_eq!(pixel(&ui, 8), [255, 0, 0, 255]);
+        assert_eq!(pixel(&ui, 24), [0, 0, 0, 0]);
+        ui.post(
+            r##"{"ops":[
+            {"op":"attr","id":2,"name":"d","value":"M8 0H16V16H8Z"},
+            {"op":"attr","id":2,"name":"fill","value":"#00ff00"}
+        ]}"##,
+        )
+        .unwrap();
+        assert!(ui.render());
+        assert_eq!(pixel(&ui, 8), [0, 0, 0, 0]);
+        assert_eq!(pixel(&ui, 24), [0, 255, 0, 255]);
+    }
+
+    #[test]
     fn frames_of_another_type_are_not_for_this_engine() {
         let mut ui = ui();
         assert!(ui.render(), "first paint");
@@ -1801,6 +2032,29 @@ mod tests {
             .post(r#"{"ops":[{"op":"teleport","id":1}]}"#)
             .expect_err("unknown op");
         assert!(err.contains("teleport"), "{err}");
+    }
+
+    #[test]
+    fn layouts_for_hud_labels_and_line_breaks() {
+        let mut ui = ui();
+        let mut ops = Vec::new();
+        for (id, tag, parent) in [
+            (1, "dl", BODY_ID), (2, "dt", 1), (3, "dd", 1),
+            (4, "output", 3), (5, "kbd", 4), (6, "br", 4), (7, "kbd", 4),
+        ] {
+            ops.push(make(id, tag));
+            ops.push(format!(r#"{{"op":"append","parent":{parent},"child":{id}}}"#));
+        }
+        for id in [2, 5, 7] {
+            let child = id + 10;
+            ops.push(format!(r#"{{"op":"text","id":{child},"text":"Jump"}}"#));
+            ops.push(format!(r#"{{"op":"append","parent":{id},"child":{child}}}"#));
+        }
+        ui.post(&format!(r#"{{"ops":[{}]}}"#, ops.join(","))).unwrap();
+        assert!(ui.render());
+        let first = ui.node_box(5).unwrap();
+        let second = ui.node_box(7).unwrap();
+        assert!(first[2] > 0. && second[1] > first[1], "{first:?} {second:?}");
     }
 
     #[test]

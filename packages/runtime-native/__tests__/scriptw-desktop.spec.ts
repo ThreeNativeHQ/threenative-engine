@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -7,9 +15,18 @@ import { createProject, discoverTemplateNames } from "../../create-threenative/s
 // @ts-expect-error The spike generator has no declarations.
 import { stageMeshTraversal } from "../spikes/scriptc/catalog.mjs";
 // @ts-expect-error The spike generator has no declarations.
-import { desktopCases } from "../spikes/scriptc/desktop.mjs";
+import { desktopCases, desktopMode } from "../spikes/scriptc/desktop.mjs";
 // @ts-expect-error The spike generator has no declarations.
 import { nativeKit } from "../spikes/scriptc/kit.mjs";
+
+it("separates diagnostic binaries from complete desktop package inspections", () => {
+  const suite = ["desktop", "--suite", "all"];
+  expect(desktopMode(["--build", ...suite])).toBe("desktop");
+  expect(desktopMode(["--inspect", ...suite])).toBe("release");
+  expect(() => desktopMode(["--inspect", "desktop", "--suite", "starter"])).toThrow();
+  expect(() => desktopMode(["--inspect", ...suite, "--compile-only"])).toThrow();
+  expect(() => desktopMode(["--inspect", "web", "--suite", "all"])).toThrow();
+});
 
 it("requires every original kit once, includes new kits and adds the lab", () => {
   const names = discoverTemplateNames();
@@ -147,3 +164,36 @@ it("packages an in-scene HUD without dropping a separate native UI", async () =>
     rmSync(out, { recursive: true, force: true });
   }
 }, 30000);
+
+it.runIf(process.platform === "linux")(
+  "packages native CSS from a fresh scaffold without installing or writing to the game",
+  async () => {
+    // @ts-expect-error The spike generator has no declarations.
+    const { packageHud, packagePlayer } = await import("../spikes/scriptc/package.mjs");
+    const out = mkdtempSync(join(tmpdir(), "tn-native-package-"));
+    try {
+      const target = join(out, "portal-puzzle");
+      await createProject({ target, template: "portal-puzzle", install: false });
+      const entry = join(target, "src/game.ts");
+      const modified = statSync(target).mtimeMs;
+      const style = readFileSync(join(target, "src/style.css"), "utf8");
+      // The package inspector requires a native binary with a symbol table.
+      const binary = join(out, "player");
+      execFileSync("cc", ["-x", "c", "-", "-o", binary], { input: "int main(void) { return 0; }" });
+      await packagePlayer(out, entry, binary, await packageHud(entry));
+      const ui = join(out, "linux/ui");
+      const { stylesheets } = JSON.parse(readFileSync(join(ui, "stylesheets.json"), "utf8"));
+      expect(stylesheets).toHaveLength(1);
+      expect(readFileSync(join(ui, stylesheets[0]), "utf8")).toContain(".text-amber");
+      expect(readdirSync(ui).filter((file) => /\.(?:html|[cm]?js)(?:\.map)?$/u.test(file))).toEqual(
+        [],
+      );
+      expect(existsSync(join(target, "node_modules"))).toBe(false);
+      expect(statSync(target).mtimeMs).toBe(modified);
+      expect(readFileSync(join(target, "src/style.css"), "utf8")).toBe(style);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

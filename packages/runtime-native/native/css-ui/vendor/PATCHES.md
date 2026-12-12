@@ -421,6 +421,17 @@ hunk 3 is ~94, almost all of it `draw_inline_decorations`, and deletes the 40-li
   misses are elsewhere (a `<caption>` is still never laid out — see below — and the table's own bottom
   edge is short); no cell was lost.
 
+### 19. inline SVG text and CSS paints at the usvg boundary
+
+* **Where** — `src/node/node.rs`, in the existing outer HTML serializer.
+* **Why** — usvg parses an isolated document. A class stroke and a CSS variable lost their
+  stylesheet when Blitz serialized an inline vector. A plain text node containing markup
+  could also change that document's structure. Escape text and carry resolved solid paint
+  values from Stylo. Keep paint server URLs out.
+* **Proof** — `inline_svg_uses_theme_colours_and_escapes_text` in the CSS host. The themed
+  rectangle changed from opaque black to red, the stroked line paints green, and escaped
+  text cannot add an image element.
+
 ## `stylo-0.20.0` — 118 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
 
 ### 1. a colour transition to an `oklch()` value interpolated in sRGB

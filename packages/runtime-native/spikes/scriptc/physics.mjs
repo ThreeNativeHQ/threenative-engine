@@ -40,6 +40,8 @@ export function buildPhysics(out) {
     ffi_format: 7,
     functions: [
       fn("physicsCreate", ["f32", "f32", "f32"], "pointer"),
+      fn("physicsImpulse", ["pointer","u32","f32","f32","f32"], "i32","tn_physics_apply_body_impulse"),
+      fn("physicsHeightfield", ["pointer","u32","bytes","u32","u32","f32","f32","f32"],"bool"),
       fn("physicsBody", ["pointer", "u32", "u32", "u32", "bytes", "bytes", "bytes"], "bool"),
       fn(
         "physicsCharacter",
@@ -100,6 +102,7 @@ export function buildPhysics(out) {
         "i32",
         "tn_physics_apply_body_force",
       ),
+      fn("physicsPointForce", ["pointer","u32",...Array(6).fill("f32")], "i32", "tn_physics_apply_body_force_at_point"),
       fn("physicsRemove", ["pointer", "u32"], "bool", "tn_physics_remove_body"),
       fn("physicsAreas", ["pointer", "mutable-bytes"], "i32"),
       fn("physicsDrain", ["pointer", "mutable-bytes"], "i32"),
@@ -142,22 +145,19 @@ export function physicsEntry(out) {
     "syncToPhysics",
     "interpolate",
     "#interpolate",
-    "buoyancy",
-    "applyImpulse",
-    "applyForceAtPoint",
     "position",
   ];
   const bodies = [
     select(
       "CharacterBody3D",
       null,
-      bodySkip.filter((x) => x !== "buoyancy"),
+      bodySkip,
     ),
     select(
       "RigidBody3D",
       null,
-      bodySkip.filter((name) => name !== "syncToPhysics"),
-    ),
+      bodySkip.filter((name) => name !== "syncToPhysics" && name !== "position"),
+    ).replace("return position;","return vectorRecord(position);").replace(" ?? this.#simulation.readBodyTransform?.(this.body.id)?.position","").replace("this.#physics?.resetInterpolation?.(this.#object);",""),
     select("VehicleBody3D", null, ["#readState", "#setInput", "object"])
       .replace(
         /const simulation = requirePhysicsSimulation[\s\S]*?super\(\{/,
@@ -209,11 +209,11 @@ export function physicsEntry(out) {
     )
     .replaceAll("this.#physics?.resetInterpolation?.(this.object);", "")
     .replaceAll("options.shape.bindRaw(registration.rawShape);", "")
-    .replaceAll("this.buoyancy?.dispose();", "")
-    .replaceAll("this.buoyancy = undefined;", "")
     .replaceAll("IPhysicsBodyHandle", "IBody")
     .replaceAll("IPhysicsColliderHandle", "IBody")
     .replaceAll("IPhysicsHandle", "IBody");
+  const collision=source("CollisionShape3D");
+  const primitive=collision.slice(collision.indexOf("geometry.computeBoundingBox();",collision.indexOf("static fromMesh")),collision.indexOf("return CollisionShape3D.box(width, height, depth);")+"return CollisionShape3D.box(width, height, depth);".length);
   const shape = select(
     "CollisionShape3D",
     ["finitePositive", "CollisionShape3D"],
@@ -224,7 +224,12 @@ export function physicsEntry(out) {
     .replace(
       /\}$/,
       `
-     static fromMesh(mesh:Mesh,kind:string):CollisionShape3D{
+     static fromMesh(mesh:Mesh,kind?:string):CollisionShape3D{
+       if(kind===undefined){
+         const geometry=mesh.geometry;
+         const inferred=geometry.type.toLowerCase().includes("sphere")?"sphere":geometry.type.toLowerCase().includes("capsule")?"capsule":"box";
+         ${primitive}
+       }
        if(kind!=="trimesh")throw new Error("TN_SCRIPTW_SHAPE "+kind);
        const p=mesh.geometry.getAttribute("position");
        if(p===null)throw new Error("CollisionShape3D.fromMesh requires vertex positions");
@@ -254,6 +259,7 @@ export function physicsEntry(out) {
       "IPhysicsVehicleWheelOptions",
       "IPhysicsVehicleInput",
       "IPhysicsVehicleState",
+      "PHYSICS_CONTACT_STRIDE",
       "PHYSICS_VEHICLE_WHEEL_STRIDE",
       "MAX_PHYSICS_QUERY_RESULTS",
       "PhysicsShapeKind",
@@ -279,6 +285,32 @@ export function physicsEntry(out) {
     ]),
     shape,
     bodies,
+    source("snow").split('from "@threenative/core/world";')[0]+'from "@threenative/core/world";',
+    select("snow")
+      .replaceAll("positive(","snowPositive(")
+      .replace("const binding: ISnowPhysicsBinding =", "const binding =")
+      .replace(/get contacts\(\)[\s\S]*?observe\(\)/, "contacts,supported,surface,surfaceVersion,version,observe()")
+      .replace("refreshSurface();", "refreshSurface(); binding.contacts=contacts; binding.supported=supported; binding.surfaceVersion=surfaceVersion; binding.version=snow.version;")
+      .replaceAll("IPhysicsColliderHandle","IBody")
+      .replace(/const simulation = options.physics.simulation;[\s\S]*?const snow =/, "const simulation=options.physics; const snow =")
+      .replace("setColliderShape(surface,", "simulation.directSpaceState.setColliderShape(surface,")
+      .replaceAll("readContacts(surface,", "simulation.directSpaceState.readContacts(surface.id,")
+      .replace("readBodyTransform(entry.", "simulation.readBodyTransform(entry.")
+      .replace(/const registration = simulation.createBody\(\{[\s\S]*?const surfaceBody = registration.body;/,
+        `const registration = new RigidBody3D({
+           physics:simulation,type:"fixed",entity:"threenative.snow.surface",
+           position:{x:field.origin.x,y:0,z:field.origin.z},
+           collisionLayer:options.collisionLayer,collisionMask:options.collisionMask,
+           shape:CollisionShape3D.heightfield(field.rows,field.columns,colliderHeights,{x:field.width,y:1,z:field.depth})
+         });
+         const surface = registration.collider;`)
+      .replace("simulation.removeBody(surfaceBody.id)", "registration.dispose()"),
+    select("Buoyancy3D")
+      .replace("readonly [number, number, number]", "[number, number, number]")
+      .replace('"x" in value', "!Array.isArray(value)")
+      .replace(" || physics.addBuoyancy === undefined","")
+      .replace("this.#physics.removeBuoyancy?.(this)", "this.#physics.removeBuoyancy(this)")
+      .replace("point.force, point.worldPosition","point.force, vectorRecord(point.worldPosition)"),
     // The generated decompose stores its receiver, but a live matrixWorld is read-only.
     select("static-colliders")
       .replace("source: Mesh,", "geometry: BufferGeometry,")

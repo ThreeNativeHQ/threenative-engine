@@ -145,6 +145,23 @@ function stageMesh(source) {
     block = block.replace(slot, `  get ${name}(): ${type} { return this.${shared} as ${type}; }
   set ${name}(value: ${type}) { this.${shared} = value; }`);
   }
+  // Imported primitives may have no material, one material or grouped slots.
+  // Capture all handle IDs before adopting any of them (adoption reads type).
+  const id=slots[1].match(/get\(this.handle, (\d+)\)/)?.[1];
+  if(!id)throw new Error("TN_PLAYER_MESH_MATERIAL_SLOT");
+  slots.push(`materialSlots():Material[]{
+    const cached=this._material;
+    if(cached!==null)return Array.isArray(cached)?cached:[cached];
+    get(this.handle,${id});
+    const ids=resultObjects();
+    if(!ids.length) ids.push(resultObject());
+    const values:Material[]=[];
+    for(const id of ids){
+      const value=adoptMaterial(id);
+      if(value!==null) values.push(value);
+    }
+    return values;
+  }`);
   return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
 ${slots.join("\n")}
 }
@@ -170,9 +187,11 @@ export function stageMeshTraversal(gen) {
 
 // scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
 // and expose the record and material-array overloads on the generated consumer.
-export function finishCatalog(gen) {
+export function stageKitMeshes(gen) {
   // Validate the public Three API first. Only generated bindings expose MeshBase.
   stageMeshTraversal(gen);
+  const extras = join(gen,"../extras.ts");
+  if (existsSync(extras)) writeFileSync(extras,readFileSync(extras,"utf8").replace("import {Mesh,MeshStandardMaterial","import {MeshBase as Mesh,MeshStandardMaterial").replace("object.material;","object.meshMaterial;"));
   const pose = join(gen, "../pose.ts");
   if (existsSync(pose)) {
     writeFileSync(pose, readFileSync(pose, "utf8")
@@ -199,6 +218,24 @@ export function finishCatalog(gen) {
         .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));
     }
   }
+  const surface = join(gen, "../kit/src/render/surface.ts");
+  if(existsSync(surface)){
+    const code=readFileSync(surface,"utf8");
+    if(code.includes("function untexturedSurfaces(")) writeFileSync(surface,
+      'import { MeshBase } from "three";\n'+code
+      .replace("object instanceof Mesh","object instanceof MeshBase")
+      .replace("[object.material]","object.materialSlots()"));
+  }
+  const rig = join(gen, "../kit/src/entities/Player.ts");
+  if (existsSync(rig)) {
+    const code = readFileSync(rig,"utf8");
+    if (code.includes("function skinnedMeshOf(")) writeFileSync(rig,code
+      .replace("type Mesh,", "MeshBase as Mesh,")
+      .replace("(object as Mesh).isMesh === true) found = object as Mesh;", "object instanceof Mesh) found = object;"));
+  }
+}
+export function finishCatalog(gen) {
+  stageKitMeshes(gen);
   const path = join(gen, "bindings.ts");
   let source = readFileSync(path, "utf8");
   function section(start, stop, edit) {
@@ -210,6 +247,21 @@ export function finishCatalog(gen) {
     if (before === after) throw new Error(`Unexpected scriptw binding ${start}`);
     source = source.slice(0, i) + after + source.slice(j);
   }
+  // GLBs arrive as native handles without an existing TS wrapper. A base
+  // Material would hide the actual colour and texture and fail checked casts.
+  const typeId=source.match(/export class Material extends [\s\S]*?get type\(\): string \{ get\(this.handle, (\d+)\);/)?.[1];
+  if(!typeId)throw new Error("TN_PLAYER_MATERIAL_TYPE");
+  section("function adoptMaterial(", "\n}", block=>block.replace(
+    "if (known === undefined) return new Material(handleOf(id));",
+    `if (known === undefined) {
+      const handle=handleOf(id);
+      get(handle,${typeId});
+      const type=resultText();
+      if(type==="MeshStandardMaterial")return new MeshStandardMaterial(undefined,handle);
+      if(type==="MeshPhysicalMaterial")return new MeshPhysicalMaterial(undefined,handle);
+      if(type==="MeshBasicMaterial")return new MeshBasicMaterial(undefined,handle);
+      return new Material(handle);
+    }`));
   // The pinned generator only lends required point arrays. Preserve omitted vs empty
   // profiles so the engine can select its own defaults (notably LatheGeometry).
   for (const name of ["Path", "Shape", "SplineCurve", "LatheGeometry", "CatmullRomCurve3"]) {

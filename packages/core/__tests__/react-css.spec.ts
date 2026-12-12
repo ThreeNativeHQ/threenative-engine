@@ -89,6 +89,52 @@ function inventory(onUse: () => void): ReactNode {
 }
 
 describe("createCssUiRoot", () => {
+  it("mounts definition lists, output and keyboard hints with line breaks", () => {
+    const fake = fakeScope();
+    const root = createCssUiRoot({ scope: fake.scope });
+    root.render(
+      createElement(
+        "dl",
+        null,
+        createElement("dt", null, "Jump"),
+        createElement(
+          "dd",
+          null,
+          createElement("output", null, createElement("kbd", null, "Space"), createElement("br")),
+        ),
+      ),
+    );
+    const ops = opsOf(fake.frames[0]);
+    for (const tag of ["dl", "dt", "dd", "output", "kbd", "br"])
+      expect(idOf(ops, tag)).toBeGreaterThan(0);
+    root.dispose();
+  });
+  it("keeps SVG geometry case and diffs React paint attributes", () => {
+    const fake = fakeScope();
+    const root = createCssUiRoot({ scope: fake.scope });
+    const icon = (width: number) =>
+      createElement(
+        "svg",
+        { viewBox: "0 0 24 24" },
+        createElement("path", { d: "M0 0L8 8", strokeLinecap: "round", strokeWidth: width }),
+      );
+    root.render(icon(2));
+    const ops = opsOf(fake.frames[0]);
+    const path = idOf(ops, "path");
+    expect(ops).toContainEqual({
+      op: "attr",
+      id: idOf(ops, "svg"),
+      name: "viewBox",
+      value: "0 0 24 24",
+    });
+    expect(ops).toContainEqual({ op: "attr", id: path, name: "stroke-linecap", value: "round" });
+    root.render(icon(3));
+    expect(opsOf(fake.frames[1])).toEqual([
+      { op: "attr", id: path, name: "stroke-width", value: "3" },
+    ]);
+    root.dispose();
+  });
+
   it("mounts a HUD as one frame that makes every node before it wires them", () => {
     const fake = fakeScope();
     const root = createCssUiRoot({ scope: fake.scope });

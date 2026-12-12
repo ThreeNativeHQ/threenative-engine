@@ -73,6 +73,17 @@ const shade = Fn(() => {
   Loop(2, ({ i }) => { x.assign(x.mul(float(i))); });
   return x;
 })();
+const tap = Fn(([p, k]) => p.xyx.mul(k));
+const nested = Fn(() => {
+  const s = vec3(0).toVar();
+  Loop({ start: int(-1), end: int(1), condition: "<=" }, { start: int(-1), end: int(1), condition: "<=" }, ({ i, j }) => {
+    const q = tap(vec2(float(i), float(j)), 2);
+    If(q.x.greaterThan(0), () => { s.addAssign(q.yzx); })
+    .ElseIf(q.y.notEqual(0), () => { s.addAssign(q.zyx); })
+    .Else(() => { s.addAssign(q.xxx); });
+  });
+  return vec4(s, 1);
+})();
 const d = dot(normalize(positionWorld.sub(cameraPosition)), normalView);
 const ramp = smoothstep(0, 1, min(max(d, shade), 1));
 const light = mix(materialColor, vec3(1), select(clock.greaterThan(0), ramp, float(0)));
@@ -125,6 +136,7 @@ const kernel = Fn(() => {
 
 `;
 const roots = [
+  "nested",
   "table",
   "cells",
   "projected",

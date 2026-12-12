@@ -71,7 +71,8 @@ import { qualityPreset as shooter, materialLightingEnabled } from "${templates}/
 import { qualityPreset as collectathon } from "${templates}/collectathon/src/render/quality.js";
 import { PathFollow3D, type IPathFollow3DSample, CameraShake, mergeByMaterial, InstancedBatch, defineGame, Scene, type SceneFrame, afterPhysics, type ICtx, isMobile, isTouchscreenAvailable, getPlatform, type IThreeNativeConfig, type QualityTier, type IExposureSettings, type IWorldEnvironmentOptions, qualityTiers, qualityPreset, exposureSettings } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { rapier, Area3D, VehicleBody3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
+import { Heightfield, SnowField } from "@threenative/core/world";
+import { rapier, attachSnowPhysics, Buoyancy3D, Area3D, VehicleBody3D, CharacterBody3D, RigidBody3D, CollisionShape3D, buildStaticColliders } from "@threenative/physics";
 import { captureEnvironmentSnapshot, environmentSnapshotCurrent, measureEnvironment, reportEnvironmentContribution, sampleEnvironment } from "@threenative/core/render/environment";
 import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
 import { BufferAttribute, Matrix4, SphereGeometry, PerspectiveCamera, Color, DataTexture, EquirectangularReflectionMapping, FloatType, RGBAFormat, BoxGeometry, Mesh, MeshBasicMaterial, Group, Vector3 } from "three";
@@ -205,7 +206,38 @@ class Boot extends Scene {
   physics.update(1/60);
   const ground=world.directSpaceState.intersectRay({from:new Vector3(20,8,0),to:{x:20,y:0,z:0},collisionMask:1});
   if(!ground||Math.abs(ground.distance-5)>0.001||pushed.linearVelocity.x<=0)throw new Error("heightfield or applied force");
+  const lift=new Buoyancy3D({body:pushed,volume:1,density:4,hullPoints:[{position:[0,0,0]}],
+    surface:{sample:(_x:number,_z:number,_time:number)=>({height:9})}});
+  const before=pushed.linearVelocity.y;
+  physics.update(1/60);
+  if(!(pushed.linearVelocity.y>before))throw new Error("missing buoyancy");
+  lift.dispose();
+  const free=pushed.linearVelocity.y;
+  physics.update(1/60);
+  if(!(pushed.linearVelocity.y<free))throw new Error("stale buoyancy");
   pushed.dispose();field.dispose();
+  const snow = new SnowField({depth:0.3,field:Heightfield.fromSampler({
+    rows:21,columns:21,depth:2,width:2,origin:{x:20,z:0},sampleHeight:()=>0,
+  })});
+  const surface = attachSnowPhysics({snow,physics:world,colliderTolerance:0,loadScale:50});
+  ball.position.set(20,0.64,0);
+  const dropped=new RigidBody3D({physics:world,object:ball,shape:CollisionShape3D.sphere(0.25),mass:5});
+  surface.add(dropped);
+  dropped.applyImpulse({x:0,y:-12,z:0});
+  let pressed=false;
+  for(let i=0;i<18;i++){
+    physics.update(1/60);
+    surface.step(1/60);
+    if(surface.loadOf(dropped)>0)pressed=true;
+  }
+  const pose=world.simulation.readBodyTransform(dropped.body.id);
+  const snapshot=surface.observe();
+  if(!pressed || !pose || pose.position.y!==ball.position.y || !(snow.heightAt(20,0)<0.299) ||
+    snapshot.colliderError!==0 || snapshot.colliderVersion!==snow.version)throw new Error("snow collider mismatch");
+  dropped.dispose();
+  surface.dispose();
+  const ray=world.directSpaceState.intersectRay({from:new Vector3(20,1,0),to:{x:20,y:-1,z:0}});
+  if(ray)throw new Error("snow collision after disposal");
   playtest("physics");
   afterPhysics(ctx,()=>{throw new Error("callback survived scene exit");});
   ctx.goto("route");
@@ -456,6 +488,19 @@ import {createLoadingScreen} from "../render/loading.js";
 import game from "../game.js";
 import type {GameState} from "../state.js";
 export type GameCtx=ICtx<GameState,IPhysicsContext>;
+const clock=typeof performance === "undefined" ? Date : performance;
+const born=clock.now();
+function coordinates(v:Vector3|null):number[]|null{return v?.toArray()??null;}
+function groundMove(velocity: { x: number; z: number },x:number,z:number,speed:number,dt:number){
+  velocity.x+=x*speed*dt;
+  velocity.z+=z*speed*dt;
+}
+const position:{value:import("three").Vector3Like}={value:new Vector3(1,2,3)};
+const velocity=new Vector3();
+groundMove(velocity,1,-1,4,0.5);
+const values=coordinates(velocity);
+if(!(clock.now()>=born&&born>0) || position.value.z!==3 || coordinates(null)!==null ||
+   !values || values[0]!==2 || values[2]!==-2)throw new Error("native vector layout or clock");
 let disposals=0;
 class Tracker {dispose():void{disposals++;}}
 export class Play extends Scene<GameState,IPhysicsContext> {
@@ -464,7 +509,19 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   jumps:0,paused:false,peakRise:0,playerX:-5,grounded:false,respawns:0,stars:0,time:0,toast:"",topSpeed:0,uiReady:false
  };
  private finishLoading:(()=>void)|undefined;
- override exit(ctx:GameCtx):void{this.finishLoading?.();this.finishLoading=undefined;super.exit(ctx);}
+ private disposeMeter:(()=>void)|undefined;
+ override exit(ctx:GameCtx):void{
+  // Direct output includes one fullscreen triangle. The metered world renders
+  // two boxes into its own target before any resolve or canvas draw.
+  const totals=ctx.renderer.raw.info.render;
+  const split=ctx.renderer.info.engine.frameSplit;
+  if(totals.drawCalls!==2 || totals.calls!==totals.drawCalls ||
+     totals.triangles!==(this.disposeMeter?24:13) || split.mainDraws!==totals.drawCalls ||
+     split.mainTriangles!==totals.triangles || split.shadowDraws!==0 || split.shadowTriangles!==0)
+    throw new Error("wrong world draw counters "+totals.drawCalls+" "+totals.triangles);
+  this.disposeMeter?.();
+  this.finishLoading?.();this.finishLoading=undefined;super.exit(ctx);
+ }
  override async load(ctx:GameCtx):Promise<void>{
   if(ctx.sceneLoad.progress!==0 || ctx.startup.progress!==ctx.state.getState().coins)throw new Error("wrong loading progress");
   const pixel=await ctx.assets.texture("pixel.png");
@@ -495,6 +552,17 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const start=({positions}:{positions:StorageBufferNode<"vec3">})=>Fn(()=>{positions.element(instanceIndex).assign(vec3(-1,0,0));})().compute(1);
   const process=({positions}:{positions:StorageBufferNode<"vec3">})=>Fn(()=>{positions.element(instanceIndex).assign(vec3(1,0,0));})().compute(1);
   const emitter=ctx.add(new GPUParticles3D({amount:1,material,start,process}));
+  if(material.map!==null)throw new Error("soft sprite replaced a custom shader");
+  const softMaterial=new SpriteNodeMaterial();
+  const soft=new GPUParticles3D({amount:1,material:softMaterial,start,process});
+  if(!softMaterial.transparent || softMaterial.map?.image.width!==64)throw new Error("missing default soft sprite");
+  const shapedMaterial=new SpriteNodeMaterial();
+  const shaped=new GPUParticles3D({amount:1,material:shapedMaterial,start,process,softSprite:{size:16,hardness:0.5}});
+  if(shapedMaterial.map?.image.width!==16)throw new Error("ignored soft sprite dimensions");
+  soft.detach();
+  shaped.detach();
+  softMaterial.dispose();
+  shapedMaterial.dispose();
   const target=new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
   for(let i=0;i<3;i++){
     if(i===1)emitter.process();
@@ -670,6 +738,12 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(!(Math.abs(resolved[0]-0.36*2**(0.8*Math.exp(-1/60)))<0.002))throw new Error("bad local exposure "+resolved[0]);
   const next=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
   if(!(Math.abs(next[0]-Math.exp(-1/60))<0.001&&Math.abs(next[1]-0.36)<0.001))throw new Error("meter did not adapt "+next[0]+" "+next[1]);
+  const control:import("@threenative/core").AutoExposureNode|undefined=installed.exposure;
+  if(!control)throw new Error("no exposure control");
+  control.setExposureBias(-1);
+  meter.update(ctx.renderer);
+  const darker=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
+  if(!(darker[0]<next[0]-0.025))throw new Error("bias did not move the meter "+darker[0]);
   installed.dispose();
   const post = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,bloomEnabled:true,vignetteAmount:0.4,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
   const chain = ctx.renderer.meter;
@@ -774,10 +848,18 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   if(ctx.viewport.size.width!==128 || ctx.viewport.size.height!==128 || ctx.viewport.safeArea.x!==0 || ctx.viewport.safeArea.y!==0 || ctx.viewport.safeArea.width!==128 || ctx.viewport.safeArea.height!==128 || ctx.input.raw.pointers.size!==0)throw new Error("bad headless viewport");
   const ray={origin:new Vector3(0,0,4),direction:new Vector3(0,0,-1),far:5,targets:box};
   if(ctx.raycast(ray)?.distance!==3.5)throw new Error("wrong ray distance");
+  const hit=ctx.raycast({...ray,targets:[box]});
+  if(!hit||hit.object!==box||hit.point.z!==0.5)throw new Error("lost hit details");
   ray.far=3;
   if(ctx.raycast(ray)!==undefined)throw new Error("miss beyond far");
   ctx.camera.position.z=4;
   if(ctx.physics.numBodies()!==0 || ctx.state.getState().hearts!==3)throw new Error("bad setup");
+  if(initialCoins===1){
+    const other=ctx.add(new Mesh(new BoxGeometry(),new MeshBasicMaterial({color:0xff0000})));
+    other.position.x=0.75;
+    const meter=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,ssrEnabled:false,gtaoEnabled:false,ssgiEnabled:false,bloomEnabled:false});
+    this.disposeMeter=meter.apply(ctx.renderer,ctx.scene,ctx.camera).dispose;
+  }
   return (frame,dt)=>{
    const coins=frame.state.getState().coins;
    cover.update();
@@ -840,12 +922,14 @@ it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
         game,
         `
 import {debugFlag,defineGame,replay} from "@threenative/core";
+import {UI_READY_INTENT} from "@threenative/core/ui-layer";
+if(UI_READY_INTENT!=="tn:ready")throw new Error("UI protocol");
 import {playtest} from "@threenative/core/playtest";
 import {Start, type GameState, actions} from "./scenes/Start.js";
 if(!debugFlag("stress")||!debugFlag("freeCam")||debugFlag("plainShadow")||debugFlag("noLods")||debugFlag("missingFlag976"))throw new Error("native debug flags");
 const game=defineGame<GameState>({
   camera:{projection:"perspective",fov:57,near:0.6,far:95000},
-  input:{...actions,confirm:{keys:["Enter"]},click:{mouseButtons:[0],strictMouseButtons:true},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[replay(),playtest()],
+  input:{...actions,look:{pointerRelative:true,captureOnClick:false},zoom:{scroll:true},confirm:{keys:["Enter"]},click:{mouseButtons:[0],strictMouseButtons:true},pad:{buttons:[0]},padOne:{buttons:[1]}},plugins:[replay(),playtest()],
   scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false
 });
 export default game;
@@ -869,13 +953,13 @@ import {publish,type IProgress} from "../progress.js";
 import type {InputMap} from "@threenative/core";
 import {createBackend} from "@threenative/backend";
 import {mergeGeometries,mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
-import {type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransforms} from "@threenative/core";
+import {WorldEnvironment,alwaysRender,type IRandom,createRandom,markStatic,unmarkStatic,refreshStaticTransforms} from "@threenative/core";
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
 import {AnimationPlayer,SkeletalMesh3D,attachToBone,skeletonBones,GroundSnap,normaliseToMetres,Scene,type ICtx,type IAssetLoader,airDensity,lodPixelScale} from "@threenative/core";
 import * as T from "three";
 import {AdmissionBudget,Heightfield} from "@threenative/core/world";
 import {CastPool,SpellWorld,createFireball} from "@threenative/core/spells";
-import type {WebGPURenderer} from "three/webgpu";
+import {PassNode,type WebGPURenderer} from "three/webgpu";
 function makeBox(lib:typeof T,size:number){return new lib.Mesh(new lib.BoxGeometry(size,size,size),new lib.MeshBasicMaterial());}
 interface IPlanting { trees:Float64Array; }
 async function plant(memo:IAssetLoader["memo"]|undefined, offset:number):Promise<number> {
@@ -892,6 +976,7 @@ export const actions:Record<string,{keys:string[]}>={go:{keys:["KeyG"]}};
 export class Start extends Scene<GameState,undefined>{
  static override readonly initialState:GameState={status:"boot"};
  private started=false;
+ private pressed=false;
  override exit(ctx:ICtx<GameState,undefined>):void{
   if(!this.started)throw new Error("scene exited before startup callbacks");
   super.exit(ctx);
@@ -907,6 +992,7 @@ export class Start extends Scene<GameState,undefined>{
   let bones=0;
   asset.scene.traverse((node)=>{
     if(node instanceof T.SkinnedMesh) {
+      if(node.material.type==="MeshStandardMaterial"&&!(node.material instanceof T.MeshStandardMaterial))throw new Error("lost native GLB material type");
       bones=node.skeleton.bones.length;
       if(node.skeleton.bones[0].parent===null)throw new Error("detached bone");
     }
@@ -1002,7 +1088,22 @@ export class Start extends Scene<GameState,undefined>{
   if(ctx.camera.aspect!==ctx.viewport.size.width/ctx.viewport.size.height)throw new Error("resize");
   if(ctx.camera.fov!==57||ctx.camera.near!==0.6||ctx.camera.far!==95000)throw new Error("camera");
   if(ctx.input.raw.pointer.captured||ctx.renderer.temporalUpscale()||ctx.renderer.surface().resolutionScale!==1)throw new Error("surface");
+  if(ctx.renderer.surface().drawingBufferWidth!==128||ctx.renderer.surface().drawingBufferHeight!==128)throw new Error("surface size");
+  alwaysRender(ctx.scene);
+  if(!ctx.scene.userData.alwaysRender)throw new Error("missing draw marker");
+  alwaysRender(ctx.scene,false);
+  if(ctx.scene.userData.alwaysRender)throw new Error("sticky draw marker");
   const ortho=new T.OrthographicCamera(-1,1,2,-2,0.1,10);
+  const pass=new PassNode(PassNode.COLOR,new T.Scene(),ortho,{depthBuffer:false});
+  pass.setResolutionScale(0.25);
+  const world=new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,bloomEnabled:false,vignetteAmount:0,
+    authoredStageNames:["finish"],authoredStages:()=>[{name:"finish",after:"gradualBackground",build:()=>pass.getTextureNode()}]});
+  const post=world.apply(ctx.renderer,ctx.scene,ctx.camera);
+  if(!post.stages.includes("finish"))throw new Error("missing final graph");
+  ctx.renderer.draw(ctx.scene,ctx.camera,()=>1);
+  if(pass.renderTarget.width!==32||pass.renderTarget.height!==32)throw new Error("offscreen resolution");
+  post.dispose();
+  pass.dispose();
   if(!ortho.isOrthographicCamera||ortho.isPerspectiveCamera||!ctx.camera.isPerspectiveCamera||ctx.camera.isOrthographicCamera)throw new Error("camera type");
   const original=ctx.camera;
   ctx.camera=ortho;
@@ -1067,6 +1168,14 @@ export class Start extends Scene<GameState,undefined>{
   const targets:T.Mesh[]=[];
   for(let i=0;i<12;i++)targets.push(box);
   if(ray.intersectObjects(targets,false).length!==12)throw new Error("mesh ray capacity");
+  if(roadHits[0].object!==box||roadHits[1].object!==distant)throw new Error("ray target");
+  const surface=ctx.viewport.size;
+  ctx.camera.updateMatrixWorld();
+  box.position.set(24/surface.width-1,1-16/surface.height,0).unproject(ctx.camera);
+  ctx.pointer.on(group,"pointerPressed",(event)=>{
+    if(event.object!==box||event.pointerId!==1||event.buttons!==1)throw new Error("pointer target");
+    this.pressed=true;
+  });
   const clip=new T.AnimationClip("test",1,[new T.NumberKeyframeTrack(".x",[0,1],[0,1]),new T.VectorKeyframeTrack(".position",[0],[0,1,2]),new T.QuaternionKeyframeTrack(".quaternion",[0],[0,0,0,1])]);
   const tracks=clip.tracks;
   if(tracks.length!==3||!(tracks[0] instanceof T.NumberKeyframeTrack)||!(tracks[1] instanceof T.VectorKeyframeTrack)||!(tracks[2] instanceof T.QuaternionKeyframeTrack))throw new Error("track types");
@@ -1124,6 +1233,8 @@ export class Start extends Scene<GameState,undefined>{
   if(!ctx.input.justPressed("click")||ctx.input.pressed("pad")||!ctx.input.justPressed("padOne"))throw new Error("button routing");
   if(!ctx.input.raw.pointer.down||ctx.input.raw.pointer.buttons!==1||ctx.input.raw.pointerEdges.get(1)?.[0]?.type!=="down"||ctx.input.raw.pointers.get(1)?.pointerType!=="mouse")throw new Error("mouse down");
   const edge=ctx.input.raw.pointerEdges.get(1)?.[0];
+  if(ctx.input.raw.pointer.captured||ctx.fps!==0||ctx.input.vector("look").x!==7||ctx.input.vector("look").y!==-4||ctx.input.axis("zoom")!==1)throw new Error("uncaptured first sample");
+  if(!this.pressed)throw new Error("missing child press");
   if(edge?.id!==1||edge.buttons!==1||ctx.alpha!==1||ctx.frameTime!==ctx.time*1000)throw new Error("pointer frame");
   ctx.input.captureMouse();
   if(!ctx.input.raw.pointer.captured)throw new Error("mouse capture");
@@ -1142,7 +1253,8 @@ export class Start extends Scene<GameState,undefined>{
         TN_DEBUG_FREE_CAM: "yes",
         TN_DEBUG_PLAIN_SHADOW: "false",
         TN_DEBUG_NO_LODS: "0",
-        TN_PLAYER_KEYS: "KeyG,Enter,Mouse0,Gamepad1,MouseX=12,MouseY=8",
+        TN_PLAYER_KEYS:
+          "KeyG,Enter,Mouse0,Gamepad1,MouseX=12,MouseY=8,MouseDX=7,MouseDY=-4,Scroll=1.2",
       };
       const log = execFileSync(process.execPath, [runner, "--player", game, "--canvas"], {
         encoding: "utf8",
@@ -1176,4 +1288,155 @@ export class Start extends Scene<GameState,undefined>{
     }
   },
   180000,
+);
+
+it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
+  "reads back pinned and wind-driven cloth alongside a water mirror and two ocean cascades",
+  () => {
+    const out = makeTempDirSync("scriptw-cloth-");
+    try {
+      mkdirSync(join(out, "src/scenes"), { recursive: true });
+      const game = join(out, "src/game.ts");
+      writeFileSync(
+        game,
+        `
+import {defineGame} from "@threenative/core";
+import {playtest} from "@threenative/core/playtest";
+import {Start,type GameState} from "./scenes/Start.js";
+const game=defineGame<GameState>({camera:{projection:"perspective",fov:60},input:{go:{keys:["KeyG"]}},plugins:[playtest()],scenes:{start:Start},start:"start",seed:0,step:1/60,autoBatch:false});
+export default game;
+`,
+      );
+      writeFileSync(
+        join(out, "src/scenes/Start.ts"),
+        `
+import {type ICtx,type SceneFrame,Scene, WaterSurface3D, SoftBody3D,SpectralOcean} from "@threenative/core";
+import {PlaneGeometry,Mesh,AmbientLight,MeshBasicMaterial,BoxGeometry} from "three";
+import {MeshStandardNodeMaterial} from "three/webgpu";
+export type GameState={status:string};
+export class Start extends Scene<GameState,undefined>{
+ static override readonly initialState={status:"boot"};
+ override enter(ctx:ICtx<GameState,undefined>):SceneFrame | undefined {
+  ctx.camera.position.set(0,3,4);ctx.camera.lookAt(0,0,0);ctx.add(new AmbientLight(0xffffff,2));
+  const buoy=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:0xff0000}));buoy.position.set(-1,2,0);buoy.layers.enable(2);ctx.add(buoy);
+  let afterFramework=false;
+  let finish=():void=>{};
+  const work=new Promise<void>(resolve=>{finish=resolve;});
+  ctx.startup.hold("sea",work);
+  void ctx.startup.whenFrameworkReady().then(()=>{afterFramework=true;});
+  ctx.beforeRender(()=>{ if(afterFramework)finish(); });
+  const surface=new WaterSurface3D({level:0,maxThickness:50,reflection:{resolutionScale:0.5,layers:4}});
+  surface.setLevel(1);
+  const camera=surface.reflectionCameraFor(ctx.camera);
+  if(!surface.target||surface.target.position.y!==1||!camera||camera.layers.mask!==4)throw new Error("mirror setup");
+  const clothMaterial=new MeshStandardNodeMaterial();
+  clothMaterial.colorNode=surface.reflectionAt();
+  const ocean=ctx.add(new SpectralOcean({resolution:8,cascades:[{patchSize:32},{patchSize:8}],windSpeed:10,windDirection:0.25,gravity:9.81,amplitude:0.001,directionality:2,choppiness:1,smallWaveCutoff:0.1,seed:42,readbackResolution:4,readbackEveryFrames:1}));
+  const fabric=ctx.add(new SoftBody3D(new Mesh(new PlaneGeometry(1,1),clothMaterial),{gravity:[0,0,0],wind:[0,0,12],pinned:[0,1],stiffness:36,damping:1.8,readbackEveryFrames:1}));
+  let steps=0;
+  return ()=>{
+   ocean.advance(steps*0.5);
+   if(++steps===5){
+    if(!afterFramework||ctx.startup.phase!=="ready")throw new Error("startup did not wait");
+    const wave=ocean.sampleHeight(0,0);
+    if(!wave||ocean.steps!==4||!Number.isFinite(wave.height)||Math.abs(wave.height-0.09056)>0.001||Math.abs(wave.verticalVelocity+0.35114)>0.001)throw new Error("ocean sample");
+    const sample=fabric.sample;
+    if(!sample||sample.data.length!==12||sample.data[2]!==0||sample.data[8]<=0||fabric.springCount!==5)throw new Error("cloth sample");
+    console.log("cloth position "+sample.data[8]+" frame "+fabric.steps);
+   }
+  };
+ }
+}
+`,
+      );
+      const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
+      const log = execFileSync(
+        process.execPath,
+        [runner, "--player", game, "--canvas", "--frames", "5"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, SPIKE_OUT: out },
+        },
+      );
+      expect(log).toMatch(/cloth position [\d.]+ frame 4/);
+      expect(log).toContain("frame 5 pixels");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  },
+  180000,
+);
+
+it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
+  "runs custom plugin hooks and scheduled pose changes on a measured skeleton clone",
+  () => {
+    const out = makeTempDirSync("scriptw-hooks-");
+    try {
+      const game = join(out, "src/game.ts");
+      mkdirSync(join(out, "src/scenes"), { recursive: true });
+      writeFileSync(
+        game,
+        `
+import {defineGame,replay,type ICtx,type IGamePluginRuntime} from "@threenative/core";
+import {playtest} from "@threenative/core/playtest";
+import {Start,type GameState} from "./scenes/Start.js";
+const setupPlugin={
+ setup(ctx:ICtx<GameState>,runtime?:IGamePluginRuntime){
+  ctx.state.set({count:42});
+  return runtime?.observations.contribute({capabilities:["fixture"],sample:()=>({})});
+ }
+};
+const observer={update(){console.log("PLUGIN_STEP")},dispose(){console.log("PLUGIN_DISPOSE")}};
+const game=defineGame<GameState>({input:{},plugins:[observer,replay(),setupPlugin,playtest()],scenes:{start:Start},start:"start",seed:42,step:1/60,autoBatch:false});
+export default game;
+`,
+      );
+      writeFileSync(
+        join(out, "src/scenes/Start.ts"),
+        `
+import {clone} from "three/examples/jsm/utils/SkeletonUtils.js";
+import {type ICtx,Scene,measureThreePose,boneContact,SkeletalMesh3D} from "@threenative/core";
+import {Group,Bone,BoxGeometry,Mesh,MeshBasicMaterial} from "three";
+export type GameState={count:number};
+export class Start extends Scene<GameState>{
+ static override readonly initialState:GameState={count:0};
+ override enter(ctx:ICtx<GameState>):void{
+  if(ctx.state.getState().count!==42)throw new Error("plugin setup");
+  const model=new Group();
+  const joint=new Bone();joint.name="joint";joint.position.x=2;
+  const cube=new Mesh(new BoxGeometry(2,2,2),new MeshBasicMaterial({color:0xffffff}));
+  model.add(joint);model.add(cube);
+  const distance=boneContact(model,"joint",cube).distance;
+  const copy=clone(model); if(copy.children.length!==2)throw new Error("skeleton clone");
+  const actor=new SkeletalMesh3D({source:model,size:{axis:"height",metres:3}});
+  const height=measureThreePose(actor.root).bounds?.size[1];
+  if(distance!==1||height!==3)throw new Error("pose "+distance+" height "+height);
+  console.log("POSE_OK");
+  void ctx.tween(actor.root.position,{y:.25},.03);
+  void ctx.tween(actor.root.rotation,{x:.5},.03);
+  ctx.after(.03,()=>{if(actor.root.position.y!==.25||actor.root.rotation.x!==.5)throw new Error("tween timing");console.log("TIMERS_OK")});
+  ctx.add(actor.root);ctx.camera.position.set(0,0,6);
+ }
+}
+`,
+      );
+      const runner = fileURLToPath(new URL("../spikes/scriptc/run.mjs", import.meta.url));
+      const log = execFileSync(
+        process.execPath,
+        [runner, "--player", game, "--canvas", "--frames", "2"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, SPIKE_OUT: out },
+        },
+      );
+      expect(log).toContain("POSE_OK");
+      expect(log).toContain("TIMERS_OK");
+      expect(log.match(/PLUGIN_STEP/g)).toHaveLength(2);
+      expect(log).toContain("PLUGIN_DISPOSE");
+      expect(log).toContain("frame 2 pixels ");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  },
+  240000,
 );

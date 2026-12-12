@@ -17,6 +17,16 @@ declare function physicsTeleport(
   y: number,
   z: number,
 ): boolean;
+declare function physicsPointForce(
+  world: bigint,
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  px: number,
+  py: number,
+  pz: number,
+): number;
 declare function physicsForce(world: bigint, id: number, x: number, y: number, z: number): number;
 declare function physicsVelocity(
   world: bigint,
@@ -214,6 +224,10 @@ export class ScriptwSimulation {
   setBodyTransform(id: number, p: IVector): void {
     if (!this.validId(id) || !physicsTeleport(this.world, id, p.x, p.y, p.z))
       throw new Error("TN_NATIVE_PHYSICS_INVALID: teleport");
+  }
+  applyBodyForceAtPoint(id: number, v: IVector, p: IVector): void {
+    if (!this.validId(id) || physicsPointForce(this.world, id, v.x, v.y, v.z, p.x, p.y, p.z) !== 1)
+      throw new Error("TN_NATIVE_PHYSICS_INVALID: force at point");
   }
   applyBodyForce(id: number, v: IVector): void {
     if (!this.validId(id) || physicsForce(this.world, id, v.x, v.y, v.z) !== 1)

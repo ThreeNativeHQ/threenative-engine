@@ -108,3 +108,13 @@ bool playerCopy(Asset* asset, uint8_t* out, size_t length) {
     free(asset);
     return ok;
 }
+
+double playerNumericOption(const uint8_t* key,size_t length) {
+ const char* name = length==4 && !memcmp(key,"load",4) ? "TN_DEBUG_LOAD" :
+                    length==8 && !memcmp(key,"freezeAt",8) ? "TN_DEBUG_FREEZE_AT" : NULL;
+ const char* s = name ? getenv(name):NULL;
+ if(!s)return NAN;
+ char* end=NULL;
+ double value=strtod(s,&end);
+ return s != end && *end=='\0' && isfinite(value) ? value : INFINITY;
+}
