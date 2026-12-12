@@ -106,7 +106,9 @@ The host probe rejected 18.8 unrelated CPU cores on RTX and a 99°C Iris sample 
 five-second process samples, flags two or more unrelated busy cores, 10% other GPU
 use, competing benchmarks and thermal limits. Intel RC6 residency bounds idle GPU
 activity. The desktop uses NVIDIA process utilization and the Ryzen temperature sensor.
-62 focused tests passed, including quiet timer reset for competing work below load 12. No throughput result qualifies yet.
+62 focused tests passed, including quiet timer reset for competing work below load 12. The original Intel probe read every process descriptor and raised the package
+throttle counter during quiet holds. With `fuser` selecting GPU clients first, four live
+samples took 31–37 ms each and the counter stayed at 4,093,563. No throughput result qualifies yet.
 
 Add `--qualify aa` to both baseline commands above, with unique tags per block.
 Read saved runs without measuring again using

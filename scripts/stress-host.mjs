@@ -1,6 +1,6 @@
 // PRD-977. Linux host observations stay outside the page and the renderer.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const read = (path) => readFileSync(path, "utf8").trim();
@@ -55,11 +55,19 @@ function addClient(clients, path) {
 // Count each DRM client once, even when its descriptor is shared across processes.
 function intelClients(others) {
   const clients = new Map();
-  for (const pid of others.keys()) {
-    const dir = `/proc/${pid}/fdinfo`;
+  // Reading every fdinfo on the laptop itself caused package throttling.
+  const gpuPids = execFileSync("fuser", ["/dev/dri/renderD128", "/dev/dri/card0"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 3000,
+  });
+  for (const pid of new Set(gpuPids.trim().split(/\s+/u))) {
+    if (!others.has(pid)) continue;
+    const dir = `/proc/${pid}/fd`;
     try {
       for (const fd of readdirSync(dir)) {
-        addClient(clients, join(dir, fd));
+        if (readlinkSync(join(dir, fd)).startsWith("/dev/dri/"))
+          addClient(clients, `/proc/${pid}/fdinfo/${fd}`);
       }
     } catch (error) {
       if (!["EACCES", "ENOENT", "ESRCH"].includes(error.code)) throw error;
@@ -76,6 +84,7 @@ function delta(after, before) {
 }
 
 function intel(sample, previous, seconds) {
+  const cpuC = number("/sys/class/thermal/thermal_zone20/temp") / 1000;
   const clients = intelClients(sample.others);
   const reasons = ["thermal", "prochot", "vr_thermalert"].map((key) =>
     number(join(gt, `throttle_reason_${key}`)),
@@ -83,7 +92,7 @@ function intel(sample, previous, seconds) {
   return {
     clients,
     values: {
-      cpuC: number("/sys/class/thermal/thermal_zone20/temp") / 1000,
+      cpuC,
       thermalEvents: number("/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count"),
       gpuThrottled: reasons.some((value) => value !== 0),
       gpuPercent: previous ? delta(clients, previous.clients) / seconds / 1e7 : 0,
