@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import { handleLine, runCli } from "../src/index.js";
 
@@ -71,6 +71,145 @@ describe("threenative-engine-mcp stdio contract", async () => {
     process.env.THREENATIVE_ENGINE_MCP_LOG = "off";
   });
 
+  it("queries saved windows by session, area and name without mutating the capture", async () => {
+    const root = makeTempDirSync("telemetry-");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+    const file = path.join(root, "report.json");
+    const call = async (args: Record<string, unknown>) =>
+      JSON.parse(
+        (await handleLine(
+          frame(1, "tools/call", {
+            name: "engine_query_telemetry",
+            arguments: { capture: "report.json", ...args },
+          }),
+          manifestFile,
+        )) ?? "",
+      );
+    const report = (window: number) => ({
+      schemaVersion: 1,
+      backend: "webgpu",
+      runtime: "web",
+      session: "first",
+      window,
+      frames: 2,
+      durationMs: 30,
+      dropped: 3,
+      gpu: { mean: 1, max: 2, p95: 2, samples: 1 },
+      contentScaled: {
+        byUnit: {
+          count: [
+            {
+              name: "bridge:get Mesh.count",
+              area: "bridge",
+              caller: "test",
+              unit: "count",
+              total: 9,
+            },
+          ],
+        },
+      },
+      findings: [],
+      offenders: [],
+      observations: {
+        sceneCallbacksCalls: {
+          area: "update",
+          caller: "Scene.update",
+          mean: window,
+          p95: window,
+          max: window,
+          samples: 2,
+          unit: "count",
+        },
+      },
+    });
+    const save = (...rows: unknown[]) =>
+      writeFileSync(
+        file,
+        JSON.stringify({
+          observations: {
+            console: rows.map((row) => ({ text: `TN_DEBUG_REPORT:${JSON.stringify(row)}` })),
+          },
+        }),
+      );
+    try {
+      save(report(1), report(2));
+      const before = readFileSync(file, "utf8");
+      const result = await call({
+        name: "sceneCallbacksCalls",
+        area: "update",
+        recent: 2,
+        session: "first",
+      });
+      const data = JSON.parse(result.result.content[0].text);
+      expect(data).toMatchObject({
+        provenance: "captured",
+        capture: "report.json",
+        backend: "webgpu",
+        runtime: "web",
+        session: "first",
+      });
+      expect(data.windows[1]).toMatchObject({
+        dropped: 3,
+        observations: [{ change: 1, unit: "count" }],
+      });
+      const unfiltered = JSON.parse((await call({})).result.content[0].text);
+      expect(unfiltered.windows[0]).toMatchObject({
+        gpu: { basis: "gpu-execution", mean: 1 },
+        totals: [{ name: "bridge:get Mesh.count", total: 9, unit: "count" }],
+      });
+      expect(readFileSync(file, "utf8")).toBe(before);
+      expect(
+        JSON.parse((await call({ name: "noSuchMetric" })).result.content[0].text).windows[0],
+      ).toMatchObject({ availability: "missing", observations: [] });
+      for (const args of [
+        { session: "stale" },
+        { limit: null },
+        { limit: 101 },
+        { limit: 0 },
+        { recent: 9 },
+        { recent: 0.5 },
+        { sql: "select" },
+        { capture: "../escape.json" },
+        { capture: file },
+      ]) {
+        expect((await call(args)).error?.code).toBe(-32000);
+      }
+      save({ ...report(1), truncated: true, observations: {} });
+      expect(JSON.parse((await call({})).result.content[0].text).windows[0].availability).toBe(
+        "incomplete",
+      );
+      for (const bad of [
+        { schemaVersion: 9 },
+        ...[{ unit: "unsupported" }, { samples: 3 }, { mean: 10 }, { p95: 7 }].map((fields) => ({
+          observations: {
+            sceneCallbacksCalls: { ...report(1).observations.sceneCallbacksCalls, ...fields },
+          },
+        })),
+        { observations: { secret: {} } },
+        { durationMs: -1 },
+        { window: 0 },
+        { session: "bad?secret" },
+        { session: "https://user:private@cdn.example/path" },
+        { extra: "x".repeat(256 * 1024) },
+      ]) {
+        save({ ...report(1), ...bad });
+        expect((await call({})).error?.code).toBe(-32000);
+      }
+      save();
+      expect((await call({})).error?.code).toBe(-32000);
+      writeFileSync(file, "invalid");
+      expect((await call({})).error?.code).toBe(-32000);
+      truncateSync(file, 8 * 1024 * 1024 + 1);
+      expect((await call({})).error.message).toContain("8 MiB");
+      if (process.platform !== "win32") {
+        symlinkSync(file, path.join(root, "link.json"));
+        expect((await call({ capture: "link.json" })).error.message).toContain("symlink");
+      }
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
   it("answers initialize with the pinned protocol version and server info", async () => {
     const response = JSON.parse((await handleLine(frame(1, "initialize", {}), manifestFile)) ?? "");
     expect(response.result.instructions).not.toContain("scope");
@@ -110,6 +249,7 @@ describe("threenative-engine-mcp stdio contract", async () => {
       "engine_reference_detail",
       "engine_save_reference",
       "engine_watch_reference",
+      "engine_query_telemetry",
     ]);
     expect(response.result.tools).toEqual(
       expect.arrayContaining([

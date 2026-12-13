@@ -1,5 +1,5 @@
 import { readLaunchFlag } from "../debug.js";
-import type { IFrameBudgetWindow } from "../frame-budget.js";
+import type { IFrameBudgetSummary, IFrameBudgetWindow } from "../frame-budget.js";
 
 export interface IDebugSource {
   readonly area: string;
@@ -14,6 +14,61 @@ interface IDebugHost {
   __tnDebugSources?: Record<string, IDebugSource>;
   /** The web back end's running totals by name, the same bag `createEngineCounterReader` differences. */
   __tnEngineCounters?: () => Readonly<Record<string, number>>;
+}
+
+// Owners may stop in either order. Retain only live slots, and leave external replacements alone.
+const slots = new WeakMap<
+  object,
+  Map<PropertyKey, { original?: PropertyDescriptor; owners: Map<object, unknown> }>
+>();
+export function ownDiagnostic(host: object, key: PropertyKey, value: unknown) {
+  let fields = slots.get(host);
+  if (!fields) {
+    fields = new Map();
+    slots.set(host, fields);
+  }
+  let slot = fields.get(key);
+  if (!slot) {
+    const original = Object.getOwnPropertyDescriptor(host, key);
+    slot = { ...(original ? { original } : {}), owners: new Map() };
+    fields.set(key, slot);
+  }
+  const owner = {};
+  const activate = () => {
+    if (Reflect.get(host, key) === value && slot.owners.has(owner)) return;
+    slot.owners.delete(owner);
+    slot.owners.set(owner, value);
+    Reflect.set(host, key, value);
+  };
+  activate();
+  return {
+    activate,
+    dispose() {
+      if (!slot.owners.delete(owner)) return;
+      if (!slot.owners.size) fields.delete(key);
+      if (Reflect.get(host, key) !== value) return;
+      if (slot.owners.size) Reflect.set(host, key, [...slot.owners.values()].at(-1));
+      else if (slot.original) Object.defineProperty(host, key, slot.original);
+      else Reflect.deleteProperty(host, key);
+    },
+  };
+}
+
+export function startDebugSession() {
+  const record = ownDiagnostic(globalThis, "__tnRecordDebug", countDebug);
+  const costs = ownDiagnostic(globalThis, "__tnEngineCost", Object.create(null));
+  const sources = ownDiagnostic(globalThis, "__tnDebugSources", Object.create(null));
+  return {
+    activate() {
+      costs.activate();
+      sources.activate();
+    },
+    dispose() {
+      record.dispose();
+      costs.dispose();
+      sources.dispose();
+    },
+  };
 }
 
 /** The biggest content-scaled names one report lists; a series for each would never stop growing. */
@@ -38,21 +93,86 @@ export function debugRequested(): boolean {
   return readLaunchFlag({ environment: "TN_DEBUG", global: DEBUG_GLOBAL, query: "tnDebug" });
 }
 
+// Per Game, keyed by the compatibility bag so a stopped Game cannot keep its labels alive.
+const admissions = new WeakMap<object, { stable: number; dynamic: number; dropped: number }>();
+const dynamicLabel =
+  /^(?:bridge:|uniformCallback:|(?:assetDispatch|assetLoad|textureDecode|plugins|beforeUpdate|beforeRender)\.)/u;
+export function fitsLabel(text: string, limit = 256) {
+  if (
+    !text ||
+    text.length > limit ||
+    /\/\/[^/\s]*@/u.test(text) ||
+    Object.hasOwn(Object.prototype, text) ||
+    text === "prototype"
+  )
+    return false;
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    if (point < 32) return false;
+    bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+    if (bytes > limit) return false;
+  }
+  return true;
+}
+export function droppedObservations() {
+  const bag = (globalThis as IDebugHost).__tnEngineCost;
+  return bag ? (admissions.get(bag)?.dropped ?? 0) : 0;
+}
+function admission(bag: Record<string, number>) {
+  let state = admissions.get(bag);
+  if (!state) {
+    state = { stable: 0, dynamic: 0, dropped: 0 };
+    for (const key in bag)
+      if (Object.hasOwn(bag, key)) state[dynamicLabel.test(key) ? "dynamic" : "stable"]++;
+    admissions.set(bag, state);
+  }
+  return state;
+}
+
 /** Debug-only producers call this; the existing engine-cost reader owns the per-frame difference. */
 export function countDebug(
-  name: string,
+  rawName: string,
   value: number,
   area: string,
-  caller: string,
+  rawCaller: string,
   unit = "count",
-): void {
+): boolean {
   if (!Number.isFinite(value) || value < 0)
-    throw new Error(`TN_DEBUG: invalid ${name} observation.`);
+    throw new Error("TN_DEBUG: invalid counter observation.");
   const host = globalThis as IDebugHost;
-  host.__tnEngineCost ??= {};
-  host.__tnDebugSources ??= {};
-  host.__tnEngineCost[name] = (host.__tnEngineCost[name] ?? 0) + value;
-  host.__tnDebugSources[name] ??= { area, caller, unit };
+  host.__tnEngineCost ??= Object.create(null) as Record<string, number>;
+  const bag = host.__tnEngineCost;
+  let name = rawName;
+  if (name.includes("?") || name.includes("#")) {
+    const suffix = /(DispatchMs|WallMs|Calls|Ms)$/u.exec(name)?.[0] ?? "";
+    name = name.split(/[?#]/u, 1)[0] + suffix;
+  }
+  if (Object.hasOwn(bag, name)) {
+    const sum = (bag[name] ?? 0) + value;
+    if (!Number.isFinite(sum)) throw new Error("TN_DEBUG: counter overflow.");
+    bag[name] = sum;
+    return true;
+  }
+  const state = admission(bag);
+  const dynamic = dynamicLabel.test(name);
+  const caller = rawCaller.split(/[?#]/u, 1)[0] ?? "";
+  if (
+    (dynamic ? state.dynamic >= 128 : state.stable >= 384) ||
+    !fitsLabel(name) ||
+    !fitsLabel(caller, 512) ||
+    !fitsLabel(area, 64) ||
+    !fitsLabel(unit, 32)
+  ) {
+    state.dropped++;
+    return false;
+  }
+  state[dynamic ? "dynamic" : "stable"]++;
+  bag[name] = value;
+  host.__tnDebugSources ??= Object.create(null) as Record<string, IDebugSource>;
+  const sources = host.__tnDebugSources;
+  sources[name] = { area, caller, unit };
+  return true;
 }
 
 /** Call only from an installed debug branch; preserves thrown errors and records their cost. */
@@ -79,44 +199,49 @@ export function observeDebugGc(): (() => void) | undefined {
   return () => observer.disconnect();
 }
 
-function sourceOf(name: string): IDebugSource {
+const areas: readonly (readonly [RegExp, string])[] = [
+  [/bridge|children|wrapper|share|scratch|widen|overflow/iu, "bridge"],
+  [/velocity|temporal|history|rejected|clamped/iu, "temporal"],
+  [
+    /heap|memory|live|released|allocated|gc|CreatedBytes|FreedBytes|handleCreates|handleReleases/iu,
+    "memory",
+  ],
+  [/gpu|map|timestamp|gate|submit|completion/iu, "gpu"],
+  [/matrix|travers|transform|hierarchy|walk/iu, "scene"],
+];
+const nativeCallers: readonly (readonly [RegExp, string])[] = [
+  [/^gate/u, "renderer/frame_gate.h:FrameGate::decline"],
+  [/^(pipeline|bindGroups)/u, "renderer/pipeline_cache.cpp"],
+  [/^(buffer|texture|queue|readback)/u, "renderer/gpu_resources.cpp"],
+  [/^handle/u, "foundation/handles.cpp"],
+  [
+    /^(velocity|temporal|timestamp|gpuTimestamp|render|shadow|aux|uniform|attribute)/u,
+    "renderer/renderer.cpp",
+  ],
+  [/^cull/u, "scene/projected_cull.cpp"],
+  [/scene|matrix|hierarchy/iu, "scene/object3d.cpp"],
+];
+function sourceOf(name: string, inferred?: Map<string, IDebugSource>): IDebugSource {
   const source = (globalThis as IDebugHost).__tnDebugSources?.[name];
-  if (source !== undefined)
-    return { ...source, unit: source.unit ?? (name.endsWith("Ms") ? "ms" : "count") };
-  const areas: readonly (readonly [RegExp, string])[] = [
-    [/bridge|children|wrapper|share|scratch|widen|overflow/iu, "bridge"],
-    [/velocity|temporal|history|rejected|clamped/iu, "temporal"],
-    [
-      /heap|memory|live|released|allocated|gc|CreatedBytes|FreedBytes|handleCreates|handleReleases/iu,
-      "memory",
-    ],
-    [/gpu|map|timestamp|gate|submit|completion/iu, "gpu"],
-    [/matrix|travers|transform|hierarchy|walk/iu, "scene"],
-  ];
+  if (source?.unit !== undefined) return source;
+  const unit = name.endsWith("Ms") ? "ms" : "count";
+  if (source !== undefined) return { ...source, unit };
+  const cached = inferred?.get(name);
+  if (cached) return cached;
   const area = areas.find(([pattern]) => pattern.test(name))?.[1] ?? "renderer";
-  const nativeCallers: readonly (readonly [RegExp, string])[] = [
-    [/^gate/u, "renderer/frame_gate.h:FrameGate::decline"],
-    [/^(pipeline|bindGroups)/u, "renderer/pipeline_cache.cpp"],
-    [/^(buffer|texture|queue|readback)/u, "renderer/gpu_resources.cpp"],
-    [/^handle/u, "foundation/handles.cpp"],
-    [
-      /^(velocity|temporal|timestamp|gpuTimestamp|render|shadow|aux|uniform|attribute)/u,
-      "renderer/renderer.cpp",
-    ],
-    [/^cull/u, "scene/projected_cull.cpp"],
-    [/scene|matrix|hierarchy/iu, "scene/object3d.cpp"],
-  ];
   const site = nativeCallers.find(([pattern]) => pattern.test(name))?.[1];
   const async = /queueCallback|queueDelivery/iu.test(name);
-  return {
+  const fallback = {
     area,
     caller: /^gc/u.test(name)
       ? `packages/runtime-native/src/adapters/v8/adapter.cpp (${name})`
       : site === undefined
         ? `engine counter: ${name}`
         : `packages/runtime-native/src/engine/${site} (${name})`,
-    unit: async ? "async-ms" : name.endsWith("Ms") ? "ms" : "count",
+    unit: async ? "async-ms" : unit,
   };
+  if (inferred && inferred.size < 384) inferred.set(name, fallback);
+  return fallback;
 }
 
 function leverOf(area: string): string | undefined {
@@ -136,34 +261,19 @@ function leverOf(area: string): string | undefined {
 }
 
 /** One report from the budget's own completed window; counts remain counts, including unknown cost. */
-export function formatDebugReport(window: IFrameBudgetWindow): string {
+export function formatDebugReport(
+  window: IFrameBudgetWindow,
+  identity?: { session: string; runtime: string; backend: string },
+  inferred?: Map<string, IDebugSource>,
+): string {
   const interval =
     window.presented.samples > 0 && window.presented.mean > 0 ? window.presented.mean : undefined;
   const engine = window.counters?.engine ?? {};
   const durationMs = window.durationMs;
-  const observations = Object.fromEntries(
-    Object.entries(engine).map(([name, series]) => {
-      if (!Number.isFinite(series.mean) || series.mean < 0)
-        throw new Error(`TN_DEBUG: invalid ${name} series.`);
-      const source = sourceOf(name);
-      const rate = source.unit === "count" || source.unit?.endsWith("bytes");
-      return [
-        name,
-        {
-          ...series,
-          ...source,
-          ...(rate
-            ? {
-                perSecond:
-                  durationMs !== undefined && durationMs > 0 && series.samples === window.frames
-                    ? (series.mean * series.samples * 1000) / durationMs
-                    : null,
-              }
-            : {}),
-        },
-      ];
-    }),
-  );
+  const observations: Record<
+    string,
+    IFrameBudgetSummary & IDebugSource & { perSecond?: number | null }
+  > = Object.create(null);
   const offenders: Array<{
     name: string;
     area: string;
@@ -186,8 +296,30 @@ export function formatDebugReport(window: IFrameBudgetWindow): string {
       ...(lever === undefined ? {} : { lever }),
     });
   };
-  for (const [name, series] of Object.entries(engine)) {
-    const source = sourceOf(name);
+  for (const name in engine) {
+    if (!Object.hasOwn(engine, name)) continue;
+    const series = engine[name];
+    if (!series || !Number.isFinite(series.mean) || series.mean < 0)
+      throw new Error(`TN_DEBUG: invalid ${name} series.`);
+    const source = sourceOf(name, inferred);
+    const rate = source.unit === "count" || source.unit?.endsWith("bytes");
+    observations[name] = {
+      max: series.max,
+      mean: series.mean,
+      p50: series.p50,
+      p95: series.p95,
+      p99: series.p99,
+      samples: series.samples,
+      area: source.area,
+      caller: source.caller,
+      unit: source.unit,
+      lever: source.lever,
+      perSecond: !rate
+        ? undefined
+        : durationMs !== undefined && durationMs > 0 && series.samples === window.frames
+          ? (series.mean * series.samples * 1000) / durationMs
+          : null,
+    };
     if (source.unit === "ms" || source.unit === "estimated-ms")
       add(
         name,
@@ -269,17 +401,75 @@ export function formatDebugReport(window: IFrameBudgetWindow): string {
   // One name per asset URL and per bridged property cannot be a series, so the run's own totals are
   // ranked here: a slow decode or a hot crossing is named without a per-frame map growing with them.
   const host = globalThis as IDebugHost;
-  const contentScaled = Object.entries({ ...host.__tnEngineCounters?.(), ...host.__tnEngineCost })
-    .filter(([name, total]) => {
-      if (!isContentScaled(name)) return false;
-      if (!Number.isFinite(total) || total < 0)
+  const backend = host.__tnEngineCounters?.();
+  const totals: [string, number][] = [];
+  for (const bag of backend === host.__tnEngineCost ? [backend] : [backend, host.__tnEngineCost]) {
+    if (!bag) continue;
+    for (const name in bag) {
+      if (
+        !isContentScaled(name) ||
+        !Object.hasOwn(bag, name) ||
+        (bag !== host.__tnEngineCost &&
+          host.__tnEngineCost &&
+          Object.hasOwn(host.__tnEngineCost, name))
+      )
+        continue;
+      const total = bag[name];
+      if (total === undefined || !Number.isFinite(total) || total < 0)
         throw new Error(`TN_DEBUG: invalid ${name} counter.`);
-      return total > 0;
-    })
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, CONTENT_SCALED_LIMIT)
-    .map(([name, total]) => ({ name, total, ...sourceOf(name) }));
-  return `TN_DEBUG_REPORT:${JSON.stringify({ window: window.window, frames: window.frames, durationMs: durationMs ?? null, intervalMs: interval ?? null, offenders, findings, observations, contentScaled: { basis: "run-total", top: contentScaled }, longTasks: window.longTasks, gpu: window.gpu, passes: window.passes })}`;
+      if (total > 0) totals.push([name, total]);
+    }
+  }
+  totals.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const byUnit: Record<string, (IDebugSource & { name: string; total: number })[]> =
+    Object.create(null);
+  for (const [name, total] of totals) {
+    const source = sourceOf(name);
+    const unit = source.unit ?? "count";
+    byUnit[unit] ??= [];
+    const group = byUnit[unit];
+    if (group.length < CONTENT_SCALED_LIMIT) group.push({ name, total, ...source });
+  }
+  const dropped = droppedObservations() + (total("bridgeDroppedObservations") ?? 0);
+  // Keep the legacy flat list, with independent ranks inside each unit.
+  const top = Object.values(byUnit).flat().slice(0, CONTENT_SCALED_LIMIT);
+  const report = {
+    schemaVersion: 1,
+    ...identity,
+    window: window.window,
+    frames: window.frames,
+    durationMs: durationMs ?? null,
+    intervalMs: interval ?? null,
+    offenders,
+    findings,
+    observations,
+    contentScaled: {
+      basis: "run-total",
+      top,
+      byUnit,
+      incomplete: dropped > 0 || window.engineIncomplete === true,
+    },
+    dropped,
+    ...(window.engineIncomplete ? { incomplete: true } : {}),
+    longTasks: window.longTasks,
+    gpu: window.gpu,
+    passes: window.passes,
+  };
+  const line = `TN_DEBUG_REPORT:${JSON.stringify(report)}`;
+  if (line.length <= 65536 || new TextEncoder().encode(line).length <= 256 * 1024) return line;
+  return `TN_DEBUG_REPORT:${JSON.stringify({
+    schemaVersion: 1,
+    ...identity,
+    window: window.window,
+    frames: window.frames,
+    durationMs: durationMs ?? null,
+    observations: {},
+    offenders: [],
+    findings: [],
+    dropped,
+    truncated: true,
+    contentScaled: { basis: "run-total", top: [], incomplete: true },
+  })}`;
 }
 
 /** A single slow named callback exceeds the interval the loop actually observed. Debug-only. */
@@ -288,8 +478,9 @@ export function debugHotCalls(window: IFrameBudgetWindow): string | undefined {
   if (!(interval > 0)) return undefined;
   const calls = Object.entries(window.counters?.engine ?? {})
     .flatMap(([name, series]) => {
+      if (series.p95 <= interval) return [];
       const source = sourceOf(name);
-      return source.area === "update" && source.unit === "ms" && series.p95 > interval
+      return source.area === "update" && source.unit === "ms"
         ? [
             {
               name,

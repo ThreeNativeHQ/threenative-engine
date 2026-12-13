@@ -1,14 +1,25 @@
 import {
+  constants,
   appendFileSync,
+  closeSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   realpathSync,
   statSync,
 } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import {
+  DEBUG_MARKER,
+  WINDOW_LIMIT,
+  queryTelemetry,
+} from "../../core/src/profiling/telemetry-query.js";
 
 import {
   type IReferenceIndex,
@@ -149,6 +160,7 @@ export const ENGINE_MCP_TOOL_NAMES = [
   "engine_reference_detail",
   "engine_save_reference",
   "engine_watch_reference",
+  "engine_query_telemetry",
 ] as const;
 
 const DEFAULT_MANIFEST_FILE = "capabilities.json";
@@ -1317,6 +1329,28 @@ const TOOL_DEFINITIONS: readonly IEngineTool[] = [
       required: ["query"],
     },
   },
+  {
+    name: "engine_query_telemetry",
+    description:
+      "Read completed TN_DEBUG_REPORT windows from a saved playtest report under this project. Only captured measurements are returned. No game is started.",
+    annotations: { destructiveHint: false, readOnlyHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["capture"],
+      properties: {
+        capture: {
+          type: "string",
+          description: "Relative path to a full playtest JSON report (up to 8 MiB)",
+        },
+        session: { type: "string", description: "Session id, defaults to the most recent" },
+        recent: { type: "number", description: "Number of recent windows, 1 to 8" },
+        area: { type: "string", description: "Exact subsystem name" },
+        name: { type: "string", description: "Exact observation name" },
+        limit: { type: "number", description: "Results per window, default 20 and maximum 100" },
+      },
+    },
+  },
 ];
 
 export function toolDefinitions(): readonly IEngineTool[] {
@@ -1505,6 +1539,71 @@ function searchSituation(tool: string, argumentsValue: Record<string, unknown>):
   throw new Error(`${tool} requires a string 'situation' argument with text.${hint}`);
 }
 
+// Check each component before opening. A FIFO must never block the stdio server.
+function readTelemetryCapture(args: Record<string, unknown>) {
+  const { capture, ...selector } = args;
+  if (
+    typeof capture !== "string" ||
+    !capture.endsWith(".json") ||
+    capture.length > 512 ||
+    path.isAbsolute(capture) ||
+    /[?#:\\]/u.test(capture)
+  )
+    throw new Error("Expected a relative playtest capture.json path");
+  const root = realpathSync(process.cwd());
+  let file = root;
+  for (const part of capture.split("/")) {
+    if (!part || part === ".." || part === ".") throw new Error("Invalid capture path");
+    file = path.join(file, part);
+    if (lstatSync(file).isSymbolicLink()) throw new Error("Capture symlinks are unsupported");
+  }
+  const stat = lstatSync(file);
+  const max = 8 * 1024 * 1024;
+  if (!stat.isFile() || stat.size > max || !stat.size)
+    throw new Error("Expected a regular capture file of 1 byte to 8 MiB");
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let report: unknown;
+  try {
+    const opened = fstatSync(fd);
+    if (
+      !opened.isFile() ||
+      opened.dev !== stat.dev ||
+      opened.ino !== stat.ino ||
+      opened.size !== stat.size ||
+      realpathSync(file) !== file
+    )
+      throw new Error("Capture changed during open");
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const n = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (!n) throw new Error("Truncated capture");
+      offset += n;
+    }
+    if (fstatSync(fd).size !== stat.size) throw new Error("Capture changed during read");
+    try {
+      report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
+    } catch {
+      throw new Error("Malformed capture JSON");
+    }
+  } finally {
+    closeSync(fd);
+  }
+  if (
+    !isRecord(report) ||
+    !isRecord(report.observations) ||
+    !Array.isArray(report.observations.console)
+  )
+    throw new Error("Expected a full playtest report with console observations");
+  const lines: string[] = [];
+  for (const row of report.observations.console) {
+    if (!isRecord(row) || typeof row.text !== "string")
+      throw new Error("Malformed console observation");
+    if (row.text.startsWith(DEBUG_MARKER)) lines.push(row.text);
+  }
+  return queryTelemetry(lines.slice(-WINDOW_LIMIT), selector, capture);
+}
+
 async function handleToolCall(
   params: Record<string, unknown>,
   manifestFile: string,
@@ -1514,6 +1613,7 @@ async function handleToolCall(
   // The raw value goes to the validator, never through String(): a numeric or null argument
   // must come back as a tool error the authoring agent can read, not a vacuous empty search
   // that looks like the engine having no such capability.
+  if (name === "engine_query_telemetry") return toolText(readTelemetryCapture(argumentsValue));
   if (name === "engine_search_capabilities") {
     const situation = searchSituation(name, argumentsValue);
     const scope = argumentsValue.scope === undefined ? "mechanic" : argumentsValue.scope;

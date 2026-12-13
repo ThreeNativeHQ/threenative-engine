@@ -216,7 +216,7 @@ export function playtest<TState extends object = Record<string, unknown>, TPhysi
               : { geometry: (await geometryCapture(request.geometry)) as unknown as JsonValue },
         });
       }
-      installRuntimeChannels(installation.bridge, runtime);
+      installRuntimeChannels(installation.bridge, runtime, () => clockMode ?? "wall-clock");
       // A runner announced itself: it is the one consumer of per-frame render samples, so
       // collection turns on exactly for playtest runs and stays off for every plain `pnpm dev`
       // frame. It reads the same predicate as the boot hold below, because gating collection on
@@ -491,6 +491,7 @@ export interface IPlaytestOptions {
 function installRuntimeChannels(
   bridge: IPlaytestBridgeV1,
   runtime: IGamePluginRuntime | undefined,
+  clock: () => PlaytestClockMode,
 ): void {
   const describe = bridge.describe;
   bridge.describe = () =>
@@ -498,8 +499,17 @@ function installRuntimeChannels(
       addRuntimeCapabilities(description, runtime?.observations.contributions() ?? []),
     );
   const sample = bridge.sample;
-  bridge.sample = (request) =>
-    Promise.resolve(sample(request)).then(async (snapshot) => {
+  bridge.sample = async (request) => {
+    if (request.telemetry !== undefined) {
+      if (!runtime?.queryTelemetry) throw new Error("TN_TELEMETRY: launch with debug enabled");
+      if (Object.keys(request).length !== 1)
+        throw new Error("TN_TELEMETRY: query separately from scene sampling");
+      return {
+        clock: { mode: clock() },
+        telemetry: runtime.queryTelemetry(request.telemetry) as unknown as JsonValue,
+      };
+    }
+    return Promise.resolve(sample(request)).then(async (snapshot) => {
       const observed = await addRuntimeObservations(
         snapshot,
         request,
@@ -509,6 +519,7 @@ function installRuntimeChannels(
       discardEngineCountsSinceLastFrame();
       return observed;
     });
+  };
 }
 function addRuntimeCapabilities(
   description: IPlaytestBridgeDescription,

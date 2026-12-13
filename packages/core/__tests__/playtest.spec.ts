@@ -39,6 +39,37 @@ function bridge(): IPlaytestBridgeV1 {
 }
 
 describe("playtest plugin", () => {
+  it("does not sample providers or rebase engine counters for a telemetry request", async () => {
+    vi.stubEnv("TN_DEBUG", "1");
+    const sample = vi.fn(() => ({}));
+    const game = defineGame({
+      initialState: {},
+      plugins: [
+        {
+          setup: (_ctx, runtime) =>
+            runtime?.observations.contribute({ capabilities: ["runtime.components"], sample }),
+        },
+        playtest(),
+      ],
+      renderer: stubRenderer(testCanvas()),
+      scenes: { test: class extends Scene {} },
+      start: "test",
+    });
+    const rebase = vi.fn();
+    try {
+      await game.start();
+      vi.stubGlobal("__tnEngineCounterRebase", rebase);
+      await expect(bridge().sample({ telemetry: { session: "stale" } })).rejects.toThrow(
+        /window|session/,
+      );
+      expect(sample).not.toHaveBeenCalled();
+      expect(rebase).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      game.stop();
+      vi.unstubAllEnvs();
+    }
+  });
   it("observes the group root of a registered entity", async () => {
     const group = new Group();
     group.position.set(1, 2, 3);

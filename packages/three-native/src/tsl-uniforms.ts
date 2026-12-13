@@ -7,7 +7,7 @@
  */
 
 import { callerOf } from "./bridge-meter.js";
-import { debugRequested } from "./debug-telemetry.js";
+import { debugRequested, recordDebug } from "./debug-telemetry.js";
 
 /** three's update `frame`: the rendering camera and scene, with the frame counter. */
 export interface IUpdateFrame {
@@ -184,7 +184,18 @@ export function liveUniforms<TNode extends object>(
   const sources = debug ? host.__tnDebugSources : undefined;
   let callbackSites = 0;
   const count = (name: string, value = 1, caller = "tsl-uniforms.ts:liveUniforms.sync") => {
+    if (
+      recordDebug(name, value, "uniform", caller, name.endsWith("Ms") ? "ms" : "count") !==
+      undefined
+    )
+      return;
     if (totals === undefined || sources === undefined) return;
+    if (
+      name.startsWith("uniformCallback:") &&
+      (new TextEncoder().encode(name).length > 256 ||
+        (!Object.hasOwn(totals, name) && Object.keys(totals).length >= 128))
+    )
+      return;
     totals[name] = (totals[name] ?? 0) + value;
     sources[name] ??= {
       area: "uniform",

@@ -55,6 +55,7 @@ export function installDevTools(
   host: DevToolsHost | undefined,
   // Late-bound: the capture is constructed with the render loop, after this install runs.
   geometry: () => GeometryCapture | undefined,
+  queryTelemetry?: IDevTools["queryTelemetry"],
 ): () => void {
   // Written out here, not through `isDevLaunch()`: the bundler must see the literal flag to strip
   // this whole install from a production build, and a runtime `DEV_MODE` check cannot be stripped.
@@ -63,6 +64,7 @@ export function installDevTools(
   const current = devGlobal(host) ?? {};
   const devTools: IDevTools = {
     ...(current as Partial<IDevTools>),
+    ...(queryTelemetry ? { queryTelemetry } : {}),
     geometry: async (request) => {
       const capture = geometry();
       if (capture === undefined) {
@@ -79,7 +81,9 @@ export function installDevTools(
   return () => {
     if (devGlobal(host) !== devTools) return;
     const remaining = Object.fromEntries(
-      Object.entries(devTools).filter(([key]) => key !== "snapshot" && key !== "geometry"),
+      Object.entries(devTools).filter(
+        ([key]) => key !== "snapshot" && key !== "geometry" && key !== "queryTelemetry",
+      ),
     );
     host[DEV_GLOBAL_KEY] = Object.keys(remaining).length === 0 ? undefined : remaining;
   };

@@ -460,6 +460,7 @@ async function probeEngineServer(target: string): Promise<void> {
       "engine_reference_detail",
       "engine_save_reference",
       "engine_watch_reference",
+      "engine_query_telemetry",
     ]);
     const called = await request(child, nextId, lines, "tools/call", {
       arguments: { situation: "enemy walks around a wall" },

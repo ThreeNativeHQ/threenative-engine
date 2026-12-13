@@ -284,6 +284,20 @@ describe("the Wasm engine's web host ABI", () => {
     return { done: renderer.init(), initCalls };
   }
 
+  it("stops polling a disposed startup before another renderer takes its slot", async () => {
+    const { Renderer, canvas, module } = host();
+    const poll = vi.fn().mockReturnValueOnce(0).mockReturnValue(1);
+    Reflect.set(module, "_tnw_web_poll", poll);
+    const first = new Renderer({ canvas }) as { init(): Promise<unknown>; dispose(): void };
+    const pending = first.init().then(() => "ready");
+    first.dispose();
+    const next = new Renderer({ canvas }) as { init(): Promise<unknown>; dispose(): void };
+    await next.init();
+    await expect(pending).rejects.toThrow("disposed");
+    expect(poll).toHaveBeenCalledTimes(2);
+    next.dispose();
+  });
+
   it("hands its ABI to the matching engine's init", async () => {
     const { done, initCalls } = await init(() => WEB_HOST_ABI);
     await done;

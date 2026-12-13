@@ -35,6 +35,7 @@ function countCall(kind: string, self: IEngineRef, name: string): void {
 
 export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const debug = debugTelemetry(abi);
+  const scratchBytes = debug?.counter("bridgeScratchBytes");
   let encoding = "arguments";
   // The heap's views, made again only when the memory grows: Emscripten replaces HEAPU8 then, so one
   // identity test per use stands in for reading two `.buffer`s, which every crossing paid (PRD-748).
@@ -74,7 +75,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const allocations: number[] = [];
   const alloc = (size: number): number => {
     const aligned = (size + 7) & ~7;
-    debug?.add("bridgeScratchBytes", aligned, "bridge");
+    if (scratchBytes !== undefined) scratchBytes.n += aligned;
     let pointer: number;
     if (arenaTop + aligned <= arenaBase + arenaSize) {
       pointer = arenaTop;
