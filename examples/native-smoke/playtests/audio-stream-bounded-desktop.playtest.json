@@ -13,13 +13,10 @@
   },
   "steps": [
     {
-      "kind": "click",
-      "at": {
-        "x": 320,
-        "y": 180
-      },
+      "kind": "input",
       "label": "unlock-audio",
-      "waitFrames": 2,
+      "press": "Space",
+      "holdTicks": 2,
       "release": true
     },
     {
