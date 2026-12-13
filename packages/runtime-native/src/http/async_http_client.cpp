@@ -774,6 +774,22 @@ static bool processStreams(AsyncHttpClientImpl& impl) {
             head.head = ctx.head;
             events.emplace_back(ctx.callback, std::move(head));
         }
+        if (ctx.headSent && ctx.done) {
+            // Finished: hand over the rest unasked, so a response nobody reads (a POST whose body
+            // the game ignores) does not keep its stream here for the rest of the process. What is
+            // left is bounded by one chunk plus one curl write.
+            if (!ctx.pending.empty()) {
+                HttpStreamEvent data;
+                data.kind = HttpStreamEvent::Kind::Data;
+                data.data = std::move(ctx.pending);
+                events.emplace_back(ctx.callback, std::move(data));
+            }
+            HttpStreamEvent end;
+            end.error = ctx.error;
+            events.emplace_back(ctx.callback, std::move(end));
+            it = impl.streams.erase(it);
+            continue;
+        }
         if (ctx.headSent && ctx.wanted) {
             if (!ctx.pending.empty()) {
                 const size_t take = ctx.unbounded
@@ -790,12 +806,6 @@ static bool processStreams(AsyncHttpClientImpl& impl) {
                     ctx.paused = false;
                     curl_easy_pause(ctx.easy, CURLPAUSE_CONT);
                 }
-            } else if (ctx.done) {
-                HttpStreamEvent end;
-                end.error = ctx.error;
-                events.emplace_back(ctx.callback, std::move(end));
-                it = impl.streams.erase(it);
-                continue;
             }
         }
         ++it;

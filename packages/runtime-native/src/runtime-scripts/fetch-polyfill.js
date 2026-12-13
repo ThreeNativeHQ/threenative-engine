@@ -568,7 +568,8 @@ function streamSource(stream) {
       if (result.done) return null;
       const value = result.value;
       if (value instanceof Uint8Array) return value;
-      if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      if (ArrayBuffer.isView(value))
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
       if (value instanceof ArrayBuffer) return new Uint8Array(value);
       return new TextEncoder().encode(String(value));
     },
@@ -593,7 +594,11 @@ async function readAllChunks(source) {
     chunks.push(chunk);
     length += chunk.byteLength;
   }
-  if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength)
+  if (
+    chunks.length === 1 &&
+    chunks[0].byteOffset === 0 &&
+    chunks[0].byteLength === chunks[0].buffer.byteLength
+  )
     return chunks[0].buffer;
   const out = new Uint8Array(length);
   let at = 0;
@@ -610,9 +615,12 @@ async function readAllChunks(source) {
  * `read(maxBytes)` asks for a bounded chunk; `read(undefined)` for everything buffered.
  */
 function createPullSource(start, cancelTransfer) {
-  const state = { waiting: null, done: false, failure: null, closed: false };
+  // `queue`: chunks the host sent with no read waiting (it sends the rest of a finished transfer
+  // unasked). Bounded by the host's chunk size; collected with the Response if nobody reads it.
+  const state = { waiting: null, done: false, failure: null, closed: false, queue: [] };
   const source = {
     read(maxBytes) {
+      if (state.queue.length > 0) return Promise.resolve(state.queue.shift());
       if (state.failure !== null) return Promise.reject(state.failure);
       if (state.done || state.closed) return Promise.resolve(null);
       return new Promise((resolve, reject) => {
@@ -626,6 +634,7 @@ function createPullSource(start, cancelTransfer) {
     cancel() {
       if (state.closed) return;
       state.closed = true;
+      state.queue = [];
       cancelTransfer();
       const waiting = state.waiting;
       state.waiting = null;
@@ -635,6 +644,7 @@ function createPullSource(start, cancelTransfer) {
       const waiting = state.waiting;
       state.waiting = null;
       if (waiting !== null) waiting.resolve(chunk);
+      else if (!state.closed) state.queue.push(chunk);
     },
     end(failure) {
       if (failure) state.failure = failure;
@@ -696,7 +706,9 @@ function decodeBase64Bytes(text) {
   if (data.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(data))
     throw new TypeError("fetch: invalid base64 in data: URL");
   const tail = data.length % 4;
-  const bytes = new Uint8Array(((data.length - tail) / 4) * 3 + (tail === 2 ? 1 : tail === 3 ? 2 : 0));
+  const bytes = new Uint8Array(
+    ((data.length - tail) / 4) * 3 + (tail === 2 ? 1 : tail === 3 ? 2 : 0),
+  );
   let write = 0;
   for (let i = 0; i < data.length; i += 4) {
     const group = data.slice(i, i + 4);
@@ -843,7 +855,8 @@ async function fetchRequest(input, options = {}) {
     if (nativeOptions.headers !== undefined && !(nativeOptions.headers instanceof Headers)) {
       nativeOptions.headers = new Headers(nativeOptions.headers);
     }
-    if (typeof __httpStreamOpen !== "function") return fetchBuffered(url, nativeOptions, signal, abortError);
+    if (typeof __httpStreamOpen !== "function")
+      return fetchBuffered(url, nativeOptions, signal, abortError);
     return new Promise((resolve, reject) => {
       let id = 0;
       let response = null;
@@ -892,7 +905,8 @@ async function fetchRequest(input, options = {}) {
     throw new Error(`Unsupported URL scheme: ${url.split("://")[0]}`);
   }
 
-  if (typeof __readFileRangeAsync === "function") return fetchFileStreamed(path, url, signal, abortError);
+  if (typeof __readFileRangeAsync === "function")
+    return fetchFileStreamed(path, url, signal, abortError);
   return fetchFileWhole(path, url, signal, abortError);
 }
 
@@ -916,7 +930,14 @@ function fetchFileStreamed(path, url, signal, abortError) {
     if (signal) signal.addEventListener("abort", () => reject(abortError()));
     readFileRange(path, 0).then((first) => {
       if (first === null) {
-        resolve(new Response(new ArrayBuffer(0), { ok: false, status: 404, statusText: "Not Found", url }));
+        resolve(
+          new Response(new ArrayBuffer(0), {
+            ok: false,
+            status: 404,
+            statusText: "Not Found",
+            url,
+          }),
+        );
         return;
       }
       let offset = first.byteLength;
@@ -1028,7 +1049,8 @@ async function fetch(input, options = {}) {
   }
 }
 fetch.network = () => {
-  if (networkEntries.length > 256) throw new Error("TN_PLAYTEST_NETWORK_OVERFLOW: more than 256 failed requests.");
+  if (networkEntries.length > 256)
+    throw new Error("TN_PLAYTEST_NETWORK_OVERFLOW: more than 256 failed requests.");
   return { requests: networkRequests, entries: networkEntries.map((entry) => ({ ...entry })) };
 };
 

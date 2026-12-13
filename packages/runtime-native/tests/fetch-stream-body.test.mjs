@@ -10,7 +10,11 @@ import { createGuestContext, createTimers, guest, readRuntimeScript } from "./em
 
 function setup(natives = {}) {
   const timers = createTimers();
-  const context = createGuestContext({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, ...natives });
+  const context = createGuestContext({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    ...natives,
+  });
   vm.runInContext(readRuntimeScript("streams-polyfill"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   return context;
@@ -42,10 +46,19 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 test("an http body is pulled one bounded chunk per BYOB read, and only when read", async () => {
   const bridge = fakeHttpStream();
   const context = setup(bridge);
-  const pending = vm.runInContext(`fetch("https://cdn.example/song.ogg", { cache: "no-store" })`, context);
+  const pending = vm.runInContext(
+    `fetch("https://cdn.example/song.ogg", { cache: "no-store" })`,
+    context,
+  );
   const stream = bridge.streams.get(1);
   assert.equal(stream.url, "https://cdn.example/song.ogg");
-  stream.callback({ type: "head", ok: true, status: 200, url: stream.url, headers: { "content-type": "audio/ogg" } });
+  stream.callback({
+    type: "head",
+    ok: true,
+    status: 200,
+    url: stream.url,
+    headers: { "content-type": "audio/ogg" },
+  });
   const response = await pending;
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), "audio/ogg");
@@ -53,14 +66,20 @@ test("an http body is pulled one bounded chunk per BYOB read, and only when read
   assert.equal(stream.pulls.length, 0);
 
   context.__response = response;
-  const reader = vm.runInContext(`globalThis.__reader = __response.body.getReader({ mode: "byob" })`, context);
+  const reader = vm.runInContext(
+    `globalThis.__reader = __response.body.getReader({ mode: "byob" })`,
+    context,
+  );
   assert.ok(reader);
   const read1 = vm.runInContext("__reader.read(new Uint8Array(4))", context);
   await flush();
   assert.deepEqual(stream.pulls, [false], "one bounded pull per read");
   stream.callback({ type: "data", data: new Uint8Array([1, 2, 3, 4, 5, 6]).buffer });
   const first = await read1;
-  assert.deepEqual(guest({ done: first.done, value: Array.from(first.value) }), { done: false, value: [1, 2, 3, 4] });
+  assert.deepEqual(guest({ done: first.done, value: Array.from(first.value) }), {
+    done: false,
+    value: [1, 2, 3, 4],
+  });
   // The two bytes that did not fit are served without another pull.
   const second = await vm.runInContext("__reader.read(new Uint8Array(4))", context);
   assert.deepEqual(Array.from(second.value), [5, 6]);
@@ -82,7 +101,15 @@ test("cancelling the body cancels the transfer, and an abort after the head fail
       `globalThis.__controller = new AbortController(); fetch("https://cdn.example/a.ogg", { signal: __controller.signal })`,
       context,
     );
-    bridge.streams.get(1).callback({ type: "head", ok: true, status: 200, url: "https://cdn.example/a.ogg", headers: {} });
+    bridge.streams
+      .get(1)
+      .callback({
+        type: "head",
+        ok: true,
+        status: 200,
+        url: "https://cdn.example/a.ogg",
+        headers: {},
+      });
     return pending;
   })();
   context.__response = response;
@@ -94,7 +121,15 @@ test("cancelling the body cancels the transfer, and an abort after the head fail
   assert.equal(bridge.streams.get(1).cancelled, true, "abort must reach the native transfer");
 
   const pending2 = vm.runInContext(`fetch("https://cdn.example/b.ogg")`, context);
-  bridge.streams.get(2).callback({ type: "head", ok: true, status: 200, url: "https://cdn.example/b.ogg", headers: {} });
+  bridge.streams
+    .get(2)
+    .callback({
+      type: "head",
+      ok: true,
+      status: 200,
+      url: "https://cdn.example/b.ogg",
+      headers: {},
+    });
   context.__response2 = await pending2;
   await vm.runInContext("__response2.body.cancel()", context);
   assert.equal(bridge.streams.get(2).cancelled, true);
@@ -110,7 +145,10 @@ test("an abort before the head rejects fetch and cancels; a failed transfer reje
   assert.equal(await aborted, "AbortError");
   assert.equal(bridge.streams.get(1).cancelled, true);
 
-  const refused = vm.runInContext(`fetch("https://cdn.example/down.ogg").then(() => "resolved", (e) => e.message)`, context);
+  const refused = vm.runInContext(
+    `fetch("https://cdn.example/down.ogg").then(() => "resolved", (e) => e.message)`,
+    context,
+  );
   bridge.streams.get(2).callback({ type: "end", error: "Couldn't connect to server" });
   assert.equal(await refused, "Fetch error: Couldn't connect to server");
 });
@@ -131,7 +169,10 @@ test("arrayBuffer() on a streamed body pulls unbounded and joins every chunk", a
   await flush();
   stream.callback({ type: "end" });
   assert.equal(await text, '{"a":1}');
-  await assert.rejects(vm.runInContext("__response.arrayBuffer()", context), /already been consumed/u);
+  await assert.rejects(
+    vm.runInContext("__response.arrayBuffer()", context),
+    /already been consumed/u,
+  );
 });
 
 test("a file body reads bounded ranges forward, never the whole file, and 404s a missing file", async () => {
@@ -169,7 +210,10 @@ test("a file body reads bounded ranges forward, never the whole file, and 404s a
   );
   const expectedSum = file.reduce((a, b) => a + b, 0);
   assert.deepEqual(guest(result), { total: file.length, sum: expectedSum });
-  assert.ok(reads.every(([, , length]) => length <= 65536), "every range is bounded by the reader's buffer");
+  assert.ok(
+    reads.every(([, , length]) => length <= 65536),
+    "every range is bounded by the reader's buffer",
+  );
   assert.equal(reads.at(-1)[1], 196608);
   assert.equal(wholeReads, 0);
 
@@ -178,7 +222,10 @@ test("a file body reads bounded ranges forward, never the whole file, and 404s a
   assert.equal(missing.ok, false);
 
   // arrayBuffer() keeps the old single whole-file read for loaders.
-  const whole = await vm.runInContext(`fetch("songs/song-2.ogg").then((r) => r.arrayBuffer())`, context);
+  const whole = await vm.runInContext(
+    `fetch("songs/song-2.ogg").then((r) => r.arrayBuffer())`,
+    context,
+  );
   assert.equal(whole.byteLength, file.length);
   assert.equal(wholeReads, 1);
 });
@@ -211,4 +258,19 @@ test("a default reader and new Response(stream) still work for Three.js FileLoad
     context,
   );
   assert.deepEqual(guest(result), { chunks: [3], bytes: [7, 8, 9], afterProbe: [1] });
+});
+
+test("a finished transfer's unasked rest is kept for a later read", async () => {
+  // The host hands over the rest of a finished transfer without a pull, so a response the game
+  // never reads does not stay open in the host. A reader that comes later still gets every byte.
+  const bridge = fakeHttpStream();
+  const context = setup(bridge);
+  const pending = vm.runInContext(`fetch("https://cdn.example/stats")`, context);
+  const stream = bridge.streams.get(1);
+  stream.callback({ type: "head", ok: true, status: 200, url: stream.url, headers: {} });
+  context.__response = await pending;
+  stream.callback({ type: "data", data: new TextEncoder().encode('{"ok":true}').buffer });
+  stream.callback({ type: "end" });
+  assert.deepEqual(guest(await vm.runInContext("__response.json()", context)), { ok: true });
+  assert.deepEqual(stream.pulls, [], "nothing was pulled: the bytes were already here");
 });

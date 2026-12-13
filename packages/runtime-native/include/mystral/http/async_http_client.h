@@ -44,10 +44,10 @@ using AsyncHttpCallback = std::function<void(HttpResponse)>;
 /**
  * One event of a streamed response, delivered on the main thread (PRD-979).
  *
- * `Head` comes once, when the final response's headers are in (status, url, headers). `Data`
- * comes only after `pullStream` asked for it, so a reader that stops pulling stops the transfer.
- * `End` is last: a clean end, or the transfer error that ended it. A stream that fails before
- * any response gets only `End` with the error.
+ * `Head` comes once, when the final response's headers are in (status, url, headers). While the
+ * transfer runs, `Data` comes only after `pullStream` asked for it, so a reader that stops pulling
+ * stops the transfer. Once it has finished, the rest comes unasked, then `End`: a clean end, or
+ * the transfer error that ended it. A stream that fails before any response gets only `End`.
  */
 struct HttpStreamEvent {
     enum class Kind { Head, Data, End };
