@@ -38,7 +38,7 @@ describe("threenative-engine-mcp", () => {
     expect(loader?.symbol).toBe("createAssetLoader");
     expect(loader?.constraints.join(" ")).toContain("settledBytes");
     expect(
-      searchResults("copy model geometry before a streamed LOD swap")[0]?.overrides.join(" "),
+      searchResults("copy model geometry before a streamed LOD swap")[0]?.overrides?.join(" "),
     ).toContain("whole: true");
   });
 
