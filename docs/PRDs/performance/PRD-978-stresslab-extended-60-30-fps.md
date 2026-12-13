@@ -20,6 +20,7 @@ They do not satisfy these criteria.
 | [Ledger](../../stress-loop/ledger.json) #415, engine 708c85a34e, sandbox f2a76a0 | RTX 2080 drew 52.00 and 49.09 FPS. Mean frame-start p95 was 31.415 ms. Background work was present even with peak load 10.16. Use these numbers for sizing only. |
 | RTX medians averaged across those runs | CPU frame 17.895 ms, render 12.295 ms, update 4.795 ms, GPU 6.105 ms. Start with CPU submission. Stage percentiles do not add up to frame percentiles. |
 | Same scene on Iris Xe, draw-sort trial | 20.53 → 20.46 FPS, about 47 ms GPU and 21 ms in shadows. No demonstrated gain. Check thermal throttling and GPU bandwidth before choosing a fix. |
+| PRD-977 headless A/B on RTX 2080, 2026-12-12, eight runs | PRD-977's head matched develop within noise: CPU frame p50 15.45 ms, render 11.16 ms, GPU 5.81 ms. Shadow triangles fell 6.8% while uploads rose 13.7% (1814 KB per frame) from per-spotlight instance rows. Caching those rows for static lamps and casters is a candidate lever. Headless paces near 60 Hz, so FPS needs the real display. |
 
 The RTX run submitted 15.805 million shadow triangles versus 2.29 million main triangles.
 That ratio warrants profiling. It cannot establish how much work is avoidable.

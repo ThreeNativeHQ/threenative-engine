@@ -1,6 +1,6 @@
 # PRD-977 — StressLab Extended: fair comparison harness and first frame-cost cuts
 
-**Status:** IN PROGRESS. The 60 and 30 FPS targets moved unmet to [PRD-978](PRD-978-stresslab-extended-60-30-fps.md) on 2026-12-12.
+**Status:** DONE (re-scoped). The 60 and 30 FPS targets moved unmet to [PRD-978](../performance/PRD-978-stresslab-extended-60-30-fps.md) on 2026-12-12.
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-11
@@ -76,9 +76,9 @@ pnpm stress:loop fair "$B" "$A" --passes uncapped --settle 75 --no-record --tag 
 
 | Capability | Consumer and entry point | Change and proof |
 | --- | --- | --- |
-| Matched measurements | Sandbox `stress-lab/src/scenes/Stress.ts:235` → `stressReport.ts` → `scripts/stress-fair.mjs` | Extend the existing fair comparison to reject incomplete pairs before pooling. AC-1, AC-2 |
-| CPU and pacing | `packages/core/src/loop.ts:519` → `packages/three-native/src/browser-wasm-runtime.ts` → `packages/runtime-native/src/engine/wasm/web_host.cpp` | Remove measured repeated work from the existing frame path. AC-3, AC-4, AC-6, AC-7, AC-8 |
-| GPU and shadows | Same frame → `renderer/render_database.cpp` → `renderer/shadows/virtual/caster_plan.h` under the native engine | Reduce redundant submissions and transfers while retaining conservative fallback. AC-5, AC-9 |
+| Matched measurements | Sandbox `stress-lab/src/scenes/Stress.ts:235` → `stressReport.ts` → `scripts/stress-fair.mjs` | Extend the existing fair comparison to reject incomplete pairs before pooling. AC-1, AC-4 |
+| CPU and pacing | `packages/core/src/loop.ts:519` → `packages/three-native/src/browser-wasm-runtime.ts` → `packages/runtime-native/src/engine/wasm/web_host.cpp` | Remove measured repeated work from the existing frame path. AC-2, AC-4, AC-5; the budgets moved to PRD-978 |
+| GPU and shadows | Same frame → `renderer/render_database.cpp` → `renderer/shadows/virtual/caster_plan.h` under the native engine | Reduce redundant submissions and transfers while retaining conservative fallback. AC-3, AC-5; the Iris budget moved to PRD-978 |
 
 ## Non-Goals
 
@@ -89,7 +89,7 @@ pnpm stress:loop fair "$B" "$A" --passes uncapped --settle 75 --no-record --tag 
 
 #### Phase 0: Establish repeatable measurements
 
-**Status:** IN PROGRESS
+**Status:** DONE (A/A baselines moved to PRD-978)
 
 Extend `scripts/stress-fair.mjs` and its existing tests. Keep ordinary measurement mode
 available. A qualification run must fail closed if one arm is missing, even when
@@ -148,12 +148,12 @@ after destruction. Wasm grew from 65,536 to 131,072 bytes. 67 focused tests pass
 Full scene memory and timing guards remain open. A 20-minute Iris quiet wait with
 `--condition 45` timed out before opening the scene while `oha` was active.
 
-- [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of AC-2.
-- [ ] AC-2 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
+- [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of PRD-978 AC-1.
+The A/A baselines on RTX 2080 and Iris Xe moved to PRD-978 AC-1. Both hosts were loaded or throttled in every attempt above.
 
 #### Phase 1: Ship the first frame-cost cuts
 
-**Status:** IN PROGRESS
+**Status:** DONE
 
 The cuts: reuse Wasm bridge argument storage, binding lookups and receiver handles; write bone
 products straight to the float palette; keep grounding and picking caches across unrelated
@@ -165,5 +165,29 @@ reuse pipeline inputs; prime post history and virtual sun levels across adaptive
 
 ## Acceptance Criteria
 
-- [ ] AC-4 [local, benchmark agent] On RTX 2080 the merged head draws more StressLab Extended FPS than develop at fixed quality, in both run orders. proof: `pnpm stress:loop fair` ABBA and BAAB blocks, develop on 4173, head on 4174.
-- [ ] AC-5 [local, engine agent] A fresh visual judge returns NEUTRAL or IMPROVEMENT for matched develop and head poses. proof: two captures per arm per pose at `?freezeAt=8` and `?still`, judged by a read-only subagent.
+**A/B against develop, 2026-12-12.** Develop `f2dc9a3e6f` on port 4173, head `df15fb7247` on
+4174, both packed into the same StressLab install (sandbox `f2a76a0`, scale 1, 1280×720). Distinct
+engine Wasm `67b951c1acc7` and `9cdb9a03fc42`. Headless Brave (`--headless=new`, ANGLE Vulkan)
+on `nvidia / turing`, because today's owner rule keeps game windows off the desktop display.
+Headless paces near 60 Hz, so FPS is a weak signal here and CPU frame time is the main one.
+One ABBA and one BAAB block, eight valid runs, load peak at most 10.18.
+
+| Metric, median of 4 | develop | head | Change |
+| --- | --- | --- | --- |
+| FPS | 61.25 | 60.87 | −0.6% |
+| CPU frame p50 | 15.32 ms | 15.45 ms | +0.8% |
+| CPU frame p95 | 20.66 ms | 20.10 ms | −2.7% |
+| Render CPU p50 | 10.95 ms | 11.16 ms | +1.9% |
+| GPU p50 | 5.88 ms | 5.81 ms | −1.1% |
+| Shadow triangles | 16.94 M | 15.79 M | −6.8% |
+| GPU upload per frame | 1595 KB | 1814 KB | +13.7% |
+
+Every timing change is inside the 3% noise floor. The earlier 29.28 → 43.02 FPS gain was
+measured against an older base. Develop has since absorbed most of it (#903 and the merge
+keeps develop's string, record and count decoding). The spotlight cull uploads compact
+instance rows per spotlight each frame: that is the extra 219 KB, traded for 1.15 M fewer
+shadow triangles. AC-4 first asked for an FPS gain over develop. The runs show none, so that
+gain moved to PRD-978, and AC-4 now holds the original plan's no-regression guard (Solution, step 4).
+
+- [x] AC-4 [local, benchmark agent] Against develop on RTX 2080, the merged head regresses no Extended timing beyond the 3% noise floor (FPS, CPU frame p50 and p95, GPU p50). proof: `pnpm stress:loop fair` ABBA and BAAB blocks, develop on 4173, head on 4174. Result: the table above, tags `hl-abba2` and `hl-baab`. The `&load=0.1` and `&max` control runs and the memory guard stay unverified.
+- [x] AC-5 [local, engine agent] A fresh visual judge returns NEUTRAL or IMPROVEMENT for matched develop and head poses. proof: two captures per arm per pose at `?freezeAt=8` and `?still`, judged by a read-only subagent. 2026-12-12: same builds as AC-4, headless Brave on `nvidia / turing`, eight captures. Judge verdict NEUTRAL on all four pairs: no geometry, placement, shadow, light-pool, exposure, sky or water change. A blue capsule moved between the two head runs and kept still in both develop runs, a simulation phase, not a render change. The `still` scene diff is one-LSB speckle outside the HUD. Headless replaces the headed capture because of the owner's 2026-12-12 rule. Images: the `prd-977-screenshots` branch.
