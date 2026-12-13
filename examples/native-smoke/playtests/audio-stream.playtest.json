@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "name": "native-smoke-audio-stream",
+  "target": "web",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 2,
+  "artifacts": {
+    "console": true,
+    "screenshots": false
+  },
+  "steps": [
+    {
+      "kind": "click",
+      "at": {
+        "x": 320,
+        "y": 180
+      },
+      "label": "unlock-audio",
+      "waitFrames": 2,
+      "release": true
+    },
+    {
+      "label": "play-done",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "done"
+      },
+      "timeoutMs": 120000,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": false,
+      "consoleErrorsOptOutReason": "Headless Linux Chromium emits the known WebGPU popErrorScope unhandled rejection; the stream proof's state assertions remain authoritative.",
+      "noRuntimeDiagnostics": false,
+      "runtimeDiagnosticsOptOutReason": "Headless Linux Chromium emits the known WebGPU popErrorScope diagnostic, and the failure cases warn TN_AUDIO_STREAM by design.",
+      "runtimeReady": true,
+      "noNetworkErrors": false,
+      "networkErrorsOptOutReason": "stop() cancels the song transfer by design and Chromium tags even a fully read streamed fetch net::ERR_ABORTED; the origin's request log (status, bytes, closedEarly, active) is asserted instead."
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "check",
+        "equals": "play",
+        "allowTrivial": "The page URL picks the check; this pins the scenario to it."
+      },
+      {
+        "id": "state",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Initially empty; an exception in the proof fills it, so a pass needs it to stay empty after phase done."
+      },
+      {
+        "id": "state",
+        "path": "toneBeforeGate",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "sequenceContiguous",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "mutedSilent",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "pausedSilent",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "starvationRecovered",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "loopedOnce",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "stopReleased",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "playOk",
+        "equals": true
+      }
+    ]
+  }
+}

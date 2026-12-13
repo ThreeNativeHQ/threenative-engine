@@ -34,6 +34,14 @@
       "evidence": "packages/runtime-native/src/runtime-scripts/fetch-polyfill.js"
     },
     {
+      "name": "AudioData",
+      "evidence": "packages/runtime-native/src/runtime-scripts/webcodecs-audio-decoder.js"
+    },
+    {
+      "name": "AudioDecoder",
+      "evidence": "packages/runtime-native/src/runtime-scripts/webcodecs-audio-decoder.js"
+    },
+    {
       "name": "Blob",
       "evidence": "packages/runtime-native/src/runtime-scripts/fetch-polyfill.js"
     },
@@ -44,6 +52,10 @@
     {
       "name": "Event",
       "evidence": "packages/runtime-native/src/runtime-scripts/event-constructors-setup.js"
+    },
+    {
+      "name": "EncodedAudioChunk",
+      "evidence": "packages/runtime-native/src/runtime-scripts/webcodecs-audio-decoder.js"
     },
     {
       "name": "Headers",

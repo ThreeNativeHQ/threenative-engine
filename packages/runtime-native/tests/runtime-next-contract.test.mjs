@@ -41,7 +41,7 @@ function implementedRows() {
 
 const RUNTIME_SCRIPT_HASHES = {
   'storage-polyfill.js': '7e03f256b0e11b5370bf86ccb5ae286be221080a1baa8339efe2aa570dd3c25d',
-  'fetch-polyfill.js': '9dfb919c054b54618e19d090eb27534f10fda57886889c18fd5e99864df54461',
+  'fetch-polyfill.js': '0845b485aab3d8324ca81dd3f133502a17ea52a87f980ded68a6fa90c901db48',
   'streams-polyfill.js': 'b57569ac2079bc5864eb7c8aefef6b03321acad8b6f6364b3de714e2bee64d83',
   'url-worker-polyfill.js': 'fb709b56f527c82cc7ba4d2c3430a6f17c81e0550f736d145819b25463811af3',
   'create-element-setup.js': '3891c716e3e7b8801f45306b50c5c8c5990042276524fbaac745b157389d1bee',
@@ -52,7 +52,8 @@ const RUNTIME_SCRIPT_HASHES = {
   'image-bitmap-polyfill.js': '504b53df4835acd12dc9f9c0527dabb24218e3f6d445f175939bb3d1285b04f1',
   'webtransport-polyfill.js': '7a25c702d467985f89f3b8a6d4a3c222307397c22b9b76ed5381defefd8e8d32',
   'webtransport-stub.js': '9b653430e429a8fad538151523a2c4346b0b9c52a201ec5e01314128b788081e',
-  'audio-context-constructor.js': 'c3436f70b2597d2d953f780a3388c24b7e60fa3697796973d5002d0c378de227',
+  'audio-context-constructor.js': '9bc8b4740a5e8cb834914e62a11976902d4c1d9784c4e859d1e7ff5c68a44ffd',
+  'webcodecs-audio-decoder.js': '2a2d9fb97aa32c4045f92da911cd9438d2314766fbf4d4e6e0e23181fbc2de1a',
   'audio-source-properties.js': 'e631cdd093d660c0ada6f9cf23e0627a2bd1f16d22d8c003c52d7f86419d29ef',
   'audio-gain-param.js': 'd12e77670eaafe552e90d9fcc78a95d51f872922880bb95b8d51e1bad23b9723',
   'audio-param.js': '375719b8424e57c24aec55ccf012d7e7048c39c72af4dfa25c5ee96bc722e683',
@@ -66,6 +67,7 @@ const RUNTIME_SCRIPT_LOADERS = {
   'webtransport-polyfill.js': 'runtime_scripts::require',
   'webtransport-stub.js': 'runtime_scripts::require',
   'audio-context-constructor.js': 'evalAudioScript',
+  'webcodecs-audio-decoder.js': 'evalAudioScript',
   'audio-source-properties.js': 'evalAudioScript',
   'audio-gain-param.js': 'evalAudioScript',
   'audio-param.js': 'evalAudioScript',
@@ -80,7 +82,7 @@ function runtimeScriptConsumer(filename, sources) {
   if (filename === 'webtransport-polyfill.js' || filename === 'webtransport-stub.js') {
     return sources.webtransport;
   }
-  if (filename.startsWith('audio-')) return sources.audio;
+  if (filename.startsWith('audio-') || filename === 'webcodecs-audio-decoder.js') return sources.audio;
   if (filename === 'canvas2d-properties.js') return sources.canvas;
   return sources.runtime;
 }
