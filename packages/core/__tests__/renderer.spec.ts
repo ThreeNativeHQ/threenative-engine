@@ -1175,6 +1175,96 @@ describe("createRenderer", () => {
     }
   });
 
+  it("configures Three's lazy surface at startup but leaves host facades alone", async () => {
+    vi.stubGlobal("navigator", { gpu: {} });
+    try {
+      const canvas = testCanvas();
+      const getContext = vi.fn(() => {
+        throw new Error("configure failed");
+      });
+      const dispose = vi.fn();
+      const raw = { domElement: canvas, render: vi.fn(), setSize: vi.fn() };
+      const host = await createRenderer({
+        canvas,
+        webgpuFactory: () => ({ ...raw, backend: { gpu: {} }, getContext }),
+      });
+      expect(host.kind).toBe("webgpu");
+      expect(getContext).not.toHaveBeenCalled();
+      host.dispose();
+      const fresh = Object.assign(testCanvas(), { getContext: () => ({}) });
+      canvas.cloneNode = () => fresh;
+      const fallback = await createRenderer({
+        canvas,
+        webgpuFactory: () => ({ ...raw, backend: { isWebGPUBackend: true }, getContext, dispose }),
+        webgl2Factory: (surface) => ({ ...raw, domElement: surface }),
+      });
+      expect(getContext).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(fallback.domElement).toBe(fresh);
+      fallback.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["factory", "init", "dispose", "facts"])(
+    "bounds a pending %s and fences late completion",
+    async (stage) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("navigator", { gpu: {} });
+      const canvas = testCanvas();
+      const fresh = Object.assign(testCanvas(), { getContext: () => ({}) });
+      canvas.cloneNode = () => fresh;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const dispose = vi.fn(async () => {
+        if (stage === "dispose") await gate;
+      });
+      const init = vi.fn(async () => {
+        if (stage === "init") await gate;
+        if (stage === "dispose") throw new Error("refused");
+      });
+      const raw = {
+        domElement: canvas,
+        init,
+        dispose,
+        render: vi.fn(),
+        setSize: vi.fn(),
+        backend: { gpu: { requestAdapter: () => gate } },
+      };
+      try {
+        let ready = false;
+        const pending = createRenderer({
+          canvas,
+          webgpuFactory: async () => {
+            if (stage === "factory") await gate;
+            return raw;
+          },
+          webgl2Factory: (surface) => ({ domElement: surface, render: vi.fn(), setSize: vi.fn() }),
+        }).then((r) => {
+          ready = true;
+          return r;
+        });
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(ready).toBe(true);
+        const renderer = await pending;
+        expect(renderer.kind).toBe(stage === "facts" ? "webgpu" : "webgl2");
+        if (stage === "init" || stage === "factory") expect(renderer.domElement).toBe(fresh);
+        release();
+        await vi.advanceTimersByTimeAsync(1);
+        if (stage === "factory") expect(init).not.toHaveBeenCalled();
+        renderer.dispose();
+        expect(dispose).toHaveBeenCalledTimes(1);
+      } finally {
+        release();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("tries each WebGL2 configuration once per canvas after Three rejects the adapter", async () => {
     const getContext = vi.fn(() => null);
     const fresh = Object.assign(testCanvas(), { getContext: vi.fn(() => null) });

@@ -216,6 +216,17 @@ export async function startGameWorld<TState extends object, TPhysics>(
   renderer.setPresentationHeld?.(true);
   game.cleanup.push(() => renderer.setPresentationHeld?.(false));
   const canvas = renderer.domElement;
+  // WebGL exposes loss on the canvas, not through GPUDevice.lost.
+  const contextLost = (event: Event): void => {
+    if (game.aborted || game.renderer !== renderer) return;
+    reportLaunchFailure({
+      kind: "device-lost",
+      message:
+        (event as WebGLContextEvent).statusMessage || "The WebGL rendering context was lost.",
+    });
+  };
+  canvas.addEventListener?.("webglcontextlost", contextLost);
+  game.cleanup.push(() => canvas.removeEventListener?.("webglcontextlost", contextLost));
   const platform = game.platform;
   const page = hostDocument();
   if (platform !== undefined) platform.mountCanvas(canvas, game.config.container);
@@ -271,6 +282,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
   game.cleanup.push(() => assets.dispose());
   if (!lazyKtx2 || (manifest !== undefined && (await manifestNeedsRawAstc(manifest))))
     await assets.compressedTextures?.ready;
+  if (game.aborted || game.renderer !== renderer) return;
   const entities = new Registry();
   const random = createRandom(game.config.seed);
   const scheduler = new Scheduler();
@@ -1122,12 +1134,17 @@ export async function startScenes<TState extends object, TPhysics>(
       game.teardown();
       throw error;
     }
-    if (typeof plugin !== "function") game.activePlugins.push(plugin);
-    if (cleanup !== undefined) pluginCleanups.push(cleanup);
     if (game.aborted) {
-      game.teardown();
+      // stop() already drained the stack while setup was pending. Release its late result here.
+      const late: PluginCleanup[] = [];
+      if (typeof plugin !== "function" && !disposed.has(plugin))
+        late.push(() => plugin.dispose?.(ctx));
+      if (cleanup !== undefined) late.push(cleanup);
+      throwFirst(runAll(late));
       return;
     }
+    if (typeof plugin !== "function") game.activePlugins.push(plugin);
+    if (cleanup !== undefined) pluginCleanups.push(cleanup);
   }
   const scene = game.scene;
   if (scene === undefined) {
