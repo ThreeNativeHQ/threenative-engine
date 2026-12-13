@@ -837,6 +837,200 @@ bool AsyncHttpClient::processCompletedRequests() {
 } // namespace http
 } // namespace mystral
 
+#elif defined(MYSTRAL_HTTP_ANDROID) && defined(__ANDROID__)
+
+// PRD-979: Android has no curl or libuv. Each transfer runs on a Java worker thread
+// (`TnHttpStream.java`, `HttpURLConnection`) and reaches the runtime thread through
+// `HttpStreamQueue`, which delivers the same events the desktop curl path does.
+#include "mystral/http/http_stream_queue.h"
+#include <SDL3/SDL_system.h>
+#include <jni.h>
+
+namespace mystral {
+namespace http {
+
+namespace {
+
+/** Process-lifetime: Java threads may still report after the client is torn down. */
+HttpStreamQueue& androidStreams() {
+    static auto* queue = new HttpStreamQueue();
+    return *queue;
+}
+
+/** Calls `MystralActivity.<name>` on the runtime thread; false when the JVM is unreachable. */
+bool callActivity(const char* name, const char* signature, const std::function<void(JNIEnv*, jobject, jmethodID)>& call) {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (env == nullptr || activity == nullptr) return false;
+    jclass type = env->GetObjectClass(activity);
+    jmethodID method = type == nullptr ? nullptr : env->GetMethodID(type, name, signature);
+    bool ok = false;
+    if (method != nullptr) {
+        call(env, activity, method);
+        ok = env->ExceptionCheck() == JNI_FALSE;
+    }
+    if (env->ExceptionCheck() != JNI_FALSE) env->ExceptionClear();
+    if (type != nullptr) env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+    return ok;
+}
+
+std::string javaString(JNIEnv* env, jstring value) {
+    if (value == nullptr) return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string text = chars == nullptr ? "" : chars;
+    if (chars != nullptr) env->ReleaseStringUTFChars(value, chars);
+    return text;
+}
+
+}  // namespace
+
+struct AsyncHttpClient::Impl {
+    int activeRequests = 0;
+};
+
+AsyncHttpClient& AsyncHttpClient::instance() {
+    static AsyncHttpClient instance;
+    return instance;
+}
+
+AsyncHttpClient::AsyncHttpClient() : impl_(std::make_unique<Impl>()) {}
+AsyncHttpClient::~AsyncHttpClient() = default;
+
+void AsyncHttpClient::init() {}
+void AsyncHttpClient::shutdown() {}
+bool AsyncHttpClient::isReady() const { return true; }
+
+void AsyncHttpClient::get(const std::string& url, AsyncHttpCallback callback, const HttpOptions& options) {
+    request("GET", url, {}, std::move(callback), options);
+}
+
+void AsyncHttpClient::post(const std::string& url,
+                           const std::vector<uint8_t>& body,
+                           AsyncHttpCallback callback,
+                           const HttpOptions& options) {
+    request("POST", url, body, std::move(callback), options);
+}
+
+// The whole-body request is the stream read unbounded and collected.
+void AsyncHttpClient::request(const std::string& method,
+                              const std::string& url,
+                              const std::vector<uint8_t>& body,
+                              AsyncHttpCallback callback,
+                              const HttpOptions& options) {
+    auto response = std::make_shared<HttpResponse>();
+    auto* impl = impl_.get();
+    impl->activeRequests++;
+    const uint32_t id = openStream(method, url, body,
+        [response, impl, callback = std::move(callback)](HttpStreamEvent event) {
+            if (event.kind == HttpStreamEvent::Kind::Head) {
+                *response = event.head;  // always before any data
+            } else if (event.kind == HttpStreamEvent::Kind::Data) {
+                response->data.insert(response->data.end(), event.data.begin(), event.data.end());
+            } else {
+                impl->activeRequests--;
+                if (!event.error.empty()) {
+                    response->ok = false;
+                    response->error = event.error;
+                }
+                if (callback) callback(std::move(*response));
+            }
+        },
+        options);
+    pullStream(id, true);
+}
+
+uint32_t AsyncHttpClient::openStream(const std::string& method,
+                                     const std::string& url,
+                                     const std::vector<uint8_t>& body,
+                                     HttpStreamCallback callback,
+                                     const HttpOptions& options) {
+    HttpStreamQueue& queue = androidStreams();
+    const uint32_t id = queue.open(std::move(callback));
+    // `verifySSL: false` is not honoured here: the platform's TLS policy always applies.
+    const bool started = callActivity("openHttpStream", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V",
+        [&](JNIEnv* env, jobject activity, jmethodID openMethod) {
+            jclass stringType = env->FindClass("java/lang/String");
+            jobjectArray headers = env->NewObjectArray(static_cast<jsize>(options.headers.size() * 2), stringType, nullptr);
+            jsize index = 0;
+            for (const auto& [key, value] : options.headers) {
+                jstring k = env->NewStringUTF(key.c_str());
+                jstring v = env->NewStringUTF(value.c_str());
+                env->SetObjectArrayElement(headers, index++, k);
+                env->SetObjectArrayElement(headers, index++, v);
+                env->DeleteLocalRef(k);
+                env->DeleteLocalRef(v);
+            }
+            jbyteArray payload = nullptr;
+            if (!body.empty()) {
+                payload = env->NewByteArray(static_cast<jsize>(body.size()));
+                env->SetByteArrayRegion(payload, 0, static_cast<jsize>(body.size()), reinterpret_cast<const jbyte*>(body.data()));
+            }
+            jstring methodText = env->NewStringUTF(method.c_str());
+            jstring urlText = env->NewStringUTF(url.c_str());
+            env->CallVoidMethod(activity, openMethod, static_cast<jint>(id), methodText, urlText, headers, payload);
+            env->DeleteLocalRef(urlText);
+            env->DeleteLocalRef(methodText);
+            if (payload != nullptr) env->DeleteLocalRef(payload);
+            env->DeleteLocalRef(headers);
+            env->DeleteLocalRef(stringType);
+        });
+    if (!started) queue.end(id, "the Android HTTP bridge is unavailable");
+    return id;
+}
+
+void AsyncHttpClient::pullStream(uint32_t id, bool unbounded) { androidStreams().pull(id, unbounded); }
+
+void AsyncHttpClient::cancelStream(uint32_t id) {
+    if (!androidStreams().cancel(id)) return;
+    // Disconnects the transfer, which also ends a read blocked on a stalled server.
+    callActivity("cancelHttpStream", "(I)V", [id](JNIEnv* env, jobject activity, jmethodID method) {
+        env->CallVoidMethod(activity, method, static_cast<jint>(id));
+    });
+}
+
+int AsyncHttpClient::activeStreamCount() const { return androidStreams().active(); }
+int AsyncHttpClient::activeRequestCount() const { return impl_->activeRequests; }
+bool AsyncHttpClient::processCompletedRequests() { return androidStreams().deliver(); }
+
+}  // namespace http
+}  // namespace mystral
+
+extern "C" {
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnHttpStream_nativeHead(
+    JNIEnv* env, jclass, jint id, jint status, jstring url, jobjectArray headers) {
+    mystral::http::HttpResponse head;
+    head.status = status;
+    head.ok = status >= 200 && status < 300;
+    head.url = mystral::http::javaString(env, url);
+    const jsize count = headers == nullptr ? 0 : env->GetArrayLength(headers);
+    for (jsize index = 0; index + 1 < count; index += 2) {
+        auto key = static_cast<jstring>(env->GetObjectArrayElement(headers, index));
+        auto value = static_cast<jstring>(env->GetObjectArrayElement(headers, index + 1));
+        head.headers[mystral::http::javaString(env, key)] = mystral::http::javaString(env, value);
+        env->DeleteLocalRef(key);
+        env->DeleteLocalRef(value);
+    }
+    mystral::http::androidStreams().head(static_cast<uint32_t>(id), std::move(head));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_threenative_runtime_TnHttpStream_nativeData(
+    JNIEnv* env, jclass, jint id, jbyteArray data, jint length) {
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
+    return mystral::http::androidStreams().data(static_cast<uint32_t>(id), bytes.data(), bytes.size())
+        ? JNI_TRUE
+        : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnHttpStream_nativeEnd(
+    JNIEnv* env, jclass, jint id, jstring error) {
+    mystral::http::androidStreams().end(static_cast<uint32_t>(id), mystral::http::javaString(env, error));
+}
+
+}  // extern "C"
+
 #else // No libuv or mobile platform
 
 // Stub implementation when libuv is not available
