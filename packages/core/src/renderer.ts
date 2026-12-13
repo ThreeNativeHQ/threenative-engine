@@ -557,6 +557,7 @@ type RendererInstance = IStorageBufferSource & {
     compute?: { timestamp?: number };
   };
   backend?: {
+    isWebGPUBackend?: boolean;
     gl?: WebGL2RenderingContext | null;
     trackTimestamp?: boolean;
     timestampQueryPool?: Record<string, ITimestampQueryPool | null>;
@@ -589,7 +590,8 @@ type RendererInstance = IStorageBufferSource & {
   ) => Promise<ArrayBuffer | ReadbackBuffer>;
   render: (scene: Object3D, camera: Camera) => void;
   setSize: (width: number, height: number, updateStyle?: boolean) => void;
-  dispose?: () => void;
+  dispose?: () => void | Promise<void>;
+  getContext?: () => unknown;
   /** three's per-draw seam, present on the WebGPU renderer and absent on the WebGL2 fallback. */
   getRenderObjectFunction?: () => RenderObjectFunction | null;
   /** three's compile-time render target seam; see the `compileAsync` wrapper. */
@@ -1576,7 +1578,11 @@ function wrapRenderer(
         // A renderer disposed mid-startup takes no hold with it: the next one presents its own first frame.
         heldWorldPresentations.delete(raw);
         (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(false);
-        raw.dispose?.();
+        const cleanup = raw.dispose?.();
+        if (cleanup)
+          void Promise.resolve(cleanup).catch((error) =>
+            console.warn("TN_RENDERER_DISPOSE", error),
+          );
       }
     },
     render: (scene, camera) => {
@@ -2245,6 +2251,38 @@ export function createRenderer(options: IRendererOptions = {}): Promise<IRendere
   return opened;
 }
 
+// Browser GPU requests have no abort signal. A late result must stay on its old surface.
+class RendererTimeout extends Error {}
+
+function bounded<T>(work: Promise<T>, ms: number, phase: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () =>
+        reject(new RendererTimeout(`TN_RENDERER_TIMEOUT: ${phase} did not settle within ${ms} ms`)),
+      ms,
+    );
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function discardRenderer(raw: RendererInstance): Promise<void> {
+  try {
+    // Three awaits its cached init promise again during disposal. Preserve the original error.
+    await raw.dispose?.();
+  } catch {
+    // Partially initialized backends can reject cleanup.
+  }
+}
+
 async function openRenderer(
   options: IRendererOptions,
   live: ILiveRenderer,
@@ -2306,15 +2344,27 @@ async function openRenderer(
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
   const hasWebGpuApi = source?.hasWebGPU() ?? "gpu" in (globalThis.navigator ?? {});
-  const forceWebGL =
+  let forceWebGL =
     typeof webEngineFallback === "string" ||
     (preferWebGPU &&
       !hasWebGpuApi &&
       options.webgpuFactory === undefined &&
       options.webgl2Factory === undefined);
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
-  const webglContext = (): WebGL2RenderingContext | null | undefined =>
-    canvas.getContext?.("webgl2", { alpha: true, antialias: rendererParameters.antialias });
+  // Three's implicit fallback and the outer retry share a canvas until we replace it.
+  let refusedCanvas: HTMLCanvasElement | undefined;
+  const webglContext = (): WebGL2RenderingContext | null | undefined => {
+    if (canvas === refusedCanvas) return null;
+    const { antialias } = rendererParameters;
+    let context = canvas.getContext?.("webgl2", { alpha: true, antialias });
+    if (context === null && antialias) {
+      // A refused multisampled drawing buffer need not rule out WebGL2 on this canvas.
+      context = canvas.getContext("webgl2", { alpha: true, antialias: false });
+      if (context) report("TN_WEBGL_CONTEXT: WebGL2 started without canvas antialiasing.");
+    }
+    if (context === null) refusedCanvas = canvas;
+    return context;
+  };
   let replacedCanvas: HTMLCanvasElement | undefined;
   const prepareWebglContext = (): WebGL2RenderingContext | undefined => {
     const context = webglContext();
@@ -2334,9 +2384,6 @@ async function openRenderer(
     }
     throw new Error("WebGL2 context unavailable.");
   };
-  const webgpuParameters = forceWebGL
-    ? { ...rendererParameters, forceWebGL: true }
-    : rendererParameters;
   for (let attempt = 0; webgpu && renderer === undefined && attempt < 2; attempt += 1) {
     if (attempt === 1) {
       report(
@@ -2345,18 +2392,27 @@ async function openRenderer(
       await new Promise((resolve) => setTimeout(resolve, GPU_MEMORY_SETTLE_MS));
     }
     opening = undefined;
+    let expired = false;
+    let checkingSurface = false;
+    const webgpuParameters = forceWebGL
+      ? { ...rendererParameters, forceWebGL: true }
+      : rendererParameters;
     try {
       const context = forceWebGL ? prepareWebglContext() : undefined;
-      const raw = options.webgpuFactory
-        ? await options.webgpuFactory(canvas, webgpuParameters)
-        : await import("three/webgpu").then(async (webgpu) => {
+      const surface = canvas;
+      const constructing = options.webgpuFactory
+        ? Promise.resolve(options.webgpuFactory(surface, webgpuParameters))
+        : import("three/webgpu").then(async (webgpu) => {
             // Two Sided Foliage lets the sun through on three's lit node materials too (PRD-643).
             (await import("./render/two-sided-foliage.js")).installFoliageTransmission(webgpu);
+            if (expired) return;
+            const limits = forceWebGL ? {} : await adapterTextureLimits();
+            if (expired) return;
             const instance = new webgpu.WebGPURenderer({
-              canvas,
+              canvas: surface,
               context,
               ...webgpuParameters,
-              ...(forceWebGL ? {} : await adapterTextureLimits()),
+              ...limits,
             });
             // Three's implicit fallback uses the same canvas even after WebGPU acquired it.
             const backend = instance as typeof instance & {
@@ -2365,24 +2421,45 @@ async function openRenderer(
             const fallback = backend._getFallback;
             if (typeof fallback === "function")
               backend._getFallback = (cause) => {
-                if (webglContext() === null) throw cause;
+                if (expired || webglContext() === null) throw cause;
                 return fallback.call(instance, cause);
               };
             return instance;
           });
-      const instance = raw as RendererInstance;
+      let instance: RendererInstance;
+      try {
+        instance = (await bounded(constructing, 10_000, "renderer creation")) as RendererInstance;
+      } catch (error) {
+        if (error instanceof RendererTimeout) {
+          expired = true;
+          void constructing.then(
+            (late) => late && discardRenderer(late as RendererInstance),
+            () => undefined,
+          );
+        }
+        throw error;
+      }
       opening = instance;
       live.target = instance;
       liveRenderers.add(live);
-      await instance.init?.();
+      if (instance.init)
+        await bounded(Promise.resolve(instance.init()), 10_000, "renderer initialization");
       const webglFallback = isWebGLFallbackRenderer(instance);
+      // Three configures the canvas lazily on first draw. Fail here while fallback is still possible.
+      if (instance.backend?.isWebGPUBackend === true && instance.getContext) {
+        checkingSurface = true;
+        if (!instance.getContext()) throw new Error("WebGPU canvas unavailable.");
+        checkingSurface = false;
+      }
       // A game that sets `toneMapping` on the renderer later (WorldEnvironment, Daylight) replaces this.
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
       const adapter = webglFallback
         ? readWebGlAdapterFacts(instance.backend?.gl ?? context)
-        : await readWebGpuAdapterFacts(instance);
+        : await bounded(readWebGpuAdapterFacts(instance), 1000, "adapter identity").catch(
+            (): IRendererAdapterFacts => ({}),
+          );
       const pipelineCensus = await createWebGpuPipelineCensus(instance, options, adapter);
       installDrawHook(instance, alphaAntialiasing);
       renderer = wrapRenderer(
@@ -2402,7 +2479,7 @@ async function openRenderer(
         // Three tags the renderer class; capture needs the backend that actually drew the frame.
         canvas.setAttribute?.("data-engine", "three.js webgl2");
         report(
-          `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${typeof webEngineFallback === "string" ? webEngineFallback : "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
+          `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${webgpuFailure ?? "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
         );
       }
       if (adapter.gpuClass !== undefined)
@@ -2411,10 +2488,14 @@ async function openRenderer(
       // Release the page's one slot before anything else: a renderer that failed to start still
       // holds it, so the next start in this page (a hot reload) threw TN_WASM_RENDERER_SINGLE and
       // hid this failure.
-      try {
-        opening?.dispose?.();
-      } catch {
-        // A half-started renderer may refuse to release; the fallback still has to be built.
+      expired = true;
+      if (opening) {
+        const cleanup = discardRenderer(opening);
+        if (!(error instanceof RendererTimeout)) {
+          await bounded(cleanup, 1000, "renderer disposal").catch(() => {
+            refusedCanvas = canvas;
+          });
+        }
       }
       liveRenderers.delete(live);
       const message = error instanceof Error ? error.message : String(error);
@@ -2440,7 +2521,21 @@ async function openRenderer(
       const outOfMemory = GPU_MEMORY_EXHAUSTED.test(message);
       if (/^TN_(?:WASM|NATIVE|ABI)_/u.test(message) && !deviceFault.test(message) && !outOfMemory)
         throw error;
-      if (typeof webEngineFallback !== "string") webgpuFailure = message;
+      if (!forceWebGL || webgpuFailure === undefined) webgpuFailure = message;
+      if (error instanceof RendererTimeout || checkingSurface) {
+        // A late adapter/device must not claim the replacement canvas or invoke implicit fallback on it.
+        if (opening || options.webgpuFactory) refusedCanvas = canvas;
+        if (
+          !forceWebGL &&
+          !options.webgpuFactory &&
+          !options.webgl2Factory &&
+          (!opening || opening.backend?.isWebGPUBackend === true)
+        ) {
+          forceWebGL = true;
+          attempt = -1;
+          continue;
+        }
+      }
       renderer = undefined;
       if (!outOfMemory) break;
     }
