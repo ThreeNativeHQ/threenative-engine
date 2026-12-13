@@ -193,6 +193,8 @@ export function measureReport(report, { counted = true } = {}) {
       gpuOtherMs: metric({ gpuOtherMs: metrics.gpuOtherMs ?? null }, "gpuOtherMs", true),
       renderP50Ms: metric(metrics, "renderP50Ms"),
       updateP50Ms: metric(metrics, "updateP50Ms"),
+      substepsP50: metric({ substepsP50: metrics.substepsP50 ?? null }, "substepsP50", true),
+      substepsMean: metric({ substepsMean: metrics.substepsMean ?? null }, "substepsMean", true),
       frameP50Ms: metric(metrics, "frameP50Ms"),
       frameP95Ms: metric(metrics, "frameP95Ms"),
       mainDraws: metric(metrics, "mainDraws", !counted),
@@ -332,6 +334,8 @@ export function checkedRun(raw, engine) {
 
 /** Engine-boundary costs, tracked per row without a goal until a measured floor sets one. */
 export const TRACKED = [
+  { key: "substepsP50", short: "Simulation ticks p50", unit: "/frame" },
+  { key: "substepsMean", short: "Simulation ticks mean", unit: "/frame" },
   { key: "presentedP99Ms", short: "Presented p99 (stutter)", unit: "ms" },
   { key: "frameWorstP95Ms", short: "CPU p95, worst window", unit: "ms" },
   { key: "renderSkipPct", short: "Frames not drawn", unit: "%" },

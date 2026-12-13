@@ -23,6 +23,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   ENGINES,
   LOAD_VOID,
@@ -32,6 +33,7 @@ import {
   writeLedger,
 } from "./stress-loop.mjs";
 
+import { checkHostSamples, hostSampler, intelHost, quietHostCheck, rc6 } from "./stress-host.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = process.env.TN_STRESS_DIR ?? join(homedir(), ".cache/tmp-tn/stress-loop");
 const SLOT = process.env.TN_GPU_SLOT ?? join(homedir(), ".cache/tmp-tn/gpu-measure.owner");
@@ -82,6 +84,7 @@ export async function waitQuiet({
   wait = sleep,
   now = Date.now,
   quiet = QUIET_LOAD,
+  check,
   holdMs = 60_000,
   pollMs = 5000,
   timeoutMs = 20 * 60_000,
@@ -91,16 +94,45 @@ export async function waitQuiet({
   let quietSince;
   for (;;) {
     const load = read();
-    if (load < quiet) quietSince ??= now();
-    else quietSince = undefined;
+    if (load < quiet) {
+      try {
+        check?.();
+        quietSince ??= now();
+      } catch (error) {
+        log(error.message);
+        quietSince = undefined;
+      }
+    } else quietSince = undefined;
     if (quietSince !== undefined && now() - quietSince >= holdMs) return load;
     if (now() - start >= timeoutMs)
       throw new Error(
-        `host load stayed at or above ${quiet} (last ${load}) for ${Math.round(timeoutMs / 60_000)} min; lock released`,
+        `host failed quiet check below ${quiet} (last load ${load}) for ${Math.round(timeoutMs / 60_000)} min; lock released`,
       );
     log(`load ${load}, waiting for ${holdMs / 1000} s under ${quiet}`);
     await wait(pollMs);
   }
+}
+
+// A conservative upper bound. The GPU may be awake without submitting work.
+export function intelBusy(start, end, elapsed) {
+  const idle = end - start;
+  if (
+    !Number.isFinite(idle) ||
+    idle < 0 ||
+    !Number.isFinite(elapsed) ||
+    elapsed <= 0 ||
+    idle > elapsed + 5
+  )
+    throw new Error("invalid Intel RC6 residency sample");
+  return Math.max(0, (100 * (elapsed - idle)) / elapsed);
+}
+
+async function sampleIntelBusy() {
+  const read = () => Number.parseInt(readFileSync(rc6, "utf8"), 10);
+  const start = read();
+  const time = performance.now();
+  await sleep(1000);
+  return intelBusy(start, read(), performance.now() - time);
 }
 
 /** The busiest GPU's utilization in percent, from nvidia-smi. Throws when it cannot be read: no reading is no idle GPU. */
@@ -120,7 +152,7 @@ export function readGpuUtilization() {
 
 /** Resolves once the GPU stayed under `limit` percent for `holdMs`; throws after `timeoutMs`. Fail closed before a run. */
 export async function waitGpuIdle({
-  read = readGpuUtilization,
+  read = intelHost ? sampleIntelBusy : readGpuUtilization,
   wait = sleep,
   now = Date.now,
   limit = GPU_IDLE_PERCENT,
@@ -132,7 +164,7 @@ export async function waitGpuIdle({
   const start = now();
   let idleSince;
   for (;;) {
-    const busy = read();
+    const busy = await read();
     if (busy < limit) idleSince ??= now();
     else idleSince = undefined;
     if (idleSince !== undefined && now() - idleSince >= holdMs) return busy;
@@ -173,11 +205,12 @@ async function clearForRun(browser, options, log) {
         closed.push(page.url());
         await page.close();
       }
-  try {
-    closed.push(...(await closeStrayPages(cdpPages(options.huntCdp))));
-  } catch {
-    // no hunt browser on this machine: nothing there to clear
-  }
+  if (!options.qualify)
+    try {
+      closed.push(...(await closeStrayPages(cdpPages(options.huntCdp))));
+    } catch {
+      // no hunt browser on this machine: nothing there to clear
+    }
   if (closed.length > 0) log(`closed stray pages: ${closed.join(", ")}`);
   await waitGpuIdle({ timeoutMs: options.gpuTimeoutMin * 60_000, log });
 }
@@ -204,6 +237,34 @@ const meanFields = (objects) =>
     Object.keys(objects[0]).map((key) => [key, mean(objects.map((object) => object[key]))]),
   );
 
+// An adaptive run can change tiers within a window or between repetitions.
+function poolAdaptiveWindows(report, valid) {
+  const adaptive = report.preset?.match(/^(.+-adaptive-)(high|medium|low|mixed)$/u);
+  if (!adaptive) return;
+  const totals = new Map();
+  for (const { report: run } of valid) {
+    const counts = run.presetWindows ?? { [run.preset]: run.windows };
+    let windows = 0;
+    for (const [preset, count] of Object.entries(counts)) {
+      if (
+        !["high", "medium", "low"].some((tier) => preset === adaptive[1] + tier) ||
+        !Number.isInteger(count) ||
+        count <= 0
+      )
+        throw new Error(`invalid adaptive window count for ${preset}`);
+      totals.set(preset, (totals.get(preset) ?? 0) + count);
+      windows += count;
+    }
+    if (!windows || windows !== run.windows) throw new Error("inconsistent adaptive windows");
+  }
+  report.windows = valid.reduce((sum, run) => sum + run.report.windows, 0);
+  report.seconds = valid.reduce((sum, run) => sum + run.report.seconds, 0);
+  if (totals.size > 1) {
+    report.preset = `${adaptive[1]}mixed`;
+    report.presetWindows = Object.fromEntries(totals);
+  }
+}
+
 /**
  * One wrapper from an arm's runs: void runs (load above LOAD_VOID) leave out, the rest are averaged field by field.
  * Every valid run must carry the same build, or the arm changed mid-window. Returns undefined with no valid run.
@@ -219,6 +280,7 @@ export function poolRuns(runs) {
   )
     throw new Error(`arm ${first.url} served different builds within one window`);
   const report = { ...first.report, metrics: meanFields(valid.map((run) => run.report.metrics)) };
+  poolAdaptiveWindows(report, valid);
   if (first.report.extra !== undefined)
     report.extra = meanFields(valid.map((run) => run.report.extra));
   // A report may carry a record of per-stage numbers (the PRD-771 frame stages, PRD-828 AC-1). Pooling
@@ -252,6 +314,19 @@ const sha12 = (...bodies) => {
   return hash.digest("hex").slice(0, 12);
 };
 
+export function identifyBuild(modules, scripts, commit) {
+  // Extended loads physics after the renderer. Include both, independent of response order.
+  const bodies = (entries) =>
+    entries.toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
+  return {
+    kind: modules.length ? "wasm" : "js",
+    sha256: sha12(...bodies(modules), ...bodies(scripts)),
+    wasmSha256: modules.length ? sha12(...bodies(modules)) : null,
+    jsSha256: scripts.length ? sha12(...bodies(scripts)) : null,
+    commit,
+  };
+}
+
 function playwright() {
   const fromTest = createRequire(
     realpathSync(join(ROOT, "node_modules/@playwright/test/package.json")),
@@ -259,13 +334,14 @@ function playwright() {
   return fromTest("playwright-core");
 }
 
-async function launchBrowser({ pass, browser: executable }) {
+async function launchBrowser({ pass, browser: executable, memory }) {
   const profile = mkdtempSync(join(tmpdir(), "tn-fair-"));
   const child = spawn(
     executable,
     [
       ...BRAVE_FLAGS,
       ...PASSES[pass],
+      ...(memory ? ["--enable-precise-memory-info"] : []),
       `--user-data-dir=${profile}`,
       "--remote-debugging-port=0",
       "about:blank",
@@ -290,6 +366,7 @@ async function launchBrowser({ pass, browser: executable }) {
   const connected = await playwright().chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   return {
     browser: connected,
+    group: child.pid,
     async close() {
       await connected.close().catch(() => undefined);
       signal("SIGTERM");
@@ -321,12 +398,14 @@ export function recordFrameStarts() {
 export function recordBudgetWindows() {
   const windows = [];
   globalThis.__TN_BUDGET__ = windows;
-  const debug = console.debug.bind(console);
-  console.debug = (...args) => {
-    if (typeof args[0] === "string" && args[0].startsWith("TN_FRAME_BUDGET:"))
-      windows.push(JSON.parse(args[0].slice("TN_FRAME_BUDGET:".length)));
-    debug(...args);
-  };
+  for (const level of ["debug", "log"]) {
+    const write = console[level].bind(console);
+    console[level] = (...args) => {
+      if (typeof args[0] === "string" && args[0].startsWith("TN_FRAME_BUDGET:"))
+        windows.push(JSON.parse(args[0].slice("TN_FRAME_BUDGET:".length)));
+      write(...args);
+    };
+  }
 }
 
 /** Windows a holdout report skips after load: shader compiles, first uploads, the scene's entry. */
@@ -377,6 +456,8 @@ export function holdoutReport(windows, { name, viewport }) {
       gpuP95Ms: median((w) => w.gpu?.p95),
       renderP50Ms: median((w) => w.phases.render.p50, "phases.render.p50"),
       updateP50Ms: median((w) => w.phases.update.p50, "phases.update.p50"),
+      substepsP50: median((w) => w.substeps?.p50),
+      substepsMean: median((w) => w.substeps?.mean),
       frameP50Ms: median((w) => w.frame.p50, "frame.p50"),
       frameP95Ms: median((w) => w.frame.p95, "frame.p95"),
       frameP99Ms: median((w) => w.frame.p99, "frame.p99"),
@@ -423,31 +504,131 @@ export function presentedFromStarts(starts, seconds) {
   return { presentedP50Ms: at(0.5), presentedP95Ms: at(0.95), presentedP99Ms: at(0.99) };
 }
 
+// Separate diagnostic pages only. Count allocated buffer bytes and texture
+// samples, including array layers and mips. Texture samples are not VRAM bytes.
+export function recordMemory() {
+  const live = { bufferBytes: 0, textureSamples: 0 };
+  const peak = { ...live, jsHeapBytes: 0, wasmHeapBytes: 0 };
+  const samples = [];
+  globalThis.__TN_MEMORY__ = { peak, samples };
+  const allocations = new WeakMap();
+  const free = ({ key, size }) => {
+    live[key] -= size;
+  };
+  const released = new FinalizationRegistry(free);
+  function track(method, prototype, key, measure) {
+    const create = GPUDevice.prototype[method];
+    const destroy = prototype.destroy;
+    GPUDevice.prototype[method] = function (...args) {
+      const resource = create.apply(this, args);
+      const size = measure(resource);
+      const record = { key, size };
+      allocations.set(resource, record);
+      released.register(resource, record, resource);
+      live[key] += size;
+      peak[key] = Math.max(peak[key], live[key]);
+      return resource;
+    };
+    prototype.destroy = function (...args) {
+      const result = destroy.apply(this, args);
+      const record = allocations.get(this);
+      if (record) {
+        released.unregister(this);
+        allocations.delete(this);
+        free(record);
+      }
+      return result;
+    };
+  }
+  track("createBuffer", GPUBuffer.prototype, "bufferBytes", (b) => b.size);
+  track("createTexture", GPUTexture.prototype, "textureSamples", (t) => {
+    let size = 0;
+    for (let level = 0; level < t.mipLevelCount; level++) {
+      const mip = (n) => Math.max(1, n >> level);
+      const layers = t.dimension === "3d" ? mip(t.depthOrArrayLayers) : t.depthOrArrayLayers;
+      size += mip(t.width) * mip(t.height) * layers * t.sampleCount;
+    }
+    return size;
+  });
+  setInterval(() => {
+    const jsHeapBytes = performance.memory?.usedJSHeapSize;
+    const wasmHeapBytes = globalThis.__tnWasmMemoryBytes?.();
+    if (!wasmHeapBytes) return;
+    peak.jsHeapBytes = Math.max(peak.jsHeapBytes, jsHeapBytes);
+    peak.wasmHeapBytes = Math.max(peak.wasmHeapBytes, wasmHeapBytes);
+    samples.push({ ...live, jsHeapBytes, wasmHeapBytes });
+  }, 1000);
+}
+
+const memoryKeys = ["jsHeapBytes", "wasmHeapBytes", "bufferBytes", "textureSamples"];
+function checkMemory(memory) {
+  if (!(memory?.samples?.length >= 50)) throw new Error("short memory sample series");
+  for (const key of memoryKeys) {
+    const peak = memory.peak[key];
+    if (
+      !Number.isFinite(peak) ||
+      peak <= 0 ||
+      memory.samples.some((row) => !Number.isFinite(row[key]) || row[key] < 0 || row[key] > peak)
+    )
+      throw new Error(`invalid memory observation: ${key}`);
+  }
+}
+
 /** One timing run: a fresh page at 1280x720, nothing attached but the page's own report. */
-async function measureArm(browser, arm, { pass, settle, commit }) {
+async function measureArm(
+  browser,
+  arm,
+  { pass, settle, commit, qualify, group, condition, memory },
+) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
+  if (memory) await page.addInitScript(recordMemory);
   if (pass === "uncapped") await page.addInitScript(recordFrameStarts);
   const holdout = holdoutOf(arm.variant);
-  if (holdout !== undefined) await page.addInitScript(recordBudgetWindows);
+  if (holdout !== undefined || qualify) await page.addInitScript(recordBudgetWindows);
   const scripts = [];
-  let wasm;
+  const modules = [];
+  // An isolation reload can invalidate a CDP request before the settle timer ends.
+  // Handle it immediately and reject the run through normal browser/lock cleanup.
+  let responseError;
+  const bodyOf = (response) =>
+    response.body().then(
+      (body) => [response.url(), body],
+      (error) => {
+        responseError = error;
+      },
+    );
   page.on("response", (response) => {
     const url = response.url();
-    if (url.endsWith(".wasm")) wasm = response.body();
+    if (new URL(url).pathname.endsWith(".wasm")) modules.push(bodyOf(response));
     else if (
       response.request().resourceType() === "script" &&
       url.startsWith(new URL(arm.url).origin)
     )
-      scripts.push(response.body().then((body) => [url, body]));
+      scripts.push(bodyOf(response));
   });
   try {
     await page.setViewportSize({ width: 1280, height: 720 });
     const t0 = Date.now();
-    const { load } = await withLoadSamples(async () => {
-      await page.goto(arm.url, { waitUntil: "load", timeout: 120_000 });
-      await page.waitForTimeout(settle * 1000);
-    });
+    const sample = qualify ? hostSampler(group) : undefined;
+    const host = [];
+    const read = () => {
+      if (sample) {
+        try {
+          host.push(sample());
+        } catch (error) {
+          host.push({ error: error.message });
+        }
+      }
+      return readLoad();
+    };
+    const { load } = await withLoadSamples(
+      async () => {
+        await page.goto(arm.url, { waitUntil: "load", timeout: 120_000 });
+        await page.waitForTimeout(settle * 1000);
+      },
+      { read, everyMs: qualify ? 5000 : 10000 },
+    );
     const report =
       holdout === undefined
         ? await page.evaluate(() => globalThis.__TN_STRESS__ ?? null)
@@ -455,7 +636,10 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
             name: holdout,
             viewport: "1280x720",
           });
-    if (!report?.metrics) throw new Error(`no __TN_STRESS__ report on ${arm.url}`);
+    if (!report?.metrics) {
+      const detail = await page.evaluate(() => document.body.innerText.slice(0, 300));
+      throw new Error(`no __TN_STRESS__ report on ${arm.url}: ${detail}`);
+    }
     if (pass === "uncapped") {
       const starts = await page.evaluate(() => globalThis.__TN_FRAME_STARTS__);
       report.metrics = {
@@ -464,6 +648,8 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
         ...presentedFromStarts(starts, report.seconds),
       };
     }
+    const usage = memory ? await page.evaluate(() => globalThis.__TN_MEMORY__) : undefined;
+    if (memory) checkMemory(usage);
     const dpr = await page.evaluate(() => devicePixelRatio);
     const adapterInfo = await page.evaluate(async () => {
       const info = (await navigator.gpu?.requestAdapter())?.info;
@@ -471,13 +657,9 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
         ? [info.vendor, info.architecture, info.description].filter(Boolean).join(" / ")
         : "";
     });
-    const bundle = (await Promise.all(scripts)).sort(([a], [b]) => a.localeCompare(b));
-    const build =
-      wasm === undefined
-        ? { kind: "js", sha256: sha12(...bundle.map(([, body]) => body)), commit }
-        : // The engine is the Wasm and the JS around it (core, the facade): a core-only change left the Wasm hash
-          // equal, so a paired window could not prove its two arms were two builds (rows #319-#322).
-          { kind: "wasm", sha256: sha12(await wasm, ...bundle.map(([, body]) => body)), commit };
+    const [wasm, js] = await Promise.all([Promise.all(modules), Promise.all(scripts)]);
+    if (responseError) throw responseError;
+    const build = identifyBuild(wasm, js, commit);
     return {
       ...arm,
       at: new Date().toISOString(),
@@ -485,6 +667,22 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
       pass,
       dpr,
       adapterInfo,
+      memory: usage,
+
+      ...(qualify
+        ? {
+            host,
+            condition,
+            gpuPasses: gpuSegments(await page.evaluate(() => globalThis.__tnGpuSegments)),
+            surfaces: await page.evaluate(() =>
+              globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
+                ...surface,
+                targetFps,
+                targetSource,
+              })),
+            ),
+          }
+        : {}),
       build,
       load,
       report,
@@ -496,38 +694,341 @@ async function measureArm(browser, arm, { pass, settle, commit }) {
 }
 
 /** Waits for the GPU slot other sessions share (as measure.sh does), then takes it. Returns the release function. */
-async function takeSlot(minutes, log) {
-  while (existsSync(SLOT)) {
-    const [owner, start, held] = readFileSync(SLOT, "utf8").trim().split(" ");
+export async function takeSlot(minutes, log, slot = SLOT) {
+  while (existsSync(slot)) {
+    const [owner, start, held] = readFileSync(slot, "utf8").trim().split(" ");
     if (Date.now() > Date.parse(start) + Number(held) * 60_000) break;
     log(`GPU slot held by ${owner}, waiting`);
     await sleep(15_000);
   }
   const mine = `fair ${new Date().toISOString()} ${minutes}`;
-  writeFileSync(SLOT, `${mine}\n`);
+  writeFileSync(slot, `${mine}\n`);
   return () => {
-    if (existsSync(SLOT) && readFileSync(SLOT, "utf8").startsWith("fair "))
-      rmSync(SLOT, { force: true });
+    if (existsSync(slot) && readFileSync(slot, "utf8").trim() === mine)
+      rmSync(slot, { force: true });
   };
+}
+
+function checkArms(arms, mode) {
+  const [a, b] = arms;
+  if (
+    !["aa", "ab"].includes(mode) ||
+    arms.length !== 2 ||
+    a.url === b.url ||
+    arms.some(
+      (arm) =>
+        arm.engine !== "threenative-wasm" ||
+        arm.variant !== a.variant ||
+        !/^systems&extended&uncapped(?:&load=0\.1|&max)?$/u.test(arm.variant) ||
+        new URL(arm.url).search !== `?stress&${arm.variant}`,
+    )
+  )
+    throw new Error("--qualify aa|ab requires two distinct matching Extended URLs");
+}
+
+function extendedWorkload(variant, baseline) {
+  const light = variant.endsWith("&load=0.1");
+  const max = variant.endsWith("&max");
+  const counts = { ...baseline.counts };
+  if (light)
+    for (const key of [
+      "trees",
+      "rocks",
+      "houses",
+      "props",
+      "crowd",
+      "bodies",
+      "frozen",
+      "lodProps",
+      "grounded",
+      "rays",
+      "billboards",
+      "characters",
+      "transparent",
+      "dynamicBatch",
+    ])
+      counts[key] = Math.round(counts[key] / 10);
+  if (max)
+    Object.assign(counts, {
+      trees: 12000,
+      rocks: 18000,
+      houses: 300,
+      props: 1500,
+      crowd: 300,
+      bodies: 800,
+      frozen: 1800,
+      lodProps: 1500,
+      grounded: 300,
+      rays: 300,
+      billboards: 300,
+      particles: 96000,
+      lights: 32,
+    });
+  return { counts, layers: baseline.layers, preset: max ? "max" : light ? "realx0.1" : "real" };
+}
+
+function fixedSurface(surface) {
+  return (
+    surface?.resolutionScale === 1 &&
+    surface.scaleSource === "pinned" &&
+    surface.drawingBufferWidth === 1280 &&
+    surface.drawingBufferHeight === 720 &&
+    (surface.targetFps === 0 ||
+      (["display", "fallback"].includes(surface.targetSource) && surface.targetFps > 0))
+  );
+}
+
+function checkReport(run, first, expected, fail) {
+  const { report } = run;
+  if (Boolean(run.memory) !== Boolean(first.memory)) fail("mixed memory and timing runs");
+  if (run.memory) checkMemory(run.memory);
+  if (!(run.surfaces?.length >= report.windows + 2) || !run.surfaces.every(fixedSurface))
+    fail("missing or changed surface or frame cap");
+  if (
+    !run.adapterInfo?.trim() ||
+    run.adapterInfo !== first.adapterInfo ||
+    report.adapter !== first.report.adapter ||
+    !report.adapter ||
+    report.adapter === "unknown" ||
+    run.dpr !== 1 ||
+    report.viewport !== "1280x720"
+  )
+    fail("adapter or viewport mismatch");
+  if (
+    report.preset !== expected.preset ||
+    !isDeepStrictEqual(report.layers, expected.layers) ||
+    !isDeepStrictEqual(report.counts, expected.counts)
+  )
+    fail("workload differs from Extended");
+  if (
+    !Number.isInteger(report.windows) ||
+    report.windows < 10 ||
+    !Number.isFinite(report.seconds) ||
+    report.seconds < 49.9
+  )
+    fail("short measurement");
+}
+const timingKeys = [
+  "fps",
+  "frameP50Ms",
+  "frameP95Ms",
+  "frameP99Ms",
+  "renderP50Ms",
+  "gpuP50Ms",
+  "gpuP95Ms",
+  "presentedP95Ms",
+  "presentedP99Ms",
+];
+
+function checkMetrics(report, fail) {
+  for (const key of timingKeys)
+    if (!Number.isFinite(report.metrics?.[key]) || report.metrics[key] <= 0) fail(`missing ${key}`);
+}
+
+// Check the original sequence before poolRuns can discard a void or average away a mismatch.
+export function validateBlock(arms, runs, mode, baseline) {
+  checkArms(arms, mode);
+  const order = abba(arms);
+  if (runs.length !== order.length) throw new Error("incomplete ABBA block");
+  const expected = extendedWorkload(arms[0].variant, baseline);
+  const builds = new Map();
+  for (const [index, run] of runs.entries()) {
+    const { report, load, build } = run;
+    const fail = (reason) => {
+      throw new Error(`ABBA run ${index + 1}: ${reason}`);
+    };
+    if (
+      run.url !== order[index].url ||
+      run.pass !== "uncapped" ||
+      run.engine !== order[index].engine
+    )
+      fail("wrong arm or pass");
+    if (
+      !load?.length ||
+      load.some((value) => !Number.isFinite(value) || value < 0 || value > LOAD_VOID)
+    )
+      fail("missing or excessive load");
+    checkHostSamples(run.host);
+    checkReport(run, runs[0], expected, fail);
+    checkMetrics(report, fail);
+    if (
+      build?.kind !== "wasm" ||
+      !build.commit ||
+      ![build.sha256, build.wasmSha256, build.jsSha256].every((hash) =>
+        /^[a-f0-9]{12}$/u.test(hash),
+      ) ||
+      (builds.has(run.url) && !isDeepStrictEqual(build, builds.get(run.url)))
+    )
+      fail("missing or changed build");
+    builds.set(run.url, build);
+  }
+  if ((runs[0].build.sha256 === runs[1].build.sha256) !== (mode === "aa"))
+    throw new Error(`wrong fingerprints for ${mode}`);
+}
+
+const median = (values) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+// Read the lab's existing GPU timestamp ring only after the timing window closes.
+// The other passes, output and gather belong to the same frame, so sum before taking p50.
+export function gpuSegments(samples) {
+  if (
+    !samples?.length ||
+    samples.some(
+      (frame) => frame.length !== 7 || frame.some((value) => !Number.isFinite(value) || value < 0),
+    )
+  )
+    throw new Error("incomplete GPU pass timestamps");
+  return {
+    samples: samples.length,
+    sunMs: median(samples.map((row) => row[1])),
+    lampMs: median(samples.map((row) => row[6])),
+    mainMs: median(samples.map((row) => row[2])),
+    otherMs: median(samples.map((row) => row[3] + row[4] + row[5])),
+  };
+}
+
+function pairedMetric(key, values, budget) {
+  const aa = values.slice(0, 8);
+  const center = median(aa);
+  const noisePct = Math.max(3, ...aa.map((value) => (200 * Math.abs(value - center)) / center));
+  if (values.length === 8) return { aa, center, noisePct };
+  const rest = values.slice(8);
+  // Adjacent pairs from A B B A | B A A B, expressed as [baseline, candidate].
+  const pairs = [
+    [0, 1],
+    [3, 2],
+    [5, 4],
+    [6, 7],
+  ].map(([i, j]) => [rest[i], rest[j]]);
+  const direction = key === "fps" ? 1 : -1;
+  const gains = pairs.map(([a, b]) => (direction * 100 * (b - a)) / a);
+  const medianGainPct = median(gains);
+  const bothOrdersImprove = median(gains.slice(0, 2)) > 0 && median(gains.slice(2)) > 0;
+  return {
+    aa,
+    center,
+    noisePct,
+    pairs,
+    gains,
+    medianGainPct,
+    bothOrdersImprove,
+    aboveNoise: bothOrdersImprove && medianGainPct > noisePct,
+    regression: medianGainPct < -noisePct,
+    ...(budget === undefined
+      ? {}
+      : { budget, withinBudget: pairs.every(([, b]) => direction * (b - budget) >= 0) }),
+  };
+}
+
+// Report only timing budgets. Memory, gameplay and visual checks are independent gates.
+export function compareBlocks(arms, blocks, baseline) {
+  if (![2, 4].includes(blocks.length))
+    throw new Error("need A/A in both orders, optionally followed by A/B in both orders");
+  for (const [i, block] of blocks.entries())
+    validateBlock(i % 2 ? arms.toReversed() : arms, block, i < 2 ? "aa" : "ab", baseline);
+  const runs = blocks.flat();
+  const first = runs[0];
+  checkRunOrder(arms, runs, first);
+  if (first.memory)
+    return Object.fromEntries(
+      memoryKeys.map((key) => [
+        key,
+        pairedMetric(
+          key,
+          runs.map((run) => run.memory.peak[key]),
+        ),
+      ]),
+    );
+  const budgets =
+    first.report.preset !== "real"
+      ? {}
+      : first.adapterInfo.startsWith("nvidia")
+        ? { fps: 60, frameP50Ms: 12, renderP50Ms: 8, presentedP95Ms: 20 }
+        : { fps: 30 };
+  return Object.fromEntries(
+    timingKeys.map((key) => [
+      key,
+      pairedMetric(
+        key,
+        runs.map((run) => run.report.metrics[key]),
+        budgets[key],
+      ),
+    ]),
+  );
+}
+
+function checkRunOrder(arms, runs, first) {
+  for (const [i, run] of runs.entries()) {
+    const reference = i >= 8 && run.url === arms[1].url ? runs[9] : first;
+    if (
+      !isDeepStrictEqual(run.build, reference.build) ||
+      Boolean(run.memory) !== Boolean(first.memory) ||
+      run.condition !== first.condition ||
+      run.adapterInfo !== first.adapterInfo ||
+      run.report.adapter !== first.report.adapter
+    )
+      throw new Error("build or adapter drift between blocks");
+    if (
+      !Number.isFinite(Date.parse(run.at)) ||
+      (i && Date.parse(run.at) <= Date.parse(runs[i - 1].at))
+    )
+      throw new Error("missing, repeated or out-of-order run");
+  }
+}
+
+function readBlock(options, tag) {
+  const runs = options.arms.flatMap((arm) => {
+    const file = (i) =>
+      join(options.outDir, fileName(tag, "uncapped", `${arm.engine} ${arm.url}`, i));
+    if (existsSync(file(2))) throw new Error("reused tag, supply one unique tag per block");
+    return [0, 1].map((i) => JSON.parse(readFileSync(file(i), "utf8")));
+  });
+  return runs.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function parseArgs(argv) {
   const flags = {};
   const specs = [];
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--no-record") flags["no-record"] = "1";
+    if (["--no-record", "--memory"].includes(argv[i])) flags[argv[i].slice(2)] = "1";
     else if (argv[i].startsWith("--")) flags[argv[i].slice(2)] = argv[++i];
     else specs.push(argv[i]);
   }
+  return parseOptions(flags, specs);
+}
+
+function parseOptions(flags, specs) {
   const passes = (flags.passes ?? "vsync,uncapped").split(",");
   if (passes.some((pass) => !(pass in PASSES)))
     throw new Error(`--passes must list ${Object.keys(PASSES).join(", ")}`);
   if (specs.length === 0) throw new Error("fair needs at least one <engine>=<url> arm");
+  const arms = specs.map(parseArm);
+  if (Object.hasOwn(flags, "qualify")) {
+    checkArms(arms, flags.qualify);
+    if (flags.qualify === "ab" && (!flags.commit || !flags["second-commit"]))
+      throw new Error("A/B requires --commit and --second-commit in URL order");
+    if (flags.passes !== "uncapped" || !flags["no-record"])
+      throw new Error("--qualify requires --passes uncapped --no-record");
+  }
+  if (flags["second-commit"] && arms[1]) arms[1].commit = flags["second-commit"];
+  return fairOptions(arms, passes, flags);
+}
+
+function fairOptions(arms, passes, flags) {
   return {
-    arms: specs.map(parseArm),
+    arms,
+    qualify: flags.qualify,
+    compare: flags.compare,
+    memory: Boolean(flags.memory),
+
     passes,
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
+    condition: Number(flags.condition ?? 0),
     lockWait: Number(flags["lock-wait"] ?? 3600),
     locked: flags.locked !== undefined,
     huntCdp: flags["hunt-cdp"] ?? "http://127.0.0.1:9333",
@@ -586,20 +1087,49 @@ export function saveRun(options, pass, run) {
   writeFileSync(join(options.outDir, fileName(options.tag, pass, key, index)), JSON.stringify(run));
 }
 
+// A separate page lets the laptop settle from cold-start boost. All measured
+// pages still start fresh, including their warmup, idle and thermal checks.
+export async function conditionArm(context, url, seconds, waitIdle) {
+  if (!seconds) return;
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(url, { waitUntil: "load", timeout: 120000 });
+    await page.waitForTimeout(seconds * 1000);
+    if (!(await page.evaluate(() => globalThis.__TN_STRESS__?.windows > 0)))
+      throw new Error("conditioning page did not produce a report");
+  } finally {
+    await page.close();
+  }
+  await waitIdle();
+}
+
 /** One pass in one fresh browser: every arm in ABBA order, pooled per arm into a wrapper file. */
 async function measurePass(pass, options, order, { open, log }) {
-  const { browser, close } = await launchBrowser({ pass, browser: options.browser });
+  const { browser, close, group } = await launchBrowser({
+    pass,
+    browser: options.browser,
+    memory: options.memory,
+  });
   open.push(close);
   const runs = new Map();
+  const sequence = [];
   try {
     for (const arm of order) {
       // One bad arm must not throw away the minutes the other arms already measured (and the queue wait before them).
-      await clearForRun(browser, options, log);
+      const idle = () => clearForRun(browser, options, log);
+      await idle();
+      await conditionArm(browser.contexts()[0], arm.url, options.condition, idle);
       const run = await measureArm(browser, arm, {
         pass,
         settle: options.settle,
-        commit: options.commit,
+        qualify: options.qualify,
+        condition: options.condition,
+        memory: options.memory,
+        group,
+        commit: arm.commit ?? options.commit,
       }).catch((error) => {
+        if (options.qualify) throw error;
         log(`${pass} ${arm.engine} ${arm.variant}: run failed, left out: ${error.message}`);
       });
       if (run === undefined) continue;
@@ -609,6 +1139,9 @@ async function measurePass(pass, options, order, { open, log }) {
         `${pass} ${arm.engine} ${arm.variant}: fps ${fps} frame p50 ${frameP50Ms} gpu p95 ${gpuP95Ms} load peak ${peak}${peak > LOAD_VOID ? " VOID" : ""}`,
       );
       saveRun(options, pass, run);
+      if (run.host) checkHostSamples(run.host);
+      sequence.push(run);
+
       // By URL: two arms of one engine and the same flag keys are still two arms.
       runs.set(arm.url, [...(runs.get(arm.url) ?? []), run]);
     }
@@ -616,6 +1149,7 @@ async function measurePass(pass, options, order, { open, log }) {
     open.pop();
     await close();
   }
+  if (options.qualify) validateBlock(options.arms, sequence, options.qualify, options.baseline);
   const rows = [];
   for (const [url, list] of runs) {
     const pooled = poolRuns(list);
@@ -652,13 +1186,23 @@ function recordRows(rows, options, ledgerPath, log) {
 
 export async function runFair(argv, { ledgerPath }) {
   const options = parseArgs(argv);
+  if (options.memory && !options.qualify) throw new Error("--memory requires --qualify");
+  if (!Number.isFinite(options.condition) || options.condition < 0)
+    throw new Error("invalid --condition seconds");
+  if (options.qualify || options.compare)
+    options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
+  if (options.compare) {
+    checkArms(options.arms, "aa");
+    const blocks = options.compare.split(",").map((tag) => readBlock(options, tag));
+    console.log(JSON.stringify(compareBlocks(options.arms, blocks, options.baseline), null, 2));
+    return;
+  }
+  mkdirSync(DIR, { recursive: true });
   if (!options.locked) runLocked(argv, options);
   const log = (message) => console.log(`fair: ${message}`);
   const order = abba(options.arms);
-  const releaseSlot = await takeSlot(
-    Math.ceil((order.length * options.passes.length * (options.settle + 20)) / 60) + 5,
-    log,
-  );
+  // A quiet hold may outlast the measured runs. Cover the watchdog's full lifetime.
+  const releaseSlot = await takeSlot(options.maxMinutes, log);
   const open = [];
   const cleanup = async () => {
     releaseSlot();
@@ -672,7 +1216,11 @@ export async function runFair(argv, { ledgerPath }) {
     process.once(signal, () => cleanup().finally(() => process.exit(130)));
   try {
     log(`waiting for load < ${QUIET_LOAD} for 60 s`);
-    await waitQuiet({ timeoutMs: options.quietTimeoutMin * 60_000, log });
+    await waitQuiet({
+      timeoutMs: options.quietTimeoutMin * 60_000,
+      log,
+      check: options.qualify ? quietHostCheck() : undefined,
+    });
     mkdirSync(options.outDir, { recursive: true });
     const rows = [];
     for (const pass of options.passes)

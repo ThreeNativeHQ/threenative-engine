@@ -307,18 +307,17 @@ struct SphereSet {
     std::vector<std::weak_ptr<Object3D>> objects;
     std::vector<double> radii;
     std::vector<CompiledNode> nodes;
-    std::vector<std::pair<uint32_t, double>> sphereNodeIndices;
+    std::vector<std::pair<int32_t, double>> sphereNodeIndices;
     const Object3D* compiledModel = nullptr;
-    uint64_t compiledHierarchy = 0;
+    uint64_t compiledSubtree = 0;
     bool compiledValid = false;
     bool compiledCanFast = false;
     std::vector<std::array<double, 10>> cachedNodeTrs;
-    std::vector<std::array<double, 12>> cachedLocalMats;
+    std::vector<std::array<double, 4>> cachedHeightRows;
     std::vector<uint8_t> nodeChangedScratch;
     bool cachedPoseValid = false;
-    std::vector<std::array<double, 4>> cachedLocalSpheres;
-    double cachedUprightScaleY = 0.0;
-    double cachedUprightMinY = 0.0;
+    std::array<double, 4> modelHeightRow{};
+    double cachedMinY = 0.0;
     // Whether `model` hangs under the group the last `__tnGroundSnapApply` named; the chain to the root only
     // moves on a hierarchy change, so this is a compare a frame instead of a walk up the spine.
     const Object3D* cachedCarriesGroup = nullptr;
@@ -718,7 +717,7 @@ void registerObject3D(ClassBinding& b) {
     // over it, so a walk costs one crossing, not two per object (children and visible).
     // ponytail: a snapshot; an object a callback adds or removes mid-walk is not revisited, as three's
     // live walk would. Walk live if a game depends on it.
-    // `__walk(visibleOnly, withParents)`: with parents, each object is followed by its parent's index
+    // `__walk(visibleOnly, withParents, meshesOnly)`: with parents, each object is followed by its parent's index
     // in the walk (-1 when the parent is outside it), so a back end learns every `parent` it walked.
     b.methods["__walk"] = [](void* self, const Args& a, Store& store) {
         std::vector<Object3D*> objects;
@@ -726,11 +725,14 @@ void registerObject3D(ClassBinding& b) {
         if (boolean(a, 0, false)) as<Object3D>(self)->traverseVisible(collect, &objects);
         else as<Object3D>(self)->traverse(collect, &objects);
         const bool withParents = boolean(a, 1, false);
+        // Shadow LOD sync needs no handles for bones or groups when a prop spawns.
+        const bool meshesOnly = boolean(a, 2, false);
         std::unordered_map<const Object3D*, double> index;
         if (withParents) index.reserve(objects.size());
         Args walked;
         walked.reserve(objects.size() * (withParents ? 2 : 1));
         for (Object3D* object : objects) {
+            if (meshesOnly && !dynamic_cast<Mesh*>(object)) continue;
             walked.push_back(foundObject(store, object));
             if (!withParents) continue;
             const auto parent = index.find(object->parent);
@@ -1246,10 +1248,11 @@ void registerObject3D(ClassBinding& b) {
         SphereSet& set = sphereSetOf(model);
         if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
         const uint64_t hv = Object3D::hierarchyVersion();
-        // A set compiled at this hierarchy version holds only live nodes (a linked node's death moves the version),
-        // so only a set still to compile, or one falling back to the slow walk, is swept here beforehand.
-        const bool compiledFast = set.compiledValid && set.compiledHierarchy == hv && set.compiledModel == &model &&
-                                  set.compiledCanFast && !set.nodes.empty();
+        // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
+        // removing or destroying a link stamps the model. The group above still needs the global version.
+        const uint64_t subtree = model.subtreeVersion();
+        const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
+        const bool compiledFast = compiled() && set.compiledCanFast && !set.nodes.empty();
         if (!compiledFast) {
             for (const auto& weakObj : set.objects) {
                 if (weakObj.expired())
@@ -1259,17 +1262,17 @@ void registerObject3D(ClassBinding& b) {
 
         auto measureLowest = [&]() -> double {
             model.updateWorldMatrix(true, false, false);
-            if (!set.compiledValid || set.compiledHierarchy != hv || set.compiledModel != &model) {
+            if (!compiled()) {
                 set.nodes.clear();
                 set.sphereNodeIndices.clear();
                 set.compiledModel = &model;
-                set.compiledHierarchy = hv;
+                set.compiledSubtree = subtree;
                 // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
                 set.compiledValid = false;
                 set.compiledCanFast = true;
                 set.cachedPoseValid = false;
                 set.cachedNodeTrs.clear();
-                set.cachedLocalMats.clear();
+                set.cachedHeightRows.clear();
                 set.nonBoneIndices.clear();
                 set.cachedSkeletonVersions.clear();
                 set.cachedBoneVersions.clear();
@@ -1312,7 +1315,7 @@ void registerObject3D(ClassBinding& b) {
                         if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
                         parentIdx = foundIdx;
                     }
-                    set.sphereNodeIndices.emplace_back(static_cast<uint32_t>(parentIdx), set.radii[i]);
+                    set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
                 }
                 for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
                     if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
@@ -1321,10 +1324,18 @@ void registerObject3D(ClassBinding& b) {
 
             if (set.compiledCanFast && !set.nodes.empty()) {
                 const std::size_t nCount = set.nodes.size();
-                if (set.cachedNodeTrs.size() != nCount || set.cachedLocalMats.size() != nCount) {
+                if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
                     set.cachedPoseValid = false;
                     set.cachedNodeTrs.resize(nCount);
-                    set.cachedLocalMats.resize(nCount);
+                    set.cachedHeightRows.resize(nCount);
+                }
+                // Only world Y reaches the minimum. Factor out the model translation so walking
+                // a held pose can reuse the same rows and minimum, even under a tilted parent.
+                const auto& mw = model.matrixWorld.elements;
+                const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
+                if (set.modelHeightRow != heightRow) {
+                    set.modelHeightRow = heightRow;
+                    set.cachedPoseValid = false;
                 }
                 set.nodeChangedScratch.resize(nCount);
                 set.cachedBoneVersions.resize(nCount, 0);
@@ -1397,29 +1408,14 @@ void registerObject3D(ClassBinding& b) {
                         sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
                     }
 
-                    auto& out = set.cachedLocalMats[ni];
-                    const double* const p = node.parentIdx >= 0
-                        ? set.cachedLocalMats[static_cast<std::size_t>(node.parentIdx)].data()
-                        : nullptr;
-                    // A leaf's origin is all the sphere read below takes: no later node composes against its
-                    // rotation, so its rows 0..8 and their 27 multiplies are left alone.
-                    if (!node.hasChild) {
-                        if (p == nullptr) {
-                            out[9] = px; out[10] = py; out[11] = pz;
-                        } else {
-                            out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                            out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                            out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
-                        }
-                        continue;
-                    }
-                    if (p != nullptr && x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 &&
-                        sz == 1.0) {
-                        // Unrotated and unscaled: the parent's rotation is already this node's rotation.
-                        for (std::size_t row = 0; row < 9; ++row) out[row] = p[row];
-                        out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                        out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                        out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
+                    auto& out = set.cachedHeightRows[ni];
+                    const auto& p = node.parentIdx >= 0
+                        ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
+                        : set.modelHeightRow;
+                    out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
+                    if (!node.hasChild) continue;
+                    if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
                         continue;
                     }
                     const double x2 = x + x, y2 = y + y, z2 = z + z;
@@ -1429,22 +1425,9 @@ void registerObject3D(ClassBinding& b) {
                     const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
                     const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
                     const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
-                    if (p == nullptr) {
-                        out = {l0, l1, l2, l3, l4, l5, l6, l7, l8, px, py, pz};
-                    } else {
-                        out[0] = p[0] * l0 + p[3] * l1 + p[6] * l2;
-                        out[1] = p[1] * l0 + p[4] * l1 + p[7] * l2;
-                        out[2] = p[2] * l0 + p[5] * l1 + p[8] * l2;
-                        out[3] = p[0] * l3 + p[3] * l4 + p[6] * l5;
-                        out[4] = p[1] * l3 + p[4] * l4 + p[7] * l5;
-                        out[5] = p[2] * l3 + p[5] * l4 + p[8] * l5;
-                        out[6] = p[0] * l6 + p[3] * l7 + p[6] * l8;
-                        out[7] = p[1] * l6 + p[4] * l7 + p[7] * l8;
-                        out[8] = p[2] * l6 + p[5] * l7 + p[8] * l8;
-                        out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                        out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                        out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
-                    }
+                    out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                    out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                    out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
                 }
                 if (!fastOk) {
                     set.cachedPoseValid = false;
@@ -1467,35 +1450,16 @@ void registerObject3D(ClassBinding& b) {
                         }
                     }
                     if (anyNodeChanged) {
-                        set.cachedLocalSpheres.resize(set.sphereNodeIndices.size());
-                        for (std::size_t si = 0; si < set.sphereNodeIndices.size(); ++si) {
-                            const auto [nIdx, r] = set.sphereNodeIndices[si];
-                            const auto& lm = set.cachedLocalMats[nIdx];
-                            set.cachedLocalSpheres[si] = {lm[9], lm[10], lm[11], r};
+                        double best = std::numeric_limits<double>::infinity();
+                        for (const auto& [index, radius] : set.sphereNodeIndices) {
+                            // A sphere attached to the model itself has no local chain.
+                            const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
+                            best = std::min(best, y - radius);
                         }
+                        set.cachedMinY = best;
                         set.cachedPoseValid = true;
-                        set.cachedUprightScaleY = 0.0;
                     }
-                    const auto& mw = model.matrixWorld.elements;
-                    const double m1 = mw[1], m5 = mw[5], m9 = mw[9], m13 = mw[13];
-                    if (std::abs(m1) < 1e-12 && std::abs(m9) < 1e-12 && m5 > 0.0) {
-                        if (set.cachedUprightScaleY != m5) {
-                            double best = std::numeric_limits<double>::infinity();
-                            for (const auto& s : set.cachedLocalSpheres) {
-                                const double v = m5 * s[1] - s[3];
-                                if (v < best) best = v;
-                            }
-                            set.cachedUprightMinY = best;
-                            set.cachedUprightScaleY = m5;
-                        }
-                        return m13 + set.cachedUprightMinY + biasY;
-                    }
-                    double minY = std::numeric_limits<double>::infinity();
-                    for (const auto& s : set.cachedLocalSpheres) {
-                        const double cy = m1 * s[0] + m5 * s[1] + m9 * s[2] + m13;
-                        if (cy - s[3] < minY) minY = cy - s[3];
-                    }
-                    return minY + biasY;
+                    return mw[13] + set.cachedMinY + biasY;
                 }
             }
 
