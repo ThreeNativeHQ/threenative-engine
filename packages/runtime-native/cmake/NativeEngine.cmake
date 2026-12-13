@@ -135,7 +135,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_native_engine_test(tn-native-engine-frame-gpu-timer-test tests/native-engine/frame_gpu_timer_test.cpp
         native_engine_frame_gpu_timer_trace_extents=trace_extents
         native_engine_frame_gpu_timer_full_stream=full_stream
-        native_engine_frame_gpu_timer_owner_frame_restores=owner_frame_restores)
+        native_engine_frame_gpu_timer_owner_frame_restores=owner_frame_restores
+        native_engine_frame_gpu_timer_lazy_query_set=lazy_query_set)
     target_link_libraries(tn-native-engine-frame-gpu-timer-test PRIVATE tn_engine_renderer)
     tn_native_engine_test(tn-native-engine-reflection-capture-test tests/native-engine/reflection_capture_test.cpp
         native_engine_reflection_capture=validation)

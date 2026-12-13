@@ -13,10 +13,7 @@ import type { GameStore } from "./state.js";
 import type { Viewport } from "./viewport.js";
 import type { IWarmUpObservation, WarmUpObservationStatus } from "./warmup.js";
 
-export abstract class Scene<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
-> {
+export abstract class Scene<TState extends object = Record<string, unknown>, TPhysics = undefined> {
   static readonly initialState: Record<string, unknown> | undefined = undefined;
 
   load(_ctx: ICtx<TState, TPhysics>): void | Promise<void> {}
@@ -51,17 +48,17 @@ export abstract class Scene<
 }
 
 export type SceneConstructor<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
 > = new () => Scene<TState, TPhysics>;
 
-export type SceneFrame<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
-> = (ctx: ICtx<TState, TPhysics>, dt: number) => void;
+export type SceneFrame<TState extends object = Record<string, unknown>, TPhysics = undefined> = (
+  ctx: ICtx<TState, TPhysics>,
+  dt: number,
+) => void;
 
 export type SceneEnterResult<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
 > = // biome-ignore lint/suspicious/noConfusingVoidType: void preserves existing Scene.enter overrides.
 void | SceneFrame<TState, TPhysics>;
@@ -210,10 +207,16 @@ export interface ISceneLoadStatus {
   readonly progress: number;
 }
 
-export interface ICtx<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+/**
+ * `ICtx` under the name a scene's code reaches for first: the context every scene hook receives.
+ * `TState` is any object type, an `interface GameState { … }` included; it needs no index signature.
+ */
+export type SceneContext<
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
-> {
+> = ICtx<TState, TPhysics>;
+
+export interface ICtx<TState extends object = Record<string, unknown>, TPhysics = undefined> {
   /** Fraction of the next simulation tick accumulated for the presented frame, in [0, 1). */
   readonly alpha: number;
   /** The current frame callback timestamp in milliseconds, shared by web and native. */

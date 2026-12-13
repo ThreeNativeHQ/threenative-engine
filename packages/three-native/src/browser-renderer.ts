@@ -567,6 +567,7 @@ export function defineWebRenderer(
           tsl?.setToneMapping?.(null);
         }
         for (;;) {
+          if (!this.#holdsSlot) throw new Error("TN_WASM_INIT: renderer disposed during startup.");
           const state = module._tnw_web_poll();
           if (state === READY) break;
           if (state === FAILED) check(1);

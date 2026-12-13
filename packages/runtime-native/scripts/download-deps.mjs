@@ -966,7 +966,21 @@ export async function extractArchive(archivePath, destDir) {
   }
 
   if (archivePath.endsWith('.zip') || archivePath.endsWith('.aar')) {
-    execSync(`unzip -o "${archivePath}" -d "${destDir}"`, { stdio: 'inherit' });
+    // Windows has no `unzip` (the 2026-12-07 windows-2025 image dropped it) and its System32 bsdtar
+    // reads zip through `tar -xf` with the native paths untouched; Linux and macOS keep `unzip`.
+    // A tool that ran and failed is a real failure; only a missing one moves to the next candidate.
+    const extractors = [
+      { args: ['-o', archivePath, '-d', destDir], name: 'unzip' },
+      { args: ['-xf', archivePath, '-C', destDir], name: tarBinary() },
+    ];
+    for (const [index, extractor] of extractors.entries()) {
+      try {
+        execFileSync(extractor.name, extractor.args, { stdio: 'inherit' });
+        break;
+      } catch (error) {
+        if (error.code !== 'ENOENT' || index === extractors.length - 1) throw error;
+      }
+    }
   } else if (archivePath.endsWith('.tar.gz') || archivePath.endsWith('.tgz')) {
     execFileSync(tarBinary(), ['-xzf', archivePath, '-C', destDir], { stdio: 'inherit' });
   } else if (archivePath.endsWith('.tar.xz')) {

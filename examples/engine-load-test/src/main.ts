@@ -12,6 +12,7 @@ import {
 } from "three/webgpu";
 import { SceneRenderProjection } from "../../../packages/core/src/renderProjection.js";
 import { installRendererStageHooks } from "../../../scripts/render-profile/renderer-stage-hooks.js";
+import { debugTrial } from "./debug-trial.js";
 import { type ILadderArm, type ILadderKnobs, LADDER_KNOBS, runLadderArm } from "./driver.js";
 import type { ILoadTestHarness } from "./game.js";
 import { createFoxCrowd } from "./ladder-characters.js";
@@ -183,6 +184,7 @@ const BUILD_DETAILS = onEngine
 
 const TN_WEB_ARM: ILadderArm = {
   arm: __TN_WEB_ARM__,
+  debugTrial,
   buildNotes: BUILD_DETAILS,
   // `projection=js` is the named override that forces core's mirror where the host batches the scene itself.
   createCollapse: (scene, options) =>

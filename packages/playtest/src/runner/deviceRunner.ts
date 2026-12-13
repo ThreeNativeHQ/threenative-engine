@@ -504,6 +504,9 @@ async function runDevicePlaytestInternal(
             await bridge.advance(1);
             await delay(100);
           }
+        } else if (target.name === "desktop" && !config.liveClock && scenario.assert?.engineCost?.maxInFrame !== undefined) {
+          // A batched advance charges the entire step to one frame, invalidating a per-frame bound.
+          for (let frame = 0; frame < frames; frame += 1) await bridge.advance(1, { render: true });
         } else {
           await bridge.advance(frames);
         }

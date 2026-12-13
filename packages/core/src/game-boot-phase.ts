@@ -25,7 +25,7 @@ import type { IWarmUpOptions } from "./warmup.js";
  * The state the boot phases own: every resource a phase acquires, and every flag a phase reads.
  * One object, assigned by name, so a phase that needs a field this lacks fails to compile.
  */
-export interface IBootState<TState extends Record<string, unknown>, TPhysics> {
+export interface IBootState<TState extends object, TPhysics> {
   /** Releases pushed as resources are acquired; `#teardown` drains them, newest first. */
   readonly cleanup: Array<() => void>;
   readonly computeDriven: ComputeDrivenRegistry;
@@ -95,7 +95,7 @@ export interface IBootState<TState extends Record<string, unknown>, TPhysics> {
 }
 
 /** The game's own calls a phase makes, bound to the game. */
-export interface IBootHost<TState extends Record<string, unknown>, TPhysics> {
+export interface IBootHost<TState extends object, TPhysics> {
   connectUi(): IUiBridge;
   enterScene(scene: Scene<TState, TPhysics>, ctx: ICtx<TState, TPhysics>): boolean;
   goto(name: string, ctx: ICtx<TState, TPhysics>): Promise<void>;
@@ -113,15 +113,12 @@ export interface IBootPlatform {
   readonly platform: IGamePlatformSource | undefined;
 }
 
-export type IBootGame<TState extends Record<string, unknown>, TPhysics> = IBootHost<
-  TState,
-  TPhysics
-> &
+export type IBootGame<TState extends object, TPhysics> = IBootHost<TState, TPhysics> &
   IBootPlatform &
   IBootState<TState, TPhysics>;
 
 /** What the frame loop and the scene-entry phase read from the game, and nothing else. */
-export type ILoopPhase<TState extends Record<string, unknown>, TPhysics> = Pick<
+export type ILoopPhase<TState extends object, TPhysics> = Pick<
   IBootGame<TState, TPhysics>,
   | "aborted"
   | "activePlugins"
@@ -162,10 +159,7 @@ export type ILoopPhase<TState extends Record<string, unknown>, TPhysics> = Pick<
 >;
 
 /** What the startup phase reads and assigns: the loop's view, plus what only the world build touches. */
-export type IBootPhase<TState extends Record<string, unknown>, TPhysics> = ILoopPhase<
-  TState,
-  TPhysics
-> &
+export type IBootPhase<TState extends object, TPhysics> = ILoopPhase<TState, TPhysics> &
   Pick<
     IBootGame<TState, TPhysics>,
     | "afterPhysicsPhase"
@@ -185,7 +179,7 @@ export type IBootPhase<TState extends Record<string, unknown>, TPhysics> = ILoop
   >;
 
 /** The boot state at rest: nothing acquired, nothing paused, every flag down. */
-export function createBootGame<TState extends Record<string, unknown>, TPhysics>(
+export function createBootGame<TState extends object, TPhysics>(
   input: Pick<IBootState<TState, TPhysics>, "config" | "state"> & IBootHost<TState, TPhysics>,
 ): IBootGame<TState, TPhysics> {
   const { config } = input;

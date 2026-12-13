@@ -265,6 +265,11 @@ describe("core constraints", () => {
           // the game must supply — every colour, angle, intensity, density and exposure is a
           // required option. It constructs the objects those values need and chooses none of them.
           file !== "render/daylight.ts" &&
+          // PRD-973: `applyEnvironment` assigns the sky, fog, sun, fill light, exposure and post chain from one
+          // config, the same shape as the daylight rig: every colour, density, intensity, position and exposure is
+          // the game's, an omitted key leaves the scene as it was, and it picks no value of its own.
+          // `applyTriplanarUvs` writes texture coordinates from the geometry and a game-given scale.
+          file !== "look/environment-preset.ts" &&
           // The pool is a Map keyed by the caller's own geometry and material so a recycled
           // InstancedMesh keeps the surface it was drawn with. It names a Material only as a key
           // type, reads no property that describes how anything looks, and constructs none.

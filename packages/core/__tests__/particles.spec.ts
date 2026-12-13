@@ -34,6 +34,7 @@ function renderer(dispatched: unknown[], partials = new Float32Array()): IRender
     dispose: () => undefined,
     domElement: canvas,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind: "webgpu",
     raw: {},
     render: () => undefined,
@@ -221,7 +222,9 @@ describe("GPUParticles3D spawn requests", () => {
       process: () => computeNode(),
       spawn: () => computeNode(),
     });
-    expect(() => detached.emitParticle()).toThrow("not attached");
+    // Before attach a burst queues (PRD-973), it does not throw: see particles-ergonomics.spec.ts.
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(() => detached.emitParticle()).not.toThrow();
   });
 
   it("keeps an identity world matrix under a moving parent unless localCoords is set", () => {

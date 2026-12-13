@@ -1,6 +1,6 @@
 {
   "name": "threenative",
-  "version": "0.3.40",
+  "version": "0.3.41",
   "license": "MIT",
   "description": "ThreeNative in one browser module: the engine and Three.js from one import URL, for a game in one HTML file with no npm, bundler or build step.",
   "keywords": [

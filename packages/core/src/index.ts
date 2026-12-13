@@ -1801,6 +1801,38 @@ export type { IWaterReflectionOptions, IWaterSurfaceOptions } from "./water-surf
  */
 export { softCircleDataTexture } from "./textures.js";
 /**
+ * Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config,
+ * and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first
+ * and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.
+ * @situation configure sky, fog, sun, hemisphere light, IBL, exposure and post processing in one place
+ * @situation stop several look files from fighting over scene.fog, scene.background or exposure
+ * @situation set a foggy sky colour and a shadow-casting sun for a level
+ * @constraint every colour, density, intensity, position and exposure comes from the config; an omitted key leaves that part of the scene untouched
+ * @constraint fog colours take any three `ColorRepresentation`; a height fog is the game's own TSL node, passed as `fogNode`
+ * @constraint exposure is set once: with `world`, put it in `world.options`; an invalid value throws before the scene changes
+ * @override `world.options` is every `IWorldEnvironmentOptions` field; `dispose()` on the handle restores the earlier scene values
+ * @example const env = applyEnvironment(ctx.scene, ctx.renderer, { background: sky, fog: { color: "#9fb4c8", density: 0.01 }, sun: { color: 0xfff1d6, intensity: 3, position: { x: 30, y: 50, z: 10 }, castShadow: true }, hemisphere: { skyColor: "#bcd", groundColor: "#432", intensity: 0.4 } });
+ */
+export { applyEnvironment } from "./look/environment-preset.js";
+export type {
+  EnvironmentFog,
+  IEnvironmentConfig,
+  IEnvironmentHandle,
+  IEnvironmentHemisphere,
+  IEnvironmentSun,
+  IEnvironmentVector,
+} from "./look/environment-preset.js";
+/**
+ * Write box-projected UVs on a geometry so a cliff's or rock's vertical faces sample a texture at the same density
+ * as its top, instead of stretching one planar projection down the wall.
+ * @situation stop a texture or caustic from stretching down vertical rock, cliff or wall faces
+ * @situation texture a generated rock or cliff mesh that has no UVs
+ * @constraint scale is UV units per metre, finite and greater than 0; a geometry without normals gets computed vertex normals
+ * @constraint projects in the geometry's own axes, per vertex: smooth-shaded corners blend between two projections
+ * @example applyTriplanarUvs(cliff.geometry, 0.25); // 4 m per texture repeat on every face
+ */
+export { applyTriplanarUvs } from "./look/environment-preset.js";
+/**
  * Pool travelling bullet-streak meshes for hitscan shots.
  * @situation show where a hitscan round went
  * @situation show each round a weapon fires, one tracer per trigger press
@@ -1829,6 +1861,42 @@ export { PathFollow3D } from "./path-follow.js";
  * const snap = new GroundSnap(character, { enabled: true });
  */
 export { GroundSnap } from "./grounding.js";
+/**
+ * Keep a third-person camera out of walls: an arm from the subject to the lens that shortens in front of what the probe hits.
+ * @situation stop the chase camera clipping into a wall, pillar or cliff behind the player
+ * @situation pull an orbit camera in front of geometry between it and the character
+ * @situation camera spring arm collision like Godot SpringArm3D or Unreal USpringArmComponent
+ * @constraint collision is on by default and needs `probe`: a ray function or `ctx` itself; with neither the constructor throws
+ * @constraint the pivot, the lens and the probe come from the game; the arm decides no framing
+ * @override `collision: false` lets the lens pass through walls and reports `TN_SPRING_ARM` once
+ * @override `margin` and `minLength` are metres; `targets` and `exclude` scope a `ctx` probe
+ * @example const arm = new SpringArm3D({ probe: ctx, exclude: player, minLength: 1.5 });
+ * arm.resolve(pivot, wantedLens, camera.position);
+ */
+export { SpringArm3D } from "./spring-arm.js";
+/**
+ * A third-person follow camera on a SpringArm3D: eased heading, damped lens, look-ahead, boost FOV, bank and orbit.
+ * @situation chase camera behind a race car that follows its velocity and widens in a boost
+ * @situation follow camera that trails a platformer hero and leads the run
+ * @situation third-person orbit camera with pointer or stick pitch limits
+ * @situation camera state that survives a scene change or hot reload without stale globals
+ * @constraint every offset, rate, FOV and limit comes from the game's `src/render/camera.ts`; the rig ships no framing
+ * @constraint call `update(camera, input, dt)` from `afterPhysics(ctx, cb)` so it frames where the body ended up
+ * @constraint keep the rig on the scene or entity, not in a module-level `let`; `snap()` after a teleport, `reset()` on restart
+ * @override `arm: { collision: false }` turns wall pullback off and reports `TN_SPRING_ARM`
+ * @override `positionLag: 0` and `rotationLag: 0` make the lens rigid
+ * @example const rig = new FollowCamera3D({ offset: { y: 3, z: 6.6 }, arm: { probe: ctx }, positionLag: 5, rotationLag: 7.7 });
+ * afterPhysics(ctx, (dt) => rig.update(camera, { target: car.position, heading: car.forward, velocity: car.velocity }, dt));
+ */
+export { FollowCamera3D } from "./spring-arm.js";
+export type {
+  IFollowCamera3DInput,
+  IFollowCamera3DOptions,
+  IFollowOffset,
+  ISpringArm3DOptions,
+  ISpringArmRaycaster,
+  SpringArmProbe,
+} from "./spring-arm.js";
 /**
  * Reject or slide roadside buildings and props clear of a track's spline corridor.
  * @situation keep a generated building's footprint off the road
@@ -2025,7 +2093,7 @@ export type { ITweenOptions, ScheduleHandle } from "./schedule.js";
  * @example ctx.beforeRender(() => packBatches()); // cleared on scene change and stop, like ctx.afterPhysics
  */
 export { Scene } from "./scene.js";
-export type { ICtx, SceneFrame } from "./scene.js";
+export type { ICtx, SceneContext, SceneFrame } from "./scene.js";
 /**
  * Advance a game-owned non-uniform sprite atlas on the fixed step.
  * @situation play an animated pickup or sprite-sheet effect
@@ -2202,7 +2270,9 @@ export {
 } from "./spring-bone-chain.js";
 export type {
   ContextMenuPolicy,
+  IDescribeBindingsOptions,
   IInputAction,
+  IInputBindingDescription,
   IInputGamepad,
   IInputMapOptions,
   InputBindings,
@@ -2226,6 +2296,7 @@ export type {
  * @situation the character drifts while the controller stick is idle
  * @situation the controller does nothing in Firefox on Linux
  * @situation a second controller or a wheel steals the input from the pad the player holds
+ * @situation show a controls hint or key legend that follows the live bindings instead of a hardcoded string
  * @alias gamepad
  * @alias controller
  * @alias joypad
@@ -2237,7 +2308,9 @@ export type {
  * @constraint gamepad buttons are W3C standard indices on every pad: 0 south (A/Cross), 1 east, 2 west, 3 north, 4/5 shoulders, 6/7 triggers, 8 select, 9 start, 10/11 stick clicks; axes 0..3 are the sticks
  * @constraint both sticks carry a radial dead zone, `0.2` by default, reported per connected pad as `TN_GAMEPAD`; a pad the browser reports unmapped and the table does not know is ignored, never read with raw indices
  * @constraint a pad claims the input when a button goes down or a stick travels past half tilt, and keeps it while idle so its releases read; a stick resting past the dead zone or jittering across it claims nothing, so an idle pad in the first slot cannot steal input
+ * @constraint `describeBindings(actions?)` prints the live bindings for a hint; publish its JSON in game state for the UI, never hardcode key names in a HUD
  * @override defineGame({ gamepadDeadZone: 0 }) publishes raw axes
+ * @override describeBindings(actions, { gamepadStyle: "playstation" }) prints ✕/R2 instead of A/RT
  * @example const game = defineGame({ input: { move: { up: ["KeyW"], down: ["KeyS"], left: ["KeyA"], right: ["KeyD"] } }, scenes: { Play } });
  * // inside the scene, per frame: ctx.input.axis("move") is 0 at rest and 1 at full tilt
  */

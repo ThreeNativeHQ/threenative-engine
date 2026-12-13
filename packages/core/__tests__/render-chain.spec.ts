@@ -21,6 +21,7 @@ function renderer(
     get info() {
       return {};
     },
+    shadowMap: { enabled: false, type: 0 },
     gpuFrameMs: () => undefined,
     installed,
     kind,

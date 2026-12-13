@@ -21,6 +21,7 @@ import {
   defineBrowserClasses,
   eulerFromQuaternion,
 } from "../src/browser-backend.js";
+import { DebugTelemetry } from "../src/debug-telemetry.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -394,6 +395,66 @@ describe("Wasm memory growth under the bridge", () => {
   });
 });
 
+describe("value decoding on the Wasm bridge", () => {
+  it("reads record keys from the heap and leaves only non-ASCII text to UTF8ToString", () => {
+    const { module } = growableModule();
+    const abi = module as unknown as Record<string, unknown>;
+    let utf8Calls = 0;
+    // Emscripten's UTF8ToString: the bytes up to `length` or the first NUL, decoded as UTF-8.
+    abi.UTF8ToString = (at: number, length: number) => {
+      utf8Calls += 1;
+      const bytes = module.HEAPU8.subarray(at, at + length);
+      const end = bytes.indexOf(0);
+      return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
+    };
+    const text = new TextEncoder();
+    abi._tn_invoke = (_h: number, _n: number, _a: number, _c: number, out: number) => {
+      const v = new DataView(module.HEAPU8.buffer);
+      let bytes = 0x8_0000;
+      const string = (at: number, value: Uint8Array) => {
+        module.HEAPU8.set(value, bytes);
+        v.setUint32(at, 3, true);
+        v.setUint32(at + 32, bytes, true);
+        v.setUint32(at + 40, value.length, true);
+        v.setUint32(at + 44, 0, true);
+        bytes += value.length;
+      };
+      const number = (at: number, value: number) => {
+        v.setUint32(at, 1, true);
+        v.setFloat64(at + 8, value, true);
+      };
+      const pairs = 0x9_0000;
+      const entries: [string, (at: number) => void][] = [
+        ["distance", (at) => number(at, 2.5)],
+        ["name", (at) => string(at, text.encode("héllo"))],
+        ["__proto__", (at) => number(at, 1)],
+        ["cut", (at) => string(at, Uint8Array.of(0x61, 0x62, 0, 0x63, 0x64))],
+      ];
+      entries.forEach(([key, write], i) => {
+        string(pairs + i * 2 * 56, text.encode(key));
+        write(pairs + (i * 2 + 1) * 56);
+      });
+      v.setUint32(out, 7, true);
+      v.setUint32(out + 40, entries.length, true);
+      v.setUint32(out + 44, 0, true);
+      v.setUint32(out + 48, pairs, true);
+      return 0;
+    };
+    const runtime = createWasmRuntime(module);
+    const record = runtime.invoke({ key: "5:2:7:9", type: 5 }, "hit", []) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(record)).toEqual(["distance", "name", "__proto__", "cut"]);
+    expect(record.distance).toBe(2.5);
+    expect(record.name).toBe("héllo");
+    expect(Object.getOwnPropertyDescriptor(record, "__proto__")?.value).toBe(1);
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+    expect(record.cut).toBe("ab");
+    expect(utf8Calls).toBe(1);
+  });
+});
+
 describe("scope cleanup on the Wasm bridge", () => {
   const ref: IEngineRef = { key: "5:2:7:9", type: 5 };
 
@@ -676,8 +737,8 @@ describe("Wasm memory growth under the bridge", () => {
 
 describe("shared transform write telemetry", () => {
   it("observes repeated same-value position and quaternion writes without changing their values or crossings", () => {
-    function run(enabled: boolean) {
-      vi.stubEnv("TN_DEBUG", enabled ? "1" : "0");
+    function run(debug: "0" | "1" | "writes") {
+      vi.stubEnv("TN_DEBUG", debug);
       const { runtime, calls, heap, addresses } = memoryRuntime();
       const get = runtime.get;
       runtime.get = (self, property) => (property === "name" ? "" : get(self, property));
@@ -690,12 +751,18 @@ describe("shared transform write telemetry", () => {
       const { position, quaternion } = object;
       const start = calls.length;
       const now = vi.spyOn(performance, "now");
+      // A game writes every moving transform each frame: the debug count is an integer bump per
+      // write, folded into the totals once per `counters()` read, never a recorded observation each.
+      const add = vi.spyOn(DebugTelemetry.prototype, "add");
       position.set(5, 6, 7);
       position.set(5, 6, 7);
       quaternion.set(1, 2, 3, 4);
       quaternion.set(1, 2, 3, 4);
       expect(now).not.toHaveBeenCalled();
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("sharedTransformWrites");
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("unchangedSharedTransformWrites");
       now.mockRestore();
+      add.mockRestore();
       const writes = calls.slice(start);
       const base = addresses.get(engineKey(object)) ?? 0;
       const values = [
@@ -704,12 +771,19 @@ describe("shared transform write telemetry", () => {
       ];
       return { values, writes, counters: browser.counters() };
     }
-    const off = run(false);
-    const on = run(true);
+    const off = run("0");
+    // Plain debug skips the per-write hook: 24,576 writes a frame at 4,096 moving instances kept
+    // PRD-769's web L2 debug cost over budget. `tnDebug=writes` asks for the counts.
+    const debug = run("1");
+    const on = run("writes");
     expect(off.values).toEqual([5, 6, 7, 1, 2, 3, 4]);
-    expect(on.values).toEqual(off.values);
-    expect(on.writes).toEqual(off.writes);
+    for (const arm of [debug, on]) {
+      expect(arm.values).toEqual(off.values);
+      expect(arm.writes).toEqual(off.writes);
+    }
     expect(off.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).toHaveProperty("bridgeCrossings");
     expect(on.counters).toMatchObject({
       sharedTransformWrites: 14,
       unchangedSharedTransformWrites: 7,

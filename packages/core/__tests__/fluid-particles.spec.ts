@@ -12,6 +12,7 @@ function renderer(names: string[], kind: RendererKind = "webgpu"): IRendererLike
     dispose: () => undefined,
     domElement: canvas,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind,
     raw: {},
     readback: async () => new ArrayBuffer(0),

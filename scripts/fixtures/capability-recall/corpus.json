@@ -1219,6 +1219,22 @@
       "reject": []
     },
     {
+      "id": "request.touch-controls",
+      "query": "touch controls virtual joystick",
+      "scope": "request",
+      "source": "template:starter#This kit",
+      "expect": ["TouchControls", "clampStickDelta"],
+      "reject": []
+    },
+    {
+      "id": "request.hud-safe-area",
+      "query": "margin container safe zone",
+      "scope": "request",
+      "source": "template:starter#This kit",
+      "expect": ["SafeArea"],
+      "reject": []
+    },
+    {
       "id": "vfx.fireflies",
       "query": "fireflies drifting in a forest clearing at night",
       "scope": "mechanic",

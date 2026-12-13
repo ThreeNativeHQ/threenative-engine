@@ -14,6 +14,7 @@ const BEGIN = "ENGINE_LOAD_TEST_JSON_BEGIN";
 const END = "ENGINE_LOAD_TEST_JSON_END";
 
 export interface IDesktopLadder {
+  debug?: boolean;
   axes: IWorkloadAxes;
   frames: number;
   /** The host surface both engines are given, and therefore both engines' `display`. */

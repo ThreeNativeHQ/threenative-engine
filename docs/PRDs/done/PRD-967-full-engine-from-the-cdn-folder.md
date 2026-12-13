@@ -1,6 +1,6 @@
 # PRD-967: the full engine from the threenative CDN folder
 
-Status: open. Owner goal "ThreeNative Anywhere", milestone 3 (done-when 1).
+Status: done (2026-12-10). The post-publish gate automation on a GPU runner stays in milestone 4. Owner goal "ThreeNative Anywhere", milestone 3 (done-when 1).
 
 ## Goal
 
@@ -117,20 +117,40 @@ The evidence is in `~/.hermes/state/herdr-tasks/agent-browser-docs-f8ede3f1/anyw
 - [x] The gate has a published mode: `--folder-url <url>` loads the engine from that URL and serves
   only the game's assets locally. Proven against a local stand-in for jsDelivr: 8/8, both hosts clear
   (`prd967-evidence/run6-url/`).
-- [ ] After the first release that ships the folder: run `--folder-url
+- [x] After the first release that ships the folder: run `--folder-url
   https://cdn.jsdelivr.net/npm/threenative@<version>/dist/engine/` and record it. Automating that
   post-publish run is milestone 4.
+  - 2026-12-10, `threenative@0.3.40` on live jsDelivr: `pnpm exec tsx scripts/engine-page-gate.ts
+    --folder-url https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/engine/ --out
+    /tmp/prd-967-jsdelivr-0.3.40` exits 0 with `pass: true` and no problems. The project and the page
+    each pass 8/8 (minimal-camera-wall, minimal-checkpoint-smoke, minimal-jump, play, sky,
+    minimal-stands-still, survives, minimal-touch-controls). Hosts: `file://` and the cross-origin
+    iframe both show no status line. The report names version 0.3.40, manifest sha256
+    `81993d8efb4424a76272649d6a55abac43296adeaf6f16cfbda778da3901a35e`. Adapter on all 8 page runs:
+    `vendor: nvidia`, `architecture: turing` (WebGPU, no SwiftShader). The local folder held only
+    `game/`; the page import map points at 10 jsDelivr entries, and the console names
+    `.../dist/engine/a/tn-native-engine-web-BCdOIIjD.wasm` (HTTP 200, `x-jsd-version: 0.3.40`).
+    Console on 8/8: TN_WEB_THREADS_OFF, TN_FIRST_FRAME, physics `path: engine` with 15 objects.
 - [x] The Zero Build guide has "The full engine": the folder URL, the import map rule, the status
   line, the asset base and the limits. Its pins use `npm/threenative@<version>`, so `release:prepare`
   moves them with the cohort. Until that release ships, the folder URL does not exist; do not deploy
   the site docs before it does (the deploy guard refuses a pin that answers 404).
 
+## Acceptance criteria
+
+- [x] The minimal template's game runs as one HTML page with the engine only from
+  `https://cdn.jsdelivr.net/npm/threenative@0.3.40/dist/engine/`, on the Wasm engine and its physics.
+  proof: Phase 3 live jsDelivr run (2026-12-10), TN_WEB_THREADS_OFF, TN_FIRST_FRAME, `path: engine`.
+- [x] The same playtest scenarios pass on that page and on the generated project.
+  proof: Phase 3 live jsDelivr run, 8/8 on both sides, `parityProblems` empty.
+- [x] The page fails honestly from `file://` and a cross-origin iframe.
+  proof: Phase 2 status-line box (no Wasm and broken map name the cause); live run shows no status on both hosts.
+
 ## Blocked on
 
-- Phase 3 publish: npm publishing of `threenative` from automation needs the owner. Either
-  configure trusted publishing for `threenative`, or give the release token access to it (the
-  0.3.37 first publish needed a web login).
-- GPU qualification in CI: milestone 4 (a GPU runner). Until then, the release runs on the desktop.
+Nothing. Phase 3 publish is done: `threenative@0.3.40` ships the folder, and the live jsDelivr gate
+passed on 2026-12-10. GPU qualification in CI (a GPU runner) is milestone 4. Until then, the release
+runs the gate on the desktop.
 
 ## Not in scope
 

@@ -44,7 +44,8 @@ export function engineCostWindows(lines: readonly string[]): (IEngineCostWindow 
     const at = line.indexOf(FRAME_BUDGET_MARKER);
     if (at === -1) continue;
     try {
-      const report = JSON.parse(line.slice(at + FRAME_BUDGET_MARKER.length)) as { window?: number; counters?: { engine?: Record<string, ISummary>; bridgeCrossings?: ISummary } };
+      const report = JSON.parse(line.slice(at + FRAME_BUDGET_MARKER.length)) as { engineIncomplete?:boolean; window?: number; counters?: { engine?: Record<string, ISummary>; bridgeCrossings?: ISummary } };
+      if (report.engineIncomplete !== undefined && report.engineIncomplete !== false) throw new Error("incomplete engine counters");
       const engine = report.counters?.engine;
       if (engine === undefined) continue;
       if (engine === null || typeof engine !== "object" || Array.isArray(engine)) throw new Error("invalid engine counters");

@@ -61,6 +61,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #environmentSample: IEnvironmentSample | undefined;
 
   static override readonly initialState: GameState = {
+    controls: [],
     coyoteJumps: 0,
     entityCount: 0,
     flagDisplacement: 0,
@@ -376,8 +377,15 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       if (body === player.body) overGoal = true;
     });
     let entityCount = 4;
-    // A console has a pad and no keyboard: the menu reads `pad` to show DualShock prompts.
-    ctx.state.set({ entityCount, pad: isConsole() });
+    // A console has a pad and no keyboard: the menu reads `pad` to show DualShock prompts, and the
+    // control hint names whatever `defineGame({ input })` binds, so a rebind cannot leave it stale.
+    ctx.state.set({
+      controls: ctx.input.describeBindings(["move", "run", "jump", "zoom"], {
+        gamepadStyle: isConsole() ? "playstation" : "xbox",
+      }),
+      entityCount,
+      pad: isConsole(),
+    });
     const pickup = new Area3D({
       physics: ctx.physics,
       position: { x: pickupX, y: 0.5, z: 0 },

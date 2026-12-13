@@ -46,7 +46,9 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage();
   const materialDiagnostics = [];
+  const timerWarnings = [];
   page.on("console", (entry) => {
+    if (entry.text().includes("TN_GPU_TIMER_REFUSED")) timerWarnings.push(entry.text());
     if (entry.text().includes("TN_NATIVE_MATERIAL_APPROXIMATED")) {
       materialDiagnostics.push({ type: entry.type(), message: entry.text() });
     }
@@ -87,6 +89,14 @@ try {
         }
         return adapter;
       };
+      // PRD-968: a device that cannot allocate the timestamp query set (Chrome on macOS: "Cannot allocate sample
+      // buffer"). The count past the 4096 limit makes the real call raise the same kind of device error.
+      const createQuerySet = GPUDevice.prototype.createQuerySet;
+      let querySetsRefused = 0;
+      GPUDevice.prototype.createQuerySet = function (descriptor) {
+        querySetsRefused++;
+        return createQuerySet.call(this, { ...descriptor, count: 8192 });
+      };
       const initialised = withString("#c", (selector) => module._tnw_web_init(selector, 64, 64, module._tnw_web_host_abi()));
       if (ownAdapter) gpu.requestAdapter = requestAdapter;
       else Reflect.deleteProperty(gpu, "requestAdapter");
@@ -95,6 +105,16 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 20));
         state = module._tnw_web_poll();
       }
+      // Frames keep drawing while the refusal settles, and after it.
+      const timerFrames = [];
+      for (let i = 0; i < 10; i++) {
+        timerFrames.push(module._tnw_web_poll());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      GPUDevice.prototype.createQuerySet = createQuerySet;
+      const timerState = module._tnw_web_poll();
+      const timerError = text(module._tnw_web_error());
+      const timerAvailable = module._tnw_web_frame(10);  // TN_WEB_FRAME_GPU_TIMER_AVAILABLE
       const read = () => withString("no-such-slot", (name) => module._tnw_web_read_mrt(name, 0, 0, 1, 1));
       const readId = read();
       const error = text(module._tnw_web_error());
@@ -260,6 +280,11 @@ try {
       const destroyError = text(module._tnw_web_error());
 
       return {
+        querySetsRefused,
+        timerFrames,
+        timerState,
+        timerError,
+        timerAvailable,
         targetBuilt: target.status,
         targetCleared,
         failedReadIds,
@@ -318,7 +343,7 @@ try {
     },
     { origin: `http://127.0.0.1:${port}` },
   );
-  console.log(`TN_WEB_HOST_PROBE:${JSON.stringify({ ...result, materialDiagnostics })}`);
+  console.log(`TN_WEB_HOST_PROBE:${JSON.stringify({ ...result, materialDiagnostics, timerWarnings })}`);
 } finally {
   await browser.close();
   server.close();

@@ -62,7 +62,11 @@ responsive presentation.
 
 ## Surface
 
-`GameCanvas`, `DebugOverlay`, `useGameState`, `UiLayer`, `useUiState`, `useUiIntent`. HUD styling belongs in the
+`GameCanvas`, `DebugOverlay`, `useGameState`, `UiLayer`, `useUiState`, `useUiStateDuringStartup`,
+`useUiIntent`, `SafeArea`, `ControlsHint`, `LoadingOverlay`, `TouchControls`. `UiLayer` publishes
+`--tn-safe-top/right/bottom/left` on `<html>`: the larger of `env(safe-area-inset-*)` and the
+host's `data-tn-safe-*` pixels, so a host toolbar is a safe-area inset like a notch. The last four
+ship layout and behaviour only, never colour. HUD styling belongs in the
 user's generated `src/ui/`, in Tailwind classes they own — the framework must not ship a
 styled HUD, for the same reason it must not ship a lighting rig.
 

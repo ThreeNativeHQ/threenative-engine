@@ -3404,6 +3404,32 @@ describe("the completed-work measurement boundary", () => {
     return { drains: () => drains, harness };
   }
 
+  it("samples the next submitted frame when the engine gate declines the midpoint", async () => {
+    const { measureRung } = await loadDriver();
+    const { advance, clock } = virtualClock();
+    const { harness } = drainingHarness(advance);
+    const engine = { frameGateSkips: 0 };
+    Object.assign(harness.renderer, { info: { engine } });
+    let frame = -1;
+    const result = await measureRung(
+      {
+        ...harness,
+        step(index) {
+          frame = index;
+          if (index === 4) engine.frameGateSkips++;
+        },
+        stats: () => ({ drawCalls: frame === 4 ? 0 : 8, triangles: 96, visibleObjects: 4 }),
+      },
+      ARM,
+      { mode: "L1", objectCount: 64 },
+      0,
+      { ...KNOBS, warmup: 2, frames: 6 },
+      clock,
+    );
+    expect(result.drawCalls).toBe(8);
+    expect(result.measuredFrames).toBe(4);
+  });
+
   it("measures the wall window over N completed frames, the browser's waits included", async () => {
     const { measureRung } = await loadDriver();
     const { advance, clock } = virtualClock();
@@ -3780,6 +3806,8 @@ describe("the tn-engine-desktop arm", () => {
       TN_PLAYER_VSYNC: "0",
       TN_PLAYER_WIDTH: "1920",
     });
+    expect(engineEnvironment({ ...options, debug: true }, {}).TN_DEBUG).toBe("1");
+    expect(engineEnvironment({ ...options, debug: false }, { TN_DEBUG: "1" }).TN_DEBUG).toBe("0");
     expect(engineEnvironment(options, {}).TN_PLAYER_METRICS).toBeUndefined();
     expect(engineEnvironment(options, { TN_BENCH_ENGINE_METRICS: "1" }).TN_PLAYER_METRICS).toBe(
       "1",

@@ -43,6 +43,13 @@ hostTest("a frame pass that writes no MRT slot refuses its read and the host kee
   const host = JSON.parse(line.slice("TN_WEB_HOST_PROBE:".length));
   const ready = 1;
   assert.equal(host.state, ready, `the host never became ready: ${host.error}`);
+  // PRD-968: the device refused the timestamp query set. Timing stays off, named once; the host stays Ready.
+  assert.equal(host.querySetsRefused, 1, "the host must try the query set once, when timing is first enabled");
+  assert.deepEqual(host.timerFrames, Array(10).fill(ready), `a refused query set must not fail the host: ${host.timerError}`);
+  assert.doesNotMatch(host.timerError, /TN_WASM_DEVICE_ERROR/u);
+  assert.equal(host.timerAvailable, 0, "a refused query set leaves the GPU timer unavailable");
+  assert.equal(host.timerWarnings.length, 1, `one warning names the refused timer: ${host.timerWarnings}`);
+  assert.match(host.timerWarnings[0], /^TN_GPU_TIMER_REFUSED: /u);
   assert.equal(host.readId, 0, "a slot nothing wrote returns no read id");
   assert.match(
     host.error,

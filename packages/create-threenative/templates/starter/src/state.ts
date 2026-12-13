@@ -1,4 +1,8 @@
+import type { IInputBindingDescription } from "@threenative/core";
+
 export type GameState = {
+  /** `input.describeBindings()` for the menu's control hint, so it follows the live bindings. */
+  controls: IInputBindingDescription[];
   coyoteJumps: number;
   entityCount: number;
   flagDisplacement: number;

@@ -74,6 +74,32 @@ class EmptyScene extends Scene {
 }
 
 describe("IGame", () => {
+  it("reports WebGL context loss once and removes the listener on stop", async () => {
+    const canvas = testCanvas();
+    const game = defineGame({
+      renderer: renderer(canvas),
+      scenes: { test: EmptyScene },
+      start: "test",
+    });
+    const failures: ILaunchFailure[] = [];
+    resetLaunchFailures();
+    const off = onLaunchFailure((failure) => failures.push(failure));
+    try {
+      await game.start();
+      canvas.dispatchEvent(new Event("webglcontextlost"));
+      canvas.dispatchEvent(new Event("webglcontextlost"));
+      expect(failures.map((f) => f.kind)).toEqual(["device-lost"]);
+      game.stop();
+      resetLaunchFailures();
+      canvas.dispatchEvent(new Event("webglcontextlost"));
+      expect(failures).toHaveLength(1);
+    } finally {
+      off();
+      game.stop();
+      resetLaunchFailures();
+    }
+  });
+
   it("starts the manifest before renderer creation and leaves owned-engine KTX2 detection lazy", async () => {
     const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
     const detectSupport = vi.spyOn(KTX2Loader.prototype, "detectSupport");
@@ -2269,11 +2295,31 @@ describe("IGame", () => {
     }
   });
 
+  it("does not start plugins when stopped during texture preparation", async () => {
+    const setup = vi.fn();
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      plugins: [{ setup }],
+      scenes: { test: EmptyScene },
+      start: "test",
+    });
+    const start = game.start();
+    await Promise.resolve();
+    game.stop();
+    await start;
+    expect(setup).not.toHaveBeenCalled();
+  });
+
   it("should dispose plugins exactly once when stopped during setup", async () => {
+    let entered!: () => void;
+    const inSetup = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     let releaseSetup!: () => void;
     let disposed = 0;
-    const setup = new Promise<undefined>((resolve) => {
-      releaseSetup = () => resolve(undefined);
+    const cleanup = vi.fn();
+    const setup = new Promise<() => void>((resolve) => {
+      releaseSetup = () => resolve(cleanup);
     });
     class LoadingScene extends Scene {
       static override readonly initialState = {};
@@ -2281,7 +2327,10 @@ describe("IGame", () => {
     const game = defineGame({
       plugins: [
         {
-          setup: () => setup,
+          setup: () => {
+            entered();
+            return setup;
+          },
           dispose: () => {
             disposed += 1;
           },
@@ -2293,11 +2342,12 @@ describe("IGame", () => {
     });
 
     const start = game.start();
-    await Promise.resolve();
+    await inSetup;
     game.stop();
     releaseSetup();
     await start;
     expect(disposed).toBe(1);
+    expect(cleanup).toHaveBeenCalledOnce();
   });
 
   it("should stay idempotent when stop is called twice", async () => {

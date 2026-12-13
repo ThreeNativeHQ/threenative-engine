@@ -922,13 +922,17 @@ type QueryPhysics = IPhysicsContext & {
 };
 
 /** Uses PRD-088's optional physics query when installed, with a local visual probe fallback. */
-export function intersectRay(physics: IPhysicsContext, fallback: IntersectRay): IntersectRay {
+export function intersectRay(
+  physics: IPhysicsContext,
+  fallback: IntersectRay,
+  collisionMask: number = LAYER.road,
+): IntersectRay {
   const directSpaceState = (physics as Partial<QueryPhysics>).directSpaceState;
   if (directSpaceState === undefined) return fallback;
   return (origin, direction, maxDistance) => {
     const to = origin.clone().addScaledVector(direction, maxDistance);
     const result = directSpaceState.intersectRay({
-      collisionMask: LAYER.road,
+      collisionMask,
       from: origin,
       to,
     });

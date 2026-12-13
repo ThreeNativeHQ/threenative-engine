@@ -1,5 +1,8 @@
-import { useUiIntent, useUiState } from "@threenative/ui";
+import { ControlsHint, useUiIntent, useUiState } from "@threenative/ui";
 import type { GameState } from "../state.js";
+
+/** The verb each action's key is shown with; the keys themselves come from the live bindings. */
+const HINT_LABELS = { jump: "jump the gap", move: "move", run: "run", zoom: "zoom" };
 
 /**
  * The menu, and the one thing a UI has to do differently from a plain web app: say which of its
@@ -44,9 +47,12 @@ export function Menu() {
         restart
       </button>
       <span>
-        {state.pad
-          ? "left stick to move · R2 to run · ✕ to jump the gap · right stick to zoom · reach the flag"
-          : "WASD / arrows to move · shift to run · space to jump the gap · reach the flag"}
+        <ControlsHint
+          controls={state.controls}
+          device={state.pad ? "gamepad" : "keyboard"}
+          labels={HINT_LABELS}
+        />{" "}
+        · reach the flag
       </span>
     </div>
   );

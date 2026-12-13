@@ -6,6 +6,7 @@ import {
   Mesh,
   type Object3D,
   Raycaster,
+  Sphere,
   Vector2,
   type Vector3,
 } from "three";
@@ -82,6 +83,7 @@ export class ScenePicker {
   /** Merged meshes that answer for hidden sources a ray reached, with the target roots that reached them. */
   #batched = new Map<Mesh, { pick: IAutoBatchPick; roots: Object3D[] }>();
   #normalMatrix = new Matrix3();
+  #sphere = new Sphere();
 
   constructor(options: IScenePickerOptions) {
     this.#camera = options.camera;
@@ -272,7 +274,12 @@ export class ScenePicker {
     // three's convention: an instance `raycast` (a no-op for decoration, or custom picking) wins
     // over the prototype, as it does under a stock Raycaster and three-mesh-bvh. Building a tree
     // first would cost a decorative 1.5M-triangle mesh a second on its first ray, then be ignored.
-    const tree = ownsRaycast(object) ? undefined : this.#treeFor(object);
+    if (ownsRaycast(object)) {
+      object.raycast(this.#raycaster, into);
+      return;
+    }
+    if (this.#outOfReach(object)) return;
+    const tree = this.#treeFor(object);
     if (tree === undefined) {
       object.raycast(this.#raycaster, into);
       return;
@@ -301,6 +308,37 @@ export class ScenePicker {
       current = current.parent;
     }
     return false;
+  }
+
+  /**
+   * Stock three's own first test (`Mesh.raycast`): a plain mesh whose bounding sphere the ray misses,
+   * or that lies past `far`, is skipped before its morph list and position version are read. On the
+   * owned engine each of those reads crosses the bridge, once per mesh per ray (TN_BRIDGE_WARNING).
+   * Skinned, instanced and batched meshes keep their own bounds, so they go to their stock path.
+   */
+  #outOfReach(object: Object3D): boolean {
+    const mesh = object as Mesh & {
+      isBatchedMesh?: boolean;
+      isInstancedMesh?: boolean;
+      isSkinnedMesh?: boolean;
+    };
+    if (
+      !(object instanceof Mesh) ||
+      mesh.isSkinnedMesh === true ||
+      mesh.isInstancedMesh === true ||
+      mesh.isBatchedMesh === true
+    )
+      return false;
+    const geometry = baseGeometryOf(object);
+    if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+    const bounds = geometry.boundingSphere;
+    if (bounds === null) return false;
+    const sphere = this.#sphere.copy(bounds).applyMatrix4(object.matrixWorld);
+    const ray = this.#raycaster.ray;
+    const reach = this.#raycaster.far + sphere.radius;
+    return (
+      !ray.intersectsSphere(sphere) || ray.origin.distanceToSquared(sphere.center) > reach * reach
+    );
   }
 
   #treeFor(object: Object3D): MeshBVH | undefined {

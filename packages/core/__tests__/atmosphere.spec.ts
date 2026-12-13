@@ -30,6 +30,7 @@ function renderer(dispatched: unknown[]): IRendererLike {
     dispose: () => undefined,
     domElement: canvas,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind: "webgpu",
     raw: {},
     render: () => undefined,

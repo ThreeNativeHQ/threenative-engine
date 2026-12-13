@@ -26,7 +26,7 @@
 import { readLaunchFlag } from "../debug.js";
 
 /** Marker printed once per report window when spans are installed. */
-import { countDebug, debugRequested } from "./debug-telemetry.js";
+import { countDebug, debugRequested, ownDiagnostic } from "./debug-telemetry.js";
 
 export const SPANS_MARKER = "TN_FRAME_SPANS";
 
@@ -505,6 +505,10 @@ function recorderHost(): RecorderHost {
 /** Installs or removes the recorder every `beginSpan`/`endSpan` routes to, in every entry copy. */
 export function setSpanRecorder(next: SpanRecorder | undefined): void {
   recorderHost()[RECORDER_SLOT] = next;
+}
+
+export function ownSpanRecorder(recorder: SpanRecorder) {
+  return ownDiagnostic(recorderHost(), RECORDER_SLOT, recorder);
 }
 
 export function spanRecorder(): SpanRecorder | undefined {

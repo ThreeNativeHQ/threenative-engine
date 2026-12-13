@@ -37,10 +37,9 @@ const currentAgent = typeof navigator === "undefined" ? "node" : navigator.userA
  * @constraint install once in the game's plugin list
  * @example const game = defineGame({ plugins: [playtest()] });
  */
-export function playtest<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
->(options: IPlaytestOptions = {}): IGamePluginHooks<TState, TPhysics> {
+export function playtest<TState extends object = Record<string, unknown>, TPhysics = undefined>(
+  options: IPlaytestOptions = {},
+): IGamePluginHooks<TState, TPhysics> {
   let dispose: (() => void) | undefined;
   let attached: Promise<void> | undefined;
   let startSceneEntered: Promise<void> | undefined;
@@ -217,7 +216,7 @@ export function playtest<
               : { geometry: (await geometryCapture(request.geometry)) as unknown as JsonValue },
         });
       }
-      installRuntimeChannels(installation.bridge, runtime);
+      installRuntimeChannels(installation.bridge, runtime, () => clockMode ?? "wall-clock");
       // A runner announced itself: it is the one consumer of per-frame render samples, so
       // collection turns on exactly for playtest runs and stays off for every plain `pnpm dev`
       // frame. It reads the same predicate as the boot hold below, because gating collection on
@@ -492,6 +491,7 @@ export interface IPlaytestOptions {
 function installRuntimeChannels(
   bridge: IPlaytestBridgeV1,
   runtime: IGamePluginRuntime | undefined,
+  clock: () => PlaytestClockMode,
 ): void {
   const describe = bridge.describe;
   bridge.describe = () =>
@@ -499,8 +499,17 @@ function installRuntimeChannels(
       addRuntimeCapabilities(description, runtime?.observations.contributions() ?? []),
     );
   const sample = bridge.sample;
-  bridge.sample = (request) =>
-    Promise.resolve(sample(request)).then(async (snapshot) => {
+  bridge.sample = async (request) => {
+    if (request.telemetry !== undefined) {
+      if (!runtime?.queryTelemetry) throw new Error("TN_TELEMETRY: launch with debug enabled");
+      if (Object.keys(request).length !== 1)
+        throw new Error("TN_TELEMETRY: query separately from scene sampling");
+      return {
+        clock: { mode: clock() },
+        telemetry: runtime.queryTelemetry(request.telemetry) as unknown as JsonValue,
+      };
+    }
+    return Promise.resolve(sample(request)).then(async (snapshot) => {
       const observed = await addRuntimeObservations(
         snapshot,
         request,
@@ -510,6 +519,7 @@ function installRuntimeChannels(
       discardEngineCountsSinceLastFrame();
       return observed;
     });
+  };
 }
 function addRuntimeCapabilities(
   description: IPlaytestBridgeDescription,
@@ -561,7 +571,7 @@ function runtimeObservation(
     },
   };
 }
-function bridgeEntities<TState extends Record<string, unknown>, TPhysics>(
+function bridgeEntities<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
 ): IThreePlaytestEntity[] {
   return [
@@ -579,7 +589,7 @@ function entityObject(entity: object | undefined): ThreeObject3D | undefined {
   const candidate = roots?.mesh ?? roots?.object ?? roots?.group;
   return candidate instanceof Object3D ? candidate : undefined;
 }
-function gameplayObservations<TState extends Record<string, unknown>, TPhysics>(
+function gameplayObservations<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   contactHistory: IPlaytestContactObservation[],
   seed: number | null,
@@ -674,12 +684,12 @@ interface IContactSource {
   drainContacts(): readonly IContactEvent[];
 }
 
-function gameplayChannels<TState extends Record<string, unknown>, TPhysics>(
+function gameplayChannels<TState extends object, TPhysics>(
   _ctx: ICtx<TState, TPhysics>,
 ): GameplayChannel[] {
   return ["runtime.contacts", "runtime.tags", "runtime.transitions"];
 }
-function drainContacts<TState extends Record<string, unknown>, TPhysics>(
+function drainContacts<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   history: IPlaytestContactObservation[],
   tick: number | undefined,
@@ -750,10 +760,7 @@ export interface IPlaytestTransition {
 
 interface ITransitionWatcher {
   lastTick(): number | undefined;
-  observe<TState extends Record<string, unknown>, TPhysics>(
-    ctx: ICtx<TState, TPhysics>,
-    tick: number,
-  ): void;
+  observe<TState extends object, TPhysics>(ctx: ICtx<TState, TPhysics>, tick: number): void;
   read(): IPlaytestTransition[] | undefined;
   reset(): void;
 }
@@ -853,7 +860,7 @@ function componentObservations(
   return components;
 }
 
-function stateResources<TState extends Record<string, unknown>, TPhysics>(
+function stateResources<TState extends object, TPhysics>(
   ctx: ICtx<TState, TPhysics>,
   runtime: IGamePluginRuntime | undefined,
 ) {

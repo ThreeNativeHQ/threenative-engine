@@ -1,6 +1,6 @@
 {
   "name": "create-threenative",
-  "version": "0.2.45",
+  "version": "0.2.46",
   "license": "MIT",
   "description": "Scaffold a readable ThreeNative game project.",
   "keywords": [
@@ -123,6 +123,6 @@
     "@types/estree": "1.0.8"
   },
   "peerDependencies": {
-    "@threenative/assets": ">=0.3.42 <0.4.0"
+    "@threenative/assets": ">=0.3.43 <0.4.0"
   }
 }

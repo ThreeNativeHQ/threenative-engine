@@ -311,6 +311,13 @@ strut's settled sag and copies the solved spin and steer back onto those nodes; 
 wheel names, the suspension constants, the placeholders and the yaw all come from the game, and
 nothing in it selects geometry, a material or a colour.
 
+**`SpringArm3D` and `FollowCamera3D` are mechanism** (PRD-969). The first shortens a pivot-to-lens
+arm in front of whatever the game's probe hits, so geometry does not hide the subject; collision is
+on by default and `collision: false` is the named override, reported once as `TN_SPRING_ARM`. The
+second eases a heading, damps the lens, leads the look point and surges the FOV with all state on
+the instance. Every offset, distance, rate, FOV, pitch limit and probe comes from the game's
+`src/render/camera.ts`; the rig picks no framing of its own.
+
 **Optional portable message transport is also mechanism.** The proposed `core/net`
 (`@threenative/core/net`) subpath may own the browser/native transport seam: connection lifecycle,
 bounded queues, framing and delivery semantics. It carries application bytes only; gameplay

@@ -1,4 +1,4 @@
-import { UiLayer } from "@threenative/ui";
+import { SafeArea, UiLayer } from "@threenative/ui";
 import { Hud } from "./Hud.js";
 import { Menu } from "./Menu.js";
 
@@ -13,8 +13,11 @@ import { Menu } from "./Menu.js";
 export function GameUi() {
   return (
     <UiLayer>
-      <Hud />
-      <Menu />
+      {/* Inset by the notch, the home bar and any host toolbar; on a page with none it is the page. */}
+      <SafeArea>
+        <Hud />
+        <Menu />
+      </SafeArea>
     </UiLayer>
   );
 }

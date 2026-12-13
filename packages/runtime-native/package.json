@@ -1,6 +1,6 @@
 {
   "name": "@threenative/runtime-native",
-  "version": "0.3.41",
+  "version": "0.3.42",
   "description": "ThreeNative-owned native host for desktop and Android",
   "keywords": [
     "threenative",

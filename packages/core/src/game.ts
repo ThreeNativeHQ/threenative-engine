@@ -19,6 +19,7 @@ import type { ContextMenuPolicy, InputBindings, InputMap } from "./input.js";
 import { reportLaunchFailure, reportSceneLoadFailure } from "./launch-diagnostics.js";
 import type { IRenderPerformanceSample } from "./loop.js";
 import type { IPipelineCensus } from "./pipeline-census.js";
+import type { ITelemetrySelector, queryTelemetry } from "./profiling/telemetry-query.js";
 import { installQuietMarkers, uninstallQuietMarkers } from "./quiet-markers.js";
 import type { IRandom } from "./random.js";
 import { type GameRendererConfig, adoptLegacyRenderKey } from "./renderer-config.js";
@@ -87,6 +88,7 @@ export interface IGamePluginRuntime {
    */
   readonly enableRuntimeDiagnostics?: () => void;
   /** The frame's cost attribution so far, or undefined when the game turned the budget off. */
+  readonly queryTelemetry?: (selector?: ITelemetrySelector) => ReturnType<typeof queryTelemetry>;
   readonly frameBudgetWindow?: () => IFrameBudgetWindow | undefined;
   /**
    * Stop the live clock, so a rendered frame simulates nothing and banks no wall-clock time.
@@ -174,12 +176,12 @@ export interface IGamePlatformSource {
 }
 
 export type GamePluginFunction<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
 > = (ctx: ICtx<TState, TPhysics>) => undefined | PluginCleanup;
 
 export interface IGamePluginHooks<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
 > {
   setup?(
@@ -192,13 +194,12 @@ export interface IGamePluginHooks<
   dispose?(ctx: ICtx<TState, TPhysics>): void;
 }
 
-export type GamePlugin<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
-> = GamePluginFunction<TState, TPhysics> | IGamePluginHooks<TState, TPhysics>;
+export type GamePlugin<TState extends object = Record<string, unknown>, TPhysics = undefined> =
+  | GamePluginFunction<TState, TPhysics>
+  | IGamePluginHooks<TState, TPhysics>;
 
 export interface IGameConfig<
-  TState extends Record<string, unknown> = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
   TPhysics = undefined,
 > {
   readonly assets?: IAssetLoaderOptions;
@@ -360,14 +361,11 @@ export interface IGameUi {
   publish(): void;
 }
 
-export interface IGotoOptions<TState extends Record<string, unknown>> {
+export interface IGotoOptions<TState extends object> {
   readonly carry?: Partial<TState>;
 }
 
-export interface IGame<
-  TState extends Record<string, unknown> = Record<string, unknown>,
-  TPhysics = undefined,
-> {
+export interface IGame<TState extends object = Record<string, unknown>, TPhysics = undefined> {
   readonly ctx: ICtx<TState, TPhysics> | undefined;
   readonly scene: Scene<TState, TPhysics> | undefined;
   /** The name of the entered scene, or undefined before `start()`. */
@@ -397,9 +395,7 @@ export interface IGame<
   stop(): void;
 }
 
-class GameImpl<TState extends Record<string, unknown>, TPhysics>
-  implements IGame<TState, TPhysics>
-{
+class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysics> {
   /**
    * Whether the caller asked for the pre-start warm-up *by hand*.
    *
@@ -814,7 +810,7 @@ class GameImpl<TState extends Record<string, unknown>, TPhysics>
   }
 }
 
-export function defineGame<TState extends Record<string, unknown>, TPhysics = undefined>(
+export function defineGame<TState extends object, TPhysics = undefined>(
   config: IGameConfig<TState, TPhysics>,
 ): IGame<TState, TPhysics> {
   return new GameImpl<TState, TPhysics>(config);

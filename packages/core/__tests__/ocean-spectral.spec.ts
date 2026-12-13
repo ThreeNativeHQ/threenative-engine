@@ -418,6 +418,7 @@ function oceanRenderer(): IOceanRendererControl {
     dispose: () => undefined,
     domElement: canvas,
     info: {},
+    shadowMap: { enabled: false, type: 0 },
     kind: "webgpu" as const,
     raw: {},
     readback: () => new Promise<ArrayBuffer>((resolve) => pending.push(resolve)),

@@ -39,7 +39,7 @@ export function assertPortableState(state: unknown): void {
  * @constraint use only in the web development entry
  * @example acceptHotUpdate(game, import.meta.hot);
  */
-export function acceptHotUpdate<TState extends Record<string, unknown>, TPhysics>(
+export function acceptHotUpdate<TState extends object, TPhysics>(
   game: IGame<TState, TPhysics>,
   hot: IImportMeta["hot"],
 ): void {
@@ -94,12 +94,12 @@ export function acceptHotUpdate<TState extends Record<string, unknown>, TPhysics
     }
   });
 }
-function restoreState<TState extends Record<string, unknown>, TPhysics>(
+function restoreState<TState extends object, TPhysics>(
   game: IGame<TState, TPhysics>,
   carried: Record<string, unknown>,
 ): void {
   assertPortableState(carried);
-  const defaults = game.state.getState();
+  const defaults: object = game.state.getState();
   const state: Record<string, unknown> = { ...defaults };
   const dropped = Object.keys(carried).filter((key) => !(key in defaults));
   const added = Object.keys(defaults).filter((key) => !(key in carried));
@@ -112,7 +112,7 @@ function restoreState<TState extends Record<string, unknown>, TPhysics>(
       `ThreeNative hot reload state shape: dropped [${dropped.join(", ")}]; added [${added.join(", ")}]`,
     );
 }
-function diagnostics<TState extends Record<string, unknown>, TPhysics>(
+function diagnostics<TState extends object, TPhysics>(
   game: IGame<TState, TPhysics>,
   reloads: number,
 ): IHotDiagnostics {

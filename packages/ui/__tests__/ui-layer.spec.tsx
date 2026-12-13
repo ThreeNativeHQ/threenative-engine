@@ -39,7 +39,9 @@ describe("UiLayer", () => {
       act(() => {
         create(createElement(StateProbe));
       }),
-    ).toThrow("TN_UI_LAYER_MISSING");
+    ).toThrow(
+      "TN_UI_LAYER_MISSING: useUiState must be used inside <UiLayer>. Wrap your component tree in <UiLayer>",
+    );
 
     function IntentProbe() {
       useUiIntent();

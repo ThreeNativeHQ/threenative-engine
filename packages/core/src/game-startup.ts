@@ -35,7 +35,7 @@ import { MatrixWorldPass } from "./matrix-world.js";
 import { ScenePicker } from "./picking.js";
 import { getPlatform, hostDocument, hostWindow } from "./platform.js";
 import { PointerEvents3D } from "./pointer-events.js";
-import { debugRequested } from "./profiling/debug-telemetry.js";
+import { debugRequested, startDebugSession } from "./profiling/debug-telemetry.js";
 import {
   UNLIT_FOLIAGE_FIX,
   formatUnlitFoliageWarning,
@@ -122,7 +122,7 @@ function highWater(measure: () => number): { readonly progress: number; reset():
   };
 }
 
-export type IGameStartup<TState extends Record<string, unknown>, TPhysics> = NonNullable<
+export type IGameStartup<TState extends object, TPhysics> = NonNullable<
   Awaited<ReturnType<typeof startGameWorld<TState, TPhysics>>>
 >;
 
@@ -139,7 +139,7 @@ function createRuntimeObservations(): IGameRuntimeObservations {
 
 /** The first phase of `#boot`: everything up to the entered start scene. */
 
-export async function startGameWorld<TState extends Record<string, unknown>, TPhysics>(
+export async function startGameWorld<TState extends object, TPhysics>(
   game: IBootPhase<TState, TPhysics>,
 ) {
   const progress = {
@@ -155,6 +155,8 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     worldRendered: false,
   };
   const debug = debugRequested();
+  const debugSession = debug ? startDebugSession() : undefined;
+  if (debugSession) game.cleanup.push(debugSession.dispose);
   const bootSceneName = game.resumeScene ?? game.config.start;
   game.resumeScene = undefined;
   const SceneType = game.config.scenes[bootSceneName];
@@ -214,6 +216,17 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   renderer.setPresentationHeld?.(true);
   game.cleanup.push(() => renderer.setPresentationHeld?.(false));
   const canvas = renderer.domElement;
+  // WebGL exposes loss on the canvas, not through GPUDevice.lost.
+  const contextLost = (event: Event): void => {
+    if (game.aborted || game.renderer !== renderer) return;
+    reportLaunchFailure({
+      kind: "device-lost",
+      message:
+        (event as WebGLContextEvent).statusMessage || "The WebGL rendering context was lost.",
+    });
+  };
+  canvas.addEventListener?.("webglcontextlost", contextLost);
+  game.cleanup.push(() => canvas.removeEventListener?.("webglcontextlost", contextLost));
   const platform = game.platform;
   const page = hostDocument();
   if (platform !== undefined) platform.mountCanvas(canvas, game.config.container);
@@ -269,6 +282,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   game.cleanup.push(() => assets.dispose());
   if (!lazyKtx2 || (manifest !== undefined && (await manifestNeedsRawAstc(manifest))))
     await assets.compressedTextures?.ready;
+  if (game.aborted || game.renderer !== renderer) return;
   const entities = new Registry();
   const random = createRandom(game.config.seed);
   const scheduler = new Scheduler();
@@ -949,7 +963,17 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
   });
   const devToolsHost = platform === undefined ? hostWindow() : platform.devToolsHost;
   game.cleanup.push(
-    installDevTools(entities, devToolsHost as DevToolsHost | undefined, () => game.geometryCapture),
+    installDevTools(
+      entities,
+      devToolsHost as DevToolsHost | undefined,
+      () => game.geometryCapture,
+      debug
+        ? (selector) => {
+            if (!game.frameBudget) throw new Error("TN_TELEMETRY: no running frame budget");
+            return game.frameBudget.queryTelemetry(selector);
+          }
+        : undefined,
+    ),
   );
   game.scene = new SceneType();
   game.sceneName = bootSceneName;
@@ -964,6 +988,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
     checkStartupFailure,
     ctx,
     debug,
+    debugSession,
     game: loopPhase,
     input,
     interpolation,
@@ -989,7 +1014,7 @@ export async function startGameWorld<TState extends Record<string, unknown>, TPh
 }
 
 /** The last phase of `#boot`: the start scene's load and entry, the plugin gates, the release. */
-export async function startScenes<TState extends Record<string, unknown>, TPhysics>(
+export async function startScenes<TState extends object, TPhysics>(
   startup: IGameStartup<TState, TPhysics>,
   frameLoop: IGameFrameLoop,
 ): Promise<void> {
@@ -1029,6 +1054,9 @@ export async function startScenes<TState extends Record<string, unknown>, TPhysi
       ),
     frameCounts: () => ({ updates: startup.updates, renders: startup.renders }),
     frameBudgetWindow: () => game.frameBudget?.window(),
+    ...(startup.debug && game.frameBudget
+      ? { queryTelemetry: game.frameBudget.queryTelemetry.bind(game.frameBudget) }
+      : {}),
     freezeClock: (settleSteps) => gameLoop.freezeClock(settleSteps),
     // Spend the settling pass once the world's scene is live: this boot runs through a loading scene, so
     // a runtime that settled on its first live frame would settle the loading scene (playtest settle).
@@ -1106,12 +1134,17 @@ export async function startScenes<TState extends Record<string, unknown>, TPhysi
       game.teardown();
       throw error;
     }
-    if (typeof plugin !== "function") game.activePlugins.push(plugin);
-    if (cleanup !== undefined) pluginCleanups.push(cleanup);
     if (game.aborted) {
-      game.teardown();
+      // stop() already drained the stack while setup was pending. Release its late result here.
+      const late: PluginCleanup[] = [];
+      if (typeof plugin !== "function" && !disposed.has(plugin))
+        late.push(() => plugin.dispose?.(ctx));
+      if (cleanup !== undefined) late.push(cleanup);
+      throwFirst(runAll(late));
       return;
     }
+    if (typeof plugin !== "function") game.activePlugins.push(plugin);
+    if (cleanup !== undefined) pluginCleanups.push(cleanup);
   }
   const scene = game.scene;
   if (scene === undefined) {

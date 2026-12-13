@@ -91,6 +91,7 @@ struct TriangleBVH {
 namespace {
 thread_local uint64_t trianglesTested = 0;
 thread_local uint64_t meshesTested = 0;
+thread_local uint64_t attributeFallbacks = 0;  // accelerated triangle reads that left the direct byte path
 // One ulp step in place of std::nextafter(x, +/-inf): the slab test runs per axis per node per ray and
 // the library call does not inline. Bit-identical for finite values, both zeros, subnormals and the
 // infinities; a NaN passes through with its payload.
@@ -311,6 +312,32 @@ bool subtreeIntersect(Object3D& root, const Raycaster& caster, std::vector<Inter
     return true;
 }
 Vector3 attribute(const BufferAttribute& a, uint64_t i) { return {a.getX(i), a.getY(i), a.getZ(i)}; }
+// The triangle loop's component reads, straight from a float32 or unsigned integer store's bytes: what getComponent
+// answers for an in-range element of a plain attribute, without a checked copy per component. A normalized or other
+// typed attribute, and an element past the end (NaN), keep getComponent.
+class DirectReader {
+  public:
+    explicit DirectReader(const BufferAttribute* a) : attribute_(a) {
+        if (!a || a->normalized) return;
+        const BufferStore& store = *a->store;
+        scalar_ = store.scalar();
+        if (scalar_ == Scalar::F32 || scalar_ == Scalar::U16 || scalar_ == Scalar::U32) bytes_ = store.data();
+    }
+    double operator()(uint64_t index, int component) const {
+        uint64_t at = 0;
+        if (!bytes_ || !attribute_->element(index, component, at)) {
+            ++attributeFallbacks;
+            return attribute_->getComponent(index, component);
+        }
+        if (scalar_ == Scalar::U16) { uint16_t v; std::memcpy(&v, bytes_ + at * 2, 2); return v; }
+        if (scalar_ == Scalar::U32) { uint32_t v; std::memcpy(&v, bytes_ + at * 4, 4); return v; }
+        float v; std::memcpy(&v, bytes_ + at * 4, 4); return v;
+    }
+  private:
+    const BufferAttribute* attribute_;
+    const std::byte* bytes_ = nullptr;
+    Scalar scalar_ = Scalar::F32;
+};
 // Triangle.getBarycoord, preserving every binary64 expression and operation order.
 Vector3 barycoord(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c) {
     Vector3 v0, v1, v2;
@@ -340,6 +367,8 @@ uint64_t raycastTrianglesTested() { return trianglesTested; }
 void resetRaycastTrianglesTested() { trianglesTested = 0; }
 uint64_t raycastMeshesTested() { return meshesTested; }
 void resetRaycastMeshesTested() { meshesTested = 0; }
+uint64_t raycastAttributeFallbacks() { return attributeFallbacks; }
+void resetRaycastAttributeFallbacks() { attributeFallbacks = 0; }
 // Unit-test hook for the slab padding's bit-stepping; declared by the raycast suite, as the counters are.
 void raycastNextAfterForTesting(double x, double& up, double& down) { up = nextUp(x); down = nextDown(x); }
 
@@ -470,14 +499,21 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     std::shared_ptr<BufferAttribute> uv, uv1, normal;
     bool fetchedHitAttrs = false;
     size_t candidate = 0;
+    const DirectReader indexAt(index.get()), positionAt(accelerated ? position.get() : nullptr);
+    // getVertexPosition with no morph influence and no pose (what `accelerated` admits): the stored position plus the
+    // zero morph it adds, which reads -0 as +0.
+    const auto vertex = [&](uint64_t at, Vector3& v) {
+        if (!accelerated) { getVertexPosition(at, v); return; }
+        v.set(positionAt(at, 0) + 0.0, positionAt(at, 1) + 0.0, positionAt(at, 2) + 0.0);
+    };
     for (double i = accelerated ? (candidates.empty() ? end : candidates[0]) : start; i < end;
          i = accelerated ? (++candidate < candidates.size() ? candidates[candidate] : end) : i + 3) {
         ++trianglesTested;
-        const auto a = uint64_t(index ? index->getX(uint64_t(i)) : i);
-        const auto b = uint64_t(index ? index->getX(uint64_t(i + 1)) : i + 1);
-        const auto c = uint64_t(index ? index->getX(uint64_t(i + 2)) : i + 2);
+        const auto a = uint64_t(index ? indexAt(uint64_t(i), 0) : i);
+        const auto b = uint64_t(index ? indexAt(uint64_t(i + 1), 0) : i + 1);
+        const auto c = uint64_t(index ? indexAt(uint64_t(i + 2), 0) : i + 2);
         Vector3 vA, vB, vC, point;
-        getVertexPosition(a, vA); getVertexPosition(b, vB); getVertexPosition(c, vC);
+        vertex(a, vA); vertex(b, vB); vertex(c, vC);
         const bool found = material->side == Side::Back
             ? local.intersectTriangle(vC, vB, vA, true, point)
             : local.intersectTriangle(vA, vB, vC, material->side == Side::Front, point);

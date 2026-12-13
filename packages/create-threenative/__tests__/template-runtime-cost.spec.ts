@@ -337,6 +337,7 @@ function sceneContext(
     goto: async () => undefined,
     input: {
       axis: () => 0,
+      describeBindings: () => [],
       justPressed: () => false,
       justReleased: () => false,
       pressed: () => false,

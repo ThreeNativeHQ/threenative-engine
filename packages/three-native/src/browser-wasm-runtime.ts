@@ -35,6 +35,7 @@ function countCall(kind: string, self: IEngineRef, name: string): void {
 
 export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const debug = debugTelemetry(abi);
+  const scratchBytes = debug?.counter("bridgeScratchBytes");
   let encoding = "arguments";
   // The heap's views, made again only when the memory grows: Emscripten replaces HEAPU8 then, so one
   // identity test per use stands in for reading two `.buffer`s, which every crossing paid (PRD-748).
@@ -74,7 +75,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
   const allocations: number[] = [];
   const alloc = (size: number): number => {
     const aligned = (size + 7) & ~7;
-    debug?.add("bridgeScratchBytes", aligned, "bridge");
+    if (scratchBytes !== undefined) scratchBytes.n += aligned;
     let pointer: number;
     if (arenaTop + aligned <= arenaBase + arenaSize) {
       pointer = arenaTop;
@@ -239,6 +240,24 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     args.forEach((arg, i) => writeValue(pointer + i * VALUE, arg));
     return pointer;
   };
+  // A value's count (u64 at +40) as two words: no BigInt per value, exact below 2^53.
+  const countOf = (v: DataView, pointer: number) =>
+    v.getUint32(pointer + 40, true) + v.getUint32(pointer + 44, true) * 0x1_0000_0000;
+  // Emscripten's UTF8ToString copies the bytes and runs TextDecoder for every string, and a ray hit
+  // carries about 14 record keys. A short ASCII string reads straight from the heap; it ends at the
+  // first NUL, as UTF8ToString does. Anything longer or non-ASCII keeps UTF8ToString.
+  const readText = (at: number, length: number): string => {
+    if (at === 0 || length > 32) return abi.UTF8ToString(at, length);
+    reach(at + length);
+    let text = "";
+    for (let i = 0; i < length; i++) {
+      const byte = heap[at + i] as number;
+      if (byte === 0) return text;
+      if (byte >= 0x80) return abi.UTF8ToString(at, length);
+      text += String.fromCharCode(byte);
+    }
+    return text;
+  };
   const readRecord = (at: number, count: number): EngineValue => {
     // Ray hits contain nested records. Decode directly without per-field entry arrays.
     const record: Record<string, EngineValue> = {};
@@ -268,27 +287,24 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       case KIND.bool:
         return v.getUint32(pointer + 4, true) !== 0;
       case KIND.string:
-        return abi.UTF8ToString(
-          v.getUint32(pointer + 32, true),
-          Number(v.getBigUint64(pointer + 40, true)),
-        );
+        return readText(v.getUint32(pointer + 32, true), countOf(v, pointer));
       case KIND.handle:
         return keyOf(pointer + 16, receiver);
       case KIND.array: {
         const at = v.getUint32(pointer + 48, true);
-        const count = Number(v.getBigUint64(pointer + 40, true));
+        const count = countOf(v, pointer);
         const items = new Array<EngineValue>(count);
         for (let i = 0; i < count; i++) items[i] = readValue(at + i * VALUE);
         return items;
       }
       case KIND.record: {
         const at = v.getUint32(pointer + 48, true);
-        const count = Number(v.getBigUint64(pointer + 40, true));
+        const count = countOf(v, pointer);
         return readRecord(at, count);
       }
       case KIND.numbers: {
         const at = v.getUint32(pointer + 48, true) / 8;
-        const count = Number(v.getBigUint64(pointer + 40, true));
+        const count = countOf(v, pointer);
         reach((at + count) * 8);
         const lanes = new Array<number>(count);
         for (let i = 0; i < count; i++) lanes[i] = abi.HEAPF64[at + i] as number;

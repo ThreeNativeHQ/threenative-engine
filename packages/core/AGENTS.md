@@ -32,6 +32,11 @@ grounds the chassis by the strut's settled sag and writes the solved spin and st
 corridor, footprints, sculpt, wheel names, suspension constants and yaw all come from the game, and
 neither decides a material or a colour. See `CHARTER.md`'s "`SceneryPlacer` / `clearOfCorridor` and
 `mountVehicleBody` are mechanism".
+The camera rig (`SpringArm3D`, `FollowCamera3D`) is admitted as mechanism by PRD-969: collision
+pullback on by default (`collision: false` reports `TN_SPRING_ARM`), frame-rate-independent lag and
+instance-owned state. Every offset, rate, FOV and probe comes from the game's `src/render/camera.ts`,
+so camera framing still never enters this package. See `CHARTER.md`'s "`SpringArm3D` and
+`FollowCamera3D` are mechanism".
 Automatic static-mesh batching (`AutoBatch`, PRD-748) is admitted as mechanism: once the scene has
 settled it merges static meshes that share a material into one draw, hides their sources instead of
 removing them, and gives a source back the moment the game changes it. It reads materials and
@@ -144,7 +149,8 @@ particular, Godot-borrowed node names stay unchanged.
   never measurement or validation.
 - `TN_DEBUG=1`, `?tnDebug=1` or `globalThis.__THREENATIVE_DEBUG__ = true` before boot enables
   diagnostic producers and incumbent spans/counters. Each `TN_FRAME_BUDGET` window carries numeric
-  observations in `counters.engine` and one ranked `TN_DEBUG_REPORT`. Measured CPU shares,
+  observations in `counters.engine` and one ranked `TN_DEBUG_REPORT`, emitted in the task after
+  the closing frame (at most one pending; `queryTelemetry` and `dispose` flush it). Measured CPU shares,
   getter-equivalent estimates, asynchronous wall times and counts/bytes have distinct bases;
   absent observations stay absent. `TN_HOT_CALL` names a measured system exceeding the observed
   frame interval; playtest fails that warning, while `TN_DEBUG_REPORT` remains informational.
