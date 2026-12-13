@@ -780,13 +780,18 @@ Renderer::RecordCause Renderer::recordCause(const std::vector<uint64_t>& was, co
 }
 
 std::vector<std::pair<double, const DrawItem*>> Renderer::sortDraws(std::span<const DrawItem> items,
-                                                                 const CameraState& camera, bool stateFirst) {
+                                                                 const CameraState& camera, bool stateFirst, BatchFilter filter) {
     // RenderList: z is the geometry's bounding-sphere centre in world space (StandardDrawingPipeline.js:236-241:
     // geometry.boundingSphere.center through object.matrixWorld; a merged draw keeps its own origin instead),
     // then the projection-view matrix; painterSortStable for opaques, reversePainterSortStable for the rest.
     const Matrix projView = multiply(camera.projectionMatrix, camera.matrixWorldInverse);
     std::vector<std::pair<double, const DrawItem*>> opaque, transparent;
+    const bool batching = filter != BatchFilter::None;
     for (const DrawItem& item : items) {
+        // Only opaque rejects can leave the batch sort: a transparent reject separates blend runs.
+        if (batching && !item.transparent &&
+            ((filter == BatchFilter::Virtual && item.castShadow) || !item.drawRange.full() ||
+             (!item.batchable && !item.gpuJoints && !item.boneMatrices))) continue;
         const Matrix& m = item.matrixWorld;
         std::array<double, 3> key{m[12], m[13], m[14]};
         if (!item.sortOrigin && item.sortCenter) {
@@ -1735,7 +1740,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         return wgpuDeviceCreateCommandEncoder(device_, &next);
     };
     const double postStarted = meterStart(cpuMetered_);
-    if (postEffects_) {
+    if (postEffects_ && !job.holdOutput) {
         // three's Info counts each fullscreen effect pass as one draw of one triangle, like the output pass below.
         postEffects_->setHost(lateTraa_ ? PostEffects::HostPass([this](WGPUCommandEncoder resolveEncoder, WGPUTexture beauty,
                                                                      WGPUTextureView beautyView, WGPUTexture output,
@@ -1754,7 +1759,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         lastFrame_.triangles += effectPasses;
     }
     encoder = recordSampledTargets(encoder);
-    if (!sceneOnly_ && (writesOutput_ || presentTarget)) outputPass(encoder, presentTarget, presentFormat);
+    if (!job.holdOutput && !sceneOnly_ && (writesOutput_ || presentTarget)) outputPass(encoder, presentTarget, presentFormat);
     addCpuStage(CpuPost, postStarted);
     const auto segments = passTimer_->segments;
     const auto passInfo = passTimer_->passes;

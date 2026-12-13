@@ -84,6 +84,16 @@ const THREEJS = "threenative-threejs";
 const VANILLA = "three-vanilla";
 
 describe("stress-loop", () => {
+  it("keeps simulation ticks per frame and leaves historical measurements absent", () => {
+    const metrics = { ...report().metrics, substepsMean: 1.53, substepsP50: 2 };
+    const row = measureReport(report({ metrics }));
+    expect(row.metrics).toMatchObject({ substepsMean: 1.53, substepsP50: 2 });
+    expect(measureReport(report()).metrics.substepsMean).toBeNull();
+    expect(() => measureReport(report({ metrics: { ...metrics, substepsP50: -1 } }))).toThrow(
+      /substepsP50/u,
+    );
+  });
+
   it("records the first row as the baseline and the second as a measurement, never a keep by default", () => {
     const file = ledgerPath();
     const first = appendRow(readLedger(file), measureReport(report()), { label: "first run" });

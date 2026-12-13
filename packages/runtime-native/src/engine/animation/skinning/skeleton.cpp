@@ -207,15 +207,21 @@ void Skeleton::updateAfterWorldWalk(uint64_t firstEvaluation) {
     lastPalettePoseVersion_ = currentPose;
     lastBoneEvaluations_.resize(bones.size());
     static const Matrix4 identity{};
-    Matrix4 offset;
     for (std::size_t i = 0; i < bones.size(); ++i) {
         Bone* b = bone(i);
         if (b && (!firstEvaluation || b->lastWorldEvaluation() < firstEvaluation)) b->materializeWorldTransformIfPending();
         lastBoneEvaluations_[i] = b ? b->lastWorldEvaluation() : 0;
         const Matrix4& matrix = b ? b->matrixWorld : identity;
-        offset.multiplyMatrices(matrix, boneInverses[i]);
-        for (std::size_t k = 0; k < 16; ++k)
-            boneMatrices[i * 16 + k] = static_cast<float>(offset.elements[k]);
+        // Round once at the palette store. Keep all four rows for manually supplied matrices.
+        const auto& a = matrix.elements;
+        const auto& inverse = boneInverses[i].elements;
+        float* palette = boneMatrices.data() + i * 16;
+        for (std::size_t col = 0; col < 16; col += 4) {
+            const double* column = inverse.data() + col;
+            for (std::size_t row = 0; row < 4; ++row)
+                palette[col + row] = static_cast<float>(a[row] * column[0] + a[row + 4] * column[1] +
+                                                        a[row + 8] * column[2] + a[row + 12] * column[3]);
+        }
     }
 }
 

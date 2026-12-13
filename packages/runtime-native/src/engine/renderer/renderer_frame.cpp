@@ -387,7 +387,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const uint64_t id = compilation ? renderId_ : ++renderId_;
     // Taken at once: a frame that throws must not leave a borrowed view armed for the next one.
     WGPUTextureView presentTarget = compilation ? nullptr : std::exchange(presentTarget_, nullptr);
-    if (!compilation && !presentTarget && presentAcquire_) presentTarget = std::exchange(presentAcquire_, nullptr)();
+    auto acquire = compilation ? std::function<WGPUTextureView()>{} : std::exchange(presentAcquire_, nullptr);
+    bool incompleteInputs = false;
     const WGPUTextureFormat presentFormat = presentFormat_;
     for (const auto& target : rttTargets_) {
         auto& state = *target.state;
@@ -740,6 +741,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                                   shadow.receiversCache);
         }
         virtualPages[i] = shadow.atlas.update(focus, towards, virtualCut_, shadow.depthCastersCache, frameDelta_);
+        // A newly enabled sun grants one clip level per frame. Bound the wait to its
+        // first rotation so a moving light or a failed allocation cannot stall presentation.
+        if (switchingPost_ && !virtualPages[i].empty() && !shadow.atlas.initialized() &&
+            shadow.atlas.frameNumber() < shadow.atlas.options().clipExtents.size()) incompleteInputs = true;
         shadow.atlas.appendMoverPages(virtualPages[i]);
     }
 
@@ -747,13 +752,20 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
 
     addCpuStage(CpuVirtualPages, stageStarted);
     // Stack-safe box-vs-frustum test (`Primitives.cpp` `Frustum::intersectsBox` holds a function-local `static Vector3`).
-    const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box) {
-        Vector3 corner;
-        for (const Plane& plane : frustum.planes) {
+    const auto frustumIntersectsBox = [](const Frustum& frustum, const Box3& box, uint8_t* hint = nullptr) {
+        const auto outside = [&](const Plane& plane) {
+            Vector3 corner;
             corner.x = plane.normal.x > 0 ? box.max.x : box.min.x;
             corner.y = plane.normal.y > 0 ? box.max.y : box.min.y;
             corner.z = plane.normal.z > 0 ? box.max.z : box.min.z;
-            if (plane.distanceToPoint(corner) < 0) return false;
+            return plane.distanceToPoint(corner) < 0;
+        };
+        // A reordered batch or a moving light can only change the test order, never the verdict.
+        if (hint && outside(frustum.planes[*hint])) return false;
+        for (uint8_t p = 0; p < frustum.planes.size(); ++p) {
+            if (!outside(frustum.planes[p])) continue;
+            if (hint) *hint = p;
+            return false;
         }
         return true;
     };
@@ -1432,16 +1444,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     };
     // The pipeline target inputs not already in the VertexVariant: side, blending, depth state and
     // the vertex layout. Equal keys mean the same pipeline, so the cached handle can be reused.
-    const auto drawTargetKey = [&](const DrawItem& item, const shader::StageModule& vertex) {
+    const auto drawTargetKey = [&](const DrawItem& item, const PipelineTarget& target) {
         uint64_t h = 0xcbf29ce484222325ull;
         const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
         mix(item.side); mix(item.shadowSide); mix(item.blending); mix(item.blendFactors); mix(item.transparent); mix(item.depthWrite); mix(item.depthTest); mix(item.colorWrite);
         mix(item.depthBias); mix(std::bit_cast<uint32_t>(item.depthBiasSlopeScale));
-        mix(item.background); mix(item.frontFace() == WGPUFrontFace_CW);
+        mix(item.background); mix(target.frontFace == WGPUFrontFace_CW);
         mix(static_cast<uint64_t>(item.topology));
         mix(item.indices ? item.indices->scalar() == Scalar::U32 : 0);
-        mix(static_cast<uint64_t>(skinIndexFormat(item)));
-        mix(instanceStepMask(vertex, item));
+        mix(static_cast<uint64_t>(target.skinIndex));
+        mix(target.instanceStepMask);
         mix(sampleCount_);
         return h;
     };
@@ -1846,7 +1858,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             plan.push_back({&item, &program, nullptr, 0, 0});
             continue;
         }
-        const uint64_t targetKey = drawTargetKey(item, program.vertex) ^ (mainAuxKey * 0x9e3779b97f4a7c15ull);
+        const uint64_t targetKey = drawTargetKey(item, target) ^ (mainAuxKey * 0x9e3779b97f4a7c15ull);
         WGPURenderPipeline pipeline;
         if (cache && cache->pipeline && cache->targetKey == targetKey && cache->prepass == equalDraw) {
             pipeline = static_cast<WGPURenderPipeline>(cache->pipeline);
@@ -1854,7 +1866,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             bool deferred = false;
             pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, mainFragment, target, deferred)
                                         : pipelines_->get(program.vertex, mainFragment, target);
-            if (deferred) continue;  // drawn, with its post targets, the frame its pipeline lands
+            if (deferred) { incompleteInputs = true; continue; }
             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: material program");
             if (cache) { cache->targetKey = targetKey; cache->pipeline = pipeline; cache->prepass = equalDraw; cache->prepassPipeline = nullptr; }
         }
@@ -1867,7 +1879,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const shader::StageModule* depthFragment = prepassFragment(program);
                 prepassPipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, depthOnly, deferred)
                                                    : pipelines_->get(program.vertex, depthFragment, depthOnly);
-                if (deferred) continue;  // an Equal draw without its prepass would draw nothing
+                if (deferred) { incompleteInputs = true; continue; }  // Equal needs its prepass
                 if (!prepassPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: masked depth prepass");
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
@@ -2192,6 +2204,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     std::unordered_map<ShadowDrawKey, std::pair<uint32_t, uint32_t>, ShadowDrawKeyHash> shadowSliceOffsets;
     std::vector<ViewSliceData> shadowViewSlices;
     std::vector<ShadowPass>& shadowPasses = job.shadowPasses;
+    std::size_t spotBatch = 0;
     // PRD-775 Phase 1: every virtual light's static pages, cull rows and records, shared by one cull dispatch.
     std::vector<shadows::VsmGpuPage> vsmPages;
     std::vector<const shadows::AtlasPage*> vsmPageSources;
@@ -2313,6 +2326,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // A virtual map keeps its static pages, so the skipped caster's bounds invalidate them: they redraw next frame,
         // with the caster once its pipeline lands. A plain map's signature already hashes the draw list.
         const auto skipDeferredCaster = [&](const DrawItem* drawn) {
+            incompleteInputs = true;
             if (virtualMap && !compilation) virtualIt->second.atlas.options().control->regions.push_back(casterOf(drawn).bounds);
         };
         // FG1: Unreal culls a virtual shadow page's instances one by one (UE 5.8.3: Engine/Shaders/Private/
@@ -2323,7 +2337,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // instanced caster with a box per instance is placed instance by instance: a page draws only the instances
         // whose own box can reach it. The same product of the same float32 values reaches the vertex stage, so the
         // depth a page writes is unchanged and only the instances its scissor clipped are gone.
-        const bool cullInstances = virtualMap && shadowInstanceCullEnabled();
+        const bool cullInstances = (virtualMap || isSpotLamp) && shadowInstanceCullEnabled();
         const auto instanceBoxes = [&](const DrawItem* drawn) -> const std::vector<Box3>* {
             // An indirect caster's instances are the GPU's: its record already chose them.
             if (!cullInstances || !drawn->instanceMatrices || drawn->indirect || !bounded(drawn) || drawn->gpuJoints) return nullptr;
@@ -2732,7 +2746,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         target.skinIndex = skinIndexFormat(item);
                         target.instanceStepMask = instanceStepMask(cachedDepth->vertex, item);
                         const uint64_t depthTargetKey =
-                            drawTargetKey(item, cachedDepth->vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
+                            drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
                         WGPURenderPipeline pipeline;
                         if (cache && cache->vsmDepthPipeline && cache->vsmDepthTargetKey == depthTargetKey) {
                             pipeline = static_cast<WGPURenderPipeline>(cache->vsmDepthPipeline);
@@ -2874,7 +2888,28 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             // over every instance. A caster none of whose instances reaches the page has no row.
             std::span<const uint32_t> pageInstances;
             bool trimmed = false;  // pageInstances names this caster's instances on the page
-            if (page && !page->mover && instanceBoxes(drawn) != nullptr) {
+            // A spotlight sees only part of a large rigid batch. Reuse the world boxes from the
+            // lamp bounds pass and the same compact matrix/color rows as a virtual shadow page.
+            if (isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
+                drawn->cache && drawn->shadowObject && !drawn->indirect && !drawn->gpuJoints &&
+                !drawn->boneMatrices && !drawn->morphGeometry && !displaced(drawn) &&
+                !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
+                drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount) {
+                const auto& boxes = drawn->cache->shadowInstanceBoxes;
+                // Keep batches separate so a LOD count change doesn't shift every later hint.
+                if (spotBatch == job.spotPlaneHints.size()) job.spotPlaneHints.emplace_back();
+                auto& hints = job.spotPlaneHints[spotBatch++];
+                hints.resize(boxes.size());
+                flatInstances.clear();
+                for (uint32_t n = 0; n < drawn->instanceCount; ++n) {
+                    const Box3& box = boxes[n];
+                    if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z) ||
+                        frustumIntersectsBox(*spotFrustums[i], box, &hints[n])) flatInstances.push_back(n);
+                }
+                if (flatInstances.empty()) continue;
+                pageInstances = flatInstances;
+                trimmed = true;
+            } else if (page && !page->mover && instanceBoxes(drawn) != nullptr) {
                 const auto& atlas = virtualIt->second.atlas;
                 if (pageIndex) {
                     const LevelPages& level = levelPages[levelSlot.at(page->level)];
@@ -3017,7 +3052,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 continue;
             }
-            const uint64_t depthTargetKey = drawTargetKey(item, program.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
+            const uint64_t depthTargetKey = drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
             WGPURenderPipeline pipeline;
             if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
                 pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
@@ -3045,7 +3080,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 batchedTarget.layout = batched.pipelineLayout;
                 batchedTarget.instanceStepMask = instanceStepMask(batched.vertex, item);
                 const uint64_t batchedTargetKey =
-                    drawTargetKey(item, batched.vertex) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
+                    drawTargetKey(item, batchedTarget) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2);
                 bool deferred = false;
                 WGPURenderPipeline batchedPipeline = deferUncompiled_
                     ? pipelines_->getOrDefer(batched.vertex, batchedFragment, batchedTarget, deferred)
@@ -3407,6 +3442,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     }
 
+    job.spotPlaneHints.resize(spotBatch);
     addCpuStage(CpuShadowBuild, stageStarted);
     // PRD-775 Phase 1: the batched passes read the pages and records this prepares, through the renderer's own
     // `vsmGpuPages` and `vsmPageRecords` storages. A grow reallocates those handles, so the cached bind groups and
@@ -3781,7 +3817,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             // occlusion (Unreal applies AO to the opaque lighting, before translucency). Its own program draws it,
             // unchanged, so the target holds exactly what the colour target took from it.
             if (item.transparent && translucentPass && item.colorWrite) {
-                const auto translucentTarget = [&] {
+                const PipelineTarget translucentTarget = [&] {
                     PipelineTarget target = colourTarget(item, *draw.program);
                     target.color = WGPUTextureFormat_RGBA16Float;
                     target.sampleCount = 1;  // drawn single-sampled against the colour pass's resolved depth, as the aux pass
@@ -3793,12 +3829,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         target.depthBias = -4; target.depthBiasSlopeScale = -1.5f;
                     }
                     return target;
-                };
+                }();
                 if (compilation) {
-                    compilation->push_back(pipelines_->getAsync(draw.program->vertex, &draw.program->fragment, translucentTarget()));
+                    compilation->push_back(pipelines_->getAsync(draw.program->vertex, &draw.program->fragment, translucentTarget));
                 } else {
                     const uint64_t translucentKey = [&] {
-                        uint64_t h = drawTargetKey(item, draw.program->vertex);
+                        uint64_t h = drawTargetKey(item, translucentTarget);
                         const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
                         mix(reinterpret_cast<uintptr_t>(draw.program));
                         mix(item.material && item.material->alphaToCoverage);
@@ -3808,7 +3844,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     if (item.cache && item.cache->translucentPipeline && item.cache->translucentTargetKey == translucentKey) {
                         pipeline = static_cast<WGPURenderPipeline>(item.cache->translucentPipeline);
                     } else {
-                        pipeline = pipelines_->get(draw.program->vertex, &draw.program->fragment, translucentTarget());
+                        pipeline = pipelines_->get(draw.program->vertex, &draw.program->fragment, translucentTarget);
                         if (!pipeline) throw std::runtime_error("TN_POST_TRANSLUCENT_PIPELINE_REFUSED");
                         if (item.cache) {
                             item.cache->translucentTargetKey = translucentKey;
@@ -3928,7 +3964,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const PipelineTarget target = auxTarget();
                 pipeline = deferUncompiled_ ? pipelines_->getOrDefer(draw.program->vertex, fragment, target, deferred)
                                             : pipelines_->get(draw.program->vertex, fragment, target);
-                if (deferred) continue;  // its colour draws; the post pass derives its normal from depth there, as for a transparent draw
+                if (deferred) { incompleteInputs = true; continue; }
                 if (!pipeline) throw std::runtime_error("TN_POST_AUX_PIPELINE_REFUSED");
                 if (item.cache) {
                     item.cache->auxTargetKey = auxKey;
@@ -5199,6 +5235,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     job.camera = camera; job.lights = lights;
     job.pageClear = pageClear;
+    // A tier change can replace every scene pipeline. Keep the last canvas and exposure
+    // until the replacement draws in full. Unrelated background precaches do not block it.
+    const bool primePost = switchingPost_ && acquire && !presentTarget;
+    job.holdOutput = primePost && incompleteInputs;
+    // Run the first complete replacement offscreen. Its history and shadowed colour
+    // become inputs to the next frame, including when all pipelines were already warm.
+    if (!primePost && !presentTarget && acquire) presentTarget = acquire();
+    if (!compilation && !job.holdOutput) switchingPost_ = false;
     job.presentTarget = presentTarget;
     job.presentFormat = presentFormat;
     pendingEncode_ = true;

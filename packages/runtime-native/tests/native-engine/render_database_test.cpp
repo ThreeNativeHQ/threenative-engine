@@ -1176,6 +1176,43 @@ void postSurvivesOverlay() {
         overlay();
         CHECK(world() == posted);
     }
+    // A tier switch changes both the post graph and the scene pipeline. Keep the old picture
+    // while the new sample count compiles, then present the complete replacement.
+    renderer.deferUncompiledDraws(true);
+    renderer.setPresentationRevealed(true);
+    renderer.setSampleCount(4);
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.75)));
+    CHECK(world() == posted);
+    bool replaced = false;
+    for (int i = 0; i < 400 && !replaced; ++i) {
+        renderer.poll();
+        events.drain();
+        replaced = world() != posted;
+    }
+    CHECK(replaced);
+    // Returning to a warm tier still needs one complete scene for the new graph's history.
+    const auto settled = world();
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.25)));
+    CHECK(world() == settled);
+    CHECK(world() != settled);
+
+    // A newly enabled virtual sun maps one level per frame, even with synchronous pipelines.
+    const auto low = world();
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8, 16, 32}; atlas.mapSize = 256; atlas.pageTexels = 64;
+    s.light.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    s.light.setCastShadow(true);
+    s.mesh.setCastShadow(true);
+    s.mesh.setReceiveShadow(true);
+    database.shadowMapEnabled = true;
+    renderer.setPostGraph(g::mul(g::texture("scene", g::uv()), g::float_(0.75)));
+    renderer.deferUncompiledDraws(false);
+    CHECK(world() == low);
+    CHECK(!renderer.virtualShadowsInitialized());
+    CHECK(world() == low);
+    CHECK(world() == low);
+    CHECK(renderer.virtualShadowsInitialized());
+    CHECK(world() != low);
     wgpuTextureViewRelease(view);
     renderer.gpu().destroy(surface);
 }
@@ -2344,6 +2381,31 @@ void translucentTarget() {
 // Two overlapping half-opaque quads prove the key without the waterfall: the same red quad, twice, once
 // placed by its object and once with the same 2 m baked into its vertices. Both are one picture to the
 // eye, so both must give one pixel; only the geometry-centre key draws them in the same order.
+void batchOrderOmitsOnlyIneligibleOpaqueDraws() {
+    CameraState camera;
+    for (int i : {0, 5, 10, 15}) camera.matrixWorldInverse[i] = camera.projectionMatrix[i] = 1;
+    std::array<DrawItem, 6> d{};
+    for (int i = 0; i < 6; ++i) {
+        d[i].matrixWorld = camera.matrixWorldInverse;
+        d[i].matrixWorld[14] = i;
+        d[i].castShadow = false;
+    }
+    d[1].batchable = d[2].batchable = true;
+    d[2].castShadow = true;
+    std::vector<float> palette;
+    d[3].boneMatrices = &palette;
+    d[4].transparent = d[5].transparent = true;
+    d[4].castShadow = true;  // even an unbatchable transparent separates two blend runs
+    const auto full = Renderer::sortDraws(d, camera);
+    const auto normal = Renderer::sortDraws(d, camera, false, Renderer::BatchFilter::Standard);
+    const auto pages = Renderer::sortDraws(d, camera, false, Renderer::BatchFilter::Virtual);
+    CHECK(full.size() == 6 && normal.size() == 5 && pages.size() == 4);
+    if (full.size() != 6 || normal.size() != 5 || pages.size() != 4) return;
+    CHECK(std::equal(normal.begin(), normal.end(), full.begin() + 1));
+    CHECK(pages.front() == full[1]);
+    CHECK(std::equal(pages.begin() + 1, pages.end(), full.begin() + 3));
+}
+
 void transparentSortUsesTheGeometryCenter() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -11590,6 +11652,40 @@ void spotLightFrustumCullAndGrouping() {
     CHECK(arms[1].renderer->lastFrame().keptShadowMaps == 0);
     CHECK(arms[1].renderer->lastFrame().lampShadowDraws == 1);
     CHECK(shiftDiff > 0);
+    // A single batch straddles the cone. Only the middle instance can cast into the map.
+    uint64_t triangles[2]{};
+    std::vector<uint8_t> images[2], moved[2];
+    for (int i = 0; i < 2; ++i) {
+        auto& arm = arms[i];
+        arm.in1->position.set(0, 0.45, -5);
+        auto batch = std::make_shared<InstancedMesh>(arm.casterGeo, std::make_shared<Material>(MaterialType::Standard), 3);
+        Matrix4 placement;
+        batch->setMatrixAt(0, placement.makeTranslation(-16, 0.45, -5));
+        batch->setMatrixAt(1, placement.makeTranslation(0, 0.45, -6));
+        batch->setMatrixAt(2, placement.makeTranslation(16, 0.45, -5));
+        batch->setCastShadow(true);
+        arm.scene.add(*batch);
+        arm.keep.push_back(batch);
+        setShadowInstanceCullLever(i == 1);
+        arm.database.render(*arm.renderer, arm.scene, arm.camera);
+        triangles[i] = arm.renderer->lastFrame().shadowTriangles;
+        images[i] = read(*arm.renderer, arm.events);
+        // A previous rejection is only a plane-order hint. Both outside instances move into the cone.
+        batch->setMatrixAt(0, placement.makeTranslation(-1.5, 0.45, -6));
+        batch->setMatrixAt(2, placement.makeTranslation(1.5, 0.45, -6));
+        batch->instanceMatrix->setNeedsUpdate();
+        arm.database.render(*arm.renderer, arm.scene, arm.camera);
+        CHECK(arm.renderer->lastFrame().shadowTriangles == triangles[0]);
+        moved[i] = read(*arm.renderer, arm.events);
+    }
+    CHECK(!images[0].empty());
+    std::printf("spotlight triangles: full=%llu culled=%llu\n", static_cast<unsigned long long>(triangles[0]),
+                static_cast<unsigned long long>(triangles[1]));
+    CHECK(triangles[0] == triangles[1] + 24);
+    CHECK(images[0] == images[1]);
+    CHECK(moved[0] != images[0]);
+    CHECK(moved[0] == moved[1]);
+    setShadowInstanceCullLever(true);
     setShadowInstanceLever(true);
 }
 
@@ -12442,7 +12538,7 @@ void virtualShadowCasterChangesArePushed() {
     CHECK(verdict.clean());
 }
 
-TN_TEST_MAIN({"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parity", lampFootprintBoxParity}, {"virtual_shadow_bounds_arvo_parity", virtualShadowBoundsArvoParity}, {"palette_lifetime", paletteLifetime}, {"spot_light_frustum_cull_and_grouping", spotLightFrustumCullAndGrouping}, {"shadow_row_follows_on_before_render", shadowRowFollowsOnBeforeRender}, {"skin_attribute_delete_is_seen", skinAttributeDeleteIsSeen}, {"shadow_row_follows_material_change", shadowRowFollowsMaterialChange}, {"held_pose_skips_the_world_palette", heldPoseSkipsTheWorldPalette}, {"virtual_shadow_pending_levels", virtualShadowPendingLevels}, {"virtual_shadow_depth_holds", virtualShadowDepthHoldsWhileCastersFit}, {"virtual_shadow_pan_redraws_entering_rects", virtualShadowPanRedrawsTheRectsThatEnter}, {"virtual_shadow_page_jobs", virtualShadowPageJobs}, {"lamp_size_ignores_temporal_jitter", lampSizeIgnoresTemporalJitter}, {"caster_record_allocates_per_frame", casterRecordAllocatesPerFrame}, {"virtual_shadow_instance_pages", virtualShadowInstancePages}, {"virtual_shadow_page_draws_only_its_instances", virtualShadowPageDrawsOnlyItsInstances}, {"virtual_shadow_bounds_cache", virtualShadowBoundsCache}, {"morphed_shadow_bounds_hold_every_influence", morphedShadowBoundsHoldEveryInfluence}, {"gpu_joint_production", gpuJointProduction}, {"gpu_joint_plan_survives_unrelated_hierarchy_changes", gpuJointPlanSurvivesUnrelatedHierarchyChanges}, {"virtual_shadow_casters_batch_in_main_pass", virtualShadowCastersBatchInMainPass}, {"virtual_shadow_rigs_batch_in_main_pass", virtualShadowRigsBatchInMainPass}, {"virtual_shadow_pages_instance_skinned_casters", shadowPagesInstanceSkinnedCasters}, {"mover_pages_keep_entering_skinned_casters", moverPagesKeepEnteringSkinnedCasters}, {"skinned_palettes_share_by_bytes", skinnedPalettesShareByBytes}, {"clone_keeps_shared_skeletons", cloneKeepsSharedSkeletons}, {"compute_kernel_walks_once", computeKernelWalksOnce}, {"compute_run_shares_one_pass", computeRunSharesOnePass}, {"independent_compute_readbacks_share_pass", independentComputeReadbacksSharePass}, {"bone_reach_bounds_hold_posed_vertices", boneReachBoundsHoldPosedVertices}, {"rigid_rig_keeps_its_reach_bounds", rigidRigKeepsItsReachBounds}, {"multi_material_groups", multiMaterialGroups}, {"uniform_batch_preparation", uniformBatchPreparation}, {"content_identical_geometry_batches", contentIdenticalGeometryBatches}, {"steady_state", steadyState}, {"steady_state_draw_refresh_work", steadyStateDrawRefreshWork}, {"draw_refresh_guard_holes", drawRefreshGuardHoles}, {"color_write_masks_the_draw", colorWriteMasksTheDraw}, {"depth_test_off_draws_over_nearer", depthTestOffDrawsOverNearer}, {"normal_pass_is_not_tallied", normalPassIsNotTallied}, {"gtao_screen_reach", gtaoScreenReach}, {"gtao_fade_distance", gtaoFadeDistance}, {"steady_cache_invalidation", steadyCacheInvalidation}, {"render_target", renderTarget}, {"single_mesh_rtt_skips_scene_overhead_and_preserves_draw", singleMeshRttSkipsSceneOverheadAndPreservesDraw}, {"array_render_target", arrayRenderTarget}, {"float_render_target_keeps_float32", floatRenderTargetKeepsFloat32}, {"float_render_target_falls_back_to_half", floatRenderTargetFallsBackToHalf}, {"post_texture_resize_keeps_draw_groups", postTextureResizeKeepsDrawGroups}, {"deferred_target_follows_post_rtt", deferredTargetFollowsPostRtt}, {"deferred_target_samples_post_rtt_node", deferredTargetSamplesPostRttNode}, {"screen_size_reaches_the_vertex_stage", screenSizeReachesTheVertexStage}, {"depth_node_sets_fragment_depth", depthNodeSetsFragmentDepth}, {"depth_node_reaches_every_material_program", depthNodeReachesEveryMaterialProgram}, {"scene_environment", sceneEnvironment}, {"background_refusal", backgroundRefusal}, {"lit_scene", litScene}, {"scene_stage_is_metered", sceneStageIsMetered}, {"overlay_leaves_stage_totals", overlayLeavesStageTotals}, {"present_direct", presentDirect}, {"canvas_layer_overlay", canvasLayerOverlay}, {"post_survives_overlay", postSurvivesOverlay}, {"invariant_scope", invariantScope}, {"instance_counts", instanceCounts}, {"target_samples_late_traa_output", targetSamplesLateTraaOutput}, {"unchanged_frame_storage", unchangedFrameStorage}, {"points_rewrite_keeps_one_buffer", pointsRewriteKeepsOneBuffer}, {"static_instances_are_not_recopied", staticInstancesAreNotRecopied}, {"instance_places_survive_a_draw_leaving_the_view", instancePlacesSurviveADrawLeavingTheView}, {"instance_upload_is_stable_across_a_camera_turn", instanceUploadIsStableAcrossACameraTurn}, {"flat_lane_equivalence", flatLaneEquivalence}, {"directional_target", directionalTarget}, {"directional_target_outside_scene", directionalTargetOutsideScene}, {"scene_fog_node", sceneFogNode}, {"env_node_without_env_map", envNodeWithoutEnvMapLightsTheMaterial}, {"env_node_beats_scene_environment", envNodeBeatsSceneEnvironment}, {"lit_mesh_without_normals", litMeshWithoutNormals}, {"invalidation", invalidation}, {"alpha_scene", alphaScene}, {"translucent_target", translucentTarget}, {"frame_slab_is_per_program", frameSlabIsPerProgram}, {"transparent_sort_uses_geometry_center", transparentSortUsesTheGeometryCenter}, {"sort_center_walks_once_per_geometry_edit", sortCenterWalksTheVerticesOncePerGeometryEdit}, {"morph_targets_pack_once_per_target_write", morphTargetsPackOncePerTargetWrite}, {"skin_attributes_on_a_plain_mesh", skinAttributesOnAPlainMesh}, {"virtual_shadow_pages_draw_from_gpu_rows", virtualShadowPagesDrawFromGpuRows}, {"virtual_shadow_pages_draw_from_gpu_rows_discard", [] {
+TN_TEST_MAIN({"batch_order", batchOrderOmitsOnlyIneligibleOpaqueDraws}, {"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parity", lampFootprintBoxParity}, {"virtual_shadow_bounds_arvo_parity", virtualShadowBoundsArvoParity}, {"palette_lifetime", paletteLifetime}, {"spot_light_frustum_cull_and_grouping", spotLightFrustumCullAndGrouping}, {"shadow_row_follows_on_before_render", shadowRowFollowsOnBeforeRender}, {"skin_attribute_delete_is_seen", skinAttributeDeleteIsSeen}, {"shadow_row_follows_material_change", shadowRowFollowsMaterialChange}, {"held_pose_skips_the_world_palette", heldPoseSkipsTheWorldPalette}, {"virtual_shadow_pending_levels", virtualShadowPendingLevels}, {"virtual_shadow_depth_holds", virtualShadowDepthHoldsWhileCastersFit}, {"virtual_shadow_pan_redraws_entering_rects", virtualShadowPanRedrawsTheRectsThatEnter}, {"virtual_shadow_page_jobs", virtualShadowPageJobs}, {"lamp_size_ignores_temporal_jitter", lampSizeIgnoresTemporalJitter}, {"caster_record_allocates_per_frame", casterRecordAllocatesPerFrame}, {"virtual_shadow_instance_pages", virtualShadowInstancePages}, {"virtual_shadow_page_draws_only_its_instances", virtualShadowPageDrawsOnlyItsInstances}, {"virtual_shadow_bounds_cache", virtualShadowBoundsCache}, {"morphed_shadow_bounds_hold_every_influence", morphedShadowBoundsHoldEveryInfluence}, {"gpu_joint_production", gpuJointProduction}, {"gpu_joint_plan_survives_unrelated_hierarchy_changes", gpuJointPlanSurvivesUnrelatedHierarchyChanges}, {"virtual_shadow_casters_batch_in_main_pass", virtualShadowCastersBatchInMainPass}, {"virtual_shadow_rigs_batch_in_main_pass", virtualShadowRigsBatchInMainPass}, {"virtual_shadow_pages_instance_skinned_casters", shadowPagesInstanceSkinnedCasters}, {"mover_pages_keep_entering_skinned_casters", moverPagesKeepEnteringSkinnedCasters}, {"skinned_palettes_share_by_bytes", skinnedPalettesShareByBytes}, {"clone_keeps_shared_skeletons", cloneKeepsSharedSkeletons}, {"compute_kernel_walks_once", computeKernelWalksOnce}, {"compute_run_shares_one_pass", computeRunSharesOnePass}, {"independent_compute_readbacks_share_pass", independentComputeReadbacksSharePass}, {"bone_reach_bounds_hold_posed_vertices", boneReachBoundsHoldPosedVertices}, {"rigid_rig_keeps_its_reach_bounds", rigidRigKeepsItsReachBounds}, {"multi_material_groups", multiMaterialGroups}, {"uniform_batch_preparation", uniformBatchPreparation}, {"content_identical_geometry_batches", contentIdenticalGeometryBatches}, {"steady_state", steadyState}, {"steady_state_draw_refresh_work", steadyStateDrawRefreshWork}, {"draw_refresh_guard_holes", drawRefreshGuardHoles}, {"color_write_masks_the_draw", colorWriteMasksTheDraw}, {"depth_test_off_draws_over_nearer", depthTestOffDrawsOverNearer}, {"normal_pass_is_not_tallied", normalPassIsNotTallied}, {"gtao_screen_reach", gtaoScreenReach}, {"gtao_fade_distance", gtaoFadeDistance}, {"steady_cache_invalidation", steadyCacheInvalidation}, {"render_target", renderTarget}, {"single_mesh_rtt_skips_scene_overhead_and_preserves_draw", singleMeshRttSkipsSceneOverheadAndPreservesDraw}, {"array_render_target", arrayRenderTarget}, {"float_render_target_keeps_float32", floatRenderTargetKeepsFloat32}, {"float_render_target_falls_back_to_half", floatRenderTargetFallsBackToHalf}, {"post_texture_resize_keeps_draw_groups", postTextureResizeKeepsDrawGroups}, {"deferred_target_follows_post_rtt", deferredTargetFollowsPostRtt}, {"deferred_target_samples_post_rtt_node", deferredTargetSamplesPostRttNode}, {"screen_size_reaches_the_vertex_stage", screenSizeReachesTheVertexStage}, {"depth_node_sets_fragment_depth", depthNodeSetsFragmentDepth}, {"depth_node_reaches_every_material_program", depthNodeReachesEveryMaterialProgram}, {"scene_environment", sceneEnvironment}, {"background_refusal", backgroundRefusal}, {"lit_scene", litScene}, {"scene_stage_is_metered", sceneStageIsMetered}, {"overlay_leaves_stage_totals", overlayLeavesStageTotals}, {"present_direct", presentDirect}, {"canvas_layer_overlay", canvasLayerOverlay}, {"post_survives_overlay", postSurvivesOverlay}, {"invariant_scope", invariantScope}, {"instance_counts", instanceCounts}, {"target_samples_late_traa_output", targetSamplesLateTraaOutput}, {"unchanged_frame_storage", unchangedFrameStorage}, {"points_rewrite_keeps_one_buffer", pointsRewriteKeepsOneBuffer}, {"static_instances_are_not_recopied", staticInstancesAreNotRecopied}, {"instance_places_survive_a_draw_leaving_the_view", instancePlacesSurviveADrawLeavingTheView}, {"instance_upload_is_stable_across_a_camera_turn", instanceUploadIsStableAcrossACameraTurn}, {"flat_lane_equivalence", flatLaneEquivalence}, {"directional_target", directionalTarget}, {"directional_target_outside_scene", directionalTargetOutsideScene}, {"scene_fog_node", sceneFogNode}, {"env_node_without_env_map", envNodeWithoutEnvMapLightsTheMaterial}, {"env_node_beats_scene_environment", envNodeBeatsSceneEnvironment}, {"lit_mesh_without_normals", litMeshWithoutNormals}, {"invalidation", invalidation}, {"alpha_scene", alphaScene}, {"translucent_target", translucentTarget}, {"frame_slab_is_per_program", frameSlabIsPerProgram}, {"transparent_sort_uses_geometry_center", transparentSortUsesTheGeometryCenter}, {"sort_center_walks_once_per_geometry_edit", sortCenterWalksTheVerticesOncePerGeometryEdit}, {"morph_targets_pack_once_per_target_write", morphTargetsPackOncePerTargetWrite}, {"skin_attributes_on_a_plain_mesh", skinAttributesOnAPlainMesh}, {"virtual_shadow_pages_draw_from_gpu_rows", virtualShadowPagesDrawFromGpuRows}, {"virtual_shadow_pages_draw_from_gpu_rows_discard", [] {
     setenv("TN_VSM_CLIP_DISTANCES", "0", 1);  // PRD-775 AC-1: the fragment-discard fallback still matches the legacy pages
     virtualShadowPagesDrawFromGpuRows();
 }}, {"virtual_shadow_caster_changes_are_pushed", virtualShadowCasterChangesArePushed},
