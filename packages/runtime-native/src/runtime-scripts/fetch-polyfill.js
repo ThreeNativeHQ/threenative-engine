@@ -407,9 +407,31 @@ class Headers {
 globalThis.Headers = Headers;
 
 // Response class
+//
+// A body is either bytes already in hand (`data`, an ArrayBuffer) or a source read on demand
+// (PRD-979): `{ read(maxBytes) -> Promise<Uint8Array | null>, readAll() -> Promise<ArrayBuffer>,
+// cancel() }`. A streamed `fetch` and `new Response(readableStream)` both give a source.
+//
+// `body` is a ReadableStream that also hands out a BYOB reader: `read(view)` reads at most
+// `view.byteLength` bytes, so a reader with a 64 KiB buffer (`AudioBus.stream`) holds 64 KiB and
+// the host pauses the transfer or the file read until the next call. A default reader reads in
+// bulk (everything buffered, or the rest of a file) — Three.js' FileLoader reads progress through
+// `body`, and one chunk per frame would stall every asset load.
 class Response {
   constructor(data, options = {}) {
+    this._source = options.source || null;
     this._data = data;
+    if (this._source === null && data !== null && data !== undefined) {
+      if (typeof data === "string") this._data = new TextEncoder().encode(data).buffer;
+      else if (ArrayBuffer.isView(data))
+        this._data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      else if (typeof data.getReader === "function") {
+        this._source = streamSource(data);
+        this._data = null;
+      }
+    }
+    this._body = null;
+    this._used = false;
     this.ok = options.ok !== undefined ? options.ok : true;
     this.status = options.status || 200;
     this.statusText = options.statusText || "OK";
@@ -417,13 +439,47 @@ class Response {
     this.headers = new Headers(options.headers || {});
   }
 
+  get bodyUsed() {
+    return this._used;
+  }
+
+  get body() {
+    if (this._body !== null) return this._body;
+    if (this._source === null && !this._data) return null;
+    if (this._source === null) {
+      let left = this._data.byteLength > 0 ? new Uint8Array(this._data) : null;
+      const data = this._data;
+      this._source = {
+        read: async () => {
+          const chunk = left;
+          left = null;
+          return chunk;
+        },
+        readAll: async () => data,
+        cancel: () => {
+          left = null;
+        },
+      };
+      this._data = null;
+    }
+    // Reading the stream, not reaching for it, is what uses the body: a `body` probe followed by
+    // `arrayBuffer()` still works, as it does in a browser.
+    this._body = bodyStream(this._source, () => {
+      this._used = true;
+    });
+    return this._body;
+  }
+
   async arrayBuffer() {
-    return this._data;
+    if (this._source === null) return this._data;
+    if (this._used) throw new TypeError("Response body has already been consumed");
+    this._used = true;
+    return this._source.readAll();
   }
 
   async text() {
     const decoder = new TextDecoder();
-    return decoder.decode(new Uint8Array(this._data));
+    return decoder.decode(new Uint8Array(await this.arrayBuffer()));
   }
 
   async json() {
@@ -432,8 +488,165 @@ class Response {
   }
 
   async blob() {
-    return new Blob([this._data]);
+    return new Blob([await this.arrayBuffer()]);
   }
+}
+
+/** A ReadableStream over a body source, with the BYOB reader described above. */
+function bodyStream(source, onUse) {
+  const stream = new globalThis.ReadableStream(
+    {
+      // highWaterMark 0: pull only while a read is waiting, never ahead of the reader.
+      pull: async (controller) => {
+        onUse();
+        const chunk = await source.read(undefined);
+        if (chunk === null) controller.close();
+        else controller.enqueue(chunk);
+      },
+      cancel: () => source.cancel(),
+    },
+    { highWaterMark: 0 },
+  );
+  const defaultReader = stream.getReader.bind(stream);
+  let byobLocked = false;
+  stream.getReader = (options) => {
+    if (!options || options.mode !== "byob") {
+      if (byobLocked) throw new TypeError("ReadableStream is locked to a reader");
+      return defaultReader(options);
+    }
+    if (byobLocked || stream.locked) throw new TypeError("ReadableStream is locked to a reader");
+    byobLocked = true;
+    let leftover = null;
+    let finished = false;
+    let closedResolve;
+    const closed = new Promise((resolve) => {
+      closedResolve = resolve;
+    });
+    return {
+      closed,
+      async read(view) {
+        if (!ArrayBuffer.isView(view) || view.byteLength === 0)
+          throw new TypeError("ReadableStreamBYOBReader.read needs a non-empty ArrayBufferView");
+        onUse();
+        const target = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+        if (finished) return { value: target.subarray(0, 0), done: true };
+        let chunk = leftover;
+        leftover = null;
+        if (chunk === null) chunk = await source.read(target.byteLength);
+        if (chunk === null) {
+          finished = true;
+          closedResolve();
+          return { value: target.subarray(0, 0), done: true };
+        }
+        const take = Math.min(chunk.byteLength, target.byteLength);
+        target.set(chunk.subarray(0, take));
+        if (take < chunk.byteLength) leftover = chunk.subarray(take);
+        return { value: target.subarray(0, take), done: false };
+      },
+      cancel() {
+        finished = true;
+        leftover = null;
+        source.cancel();
+        closedResolve();
+        return Promise.resolve();
+      },
+      releaseLock() {
+        byobLocked = false;
+      },
+    };
+  };
+  return stream;
+}
+
+/** A body source over a ReadableStream (`new Response(stream)`, as FileLoader builds). */
+function streamSource(stream) {
+  let reader = null;
+  const source = {
+    async read() {
+      reader ??= stream.getReader();
+      const result = await reader.read();
+      if (result.done) return null;
+      const value = result.value;
+      if (value instanceof Uint8Array) return value;
+      if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      if (value instanceof ArrayBuffer) return new Uint8Array(value);
+      return new TextEncoder().encode(String(value));
+    },
+    readAll() {
+      return readAllChunks(source);
+    },
+    cancel() {
+      if (reader !== null) void reader.cancel().catch(() => undefined);
+      else void stream.cancel().catch(() => undefined);
+    },
+  };
+  return source;
+}
+
+/** Every chunk of a bulk read joined: what `arrayBuffer()` returns for a streamed body. */
+async function readAllChunks(source) {
+  const chunks = [];
+  let length = 0;
+  for (;;) {
+    const chunk = await source.read(undefined);
+    if (chunk === null) break;
+    chunks.push(chunk);
+    length += chunk.byteLength;
+  }
+  if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength)
+    return chunks[0].buffer;
+  const out = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out.buffer;
+}
+
+/**
+ * The host side of one streamed HTTP body: `start(unbounded)` asks the host for the next chunk,
+ * which comes back through `deliver`, and `end` reports the transfer's clean end or failure.
+ * `read(maxBytes)` asks for a bounded chunk; `read(undefined)` for everything buffered.
+ */
+function createPullSource(start, cancelTransfer) {
+  const state = { waiting: null, done: false, failure: null, closed: false };
+  const source = {
+    read(maxBytes) {
+      if (state.failure !== null) return Promise.reject(state.failure);
+      if (state.done || state.closed) return Promise.resolve(null);
+      return new Promise((resolve, reject) => {
+        state.waiting = { resolve, reject };
+        start(maxBytes === undefined);
+      });
+    },
+    readAll() {
+      return readAllChunks(source);
+    },
+    cancel() {
+      if (state.closed) return;
+      state.closed = true;
+      cancelTransfer();
+      const waiting = state.waiting;
+      state.waiting = null;
+      if (waiting !== null) waiting.resolve(null);
+    },
+    deliver(chunk) {
+      const waiting = state.waiting;
+      state.waiting = null;
+      if (waiting !== null) waiting.resolve(chunk);
+    },
+    end(failure) {
+      if (failure) state.failure = failure;
+      else state.done = true;
+      const waiting = state.waiting;
+      state.waiting = null;
+      if (waiting === null) return;
+      if (failure) waiting.reject(failure);
+      else waiting.resolve(null);
+    },
+  };
+  return source;
 }
 
 // Request class (Web API standard) - Three.js' FileLoader (r168+) wraps the
@@ -623,27 +836,48 @@ async function fetchRequest(input, options = {}) {
 
   // Check URL type
   if (url.startsWith("http://") || url.startsWith("https://")) {
-    // HTTP/HTTPS request via async libcurl + libuv (non-blocking)
+    // HTTP/HTTPS via async libcurl + libuv (non-blocking). The response resolves when its headers
+    // arrive and the body is read on demand (PRD-979): `body` pulls one chunk at a time and the
+    // host pauses the transfer in between, `arrayBuffer()` pulls everything.
     const nativeOptions = { ...(options || {}) };
     if (nativeOptions.headers !== undefined && !(nativeOptions.headers instanceof Headers)) {
       nativeOptions.headers = new Headers(nativeOptions.headers);
     }
+    if (typeof __httpStreamOpen !== "function") return fetchBuffered(url, nativeOptions, signal, abortError);
     return new Promise((resolve, reject) => {
-      if (signal) signal.addEventListener("abort", () => reject(abortError()));
-      __httpRequestAsync(url, nativeOptions, (result) => {
-        if (result.error) {
-          reject(new Error(`Fetch error: ${result.error}`));
+      let id = 0;
+      let response = null;
+      const source = createPullSource(
+        (unbounded) => __httpStreamPull(id, unbounded),
+        () => __httpStreamCancel(id),
+      );
+      id = __httpStreamOpen(url, nativeOptions, (event) => {
+        if (event.type === "head") {
+          response = new Response(null, {
+            ok: event.ok,
+            status: event.status,
+            statusText: event.ok ? "OK" : "Error",
+            url: event.url || url,
+            headers: event.headers,
+            source,
+          });
+          resolve(response);
+        } else if (event.type === "data") {
+          source.deliver(new Uint8Array(event.data));
+        } else if (response === null) {
+          reject(new Error(`Fetch error: ${event.error || "no response"}`));
         } else {
-          resolve(
-            new Response(result.data || new ArrayBuffer(0), {
-              ok: result.ok,
-              status: result.status,
-              statusText: result.ok ? "OK" : "Error",
-              url: result.url || url,
-            }),
-          );
+          source.end(event.error ? new Error(`Fetch error: ${event.error}`) : null);
         }
       });
+      if (signal) {
+        signal.addEventListener("abort", () => {
+          // A real cancel: the host drops the transfer and the server sees the connection close.
+          source.end(abortError());
+          source.cancel();
+          reject(abortError());
+        });
+      }
     });
   }
 
@@ -658,7 +892,76 @@ async function fetchRequest(input, options = {}) {
     throw new Error(`Unsupported URL scheme: ${url.split("://")[0]}`);
   }
 
-  // Use async file reading to avoid blocking the render loop
+  if (typeof __readFileRangeAsync === "function") return fetchFileStreamed(path, url, signal, abortError);
+  return fetchFileWhole(path, url, signal, abortError);
+}
+
+// One fetch body read: a bounded chunk of a file (PRD-979). `body` reads the file forward one
+// chunk per pull; `arrayBuffer()` keeps the old whole-file read, unless the first chunk already
+// held the whole file.
+const FILE_CHUNK_BYTES = 64 * 1024;
+
+// Resolves the bytes, or null for a file the host reports missing (no data and no error).
+function readFileRange(path, offset, length = FILE_CHUNK_BYTES) {
+  return new Promise((resolve, reject) => {
+    __readFileRangeAsync(path, offset, length, (data, error) => {
+      if (error) reject(new Error(`File read error: ${error}`));
+      else resolve(data === null || data === undefined ? null : data);
+    });
+  });
+}
+
+function fetchFileStreamed(path, url, signal, abortError) {
+  return new Promise((resolve, reject) => {
+    if (signal) signal.addEventListener("abort", () => reject(abortError()));
+    readFileRange(path, 0).then((first) => {
+      if (first === null) {
+        resolve(new Response(new ArrayBuffer(0), { ok: false, status: 404, statusText: "Not Found", url }));
+        return;
+      }
+      let offset = first.byteLength;
+      let pendingFirst = first;
+      let complete = first.byteLength < FILE_CHUNK_BYTES;
+      let cancelled = false;
+      const source = {
+        // `maxBytes` bounds one read (a BYOB reader's buffer); undefined reads the rest.
+        async read(maxBytes) {
+          if (cancelled) return null;
+          if (pendingFirst !== null) {
+            const chunk = pendingFirst;
+            pendingFirst = null;
+            return chunk.byteLength > 0 ? new Uint8Array(chunk) : null;
+          }
+          if (complete) return null;
+          const length = maxBytes === undefined ? Number.MAX_SAFE_INTEGER : maxBytes;
+          const chunk = (await readFileRange(path, offset, length)) || new ArrayBuffer(0);
+          if (signal?.aborted) throw abortError();
+          offset += chunk.byteLength;
+          if (chunk.byteLength < length) complete = true;
+          return chunk.byteLength > 0 ? new Uint8Array(chunk) : null;
+        },
+        readAll() {
+          if (complete && pendingFirst !== null) return Promise.resolve(pendingFirst);
+          return new Promise((done, fail) => {
+            __readFileAsync(path, (data, error) => {
+              if (error) fail(new Error(`File read error: ${error}`));
+              else done(data || new ArrayBuffer(0));
+            });
+          });
+        },
+        cancel() {
+          cancelled = true;
+          pendingFirst = null;
+        },
+      };
+      if (signal) signal.addEventListener("abort", () => source.cancel());
+      resolve(new Response(null, { ok: true, status: 200, statusText: "OK", url, source }));
+    }, reject);
+  });
+}
+
+// Use async file reading to avoid blocking the render loop
+function fetchFileWhole(path, url, signal, abortError) {
   return new Promise((resolve, reject) => {
     if (signal) signal.addEventListener("abort", () => reject(abortError()));
     __readFileAsync(path, (data, error) => {
@@ -680,6 +983,27 @@ async function fetchRequest(input, options = {}) {
             status: 200,
             statusText: "OK",
             url: url,
+          }),
+        );
+      }
+    });
+  });
+}
+
+// The whole-buffer HTTP path, for a host without streamed requests.
+function fetchBuffered(url, nativeOptions, signal, abortError) {
+  return new Promise((resolve, reject) => {
+    if (signal) signal.addEventListener("abort", () => reject(abortError()));
+    __httpRequestAsync(url, nativeOptions, (result) => {
+      if (result.error) {
+        reject(new Error(`Fetch error: ${result.error}`));
+      } else {
+        resolve(
+          new Response(result.data || new ArrayBuffer(0), {
+            ok: result.ok,
+            status: result.status,
+            statusText: result.ok ? "OK" : "Error",
+            url: result.url || url,
           }),
         );
       }

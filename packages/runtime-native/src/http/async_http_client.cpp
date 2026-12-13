@@ -10,6 +10,8 @@
 
 #include "mystral/http/async_http_client.h"
 #include "mystral/async/event_loop.h"
+#include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <unordered_map>
 #include <queue>
@@ -55,6 +57,32 @@ struct RequestContext {
 };
 
 /**
+ * A streamed request (PRD-979). Lives in `AsyncHttpClientImpl::streams` until its `End` event is
+ * delivered or it is cancelled; `easy` is null once curl is done with the transfer.
+ */
+struct StreamContext {
+    uint32_t id = 0;
+    CURL* easy = nullptr;
+    struct curl_slist* headerList = nullptr;
+    std::vector<uint8_t> postData;
+    std::shared_ptr<HttpStreamCallback> callback;
+    HttpResponse head;
+    bool headReady = false;
+    bool headSent = false;
+    std::vector<uint8_t> pending;
+    bool wanted = false;
+    bool unbounded = false;
+    bool paused = false;
+    bool done = false;
+    bool cancelled = false;
+    std::string error;
+
+    ~StreamContext() {
+        if (headerList) curl_slist_free_all(headerList);
+    }
+};
+
+/**
  * Context for each socket being monitored
  */
 struct SocketContext {
@@ -87,6 +115,38 @@ struct AsyncHttpClientImpl {
     // This allows callbacks to be invoked safely from the main thread
     std::queue<CompletedRequest> completedQueue;
 
+    std::unordered_map<uint32_t, std::unique_ptr<StreamContext>> streams;
+    std::unordered_map<CURL*, StreamContext*> streamByEasy;
+    uint32_t nextStreamId = 1;
+
+    /** Take the transfer off curl now: the server sees the connection close. */
+    void releaseEasy(StreamContext& ctx) {
+        if (!ctx.easy) return;
+        streamByEasy.erase(ctx.easy);
+        curl_multi_remove_handle(multiHandle, ctx.easy);
+        curl_easy_cleanup(ctx.easy);
+        ctx.easy = nullptr;
+    }
+
+    void finishStream(CURL* easy, CURLcode result) {
+        auto it = streamByEasy.find(easy);
+        if (it == streamByEasy.end()) return;
+        StreamContext& ctx = *it->second;
+        if (result != CURLE_OK) ctx.error = curl_easy_strerror(result);
+        if (!ctx.headReady && result == CURLE_OK) {
+            long httpCode = 0;
+            curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &httpCode);
+            ctx.head.status = static_cast<int>(httpCode);
+            ctx.head.ok = httpCode >= 200 && httpCode < 300;
+            char* finalUrl = nullptr;
+            curl_easy_getinfo(easy, CURLINFO_EFFECTIVE_URL, &finalUrl);
+            if (finalUrl) ctx.head.url = finalUrl;
+            ctx.headReady = true;
+        }
+        ctx.done = true;
+        releaseEasy(ctx);
+    }
+
     AsyncHttpClientImpl() {
         // Zero-initialize the timer
         memset(&timeoutTimer, 0, sizeof(timeoutTimer));
@@ -103,6 +163,10 @@ struct AsyncHttpClientImpl {
                 CURL* easy = msg->easy_handle;
                 CURLcode result = msg->data.result;
 
+                if (streamByEasy.count(easy) != 0) {
+                    finishStream(easy, result);
+                    continue;
+                }
                 auto it = requests.find(easy);
                 if (it != requests.end()) {
                     auto& ctx = it->second;
@@ -186,6 +250,70 @@ static size_t headerCallback(char* buffer, size_t size, size_t nitems, void* use
         ctx->response.headers[key] = value;
     }
 
+    return realSize;
+}
+
+/** The final response's status and url, once its headers are complete. */
+static void markStreamHead(StreamContext* ctx) {
+    if (ctx->headReady || !ctx->easy) return;
+    long httpCode = 0;
+    curl_easy_getinfo(ctx->easy, CURLINFO_RESPONSE_CODE, &httpCode);
+    ctx->head.status = static_cast<int>(httpCode);
+    ctx->head.ok = httpCode >= 200 && httpCode < 300;
+    char* finalUrl = nullptr;
+    curl_easy_getinfo(ctx->easy, CURLINFO_EFFECTIVE_URL, &finalUrl);
+    if (finalUrl) ctx->head.url = finalUrl;
+    ctx->headReady = true;
+}
+
+/**
+ * Body bytes of a streamed request: buffered up to one chunk, then the transfer pauses. curl keeps
+ * the refused bytes and offers them again after `curl_easy_pause(CURLPAUSE_CONT)`.
+ */
+static size_t streamWriteCallback(void* contents, size_t size, size_t nmemb, void* userp) {
+    const size_t realSize = size * nmemb;
+    auto* ctx = static_cast<StreamContext*>(userp);
+    if (ctx->cancelled) return 0;
+    markStreamHead(ctx);
+    if (!ctx->unbounded && ctx->pending.size() >= AsyncHttpClient::kStreamChunkBytes) {
+        ctx->paused = true;
+        return CURL_WRITEFUNC_PAUSE;
+    }
+    const uint8_t* data = static_cast<const uint8_t*>(contents);
+    ctx->pending.insert(ctx->pending.end(), data, data + realSize);
+    return realSize;
+}
+
+/**
+ * Headers of a streamed request. A redirect's headers are dropped when the next status line
+ * starts; the blank line that ends a final (non-1xx, non-followed) response marks the head ready,
+ * so a server that sends headers and then holds the body still answers `fetch`.
+ */
+static size_t streamHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata) {
+    const size_t realSize = size * nitems;
+    auto* ctx = static_cast<StreamContext*>(userdata);
+    std::string line(buffer, realSize);
+    if (line.rfind("HTTP/", 0) == 0) {
+        ctx->head.headers.clear();
+        return realSize;
+    }
+    if (line == "\r\n" || line == "\n") {
+        long httpCode = 0;
+        curl_easy_getinfo(ctx->easy, CURLINFO_RESPONSE_CODE, &httpCode);
+        const bool followed = httpCode >= 300 && httpCode < 400 && ctx->head.headers.count("location") != 0;
+        if (httpCode >= 200 && !followed) markStreamHead(ctx);
+        return realSize;
+    }
+    size_t colonPos = line.find(':');
+    if (colonPos != std::string::npos) {
+        std::string key = line.substr(0, colonPos);
+        std::string value = line.substr(colonPos + 1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.erase(0, 1);
+        while (!value.empty() && (value.back() == '\r' || value.back() == '\n')) value.pop_back();
+        for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        ctx->head.headers[key] = value;
+    }
     return realSize;
 }
 
@@ -374,6 +502,8 @@ void AsyncHttpClient::shutdown() {
         curl_easy_cleanup(easy);
     }
     impl_->requests.clear();
+    for (auto& [id, stream] : impl_->streams) impl_->releaseEasy(*stream);
+    impl_->streams.clear();
 
     // Process any remaining callbacks
     while (!impl_->completedQueue.empty()) {
@@ -531,14 +661,156 @@ void AsyncHttpClient::request(const std::string& method,
     curl_multi_socket_action(impl_->multiHandle, CURL_SOCKET_TIMEOUT, 0, &runningHandles);
 }
 
+uint32_t AsyncHttpClient::openStream(const std::string& method,
+                                     const std::string& url,
+                                     const std::vector<uint8_t>& body,
+                                     HttpStreamCallback callback,
+                                     const HttpOptions& options) {
+    if (!impl_->initialized) init();
+    auto ctx = std::make_unique<StreamContext>();
+    ctx->id = impl_->nextStreamId++;
+    ctx->callback = std::make_shared<HttpStreamCallback>(std::move(callback));
+    const uint32_t id = ctx->id;
+    CURL* easy = impl_->initialized && impl_->multiHandle ? curl_easy_init() : nullptr;
+    if (!easy) {
+        ctx->done = true;
+        ctx->error = impl_->initialized ? "Failed to create CURL handle" : "AsyncHttpClient not initialized";
+        impl_->streams[id] = std::move(ctx);
+        return id;
+    }
+    ctx->easy = easy;
+    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+    if (method == "POST" || method == "PUT") {
+        if (method == "POST") curl_easy_setopt(easy, CURLOPT_POST, 1L);
+        else curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, "PUT");
+        if (!body.empty()) {
+            ctx->postData = body;
+            curl_easy_setopt(easy, CURLOPT_POSTFIELDS, ctx->postData.data());
+            curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE, static_cast<long>(ctx->postData.size()));
+        }
+    } else if (method == "DELETE") {
+        curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, "DELETE");
+    }
+    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, streamWriteCallback);
+    curl_easy_setopt(easy, CURLOPT_WRITEDATA, ctx.get());
+    curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, streamHeaderCallback);
+    curl_easy_setopt(easy, CURLOPT_HEADERDATA, ctx.get());
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
+    // No CURLOPT_TIMEOUT: a streamed body lasts as long as the song. A dead peer is caught by the
+    // connect timeout and by the low-speed limit, which curl does not apply while we pause it.
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, options.verifySSL ? 1L : 0L);
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, options.verifySSL ? 2L : 0L);
+    const char* trustFile = std::getenv("SSL_CERT_FILE");
+    if (trustFile != nullptr && trustFile[0] != '\0') curl_easy_setopt(easy, CURLOPT_CAINFO, trustFile);
+    for (const auto& [key, value] : options.headers) {
+        std::string header = key + ": " + value;
+        ctx->headerList = curl_slist_append(ctx->headerList, header.c_str());
+    }
+    if (ctx->headerList) curl_easy_setopt(easy, CURLOPT_HTTPHEADER, ctx->headerList);
+    curl_easy_setopt(easy, CURLOPT_USERAGENT, "MystralRuntime/0.1 (async)");
+    impl_->streamByEasy[easy] = ctx.get();
+    impl_->streams[id] = std::move(ctx);
+    curl_multi_add_handle(impl_->multiHandle, easy);
+    int runningHandles = 0;
+    curl_multi_socket_action(impl_->multiHandle, CURL_SOCKET_TIMEOUT, 0, &runningHandles);
+    return id;
+}
+
+void AsyncHttpClient::pullStream(uint32_t id, bool unbounded) {
+    auto it = impl_->streams.find(id);
+    if (it == impl_->streams.end() || it->second->cancelled) return;
+    it->second->wanted = true;
+    it->second->unbounded = it->second->unbounded || unbounded;
+}
+
+void AsyncHttpClient::cancelStream(uint32_t id) {
+    auto it = impl_->streams.find(id);
+    if (it == impl_->streams.end()) return;
+    StreamContext& ctx = *it->second;
+    ctx.cancelled = true;
+    ctx.callback.reset();
+    ctx.pending.clear();
+    ctx.pending.shrink_to_fit();
+    // Erased by the next `processCompletedRequests`, which may be iterating the map right now.
+    impl_->releaseEasy(ctx);
+}
+
+int AsyncHttpClient::activeStreamCount() const {
+    int count = 0;
+    for (const auto& [id, stream] : impl_->streams)
+        if (!stream->cancelled) count++;
+    return count;
+}
+
 int AsyncHttpClient::activeRequestCount() const {
     return impl_->activeRequests;
+}
+
+/** Collect each stream's due events, then deliver them: a callback may cancel or open streams. */
+static bool processStreams(AsyncHttpClientImpl& impl) {
+    std::vector<std::pair<std::shared_ptr<HttpStreamCallback>, HttpStreamEvent>> events;
+    for (auto it = impl.streams.begin(); it != impl.streams.end();) {
+        StreamContext& ctx = *it->second;
+        if (ctx.cancelled) {
+            it = impl.streams.erase(it);
+            continue;
+        }
+        if (ctx.done && !ctx.headReady) {
+            HttpStreamEvent end;
+            end.error = ctx.error.empty() ? "no response" : ctx.error;
+            events.emplace_back(ctx.callback, std::move(end));
+            it = impl.streams.erase(it);
+            continue;
+        }
+        if (ctx.headReady && !ctx.headSent) {
+            ctx.headSent = true;
+            HttpStreamEvent head;
+            head.kind = HttpStreamEvent::Kind::Head;
+            head.head = ctx.head;
+            events.emplace_back(ctx.callback, std::move(head));
+        }
+        if (ctx.headSent && ctx.wanted) {
+            if (!ctx.pending.empty()) {
+                const size_t take = ctx.unbounded
+                    ? ctx.pending.size()
+                    : std::min(ctx.pending.size(), AsyncHttpClient::kStreamChunkBytes);
+                HttpStreamEvent data;
+                data.kind = HttpStreamEvent::Kind::Data;
+                data.data.assign(ctx.pending.begin(), ctx.pending.begin() + static_cast<ptrdiff_t>(take));
+                ctx.pending.erase(ctx.pending.begin(), ctx.pending.begin() + static_cast<ptrdiff_t>(take));
+                ctx.wanted = false;
+                events.emplace_back(ctx.callback, std::move(data));
+                // Room again: let curl offer what it held back (it may write synchronously here).
+                if (ctx.paused && ctx.easy && (ctx.unbounded || ctx.pending.size() < AsyncHttpClient::kStreamChunkBytes)) {
+                    ctx.paused = false;
+                    curl_easy_pause(ctx.easy, CURLPAUSE_CONT);
+                }
+            } else if (ctx.done) {
+                HttpStreamEvent end;
+                end.error = ctx.error;
+                events.emplace_back(ctx.callback, std::move(end));
+                it = impl.streams.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+    for (auto& [callback, event] : events) {
+        if (callback && *callback) (*callback)(std::move(event));
+    }
+    return !events.empty();
 }
 
 bool AsyncHttpClient::processCompletedRequests() {
     if (!impl_->initialized) return false;
 
     bool hadCallbacks = !impl_->completedQueue.empty();
+    hadCallbacks = processStreams(*impl_) || hadCallbacks;
 
     while (!impl_->completedQueue.empty()) {
         auto completed = std::move(impl_->completedQueue.front());
@@ -610,6 +882,21 @@ void AsyncHttpClient::request(const std::string& method,
     response.error = "Async HTTP not available";
     if (callback) callback(std::move(response));
 }
+
+uint32_t AsyncHttpClient::openStream(const std::string& method,
+                                     const std::string& url,
+                                     const std::vector<uint8_t>& body,
+                                     HttpStreamCallback callback,
+                                     const HttpOptions& options) {
+    HttpStreamEvent end;
+    end.error = "Async HTTP not available";
+    if (callback) callback(std::move(end));
+    return 0;
+}
+
+void AsyncHttpClient::pullStream(uint32_t, bool) {}
+void AsyncHttpClient::cancelStream(uint32_t) {}
+int AsyncHttpClient::activeStreamCount() const { return 0; }
 
 int AsyncHttpClient::activeRequestCount() const { return 0; }
 

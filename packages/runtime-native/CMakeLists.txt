@@ -1554,6 +1554,7 @@ set(TN_RUNTIME_SCRIPT_NAMES
     webtransport-polyfill
     webtransport-stub
     install-async-audio-decode
+    webcodecs-audio-decoder
     audio-context-constructor
     audio-source-properties
     audio-gain-param

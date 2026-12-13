@@ -172,6 +172,29 @@ static std::string resolveFetchFilePath(std::string path) {
 }
 
 #if defined(__ANDROID__)
+/** `[offset, offset + length)` of an APK asset, clamped to its end: one bounded `fetch` body read. */
+static bool readAndroidAssetRange(const std::string& path, uint64_t offset, uint64_t length,
+                                  std::vector<uint8_t>& data, std::string& error) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) {
+        error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
+        return false;
+    }
+    const Sint64 size = SDL_GetIOSize(io);
+    const uint64_t total = size < 0 ? 0 : static_cast<uint64_t>(size);
+    const uint64_t start = offset < total ? offset : total;
+    const uint64_t count = length < total - start ? length : total - start;
+    data.resize(static_cast<size_t>(count));
+    const bool ok = SDL_SeekIO(io, static_cast<Sint64>(start), SDL_IO_SEEK_SET) >= 0 &&
+                    SDL_ReadIO(io, data.data(), data.size()) == data.size();
+    SDL_CloseIO(io);
+    if (!ok) {
+        error = "Failed to read Android asset: " + path;
+        data.clear();
+    }
+    return ok;
+}
+
 static bool readAndroidAsset(const std::string& path, std::vector<uint8_t>& data,
                              std::string& error) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
@@ -2194,7 +2217,9 @@ private:
         // counts as on, and a host that publishes a flag never decides it twice. Listed rather
         // than pattern-matched on a prefix: publishing every `TN_*` variable a machine happens to
         // carry is a leak, and one line per flag is the price of not having one.
-        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG"}) {
+        // `TN_AUDIO_STREAM` configures the PRD-979 stream proof (examples/native-smoke), which reads
+        // its check, source and origin from it the way the page reads its query string.
+        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG", "TN_AUDIO_STREAM"}) {
             const char* value = std::getenv(flag);
             if (value != nullptr && value[0] != '\0') {
                 jsEngine_->setProperty(env, flag, jsEngine_->newString(value));
@@ -2425,6 +2450,38 @@ private:
             })
         );
 
+        // PRD-979: one bounded read of a file, for a streamed `fetch` body. Takes
+        // (path, offset, length, callback) and calls back (data, error) like `__readFileAsync`,
+        // with at most `length` bytes from `offset`; fewer (or none) at the end of the file.
+        jsEngine_->setGlobalProperty("__readFileRangeAsync",
+            jsEngine_->newFunction("__readFileRangeAsync", [this](void*, const std::vector<js::JSValueHandle>& args) {
+                if (args.size() < 4) return jsEngine_->newUndefined();
+                const std::string path = resolveFetchFilePath(jsEngine_->toString(args[0]));
+                const double offsetValue = jsEngine_->toNumber(args[1]);
+                const double lengthValue = jsEngine_->toNumber(args[2]);
+                const uint64_t offset = offsetValue > 0 ? static_cast<uint64_t>(offsetValue) : 0;
+                const uint64_t length = lengthValue > 0 ? static_cast<uint64_t>(lengthValue) : 0;
+                const auto callback = jsEngine_->retainHandle(args[3]);
+                std::vector<uint8_t> data;
+                if (vfs::readEmbeddedFileRange(path, offset, length, data)) {
+                    pendingFileCallbacks_.push({callback, std::move(data), ""});
+                    return jsEngine_->newUndefined();
+                }
+#if defined(__ANDROID__)
+                std::string error;
+                if (readAndroidAssetRange(path, offset, length, data, error))
+                    pendingFileCallbacks_.push({callback, std::move(data), ""});
+                else
+                    pendingFileCallbacks_.push({callback, {}, std::move(error)});
+                return jsEngine_->newUndefined();
+#endif
+                fs::getAsyncFileReader().readFile(path, [this, callback](std::vector<uint8_t> bytes, std::string error) {
+                    pendingFileCallbacks_.push({callback, std::move(bytes), std::move(error)});
+                }, offset, length);
+                return jsEngine_->newUndefined();
+            })
+        );
+
         // Native HTTP request function
         jsEngine_->setGlobalProperty("__httpRequest",
             jsEngine_->newFunction("__httpRequest", [this, readHttpHeaders](void* ctx, const std::vector<js::JSValueHandle>& args) {
@@ -2571,6 +2628,85 @@ private:
                     options
                 );
 
+                return jsEngine_->newUndefined();
+            })
+        );
+
+        // PRD-979: a streamed `fetch` body. `__httpStreamOpen(url, options, callback)` returns an id
+        // and calls back with {type: "head", ok, status, url, headers}, then {type: "data", data}
+        // once per `__httpStreamPull(id, unbounded)`, then {type: "end", error?}.
+        // `__httpStreamCancel(id)` ends the transfer at once. The callback handle is released when
+        // the stream ends or is cancelled, whichever comes first.
+        jsEngine_->setGlobalProperty("__httpStreamOpen",
+            jsEngine_->newFunction("__httpStreamOpen", [this, readHttpHeaders](void*, const std::vector<js::JSValueHandle>& args) {
+                if (args.size() < 3) return jsEngine_->newNumber(0);
+                const std::string url = jsEngine_->toString(args[0]);
+                std::string method = "GET";
+                std::vector<uint8_t> body;
+                http::HttpOptions options;
+                if (!jsEngine_->isUndefined(args[1]) && !jsEngine_->isNull(args[1])) {
+                    const auto optObj = args[1];
+                    const auto methodVal = jsEngine_->getProperty(optObj, "method");
+                    if (!jsEngine_->isUndefined(methodVal)) method = jsEngine_->toString(methodVal);
+                    readHttpHeaders(optObj, options);
+                    const auto bodyVal = jsEngine_->getProperty(optObj, "body");
+                    if (!jsEngine_->isUndefined(bodyVal) && !jsEngine_->isNull(bodyVal)) {
+                        if (jsEngine_->isString(bodyVal)) {
+                            const std::string text = jsEngine_->toString(bodyVal);
+                            body.assign(text.begin(), text.end());
+                        } else {
+                            size_t size = 0;
+                            void* data = jsEngine_->getArrayBufferData(bodyVal, &size);
+                            if (data && size > 0)
+                                body.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+                        }
+                    }
+                }
+                struct Holder {
+                    js::Engine* engine;
+                    js::JSValueHandle handle;
+                    ~Holder() { engine->freeHandle(handle); }
+                };
+                auto* engine = jsEngine_.get();
+                std::shared_ptr<Holder> holder(new Holder{engine, engine->retainHandle(args[2])});
+                const uint32_t id = http::getAsyncHttpClient().openStream(method, url, body,
+                    [engine, holder](http::HttpStreamEvent event) {
+                        auto result = engine->newObject();
+                        if (event.kind == http::HttpStreamEvent::Kind::Head) {
+                            engine->setProperty(result, "type", engine->newString("head"));
+                            engine->setProperty(result, "ok", engine->newBoolean(event.head.ok));
+                            engine->setProperty(result, "status", engine->newNumber(event.head.status));
+                            engine->setProperty(result, "url", engine->newString(event.head.url.c_str()));
+                            auto headers = engine->newObject();
+                            for (const auto& [key, value] : event.head.headers)
+                                engine->setProperty(headers, key.c_str(), engine->newString(value.c_str()));
+                            engine->setProperty(result, "headers", headers);
+                        } else if (event.kind == http::HttpStreamEvent::Kind::Data) {
+                            engine->setProperty(result, "type", engine->newString("data"));
+                            engine->setProperty(result, "data", engine->newArrayBuffer(event.data.data(), event.data.size()));
+                        } else {
+                            engine->setProperty(result, "type", engine->newString("end"));
+                            if (!event.error.empty())
+                                engine->setProperty(result, "error", engine->newString(event.error.c_str()));
+                        }
+                        engine->call(holder->handle, engine->newUndefined(), {result});
+                    },
+                    options);
+                return jsEngine_->newNumber(id);
+            })
+        );
+        jsEngine_->setGlobalProperty("__httpStreamPull",
+            jsEngine_->newFunction("__httpStreamPull", [this](void*, const std::vector<js::JSValueHandle>& args) {
+                if (!args.empty())
+                    http::getAsyncHttpClient().pullStream(static_cast<uint32_t>(jsEngine_->toNumber(args[0])),
+                        args.size() > 1 && jsEngine_->toBoolean(args[1]));
+                return jsEngine_->newUndefined();
+            })
+        );
+        jsEngine_->setGlobalProperty("__httpStreamCancel",
+            jsEngine_->newFunction("__httpStreamCancel", [this](void*, const std::vector<js::JSValueHandle>& args) {
+                if (!args.empty())
+                    http::getAsyncHttpClient().cancelStream(static_cast<uint32_t>(jsEngine_->toNumber(args[0])));
                 return jsEngine_->newUndefined();
             })
         );
