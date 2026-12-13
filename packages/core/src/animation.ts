@@ -1443,8 +1443,18 @@ export class AnimationPlayer {
     const action = name === undefined ? undefined : this.#actions.get(name);
     if (name === undefined || action === undefined) return;
     if (animationTickExecutor() === undefined) return;
+    // The step spends only the engine's bank: time JS banked itself, including this tick's, stays pending.
+    // It carries no body, so it must measure nothing: a measured interval would read zero ground
+    // speed and floor the clip's stride rate.
+    const pendingDt = this.#pendingDt;
+    const skippedFrames = this.#skippedFrames;
+    const gapDt = this.#batchGapDt;
+    this.#batchGapDt = 0;
     this.#queueRig(name, action, 0, 0, true, null);
     flushAnimationTicks();
+    this.#pendingDt = pendingDt;
+    this.#skippedFrames = skippedFrames;
+    this.#batchGapDt = gapDt;
   }
 
   /** The stride scalars `#syncStride` would have written for this clip, from the tick's own answer. */
