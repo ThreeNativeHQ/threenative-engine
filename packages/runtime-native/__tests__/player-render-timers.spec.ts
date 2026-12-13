@@ -22,11 +22,17 @@ it("pumps due tasks on a frozen native render without spending ticks or delayed 
     },
   };
   let tick: ((dt: number) => void) | undefined;
+  let present: ((ms: number) => void) | undefined;
   const context = {
+    __tnWallMs: () => 12928,
+    TN_PLAYTEST_ENDPOINT: "test",
     __tnAudio: { updateAudio() {} },
     __tnHeldCodes: () => [],
     tn: {
-      onFrame() {},
+      surfaceSize: () => ({ width: 1280, height: 720 }),
+      onFrame(callback: (ms: number) => void) {
+        present = callback;
+      },
       onUpdate(update: (dt: number) => void) {
         tick = update;
       },
@@ -49,6 +55,10 @@ it("pumps due tasks on a frozen native render without spending ticks or delayed 
   expect(events).toEqual(["due", "draw"]);
   await bridge.renderOnly();
   expect(events).toEqual(["due", "draw", "next", "draw"]);
+  // After a renderOnly capture, the next frame must use the same monotonic origin.
+  runInNewContext("requestAnimationFrame(ms => events.push(String(ms)))", context);
+  present?.(8913);
+  expect(events.pop()).toBe("12928");
   if (!tick) throw new Error("native tick");
   tick(0.01);
   expect(events.slice(4)).toEqual(["later", "repeat"]);

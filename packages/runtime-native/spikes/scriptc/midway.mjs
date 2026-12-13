@@ -67,6 +67,9 @@ function stageUserData(file, edits) {
 export function stagePlayerRead(node,checker,edits){
   const field=checker.getSymbolAtLocation(node.name)?.valueDeclaration;
   if (!field || !ts.isPropertySignature(field) || field.parent.name?.text!=="IPlayer") return;
+  // A required property may still contain null. Scriptw enforces ! at runtime.
+  if (field.type && ts.isUnionTypeNode(field.type) &&
+      field.type.types.some(t=>ts.isLiteralTypeNode(t) && t.literal.kind===ts.SyntaxKind.NullKeyword)) return;
   const parent=node.parent;
   if (ts.isNonNullExpression(parent) ||
       (ts.isBinaryExpression(parent) && parent.left===node && parent.operatorToken.kind===ts.SyntaxKind.EqualsToken)) return;

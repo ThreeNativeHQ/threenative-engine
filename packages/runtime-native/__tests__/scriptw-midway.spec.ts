@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 // @ts-expect-error The spike generator has no declarations.
-import { MIDWAY_USER_DATA, stageMidway } from "../spikes/scriptc/midway.mjs";
+import { MIDWAY_USER_DATA, stageMidway, stagePlayerRead } from "../spikes/scriptc/midway.mjs";
 
 // The page and engine surface Midway Open Pacific reaches beyond the starter kits.
 it.runIf(process.env.SCRIPTW_SRC && process.env.TN_ENGINE_LIBS)(
@@ -253,4 +253,23 @@ it("omits a missing volume override before Scriptw specializes the call to a num
   const staged = edits.reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
   expect(staged).toContain("if (own === undefined) this.#play(cue, attenuation);");
   expect(staged).toContain('else this.#play(cue, attenuation, "own:", own);');
+});
+
+it("preserves null when reading the player's optional landing selection", async () => {
+  const ts = (await import("typescript")).default;
+  const file = ts.createSourceFile(
+    "entities.ts",
+    "interface IPlayer { landingAssist: string | null; nav: string }",
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const player = file.statements.find(ts.isInterfaceDeclaration);
+  if (!player) throw new Error("Missing test player");
+  const edits: [number, number, string][] = [];
+  for (const field of player.members) {
+    const read = { name: field.name, end: edits.length, parent: file };
+    stagePlayerRead(read, { getSymbolAtLocation: () => ({ valueDeclaration: field }) }, edits);
+    if (field.name?.getText() === "landingAssist") expect(edits).toEqual([]);
+  }
+  expect(edits).toEqual([[0, 0, "!"]]);
 });

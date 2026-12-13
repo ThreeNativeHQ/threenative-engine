@@ -80,7 +80,10 @@ globalThis.tn.onFrame((frameMs) => {
   }
   const pending = [...frames.values()];
   frames.clear();
-  for (const callback of pending) callback(frameMs);
+  // A runner can interleave renderOnly (performance.now) with regular presents.
+  // Keep both on one clock so a capture cannot move the next timestamp backwards.
+  const timestamp = runnerAttached() ? globalThis.performance.now() : frameMs;
+  for (const callback of pending) callback(timestamp);
 });
 
 // A person's input from the player's window (SDL through the legacy host's DOM translation), as the events
