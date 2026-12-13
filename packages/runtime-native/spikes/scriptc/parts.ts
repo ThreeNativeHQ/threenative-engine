@@ -17,6 +17,13 @@ class Object3D {
     pushNumber(id);
     invoke(this.handle, "__trackAnimationRate", 1);
   }
+  // core MatrixWorldPass.apply: the whole walk in one call; `prune` skips hidden subtrees.
+  __tnUpdateMatrixWorld(force: boolean, prune: boolean): number {
+    pushBool(force);
+    pushBool(prune);
+    invoke(this.handle, "__tnUpdateMatrixWorld", 2);
+    return resultNumber();
+  }
   __bandAnimation(camera: Camera, scale: number, frame: number): number[] {
     pushObject(camera);
     pushBool(scale > 0);

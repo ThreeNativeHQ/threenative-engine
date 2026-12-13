@@ -629,6 +629,10 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   expect(runtime).not.toContain("float(Math.min(1 / 60, policy.maxDelta))");
   expect(runtime).toContain("this.delta.value = Math.min(renderer.frameSeconds, this.maxDelta);");
   expect(stage).toContain("ctx.renderer.drawClock(clock ? 0 : ctx.time);");
+  // three's renderer walks a root only when the root asks; the game scene's walk is the frame's own.
+  expect(runtime).toContain("if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();");
+  expect(runtime).not.toMatch(/^\s+(scene|root)\.updateMatrixWorld\(\);/m);
+  expect(stage).toContain('.replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);"');
   // As core's frame loop: rigs a beforeRender callback queued advance before this draw, not the next.
   expect(
     readFileSync(resolve("packages/runtime-native/spikes/scriptc/kit-runtime.ts"), "utf8"),

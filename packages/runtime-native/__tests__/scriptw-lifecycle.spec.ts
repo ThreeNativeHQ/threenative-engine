@@ -12,6 +12,7 @@ async function play(
   warmup = false,
 ) {
   const events: string[] = [];
+  const walks: string[] = [];
   const alphas: number[] = [];
   let computeTicks = 0;
   let draws = 0;
@@ -89,7 +90,14 @@ async function play(
       return ctx;
     },
     World: class {
-      updateMatrixWorld() {}
+      matrixWorldAutoUpdate = true;
+      updateMatrixWorld() {
+        walks.push("full");
+      }
+      __tnUpdateMatrixWorld(force: boolean, prune: boolean) {
+        walks.push(`native force=${force} prune=${prune} auto=${this.matrixWorldAutoUpdate}`);
+        return 0;
+      }
     },
     FROZEN_SETTLE_STEPS: 60,
     createAfterPhysicsPhase: () => ({ clear: noop, run: () => events.push("phase") }),
@@ -121,7 +129,7 @@ async function play(
     drawn = true;
     return 1;
   });
-  return { events, alphas, computeTicks, draws, preflights, observed };
+  return { events, walks, alphas, computeTicks, draws, preflights, observed };
 }
 
 it("loads a redirect before settling physics and enters it after settle", async () => {
@@ -190,4 +198,12 @@ it("runs native cloth warmup on entry and on a startup redirect without counting
 });
 it("observes the current projected camera in the scene render hook", async () => {
   expect((await play(false)).observed).toBe(true);
+});
+it("walks the world once per draw with core's pruned native walk and keeps the renderer off it", async () => {
+  // core game-startup.ts turns the scene's own walk off and MatrixWorldPass ("visible") walks it
+  // once per draw. A full walk per draw cost Midway several walks of every hidden hull and aircraft.
+  const { walks, draws } = await play(false);
+  expect(draws).toBeGreaterThan(0);
+  expect(walks).toEqual(Array(walks.length).fill("native force=false prune=true auto=false"));
+  expect(walks.length).toBeGreaterThanOrEqual(draws);
 });

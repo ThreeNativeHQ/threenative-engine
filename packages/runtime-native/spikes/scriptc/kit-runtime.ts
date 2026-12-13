@@ -620,7 +620,7 @@ export class RawRenderer {
     // core-webgpu.mjs defineRenderTargets: render() draws into the set target at the call.
     const target = this.target;
     if (target) {
-      scene.updateMatrixWorld();
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
       camera.updateMatrixWorld();
       if (!playerDrawTarget(target.handle.id, scene.handle.id, camera.handle.id))
         throw new Error("TN_NATIVE_RENDER_TARGET");
@@ -1180,7 +1180,7 @@ export class KitRenderer {
       if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
     } else {
       this.syncShadows();
-      scene.updateMatrixWorld();
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
       camera.updateMatrixWorld();
     }
     return meter.draw(this, render);
@@ -1204,7 +1204,7 @@ export class KitRenderer {
   }
   renderTarget(target: RenderTarget, root: Object3D, camera: Camera): void {
     this.syncShadows();
-    root.updateMatrixWorld();
+    if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();
     camera.updateMatrixWorld();
     if (!playerDrawTarget(target.handle.id, root.handle.id, camera.handle.id))
       throw new Error("TN_NATIVE_RENDER_TARGET");

@@ -65,6 +65,8 @@ async function enterScene(
     active = createScene(game, name);
     if (active === null) throw new Error(`TN_PLAYER_SCENE ${name}`);
     ctx.scene = new World();
+    // core game-startup.ts: the renderer does not walk the scene. The frame's one pruned walk does.
+    ctx.scene.matrixWorldAutoUpdate = false;
     sceneLoading(true);
     try {
       await active.load(ctx);
@@ -195,7 +197,7 @@ export async function runGame(
           await new Promise<void>((done) => setTimeout(done, 0));
           if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
           game.beforeRender?.();
-          ctx.scene.updateMatrixWorld();
+          ctx.scene.__tnUpdateMatrixWorld(false, true);
           render(ctx.scene, ctx.camera);
           const startupPresent = playerPresent();
           if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
@@ -295,7 +297,7 @@ export async function runGame(
     if (frame > warmup) game.finishFrame?.();
     // As core's frame loop: ctx.beforeRender runs on every world draw, render-only warmup included.
     game.beforeRender?.();
-    ctx.scene.updateMatrixWorld();
+    ctx.scene.__tnUpdateMatrixWorld(false, true);
     tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);
     let pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
