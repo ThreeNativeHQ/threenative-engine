@@ -2313,8 +2313,20 @@ async function openRenderer(
       options.webgpuFactory === undefined &&
       options.webgl2Factory === undefined);
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
-  const webglContext = (): WebGL2RenderingContext | null | undefined =>
-    canvas.getContext?.("webgl2", { alpha: true, antialias: rendererParameters.antialias });
+  // Three's implicit fallback and the outer retry share a canvas until we replace it.
+  let refusedCanvas: HTMLCanvasElement | undefined;
+  const webglContext = (): WebGL2RenderingContext | null | undefined => {
+    if (canvas === refusedCanvas) return null;
+    const { antialias } = rendererParameters;
+    let context = canvas.getContext?.("webgl2", { alpha: true, antialias });
+    if (context === null && antialias) {
+      // A refused multisampled drawing buffer need not rule out WebGL2 on this canvas.
+      context = canvas.getContext("webgl2", { alpha: true, antialias: false });
+      if (context) report("TN_WEBGL_CONTEXT: WebGL2 started without canvas antialiasing.");
+    }
+    if (context === null) refusedCanvas = canvas;
+    return context;
+  };
   let replacedCanvas: HTMLCanvasElement | undefined;
   const prepareWebglContext = (): WebGL2RenderingContext | undefined => {
     const context = webglContext();
@@ -2345,6 +2357,7 @@ async function openRenderer(
       await new Promise((resolve) => setTimeout(resolve, GPU_MEMORY_SETTLE_MS));
     }
     opening = undefined;
+    refusedCanvas = undefined;
     try {
       const context = forceWebGL ? prepareWebglContext() : undefined;
       const raw = options.webgpuFactory
@@ -2412,7 +2425,8 @@ async function openRenderer(
       // holds it, so the next start in this page (a hot reload) threw TN_WASM_RENDERER_SINGLE and
       // hid this failure.
       try {
-        opening?.dispose?.();
+        // Three awaits its cached init promise again during disposal. Keep the original failure.
+        await opening?.dispose?.();
       } catch {
         // A half-started renderer may refuse to release; the fallback still has to be built.
       }
