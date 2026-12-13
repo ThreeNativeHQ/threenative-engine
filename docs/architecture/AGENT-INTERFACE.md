@@ -31,6 +31,8 @@ A reference card carries numbers, not motion: when feel decides the plan, the au
 mechanics-discovery step has the agent call `engine_watch_reference`, which fetches `watch.mjs` from
 the reference repository and slices gameplay frames of the named game into a tmp contact sheet. Those frames are study
 material under someone else's copyright — never game assets, never a citation.
+`engine_query_telemetry` reads the completed `TN_DEBUG_REPORT` windows from a saved playtest report
+in the project. It starts no game and returns only captured measurements.
 
 ## The workflow this replaces
 
