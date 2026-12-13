@@ -9,10 +9,10 @@ import {
   type Object3D,
   PlaneGeometry,
 } from "three";
-// PRD-975: a 512 px KTX2 whose 512, 256 and 128 px levels lie past the first Range read.
-import ktx2Url from "../../../packages/core/__tests__/fixtures/bumps-normal-512.ktx2?url&no-inline";
 import transcoderJs from "three/examples/jsm/libs/basis/basis_transcoder.js?url";
 import transcoderWasm from "three/examples/jsm/libs/basis/basis_transcoder.wasm?url";
+// PRD-975: a 512 px KTX2 whose 512, 256 and 128 px levels lie past the first Range read.
+import ktx2Url from "../../../packages/core/__tests__/fixtures/bumps-normal-512.ktx2?url&no-inline";
 import coarseUrl from "../probes/instanced-lod.coarse.glb?url&no-inline";
 import fullUrl from "../probes/instanced-lod.full.glb?url&no-inline";
 

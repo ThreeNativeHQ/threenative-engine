@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-975 — Keep live textures counted after a failed upgrade and release unused streams
 
-**Status:** IN PROGRESS (Phases 1–2 done, Acceptance open)
+**Status:** DONE (2026-12-12)
 **Priority:** P1 — A failed upgrade can leave a live texture outside the configured camera budget.
 **Complexity:** 3 (LOW) — 1–5 implementation files (+1), concurrent requests and release (+2). Risk override none.
 **Owner:** João
@@ -19,7 +19,7 @@ The engine can admit detail it cannot afford after a network error. A player sho
 | Path | What works | Remaining risk |
 | --- | --- | --- |
 | Asset delivery | `packages/core/src/asset-cache.ts` prioritizes immediate requests, serves cached ranges and filters background fill. `assets.ts:1233–1254` pauses fill during visible upgrades. | The filter uses URL membership in `ktx2Streams`. An orphaned stream can still suppress an eligible fill. Removing a key does not reschedule an already filtered batch. |
-| Models and standalone textures | [PRD-963](done/PRD-963-real-incremental-ktx2-mip-and-mesh-streaming.md) added coarse-first reads, camera selection and mesh upgrades. `texture-streaming.ts:268–324` grows a prefix and handles a whole response. Model upgrades can reuse that prefix. | A live model, configured copy or pending full parse can still need the bytes after a different owner releases them. Deleting by URL alone risks duplicate reads. |
+| Models and standalone textures | [PRD-963](PRD-963-real-incremental-ktx2-mip-and-mesh-streaming.md) added coarse-first reads, camera selection and mesh upgrades. `texture-streaming.ts:268–324` grows a prefix and handles a whole response. Model upgrades can reuse that prefix. | A live model, configured copy or pending full parse can still need the bytes after a different owner releases them. Deleting by URL alone risks duplicate reads. |
 | Camera budget | `assets.ts:1380–1429,1576–1629` counts live compressed copies, reserves growth and staging separately, and shrinks hidden textures first. | `assets.ts:1671–1679` drops a failed entry from the same set used for accounting and scheduling. Its usable mips remain bound. Both admission and `allocatedMipBytes` can miss them. |
 | Lifetime | `assets.ts:2080–2089,2572–2578` disposes a released cache entry. `liveCopies` filters disposed textures. | Per-entry release leaves partial streams reachable. `clear()` drops active entries but only `dispose()` clears the stream map at 2172–2185. Weak texture references do not free the strongly held prefix. |
 
@@ -33,7 +33,7 @@ The engine can admit detail it cannot afford after a network error. A player sho
 
 ## Non-Goals
 
-No default budget change, automatic retry policy, new scheduler, mesh format change or throughput claim. [PRD-VQ-10](Unreal/performance/PRD-VQ-10-texture-mip-residency.md) owns physical GPU reclamation. Reuse this accounting fix there before considering alternative texture representations.
+No default budget change, automatic retry policy, new scheduler, mesh format change or throughput claim. [PRD-VQ-10](../Unreal/performance/PRD-VQ-10-texture-mip-residency.md) owns physical GPU reclamation. Reuse this accounting fix there before considering alternative texture representations.
 
 ## Integration Ledger
 
@@ -64,9 +64,13 @@ Use the same files. Exercise release before and after settlement, including a co
 
 Extend `examples/wasm-engine-boot/playtests/runtime-stability-stream.playtest.json` and its existing asset interceptor with external ranged KTX2 fixtures through the game loader. Keep the current coarse/full GLB control. Run headed WebGPU on a hardware adapter, record adapter.info and compare two baseline and two candidate runs at identical poses. Use a fresh visual judge for the fallback and settled close-up. Record results here or in the PR.
 
-- [ ] AC-1 [local, implementing agent] — The scripted 503 produces one expected warning and a drawable fallback. The independent live block sum matches settled pool telemetry and stays within 120,000 bytes for this replay. proof: `runtime-stability-stream.playtest.json` via the playtest runner with `--browser-recipe webgpu`, judge NEUTRAL or IMPROVEMENT for fallback continuity and recovered detail.
-- [ ] AC-2 [local, implementing agent] — Across 20 load/release cycles with unique URLs, active stream count and retained prefix bytes return to the warmed baseline after each drain. proof: same playtest with fixture-only lifetime observations, missing samples fail. The original mesh upgrade must still complete.
+- [x] AC-1 [local, implementing agent] — The scripted 503 produces one expected warning and a drawable fallback. The independent live block sum matches settled pool telemetry and stays within 120,000 bytes for this replay. proof: `runtime-stability-stream.playtest.json` via the playtest runner with `--browser-recipe webgpu`, judge NEUTRAL or IMPROVEMENT for fallback continuity and recovered detail. Result 2026-12-12: two candidate runs pass (exit 0) on adapter NVIDIA Turing (RTX 2080), headed WebGPU on the runner's private Xvfb, with a Wasm engine built for this tree (stamp `39ef3fd9`). Each run records `scriptedFailures` 1, `fallbackWidth` 128, `recoveredWidth` 256, and a live block sum of 103,872 that equals the settled `allocatedMipBytes` of 103,872. Two baseline runs on the cf7dac4c43 core fail at the same poses: live 120,256 > 120,000, telemetry 98,384. The fresh visual judge returned NEUTRAL for all four pairs and NEUTRAL overall: the fallback is drawn and recognizable, the recovered close-up is sharper, there are no artifacts, and the runs agree. Frames: branch `prd-975-screenshots`.
+- [x] AC-2 [local, implementing agent] — Across 20 load/release cycles with unique URLs, active stream count and retained prefix bytes return to the warmed baseline after each drain. proof: same playtest with fixture-only lifetime observations, missing samples fail. The original mesh upgrade must still complete. Result 2026-12-12: in both candidate runs, each of the 20 measured drains logs `streams` 4 and `streamBytes` 65,649 in `TN_STREAMING_POOL`, the same as the warm-up drain (`lifetimeSamples` 20, `lifetimeMismatches` 0). A missing sample fails `lifetimeSamples equals 20`. The GLB control still upgrades (`upgradedMeshes` 2, `upgradedDraw` 161). The baseline core reports no stream fields and fails `baselineStreams equals 4`.
 
 ## Decisions
+
+- 2026-12-12 (implementing agent) — The acceptance replay uses the in-repo 512 px fixture (`bumps-normal-512.ktx2`, tail 64 px). It needs four textures for the pool to bind: A fails on its 256 px read at 128 px, then B's 256 px request must demote the hidden failed A to stay inside 120,000 bytes. Same pool and same defect as the 2048 px reproduction.
+- 2026-12-12 (implementing agent) — Stream ownership is the asset entries that opened a stream plus tracked textures with a live copy. A copy the game disposes counts as dead (dispose event), except the loader's own trim re-upload. `TN_STREAMING_POOL` gained `streams` and `streamBytes` as the lifetime observation, and it logs after a retirement too.
+- 2026-12-12 (implementing agent) — Not done: an asset-cache fill batch that skipped a url while its stream was owned is not rescheduled after the retirement. The Solution asks for no new scheduler, and no measured case needs it.
 
 - 2026-12-12 (planning agent) — Fix the reproduced engine accounting defect first. Keep cache retirement in a separate phase because it can trade memory for another cold read. No measured case supports changing download concurrency.
