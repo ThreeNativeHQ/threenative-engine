@@ -21,6 +21,8 @@ describe("Scriptw post chain matches the V8 path", () => {
   it("draws the world with the renderer's 4x multisampling whatever the look's pass samples say", () => {
     expect(contact).toContain("this.samples = 4;");
     expect(contact).not.toContain("preset.samples");
+    // Rain uses only an authored effect and AA. It still needs the multisampled world resolve.
+    expect(runtime).toMatch(/stages\.length > 0\s*\? new ContactPass/);
   });
   it("builds reflections from the native SSRNode, not the TSL march", () => {
     expect(contact).toContain('ssr(base, postTexture("depth")');

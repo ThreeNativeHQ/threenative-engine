@@ -1194,3 +1194,18 @@ it("prints a bare toLocaleString() as the ICU-free V8 player does, on any build-
   expect(hud).not.toContain("toLocaleString(");
   expect(readFileSync(join(kit, "src/ui/Hud.tsx"), "utf8")).toContain("state.ore.toLocaleString()");
 });
+
+it("lets Rain's filled slider show through the native track and centers its thumb", () => {
+  const css = readFileSync(
+    resolve("packages/create-threenative/templates/rain/src/style.css"),
+    "utf8",
+  );
+  expect(css).toMatch(/::-webkit-slider-runnable-track\s*\{[^}]*background: transparent/);
+  expect(css).toMatch(/::-webkit-slider-thumb\s*\{[^}]*margin-top: -2\.5px/);
+});
+
+it("uses the wall clock for weather notifications even when the GPU misses frames", () => {
+  const source = readFileSync(new URL("../spikes/scriptc/player.mjs", import.meta.url), "utf8");
+  expect(source).toContain("weatherFrame(ctx.state.getState(),ctx.frameTime,");
+  expect(source).not.toContain("frame*dt*1000");
+});

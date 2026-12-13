@@ -496,7 +496,7 @@ export class WorldEnvironment {
             auto,
             bloom && !stock,
             vignette,
-            contact || stock || gi || reflection
+            stages.length > 0
               ? new ContactPass(_scene, _camera, o, preset, contact, stock, gi, reflection)
               : undefined,
             antialias,
