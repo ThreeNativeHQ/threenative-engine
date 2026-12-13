@@ -12,10 +12,12 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -88,6 +90,13 @@ export async function ensureSongs(dir) {
   for (const [out, format, args] of jobs) {
     if (!existsSync(out)) encode(out, format, args);
   }
+  // The local-file failure cases (`source=file`): the same corrupted byte and cut the origin
+  // applies on the wire, written to disk.
+  const song20 = readFileSync(join(dir, "song-20.ogg"));
+  const corrupt = Buffer.from(song20);
+  corrupt[CORRUPT_OFFSET] ^= 0xff;
+  writeFileSync(join(dir, "song-20-corrupt.ogg"), corrupt);
+  writeFileSync(join(dir, "song-20-cut.ogg"), song20.subarray(0, CUT_AFTER));
 }
 
 /** Encode into a temp name and rename, so an interrupted run leaves no half file. */

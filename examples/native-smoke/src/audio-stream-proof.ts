@@ -6,8 +6,12 @@
  * 64 KiB until that probe hears the opening tone. The game reads the origin's record back and
  * publishes one boolean per claim, so a completed request, a moving clock or silence cannot pass.
  *
- * Configuration is a query string: `?check=play|failures|bounded&source=url|asset&song=20&ranges=1`
+ * Configuration is a query string: `?check=play|failures|bounded&source=url|asset|file&song=20&ranges=1`
  * on the page, `globalThis.__THREENATIVE_AUDIO_STREAM__` in a worker, `TN_AUDIO_STREAM` natively.
+ *
+ * `source=file` reads a plain relative path (`.stream-fixture/`, copied beside a native bundle).
+ * Nothing withholds a local file, so its gate is the stream's own read count when the opening
+ * tone is heard: at most the first 64 KiB read plus one more. The probe still reports to the origin.
  */
 import { AudioBus, type IAudioStream, type ICtx, Scene, defineGame } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
@@ -68,6 +72,8 @@ interface IOriginStats {
 }
 
 const TONE_FLOOR_DB = -60;
+/** `source=file`: the first 64 KiB read plus one more read of the stream's 64 KiB buffer. */
+const FILE_GATE_BYTES = 2 * 64 * 1024;
 
 function readConfig(): URLSearchParams {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
@@ -92,6 +98,7 @@ export function startToneProbe(
   tap: AudioNode,
   origin: string,
   run: string,
+  onOpen?: () => void,
 ): () => void {
   const analyser = context.createAnalyser();
   analyser.fftSize = 8192;
@@ -121,6 +128,7 @@ export function startToneProbe(
     // Two readings in a row, so a transition between tones is never mistaken for the opening one.
     if (!gateOpened && k === 0 && previous === 0) {
       gateOpened = true;
+      onOpen?.();
       void fetch(`${origin}/gate/${run}/open`, {
         body: JSON.stringify({ heardAt: Date.now() }),
         method: "POST",
@@ -237,6 +245,13 @@ class StreamProof extends Scene<IStreamProofState> {
 
   #source(config: URLSearchParams, origin: string, run: string, extra: string): string {
     const song = config.get("song") ?? "20";
+    if (config.get("source") === "file") {
+      // The failure cases read prepared files: missing, one corrupted byte, cut short.
+      const fail = /fail=(\w+)/u.exec(extra)?.[1];
+      const name =
+        fail === undefined ? `song-${song}` : fail === "403" ? "song-missing" : `song-20-${fail}`;
+      return `.stream-fixture/${name}.ogg`;
+    }
     const query = `run=${run}&ranges=${config.get("ranges") ?? "1"}${extra}`;
     // `asset` is a game-relative path: the page origin proxies it (vite.config.ts), a native host
     // resolves it against its packaged assets.
@@ -246,7 +261,12 @@ class StreamProof extends Scene<IStreamProofState> {
   }
 
   /** A bus with the output probe on it, unless the page already probes (worker). */
-  #openBus(ctx: ICtx<IStreamProofState>, origin: string, run: string): AudioBus {
+  #openBus(
+    ctx: ICtx<IStreamProofState>,
+    origin: string,
+    run: string,
+    onOpen?: () => void,
+  ): AudioBus {
     const bus = new AudioBus({ camera: ctx.camera });
     this.#bus = bus;
     const context = bus.listener.context as BaseAudioContext & { createAnalyser?: unknown };
@@ -256,33 +276,44 @@ class StreamProof extends Scene<IStreamProofState> {
     if (!pageProbes) {
       if (typeof context.createAnalyser !== "function")
         throw new Error("this runtime has no AnalyserNode to observe the mix.");
-      this.#stopProbe = startToneProbe(context, bus.listener.getInput(), origin, run);
+      this.#stopProbe = startToneProbe(context, bus.listener.getInput(), origin, run, onOpen);
     }
     return bus;
   }
 
   async #play(ctx: ICtx<IStreamProofState>, config: URLSearchParams, origin: string) {
     const run = config.get("run") ?? newRunId();
+    const local = config.get("source") === "file";
     ctx.state.set({ phase: "starting", run });
-    const bus = this.#openBus(ctx, origin, run);
+    const reader = { bytesRead: () => -1 };
+    let readAtTone = -1;
+    const bus = this.#openBus(ctx, origin, run, () => {
+      readAtTone = reader.bytesRead();
+    });
+    const startedAt = Date.now();
     // Paced at 1.5x the song's 128 kbps, so the forced stall below drains the client and starves it.
     const stream = bus.stream(this.#source(config, origin, run, "&gate=1&rate=24000"), {
       loop: true,
     });
+    reader.bytesRead = () => stream.stats.bytesRead;
     // AC-1: the opening tone, while the origin holds everything past the prefix.
     const opened = await waitFor(
       () => stats(origin, run),
       (value) => value.gateOpenedAt !== null,
       30_000,
     );
-    if (opened.gateOpenedAt === null || opened.prefixSentAt === null)
+    const prefixAt = local ? startedAt : opened.prefixSentAt;
+    if (opened.gateOpenedAt === null || prefixAt === null)
       throw new Error("the probe never heard the opening tone");
-    const bytesAtGate = opened.bytesAtGateOpen ?? -1;
-    const latency = opened.gateOpenedAt - Math.max(opened.prefixSentAt, this.#unlockedAt(opened));
+    const bytesAtGate = local ? readAtTone : (opened.bytesAtGateOpen ?? -1);
+    const latency = opened.gateOpenedAt - Math.max(prefixAt, this.#unlockedAt(opened));
+    const gateHeld = local
+      ? bytesAtGate > 0 && bytesAtGate <= FILE_GATE_BYTES
+      : bytesAtGate === 65_536;
     ctx.state.set({
       bytesAtGate,
       phase: "gate-open",
-      toneBeforeGate: bytesAtGate === 65_536 && latency <= 5_000,
+      toneBeforeGate: gateHeld && latency <= 5_000,
       toneLatencyMs: latency,
     });
 
@@ -300,13 +331,19 @@ class StreamProof extends Scene<IStreamProofState> {
     const pauseTo = Date.now();
     bus.resume();
     await sleep(1_000);
-    ctx.state.set({ phase: "starving" });
-    await fetch(`${origin}/stall/${run}`, { body: JSON.stringify({ ms: 12_000 }), method: "POST" });
-    await waitFor(
-      async () => stream.stats.starvations,
-      (starvations) => starvations > 0,
-      15_000,
-    );
+    // A local file has no transfer to stall, so starvation is a URL-only claim.
+    if (!local) {
+      ctx.state.set({ phase: "starving" });
+      await fetch(`${origin}/stall/${run}`, {
+        body: JSON.stringify({ ms: 12_000 }),
+        method: "POST",
+      });
+      await waitFor(
+        async () => stream.stats.starvations,
+        (starvations) => starvations > 0,
+        15_000,
+      );
+    }
     const starvedAt = Date.now();
     // Song is 20 s: play past the loop boundary.
     await waitFor(
@@ -341,8 +378,10 @@ class StreamProof extends Scene<IStreamProofState> {
     const starvationRecovered = stream.stats.starvations > 0 && afterStarve.length >= 3;
     const loopedOnce =
       stream.stats.loops >= 1 &&
-      final.requests.length === 2 &&
-      final.requests.every((r) => r.status === 200 || r.status === 206);
+      (local
+        ? stream.stats.requests === 2
+        : final.requests.length === 2 &&
+          final.requests.every((r) => r.status === 200 || r.status === 206));
     const lateRequests = final.requests.filter((request) => request.at > stoppedAt).length;
     const lateSound = heardTones(readings, stoppedAt + 300).length;
     const stopReleased =
@@ -352,7 +391,7 @@ class StreamProof extends Scene<IStreamProofState> {
       mutedSilent,
       pausedSilent,
       sequenceContiguous: contiguous,
-      starvationRecovered,
+      ...(local ? {} : { starvationRecovered }),
       stopReleased,
       tonesHeard: tones.length,
     };
@@ -390,8 +429,27 @@ class StreamProof extends Scene<IStreamProofState> {
       return error;
     };
 
-    // Stop while the start is still waiting on the withheld song.
-    {
+    const local = config.get("source") === "file";
+    // Stop while the start is still waiting on the withheld song (a local file: before any output).
+    if (local) {
+      // After the unlock (the first finite probe reading), so the stop races a playable start.
+      await waitFor(
+        async () => this.#unlockedAt(await stats(origin, base)),
+        (at) => at > 0,
+        15_000,
+      );
+      const stream = bus.stream(this.#source(config, origin, `${base}-stop`, ""));
+      await sleep(0);
+      stream.stop();
+      const error = await terminal(stream);
+      ctx.state.set({
+        stopDuringStartup:
+          error === undefined &&
+          stream.state === "stopped" &&
+          stream.stats.framesOut === 0 &&
+          stream.stats.bytesRead <= FILE_GATE_BYTES,
+      });
+    } else {
       const run = `${base}-stop`;
       const stream = bus.stream(this.#source(config, origin, run, "&gate=1"));
       await waitFor(
@@ -429,32 +487,48 @@ class StreamProof extends Scene<IStreamProofState> {
         pattern.test(error.message) &&
         !error.message.includes("run=") &&
         stream.state === "failed" &&
-        after.active === 0 &&
-        after.requests.length === 1 &&
-        after.requests.every((request) => request.at <= settledAt);
+        (local ||
+          (after.active === 0 &&
+            after.requests.length === 1 &&
+            after.requests.every((request) => request.at <= settledAt)));
       if (!ok) console.warn(`TN_AUDIO_STREAM_CASE:${extra}:${error?.message ?? "resolved"}`);
       return ok;
     };
-    ctx.state.set({ deniedRejected: await rejects("&fail=403", /HTTP 403/u) });
+    // A missing local file is refused by whichever layer sees it first: the native host refuses
+    // the read; Vite's dev server answers its HTML fallback, which is not an Ogg stream.
+    const denied = local ? /HTTP 404|File read error|not an Ogg stream/u : /HTTP 403/u;
+    ctx.state.set({ deniedRejected: await rejects("&fail=403", denied) });
     ctx.state.set({ corruptRejected: await rejects("&fail=corrupt", /checksum|corrupt|decode/iu) });
     ctx.state.set({ cutRejected: await rejects("&fail=cut", /interrupted|truncated/u) });
 
-    // Disposing the bus ends a stream that is mid-transfer.
+    // Disposing the bus ends a stream that is mid-transfer (a local file: mid-read, once playing).
     {
       const run = `${base}-dispose`;
       const stream = bus.stream(this.#source(config, origin, run, "&gate=1"));
-      await waitFor(
-        () => stats(origin, run),
-        (value) => value.prefixSentAt !== null,
-        10_000,
-      );
+      if (local)
+        await waitFor(
+          async () => stream.stats.firstOutputAt,
+          (at) => at !== undefined,
+          10_000,
+        );
+      else
+        await waitFor(
+          () => stats(origin, run),
+          (value) => value.prefixSentAt !== null,
+          10_000,
+        );
       bus.dispose();
       this.#bus = undefined;
+      const readAtDispose = stream.stats.bytesRead;
       const error = await terminal(stream);
       await sleep(1_500);
       const after = await stats(origin, run);
       ctx.state.set({
-        disposeReleased: error === undefined && stream.state === "stopped" && after.active === 0,
+        disposeReleased:
+          error === undefined &&
+          stream.state === "stopped" &&
+          after.active === 0 &&
+          (!local || stream.stats.bytesRead === readAtDispose),
       });
     }
     // Late sound: the probe heard nothing once every case had ended.
