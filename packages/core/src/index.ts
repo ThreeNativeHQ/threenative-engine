@@ -208,6 +208,12 @@ export type {
   IAudioCompressorOptions,
   IAudioPlayOptions,
 } from "./audio.js";
+export type {
+  AudioStreamState,
+  IAudioStream,
+  IAudioStreamOptions,
+  IAudioStreamStats,
+} from "./audio-stream.js";
 /**
  * Route effects through a named audio bus.
  * @situation play a sound effect with a volume bus
@@ -217,6 +223,8 @@ export type {
  * @situation keep a gunshot audible at 20 metres by tuning positional falloff
  * @situation hold a loud mix below clipping with a compressor on the bus
  * @situation play cannon, wave, and ship sound effects
+ * @situation stream a long music track from a URL without downloading the whole file first
+ * @constraint stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder
  * @constraint create buses before playing clips and dispose them with the game
  * @constraint refDistance and rolloffFactor tune positional falloff and apply to playAt only
  * @constraint compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum
