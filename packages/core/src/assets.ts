@@ -1200,12 +1200,18 @@ export function createAssetLoader(
                 0,
               ),
             };
+      // The Range prefixes still shared for reuse, and the bytes they hold: a released region's
+      // streams leave this count, so a region-by-region game can see that nothing accumulates.
+      let streamBytes = 0;
+      for (const opened of ktx2Streams.values())
+        streamBytes += settledStreams.get(opened)?.bytesRead ?? 0;
       console.info(
-        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, ...budget, deferredBytes: pool.fullBytes - pool.residentBytes })}`,
+        `TN_STREAMING_POOL ${JSON.stringify({ ...pool, ...budget, deferredBytes: pool.fullBytes - pool.residentBytes, streams: ktx2Streams.size, streamBytes })}`,
       );
     }, 2000);
   };
   const ktx2Streams = new Map<string, Promise<IKtx2Stream>>();
+  const settledStreams = new WeakMap<Promise<IKtx2Stream>, IKtx2Stream>();
   const measuredMipLevels = new Map<string, number>();
   const textureStream = (url: string, owner?: IAssetEntry): Promise<IKtx2Stream> => {
     const key = canonicalUrl(url);
@@ -1215,7 +1221,8 @@ export function createAssetLoader(
     }
     let opened = ktx2Streams.get(key);
     if (opened === undefined) {
-      opened = openKtx2Stream(url).then((stream) => {
+      const opening: Promise<IKtx2Stream> = openKtx2Stream(url).then((stream) => {
+        settledStreams.set(opening, stream);
         if (stream.ranged && stream.residentLevels < stream.index.levelCount) {
           pool.files += 1;
           pool.ranged += 1;
@@ -1228,11 +1235,11 @@ export function createAssetLoader(
         }
         return stream;
       });
-      ktx2Streams.set(key, opened);
-      const failed = opened;
+      opened = opening;
+      ktx2Streams.set(key, opening);
       // A late rejection must not evict a replacement opened after this one was retired.
-      void failed.catch(() => {
-        if (ktx2Streams.get(key) === failed) ktx2Streams.delete(key);
+      void opening.catch(() => {
+        if (ktx2Streams.get(key) === opening) ktx2Streams.delete(key);
       });
     }
     return opened;
@@ -1429,7 +1436,13 @@ export function createAssetLoader(
       if (liveCopies(entry).length === 0) activeMips.delete(entry);
       else owned.add(canonicalUrl(entry.url));
     }
-    for (const key of [...ktx2Streams.keys()]) if (!owned.has(key)) ktx2Streams.delete(key);
+    let retired = false;
+    for (const key of [...ktx2Streams.keys()]) {
+      if (owned.has(key)) continue;
+      ktx2Streams.delete(key);
+      retired = true;
+    }
+    if (retired) reportPool();
     if (activeMips.size === 0) releaseBackgroundHold();
   };
   const mipBytes = (entry: ITrackedTexture, count: number): number => {

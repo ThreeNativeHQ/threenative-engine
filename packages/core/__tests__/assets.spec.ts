@@ -1658,6 +1658,28 @@ describe("IAssetLoader compressed textures", () => {
     }
   });
 
+  it("reports the shared Range streams and their bytes, and drops a released one", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const lines: Array<{ streams?: number; streamBytes?: number }> = [];
+    vi.spyOn(console, "info").mockImplementation((line: unknown) => {
+      if (String(line).startsWith("TN_STREAMING_POOL "))
+        lines.push(JSON.parse(String(line).slice("TN_STREAMING_POOL ".length)));
+    });
+    const assets = createAssetLoader({ basePath: "/assets", cache: false, renderer: bcRenderer });
+    const texture = await assets.texture("rock.png");
+    const bytes = (await streamOf(texture)).bytesRead;
+    expect(bytes).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(lines.at(-1)).toMatchObject({ streams: 1, streamBytes: bytes }), {
+      timeout: 4000,
+    });
+    assets.release("texture", "rock.png");
+    await vi.waitFor(() => expect(lines.at(-1)).toMatchObject({ streams: 0, streamBytes: 0 }), {
+      timeout: 4000,
+    });
+    assets.dispose();
+  });
+
   it("keeps a replacement load's texture and stream from a late old read or rejection", async () => {
     const pending: { range: string | null; resolve: (fail: boolean) => void }[] = [];
     let defer = true;
