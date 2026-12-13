@@ -1,10 +1,14 @@
-# PRD-977 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
+# PRD-977 — StressLab Extended: fair comparison harness and first frame-cost cuts
 
-**Status:** IN PROGRESS
+**Status:** IN PROGRESS. The 60 and 30 FPS targets moved unmet to [PRD-978](PRD-978-stresslab-extended-60-30-fps.md) on 2026-12-12.
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-11
 **Depends on:** None
+
+**Re-scope, 2026-12-12.** This PRD ships the fair comparison harness (Phase 0) and the first
+frame-cost cuts (Phase 1). The 60/30 targets need clean A/A baselines on two quiet hosts and a
+multi-step CPU campaign. PRD-978 owns them with every original criterion and its proof command.
 
 ## Context
 
@@ -147,40 +151,19 @@ Full scene memory and timing guards remain open. A 20-minute Iris quiet wait wit
 - [x] AC-1 [local, engine agent] Reject invalid comparisons and accept a complete matched set. proof: `pnpm exec vitest run scripts/__tests__/stress-fair.spec.ts scripts/__tests__/stress-loop.spec.ts` plus the fair CLI on a rejected block. 56 tests passed, including a noisy middle run, missing arm, workload drift and valid A/A and A/B sets. The one-arm CLI exited 1 before taking locks. Use `--qualify aa` for identical builds or `--qualify ab --commit <first> --second-commit <second>` in URL order. Host telemetry remains part of AC-2.
 - [ ] AC-2 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
 
-#### Phase 1: Reduce the cost of a complete frame
+#### Phase 1: Ship the first frame-cost cuts
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
-Profile the slowest 5% alongside ordinary frames. Correlate bridge calls, traversal,
-draw preparation, uploaded bytes and fixed steps with CPU time. Separate simulation
-catch-up from submission stalls. Keep fixed-step timing, input order and interpolation.
-On Iris, split sun, spot, main and other GPU work before testing narrower caster lists,
-reuse or fewer uploads. Invalidate on movement, deformation, visibility, light or
-resource changes. Fall back to conservative submission on uncertain bounds.
-Reference for deformation and reveal cases only, UE 5.8.3: Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/VirtualShadowMapCacheManager.cpp:1286–1310.
+The cuts: reuse Wasm bridge argument storage, binding lookups and receiver handles; write bone
+products straight to the float palette; keep grounding and picking caches across unrelated
+spawns; cull rigid instances outside each spotlight; skip ineligible opaque draws before sorting;
+reuse pipeline inputs; prime post history and virtual sun levels across adaptive switches.
 
-For each change reproduce the hot case, run the affected loop, bridge or native renderer
-tests and compare one change at a time. Drop candidates within noise. Rerun all budgets
-on the combined build. Record results beside these boxes and use the same runs below.
-
-- [ ] AC-3 [local, engine agent] RTX whole-frame CPU p50 falls beyond noise to ≤12 ms. proof: `pnpm stress:loop fair` paired Extended runs, `frameP50Ms`.
-- [ ] AC-4 [local, engine agent] RTX render CPU p50 reaches ≤8 ms. proof: `pnpm stress:loop fair` paired Extended runs, `renderP50Ms`.
-- [ ] AC-5 [local, engine agent] Iris whole-frame GPU p50 falls beyond noise with the same scene and control guards intact. proof: `pnpm stress:loop fair` paired Extended and control runs, `gpuP50Ms` and pass timings.
-
-#### Phase 2: Qualify one candidate at fixed quality
-
-**Status:** NOT STARTED
-
-Use the Phase 1 candidate on both machines. Require the comparison and control rules
-above for every throughput claim. Run the replay with `drawEvery: 1` and match simulation
-ticks, including moving crates. Use headed WebGPU, two labeled captures per arm per pose
-and a fresh visual judge. Geometry, motion, lighting, contact shadows and HUD must remain
-intact. Record the verdict and link the PR captures. A throughput win cannot waive a failure.
-
-- [ ] AC-6 [local, engine agent] The matched replay preserves gameplay and appearance through motion and camera return. proof: `node packages/playtest/dist/runner/cli.js "$SCENARIO" --url "$URL" --browser-recipe webgpu` on both builds with the Extended replay, matching state assertions and a NEUTRAL or IMPROVEMENT verdict.
+- [x] AC-2 [local, engine agent] The merged head passes the unit tests of every changed TypeScript file and typechecks. proof: `pnpm exec vitest run` on the seven changed spec files, then `tsc --noEmit` in `packages/core` and `packages/three-native`. 2026-12-12 on `df15fb7247` (develop `f2dc9a3e6f` merged): 7 files, 202 tests passed; both typechecks 0 errors after rebuilding the stale `@threenative/playtest` dist.
+- [x] AC-3 [local, engine agent] The merged head passes the native cases of every changed C++ file. proof: `ctest -R "abi|render_database|raycast"` in `packages/runtime-native/build/tn-engine-only`. 2026-12-12 on `df15fb7247`, Release Ninja build: 82 of 82 passed, including `native_engine_abi_c11`.
 
 ## Acceptance Criteria
 
-- [ ] AC-7 [local, benchmark agent] RTX 2080 draws ≥60 FPS with a gain above noise. proof: `pnpm stress:loop fair` paired Extended runs, `fps`.
-- [ ] AC-8 [local, benchmark agent] RTX browser frame-start p95 reaches ≤20 ms. proof: `pnpm stress:loop fair` paired Extended runs, `presentedP95Ms`.
-- [ ] AC-9 [local, benchmark agent] Iris Xe draws ≥30 FPS with a gain above noise. proof: `pnpm stress:loop fair` paired Extended runs, `fps`.
+- [ ] AC-4 [local, benchmark agent] On RTX 2080 the merged head draws more StressLab Extended FPS than develop at fixed quality, in both run orders. proof: `pnpm stress:loop fair` ABBA and BAAB blocks, develop on 4173, head on 4174.
+- [ ] AC-5 [local, engine agent] A fresh visual judge returns NEUTRAL or IMPROVEMENT for matched develop and head poses. proof: two captures per arm per pose at `?freezeAt=8` and `?still`, judged by a read-only subagent.
