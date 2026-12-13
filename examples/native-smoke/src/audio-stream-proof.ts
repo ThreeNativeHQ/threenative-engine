@@ -277,8 +277,6 @@ class StreamProof extends Scene<IStreamProofState> {
     );
     if (opened.gateOpenedAt === null || opened.prefixSentAt === null)
       throw new Error("the probe never heard the opening tone");
-    const unlockedAt = stream.stats.firstOutputAt === undefined ? Date.now() : Date.now();
-    void unlockedAt;
     const bytesAtGate = opened.bytesAtGateOpen ?? -1;
     const latency = opened.gateOpenedAt - Math.max(opened.prefixSentAt, this.#unlockedAt(opened));
     ctx.state.set({
@@ -361,12 +359,16 @@ class StreamProof extends Scene<IStreamProofState> {
     const toneBeforeGate = ctx.state.getState().toneBeforeGate;
     const playOk = toneBeforeGate && Object.values(state).every((value) => value !== false);
     console.info(
-      `TN_AUDIO_STREAM_PROOF:${JSON.stringify({ ...state, playOk, stats: stream.stats, tones: tones.map((tone) => tone.k).join("") })}`,
+      `TN_AUDIO_STREAM_PROOF:${JSON.stringify({ ...state, bytesAtGate, latency, playOk, stats: stream.stats, tones: tones.map((tone) => tone.k).join("") })}`,
     );
     ctx.state.set({ ...state, phase: "done", playOk });
   }
 
-  /** The origin times its prefix; the bus may unlock later, which is when output can start. */
+  /**
+   * When the context started running: the analyser reads -Infinity dB on a suspended context, so
+   * the first finite reading marks the unlock. The origin times its prefix, and the bus may unlock
+   * after it; output can only start at the later of the two.
+   */
   #unlockedAt(opened: IOriginStats): number {
     const first = opened.readings.find((reading) => reading.db > -200);
     return first?.t ?? 0;
@@ -375,7 +377,7 @@ class StreamProof extends Scene<IStreamProofState> {
   async #failures(ctx: ICtx<IStreamProofState>, config: URLSearchParams, origin: string) {
     const base = config.get("run") ?? newRunId();
     ctx.state.set({ phase: "failures", run: base });
-    const bus = this.#openBus(ctx, origin, `${base}-probe`);
+    const bus = this.#openBus(ctx, origin, base);
     // After each terminal result nothing may sound: one window per case, from 300 ms past it.
     const quiet: Array<[number, number]> = [];
     const terminal = async (stream: IAudioStream) => {
@@ -456,7 +458,7 @@ class StreamProof extends Scene<IStreamProofState> {
       });
     }
     // Late sound: the probe heard nothing once every case had ended.
-    const probe = await stats(origin, `${base}-probe`);
+    const probe = await stats(origin, base);
     const state = ctx.state.getState();
     const failuresOk =
       state.stopDuringStartup &&

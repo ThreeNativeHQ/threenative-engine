@@ -1,6 +1,6 @@
 # PRD-979 — Stream music from a URL or packaged asset
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — Long tracks currently require a complete download and decode before playback.
 **Complexity:** 9 (HIGH)
 **Owner:** ThreeNative core and native runtime maintainers
@@ -35,6 +35,9 @@ Return a handle immediately so a stalled start is cancellable. Expose a completi
 
 - 2026-12-12, planning assumption by Codex. Use the exported AudioBus (packages/core/src/index.ts:224) to preserve mixer ownership. Require Ogg Vorbis across targets for the first release. Include a bounded incremental decoder on web where platform decoding cannot satisfy this contract.
 - Proposed limits per active track are 512 KiB of queued encoded data and four seconds of decoded PCM, including in-flight application buffers. Measure decoder overhead separately. These limits exclude OS transport buffers.
+- 2026-12-12, Claude (implementation). One pipeline in core for every target: a forward `fetch` read through a fixed 64 KiB BYOB buffer, an in-house Ogg page cutter with CRC check, the platform's WebCodecs `AudioDecoder` for Vorbis, and quarter-second `AudioBuffer`s scheduled on the bus. No Range request is ever sent, so ranged and unranged servers take the same path. The encoded cap holds by construction (about 320 KiB worst case); passing 512 KiB fails the stream. Decoding pauses while 3 s are queued, leaving 1 s for decoder output in flight. `loop` defaults to true, as `music` does. A runtime without `AudioDecoder` rejects `finished` with a named error.
+- 2026-12-12, Claude. The proof is a separate small game (`examples/native-smoke/src/audio-stream-proof.ts`) with page, worker and native entries instead of a branch in `game.ts`, because `game.ts` needs `globalThis.canvas` at module scope and cannot run in a worker. The gated origin is plain HTTP on 127.0.0.1 (a secure context): the URL source crosses origins (CORS), the asset source goes through the page origin's proxy. The fixture songs carry low noise under each tone, because a pure sine encodes at about 26 kbps and 64 KiB would hold the whole song.
+- 2026-12-12, Claude. The bounded check judges the bytes the stream read. The origin's own byte count also includes loopback socket buffers (several MB on Linux), which the limits above exclude; it only has to stay far below the file size.
 
 ## Non-Goals
 
@@ -48,26 +51,30 @@ Return a handle immediately so a stalled start is cancellable. Expose a completi
 | Keep playback bounded | Source reader → decoder → bus output on web and native | Bypass whole-file fetch, decode and cache for streams | AC-2 |
 | Control and release playback | Game pause, bus gain and disposal at packages/core/src/audio.ts:590 → stream owner | Share existing bus lifecycle | AC-3, AC-4 |
 
+| `AudioBus.stream` public contract | `packages/core/src/audio.ts` `stream()` → `packages/core/src/audio-stream.ts` `AudioStreamVoice`; types from `packages/core/src/index.ts` | Bus pause, resume, unlock, stop and dispose reach every stream | `packages/core/__tests__/audio-stream.spec.ts` |
+| Gated proof origin | `examples/native-smoke/scripts/stream-origin.mjs`, started by `THREENATIVE_AUDIO_STREAM_PROOF=enabled` in `vite.config.ts` | Prefix gate, rate, stall, 403, corrupt, cut, Range on/off | `examples/native-smoke/src/stream-origin.spec.ts` |
+| Proof game | `audio-stream.html` (main thread), `audio-stream-worker.html` (worker, page-side probe) | Scenarios `playtests/audio-stream{,-failures,-bounded}.playtest.json` | AC-1 to AC-5 |
+
 Record new entry lines here as each phase lands.
 
 ## Acceptance Criteria
 
 Use the proposed `examples/native-smoke/playtests/audio-stream.playtest.json` in each platform phase. Extend the existing playtest runner with a controlled HTTPS origin and the same generated song packaged locally. Use stereo 48 kHz Vorbis at approximately 128 kbps with distinct timed tones. Serve only the first 64 KiB, withholding the remainder until the output probe detects the opening tone after bus gain. Fail after five seconds from prefix delivery on an unlocked context. Compare against server byte counts or local read offsets. Missing observations fail. Repeat with and without Range support. A completed request, advancing clock or silent output cannot pass.
 
-- [ ] AC-1 [local] Agent — Web main thread and worker reproduce the opening tone before the source gate opens for each source. proof: Phase 1 browser scenario with request and output timestamps. Evidence pending.
-- [ ] AC-2 [local] Agent — Working set stays bounded on browser and desktop. Compare 60 seconds of playback of 2-minute and 60-minute songs. Enforce both queue caps, no duration-sized allocation or full-file cache, and at most 1 MiB additional peak live audio allocation for the longer song. proof: instrumented Phase 1 and 2 scenario runs with byte and allocation counters. Evidence pending.
-- [ ] AC-3 [local] Agent — The mixed tone sequence follows gain, mute, pause, forced starvation, recovery and one loop boundary without skipping or replaying frames on recovery. proof: Phase 1 and 2 output traces against the fixture timeline. Evidence pending.
-- [ ] AC-4 [local] Agent — Stop, disposal, denied URL, corrupt stream and interrupted transfer each reach one terminal result with no active reader, subsequent fetch or late sound. proof: extend `pnpm exec vitest run packages/core/__tests__/audio.spec.ts packages/core/__tests__/worker-audio.spec.ts` and inject failures in the same desktop and web scenario, including stop during startup. Evidence pending.
+- [x] AC-1 [local] Agent — Web main thread and worker reproduce the opening tone before the source gate opens for each source. proof: Phase 1 browser scenario with request and output timestamps. ✅ 2026-12-12, RTX 2080 (adapter `nvidia`/`turing`): `audio-stream.playtest.json` exit 0 on `audio-stream.html` and `audio-stream-worker.html`, each with `source=url` (cross-origin) and `source=asset` (page-origin proxy), Range on and off: 8/8 runs. The probe opened the gate with exactly 65 536 bytes sent; tone 252 ms (main) and 301 ms (worker) after the later of prefix and unlock.
+- [ ] AC-2 [local] Agent — Working set stays bounded on browser and desktop. Compare 60 seconds of playback of 2-minute and 60-minute songs. Enforce both queue caps, no duration-sized allocation or full-file cache, and at most 1 MiB additional peak live audio allocation for the longer song. proof: instrumented Phase 1 and 2 scenario runs with byte and allocation counters. ⚠️ Browser half passes, desktop pending: `audio-stream-bounded.playtest.json`, 60 s each, main and worker. Peak live audio bytes 1 484 533 (2-min) vs 1 487 128 (60-min) on main, 1 484 856 vs 1 488 642 in the worker (+3.8 KB at most). Peak encoded 226 423 B (cap 512 KiB), peak decoded 3.18 s (cap 4 s), 1 048 576 bytes read in 60 s for both songs. The origin counted up to 7.9 MB sent for the hour song: loopback socket buffers, outside the caps, far below its 58 MB.
+- [ ] AC-3 [local] Agent — The mixed tone sequence follows gain, mute, pause, forced starvation, recovery and one loop boundary without skipping or replaying frames on recovery. proof: Phase 1 and 2 output traces against the fixture timeline. ⚠️ Browser half passes, desktop pending: the 8 AC-1 runs also assert silence under mute and pause, one starvation from a 12 s origin stall with ≥3 tones after it, a second request at the loop, and a heard tone order (`0134567890123456789…`) that is contiguous on each side of the mute (tone 2 plays under the mute). Unit test: every frame of the song reaches the mixer exactly once across a pause and a starvation.
+- [ ] AC-4 [local] Agent — Stop, disposal, denied URL, corrupt stream and interrupted transfer each reach one terminal result with no active reader, subsequent fetch or late sound. proof: extend `pnpm exec vitest run packages/core/__tests__/audio.spec.ts packages/core/__tests__/worker-audio.spec.ts` and inject failures in the same desktop and web scenario, including stop during startup. ⚠️ Browser half passes, desktop pending: `pnpm exec vitest run packages/core/__tests__/audio-stream.spec.ts packages/core/__tests__/audio.spec.ts packages/core/__tests__/worker-audio.spec.ts` 65/65 (the stream cases live in the new `audio-stream.spec.ts`). `audio-stream-failures.playtest.json` exit 0 on main and worker: stop during startup, HTTP 403, corrupt page, cut transfer and bus disposal each settle once, leave the origin with no active response and no later request, and the probe hears nothing after each.
 
 ## Execution Phases
 
 #### Phase 1: Play a URL through the web mixer
-**Status:** NOT STARTED
+**Status:** DONE
 
 **Files:** packages/core/src/{audio,worker-audio,index,assets}.ts, core audio tests and examples/native-smoke.
 **Implementation:** Add the public contract, incremental web source and fixture. Run the existing buffered music tests alongside stream tests. Document the signature, supported sources and errors in the capability manifest source.
 
-- [ ] AC-5 [local] Agent — The public stream plays through the browser bus and passes AC-1 through AC-4 for web. proof: `node packages/playtest/dist/runner/cli.js examples/native-smoke/playtests/audio-stream.playtest.json --url http://127.0.0.1:5173 --browser-recipe webgpu` against the running fixture in each mode. Evidence pending.
+- [x] AC-5 [local] Agent — The public stream plays through the browser bus and passes AC-1 through AC-4 for web. proof: `node packages/playtest/dist/runner/cli.js examples/native-smoke/playtests/audio-stream.playtest.json --url http://127.0.0.1:5173 --browser-recipe webgpu` against the running fixture in each mode. ✅ 2026-12-12: `THREENATIVE_AUDIO_STREAM_PROOF=enabled pnpm --filter threenative-native-smoke dev`, then the three scenarios on `audio-stream.html` and `audio-stream-worker.html` (`?check=play|failures|bounded&source=url|asset&ranges=1|0&song=20|2|60`): 15/15 exit 0. Two passed on rerun: the worker failures run after a run-id fix in the proof, and one bounded worker run that crashed at boot while the dev server hot-reloaded an edit.
 
 #### Phase 2: Play incrementally on desktop
 **Status:** NOT STARTED
