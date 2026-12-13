@@ -271,6 +271,27 @@
     {
       "aliases": [],
       "constraints": [
+        "Apply directly to web GLBs before publishing. Requires Meshopt and WebP support. Do not run a lossy model cook first.",
+        "Keeps custom extensions, already compressed models and files without savings unchanged. Only eligible 8-bit PNGs convert to lossless WebP. JPEG bytes stay intact."
+      ],
+      "example": "const pass = losslessWebModelPass();",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "signature": "export function losslessWebModelPass(): IAssetPass { … }",
+      "situations": [
+        "lossless web GLB compression",
+        "compress a model without quantization",
+        "shrink GLB download without changing geometry or texture pixels"
+      ],
+      "summary": "Compresses self-contained web GLBs while preserving accessor bytes, index order and decoded pixels.",
+      "supersedes": [],
+      "symbol": "losslessWebModelPass"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "the signature ignores the material name, which is what made every imported part a singleton, and keeps materials apart on any field it does not understand",
         "the census reads geometry and materials only: no GPU, no runtime, no game"
       ],
@@ -2202,6 +2223,7 @@
     {
       "aliases": ["different area props", "first playable screen external assets"],
       "constraints": [
+        "Check `ctx.assets.cache.enabled`, manifest entries and `settledBytes` before claiming prefetch warmed a scene. With the cache disabled or manifest missing, paths can settle with zero bytes. Prefetch does no decoding. Await model or texture loads for spawn content.",
         "reuse the loader handed to scenes as `ctx.assets` instead of building parallel caches",
         "await everything the spawn camera sees before the reveal; `ctx.assets.prefetch` and the background fill are for content out of view, or the player spawns into a half-built world",
         "a whole-file load requested after the reveal that the game had not `prefetch`ed logs one `TN_ASSET_LATE` line with its bytes, so a pop-in is countable from a playtest",
@@ -2246,6 +2268,8 @@
         "load and cache a PNG image or texture and assign it to a material map or UI marker",
         "download the next scene before the player gets there",
         "free the disk cache from a settings menu",
+        "prefetch settled with zero bytes",
+        "copy model geometry before a streamed LOD swap",
         "prefetch assets into the Cache Storage disk cache of a large web game",
         "load assets from a nonstandard base path or a compiled asset manifest",
         "stream a large game: boot on the spawn bytes and prefetch the rest",
