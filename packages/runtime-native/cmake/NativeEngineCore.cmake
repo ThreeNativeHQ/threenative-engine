@@ -962,6 +962,10 @@ if(EMSCRIPTEN)
     target_link_options(tn_engine_shader PUBLIC -fwasm-exceptions)
     target_compile_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
     target_link_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
+    # Cold geometry/material/TSL-node construction bindings run at scene setup, not per frame:
+    # compile them at -Os on Wasm (native keeps -O3) to hold LIMITS.webEngineBytes with headroom.
+    set_source_files_properties(src/engine/abi/bindings_geometry.cpp src/engine/abi/bindings_material.cpp
+        src/engine/abi/tsl_call.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
 # PRD-531 phase 1: the registry printed as JSON, the truth of what is natively implemented and

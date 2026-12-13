@@ -526,6 +526,8 @@ struct Renderer::Planned {
     /** PRD-914 Phase 3: the GPU cull's indirect record for this draw, drawn in place of `instanceCount`. */
     WGPUBuffer gpuIndirect = nullptr;
     uint64_t gpuIndirectOffset = 0;
+    uint32_t gpuCullIdBase = 0;
+    uint32_t gpuCullArgsSlot = UINT32_MAX;
     /** PRD-775: a batched VSM draw's base in `vsmPageRecords` and its five-word indirect record's slot. */
     uint32_t vsmRecordBase = 0;
     uint32_t vsmArgsSlot = 0;
@@ -687,10 +689,12 @@ struct Renderer::FrameJob {
     std::vector<uint64_t> tailKey;      // the draws from there to the viewport copy
     PassRows mainRows, auxRows, velocityRows;
     std::vector<std::vector<uint64_t>> shadowKeys;
-    /** PRD-914 Phase 3: this frame's GPU frustum cull, filled while the main plan resolves the draws it can cull. */
+    /** PRD-914 Phase 3: this frame's GPU frustum cull, filled while the main and spotlight plans resolve culled draws. */
+    static constexpr uint32_t kMaxGpuCullFrustums = 16;
     std::vector<GpuCullDrawDesc> gpuCullDraws;
     std::vector<DrawRange::Span> gpuCullDrawRanges;  // in gpuCullDraws order
-    std::array<float, 28> gpuCullFrustum{};  // 6 vec4 planes + u32 vec4(totalDraws, totalInstances, 0, 0) via memcpy
+    std::array<float, kMaxGpuCullFrustums * 24 + 4> gpuCullFrustum{};  // N*6 vec4 planes + u32 vec4(totalDraws, totalInstances, 0, 0)
+    uint32_t gpuCullFrustumCount = 1;
     uint32_t gpuCullTotalInstances = 0;
     /** PRD-775 Phase 1: one batched static VSM pass per light, and the compute dispatch that fills its records. */
     uint32_t staticVsmPasses = 0;

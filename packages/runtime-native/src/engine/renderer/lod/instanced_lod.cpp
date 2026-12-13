@@ -43,30 +43,54 @@ void minMaxDistanceToBounds(const Vector3& p, const InstancedLodState::Partition
 
 bool markSourceDiffs(const std::shared_ptr<BufferAttribute>& attr, uint32_t count, const std::vector<uint32_t>& partitionOf,
                      std::vector<std::byte>& saved, std::size_t& savedLen, uint64_t& savedStoreId,
+                     uint64_t& savedEpoch, uint64_t& savedWrites, uint32_t& savedVersion,
                      std::vector<uint8_t>& partitionDirty, std::vector<uint8_t>* partitionSourceDirty, bool& rebuilt) {
     if (!attr) {
         if (!saved.empty() || savedLen != 0 || savedStoreId != 0) {
             saved.clear();
             savedLen = 0;
             savedStoreId = 0;
+            savedEpoch = 0;
+            savedWrites = 0;
+            savedVersion = 0;
             return true;
         }
         return false;
     }
     const BufferStore& store = *attr->store;
-    const std::byte* data = store.data();
     const std::size_t length = static_cast<std::size_t>(store.byteLength());
     const std::size_t stride =
         static_cast<std::size_t>(attr->itemSize) * static_cast<std::size_t>(scalarSize(store.scalar()));
     const std::size_t activeBytes = std::min(length, static_cast<std::size_t>(count) * stride);
+    const bool leased = store.leaseCount() > 0;
+    if (!rebuilt && !leased && store.id() == savedStoreId && length == savedLen && saved.size() >= activeBytes &&
+        store.epoch() == savedEpoch && store.writes() == savedWrites && store.version() == savedVersion) {
+        return false;
+    }
+
+    const std::byte* data = store.data();
+    const auto updateStamp = [&] {
+        if (leased) {
+            savedEpoch = 0;
+            savedWrites = 0;
+            savedVersion = 0;
+        } else {
+            savedEpoch = store.epoch();
+            savedWrites = store.writes();
+            savedVersion = store.version();
+        }
+    };
     if (rebuilt || store.id() != savedStoreId || length != savedLen || saved.size() < activeBytes) {
         saved.assign(data, data + length);
         savedLen = length;
         savedStoreId = store.id();
+        updateStamp();
         return true;
     }
-    if (activeBytes == 0 || std::memcmp(saved.data(), data, activeBytes) == 0)
+    if (activeBytes == 0 || std::memcmp(saved.data(), data, activeBytes) == 0) {
+        updateStamp();
         return false;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         const std::size_t off = static_cast<std::size_t>(i) * stride;
         if (off + stride > activeBytes)
@@ -79,6 +103,7 @@ bool markSourceDiffs(const std::shared_ptr<BufferAttribute>& attr, uint32_t coun
             std::memcpy(saved.data() + off, data + off, stride);
         }
     }
+    updateStamp();
     return false;
 }
 
@@ -155,11 +180,13 @@ bool selectInstancedLods(InstancedMesh& mesh, InstancedLodState& state, Camera& 
 
     bool allDirty = topologyChanged || worldChanged;
     if (markSourceDiffs(mesh.instanceMatrix, count, state.partitionOf, state.sourceBytes, state.cachedMatrixLen,
-                        state.cachedMatrixStoreId, state.partitionDirty, &state.partitionSourceDirty, allDirty)) {
+                        state.cachedMatrixStoreId, state.cachedMatrixEpoch, state.cachedMatrixWrites,
+                        state.cachedMatrixVersion, state.partitionDirty, &state.partitionSourceDirty, allDirty)) {
         allDirty = true;
     }
     if (markSourceDiffs(mesh.instanceColor, count, state.partitionOf, state.colorBytes, state.cachedColorLen,
-                        state.cachedColorStoreId, state.partitionDirty, nullptr, allDirty)) {
+                        state.cachedColorStoreId, state.cachedColorEpoch, state.cachedColorWrites,
+                        state.cachedColorVersion, state.partitionDirty, nullptr, allDirty)) {
         allDirty = true;
     }
     if (allDirty) {

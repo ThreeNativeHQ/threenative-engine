@@ -215,7 +215,7 @@ Renderer::Renderer(WGPUInstance instance, WGPUDevice device, WGPUQueue queue, Ev
     }
     gpu_.writeBuffer(outputTriangle_, 0, triangle, sizeof triangle);
     outputUniforms_ = gpu_.createBuffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
-    gpuCullUniforms_ = gpu_.createBuffer(sizeof(float) * 28, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    gpuCullUniforms_ = gpu_.createBuffer(sizeof(float) * (16 * 24 + 4), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     {
         WGPUBindGroupLayoutEntry viewEntry{};
         viewEntry.binding = 0;
@@ -496,6 +496,7 @@ Renderer::~Renderer() {
     if (gpuCullLayout_) wgpuBindGroupLayoutRelease(gpuCullLayout_);
     gpuCullGroups_.clear();
     gpuCullPrevSlots_.clear();
+    shadowGpuCullSlots_.clear();
     gpuCullSlotTop_ = 0;
     if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
     if (gpuCullDescsCap_) gpu_.destroy(gpuCullDescs_);
@@ -584,7 +585,7 @@ struct GpuCullDesc {
     dispatch: vec4<u32>,
 };
 struct Uniforms {
-    planes: array<vec4<f32>, 6>,
+    planes: array<vec4<f32>, 96>,
     counts: vec4<u32>,
 };
 @group(0) @binding(0) var<storage, read> instances: array<vec4<f32>>;
@@ -617,8 +618,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (all(center == center) && maxSq == maxSq && abs(maxSq) < 1e30) {
         let scale = sqrt(maxSq);
         let radius = (desc.localSphere.w * scale + desc.margin.x * max(1.0, scale)) * 1.02 + 1e-3;
+        let basePlane = desc.dispatch.y * 6u;
         for (var i = 0u; i < 6u; i = i + 1u) {
-            if (dot(u.planes[i].xyz, center) + u.planes[i].w < -radius) { return; }
+            if (dot(u.planes[basePlane + i].xyz, center) + u.planes[basePlane + i].w < -radius) { return; }
         }
     }
     let slot = atomicAdd(&args[desc.drawMeta.w * 5u + 1u], 1u);

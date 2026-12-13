@@ -132,15 +132,19 @@ struct DrawCache {
     shader::VertexVariant variant;
     uint64_t lightsKey = 0;       // the light layout and receiveShadow the program was resolved for
     uint64_t targetKey = 0;       // the pipeline target inputs (side, blend, front face, ...)
-    uint64_t depthTargetKey = 0;  // the shadow-pass pipeline target inputs
     uint64_t mapGroupKey = 0;     // the textures/epoch the fragment bind group was built for
+    struct DepthSlot {
+        void* program = nullptr;
+        void* pipeline = nullptr;
+        uint64_t stamp = 0;
+        DepthRowKey key;
+        uint64_t targetKey = 0;
+        bool masked = false;
+    };
+    DepthSlot depth;
+    DepthSlot spotGpuDepth;
     void* program = nullptr;
-    void* depthProgram = nullptr;
-    bool depthMasked = false;     // the depth program runs the material's alpha test (PRD-651)
-    uint64_t depthStamp = 0;      // the DrawItem::variantStamp and per-draw key depthProgram was resolved for
-    DepthRowKey depthKey;
     void* pipeline = nullptr;
-    void* depthPipeline = nullptr;
     void* mapGroup = nullptr;
     uint64_t auxTargetKey = 0;
     void* auxPipeline = nullptr;
@@ -1873,6 +1877,12 @@ private:
      *  last plan wrote, so the ones a draw left clear their instance count instead of drawing stale survivors. */
     uint32_t gpuCullSlotTop_ = 0;
     std::vector<uint32_t> gpuCullPrevSlots_;
+    struct GpuCullShadowSlot {
+        uint64_t passKey = 0;
+        uint64_t drawKey = 0;
+        uint32_t slot = 0;
+    };
+    std::vector<GpuCullShadowSlot> shadowGpuCullSlots_;
     WGPUComputePipeline gpuCullPipeline_ = nullptr;
     WGPUBindGroupLayout gpuCullLayout_ = nullptr;
     RecentBindGroups gpuCullGroups_{4};

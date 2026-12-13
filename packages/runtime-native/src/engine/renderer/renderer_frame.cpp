@@ -1002,7 +1002,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             instanceSlots_.clear(); instanceTop_ = 0;
             // The cull's records follow the places they name: a started-over storage reuses those slots, so the
             // retained rows that point at them must re-record.
-            gpuCullSlotTop_ = 0; gpuCullPrevSlots_.clear(); dropBundles();
+            gpuCullSlotTop_ = 0; gpuCullPrevSlots_.clear(); shadowGpuCullSlots_.clear(); dropBundles();
         }
     }
     std::vector<const DrawItem*> mainItems(opaque.size());
@@ -1026,9 +1026,9 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     std::vector<bool> mainGpuCulled(opaque.size(), false);
     std::vector<GpuCullLocal> gpuCullLocals(opaque.size());
     const bool useGpuInstanceCull = instanceCullEnabled() && gpuInstanceCullEnabled();
-    const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local) {
-        if (!drawn.mainPass || drawn.transparent || drawn.indirect || drawn.boneMatrices || drawn.gpuJoints ||
-            drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
+    const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local, bool checkMain = true) {
+        if ((checkMain && (!drawn.mainPass || drawn.transparent)) || drawn.indirect || drawn.boneMatrices ||
+            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
             return false;
         if (drawn.instanceMatrices->count() < uint64_t{drawn.instanceCount} * 16) return false;
         if (drawn.instanceColors && drawn.instanceColors->count() < uint64_t{drawn.instanceCount} * 3) return false;
@@ -1474,6 +1474,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const uint64_t submitEpoch = compilation ? 0 : deformationEpoch_ + 1;
     job.deformationEpoch = submitEpoch;
     job.gpuCullDraws.clear(); job.gpuCullDrawRanges.clear(); job.gpuCullTotalInstances = 0;
+    job.gpuCullFrustum.fill(0.0f);
+    job.gpuCullFrustumCount = 1;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
     std::vector<Planned>& velocityPlan = job.velocityPlan;
@@ -1490,6 +1492,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     };
     std::vector<GpuCullPlace> gpuCullPlaces(opaque.size());
     uint32_t gpuCullSlotNext = gpuCullSlotTop_;  // the highest record index this frame needs, persistent or temporary
+    uint32_t gpuCullIdCursor = 0;
     if (!compilation) {
         std::vector<InstanceSlot*> slotOf(opaque.size(), nullptr);
         std::vector<std::size_t> culled;
@@ -1526,6 +1529,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 place.argsSlot = tempSlot++;
             gpuCullSlotNext = std::max(gpuCullSlotNext, place.argsSlot + 1);
         }
+        gpuCullIdCursor = fallbackId;
     }
     const auto colourTarget = [&](const DrawItem& item, const Program& program) {
         // material.side: FrontSide culls back faces, BackSide front faces, DoubleSide none.
@@ -1798,7 +1802,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const bool depthMoved = !(cache->variant == was);
                 cache->kind = item.kind; cache->variant = variant; cache->lightsKey = lightsKey;
                 cache->program = built; cache->pipeline = nullptr; cache->targetKey = 0;
-                if (depthMoved) { cache->depthProgram = nullptr; cache->depthPipeline = nullptr; }
+                if (depthMoved) {
+                    cache->depth.program = nullptr; cache->depth.pipeline = nullptr;
+                    cache->spotGpuDepth.program = nullptr; cache->spotGpuDepth.pipeline = nullptr;
+                }
                 cache->auxPipeline = nullptr; cache->auxTargetKey = 0;
                 cache->translucentPipeline = nullptr; cache->translucentTargetKey = 0;
             }
@@ -2028,8 +2035,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         plan.back().prepassSolid = equalDraw && solidCandidate && !program.hasDiscard;
         if (!compilation && mainGpuCulled[opaqueIdx]) gpuCullPlanDraws.push_back(gpuCullPlanIndex);
     }
-    // PRD-914 Phase 3: once the plan knows every draw the cull serves, build its inputs and point each draw at its
-    // own five-word indirect record. The GPU writes the instance count; the plan's `instanceCount` stays the capacity.
+    // Fill frustum 0 for main-pass GPU-culled draws here; spotlight frustums append during shadow planning below,
+    // and the shared cull buffers upload once after the shadow loop finishes.
     if (!compilation && !job.gpuCullDraws.empty()) {
         Matrix4 projViewMat;
         projViewMat.elements = multiply(camera.projectionMatrix, view);
@@ -2042,72 +2049,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             job.gpuCullFrustum[i * 4 + 2] = float(plane.normal.z);
             job.gpuCullFrustum[i * 4 + 3] = float(plane.constant);
         }
-        const uint32_t counts[4] = {uint32_t(job.gpuCullDraws.size()), job.gpuCullTotalInstances, 0u, 0u};
-        std::memcpy(job.gpuCullFrustum.data() + 24, counts, sizeof counts);
-        FrameStorage& ids = storages_["gpuCullIds"];
-        uint32_t idEnd = 0, slotEnd = 0;
-        for (const GpuCullDrawDesc& desc : job.gpuCullDraws) {
-            idEnd = std::max(idEnd, desc.meta[2] + desc.meta[1]);
-            slotEnd = std::max(slotEnd, desc.meta[3] + 1);
-        }
-        for (uint32_t prev : gpuCullPrevSlots_) slotEnd = std::max(slotEnd, prev + 1);
-        slotEnd = std::max(slotEnd, gpuCullSlotNext);
-        const uint64_t idsBytes = uint64_t{idEnd} * 4;
-        if (idsBytes > ids.capacity) {
-            gpuCullGroups_.clear();
-            gpu_.destroy(ids.buffer);
-            ids.capacity = std::max<uint64_t>(idsBytes * 2, 64 * 1024);
-            ids.buffer = gpu_.createBuffer(ids.capacity,
-                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-            ids.uploaded.clear();
-            ids.uploadedBuffer = Handle{};
-            rebuildGroups();
-        }
-        const uint64_t argsBytes = uint64_t{std::max(1u, slotEnd)} * 20;
-        if (argsBytes > gpuCullArgsCap_) {
-            gpuCullGroups_.clear();
-            if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
-            gpuCullArgsCap_ = std::max<uint64_t>(argsBytes * 2, 64 * 1024);
-            gpuCullArgs_ = gpu_.createBuffer(gpuCullArgsCap_, WGPUBufferUsage_Indirect | WGPUBufferUsage_Storage |
-                WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-        }
-        const uint64_t descBytes = uint64_t{job.gpuCullDraws.size()} * sizeof(GpuCullDrawDesc);
-        if (descBytes > gpuCullDescsCap_) {
-            gpuCullGroups_.clear();
-            if (gpuCullDescsCap_) gpu_.destroy(gpuCullDescs_);
-            gpuCullDescsCap_ = std::max<uint64_t>(descBytes * 2, 64 * 1024);
-            gpuCullDescs_ = gpu_.createBuffer(gpuCullDescsCap_, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        }
-        gpu_.writeBuffer(gpuCullDescs_, 0, job.gpuCullDraws.data(), job.gpuCullDraws.size() * sizeof(GpuCullDrawDesc));
-        // Each record is written where its draw keeps it; a record the last plan wrote and this one does not (its draw
-        // left the view) counts no instance, because the retained row still points at it.
-        std::vector<uint32_t> activeSlots;
-        activeSlots.reserve(job.gpuCullDraws.size());
-        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
-            const auto [first, count] = job.gpuCullDrawRanges[k];
-            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
-            activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
-        }
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            if (std::find(activeSlots.begin(), activeSlots.end(), prev) != activeSlots.end()) continue;
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_ = std::move(activeSlots);
-        gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), job.gpuCullFrustum.size() * sizeof(float));
-        for (std::size_t k = 0; k < gpuCullPlanDraws.size(); ++k) {
-            Planned& draw = plan[gpuCullPlanDraws[k]];
-            draw.gpuIndirect = gpu_.buffer(gpuCullArgs_);
-            draw.gpuIndirectOffset = uint64_t(job.gpuCullDraws[k].meta[3]) * 20;
-        }
-    } else if (!compilation && !gpuCullPrevSlots_.empty()) {
-        // Every record this cull wrote last plan now counts no instance; retained rows still point at them.
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_.clear();
     }
     if (slabCopyTimed) {
         waste::debugAdd(waste::counters().uniformSlabCopyBytes, slabCopyBytes);
@@ -2190,6 +2131,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const Program* program;
         uint64_t instanceBase;
         uint32_t recordBase = 0;  // PRD-775: each batched VSM draw's own records
+        uint32_t gpuCullIdBase = 0;
         bool operator==(const ShadowDrawKey&) const = default;
     };
     struct ShadowDrawKeyHash {
@@ -2198,6 +2140,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             h ^= std::hash<const Program*>{}(k.program) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
             h ^= std::hash<uint64_t>{}(k.instanceBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
             h ^= std::hash<uint32_t>{}(k.recordBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= std::hash<uint32_t>{}(k.gpuCullIdBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
             return h;
         }
     };
@@ -2219,6 +2162,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const auto virtualIt = virtualShadows_.find(i);
         const bool virtualMap = virtualIt != virtualShadows_.end();
         const std::size_t firstPass = shadowPasses.size();
+        const std::size_t prevGpuCullDraws = job.gpuCullDraws.size();
+        const uint32_t prevGpuCullInstances = job.gpuCullTotalInstances;
+        const uint32_t prevGpuCullFrustums = job.gpuCullFrustumCount;
+        const uint32_t prevGpuCullIdCursor = gpuCullIdCursor;
+        const uint32_t prevGpuCullSlotNext = gpuCullSlotNext;
         const bool lampMap = lights.direct[i].kind != DirectLight::Kind::Directional && !virtualMap;
         const bool lamp = lampMap && !compilation;
         // Every page selects its casters from the same frozen draw list with the same read-only reducer, so the
@@ -2446,20 +2394,26 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (cullMoverPages) {
             moverBounds.resize(items.size());
             for (const DrawItem* drawn : moverCasters) {
-                if (!drawn->skinnedRig || !drawn->boneMatrices || drawn->gpuJoints || drawn->instanceMatrices ||
-                    drawn->morphGeometry || drawn->indirect || drawn->nodes->vertexNode || displaced(drawn) ||
-                    !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
-                    continue;
-                // A compute dispatch can change the rendered attributes without changing their CPU copies.
-                const auto& cache = geometry_->cache;
-                if (cache.usedAsStorage(*drawn->positions) || cache.usedAsStorage(*drawn->skinIndices) ||
-                    cache.usedAsStorage(*drawn->skinWeights))
-                    continue;
+                if (drawn->gpuJoints || drawn->morphGeometry || drawn->indirect || drawn->instanceMatrices) continue;
                 Box3 box;
-                if (!drawn->skinnedRig->boneReachBounds(box, planStamp)) continue;
-                Matrix4 model;
-                model.elements = drawn->matrixWorld;
-                box = shadows::affineTransformBox(box, model);
+                if (drawn->skinnedRig && drawn->boneMatrices) {
+                    if (drawn->nodes->vertexNode || displaced(drawn) ||
+                        !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
+                        continue;
+                    // A compute dispatch can change the rendered attributes without changing their CPU copies.
+                    const auto& cache = geometry_->cache;
+                    if (cache.usedAsStorage(*drawn->positions) || cache.usedAsStorage(*drawn->skinIndices) ||
+                        cache.usedAsStorage(*drawn->skinWeights))
+                        continue;
+                    if (!drawn->skinnedRig->boneReachBounds(box, planStamp)) continue;
+                    Matrix4 model;
+                    model.elements = drawn->matrixWorld;
+                    box = shadows::affineTransformBox(box, model);
+                } else if (!drawn->skinnedRig && !drawn->boneMatrices && bounded(drawn)) {
+                    box = casterOf(drawn).bounds;
+                } else {
+                    continue;
+                }
                 if (box.isEmpty() || !std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z))
                     continue;
                 Box3& padded = moverBounds[std::size_t(drawn - items.data())];
@@ -2491,9 +2445,23 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     for (const DrawItem* drawn : *candidates) {
                         if (!page->mover && bounded(drawn) && !drawn->gpuJoints &&
                             !atlas.overlaps(*page, casterOf(drawn).bounds)) continue;
-                        if (page->mover && cullMoverPages) {
-                            const Box3& box = moverBounds[std::size_t(drawn - items.data())];
-                            if (!box.isEmpty() && !frustumIntersectsBox(moverFrustum, box)) continue;
+                        if (page->mover) {
+                            const std::size_t idx = std::size_t(drawn - items.data());
+                            if (cullMoverPages) {
+                                const Box3& box = moverBounds[idx];
+                                if (!box.isEmpty() && !frustumIntersectsBox(moverFrustum, box)) continue;
+                            }
+                            const double gate = atlas.casterGate(page->level);
+                            if (gate > 0.0) {
+                                if (cullMoverPages && !moverBounds[idx].isEmpty()) {
+                                    const Box3& b = moverBounds[idx];
+                                    const double dx = b.max.x - b.min.x, dy = b.max.y - b.min.y, dz = b.max.z - b.min.z;
+                                    if (dx * dx + dy * dy + dz * dz < gate * gate) continue;
+                                } else if (bounded(drawn) && !drawn->gpuJoints && !drawn->skinnedRig &&
+                                           casterOf(drawn).diameter < gate) {
+                                    continue;
+                                }
+                            }
                         }
                         selected.push_back(drawn);
                     }
@@ -2720,7 +2688,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                             masked = shadowMasked(*item.material, *item.nodes);
                             alphaHash = variant.alphaHash;
                             shader::VertexVariant depthVariant = variant;
-                            if (cache && cache->program) depthVariant.gpuCulled = cache->variant.gpuCulled;
+                            depthVariant.gpuCulled = false;
                             depthVariant.vsmBatched = true;
                             depthVariant.vsmClipDistances = vsmClipDistancesEnabled();
                             cachedDepth = &depthProgram(depthVariant, masked);
@@ -2862,27 +2830,69 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 while (shared < face && selectedCasters[std::size_t(shared)] != selectedCasters[std::size_t(face)])
                     ++shared;
             if (shared < face) {
-                pass.draws = shadowPasses[firstMoverPass + std::size_t(shared - firstMoverFace)].draws;
-                continue;
+                const auto& prevPass = shadowPasses[firstMoverPass + std::size_t(shared - firstMoverFace)];
+                const bool hasGpuCull = std::any_of(prevPass.draws.begin(), prevPass.draws.end(),
+                    [](const Planned& p) { return p.gpuCullArgsSlot != UINT32_MAX; });
+                const bool lodDiffers = virtualMap && virtualIt->second.atlas.options().shadowLodBias &&
+                    page->level != soloPages[std::size_t(shared)]->level;
+                if (!hasGpuCull && !lodDiffers) {
+                    pass.draws = prevPass.draws;
+                    continue;
+                }
             }
         }
         // The error a coarser rung may have on this page: its texels in world units, along the window's
         // wider axis (see PageAtlas::update), times the budget the node allows.
-        const double lodBudget = page && !page->mover
-            ? (page->highU - page->lowU) / double(virtualIt->second.atlas.options().pageTexels + 2 * virtualIt->second.atlas.options().border) *
-                  virtualIt->second.atlas.options().shadowLodTexels : 0;
+        double lodBudget = 0.0;
+        if (page && page->level > 0) {
+            const auto& vsmOpts = virtualIt->second.atlas.options();
+            if (vsmOpts.shadowLodBias) {
+                const double texelSize = page->mover
+                    ? (2.0 * vsmOpts.clipExtents[std::size_t(page->level)] / double(vsmOpts.moverMapSize))
+                    : ((page->highU - page->lowU) / double(vsmOpts.pageTexels + 2 * vsmOpts.border));
+                lodBudget = texelSize * vsmOpts.shadowLodTexels;
+            }
+        }
+        const Frustum* passCullFrustum = nullptr;
+        std::optional<Frustum> moverPassFrustum;
+        uint32_t passFrustumIdx = UINT32_MAX;
+        uint64_t passGpuCullTag = 0;
+        if (!compilation && useGpuInstanceCull && cullInstances) {
+            if (isSpotLamp && spotFrustums[i]) {
+                passCullFrustum = &*spotFrustums[i];
+                passGpuCullTag = 0;
+            } else if (page && page->mover && cullMoverPages) {
+                Matrix4 mv;
+                mv.multiplyMatrices(page->projection, page->view);
+                moverPassFrustum.emplace();
+                moverPassFrustum->setFromProjectionMatrix(mv, CoordinateSystem::WebGPU, false);
+                passCullFrustum = &*moverPassFrustum;
+                passGpuCullTag = uint64_t(page->level) + 1;
+            }
+        }
         // FM8: the page's casters as this loop resolves them, before they become rows.
         struct PageCaster {
             const DrawItem* item = nullptr;
             Program* program = nullptr;
             WGPURenderPipeline pipeline = nullptr;
             double instanceBase = 0;
+            uint32_t gpuCullIdBase = 0;
+            uint32_t gpuCullArgsSlot = UINT32_MAX;
         };
         std::vector<PageCaster> pageCasters;
         pageCasters.reserve(selectedCasters[std::size_t(face)].size());
         std::vector<uint32_t> flatInstances;  // FG1: the flat scan's instances of one caster on this page
         for (const DrawItem* drawn : selectedCasters[std::size_t(face)]) {
             const DrawItem* selected = drawn;
+            constexpr uint32_t kMinShadowGpuCullInstances = 8;
+            bool shadowGpuCulled = false;
+            GpuCullLocal shadowGpuLocal{};
+            if (passCullFrustum && drawn->instanceCount >= kMinShadowGpuCullInstances &&
+                (passFrustumIdx != UINT32_MAX || job.gpuCullFrustumCount < FrameJob::kMaxGpuCullFrustums) &&
+                instanceBases.find(drawn) != instanceBases.end() &&
+                gpuCullEligible(*drawn, shadowGpuLocal, false)) {
+                shadowGpuCulled = true;
+            }
             // FG1: an instanced caster draws, on a static page, only the instances that can reach it: the page's cell
             // of the level index, or - in the diagnostic flat scan, which keeps no index - the same range test run
             // over every instance. A caster none of whose instances reaches the page has no row.
@@ -2890,7 +2900,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             bool trimmed = false;  // pageInstances names this caster's instances on the page
             // A spotlight sees only part of a large rigid batch. Reuse the world boxes from the
             // lamp bounds pass and the same compact matrix/color rows as a virtual shadow page.
-            if (isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
+            if (!shadowGpuCulled && isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
                 drawn->cache && drawn->shadowObject && !drawn->indirect && !drawn->gpuJoints &&
                 !drawn->boneMatrices && !drawn->morphGeometry && !displaced(drawn) &&
                 !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
@@ -2941,8 +2951,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 if (trimmed && pageInstances.empty()) continue;
             }
-            if (page && !page->mover && page->level > 0 && drawn->drawRange.full() &&
-                virtualIt->second.atlas.options().shadowLodBias &&
+            if (page && page->level > 0 && drawn->drawRange.full() && lodBudget > 0.0 &&
                 (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                 // A settled static batch carries its own chain and the largest scale of the meshes it merged, so a
                 // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster still
@@ -2975,37 +2984,40 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             const DrawItem& item = *selected;
             DrawCache* cache = item.cache;
+            DrawCache::DepthSlot* depthCache = cache ? (shadowGpuCulled ? &cache->spotGpuDepth : &cache->depth) : nullptr;
             Program* cachedDepth = nullptr;
             bool masked = false, alphaHash = false;
             const DepthRowKey rowKey = depthRowKey(item);
-            if (cache && cache->depthProgram && item.variantStamp != 0 && cache->depthStamp == item.variantStamp &&
-                cache->depthKey == rowKey) {
+            if (depthCache && depthCache->program && item.variantStamp != 0 && depthCache->stamp == item.variantStamp &&
+                depthCache->key == rowKey) {
                 // Nothing the variant reads has moved since this draw last resolved it: no variant to build.
-                cachedDepth = static_cast<Program*>(cache->depthProgram);
-                masked = cache->depthMasked;
+                cachedDepth = static_cast<Program*>(depthCache->program);
+                masked = depthCache->masked;
                 alphaHash = cache->variant.alphaHash;
             } else {
-                shader::VertexVariant variant = variantOf(item);
+                shader::VertexVariant variant = variantOf(item, shadowGpuCulled);
                 // shortcut: shadow coverage reads opacity/map; lower node and vertex alpha before admitting those casters.
                 if (variant.alphaHash && (item.nodes->colorNode || item.nodes->opacityNode || variant.vertexColors == 4))
                     throw std::runtime_error("TN_NATIVE_SHADOW_ALPHA_UNSUPPORTED: alphaHash shadow supports material opacity and diffuse-map alpha only");
                 masked = shadowMasked(*item.material, *item.nodes);
                 alphaHash = variant.alphaHash;
-                // The depth program never culls: it reads the full instance store, so the main draw's `gpuCulled`
-                // stays on the shared record without making the shadow pass rebuild it every frame.
                 shader::VertexVariant depthVariant = variant;
-                if (cache && cache->program) depthVariant.gpuCulled = cache->variant.gpuCulled;
-                if (cache && cache->depthProgram && cache->variant == depthVariant && cache->depthMasked == masked)
-                    cachedDepth = static_cast<Program*>(cache->depthProgram);
-                else {
+                depthVariant.gpuCulled = shadowGpuCulled;
+                if (depthCache && depthCache->program) {
+                    shader::VertexVariant cachedVariant = cache->variant;
+                    cachedVariant.gpuCulled = shadowGpuCulled;
+                    if (cachedVariant == depthVariant && depthCache->masked == masked)
+                        cachedDepth = static_cast<Program*>(depthCache->program);
+                }
+                if (!cachedDepth) {
                     cachedDepth = &depthProgram(depthVariant, masked);
-                    if (cache) {
+                    if (depthCache) {
                         if (!cache->program) cache->variant = variant;  // a shadow-only draw has no main program to set it
-                        cache->depthProgram = cachedDepth; cache->depthPipeline = nullptr; cache->depthTargetKey = 0;
-                        cache->depthMasked = masked;
+                        depthCache->program = cachedDepth; depthCache->pipeline = nullptr; depthCache->targetKey = 0;
+                        depthCache->masked = masked;
                     }
                 }
-                if (cache) { cache->depthStamp = item.variantStamp; cache->depthKey = rowKey; }
+                if (depthCache) { depthCache->stamp = item.variantStamp; depthCache->key = rowKey; }
             }
             const shader::StageModule* depthFragment = (masked || alphaHash) ? &cachedDepth->fragment : nullptr;
             Program& program = *cachedDepth;
@@ -3031,7 +3043,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 // after startup finds it compiled. The batched variant is kept apart from the mover/lamp cache.
                 if (virtualMap && vsmGpuPagesEnabled()) {
                     shader::VertexVariant batchedVariant = variantOf(item);
-                    if (cache && cache->program) batchedVariant.gpuCulled = cache->variant.gpuCulled;
+                    batchedVariant.gpuCulled = false;
                     batchedVariant.vsmBatched = true;
                     batchedVariant.vsmClipDistances = vsmClipDistancesEnabled();
                     Program& batched = depthProgram(batchedVariant, masked);
@@ -3054,15 +3066,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             const uint64_t depthTargetKey = drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
             WGPURenderPipeline pipeline;
-            if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
-                pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
+            if (depthCache && depthCache->pipeline && depthCache->targetKey == depthTargetKey) {
+                pipeline = static_cast<WGPURenderPipeline>(depthCache->pipeline);
             } else {
                 bool deferred = false;
                 pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, target, deferred)
                                             : pipelines_->get(program.vertex, depthFragment, target);
                 if (deferred) { skipDeferredCaster(drawn); continue; }
                 if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
-                if (cache) { cache->depthTargetKey = depthTargetKey; cache->depthPipeline = pipeline; }
+                if (depthCache) { depthCache->targetKey = depthTargetKey; depthCache->pipeline = pipeline; }
             }
             // PRD-775: warm the batched depth pipeline while an async-loaded caster renders as a mover so settling
             // onto static pages does not compile a late `vsmBatched` shader/pipeline.
@@ -3070,7 +3082,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 (!cache->vsmDepthProgram || cache->vsmDepthStamp != item.variantStamp || cache->vsmDepthKey != rowKey ||
                  !cache->vsmDepthPipeline)) {
                 shader::VertexVariant batchedVariant = variantOf(item);
-                if (cache->program) batchedVariant.gpuCulled = cache->variant.gpuCulled;
+                batchedVariant.gpuCulled = false;
                 batchedVariant.vsmBatched = true;
                 batchedVariant.vsmClipDistances = vsmClipDistancesEnabled();
                 Program& batched = depthProgram(batchedVariant, masked);
@@ -3115,7 +3127,46 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 waste::debugAdd(waste::counters().shadowPageRows);
                 waste::debugAdd(waste::counters().shadowPageInstances, rowItem->instanceMatrices ? rowItem->instanceCount : 0);
             }
-            pageCasters.push_back({rowItem, &program, pipeline, rowBase});
+            uint32_t spotIdBase = 0;
+            uint32_t spotArgsSlot = UINT32_MAX;
+            if (shadowGpuCulled) {
+                if (passFrustumIdx == UINT32_MAX) {
+                    passFrustumIdx = job.gpuCullFrustumCount++;
+                    for (std::size_t p = 0; p < 6; ++p) {
+                        const Plane& plane = passCullFrustum->planes[p];
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 0] = float(plane.normal.x);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 1] = float(plane.normal.y);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 2] = float(plane.normal.z);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 3] = float(plane.constant);
+                    }
+                }
+                const uint64_t lightKey = lights.direct[i].id ? lights.direct[i].id : uint64_t(i + 1);
+                const uint64_t passKey = (lightKey * 0x9e3779b97f4a7c15ull) ^ (passGpuCullTag + 1);
+                for (const auto& entry : shadowGpuCullSlots_) {
+                    if (entry.passKey == passKey && entry.drawKey == item.key) {
+                        spotArgsSlot = entry.slot;
+                        break;
+                    }
+                }
+                if (spotArgsSlot == UINT32_MAX) {
+                    spotArgsSlot = gpuCullSlotTop_++;
+                    shadowGpuCullSlots_.push_back({passKey, item.key, spotArgsSlot});
+                }
+                gpuCullSlotNext = std::max(gpuCullSlotNext, spotArgsSlot + 1);
+                spotIdBase = gpuCullIdCursor;
+                gpuCullIdCursor += item.instanceCount;
+                GpuCullDrawDesc desc{};
+                for (std::size_t e = 0; e < 16; ++e) desc.model[e] = float(item.matrixWorld[e]);
+                desc.localSphere = {float(shadowGpuLocal.center.x), float(shadowGpuLocal.center.y),
+                                    float(shadowGpuLocal.center.z), float(shadowGpuLocal.radius)};
+                desc.margin = {float(shadowGpuLocal.dispMargin), 0, 0, 0};
+                desc.meta = {uint32_t(rowBase), item.instanceCount, spotIdBase, spotArgsSlot};
+                desc.dispatch = {job.gpuCullTotalInstances, passFrustumIdx, 0u, 0u};
+                job.gpuCullDraws.push_back(desc);
+                job.gpuCullDrawRanges.push_back(sourceElementSpan(item));
+                job.gpuCullTotalInstances += item.instanceCount;
+            }
+            pageCasters.push_back({rowItem, &program, pipeline, rowBase, spotIdBase, spotArgsSlot});
         }
         // FM8: a page drew one row per caster, so a crowd's 240 casters cost 720 rows under a three-level sun.
         // The casters this page selected that share a depth program, a material and their vertex buffers draw
@@ -3211,7 +3262,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (std::size_t c = 0; c < pageCasters.size(); ++c) {
             const PageCaster& caster = pageCasters[c];
             if (groupOf[c] == kNoGroup) {
-                pass.draws.push_back({caster.item, caster.program, caster.pipeline, 0, 0, caster.instanceBase});
+                Planned p{caster.item, caster.program, caster.pipeline, 0, 0, caster.instanceBase};
+                p.gpuCullIdBase = caster.gpuCullIdBase;
+                p.gpuCullArgsSlot = caster.gpuCullArgsSlot;
+                pass.draws.push_back(p);
                 continue;
             }
             const std::size_t at = groupOf[c];
@@ -3348,6 +3402,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             uint64_t& last = mapSignatures_[i];
             if (!animated && last == h) {
                 shadowPasses.erase(shadowPasses.begin() + std::ptrdiff_t(firstPass), shadowPasses.end());
+                job.gpuCullDraws.resize(prevGpuCullDraws);
+                job.gpuCullDrawRanges.resize(prevGpuCullDraws);
+                job.gpuCullTotalInstances = prevGpuCullInstances;
+                job.gpuCullFrustumCount = prevGpuCullFrustums;
+                gpuCullIdCursor = prevGpuCullIdCursor;
+                gpuCullSlotNext = prevGpuCullSlotNext;
                 ++job.keptShadowMaps;
                 continue;  // a cache hit packs and uploads nothing for this map
             }
@@ -3397,7 +3457,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     maxViewLights = std::max(maxViewLights, program.viewLightCount);
                     planned.viewOffset = shadowSliceIdx;
                     planned.shadowViewSlice = !passNeedsLights;
-                    const ShadowDrawKey dk{&item, &program, static_cast<uint64_t>(planned.instanceBase), planned.vsmRecordBase};
+                    const ShadowDrawKey dk{&item, &program, static_cast<uint64_t>(planned.instanceBase),
+                                           planned.vsmRecordBase, planned.gpuCullIdBase};
                     if (const auto dup = shadowSliceOffsets.find(dk); dup != shadowSliceOffsets.end()) {
                         planned.vertexOffset = dup->second.first;
                         planned.fragmentOffset = dup->second.second;
@@ -3420,6 +3481,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 put(frameUniforms_, v, program.vertexSlots[kModelMatrix], item.matrixWorld);
                 if (item.instanceMatrices) put(frameUniforms_, v, program.vertexSlots[kInstanceBase], std::array<double, 1>{planned.instanceBase});
+                if (planned.gpuCullArgsSlot != UINT32_MAX)
+                    put(frameUniforms_, v, program.vertexSlots[kGpuCullIdBase], std::array<double, 1>{double(planned.gpuCullIdBase)});
                 if (program.variant.vsmBatched)
                     put(frameUniforms_, v, program.vertexSlots[kVsmRecordBase], std::array<double, 1>{double(planned.vsmRecordBase)});
                 if (!sharedView) {
@@ -3435,7 +3498,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 planned.fragmentOffset = static_cast<uint32_t>(fragmentBlock ? f : 0);
                 if (sharedView) {
                     shadowSliceOffsets.emplace(
-                        ShadowDrawKey{&item, &program, static_cast<uint64_t>(planned.instanceBase), planned.vsmRecordBase},
+                        ShadowDrawKey{&item, &program, static_cast<uint64_t>(planned.instanceBase),
+                                      planned.vsmRecordBase, planned.gpuCullIdBase},
                         std::pair{planned.vertexOffset, planned.fragmentOffset});
                 }
             }
@@ -3477,6 +3541,81 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     draw.gpuIndirectOffset = uint64_t(draw.vsmArgsSlot) * 20;
                 }
         job.dispatchVsmCull = !vsmDraws.empty();
+    }
+    // PRD-914 Phase 3 + Cut A1: once main and spotlight plans know every draw the GPU cull serves, build its shared
+    // inputs and point each draw (main and spotlight) at its own five-word indirect record.
+    if (!compilation && !job.gpuCullDraws.empty()) {
+        const uint32_t counts[4] = {uint32_t(job.gpuCullDraws.size()), job.gpuCullTotalInstances, 0u, 0u};
+        std::memcpy(job.gpuCullFrustum.data() + FrameJob::kMaxGpuCullFrustums * 24, counts, sizeof counts);
+        FrameStorage& ids = storages_["gpuCullIds"];
+        uint32_t idEnd = 0, slotEnd = 0;
+        for (const GpuCullDrawDesc& desc : job.gpuCullDraws) {
+            idEnd = std::max(idEnd, desc.meta[2] + desc.meta[1]);
+            slotEnd = std::max(slotEnd, desc.meta[3] + 1);
+        }
+        for (uint32_t prev : gpuCullPrevSlots_) slotEnd = std::max(slotEnd, prev + 1);
+        slotEnd = std::max(slotEnd, gpuCullSlotNext);
+        const uint64_t idsBytes = uint64_t{idEnd} * 4;
+        if (idsBytes > ids.capacity) {
+            gpuCullGroups_.clear();
+            gpu_.destroy(ids.buffer);
+            ids.capacity = std::max<uint64_t>(idsBytes * 2, 64 * 1024);
+            ids.buffer = gpu_.createBuffer(ids.capacity,
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
+            ids.uploaded.clear();
+            ids.uploadedBuffer = Handle{};
+            rebuildGroups();
+        }
+        const uint64_t argsBytes = uint64_t{std::max(1u, slotEnd)} * 20;
+        if (argsBytes > gpuCullArgsCap_) {
+            gpuCullGroups_.clear();
+            if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
+            gpuCullArgsCap_ = std::max<uint64_t>(argsBytes * 2, 64 * 1024);
+            gpuCullArgs_ = gpu_.createBuffer(gpuCullArgsCap_, WGPUBufferUsage_Indirect | WGPUBufferUsage_Storage |
+                WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
+        }
+        const uint64_t descBytes = uint64_t{job.gpuCullDraws.size()} * sizeof(GpuCullDrawDesc);
+        if (descBytes > gpuCullDescsCap_) {
+            gpuCullGroups_.clear();
+            if (gpuCullDescsCap_) gpu_.destroy(gpuCullDescs_);
+            gpuCullDescsCap_ = std::max<uint64_t>(descBytes * 2, 64 * 1024);
+            gpuCullDescs_ = gpu_.createBuffer(gpuCullDescsCap_, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        }
+        gpu_.writeBuffer(gpuCullDescs_, 0, job.gpuCullDraws.data(), job.gpuCullDraws.size() * sizeof(GpuCullDrawDesc));
+        std::vector<uint32_t> activeSlots;
+        activeSlots.reserve(job.gpuCullDraws.size());
+        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
+            const auto [first, count] = job.gpuCullDrawRanges[k];
+            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
+            gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
+            activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
+        }
+        for (uint32_t prev : gpuCullPrevSlots_) {
+            if (std::find(activeSlots.begin(), activeSlots.end(), prev) != activeSlots.end()) continue;
+            const uint32_t zero = 0;
+            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
+        }
+        gpuCullPrevSlots_ = std::move(activeSlots);
+        gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), job.gpuCullFrustum.size() * sizeof(float));
+        const WGPUBuffer argsBuf = gpu_.buffer(gpuCullArgs_);
+        for (std::size_t k = 0; k < gpuCullPlanDraws.size(); ++k) {
+            Planned& draw = plan[gpuCullPlanDraws[k]];
+            draw.gpuIndirect = argsBuf;
+            draw.gpuIndirectOffset = uint64_t(job.gpuCullDraws[k].meta[3]) * 20;
+        }
+        for (ShadowPass& pass : shadowPasses) {
+            for (Planned& draw : pass.draws) {
+                if (draw.gpuCullArgsSlot == UINT32_MAX) continue;
+                draw.gpuIndirect = argsBuf;
+                draw.gpuIndirectOffset = uint64_t(draw.gpuCullArgsSlot) * 20;
+            }
+        }
+    } else if (!compilation && !gpuCullPrevSlots_.empty()) {
+        for (uint32_t prev : gpuCullPrevSlots_) {
+            const uint32_t zero = 0;
+            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
+        }
+        gpuCullPrevSlots_.clear();
     }
     // PRD-775 Phase 3: each virtual light's GPU page manager maps this frame's virtual pages before the shadow
     // passes. It is the only writer of the table's page entries; the renderer's storage upload skips that range.

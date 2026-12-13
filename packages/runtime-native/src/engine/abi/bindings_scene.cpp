@@ -1274,7 +1274,7 @@ void registerObject3D(ClassBinding& b) {
                 set.cachedNodeTrs.clear();
                 set.cachedHeightRows.clear();
                 set.nonBoneIndices.clear();
-                set.cachedSkeletonVersions.clear();
+                set.cachedSkeletonVersions.resize(0);
                 set.cachedBoneVersions.clear();
                 set.allBonesDeferred = false;
                 static thread_local std::vector<const Object3D*> buildChain;
@@ -1435,7 +1435,7 @@ void registerObject3D(ClassBinding& b) {
                 } else {
                     if (!rigHeld) {
                         set.allBonesDeferred = sawBone && allDeferred;
-                        set.cachedSkeletonVersions.clear();
+                        set.cachedSkeletonVersions.resize(0);
                         if (set.allBonesDeferred) {
                             for (const auto& node : set.nodes) {
                                 if (!node.isBone) continue;

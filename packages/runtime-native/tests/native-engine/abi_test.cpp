@@ -5606,6 +5606,186 @@ void ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// Animated non-deferred bones measure lowest height and shift world Y cleanly in one pass without redundant recomposes
+// or spurious revision bumps when clearance is zero.
+void ground_snap_animated_bones_single_pass() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_value_t out{};
+    tn_handle_t root{}, model{}, armature{}, link{}, foot{}, toe{}, hiddenSibling{};
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &root, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &model, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &armature, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &link, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &foot, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &toe, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &hiddenSibling, &d.value) == TN_OK);
+    auto addChild = [&](tn_handle_t p, tn_handle_t c) {
+        const tn_value_t arg = ref(c);
+        CHECK(tn_invoke(p, "add", &arg, 1, &out, &d.value) == TN_OK);
+    };
+    addChild(root, model);
+    addChild(model, armature);
+    addChild(armature, link);
+    addChild(link, foot);
+    addChild(foot, toe);
+    addChild(model, hiddenSibling);
+
+    auto rootPtr = std::static_pointer_cast<Object3D>(tn::abi::objectOf(root)->ptr);
+    auto modelPtr = std::static_pointer_cast<Object3D>(tn::abi::objectOf(model)->ptr);
+    auto linkPtr = std::static_pointer_cast<Object3D>(tn::abi::objectOf(link)->ptr);
+    auto footPtr = std::static_pointer_cast<Bone>(tn::abi::objectOf(foot)->ptr);
+    auto toePtr = std::static_pointer_cast<Bone>(tn::abi::objectOf(toe)->ptr);
+    auto hiddenPtr = std::static_pointer_cast<Object3D>(tn::abi::objectOf(hiddenSibling)->ptr);
+    hiddenPtr->setVisible(false);
+    hiddenPtr->position.y = -50.0;
+    hiddenPtr->markLocalTransformDirty();
+
+    auto skeleton = std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{footPtr, toePtr});
+    linkPtr->position.y = 1.0;
+    linkPtr->markLocalTransformDirty();
+    footPtr->position.y = 0.5;
+    footPtr->quaternion.set(0.0, 0.0, std::sqrt(0.5), std::sqrt(0.5));
+    footPtr->markLocalTransformDirty();
+    toePtr->position.set(1.0, 0.0, 0.0);
+    toePtr->markLocalTransformDirty();
+
+    const tn_value_t objects[] = {ref(foot), ref(toe)};
+    tn_value_t list{};
+    list.kind = TN_VALUE_ARRAY;
+    list.count = 2;
+    list.values = objects;
+    const double radiiValues[] = {0.25, 0.1};
+    tn_value_t radii{};
+    radii.kind = TN_VALUE_NUMBERS;
+    radii.count = 2;
+    radii.numbers = radiiValues;
+    const tn_value_t attachArgs[] = {list, radii};
+    CHECK(tn_invoke(model, "__tnSphereBoundsAttach", attachArgs, 2, &out, &d.value) == TN_OK);
+
+    // Frame 1: correction != 0 moves model down so lowest foot point sits at y=0, and all world matrices match oracle.
+    const tn_value_t snapArgs[] = {ref(root), num(0.0), num(1.0 / 30.0), num(-1.0), num(1), num(0.0)};
+    CHECK(tn_invoke(model, "__tnGroundSnapApply", snapArgs, 6, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBER && std::abs(out.number) < 1e-9);
+    const double snapY1 = modelPtr->position.y;
+    const double toeY1 = toePtr->matrixWorld.elements[13];
+    const double footY1 = footPtr->matrixWorld.elements[13];
+    rootPtr->updateWorldMatrix(true, true, true);
+    CHECK(std::abs(footPtr->matrixWorld.elements[13] - footY1) < 1e-9);
+    CHECK(std::abs(toePtr->matrixWorld.elements[13] - toeY1) < 1e-9);
+    CHECK(std::abs(footY1 - 0.25) < 1e-9);
+
+    // Frame 2: zero-correction frame must leave revisions untouched.
+    const uint64_t rootRevBefore = rootPtr->revision();
+    const uint64_t modelRevBefore = modelPtr->revision();
+    const uint64_t footRevBefore = footPtr->revision();
+    CHECK(tn_invoke(model, "__tnGroundSnapApply", snapArgs, 6, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBER && std::abs(out.number) < 1e-9);
+    CHECK(modelPtr->position.y == snapY1);
+    CHECK(rootPtr->revision() == rootRevBefore);
+    CHECK(modelPtr->revision() == modelRevBefore);
+    CHECK(footPtr->revision() == footRevBefore);
+
+    // Frame 3: rotating foot downward drops toe below foot, requiring negative model correction -> upward lift.
+    footPtr->quaternion.set(0.0, 0.0, -std::sqrt(0.5), std::sqrt(0.5));
+    footPtr->markLocalTransformDirty();
+    CHECK(tn_invoke(model, "__tnGroundSnapApply", snapArgs, 6, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBER && std::abs(out.number) < 1e-9);
+    const double toeY3 = toePtr->matrixWorld.elements[13];
+    const double hiddenBefore = hiddenPtr->matrixWorld.elements[13];
+    rootPtr->updateWorldMatrix(true, true, true);
+    CHECK(std::abs(toePtr->matrixWorld.elements[13] - toeY3) < 1e-9);
+    CHECK(std::abs(toeY3 - 0.1) < 1e-9);
+    CHECK(hiddenPtr->matrixWorld.elements[13] == hiddenBefore || std::abs(hiddenPtr->matrixWorld.elements[13] + 50.0 + modelPtr->position.y) < 1e-6);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+void instanced_lod_store_version_and_lease() {
+    using namespace tn::engine;
+    auto lod0 = makeBoxGeometry();
+    auto lod1 = std::make_shared<BufferGeometry>();
+    for (const auto& entry : lod0->attributes) lod1->setAttribute(entry.first, entry.second);
+    lod1->setIndexFromArray({0, 1, 2});
+    lod0->computeBoundingSphere();
+
+    auto mat = std::make_shared<Material>(MaterialType::Basic);
+    auto root = std::make_shared<Group>();
+    auto carrier = std::make_shared<InstancedMesh>(lod0, mat, 8);
+    root->add(*carrier);
+    for (uint32_t i = 0; i < 8; ++i) {
+        Matrix4 m;
+        m.makeTranslation(double(i) * 0.5, 0.0, 0.0);
+        carrier->setMatrixAt(i, m);
+        carrier->setColorAt(i, Color(0.5, 0.5, 0.5));
+    }
+    tn::engine::lod::InstancedLodState state;
+    state.levelCount = 2;
+    state.distances = {0.0, 40.0};
+    state.local = *lod0->boundingSphere;
+    state.states.assign(8, 0);
+    state.partitionOf.resize(8);
+    const std::array<std::shared_ptr<BufferGeometry>, 2> geoms = {lod0, lod1};
+    for (uint32_t i = 0; i < 8; ++i) state.partitionOf[i] = i / 4;
+    for (uint32_t p = 0; p < 2; ++p) {
+        for (std::size_t l = 0; l < 2; ++l) {
+            auto child = std::make_shared<InstancedMesh>(geoms[l], mat, 4);
+            child->count = 0;
+            carrier->add(*child);
+            state.children.push_back(child);
+        }
+    }
+    root->updateMatrixWorld(true);
+    PerspectiveCamera cam(50.0, 1.0, 0.1, 500.0);
+    cam.position.set(0.0, 0.0, 10.0);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld(true);
+
+    double tri = 0.0;
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    CHECK(tri > 0.0);
+    std::array<uint32_t, 4> ver0{};
+    for (std::size_t c = 0; c < 4; ++c) ver0[c] = state.children[c]->instanceMatrix->version();
+
+    // Steady frame with no store writes -> children keep their matrix version (0 dirty partitions).
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    for (std::size_t c = 0; c < 4; ++c) CHECK(state.children[c]->instanceMatrix->version() == ver0[c]);
+
+    // setMatrixAt bumps writes -> partition 1 (children[2]) updates, partition 0 (children[0]) stays clean.
+    Matrix4 moved;
+    moved.makeTranslation(2.25, 0.0, 0.0);
+    carrier->setMatrixAt(5, moved);
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    CHECK(state.children[0]->instanceMatrix->version() == ver0[0]);
+    CHECK(state.children[2]->instanceMatrix->version() > ver0[2]);
+    const uint32_t ver1Child0 = state.children[0]->instanceMatrix->version();
+    const uint32_t ver1Child2 = state.children[2]->instanceMatrix->version();
+
+    // External lease mutating raw bytes without bumping writes/version must still be caught!
+    auto store = carrier->instanceMatrix->store;
+    store->acquireLease();
+    std::byte* raw = store->data();
+    // Run one select after acquiring the initial raw pointer (simulates steady leased typed array view).
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    const float updatedX = 1.75f;
+    std::memcpy(raw + (1 * 16 + 12) * sizeof(float), &updatedX, sizeof(float));
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    CHECK(state.children[0]->instanceMatrix->version() > ver1Child0);
+    CHECK(state.children[2]->instanceMatrix->version() == ver1Child2);
+    float childX = 0.0f;
+    std::memcpy(&childX, std::as_const(*state.children[0]->instanceMatrix->store).data() + (1 * 16 + 12) * sizeof(float),
+                sizeof(float));
+    CHECK(std::abs(childX - 1.75f) < 1e-6f);
+
+    store->releaseLease();
+    const uint32_t ver2Child0 = state.children[0]->instanceMatrix->version();
+    CHECK(tn::engine::lod::selectInstancedLods(*carrier, state, cam, 1080.0, 1.0, tri));
+    CHECK(state.children[0]->instanceMatrix->version() == ver2Child0);
+    CHECK(state.children[2]->instanceMatrix->version() == ver1Child2);
+}
+
 // `__tnIntersectObject(s)` answer the same records as intersectObject(s), with number lists for vectors.
 void raycaster_flat_intersections_match_standard_without_handles() {
     const tn_version_info_t own = tn_engine_version();
@@ -5728,4 +5908,4 @@ TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_fiel
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
              {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply},
-             {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})
+             {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})
