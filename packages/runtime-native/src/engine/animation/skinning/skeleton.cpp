@@ -216,11 +216,27 @@ void Skeleton::updateAfterWorldWalk(uint64_t firstEvaluation) {
         const auto& a = matrix.elements;
         const auto& inverse = boneInverses[i].elements;
         float* palette = boneMatrices.data() + i * 16;
-        for (std::size_t col = 0; col < 16; col += 4) {
-            const double* column = inverse.data() + col;
-            for (std::size_t row = 0; row < 4; ++row)
-                palette[col + row] = static_cast<float>(a[row] * column[0] + a[row + 4] * column[1] +
-                                                        a[row + 8] * column[2] + a[row + 12] * column[3]);
+        if (a[3] == 0.0 && a[7] == 0.0 && a[11] == 0.0 && a[15] == 1.0 &&
+            inverse[3] == 0.0 && inverse[7] == 0.0 && inverse[11] == 0.0 && inverse[15] == 1.0) {
+            for (std::size_t col = 0; col < 12; col += 4) {
+                const double c0 = inverse[col], c1 = inverse[col + 1], c2 = inverse[col + 2];
+                palette[col + 0] = static_cast<float>(a[0] * c0 + a[4] * c1 + a[8] * c2);
+                palette[col + 1] = static_cast<float>(a[1] * c0 + a[5] * c1 + a[9] * c2);
+                palette[col + 2] = static_cast<float>(a[2] * c0 + a[6] * c1 + a[10] * c2);
+                palette[col + 3] = 0.0f;
+            }
+            const double t0 = inverse[12], t1 = inverse[13], t2 = inverse[14];
+            palette[12] = static_cast<float>(a[0] * t0 + a[4] * t1 + a[8] * t2 + a[12]);
+            palette[13] = static_cast<float>(a[1] * t0 + a[5] * t1 + a[9] * t2 + a[13]);
+            palette[14] = static_cast<float>(a[2] * t0 + a[6] * t1 + a[10] * t2 + a[14]);
+            palette[15] = 1.0f;
+        } else {
+            for (std::size_t col = 0; col < 16; col += 4) {
+                const double* column = inverse.data() + col;
+                for (std::size_t row = 0; row < 4; ++row)
+                    palette[col + row] = static_cast<float>(a[row] * column[0] + a[row + 4] * column[1] +
+                                                            a[row + 8] * column[2] + a[row + 12] * column[3]);
+            }
         }
     }
 }

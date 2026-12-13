@@ -330,6 +330,7 @@ struct SphereSet {
     std::vector<uint32_t> nonBoneIndices;
     std::vector<uint64_t> cachedBoneVersions;  // the deferredVersion each bone's cachedNodeTrs was read at; 0 = none
     bool allBonesDeferred = false;
+    bool skeletonVersionsBuilt = false;
 };
 
 SphereSet& sphereSetOf(Object3D& root) {
@@ -1277,6 +1278,7 @@ void registerObject3D(ClassBinding& b) {
                 set.cachedSkeletonVersions.resize(0);
                 set.cachedBoneVersions.clear();
                 set.allBonesDeferred = false;
+                set.skeletonVersionsBuilt = false;
                 static thread_local std::vector<const Object3D*> buildChain;
                 for (size_t i = 0; i < set.objects.size(); ++i) {
                     const std::shared_ptr<Object3D> held = set.objects[i].lock();
@@ -1337,8 +1339,8 @@ void registerObject3D(ClassBinding& b) {
                     set.modelHeightRow = heightRow;
                     set.cachedPoseValid = false;
                 }
-                set.nodeChangedScratch.resize(nCount);
-                set.cachedBoneVersions.resize(nCount, 0);
+                if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
+                if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
                 bool fastOk = true;
                 bool anyNodeChanged = !set.cachedPoseValid;
                 // The set compiled at this hierarchy version, so every node still hangs under `model` and is
@@ -1422,12 +1424,21 @@ void registerObject3D(ClassBinding& b) {
                     const double xx = x * x2, xy = x * y2, xz = x * z2;
                     const double yy = y * y2, yz = y * z2, zz = z * z2;
                     const double wx = w * x2, wy = w * y2, wz = w * z2;
-                    const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
-                    const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
-                    const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
-                    out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
-                    out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
-                    out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+                    if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                        const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
+                        const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
+                        const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
+                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+                    } else {
+                        const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
+                        const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
+                        const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
+                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+                    }
                 }
                 if (!fastOk) {
                     set.cachedPoseValid = false;
@@ -1435,18 +1446,27 @@ void registerObject3D(ClassBinding& b) {
                 } else {
                     if (!rigHeld) {
                         set.allBonesDeferred = sawBone && allDeferred;
-                        set.cachedSkeletonVersions.resize(0);
                         if (set.allBonesDeferred) {
-                            for (const auto& node : set.nodes) {
-                                if (!node.isBone) continue;
-                                for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
-                                    bool known = false;
-                                    for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
-                                    if (!known)
-                                        set.cachedSkeletonVersions.emplace_back(version,
-                                                                                version->load(std::memory_order_relaxed));
+                            if (!set.skeletonVersionsBuilt) {
+                                set.cachedSkeletonVersions.clear();
+                                for (const auto& node : set.nodes) {
+                                    if (!node.isBone) continue;
+                                    for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
+                                        bool known = false;
+                                        for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
+                                        if (!known)
+                                            set.cachedSkeletonVersions.emplace_back(version,
+                                                                                    version->load(std::memory_order_relaxed));
+                                    }
                                 }
+                                set.skeletonVersionsBuilt = true;
+                            } else {
+                                for (auto& [version, seen] : set.cachedSkeletonVersions)
+                                    seen = version->load(std::memory_order_relaxed);
                             }
+                        } else {
+                            set.cachedSkeletonVersions.clear();
+                            set.skeletonVersionsBuilt = false;
                         }
                     }
                     if (anyNodeChanged) {

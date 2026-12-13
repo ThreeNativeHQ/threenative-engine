@@ -2853,6 +2853,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 lodBudget = texelSize * vsmOpts.shadowLodTexels;
             }
         }
+        const auto& spotAt = lights.direct[i].position;
+        const Vector3 spotPos(spotAt[0], spotAt[1], spotAt[2]);
+        const auto spotExt = mapExtent(i);
+        const double spotEdge = isSpotLamp ? double(std::min(spotExt[0], spotExt[1])) : 0.0;
+        const double spotProjY = isSpotLamp ? std::abs(shadow.projection[5]) : 0.0;
+        const bool spotLodActive = isSpotLamp && spotEdge > 0.0 && spotProjY > 0.0;
         const Frustum* passCullFrustum = nullptr;
         std::optional<Frustum> moverPassFrustum;
         uint32_t passFrustumIdx = UINT32_MAX;
@@ -2951,18 +2957,60 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 if (trimmed && pageInstances.empty()) continue;
             }
-            if (page && page->level > 0 && drawn->drawRange.full() && lodBudget > 0.0 &&
+            const bool vsmLod = page && page->level > 0 && lodBudget > 0.0;
+            if ((vsmLod || spotLodActive) && drawn->drawRange.full() &&
                 (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
                 // A settled static batch carries its own chain and the largest scale of the meshes it merged, so a
                 // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster still
                 // reads its chain by object id.
-                const auto& lods = virtualIt->second.atlas.options().control->lods;
                 const shadows::ShadowLodChain* chain = drawn->shadowLodChain;
                 if (chain == nullptr) {
-                    const auto lod = lods.find(drawn->shadowObject->id());
-                    chain = lod != lods.end() ? &lod->second : nullptr;
+                    const uint64_t objId = drawn->shadowObject->id();
+                    if (virtualMap) {
+                        const auto& lods = virtualIt->second.atlas.options().control->lods;
+                        const auto lod = lods.find(objId);
+                        chain = lod != lods.end() ? &lod->second : nullptr;
+                    } else {
+                        for (const auto& [vLight, vShadow] : virtualShadows_) {
+                            (void)vLight;
+                            const auto& lods = vShadow.atlas.options().control->lods;
+                            const auto lod = lods.find(objId);
+                            if (lod != lods.end()) {
+                                chain = &lod->second;
+                                break;
+                            }
+                        }
+                    }
                 }
                 if (chain != nullptr) {
+                    double activeBudget = lodBudget;
+                    if (!vsmLod) {
+                        const auto boxDistSq = [&](const Box3& b) {
+                            const double dx = std::max({b.min.x - spotPos.x, 0.0, spotPos.x - b.max.x});
+                            const double dy = std::max({b.min.y - spotPos.y, 0.0, spotPos.y - b.max.y});
+                            const double dz = std::max({b.min.z - spotPos.z, 0.0, spotPos.z - b.max.z});
+                            return dx * dx + dy * dy + dz * dz;
+                        };
+                        double dist = 0.0;
+                        if (drawn->instanceCount > 1 && drawn->cache &&
+                            drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount) {
+                            double minDistSq = std::numeric_limits<double>::infinity();
+                            const Frustum* spotFrustum = spotFrustums[i] ? &*spotFrustums[i] : nullptr;
+                            for (const Box3& ib : drawn->cache->shadowInstanceBoxes) {
+                                if (spotFrustum && !frustumIntersectsBox(*spotFrustum, ib)) continue;
+                                const double d2 = boxDistSq(ib);
+                                if (d2 < minDistSq) minDistSq = d2;
+                            }
+                            if (std::isfinite(minDistSq)) dist = std::sqrt(minDistSq);
+                        } else {
+                            const Box3& wb = (drawn->cache ? *drawn->cache : uncachedBounds)
+                                                 .virtualShadowBounds(*drawn, planStamp)
+                                                 .first;
+                            dist = std::sqrt(boxDistSq(wb));
+                        }
+                        if (!(dist > 0.0)) dist = shadow.near > 0.0 ? shadow.near : 1.0;
+                        activeBudget = (2.0 * dist / (spotProjY * spotEdge)) * 2.0;
+                    }
                     // The coarsest rung whose error this page's budget allows, and never finer
                     // than the rung the main pass draws (its index buffer is one of the chain's).
                     int shown = 0;
@@ -2973,7 +3021,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         Matrix4 model; model.elements = drawn->matrixWorld;
                         scale = model.getMaxScaleOnAxis();
                     }
-                    const int rung = shadows::shadowLodRung(chain->errors, shown, lodBudget, scale);
+                    const int rung = shadows::shadowLodRung(chain->errors, shown, activeBudget, scale);
                     if (rung > 0 && std::size_t(rung) <= chain->rungs.size() && chain->rungs[std::size_t(rung - 1)]->index) {
                         auto& copy = job.shadowLodItems.emplace_back(*drawn);
                         copy.indices = chain->rungs[std::size_t(rung - 1)]->index->store.get();
