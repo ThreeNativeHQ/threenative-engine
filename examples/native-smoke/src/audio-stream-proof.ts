@@ -270,6 +270,24 @@ async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, m
   }
 }
 
+/** Resolves on the first user gesture where `AudioBus` listens for one (window, or a worker's input target). */
+function gesture(): Promise<void> {
+  const host = globalThis as {
+    window?: EventTarget;
+    __tnGamePlatform?: { inputTarget?: EventTarget };
+  };
+  const target = host.window ?? host.__tnGamePlatform?.inputTarget;
+  if (target === undefined) return Promise.reject(new Error("no gesture target on this host"));
+  return new Promise((resolve) => {
+    const events = ["keydown", "pointerdown", "touchstart"] as const;
+    const done = () => {
+      for (const event of events) target.removeEventListener(event, done);
+      resolve();
+    };
+    for (const event of events) target.addEventListener(event, done);
+  });
+}
+
 class StreamProof extends Scene<IStreamProofState> {
   static override readonly initialState: IStreamProofState = {
     backgroundSilent: false,
@@ -526,7 +544,10 @@ class StreamProof extends Scene<IStreamProofState> {
     const local = config.get("source") === "file";
     // Stop while the start is still waiting on the withheld song (a local file: before any output).
     if (local) {
-      // After the unlock (the first finite probe reading), so the stop races a playable start.
+      // After the scenario's unlock gesture and the first finite probe reading, so the stop races a
+      // playable start. A native context runs before the gesture, and a local failure settles in
+      // milliseconds: without the gesture wait, this claim was true before the scenario began.
+      await gesture();
       await waitFor(
         async () => this.#unlockedAt(await stats(origin, base)),
         (at) => at > 0,
