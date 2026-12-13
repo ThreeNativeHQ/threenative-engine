@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-975 — Keep live textures counted after a failed upgrade and release unused streams
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS (Phases 1–2 done, Acceptance open)
 **Priority:** P1 — A failed upgrade can leave a live texture outside the configured camera budget.
 **Complexity:** 3 (LOW) — 1–5 implementation files (+1), concurrent requests and release (+2). Risk override none.
 **Owner:** João
@@ -45,20 +45,20 @@ No default budget change, automatic retry policy, new scheduler, mesh format cha
 ## Execution Phases
 
 #### Phase 1: Keep the fallback in the pool
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-12)
 
 Edit `packages/core/src/assets.ts` and `packages/core/__tests__/assets.spec.ts`. Convert the reproduction into a deterministic regression using settled requests and camera scans. Use the real mip dimensions as the oracle.
 
-- [ ] [local, implementing agent] AC-1 — B stays at 128 px while all three tails are live and promotes after A is released. proof: `pnpm exec vitest run packages/core/__tests__/assets.spec.ts` with the 503 and decoder rejection cases.
-- [ ] [local, implementing agent] AC-1 — A failed level does not retry on repeated scans or starve queued background work. proof: `pnpm exec vitest run packages/core/__tests__/assets.spec.ts` with counted requests, a queued fill and controlled timers.
+- [x] [local, implementing agent] AC-1 — B stays at 128 px while all three tails are live and promotes after A is released. proof: `pnpm exec vitest run packages/core/__tests__/assets.spec.ts` with the 503 and decoder rejection cases. Result 2026-12-12: "keeps a failed upgrade's live mips charged to the pool" (503, decoder) pass; the live block sum of A+B+C stays ≤ 120,000 and B reaches 256 px only after `release("texture", "a.png")`. Red on f2dc9a3e6f: `expected 256 to be 128`.
+- [x] [local, implementing agent] AC-1 — A failed level does not retry on repeated scans or starve queued background work. proof: `pnpm exec vitest run packages/core/__tests__/assets.spec.ts` with counted requests, a queued fill and controlled timers. Result 2026-12-12: "never retries a failed level and lets queued background fill run at once" passes. Five scans add zero reads, one warning, and the held fill starts within 100 ms of the failure, inside the 250 ms hold timer. Regression guard: the old code also passed because it dropped the entry.
 
 #### Phase 2: Retire partial streams at the ownership boundary
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-12)
 
 Use the same files. Exercise release before and after settlement, including a configured copy and a shared model URL. Keep the successful demotion/re-promotion reuse test green.
 
-- [ ] [local, implementing agent] AC-2 — With disk caching disabled, two owners share one prefix until final release. A new load after final release or clear opens a fresh prefix. proof: `pnpm exec vitest run packages/core/__tests__/{assets,texture-streaming}.spec.ts` with counted Range requests.
-- [ ] [local, implementing agent] AC-2 — A delayed old read or rejection cannot change the replacement texture or evict its stream. proof: `pnpm exec vitest run packages/core/__tests__/{assets,asset-cache}.spec.ts` with deferred fetches resolved out of order.
+- [x] [local, implementing agent] AC-2 — With disk caching disabled, two owners share one prefix until final release. A new load after final release or clear opens a fresh prefix. proof: `pnpm exec vitest run packages/core/__tests__/{assets,texture-streaming}.spec.ts` with counted Range requests. Result 2026-12-12: "shares one prefix between owners until the final release, then opens a fresh one" passes. It covers two logical paths, a configured copy, a shared model image, release before settlement and `clear()`, with byte-0 reads counted at each step. Red on f2dc9a3e6f.
+- [x] [local, implementing agent] AC-2 — A delayed old read or rejection cannot change the replacement texture or evict its stream. proof: `pnpm exec vitest run packages/core/__tests__/{assets,asset-cache}.spec.ts` with deferred fetches resolved out of order. Result 2026-12-12: "keeps a replacement load's texture and stream from a late old read or rejection" passes. A late 503 on the old open leaves the replacement prefix shared, and a late finer read leaves the replacement at its tail. Red on f2dc9a3e6f. The assets, texture-streaming and asset-cache suites pass 176/176.
 
 ## Acceptance Criteria
 
