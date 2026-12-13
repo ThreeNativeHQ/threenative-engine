@@ -5,29 +5,24 @@ import { addFishingBoat } from "../../create-threenative/templates/shooter/src/r
 
 afterEach(() => vi.restoreAllMocks());
 
-// The owned engine (desktop V8 and Scriptw) updates matrices natively and never calls a JS
-// `updateMatrixWorld` override, but it does run a drawn mesh's `onBeforeRender`. The boat must swell from there.
-it("drives the boat swell from the hull's onBeforeRender, not an updateMatrixWorld override", () => {
+it("keeps the rig moving when the lower hull is culled", () => {
   const steel = new MeshStandardMaterial();
   const town = { steel, deckWood: steel } as unknown as TownMaterials;
   const root = new Group();
-  const boat = addFishingBoat(root, town, { x: 4, z: 6, yaw: 0, waterY: -1.1 });
+  const update = addFishingBoat(root, town, { x: 4, z: 6, yaw: 0, waterY: -1.1 });
+  const boat = root.getObjectByName("fishing-boat");
+  if (!boat) throw new Error("Missing boat");
   expect(Object.hasOwn(boat, "updateMatrixWorld")).toBe(false);
   const hull = boat.children.find((child): child is Mesh => (child as Mesh).isMesh === true);
-  expect(typeof hull?.onBeforeRender).toBe("function");
+  if (!hull) throw new Error("Missing hull");
+  hull.visible = false;
 
   const now = vi.spyOn(performance, "now");
   const heights = [0, 600, 1300].map((ms) => {
     now.mockReturnValue(1e9 + ms);
-    hull?.onBeforeRender(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-    );
-    return boat.position.y;
+    update();
+    root.updateMatrixWorld();
+    return boat.matrixWorld.elements[13];
   });
   expect(new Set(heights.map((y) => y.toFixed(4))).size).toBe(3);
   for (const y of heights) expect(Math.abs(y + 1.1)).toBeLessThanOrEqual(0.035 + 1e-9);

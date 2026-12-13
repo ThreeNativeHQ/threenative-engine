@@ -82,7 +82,7 @@ export function presentedPng({width,height},data){
   return PNG.sync.write({width,height,data});
 }
 
-export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutput,capture}) {
+export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutput,capture,timed=false}) {
   const binary=realpathSync(join(dir,"tn-scriptw-player"));
   const report=inspect({binary,resources:dir});
   if(!report.jsFree||report.sha256!==sha256)throw new Error("TN_REPLAY_PACKAGE");
@@ -90,7 +90,7 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
   const queue=capture?captureQueue(plan,capture):undefined;
   let offset=0;
   const raw=queue?mkdtempSync(join(tmpdir(),"tn-presented-")):undefined;
-  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_SCRIPTW_CAPTURE_FRAME:queue?.request,TN_SCRIPTW_CAPTURE_DIR:raw},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
+  const child=spawn(join(dir,"play"),[],{env:{...process.env,...env,...plan.env,TN_REPLAY_DRAIN_STORAGE:timed?undefined:"1",TN_SCRIPTW_CAPTURE_FRAME:queue?.request,TN_SCRIPTW_CAPTURE_DIR:raw},stdio:[capture?"pipe":"ignore","pipe","pipe"],timeout:1800000,killSignal:"SIGKILL"});
   onStart?.(child.pid);
   let output="";
   let error="";

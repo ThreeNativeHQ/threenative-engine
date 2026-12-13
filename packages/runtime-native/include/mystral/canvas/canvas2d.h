@@ -96,6 +96,9 @@ public:
     /** Intersect the clip with the current path, scoped by the enclosing save()/restore(). */
     void clip();
     void setGlobalAlpha(float alpha);
+    /** Canvas `globalCompositeOperation`: the spec's 26 names; an unknown value is ignored, per spec. */
+    void setGlobalCompositeOperation(const std::string& operation);
+    std::string getGlobalCompositeOperation() const;
 
     std::string getFillStyle() const;
     std::string getStrokeStyle() const;

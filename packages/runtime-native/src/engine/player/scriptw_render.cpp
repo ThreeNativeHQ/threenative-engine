@@ -18,6 +18,7 @@ static int playerBackdrop(uint8_t* dst, size_t size);
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/renderer/compute.h"
+#include "engine/player/replay_storage.h"
 #include "engine/renderer/render_database.h"
 #include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
@@ -344,6 +345,7 @@ struct PlayerStorageRead {
     std::vector<uint8_t> bytes;
 };
 using StorageTicket = std::shared_ptr<PlayerStorageRead>;
+static unsigned pendingStorage = 0;
 
 static BufferAttribute* playerGpuStorage(double id) {
     auto* object = tn::abi::objectOf(bind_handle(id));
@@ -357,8 +359,10 @@ extern "C" StorageTicket* playerGpuStorageRead(double id) try {
     auto copy = std::make_shared<PlayerStorageRead>();
     auto status = playerRenderer().renderer.readStorage(*attribute, [copy](GpuStatus result, std::vector<uint8_t> bytes) {
         if (result == GpuStatus::Ok) copy->bytes = std::move(bytes);
+        --pendingStorage;
         copy->ready = true;
     });
+    if (status == GpuStatus::Ok) ++pendingStorage;
     return status == GpuStatus::Ok ? new StorageTicket(copy) : nullptr;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_STORAGE_READ: %s\n", error.what());
@@ -576,12 +580,12 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
 
 // One synchronous rig. The mixer owns stride history across steady ticks, as on V8.
 extern "C" uint32_t playerAnimationTick(double mixer, double action, double body, double dt,
-                                        double speed, double rate, bool sync, bool reset,
+                                        double speed, double rate, bool sync, bool reset, bool step,
                                         uint8_t* output, size_t size) {
     double result[3]{};
     if (!output || size != sizeof(result)) return 0;
-    const tn_handle_t handles[] = {bind_handle(mixer), bind_handle(action), bind_handle(body)};
-    const auto flags = TN_ANIM_RIG_ACTION | TN_ANIM_RIG_BODY | TN_ANIM_RIG_STEP |
+    const tn_handle_t handles[] = {bind_handle(mixer), bind_handle(action), bind_handle(body ? body : mixer)};
+    const auto flags = TN_ANIM_RIG_ACTION | (body ? TN_ANIM_RIG_BODY : 0u) | (step ? TN_ANIM_RIG_STEP : 0u) |
         (sync ? TN_ANIM_RIG_STRIDE_SYNC : 0u) | (reset ? TN_ANIM_RIG_RESET : 0u);
     const double values[TN_ANIM_RIG_VALUES] = {dt, dt, speed, rate, double(flags)};
     tn_diagnostic_t diagnostic{};
@@ -659,6 +663,24 @@ extern "C" double playerWorldCounter(uint32_t counter) {
     return counter < 8 ? lastWorldPass[counter] : -1;
 }
 
+// The scene attachment is HDR, before exposure or AA. The post sibling owns it until reset.
+static Renderer* meterSource = nullptr;
+extern "C" uint32_t playerDrawMeter(double targetId, double rootId, double cameraId) try {
+    if (!meterSource) return 2;  // seed on first draw
+    auto* target = targetOf(targetId);
+    auto* root = tn::abi::objectOf(bind_handle(rootId));
+    auto* camera = tn::abi::objectOf(bind_handle(cameraId));
+    if (!target || !root || !tn::binding::isObject3DClass(root->cls) || !camera ||
+        camera->cls != "OrthographicCamera") return 0;
+    const auto refused = renderToTarget(*meterSource, *target, *static_cast<Object3D*>(root->ptr.get()),
+                                        *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1}, false);
+    if (!refused.empty()) throw std::runtime_error(refused.front());
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_METER_INPUT: %s\n", error.what());
+    return 0;
+}
+
 // A render target's ordinary sibling skips output. Run the scene post graph on
 // an output-capable sibling instead, borrowing the HDR target for this draw.
 extern "C" uint32_t playerDrawPost(double targetId, double rootId, double cameraId,
@@ -676,6 +698,7 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     // Adaptation swaps between two graphs bound to different history targets.
     static std::unique_ptr<Post> current, previous, antialias;
     if (!graphId && !targetId && !rootId && !cameraId && !samples) {
+        meterSource = nullptr;
         current.reset();
         previous.reset();
         antialias.reset();
@@ -696,6 +719,7 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     if (samples == 1) {
         if (!antialias || antialias->graph != graph) antialias = std::make_unique<Post>(main.renderer, graph);
     } else if (!current || current->graph != graph) {
+        meterSource = nullptr;
         if (previous && previous->graph == graph) current.swap(previous);
         else {
             auto next = std::make_unique<Post>(main.renderer, graph);
@@ -732,8 +756,10 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         if (!diagnostic.starts_with("TN_POST_NORMAL_SKIPPED: ")) throw std::runtime_error(diagnostic);
         std::fprintf(stdout, "%s\n", diagnostic.c_str());
     }
-    if (drawn && samples != 1) recordWorld(renderer.lastFrame());
-    else if (drawn) {
+    if (drawn && samples != 1) {
+        meterSource = &renderer;
+        recordWorld(renderer.lastFrame());
+    } else if (drawn) {
         // V8 runs AA in the world graph. Its input here is a separate copy of that world.
         lastWorldPass[0] += renderer.lastFrame().postDraws;
         lastWorldPass[1] += renderer.lastFrame().postDraws;
@@ -1052,6 +1078,7 @@ extern "C" uint32_t playerPresent() try {
     }
     state.renderer.poll();
     state.events.drain();
+    player::drainReplayStorage(state.renderer, pendingStorage);
     if (meter.enabled) meter.finish(swap,cpuEnd,state.renderer);
     static bool first = true;
     if (first) {

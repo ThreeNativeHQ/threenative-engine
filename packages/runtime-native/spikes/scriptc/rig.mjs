@@ -1,5 +1,4 @@
-// Native mixers evaluate synchronously each tick. Stage core's play, weighted
-// transitions and stride measurement without its deferred evaluation scheduler.
+// Use the same projected rig rates and native mixer time bank as core.
 export function rigSource(source) {
   const animation = source("animation");
   const player = animation.find((s) => s.name?.text === "AnimationPlayer");
@@ -45,6 +44,9 @@ export function rigSource(source) {
     .replace("const parentOf = new Map(objects.map((object, index) => [object, index]));",
       "const parentOf = new Map<Object3D,number>(); objects.forEach((object,index)=>parentOf.set(object,index));");
   const members = select(player.members, [
+    "#updateFrame",
+    "#skippedFrames",
+    "#engineBank",
     "#actions",
     "#clips",
     "#current",
@@ -81,6 +83,8 @@ export function rigSource(source) {
     "#strideSync",
     "#strideRoot",
     "#batchReset",
+    "#batchQueued",
+    "#settle",
     "#jsGapDt",
     "#cameraCarried",
     "#lastRootPosition",
@@ -96,7 +100,6 @@ export function rigSource(source) {
     "#syncStride",
     "#syncBlendParticipants",
   ])
-    .replaceAll("this.#settle();", "")
     .replace("#syncStride(dt: number): void {", "#syncStride(dt: number): void { if(dt>0){ dt += this.#jsGapDt; this.#jsGapDt=0; }")
     .replace(
       /if \(this.#current !== name \|\| this.#finished [^\n]+\n\s*this.#flushPending\(\);/u,
@@ -115,8 +118,26 @@ export function rigSource(source) {
   return `
  import {AnimationAction,AnimationClip,AnimationMixer,Camera,LoopOnce,LoopRepeat,SkeletonUtils,VectorKeyframeTrack} from "./gen/bindings.js";
  ${helpers}
- declare function playerAnimationTick(mixer:number,action:number,body:number,dt:number,speed:number,rate:number,sync:boolean,reset:boolean,out:Uint8Array):number;
+ declare function playerAnimationTick(mixer:number,action:number,body:number,dt:number,speed:number,rate:number,sync:boolean,reset:boolean,step:boolean,out:Uint8Array):number;
+ let animationFrame=0;
+ const rates:number[]=[], observed:number[]=[];
+ export function prepareAnimation(scene:Object3D,camera:Camera,scale:number):void {
+  if(!rates.length)return;
+  if(camera.matrixWorldAutoUpdate===true)camera.updateMatrixWorld();
+  const pairs=scene.__bandAnimation(camera,scale,++animationFrame);
+  for(let i=0;i<pairs.length;i+=2){
+   const id=pairs[i]!;
+   rates[id]=pairs[i+1]!;
+   observed[id]=animationFrame;
+  }
+ }
+ const pendingTicks:(()=>void)[]=[];
+ export function flushAnimationTicks():void{
+  for(const apply of pendingTicks)apply();
+  pendingTicks.length=0;
+ }
  export class AnimationPlayer {
+ readonly #staggerOffset=rates.length;
  readonly #tickResult = new Float64Array(3);
  readonly #tickBytes = new Uint8Array(this.#tickResult.buffer);
  readonly root:Object3D;
@@ -124,6 +145,9 @@ export function rigSource(source) {
  ${members}
  constructor(options:{root:Object3D;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean}) {
   this.root=options.root;
+  rates.push(1);
+  observed.push(0);
+  this.root.__trackAnimationRate(this.#staggerOffset);
   this.#strideRoot=options.strideRoot??options.root;
   this.#strideSync=options.strideSync;
   this.mixer=new AnimationMixer(this.root);
@@ -137,8 +161,18 @@ export function rigSource(source) {
    if(!name||!clip.tracks.some(track=>this.root.getObjectByName(track.name.split(".")[0])!=null)) throw new Error("Unbound animation clip "+name);
   }
  }
- update(dt:number):void{
+ #handBackToEngine():void {
+  if(!this.#engineBank)return;
+  this.#engineBank=false;
+  const action=this.#actions.get(this.#current??"");
+  if(action && !playerAnimationTick(this.mixer.handle.id,action.handle.id,0,0,0,0,false,false,true,this.#tickBytes))
+   throw new Error("TN_NATIVE_ANIMATION");
+ }
+ update(dt:number,force=false):void{
   if (!Number.isFinite(dt) || dt < 0) throw new Error("AnimationPlayer.update requires a finite non-negative dt.");
+  this.#settle();
+  this.#updateFrame++;
+  this.#skippedFrames++;
   const name = this.#current;
   if (name !== undefined && dt>0 && this.mixer.timeScale===1 && this.#mode==="loop" &&
       !this.#finished && this.#fadeOut.length === 0 && this.#blendTargets===undefined) {
@@ -147,9 +181,20 @@ export function rigSource(source) {
       const measured=this.#measureOf(name);
       this.#cameraCarried=cameraCarried(this.#strideRoot);
       const sync=this.#strideSync ?? !this.#cameraCarried;
+      // Core queues steady loops through scene update. Gameplay may inspect the previous pose
+      // until a player getter requests settlement or the loop reaches the physics phase.
+      const frame=observed[this.#staggerOffset]!;
+      const rate=frame===0?1:frame===animationFrame?rates[this.#staggerOffset]!:8;
+      const step=force || (rate===2 && this.#strideSynced && this.#strideGroundSpeed>=STRIDE_SPEED_FLOOR) ||
+        (this.#updateFrame + this.#staggerOffset)%rate===0 || this.#skippedFrames>=rate;
+      this.#batchQueued=true;
+      pendingTicks.push(()=>{
+      this.#batchQueued=false;
       if(!playerAnimationTick(this.mixer.handle.id,action.handle.id,this.#strideRoot.handle.id,dt,
-        measured.groundSpeed,this.#strideSynced?this.#strideRate:0,sync,this.#batchReset,this.#tickBytes))
+        measured.groundSpeed,this.#strideSynced?this.#strideRate:0,sync,this.#batchReset,step,this.#tickBytes))
         throw new Error("TN_NATIVE_ANIMATION");
+      this.#engineBank=!step;
+      if(step)this.#skippedFrames=0;
       this.#batchReset = false;
       this.#jsGapDt += dt;
       this.#strideRate=this.#tickResult[0]!;
@@ -158,9 +203,12 @@ export function rigSource(source) {
       this.#strideSynced=measured.groundSpeed>=CLIP_GROUND_FLOOR && sync;
       this.#strideOverridden=measured.groundSpeed>=CLIP_GROUND_FLOOR && !sync;
       if(this.#tickResult[2]! & 2)this.#advancedFrames++;
+      });
       return;
     }
   }
+  this.#handBackToEngine();
+  this.#skippedFrames=0;
   this.#batchReset = true;
   const before=this.mixer.time;
   this.mixer.update(dt);
@@ -171,7 +219,7 @@ export function rigSource(source) {
   this.#advanceBlend(dt);
   this.#syncStride(dt);
  }
- dispose():void{this.mixer.stopAllAction();this.mixer.uncacheRoot(this.root);}
+ dispose():void{this.#settle();this.root.__trackAnimationRate(-1);this.mixer.stopAllAction();this.mixer.uncacheRoot(this.root);}
  }
  ${source("skeletal-mesh").find(s=>s.name?.text==="mapSizeToClone").getText()}
  export class SkeletalMesh3D extends AnimationPlayer {

@@ -13,6 +13,18 @@ class Camera {
 
 class Object3D {
   __autoBatchMerged = false;
+  __trackAnimationRate(id: number): void {
+    pushNumber(id);
+    invoke(this.handle, "__trackAnimationRate", 1);
+  }
+  __bandAnimation(camera: Camera, scale: number, frame: number): number[] {
+    pushObject(camera);
+    pushBool(scale > 0);
+    pushNumber(scale);
+    pushNumber(frame);
+    invoke(this.handle, "__bandAnimation", 4);
+    return resultNumbers();
+  }
   __tnGuardWatch(sources: readonly Object3D[], ancestors: readonly Object3D[]): number {
     pushObjects(sources);
     pushObjects(ancestors);

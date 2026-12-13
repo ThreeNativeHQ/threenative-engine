@@ -571,14 +571,16 @@ export class Play extends Scene<GameState,IPhysicsContext> {
  private finishLoading:(()=>void)|undefined;
  private disposeMeter:(()=>void)|undefined;
  override exit(ctx:GameCtx):void{
-  // Direct output includes one fullscreen triangle. The metered world renders
-  // two boxes into its own target before any resolve or canvas draw.
+  // Direct output includes one fullscreen triangle. The metered world graph counts at V8's
+  // boundary (Stress Lab mainDraws match V8): its two boxes (72 triangles), the graph's effect
+  // and output triangles, and the antialias pass's five. A post sibling rebuilt every frame
+  // drew none of those on its first frame, which this once read as 2/72.
   const totals=ctx.renderer.raw.info.render;
   const split=ctx.renderer.info.engine.frameSplit;
   // The metered pass combines like draws. Both paths submit 48 additional triangles,
   // including the collapsed range of the merged buffer.
-  if(totals.drawCalls!==(this.disposeMeter?2:5) || totals.calls!==totals.drawCalls ||
-     totals.triangles!==(this.disposeMeter?72:61) || split.mainDraws!==totals.drawCalls ||
+  if(totals.drawCalls!==(this.disposeMeter?9:5) || totals.calls!==totals.drawCalls ||
+     totals.triangles!==(this.disposeMeter?79:61) || split.mainDraws!==totals.drawCalls ||
      split.mainTriangles!==totals.triangles || split.shadowDraws!==0 || split.shadowTriangles!==0)
     throw new Error("wrong world draw counters "+totals.drawCalls+" "+totals.triangles);
   this.disposeMeter?.();
@@ -812,7 +814,11 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const darker=await ctx.renderer.readRenderTargetPixelsAsync(meter.result,0,0,1,1);
   if(!(darker[0]<next[0]-0.025))throw new Error("bias did not move the meter "+darker[0]);
   installed.dispose();
-  const post = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,bloomEnabled:true,vignetteAmount:0.4,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  // The meter reads its input texture. The multisampled world resolve draws the live scene.
+  const bloomWorld=new PostWorld();
+  bloomWorld.add(quad.mesh);
+  bloomWorld.updateMatrixWorld();
+  const post = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:true,bloomEnabled:true,vignetteAmount:0.4,tonemapMode:"aces"}).apply(ctx.renderer,bloomWorld,quad.camera);
   const chain = ctx.renderer.meter;
   if (!chain || post.stages.join(",")!=="bloom,vignette,antialias") throw new Error("missing post stages");
   const targetHDR = new RenderTarget(128,128,{type:FloatType,depthBuffer:false});
@@ -823,9 +829,9 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const corner=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,0,0,1,1);
   // Uniform 18% grey metered to 0.36, then core's six tints and cosine-fourth mask.
   const lifted=0.36*(1+0.675*(0.3465+0.138+0.1176+0.066+0.066+0.061)/6);
-  if (!(Math.abs(centre[0]-lifted)<0.002 && Math.abs(corner[0]-lifted/(1+2*(0.4*127/128)**2)**2)<0.002)) throw new Error("bad bloom or vignette");
+  if (!(Math.abs(centre[0]-lifted)<0.002 && Math.abs(corner[0]-lifted/(1+2*(0.4*127/128)**2)**2)<0.002)) throw new Error("bad bloom or vignette "+centre[0]+" "+corner[0]+" expected centre "+lifted);
   post.dispose();
-  const fixedBloom = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,exposure:1,bloomEnabled:true,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,ctx.scene,ctx.camera);
+  const fixedBloom = new WorldEnvironment({renderChainTier:"low",autoExposureEnabled:false,exposure:1,bloomEnabled:true,vignetteAmount:0,tonemapMode:"aces"}).apply(ctx.renderer,bloomWorld,quad.camera);
   const fixedChain = ctx.renderer.meter;
   if(!fixedChain || fixedBloom.stages.join(",")!=="bloom,antialias")throw new Error("unexpected fixed bloom chain");
   const stripe = new NodeMaterial();
@@ -837,6 +843,7 @@ export class Play extends Scene<GameState,IPhysicsContext> {
   const farHalo=await ctx.renderer.readRenderTargetPixelsAsync(targetHDR,100,64,1,1);
   if(!(nearHalo[0]>farHalo[0] && farHalo[0]>0 && nearHalo[1]===0))throw new Error("missing bloom halo");
   fixedBloom.dispose();
+  bloomWorld.remove(quad.mesh);
   stripe.dispose();
   targetHDR.dispose();
   if(ctx.renderer.meter!==undefined||Number(ctx.renderer.raw.toneMappingExposure)!==1)throw new Error("meter leaked");
@@ -1090,7 +1097,7 @@ export class Start extends Scene<GameState,undefined>{
   actor.play("Jog_Fwd_Loop");
   const startX=head.quaternion.x;
   actor.update(0.1);
-  if(original.quaternion.x!==sourceX||head.quaternion.x===startX)throw new Error("clone pose");
+  if(actor.advancedFrames!==1||original.quaternion.x!==sourceX||head.quaternion.x===startX)throw new Error("clone pose");
   actor.play("Idle_Loop",{fade:0.1});
   actor.update(0.2);
   console.log("played "+actor.current+" "+actor.advancedFrames);
@@ -1111,7 +1118,8 @@ export class Start extends Scene<GameState,undefined>{
   weighted.update(0.1);
   const stride=weighted.stride;
   if(!stride.synced||stride.clipGroundSpeed!==1||stride.rate!==2||weighted.current!=="walk")throw new Error("weighted stride");
-  if(Math.abs(foot.position.x-0.172)>0.00001)throw new Error("weighted pose");
+  // Core advances at the previous stride rate. The first stationary sample sets the 0.15 floor.
+  if(Math.abs(foot.position.x-(0.1+0.1*0.15)*0.8)>0.00001)throw new Error("weighted pose "+foot.position.x);
   weighted.play("gait");
   strideRoot.position.x=0.4;
   weighted.update(0.1);
@@ -1246,6 +1254,13 @@ export class Start extends Scene<GameState,undefined>{
   c.putImageData(image,1,1);
   const read=c.getImageData(1,1,1,1).data;
   if(read[0]!==0||read[1]!==255||read[3]!==255)throw new Error("pixel upload");
+  // Midway's rear-station placards wear their paint with destination-out; an unknown name is ignored.
+  c.fillStyle="#ff0000";c.fillRect(0,0,2,2);
+  c.globalCompositeOperation="destination-out";c.globalCompositeOperation="bogus";
+  c.fillStyle="#000000";c.fillRect(0,0,1,1);
+  const erased=c.getImageData(0,0,1,1).data[3],kept=c.getImageData(1,1,1,1).data[3];
+  if(c.globalCompositeOperation!=="destination-out"||erased!==0||kept!==255)throw new Error("composite "+erased+" "+kept);
+  c.globalCompositeOperation="source-over";
   // Midway's rear-station placards pass maxWidth. The V8 host draws the first three arguments.
   c.font="8px sans-serif";c.fillStyle="#ffffff";
   c.fillText("W",0,7,2);c.strokeText("W",0,7,2);c.fillText("W",0,7,undefined);

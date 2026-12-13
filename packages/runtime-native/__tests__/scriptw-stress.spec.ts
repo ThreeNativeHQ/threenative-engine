@@ -213,6 +213,10 @@ it("closes a frozen budget on ticks and snapshots the GPU source before polling 
   const stage = readFileSync(new URL("../spikes/scriptc/starter.mjs", import.meta.url), "utf8");
   expect(stage).toContain("ticks - ticksAtStart");
   expect(stage).toContain("windowTicks >= reportEvery");
+  // The final report must be visible to the HUD on the same checkpoint.
+  expect(stage).toMatch(
+    /game\.config\.frameBudget\.onWindow[\s\S]*const presented = playerPresent\(\);/,
+  );
   const cpp = readFileSync(
     new URL("../src/engine/player/scriptw_render.cpp", import.meta.url),
     "utf8",

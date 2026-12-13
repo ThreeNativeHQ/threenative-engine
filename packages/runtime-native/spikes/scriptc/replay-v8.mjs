@@ -118,6 +118,7 @@ export async function replayV8({
   scenario.clock = undefined;
   scenario.awaitStartup = true;
   launch.TN_PLAYER_COUNTED_STARTUP = "1";
+  launch.TN_REPLAY_DRAIN_STORAGE = "1";
   scenario.target = "desktop";
   labelReplaySteps(scenario);
   const visual=scenario.assert?.visual;

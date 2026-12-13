@@ -469,3 +469,77 @@ it("checks moving poses across duplicate presentations without comparing wall cl
   candidate.presented.pop();
   expect(() => compareCheckpoints(v8, scriptw)).toThrow(/presented/);
 });
+
+it("checks projected hull jitter against the motion limit while retaining each wall-clock reading", () => {
+  const { v8, scriptw, last } = pair();
+  Object.assign(v8[1]?.components.player ?? {}, { maxRenderJitterPixels: 0.1 });
+  const player = Object.assign(last.entities.player, { maxRenderJitterPixels: 0.15 });
+  const report = compareCheckpoints(v8, scriptw);
+  expect(report.pass).toBe(true);
+  expect(report.measurements).toContainEqual({
+    frame: 120,
+    path: "components.player.maxRenderJitterPixels",
+    v8: 0.1,
+    scriptw: 0.15,
+  });
+  for (const value of [1.1, -1, Number.NaN, undefined]) {
+    Object.assign(player, { maxRenderJitterPixels: value });
+    expect(() => compareCheckpoints(v8, scriptw)).toThrow(/maxRenderJitterPixels/);
+  }
+});
+
+it("retains a one-landing gap in GPU readback counts as a measurement and fails a larger gap", () => {
+  const { v8, scriptw, last } = pair();
+  Object.assign(v8[1]?.components.player ?? {}, { renderedReadbacks: 20 });
+  const player = Object.assign(last.entities.player, { renderedReadbacks: 21 });
+  const report = compareCheckpoints(v8, scriptw);
+  expect(report.pass).toBe(true);
+  expect(report.measurements).toContainEqual({
+    frame: 120,
+    path: "components.player.renderedReadbacks",
+    v8: 20,
+    scriptw: 21,
+  });
+  Object.assign(player, { renderedReadbacks: 22 });
+  expect(compareCheckpoints(v8, scriptw).differences).toContainEqual({
+    frame: 120,
+    path: "components.player.renderedReadbacks",
+    v8: 20,
+    scriptw: 22,
+  });
+});
+
+it("measures a GPU timestamp that went stale on one clock while the tier decision still agrees", () => {
+  const { v8, scriptw, last } = pair();
+  const quality = {
+    tier: "high",
+    source: "auto",
+    stages: ["bloom"],
+    dropped: [],
+    shadows: { enabled: true },
+    window: 3,
+    changed: false,
+    reason: "steady",
+    budgetMs: 16,
+    overloadBudgetMs: 16,
+    meter: "gpu",
+    cpuMs: 2,
+    gpuMs: 15,
+    costMs: 15,
+  };
+  const stale = { ...quality, overloadBudgetMs: 16.8, meter: "work", fallback: "gpu-stale" };
+  Object.assign((v8.at(-1) as (typeof v8)[number]).components, { quality: stale });
+  Object.assign(last.entities, { quality });
+  const report = compareCheckpoints(v8, scriptw);
+  expect(report.pass).toBe(true);
+  expect(report.measurements).toContainEqual({
+    frame: 120,
+    path: "components.quality.meter",
+    v8: "work",
+    scriptw: "gpu",
+  });
+  Object.assign(last.entities, { quality: { ...quality, reason: "at-ceiling" } });
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+  Object.assign(last.entities, { quality: { ...quality, overloadBudgetMs: 17 } });
+  expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+});

@@ -29,11 +29,8 @@
 //
 // A hull sitting perfectly still on the sea reads as welded to the water plane,
 // so the boat heaves, rolls and pitches on three incommensurate sine periods.
-// That is a continuous idle, which `ctx.tween` is the wrong tool for (tween is
-// for things that start, run once and finish) — and this file is handed no
-// frame callback, so the boat drives itself from its hull mesh's `onBeforeRender`,
-// which every renderer runs once per drawn frame (a JS `updateMatrixWorld`
-// override is not called by the owned engine, which updates matrices natively).
+// The scene updates the whole boat before culling. Its rig can stay in view
+// after the lower hull has left the frame.
 import {
   BoxGeometry,
   BufferGeometry,
@@ -671,39 +668,25 @@ const SEA_EPOCH = NOW.now();
 const seaSeconds = (): number => (NOW.now() - SEA_EPOCH) / 1000;
 
 /**
- * Heave, roll and pitch on three periods that never line up, so the loop never
- * becomes visible. Driven from the hull's `onBeforeRender` because this file is
- * handed no frame callback; the pose lands on the next frame's matrices, one
- * frame late, which a 0.035 m swell hides. The motion is continuous, which is
- * exactly what `ctx.tween` is NOT for.
- */
-function driftOnTheSwell(boat: Group, hull: Mesh, baseY: number, phase: number): void {
-  // Read by the town merge: baking a transform that changes next frame freezes it.
-  boat.userData.moving = true;
-  hull.onBeforeRender = (): void => {
-    const t = seaSeconds() + phase;
-    boat.position.y = baseY + Math.sin(t * 2.64) * 0.035;
-    boat.rotation.x = Math.sin(t * 1.95) * 0.037;
-    boat.rotation.z = Math.sin(t * 1.44) * 0.021;
-  };
-}
-
-/**
  * Place a moored fishing boat. No collider: it floats past the playable deck,
  * and a bullet or a footstep must never meet it.
  */
-export function addFishingBoat(group: Group, materials: TownMaterials, at: BoatPlacement): Group {
+export function addFishingBoat(
+  group: Group,
+  materials: TownMaterials,
+  at: BoatPlacement,
+): () => void {
   const m = vehicleMaterials(materials);
   const boat = new Group();
   boat.name = "fishing-boat";
   const batch = new PartBatch();
   hullParts(batch, m);
   boatDressing(batch, m, materials.deckWood);
-  const [hull] = batch.flush(boat, "boat", true);
+  batch.flush(boat, "boat", true);
   boat.position.set(at.x, at.waterY, at.z);
   boat.rotation.y = at.yaw;
   group.add(boat);
-  if (hull !== undefined) driftOnTheSwell(boat, hull, at.waterY, at.x * 0.31 + at.z * 0.17);
+  boat.userData.moving = true;
 
   // Painter line from the stem to a pier post, drawn in world space so its
   // fixed end stays put while the hull moves under it.
@@ -722,5 +705,11 @@ export function addFishingBoat(group: Group, materials: TownMaterials, at: BoatP
     rope.position.y -= MathUtils.clamp(span.length() * 0.06, 0, 0.12);
     group.add(rope);
   }
-  return boat;
+  const phase = at.x * 0.31 + at.z * 0.17;
+  return () => {
+    const t = seaSeconds() + phase;
+    boat.position.y = at.waterY + Math.sin(t * 2.64) * 0.035;
+    boat.rotation.x = Math.sin(t * 1.95) * 0.037;
+    boat.rotation.z = Math.sin(t * 1.44) * 0.021;
+  };
 }

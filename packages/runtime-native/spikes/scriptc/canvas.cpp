@@ -127,6 +127,7 @@ void bindCanvas(Registry& classes) {
     property(b, "lineCap", &Canvas::setLineCap, &Canvas::getLineCap);
     property(b, "lineJoin", &Canvas::setLineJoin, &Canvas::getLineJoin);
     property(b, "globalAlpha", &Canvas::setGlobalAlpha, &Canvas::getGlobalAlpha);
+    property(b, "globalCompositeOperation", &Canvas::setGlobalCompositeOperation, &Canvas::getGlobalCompositeOperation);
     b.methods["createLinearGradient"] = [](void* p, const Args& a, Store&) {
         return Value::of(double(static_cast<Canvas*>(p)->createLinearGradient(
             number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)))));

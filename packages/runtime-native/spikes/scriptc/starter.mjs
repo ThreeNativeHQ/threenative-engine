@@ -88,7 +88,8 @@ ${text
         }
         return best;
       }`)
-  .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","const simulationEnd=playerClock(); active.render();")
+  .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","active.render();")
+  .replace("if (frame > warmup) game.finishFrame?.();","const simulationEnd=playerClock(); $&")
   .replace("class Scene {", "class Scene { applicationPaused(_ctx:ICtx):void{} applicationResumed(_ctx:ICtx):void{}")
   .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:IFrameBudgetWindow)=>void};`)
   .replace("  const dt = 1 / 60;",`  const dt = 1 / 60;
@@ -98,7 +99,8 @@ ${text
   const reportEvery=${period};`)
   .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
   .replace("if (settle === 0) ctx.beginDraw();","const ticksAtStart=ticks; $&")
-  .replace("\n    ctx.startup.presented();",`\n    ctx.startup.presented();
+  // Close the window on the world draw. player.mjs inserts HUD paint immediately before presentation.
+  .replace("const presented = playerPresent();",`
   if(game.config.frameBudget){
     const endTime=playerClock();
     if(prior>0)intervals.push((startTime-prior)*1000);
@@ -112,7 +114,8 @@ ${text
       game.config.frameBudget.onWindow(budget.close(++window,intervals,frameMs));
       windowTicks=0;
     }
-  }`)}
+  }
+    const presented = playerPresent();`)}
 ${stats.slice(stats.indexOf("interface ISummary"))}`;
   writeFileSync(core,text);
   if(existsSync(join(out,"kit/src/scenes/Stress.ts")))stageStress(out,core,source);

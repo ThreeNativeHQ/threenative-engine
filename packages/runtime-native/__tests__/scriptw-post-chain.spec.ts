@@ -42,6 +42,19 @@ describe("Scriptw post chain matches the V8 path", () => {
 
 it("feeds the finished quad including authored effects to the native AA graph", () => {
   expect(contact).not.toContain("this.smooth(lit)");
-  const update = runtime.slice(runtime.indexOf("this.contact?.draw(this.index)"));
+  const update = runtime.slice(runtime.indexOf("this.contact?.draw()"));
   expect(update).toMatch(/this\.quad\.material = this\.authored\.material;[\s\S]*playerDrawPost\(/);
+});
+
+it("keeps one world graph and shadow cache when the exposure history changes", () => {
+  expect(runtime).toContain("this.historyIndex.value = this.index");
+  expect(runtime).toContain("this.historyIndex.equal(0).select(");
+  expect(runtime).not.toContain("this.contact?.draw(this.index)");
+  expect(runtime).not.toContain("this.resolve[this.index]");
+});
+
+it("meters the previous HDR world without projecting the scene twice per frame", () => {
+  expect(runtime).toContain('this.material(postTexture("scene"))');
+  expect(runtime).toContain("if (!meter.reuseWorld())");
+  expect(runtime).toContain("if (!this.history.length && !this.local) return true;");
 });

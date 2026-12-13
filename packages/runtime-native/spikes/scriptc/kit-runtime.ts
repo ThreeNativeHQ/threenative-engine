@@ -103,7 +103,7 @@ import {
   validateExposureSettings,
 } from "./exposure.js";
 import { COLOR_GRADE, type IColorGrade, nativeFilmic, resolveColorGrade } from "./filmic.js";
-import { setReadbackSettling } from "./gpu-readback.js";
+import { dispatchPasses, setReadbackSettling } from "./gpu-readback.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import type { GameState } from "./kit/src/state.js";
 import { SpectralOcean } from "./ocean.js";
@@ -286,6 +286,9 @@ class Game {
       }
     }
   }
+  warmCloth(): void {
+    if (this.ctx) for (const cloth of this.ctx.cloths) dispatchPasses(cloth.warmupNodes);
+  }
   hasWarmupNodes(): boolean {
     const ctx = this.ctx;
     return !!ctx && !!(ctx.oceans.size || ctx.cloths.size || ctx.particles.size);
@@ -314,6 +317,14 @@ class Game {
   beforeRender(): void {
     this.processOcean("render");
     if (this.ctx) {
+      const camera = this.ctx.camera;
+      const scale =
+        camera instanceof PerspectiveCamera && camera.fov > 0 && camera.fov < 180
+          ? playerSurfaceHeight() / (2 * Math.tan((camera.fov * Math.PI) / 360))
+          : 0;
+      prepareAnimation(this.ctx.scene, camera, scale);
+    }
+    if (this.ctx) {
       for (const emitter of [...this.ctx.particles]) {
         if (emitter.released || emitter.parent === null) {
           this.ctx.particles.delete(emitter);
@@ -323,6 +334,7 @@ class Game {
     }
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
+    flushAnimationTicks();
   }
   goto(name: string): void {
     if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
@@ -391,6 +403,7 @@ declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 declare function playerCompileIn(root: number, camera: number, scene: number): number;
 
+declare function playerDrawMeter(target: number, root: number, camera: number): number;
 declare function playerDrawTarget(target: number, root: number, camera: number): number;
 declare function playerReadTarget(
   target: number,
@@ -691,7 +704,7 @@ class ContactPass {
   private readonly indirect: boolean;
   private readonly cap: number;
   private readonly stock: { strength: number; radius: number; threshold: number } | undefined;
-  private readonly graphs: TslNode[] = [];
+  private graph?: TslNode;
   private readonly samples: number;
   constructor(
     private readonly root: World,
@@ -857,11 +870,11 @@ class ContactPass {
     const lit = stock
       ? colour.add(stockBloom(colour, stock.strength, stock.radius, stock.threshold))
       : convertToTexture(colour);
-    this.graphs.push(pipelineOutput(lit, 0));
+    this.graph = pipelineOutput(lit, 0);
     return texture(this.output.texture);
   }
-  draw(index: number): void {
-    const graph = this.graphs[index];
+  draw(): void {
+    const graph = this.graph;
     if (
       !graph ||
       !playerDrawPost(
@@ -899,7 +912,11 @@ class ExposurePass {
   private readonly quad = new QuadMesh(new NodeMaterial());
   private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
   private readonly adapt: NodeMaterial[] = [];
-  private readonly resolve: NodeMaterial[] = [];
+  private readonly resolve: NodeMaterial;
+  private readonly previousWorld?: NodeMaterial;
+  private readonly historyIndex = uniform(0);
+  private readonly delta = uniform(1 / 60);
+  private maxDelta = 1 / 60;
   private readonly history: RenderTarget[] = [];
   private readonly bloom: BloomPass | undefined;
   private readonly composite: NodeMaterial | undefined;
@@ -961,22 +978,22 @@ class ExposurePass {
       };
     }
     if (auto) validateExposureSettings(policy);
+    this.maxDelta = policy.maxDelta;
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
       throw new Error("Invalid exposure");
+    if (contact && (local || auto)) this.previousWorld = this.material(postTexture("scene"));
     const colour = texture(this.input.texture);
     this.local = local ? new LocalExposureNode(colour, side, playerSurfaceHeight()) : undefined;
     this.bloom = bloom ? new BloomPass(side, playerSurfaceHeight()) : undefined;
     const finish = (input: TslNode): TslNode =>
       vignette > 0 ? vec4(input.rgb.mul(vignetteMask(vignette)), input.a) : input;
     this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
-    const gains = auto ? this.exposure(colour, side, policy, fixed) : [float(fixed)];
-    for (const globalGain of gains) {
-      const frameGain = this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain;
-      const exposed = this.contact
-        ? this.contact.add(globalGain, frameGain)
-        : applyExposure(colour, frameGain);
-      this.resolve.push(this.material(this.bloom ? exposed : finish(exposed)));
-    }
+    const globalGain = auto ? this.exposure(colour, side, policy, fixed) : float(fixed);
+    const frameGain = this.local ? globalGain.mul(this.local.gain(globalGain)) : globalGain;
+    const exposed = this.contact
+      ? this.contact.add(globalGain, frameGain)
+      : applyExposure(colour, frameGain);
+    this.resolve = this.material(this.bloom ? exposed : finish(exposed));
     this.quad.material.dispose();
     this.scene.add(this.quad.mesh);
   }
@@ -985,7 +1002,7 @@ class ExposurePass {
     side: number,
     policy: IExposureSettings,
     fixed: number,
-  ): TslNode[] {
+  ): TslNode {
     this.history.push(exposureTarget(), exposureTarget());
     const gains: TslNode[] = [];
     let source = colour;
@@ -1008,7 +1025,7 @@ class ExposurePass {
         previous,
         float(0),
         float(Math.log2(policy.initialExposure)),
-        float(Math.min(1 / 60, policy.maxDelta)),
+        this.delta,
         policy,
         exposureLuminance,
         this.bias,
@@ -1020,13 +1037,32 @@ class ExposurePass {
       ).r.exp2();
       gains.push(policy.enabled ? value : float(fixed));
     }
-    return gains;
+    // Keep the scene graph and its virtual shadow cache alive on consecutive draws.
+    // Only the 1x1 adaptation pass needs separate read and write targets.
+    return this.historyIndex.equal(0).select(gains[0] as TslNode, gains[1] as TslNode);
+  }
+  // V8 updates the meter before the next world draw. Seed a new graph from the scene once.
+  reuseWorld(): boolean {
+    if (!this.contact) return false;
+    if (!this.history.length && !this.local) return true;
+    if (!this.previousWorld) return false;
+    this.quad.material = this.previousWorld;
+    this.quad.mesh.updateMatrixWorld();
+    this.quad.camera.updateMatrixWorld();
+    const result = playerDrawMeter(
+      this.input.handle.id,
+      this.quad.mesh.handle.id,
+      this.quad.camera.handle.id,
+    );
+    if (!result) throw new Error("TN_NATIVE_METER_INPUT");
+    return result === 1;
   }
   get result(): RenderTarget {
     if (!this.history.length) throw new Error("Automatic exposure is disabled");
     return this.history[1 - this.index] as RenderTarget;
   }
   update(renderer: KitRenderer): void {
+    this.delta.value = Math.min(renderer.frameSeconds, this.maxDelta);
     for (const pass of this.passes) {
       this.quad.material = pass.material;
       renderer.renderTarget(pass.target, this.quad.mesh, this.quad.camera);
@@ -1043,8 +1079,9 @@ class ExposurePass {
       this.quad.material = material;
       renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
     });
-    this.contact?.draw(this.index);
-    this.quad.material = this.resolve[this.index] as NodeMaterial;
+    this.historyIndex.value = this.index;
+    this.contact?.draw();
+    this.quad.material = this.resolve;
     if (this.bloom && this.composite) {
       renderer.renderTarget(this.bloom.input, this.quad.mesh, this.quad.camera);
       this.bloom.update((material, target) => {
@@ -1085,6 +1122,7 @@ class ExposurePass {
       this.aa.material.dispose();
       this.aa.target.dispose();
     }
+    this.previousWorld?.dispose();
     this.contact?.dispose();
     this.disposed = true;
     this.local?.dispose();
@@ -1098,7 +1136,7 @@ class ExposurePass {
       pass.material.dispose();
     }
     for (const target of this.history) target.dispose();
-    for (const m of this.resolve) m.dispose();
+    this.resolve.dispose();
     for (const m of this.adapt) m.dispose();
     this.quad.mesh.geometry.dispose();
   }
@@ -1116,6 +1154,14 @@ export class KitRenderer {
     },
   };
   meter: ExposurePass | undefined;
+  // Seconds the drawn frame stands for: wall time live, 1/60 on a fixed-step clock (pass 0).
+  frameSeconds = 1 / 60;
+  private drawnAt = 0;
+  drawClock(seconds: number): void {
+    this.frameSeconds =
+      seconds > 0 && this.drawnAt > 0 ? Math.max(0, seconds - this.drawnAt) : 1 / 60;
+    this.drawnAt = seconds;
+  }
   drawPass(pass: PassNode): void {
     pass.setSize(playerSurfaceSize(), playerSurfaceHeight());
     this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
@@ -1129,8 +1175,14 @@ export class KitRenderer {
       if (pixels && !playerRecordWorld(0)) throw new Error("TN_NATIVE_WORLD_STATS");
       return pixels;
     }
-    this.renderTarget(meter.input, scene, camera);
-    if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
+    if (!meter.reuseWorld()) {
+      this.renderTarget(meter.input, scene, camera);
+      if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
+    } else {
+      this.syncShadows();
+      scene.updateMatrixWorld();
+      camera.updateMatrixWorld();
+    }
     return meter.draw(this, render);
   }
   // One fixed-size offscreen surface. There is no upscaling pass.

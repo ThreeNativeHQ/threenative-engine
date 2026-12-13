@@ -55,6 +55,7 @@
 #include "engine/inspect/endpoint.h"
 #include "engine/player/gamepads.h"
 #include "engine/player/run.h"
+#include "engine/player/replay_storage.h"
 #include "runtime_scripts.h"
 #include "mystral/platform/input.h"
 #include "mystral/platform/crash_policy.h"
@@ -354,7 +355,9 @@ class V8Game {
     v8::Local<v8::Value> adapterValue();
   public:
     void setAdapter(std::vector<std::pair<std::string, std::string>> info) { adapterInfo_ = std::move(info); }
-    void frameDrawn(const Renderer& renderer) {
+    unsigned pendingStorage = 0;
+    void frameDrawn(Renderer& renderer) {
+        player::drainReplayStorage(renderer, pendingStorage);
         // three's renderer.info.render counts every pass of a render(): the shadow pass's draws and
         // triangles are in it, so a scene is counted the same on both backends.
         const auto& stats = renderer.lastFrame();
@@ -1220,8 +1223,9 @@ void V8Game::readStorage(const v8::FunctionCallbackInfo<v8::Value>& info) {
         return;
     }
     auto pending = std::make_shared<v8::Global<v8::Promise::Resolver>>(isolate, resolver);
+    ++game.pendingStorage;
     game.computeQueue_.readback(std::static_pointer_cast<BufferAttribute>(attribute->ptr),
-        [&game, pending](GpuStatus status, std::vector<uint8_t> bytes) { game.settleRead(*pending, status, bytes, true); });
+        [&game, pending](GpuStatus status, std::vector<uint8_t> bytes) { --game.pendingStorage; game.settleRead(*pending, status, bytes, true); });
 }
 
 // `tn.deleteStorage(attribute)`: drops the attribute's GPU copy once the kernels queued so far have run.

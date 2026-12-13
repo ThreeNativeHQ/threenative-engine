@@ -368,12 +368,16 @@ it("stages a partial record built by Object.fromEntries as a keyed table, so an 
     );
     expect(rifle).not.toContain("tn-mesh-slot");
     const play = readFileSync(join(out, "kit/src/scenes/Play.ts"), "utf8");
+    expect(play).toContain("if (!(mesh instanceof TnMeshBase)) return;");
+    expect(play).toContain("const surfaces = Array.isArray(mesh.meshMaterial)");
+    expect(play).not.toContain("surface as { opacity?: number");
     // A structural read of a placeholder Object3D fails Scriptw's field check on its transform.
     expect(play).not.toContain("readonly isObject3D?: boolean;");
-    // The kit drives the boat swell from the hull's onBeforeRender, so no instance updateMatrixWorld override exists.
+    // The group can remain visible when only the hull is culled.
     const vehicles = readFileSync(join(out, "kit/src/render/vehicles.ts"), "utf8");
     expect(vehicles).not.toContain(".updateMatrixWorld = ");
-    expect(vehicles).toContain("hull.onBeforeRender = (): void => {");
+    expect(vehicles).not.toContain("hull.onBeforeRender");
+    expect(play).toContain("ctx.beforeRender(town.updateSwell)");
     // The player's typed RendererInfo cannot enter a structural union.
     expect(play).toContain("const lastInfo = ctx.renderer.info;");
     expect(play).toContain('(ctx.entities.get("player") instanceof TnPlaceholder ?');
@@ -605,6 +609,32 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   // On the first steady gait after a fade, V8 re-enters tn_anim_tick with a fresh root.
   // A continuous JS-only stride sample advanced Portal's jog at 0.707 instead of 0.15.
   expect(rig).toContain("playerAnimationTick(");
+  expect(rig).toContain("if (this.#batchQueued) flushAnimationTicks();");
+  expect(rig).toContain("pendingTicks.push(");
+  expect(rig).toContain("scene.__bandAnimation(");
+  // core render-camera-cull.ts refreshes the camera before it bands; FpsPlayer moves it without one.
+  expect(rig).toMatch(
+    /if\(camera\.matrixWorldAutoUpdate===true\)camera\.updateMatrixWorld\(\);\s*const pairs=scene\.__bandAnimation\(/,
+  );
+  expect(rig).toContain("this.#updateFrame + this.#staggerOffset");
+  expect(rig).toContain("this.#handBackToEngine();");
+  const stage = readFileSync(resolve("packages/runtime-native/spikes/scriptc/kit.mjs"), "utf8");
+  expect(stage).toContain('else active.update(ctx, dt);", "$& flushAnimationTicks();');
+  // As core's AutoExposureNode: adaptation spends the drawn frame's wall time, up to maxDelta.
+  // A fixed-step replay draws 1/60 per frame, as V8's fixed clock does.
+  const runtime = readFileSync(
+    resolve("packages/runtime-native/spikes/scriptc/kit-runtime.ts"),
+    "utf8",
+  );
+  expect(runtime).not.toContain("float(Math.min(1 / 60, policy.maxDelta))");
+  expect(runtime).toContain("this.delta.value = Math.min(renderer.frameSeconds, this.maxDelta);");
+  expect(stage).toContain("ctx.renderer.drawClock(clock ? 0 : ctx.time);");
+  // As core's frame loop: rigs a beforeRender callback queued advance before this draw, not the next.
+  expect(
+    readFileSync(resolve("packages/runtime-native/spikes/scriptc/kit-runtime.ts"), "utf8"),
+  ).toMatch(
+    /for \(const render of \[\.\.\.this\.ctx\.renderCallbacks\]\) render\(\);\s*flushAnimationTicks\(\);/,
+  );
   expect(rig).toContain("this.#fadeOut.length === 0");
   expect(rig).toContain("this.#batchReset = true;");
   expect(rig).toContain("this.#batchReset = false;");

@@ -65,7 +65,7 @@ export async function timedPlayer({dir,sha256,plan,env={},log,seconds=30,onStart
     let output="";
     let coldMs;
     let start;
-    const result=await replayPlayer({dir,sha256,plan,
+    const result=await replayPlayer({dir,sha256,plan,timed:true,
       env:{...env,TN_PLAYER_METRICS:"1",TN_PLAYER_GPU_TIMING:env.TN_PLAYER_GPU_TIMING==="1"?"1":undefined,TN_RENDER_THREAD:"0",TN_GPU_THREAD:"0",TN_PLAYER_VSYNC:"0"},
       onStart(pid){start=performance.now();onStart?.(pid);},onExit,
       onOutput(chunk){

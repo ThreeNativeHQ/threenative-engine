@@ -61,6 +61,7 @@ inline constexpr Flag PlayerKeys{"TN_PLAYER_KEYS", Read::Live};
 inline constexpr Flag Home{"HOME", Read::Live};
 inline constexpr Flag PlayerMetrics{"TN_PLAYER_METRICS", Read::Live};
 inline constexpr Flag PlayerCountedStartup{"TN_PLAYER_COUNTED_STARTUP", Read::Live};
+inline constexpr Flag ReplayDrainStorage{"TN_REPLAY_DRAIN_STORAGE", Read::Live};
 inline constexpr Flag PlayerGpuTiming{"TN_PLAYER_GPU_TIMING", Read::Live};
 inline constexpr Flag PlayerMainThreadCpu{"TN_PLAYER_MAIN_THREAD_CPU", Read::Live};
 inline constexpr Flag RenderThread{"TN_RENDER_THREAD", Read::Live};

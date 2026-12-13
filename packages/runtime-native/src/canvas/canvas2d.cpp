@@ -260,6 +260,7 @@ struct Canvas2DState {
     /** Canvas dash pattern; empty means a solid line. An odd count is doubled, per spec. */
     std::vector<float> lineDash;
     float globalAlpha = 1.0f;
+    std::string composite = "source-over";
     std::string font = "10px sans-serif";
     std::string textAlign = "start";
     std::string textBaseline = "alphabetic";
@@ -418,6 +419,26 @@ struct Canvas2DContext::Impl {
             : SkShaders::LinearGradient(points, SkGradient(stops, {})));
     }
 
+    static SkBlendMode blendMode(const std::string& operation) {
+        static const std::unordered_map<std::string, SkBlendMode> modes = {
+            {"source-over", SkBlendMode::kSrcOver}, {"source-in", SkBlendMode::kSrcIn},
+            {"source-out", SkBlendMode::kSrcOut}, {"source-atop", SkBlendMode::kSrcATop},
+            {"destination-over", SkBlendMode::kDstOver}, {"destination-in", SkBlendMode::kDstIn},
+            {"destination-out", SkBlendMode::kDstOut}, {"destination-atop", SkBlendMode::kDstATop},
+            {"lighter", SkBlendMode::kPlus}, {"copy", SkBlendMode::kSrc}, {"xor", SkBlendMode::kXor},
+            {"multiply", SkBlendMode::kMultiply}, {"screen", SkBlendMode::kScreen},
+            {"overlay", SkBlendMode::kOverlay}, {"darken", SkBlendMode::kDarken},
+            {"lighten", SkBlendMode::kLighten}, {"color-dodge", SkBlendMode::kColorDodge},
+            {"color-burn", SkBlendMode::kColorBurn}, {"hard-light", SkBlendMode::kHardLight},
+            {"soft-light", SkBlendMode::kSoftLight}, {"difference", SkBlendMode::kDifference},
+            {"exclusion", SkBlendMode::kExclusion}, {"hue", SkBlendMode::kHue},
+            {"saturation", SkBlendMode::kSaturation}, {"color", SkBlendMode::kColor},
+            {"luminosity", SkBlendMode::kLuminosity},
+        };
+        const auto found = modes.find(operation);
+        return found == modes.end() ? SkBlendMode::kSrcOver : found->second;
+    }
+
     SkPaint makeFillPaint() {
         SkPaint paint;
         paint.setAntiAlias(true);
@@ -428,6 +449,7 @@ struct Canvas2DContext::Impl {
             c.r, c.g, c.b
         ));
         applyGradient(paint, currentState.fillGradient);
+        paint.setBlendMode(blendMode(currentState.composite));
         return paint;
     }
 
@@ -451,6 +473,7 @@ struct Canvas2DContext::Impl {
             c.r, c.g, c.b
         ));
         applyGradient(paint, currentState.strokeGradient);
+        paint.setBlendMode(blendMode(currentState.composite));
         return paint;
     }
 
@@ -652,6 +675,19 @@ void Canvas2DContext::clip() {
 
 void Canvas2DContext::setGlobalAlpha(float alpha) {
     impl_->currentState.globalAlpha = alpha;
+}
+
+void Canvas2DContext::setGlobalCompositeOperation(const std::string& operation) {
+    static const char* const names[] = {"source-over", "source-in", "source-out", "source-atop",
+        "destination-over", "destination-in", "destination-out", "destination-atop", "lighter", "copy", "xor",
+        "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
+        "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"};
+    if (std::find(std::begin(names), std::end(names), operation) != std::end(names))
+        impl_->currentState.composite = operation;
+}
+
+std::string Canvas2DContext::getGlobalCompositeOperation() const {
+    return impl_->currentState.composite;
 }
 
 std::string Canvas2DContext::getFillStyle() const {

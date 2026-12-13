@@ -137,3 +137,15 @@ it("keeps counted V8 captures drawing each tick without extra idle frames betwee
   expect(run).toContain("countedReplay && runner && drivenTicks > 0 && !endpoint->liveClock()");
   expect(run).toMatch(/!drivenOnly \|\| mailbox->screenshotRequested\(\)/);
 });
+
+it("finishes issued GPU copies at counted frame boundaries only in untimed comparisons", () => {
+  const source = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  for (const file of ["replay-v8.mjs", "replay-player.mjs"])
+    expect(source(`spikes/scriptc/${file}`)).toContain("TN_REPLAY_DRAIN_STORAGE");
+  expect(source("spikes/scriptc/timing.mjs")).toContain("timed:true");
+  for (const file of ["v8_main.cpp", "scriptw_render.cpp"]) {
+    const player = source(`src/engine/player/${file}`);
+    expect(player).toContain("pendingStorage");
+    expect(player).toContain("drainReplayStorage(");
+  }
+});

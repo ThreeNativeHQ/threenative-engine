@@ -318,8 +318,29 @@ export function compareCheckpoints(v8, scriptw, { tolerance = 0 } = {}) {
     if (Object.hasOwn(a.state ?? {}, "fps") || Object.hasOwn(b.state ?? {}, "fps"))
       for (const reading of [a.state?.fps, b.state?.fps])
         requireSample(Number.isFinite(reading) && (reading > 0 || (i === 0 && reading === 0)), "state.fps");
+    // Sailing divides screen displacement by real presentation intervals. Apply the
+    // live render-motion scenario's one-pixel ceiling independently to both clocks.
+    const hull = [a.components?.player, b.entities?.player];
+    if (hull.some(player => player && Object.hasOwn(player, "maxRenderJitterPixels")))
+      for (const player of hull) {
+        const pixels = player?.maxRenderJitterPixels;
+        requireSample(Number.isFinite(pixels) && pixels >= 0 && pixels <= 1, "components.player.maxRenderJitterPixels");
+      }
+    // Sailing counts the async ocean readbacks that landed before a draw: GPU latency moves a
+    // landing across a frame, so V8 alone reads 20 or 21 at frame 120. More than one apart fails.
+    const landings = (path, left, right) => path === "components.player.renderedReadbacks" &&
+      [left, right].every(n => Number.isSafeInteger(n) && n >= 0) && Math.abs(left - right) <= 1;
+    // gpuAgeFrames > maxGpuAgeFrames is a wall-clock test: one clock may fall back to its work
+    // meter (fallback, meter and overload budget move together) while the tier decision agrees.
+    const fresh = q => q?.meter === "gpu" && q.fallback === undefined && q.overloadBudgetMs === q.budgetMs;
+    const old = q => q?.fallback === "gpu-stale" && (q.meter === "work" || q.meter === "presented") &&
+      q.overloadBudgetMs > q.budgetMs;
+    const [qa, qb] = [a.components?.quality, b.entities?.quality];
+    const staleClock = qa?.budgetMs === qb?.budgetMs && (fresh(qa) && old(qb) || old(qa) && fresh(qb));
+    const metered = path => staleClock &&
+      ["meter", "fallback", "overloadBudgetMs"].some(k => path === `components.quality.${k}`);
     const record = (path, left, right) => {
-      const measured = path==="components.smooth-motion.display" || timingFields.has(path) && (path === "state.fps" ||
+      const measured = landings(path, left, right) || metered(path) || path === "components.player.maxRenderJitterPixels" || path==="components.smooth-motion.display" || timingFields.has(path) && (path === "state.fps" ||
         (a.components?.quality?.window !== undefined && b.entities?.quality?.window !== undefined));
       (measured ? measurements : differences).push({ frame, path, v8: left, scriptw: right });
     };

@@ -15,6 +15,9 @@ async function play(
   const alphas: number[] = [];
   let computeTicks = 0;
   let draws = 0;
+  let preflights = 0;
+  let drawn = false;
+  let observed = false;
   const ctx = {
     beginDraw() {
       draws++;
@@ -55,10 +58,14 @@ async function play(
       if (restart) ctx.goto("play");
     },
     render() {
+      if (!alphas.length) observed = drawn;
       alphas.push(ctx.alpha);
     },
   });
   const game = {
+    warmCloth() {
+      preflights++;
+    },
     hasWarmupNodes: () => warmup,
     afterTick() {
       computeTicks++;
@@ -110,8 +117,11 @@ async function play(
     {},
     ...Object.values(host),
   );
-  await run(game, fixed ? 1 : 2, () => 1);
-  return { events, alphas, computeTicks, draws };
+  await run(game, fixed ? 1 : 2, () => {
+    drawn = true;
+    return 1;
+  });
+  return { events, alphas, computeTicks, draws, preflights, observed };
 }
 
 it("loads a redirect before settling physics and enters it after settle", async () => {
@@ -171,4 +181,13 @@ it("settles an entered redirect's physics while its compute warmup holds gamepla
   expect(events.filter((e) => e === "update play")).toHaveLength(1);
   expect(computeTicks).toBe(1);
   expect((await play(true, false, 5, false, true, true)).computeTicks).toBe(61);
+});
+
+it("runs native cloth warmup on entry and on a startup redirect without counting solver ticks", async () => {
+  expect((await play(false)).preflights).toBe(1);
+  expect((await play(true, true)).preflights).toBe(2);
+  expect((await play(true, true, 5, false, true, true)).preflights).toBe(2);
+});
+it("observes the current projected camera in the scene render hook", async () => {
+  expect((await play(false)).observed).toBe(true);
 });

@@ -13,6 +13,7 @@ interface IGame {
   physics: PhysicsPlugin;
   paused?: boolean;
   state?: { flush?(): void; getPublishedState(): object };
+  warmCloth?: () => void;
   hasWarmupNodes?: () => boolean;
   afterTick?: () => void;
   finishFrame?: () => void;
@@ -43,7 +44,12 @@ async function enterScene(
   if (active !== null && active === held.scene) {
     held.scene = null;
     active.frame = active.enter(ctx);
-    if (!ctx.next) ctx.sceneLoad.progress = 1;
+    if (!ctx.next) {
+      ctx.sceneLoad.progress = 1;
+      // Native computeAsync dispatches the kernels at transition and again at startup.
+      game.warmCloth?.();
+      game.warmCloth?.();
+    }
   }
   while (ctx.next !== "") {
     if (++transitions > game.scenes.length) throw new Error("TN_PLAYER_TRANSITION_CYCLE");
@@ -73,7 +79,11 @@ async function enterScene(
     // Game.#enterTransitionScene clears sceneEntered while compute pipelines warm.
     // The registered afterPhysics hooks run throughout this hold, including on a counted settle.
     held.warming = transitions > 1 && (game.hasWarmupNodes?.() ?? false);
-    if (!ctx.next) ctx.sceneLoad.progress = 1;
+    if (!ctx.next) {
+      ctx.sceneLoad.progress = 1;
+      if (current !== null || transitions > 1) game.warmCloth?.();
+      if (current === null) game.warmCloth?.();
+    }
   }
   if (active === null) throw new Error("TN_PLAYER_START");
   return active;
@@ -282,7 +292,6 @@ export async function runGame(
       }
     }
     ctx.alpha = clock || game.paused ? 1 : Math.max(0, Math.min(1 - Number.EPSILON, banked / dt));
-    active.render(ctx);
     if (frame > warmup) game.finishFrame?.();
     // As core's frame loop: ctx.beforeRender runs on every world draw, render-only warmup included.
     game.beforeRender?.();
@@ -290,6 +299,7 @@ export async function runGame(
     tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);
     let pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    active.render(ctx);
     const layer = ctx.canvasLayer;
     if (layer.opaque) {
       layer.scene.updateMatrixWorld();
