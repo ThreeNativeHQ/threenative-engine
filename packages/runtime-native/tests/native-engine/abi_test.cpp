@@ -3794,12 +3794,13 @@ void denoise_over_a_red_field_keeps_one_lane() {
     }
     // GTAO writes three's RedFormat + UnsignedByteType: R8Unorm.
     CHECK(contact && contact->redFormat && !contact->float32);
-    // The denoise of that field is (occlusion, 0, 0, 1) over it: fp32, one lane.
+    // The denoise of that field is (occlusion, 0, 0, 1) over it: fp32, one lane, reading ao directly with no copy pass.
+    CHECK(passes.size() == 3);
     CHECK(narrow && narrow->float32);
     CHECK(narrow && narrow->redFormat);
-    CHECK(narrow && narrow->reads.at("input") == filtered->post->inputs.at(0)->name);
-    // A denoise of a colour field (SSGI's gather) keeps its lanes.
-    CHECK(wide && wide->float32);
+    CHECK(narrow && narrow->reads.at("input") == ao->name);
+    // A denoise of a colour field (SSGI's gather) keeps its lanes in RGBA16Float (not RGBA32Float).
+    CHECK(wide && !wide->float32);
     CHECK(wide && !wide->redFormat);
 
     const auto hitShare = tn::abi::tslCall(
@@ -3817,7 +3818,7 @@ void denoise_over_a_red_field_keeps_one_lane() {
         });
         CHECK(pass != packedPasses.end());
         if (pass == packedPasses.end()) return;
-        CHECK(pass->float32 && !pass->redFormat);
+        CHECK(!pass->float32 && !pass->redFormat);
         const auto& wgsl = pass->package.variants.at(0).stages.at(1).wgsl.code;
         CHECK(wgsl.find("const packedSsgi = true") != std::string::npos);
         CHECK(wgsl.find(convertsHitShare ? "const aoFromHitShare = true" : "const aoFromHitShare = false") != std::string::npos);
@@ -5898,7 +5899,50 @@ void raycaster_flat_intersections_match_standard_without_handles() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
-TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
+void post_copy_unwrap_and_smaa_direct_input() {
+    namespace g = tn::engine::shader::graph;
+    using tn::abi::TslArg;
+    uint64_t serial = 0;
+    const auto depth = g::texture("depth", g::uv());
+    const auto normal = g::texture("normal", g::uv());
+    const auto ao = tn::abi::tslCall("ao", nullptr, {TslArg::of(depth), TslArg::of(normal), TslArg::other()}, serial);
+    CHECK(ao && ao->kind == g::Kind::PostEffect);
+    const auto converted = tn::abi::tslCall("convertToTexture", nullptr, {TslArg::of(ao)}, serial);
+    CHECK(converted && converted->kind == g::Kind::Texture && converted->name == ao->name);
+    const auto aoPasses = g::postPasses(converted);
+    CHECK(aoPasses.size() == 1 && aoPasses[0].output == ao->name);
+
+    const auto scene = g::texture("scene", g::uv());
+    const auto graded = tn::abi::tslCall("rtt", nullptr,
+        {TslArg::of(scene), TslArg::of(0.0), TslArg::of(0.0), TslArg::of(1006.0), TslArg::of(1006.0)}, serial);
+    CHECK(graded && graded->kind == g::Kind::RenderTexture);
+    const auto smaaDirect = tn::abi::tslCall("smaa", nullptr, {TslArg::of(graded)}, serial);
+    const auto directPasses = g::postPasses(smaaDirect);
+    // upstream rtt + edges + weights + blend (omits redundant _input pass)
+    CHECK(directPasses.size() == 4);
+    CHECK(std::none_of(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaDirect->name + "_input";
+    }));
+    const auto edges = std::find_if(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaDirect->name + "_edges";
+    });
+    const auto blend = std::find_if(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaDirect->name;
+    });
+    CHECK(edges != directPasses.end() && edges->reads.at("input") == graded->name);
+    CHECK(blend != directPasses.end() && blend->reads.at("input") == graded->name);
+
+    const auto tinted = g::mul(scene, g::vec3({g::float_(0.5), g::float_(0.5), g::float_(0.5)}));
+    const auto smaaExpr = tn::abi::tslCall("smaa", nullptr, {TslArg::of(tinted)}, serial);
+    const auto exprPasses = g::postPasses(smaaExpr);
+    // expression input still emits _input pass + edges + weights + blend
+    CHECK(exprPasses.size() == 4);
+    CHECK(std::any_of(exprPasses.begin(), exprPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaExpr->name + "_input";
+    }));
+}
+
+TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},

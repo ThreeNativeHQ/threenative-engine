@@ -47,9 +47,16 @@ std::string textureName(Node n) {
 bool denoiseOfOneField(const PostEffect& effect) {
     if (effect.kind != "DenoiseNode" || effect.inputs.empty()) return false;
     Node source = effect.inputs[0];
-    while (source && !source->args.empty() &&
-           (source->kind == Kind::RenderTexture || source->kind == Kind::Swizzle || source->kind == Kind::Convert))
-        source = source->args[0];
+    while (source) {
+        if (source->kind == Kind::Texture && !source->otherwise.empty()) {
+            source = source->otherwise[0];
+        } else if (!source->args.empty() &&
+                   (source->kind == Kind::RenderTexture || source->kind == Kind::Swizzle || source->kind == Kind::Convert)) {
+            source = source->args[0];
+        } else {
+            break;
+        }
+    }
     return source && source->kind == Kind::PostEffect && source->post && source->post->kind == "GTAONode";
 }
 
@@ -617,7 +624,8 @@ PostPass rawPass(const PostEffect& effect, std::string output, const char* body,
     pass.uniforms = effect.parameters;
     pass.temporal = effect.temporal;
     pass.redFormat = effect.kind == "GTAONode" || denoiseOfOneField(effect);
-    pass.float32 = effect.kind == "DenoiseNode";
+    // Keep 32-bit float only when redFormat avoids 8-bit quantization; 4-channel Denoise (SSGI) fits in RGBA16Float.
+    pass.float32 = pass.redFormat && effect.kind == "DenoiseNode";
     pass.stage = effect.stage;
     StageModule fragment{Stage::Fragment};
     std::string code;
@@ -887,31 +895,40 @@ std::vector<PostPass> postPasses(Node root, std::optional<ToneMapping> toneMappi
                 passes.push_back(std::move(resolve));
             }
         } else if (effect.kind == "SMAANode") {
-            const std::string input = effect.output + "_input", edges = effect.output + "_edges",
-                              weights = effect.output + "_weights";
-            const PostNode post{key(effect.inputs[0]), [&](Program& p, uint32_t, ExprId coordinate) {
-                                    tsl::Build scope(p);
-                                    return lower(effect.inputs[0], p, {{"uv", coordinate}, {"screenUV", coordinate}}, toneMapping, srgb, custom);
-                                }};
-            auto programs = buildOutput(std::nullopt, false, &post, false);
-            PostPass material;
-            material.output = input;
-            material.package.name = input;
-            for (const Program* p : {&programs.vertex, &programs.fragment})
-                for (const auto& d : p->diagnostics())
-                    material.package.errors.push_back(d.code + ": " + d.node + ": " + d.reason);
-            auto fragment = buildStage(programs.fragment);
-            for (const auto& binding : fragment.bindings)
-                if (binding.kind == BindingKind::Texture)
-                    material.reads[binding.name.substr(2)] = binding.name.substr(2);
-            material.uniforms = uniforms(effect.inputs[0]);
-            material.live = uniformNodes(effect.inputs[0]);
-            const auto customUniforms = uniforms(custom);
-            material.uniforms.insert(customUniforms.begin(), customUniforms.end());
-            const auto customLive = uniformNodes(custom);
-            material.live.insert(material.live.end(), customLive.begin(), customLive.end());
-            material.package.variants.push_back({0, {buildStage(programs.vertex), std::move(fragment)}});
-            passes.push_back(std::move(material));
+            const std::string edges = effect.output + "_edges", weights = effect.output + "_weights";
+            const Node& tex = effect.inputs[0];
+            const bool directTexture = !custom && tex && !tex->name.empty() && !tex->sampleBias && !tex->textureBinding &&
+                tex->bits != 1 &&
+                ((tex->kind == Kind::Texture && tex->args.size() == 1 && tex->args[0]->kind == Kind::Attribute &&
+                  tex->args[0]->name == "uv") ||
+                 (tex->kind == Kind::RenderTexture && tex->args.size() == 2 && tex->args[1]->kind == Kind::Attribute &&
+                  tex->args[1]->name == "uv"));
+            const std::string input = directTexture ? tex->name : effect.output + "_input";
+            if (!directTexture) {
+                const PostNode post{key(effect.inputs[0]), [&](Program& p, uint32_t, ExprId coordinate) {
+                                        tsl::Build scope(p);
+                                        return lower(effect.inputs[0], p, {{"uv", coordinate}, {"screenUV", coordinate}}, toneMapping, srgb, custom);
+                                    }};
+                auto programs = buildOutput(std::nullopt, false, &post, false);
+                PostPass material;
+                material.output = input;
+                material.package.name = input;
+                for (const Program* p : {&programs.vertex, &programs.fragment})
+                    for (const auto& d : p->diagnostics())
+                        material.package.errors.push_back(d.code + ": " + d.node + ": " + d.reason);
+                auto fragment = buildStage(programs.fragment);
+                for (const auto& binding : fragment.bindings)
+                    if (binding.kind == BindingKind::Texture)
+                        material.reads[binding.name.substr(2)] = binding.name.substr(2);
+                material.uniforms = uniforms(effect.inputs[0]);
+                material.live = uniformNodes(effect.inputs[0]);
+                const auto customUniforms = uniforms(custom);
+                material.uniforms.insert(customUniforms.begin(), customUniforms.end());
+                const auto customLive = uniformNodes(custom);
+                material.live.insert(material.live.end(), customLive.begin(), customLive.end());
+                material.package.variants.push_back({0, {buildStage(programs.vertex), std::move(fragment)}});
+                passes.push_back(std::move(material));
+            }
             passes.push_back(rawPass(effect, edges, kSmaaEdges, {{"input", input}}));
             auto weight =
                 rawPass(effect, weights, kSmaaWeights,

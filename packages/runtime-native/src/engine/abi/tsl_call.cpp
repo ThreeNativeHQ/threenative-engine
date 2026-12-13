@@ -97,13 +97,11 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
     const auto arg = [&](size_t i) { return input(args.at(i)); };
     const auto lhs = [&] { return method ? input(*receiver) : arg(0); };
     const auto rhs = [&] { return arg(method ? 0 : 1); };
-    // three's convertToTexture: a texture stays as it is; any other node renders to a texture of its own.
+    // three's convertToTexture: a texture stays as it is; a PostEffect that owns a named output texture renders to its
+    // own target already (except early TRAA writing "scene"), so retain its producer without drawing a full-res copy.
     const auto toTexture = [&](const g::Node& source) -> g::Node {
         if (source->kind == g::Kind::Texture || source->kind == g::Kind::RenderTexture) return source;
-        if (source->kind == g::Kind::PostEffect && source->post && source->post->kind == "TRAANode" &&
-            source->post->output != "scene") {
-            // A late resolve already owns a named texture; retain its producer without drawing a copy. An early resolve
-            // writes "scene", which a render target's material reads as the unresolved scene colour, so it keeps its copy.
+        if (source->kind == g::Kind::PostEffect && source->post && source->post->output != "scene") {
             auto texture = std::make_shared<g::NodeData>(*g::texture(source->name, g::uv()));
             texture->otherwise = {source};
             return texture;
@@ -474,7 +472,9 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         // velocity are always the scene's attachments.
         const auto beauty = arg(0);
         const bool sceneColour = beauty->kind == g::Kind::Texture && beauty->name == "scene";
-        if ((!sceneColour && beauty->kind != g::Kind::RenderTexture) ||
+        const bool postColour = beauty->kind == g::Kind::Texture && !beauty->otherwise.empty() &&
+                                beauty->otherwise[0]->kind == g::Kind::PostEffect;
+        if ((!sceneColour && !postColour && beauty->kind != g::Kind::RenderTexture) ||
             arg(1)->kind != g::Kind::Texture || arg(1)->name != "depth" ||
             arg(2)->kind != g::Kind::Texture || arg(2)->name != "velocity")
             throw std::runtime_error("TN_NATIVE_TRAA_INPUT: traa requires the scene color or a texture the graph drew, with the scene depth and velocity attachments");

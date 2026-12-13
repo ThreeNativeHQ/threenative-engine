@@ -815,7 +815,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 !virtualShadows_.empty() ? &casterRecords_.begin()->second : nullptr;
             for (const DrawItem& item : items) {
                 if (!item.mainPass || !item.receiveShadow) continue;
-                if (vsmRecord != nullptr && !item.instanceMatrices) {
+                if (vsmRecord != nullptr) {
                     const auto itemIndex = std::size_t(&item - items.data());
                     if (itemIndex < vsmRecord->size() && (*vsmRecord)[itemIndex].casts) {
                         const Box3& bounds = (*vsmRecord)[itemIndex].bounds;
@@ -1002,7 +1002,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             instanceSlots_.clear(); instanceTop_ = 0;
             // The cull's records follow the places they name: a started-over storage reuses those slots, so the
             // retained rows that point at them must re-record.
-            gpuCullSlotTop_ = 0; gpuCullPrevSlots_.clear(); shadowGpuCullSlots_.clear(); dropBundles();
+            gpuCullSlotTop_ = 0; gpuCullPrevSlotEnd_ = 0; shadowGpuCullSlots_.clear(); dropBundles();
         }
     }
     std::vector<const DrawItem*> mainItems(opaque.size());
@@ -1820,7 +1820,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // slot, sprite) masks them: its colour still draws, the targets keep the opaque values behind it.
         const shader::StageModule* mainFragment = &program.fragment;
         if (unifiedAux) {
-            for (std::size_t i = 0; i < auxTotal; ++i) target.moreColors[i] = WGPUTextureFormat_RGBA16Float;
+            size_t auxSlot = 0;
+            for (const uint8_t bit : {kAuxNormal, kAuxMaterial, kAuxAlbedo, kAuxEmissive, kAuxIndirect}) {
+                if (auxMask & bit)
+                    target.moreColors[auxSlot++] = bit == kAuxMaterial ? WGPUTextureFormat_RG8Unorm
+                                                                       : WGPUTextureFormat_RGBA16Float;
+            }
+            for (; auxSlot < auxTotal; ++auxSlot) target.moreColors[auxSlot] = WGPUTextureFormat_RGBA16Float;
             target.materialColorWrite = item.colorWrite;
             const bool custom = !mrtSlots.empty() && item.nodes &&
                 std::any_of(item.nodes->mrt.begin(), item.nodes->mrt.end(), [&](const shader::MrtOutput& slot) {
@@ -2082,6 +2088,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (!drawn->castShadow || drawn->instanceCount == 0 || !drawn->positions) continue;
             LampBounds& b = lampBounds[idx];
             b.ready = true;
+            if (drawn->gpuJoints && !drawn->morphGeometry && !drawn->positionNode &&
+                !drawn->nodes->shadowPositionNode()) {
+                Box3 bounds;
+                if (drawn->gpuJoints->rigWorldBox(drawn->gpuJointRig, planStamp, bounds)) {
+                    b.hasBox = true;
+                    b.box = bounds;
+                }
+                continue;
+            }
             if (!drawn->shadowObject || drawn->positionNode || drawn->nodes->shadowPositionNode() ||
                 drawn->morphGeometry || drawn->gpuJoints) {
                 continue;
@@ -2394,9 +2409,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (cullMoverPages) {
             moverBounds.resize(items.size());
             for (const DrawItem* drawn : moverCasters) {
-                if (drawn->gpuJoints || drawn->morphGeometry || drawn->indirect || drawn->instanceMatrices) continue;
+                if (drawn->morphGeometry || drawn->indirect) continue;
                 Box3 box;
-                if (drawn->skinnedRig && drawn->boneMatrices) {
+                if (drawn->gpuJoints) {
+                    if (drawn->nodes->vertexNode || displaced(drawn) ||
+                        !drawn->gpuJoints->rigWorldBox(drawn->gpuJointRig, planStamp, box))
+                        continue;
+                } else if (drawn->instanceMatrices) {
+                    continue;
+                } else if (drawn->skinnedRig && drawn->boneMatrices) {
                     if (drawn->nodes->vertexNode || displaced(drawn) ||
                         !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
                         continue;
@@ -3601,7 +3622,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             idEnd = std::max(idEnd, desc.meta[2] + desc.meta[1]);
             slotEnd = std::max(slotEnd, desc.meta[3] + 1);
         }
-        for (uint32_t prev : gpuCullPrevSlots_) slotEnd = std::max(slotEnd, prev + 1);
+        slotEnd = std::max(slotEnd, gpuCullPrevSlotEnd_);
         slotEnd = std::max(slotEnd, gpuCullSlotNext);
         const uint64_t idsBytes = uint64_t{idEnd} * 4;
         if (idsBytes > ids.capacity) {
@@ -3630,20 +3651,25 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             gpuCullDescs_ = gpu_.createBuffer(gpuCullDescsCap_, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         }
         gpu_.writeBuffer(gpuCullDescs_, 0, job.gpuCullDraws.data(), job.gpuCullDraws.size() * sizeof(GpuCullDrawDesc));
-        std::vector<uint32_t> activeSlots;
-        activeSlots.reserve(job.gpuCullDraws.size());
+        uint32_t writeSlotEnd = gpuCullPrevSlotEnd_;
+        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k)
+            writeSlotEnd = std::max(writeSlotEnd, job.gpuCullDraws[k].meta[3] + 1);
+        gpuCullArgsStage_.assign(std::size_t(writeSlotEnd) * 5, 0);
+        uint32_t nextSlotEnd = 0;
         for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
+            const uint32_t slot = job.gpuCullDraws[k].meta[3];
+            nextSlotEnd = std::max(nextSlotEnd, slot + 1);
             const auto [first, count] = job.gpuCullDrawRanges[k];
-            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
-            activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
+            uint32_t* dst = gpuCullArgsStage_.data() + std::size_t(slot) * 5;
+            dst[0] = count;
+            dst[1] = 0;
+            dst[2] = first;
+            dst[3] = 0;
+            dst[4] = 0;
         }
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            if (std::find(activeSlots.begin(), activeSlots.end(), prev) != activeSlots.end()) continue;
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_ = std::move(activeSlots);
+        if (writeSlotEnd > 0)
+            gpu_.writeBuffer(gpuCullArgs_, 0, gpuCullArgsStage_.data(), uint64_t(writeSlotEnd) * 20);
+        gpuCullPrevSlotEnd_ = nextSlotEnd;
         gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), job.gpuCullFrustum.size() * sizeof(float));
         const WGPUBuffer argsBuf = gpu_.buffer(gpuCullArgs_);
         for (std::size_t k = 0; k < gpuCullPlanDraws.size(); ++k) {
@@ -3658,12 +3684,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 draw.gpuIndirectOffset = uint64_t(draw.gpuCullArgsSlot) * 20;
             }
         }
-    } else if (!compilation && !gpuCullPrevSlots_.empty()) {
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_.clear();
+    } else if (!compilation && gpuCullPrevSlotEnd_ > 0) {
+        gpuCullArgsStage_.assign(std::size_t(gpuCullPrevSlotEnd_) * 5, 0);
+        gpu_.writeBuffer(gpuCullArgs_, 0, gpuCullArgsStage_.data(), uint64_t(gpuCullPrevSlotEnd_) * 20);
+        gpuCullPrevSlotEnd_ = 0;
     }
     // PRD-775 Phase 3: each virtual light's GPU page manager maps this frame's virtual pages before the shadow
     // passes. It is the only writer of the table's page entries; the renderer's storage upload skips that range.
@@ -4091,8 +4115,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             const auto auxTarget = [&] {
                 PipelineTarget target{WGPUTextureFormat_RGBA16Float, WGPUTextureFormat_Depth32Float,
                     item.side == 2 ? WGPUCullMode_None : item.side == 1 ? WGPUCullMode_Front : WGPUCullMode_Back};
-                // The first output takes location 0 (the first attachment); the rest are this pipeline's further targets.
-                for (std::size_t i = 0; i + 1 < namedTargets + mrtSlots.size(); ++i) target.moreColors[i] = WGPUTextureFormat_RGBA16Float;
+                size_t auxSlot = 0;
+                const auto pushAuxFormat = [&](WGPUTextureFormat fmt) {
+                    if (auxSlot == 0) target.color = fmt;
+                    else target.moreColors[auxSlot - 1] = fmt;
+                    ++auxSlot;
+                };
+                for (const uint8_t bit : {kAuxNormal, kAuxMaterial, kAuxAlbedo, kAuxEmissive, kAuxIndirect})
+                    if (auxMask & bit)
+                        pushAuxFormat(bit == kAuxMaterial ? WGPUTextureFormat_RG8Unorm : WGPUTextureFormat_RGBA16Float);
+                for (std::size_t slot = 0; slot < mrtSlots.size(); ++slot) pushAuxFormat(WGPUTextureFormat_RGBA16Float);
                 target.layout = draw.program->pipelineLayout; target.depthWrite = false;
                 target.colorWrite = item.colorWrite;
                 target.materialColorWrite = item.colorWrite;
@@ -4163,20 +4195,22 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             job.auxPlan.push_back(aux);
         }
         if (compilation) return;
-        const auto target = [&](bool read, WGPUTexture& texture, WGPUTextureView& view, std::initializer_list<const char*> inputs) {
+        const auto target = [&](bool read, WGPUTexture& texture, WGPUTextureView& view,
+                                std::initializer_list<const char*> inputs,
+                                WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
             if (!read) return;
             if (!texture) {
                 WGPUTextureDescriptor desc = {};
                 desc.dimension = WGPUTextureDimension_2D; desc.size = {inputWidth_, inputHeight_, 1};
-                desc.format = WGPUTextureFormat_RGBA16Float; desc.mipLevelCount = 1; desc.sampleCount = 1;
+                desc.format = format; desc.mipLevelCount = 1; desc.sampleCount = 1;
                 desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc;
                 texture = wgpuDeviceCreateTexture(device_, &desc);
-                view = view2d(texture, WGPUTextureFormat_RGBA16Float);
+                view = view2d(texture, format);
             }
             for (const char* input : inputs) postEffects_->input(input, view);
         };
         target(normalPass, normalTexture_, normalView_, {"normal"});
-        target(materialPass, materialTexture_, materialView_, {"metalness", "roughness"});
+        target(materialPass, materialTexture_, materialView_, {"metalness", "roughness"}, WGPUTextureFormat_RG8Unorm);
         target(albedoPass, albedoTexture_, albedoView_, {"albedo"});
         target(emissivePass, emissiveTexture_, emissiveView_, {"emissive"});
         target(indirectPass, indirectTexture_, indirectView_, {"indirectDiffuse"});
@@ -4999,7 +5033,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // A bundle references buffers and offsets, not their contents. Matrix, colour, camera and
     // light writes therefore leave it valid; changed draw order, resources or counts rebuild it.
     // The aux and velocity passes replay their draws the same way, each from its own key.
-    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key, std::vector<uint32_t>* rows = nullptr) {
+    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key,
+                                 std::vector<uint32_t>* rows = nullptr, bool syncStores = true) {
         key.clear();
         if (rows) rows->clear();
         for (const Planned& p : draws) {
@@ -5012,25 +5047,30 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 reinterpret_cast<uintptr_t>(p.program->usesViewGroup ? (p.shadowViewSlice ? shadowViewGroup_ : viewGroup_) : nullptr),
                 p.viewOffset, std::bit_cast<uint64_t>(item.drawRange.start), std::bit_cast<uint64_t>(item.drawRange.count)});
             const auto appendStore = [&](BufferStore* store) {
-                const Handle handle = store ? geometry_->cache.sync(*store,
-                    store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) : Handle{};
+                const Handle handle = store
+                    ? (syncStores ? geometry_->cache.sync(*store,
+                                                         store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex)
+                                  : geometry_->cache.syncIfMissing(*store,
+                                                         store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex))
+                    : Handle{};
                 key.insert(key.end(), {handle.type, handle.context, handle.index, handle.generation,
                     store ? store->byteLength() : 0, store ? static_cast<uintptr_t>(store->scalar()) : 0});
             };
             appendStore(item.indices);
             for (const auto& attribute : p.program->vertex.attributes) appendStore(vertexSourceOf(item, attribute));
             if (item.indirect) {
-                const Handle handle = geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
+                const Handle handle = syncStores
+                    ? geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect)
+                    : geometry_->cache.syncIfMissing(*item.indirect, WGPUBufferUsage_Indirect);
                 key.insert(key.end(), {handle.type, handle.context, handle.index, handle.generation, item.indirectOffset});
             }
             // PRD-914 Phase 3: a GPU-culled draw records the cull's own record; a new buffer or offset is a new row.
             if (p.gpuIndirect) key.insert(key.end(), {reinterpret_cast<uintptr_t>(p.gpuIndirect), p.gpuIndirectOffset});
         }
     };
-    bundleKeyOf(plan, job.bundleKey, &job.bundleRows);
-    std::vector<uint32_t> auxKeyRows, velocityKeyRows;
-    bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows);
-    bundleKeyOf(velocityPlan, job.velocityKey, &velocityKeyRows);
+    bundleKeyOf(plan, job.bundleKey, &job.bundleRows, true);
+    bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows_, false);
+    bundleKeyOf(velocityPlan, job.velocityKey, &velocityKeyRows_, false);
     job.velocityKey.push_back(0);  // a trailing word, as the main (split) and aux (mask and slots) keys have
     job.shadowKeys.resize(features().stablePasses ? shadowPasses.size() : 0);
     for (std::size_t k = 0; k < job.shadowKeys.size(); ++k) bundleKeyOf(shadowPasses[k].draws, job.shadowKeys[k]);
@@ -5347,8 +5387,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             out.tail = tail;
             out.tailKey = std::move(tailKey);
         };
-        retainTail(*auxRows_, job.auxPlan, job.auxKey, auxKeyRows, auxKeyTail, job.auxRows);
-        retainTail(*velocityRows_, velocityPlan, job.velocityKey, velocityKeyRows, 1, job.velocityRows);
+        retainTail(*auxRows_, job.auxPlan, job.auxKey, auxKeyRows_, auxKeyTail, job.auxRows);
+        retainTail(*velocityRows_, velocityPlan, job.velocityKey, velocityKeyRows_, 1, job.velocityRows);
     } else if (features().stableRows) {
         for (auto* rows : {&mainRows_, &auxRows_, &velocityRows_})
             if (*rows) (*rows)->clear();  // the next record may release what they hold

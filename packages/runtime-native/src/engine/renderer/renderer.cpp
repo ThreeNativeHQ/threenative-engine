@@ -1,7 +1,16 @@
 // The renderer: construction, child renderers, GPU joints, draw order, render() and the frame's encode. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/shadows/lamp_resolution.h"
 
 namespace tn::engine {
+
+namespace {
+bool hasVertexMaterialNodes(const Material& material) {
+    return material.rawNodeMaterial || material.positionNode != nullptr ||
+           material.nodes.positionNode != nullptr || material.nodes.vertexNode != nullptr ||
+           material.nodes.shadowPositionNode() != nullptr;
+}
+}  // namespace
 
 const std::pair<Box3, double>& DrawCache::virtualShadowBounds(const DrawItem& item, uint64_t planStamp) {
     // A positionNode displaces on the GPU only: this box is the bind pose either way, so it caches like a rigid
@@ -26,6 +35,16 @@ const std::pair<Box3, double>& DrawCache::virtualShadowBounds(const DrawItem& it
     ++shadowBoundsBuilds;
     shadowInstanceBoxes.clear();
     Box3 bounds;
+    if (item.gpuJoints && !item.morphGeometry && !item.positionNode && !item.nodes->shadowPositionNode() &&
+        item.gpuJoints->rigWorldBox(item.gpuJointRig, planStamp, bounds)) {
+        localShadowBox = bounds;
+        const double diameter = bounds.min.distanceTo(bounds.max);
+        shadowBounds = {bounds, diameter};
+        shadowBoundsKey = std::nullopt;
+        shadowPositionsOwner = item.positions->weak_from_this();
+        shadowInstancesOwner = instances ? instances->weak_from_this() : std::weak_ptr<const BufferStore>{};
+        return shadowBounds;
+    }
     // A rig's box comes from its bones (O(bones)); skinning each vertex on the CPU here cost the
     // stress lab's 120-rig crowd about 760 ms a frame.
     const auto* rig = item.boneMatrices && !item.morphGeometry && item.shadowObject && item.shadowObject->type() == "SkinnedMesh"
@@ -321,17 +340,78 @@ bool GpuJointScene::current() const {
             return false;
         }
         if (!rig->matrixAutoUpdate || !rig->matrixWorldAutoUpdate || !rig->material ||
-            rig->material->transparent || rig->material->nodeMaterial || rig->material->positionNode ||
+            rig->material->transparent || hasVertexMaterialNodes(*rig->material) ||
             !rig->geometry->morphPositions.empty()) { return false; }
-        for (const auto* node : rig->material->nodes.pointers()) if (node) {
-            return false;
-        }
         for (auto* ancestor = static_cast<Object3D*>(rig.get()); ancestor; ancestor = ancestor->parent) {
             ++Object3D::gpuValidationVisits_;
             if (!gpuJointAncestorEligible(*ancestor, *rig)) {
                 return false;
             }
         }
+    }
+    return true;
+}
+
+bool GpuJointScene::rigWorldBox(uint32_t rigIndex, uint64_t planStamp, Box3& out) const {
+    if (rigIndex >= rigs.size()) return false;
+    const Rig& saved = rigs[rigIndex];
+    if (planStamp != 0 && saved.cachedBoxStamp == planStamp) {
+        out = saved.cachedWorldBox;
+        return !out.isEmpty();
+    }
+    const auto mesh = saved.mesh.lock();
+    const auto placement = saved.placement.lock();
+    if (!mesh || !placement || !locals) return false;
+    const auto* reaches = mesh->bindBoneReach();
+    if (!reaches) return false;
+    const auto& topo = topology[rigIndex];
+    if (reaches->size() != topo.count || topo.inputBase + topo.count > parents.size() ||
+        (topo.inputBase + topo.count) * 12 > locals->size())
+        return false;
+    std::array<double, 256> distBuf{}, scaleBuf{};
+    std::vector<double> distHeap, scaleHeap;
+    double* dist = distBuf.data();
+    double* maxScale = scaleBuf.data();
+    if (topo.count > distBuf.size()) {
+        distHeap.assign(topo.count, 0.0);
+        scaleHeap.assign(topo.count, 1.0);
+        dist = distHeap.data();
+        maxScale = scaleHeap.data();
+    }
+    Vector3 rootLocal;
+    bool hasRoot = false;
+    double radius = 0.0;
+    for (uint32_t k = 0; k < topo.count; ++k) {
+        const float* p = locals->data() + std::size_t(topo.inputBase + k) * 12;
+        const double tx = p[0], ty = p[1], tz = p[2];
+        const double sx = std::abs(double(p[8])), sy = std::abs(double(p[9])), sz = std::abs(double(p[10]));
+        const double s = std::max({sx, sy, sz});
+        const uint32_t parent = parents[topo.inputBase + k];
+        if (parent == UINT32_MAX) {
+            rootLocal.set(tx, ty, tz);
+            hasRoot = true;
+            dist[k] = 0.0;
+            maxScale[k] = s;
+        } else {
+            if (parent >= k) return false;
+            const double tLen = std::sqrt(tx * tx + ty * ty + tz * tz);
+            dist[k] = dist[parent] + maxScale[parent] * tLen;
+            maxScale[k] = maxScale[parent] * s;
+        }
+        const double r = (*reaches)[k];
+        if (r >= 0.0) radius = std::max(radius, dist[k] + r * maxScale[k]);
+    }
+    if (!hasRoot || !std::isfinite(radius + rootLocal.x + rootLocal.y + rootLocal.z)) return false;
+    const double magnitude = std::max({std::abs(rootLocal.x), std::abs(rootLocal.y), std::abs(rootLocal.z)}) + radius;
+    radius += magnitude * 1e-3;
+    Box3 localBox;
+    localBox.min.set(rootLocal.x - radius, rootLocal.y - radius, rootLocal.z - radius);
+    localBox.max.set(rootLocal.x + radius, rootLocal.y + radius, rootLocal.z + radius);
+    out = shadows::affineTransformBox(localBox, placement->matrixWorld);
+    if (!std::isfinite(out.min.x + out.min.y + out.min.z + out.max.x + out.max.y + out.max.z)) return false;
+    if (planStamp != 0) {
+        saved.cachedBoxStamp = planStamp;
+        saved.cachedWorldBox = out;
     }
     return true;
 }
@@ -384,10 +464,9 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
         if (!skeleton || skeleton->bones.empty() || skeleton->bones.size() != skeleton->boneInverses.size() ||
             rig->weak_from_this().expired() || rig->gpuBindExposed || !rig->attached || !rig->geometry ||
             !rig->geometry->morphPositions.empty() || !rig->material || rig->material->transparent ||
-            rig->material->nodeMaterial || rig->material->positionNode || rig->onBeforeRender ||
+            hasVertexMaterialNodes(*rig->material) || rig->onBeforeRender ||
             skeletons[skeleton] != 1) continue;
         bool eligible = true;
-        for (const auto* node : rig->material->nodes.pointers()) if (node) eligible = false;
         for (auto* ancestor = static_cast<Object3D*>(rig); eligible && ancestor; ancestor = ancestor->parent) {
             ++Object3D::gpuMaintenanceVisits_;
             if (!gpuJointAncestorEligible(*ancestor, *rig)) {
@@ -495,7 +574,7 @@ Renderer::~Renderer() {
     if (gpuCullPipeline_) wgpuComputePipelineRelease(gpuCullPipeline_);
     if (gpuCullLayout_) wgpuBindGroupLayoutRelease(gpuCullLayout_);
     gpuCullGroups_.clear();
-    gpuCullPrevSlots_.clear();
+    gpuCullPrevSlotEnd_ = 0;
     shadowGpuCullSlots_.clear();
     gpuCullSlotTop_ = 0;
     if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
@@ -1306,7 +1385,8 @@ void Renderer::encodeFrame(FrameJob& job) {
     mainColors[0] = color;
     mainFormats[0] = sceneFormat_;
     if (job.unifiedAux) {
-        const auto appendMainAux = [&](WGPUTextureView view, WGPUColor clear) {
+        const auto appendMainAux = [&](WGPUTextureView view, WGPUColor clear,
+                                       WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
             if (mainColorCount >= mainColors.size() || !view) return;
             WGPURenderPassColorAttachment& att = mainColors[mainColorCount];
             att = {};
@@ -1317,10 +1397,11 @@ void Renderer::encodeFrame(FrameJob& job) {
 #if defined(MYSTRAL_WEBGPU_DAWN)
             att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #endif
-            mainFormats[mainColorCount++] = WGPUTextureFormat_RGBA16Float;
+            mainFormats[mainColorCount++] = format;
         };
         if (job.unifiedAuxMask & kAuxNormal) appendMainAux(normalView_, {0, 0, 0, 0});
-        if (job.unifiedAuxMask & kAuxMaterial) appendMainAux(materialView_, {0, 1, 0, 1});
+        if (job.unifiedAuxMask & kAuxMaterial)
+            appendMainAux(materialView_, {0, 1, 0, 1}, WGPUTextureFormat_RG8Unorm);
         if (job.unifiedAuxMask & kAuxAlbedo) appendMainAux(albedoView_, {0, 0, 0, 0});
         if (job.unifiedAuxMask & kAuxEmissive) appendMainAux(emissiveView_, {0, 0, 0, 0});
         if (job.unifiedAuxMask & kAuxIndirect) appendMainAux(indirectView_, {0, 0, 0, 0});
@@ -1605,7 +1686,8 @@ void Renderer::encodeFrame(FrameJob& job) {
         std::array<WGPURenderPassColorAttachment, 8> targets{};
         std::array<WGPUTextureFormat, 8> formats{};
         size_t count = 0;
-        const auto attachView = [&](WGPUTextureView view, WGPUColor clear) {
+        const auto attachView = [&](WGPUTextureView view, WGPUColor clear,
+                                    WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
             if (count >= targets.size() || view == nullptr) return;
             WGPURenderPassColorAttachment& target = targets[count];
             target.view = view; target.loadOp = WGPULoadOp_Clear; target.storeOp = WGPUStoreOp_Store;
@@ -1613,14 +1695,15 @@ void Renderer::encodeFrame(FrameJob& job) {
 #if defined(MYSTRAL_WEBGPU_DAWN)
             target.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #endif
-            formats[count++] = WGPUTextureFormat_RGBA16Float;
+            formats[count++] = format;
         };
-        const auto attach = [&](uint8_t bit, WGPUTextureView view, WGPUColor clear) {
+        const auto attach = [&](uint8_t bit, WGPUTextureView view, WGPUColor clear,
+                                WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
             if (!(job.auxMask & bit)) return;
-            attachView(view, clear);
+            attachView(view, clear, format);
         };
         attach(kAuxNormal, normalView_, {0, 0, 0, 0});
-        attach(kAuxMaterial, materialView_, {0, 1, 0, 1});  // no surface: metalness 0, roughness 1
+        attach(kAuxMaterial, materialView_, {0, 1, 0, 1}, WGPUTextureFormat_RG8Unorm);  // no surface: metalness 0, roughness 1
         attach(kAuxAlbedo, albedoView_, {0, 0, 0, 0});
         attach(kAuxEmissive, emissiveView_, {0, 0, 0, 0});
         attach(kAuxIndirect, indirectView_, {0, 0, 0, 0});

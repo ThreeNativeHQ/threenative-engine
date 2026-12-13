@@ -52,6 +52,8 @@ struct GpuJointScene {
         Matrix bind{};
         uint32_t outputBase = 0;
         std::shared_ptr<BufferStore> instances;
+        mutable uint64_t cachedBoxStamp = 0;
+        mutable Box3 cachedWorldBox{};
     };
     uint64_t hierarchy = 0;
     std::shared_ptr<bool> valid = std::make_shared<bool>(true);
@@ -65,6 +67,7 @@ struct GpuJointScene {
     std::unordered_map<const SkinnedMesh*, uint32_t> byMesh;
     void revoke();
     bool current() const;
+    bool rigWorldBox(uint32_t rigIndex, uint64_t planStamp, Box3& out) const;
 };
 class TraaPass;
 class PostEffects;
@@ -1876,7 +1879,9 @@ private:
     /** The next persistent indirect record for a GPU-culled draw, given with its instance place; and the records the
      *  last plan wrote, so the ones a draw left clear their instance count instead of drawing stale survivors. */
     uint32_t gpuCullSlotTop_ = 0;
-    std::vector<uint32_t> gpuCullPrevSlots_;
+    uint32_t gpuCullPrevSlotEnd_ = 0;
+    std::vector<uint32_t> gpuCullArgsStage_;
+    std::vector<uint32_t> auxKeyRows_, velocityKeyRows_;
     struct GpuCullShadowSlot {
         uint64_t passKey = 0;
         uint64_t drawKey = 0;
