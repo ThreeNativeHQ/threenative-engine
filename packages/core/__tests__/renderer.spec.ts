@@ -1287,6 +1287,36 @@ describe("createRenderer", () => {
     }
   });
 
+  it("names the browser's own reason when it refuses every WebGL2 context", async () => {
+    // Chrome 151 with the GPU disabled: the creation error fires inside getContext, which returns null.
+    const status =
+      "Could not create a WebGL context, VENDOR = 0xffff, DEVICE = 0xffff, GL_VENDOR = Disabled, GL_RENDERER = Disabled";
+    const refusing = (): HTMLCanvasElement => {
+      const canvas = testCanvas();
+      return Object.assign(canvas, {
+        getContext: () => {
+          canvas.dispatchEvent(
+            Object.assign(new Event("webglcontextcreationerror"), { statusMessage: status }),
+          );
+          return null;
+        },
+      });
+    };
+    const fresh = refusing();
+    const canvas = Object.assign(refusing(), { setAttribute: vi.fn(), cloneNode: () => fresh });
+    vi.stubGlobal("navigator", { gpu: { requestAdapter: async () => null } });
+    try {
+      await expect(createRenderer({ canvas })).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringMatching(
+          /graphics acceleration.* WebGL2 failed: WebGL2 context unavailable\. The browser said: Could not create a WebGL context, .*GL_VENDOR = Disabled.* WebGPU failed: /,
+        ),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("settles failed async teardown before trying WebGL2 without canvas antialiasing", async () => {
     const requests: boolean[] = [];
     const canvas = Object.assign(testCanvas(), {

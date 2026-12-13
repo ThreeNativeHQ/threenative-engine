@@ -2356,8 +2356,21 @@ async function openRenderer(
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
   // Three's implicit fallback and the outer retry share a canvas until we replace it.
   let refusedCanvas: HTMLCanvasElement | undefined;
+  // Why the browser refused, as it said it: Chrome names a disabled GPU or a blocked page only here.
+  let webglRefusal: string | undefined;
+  const noteRefusal = (event: Event): void => {
+    webglRefusal = (event as WebGLContextEvent).statusMessage || webglRefusal;
+  };
   const webglContext = (): WebGL2RenderingContext | null | undefined => {
     if (canvas === refusedCanvas) return null;
+    canvas.addEventListener?.("webglcontextcreationerror", noteRefusal);
+    try {
+      return requestWebglContext();
+    } finally {
+      canvas.removeEventListener?.("webglcontextcreationerror", noteRefusal);
+    }
+  };
+  const requestWebglContext = (): WebGL2RenderingContext | null | undefined => {
     const { antialias } = rendererParameters;
     let context = canvas.getContext?.("webgl2", { alpha: true, antialias });
     if (context === null && antialias) {
@@ -2385,7 +2398,9 @@ async function openRenderer(
         if (freshContext != null) return freshContext;
       }
     }
-    throw new Error("WebGL2 context unavailable.");
+    throw new Error(
+      `WebGL2 context unavailable.${webglRefusal === undefined ? "" : ` The browser said: ${webglRefusal}`}`,
+    );
   };
   for (let attempt = 0; webgpu && renderer === undefined && attempt < 2; attempt += 1) {
     if (attempt === 1) {
@@ -2570,10 +2585,14 @@ async function openRenderer(
         reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true);
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
-        : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
+        : webglRefusal?.includes("= Disabled")
+          ? "The browser has turned graphics acceleration off for this device, so neither WebGPU nor WebGL can start. Turn graphics acceleration on in the browser settings, update the graphics driver, and restart the browser."
+          : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
+      const webglFailure =
+        webglUnavailable || !(error instanceof Error) ? "" : ` WebGL2 failed: ${error.message}`;
       throw Object.assign(
         new Error(
-          `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
+          `TN_NO_RENDERER: ${guidance}${webglFailure}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
           { cause: error },
         ),
         { code: "TN_NO_RENDERER" as const },
