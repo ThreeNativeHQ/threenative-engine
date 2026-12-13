@@ -306,13 +306,18 @@ class Game {
   }
   finishFrame(): void {
     this.ctx?.renderer.syncShadows();
+    if (this.probe && !this.checkpointEvents)
+      for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
+  }
+  // Core publishes after the world pass, so state written by ctx.beforeRender and Scene.render is
+  // in this frame's snapshot (game-frame-loop.ts:754-757). Publishing in finishFrame, in front of
+  // the draw, put every such write one frame late.
+  flushState(): void {
     const now = this.ctx?.frameTime ?? 0;
     if (now - this.lastFlush >= (this.config.stateFlushMs ?? 0)) {
       this.state.flush();
       this.lastFlush = now;
     }
-    if (this.probe && !this.checkpointEvents)
-      for (const e of this.probe.events()) console.log(`event ${e.entity} ${e.name}`);
   }
   beforeRender(): void {
     this.processOcean("render");

@@ -7,6 +7,7 @@ export function rigSource(source) {
     names.map((name) => nodes.find((s) => named(s) === name).getText()).join("\n");
   const helpers = select(animation, [
     "IAnimationPlayOptions",
+    "IAnimationUpdateRateReport",
     "AnimationMode",
     "IStrideReport",
     "IClipStride",
@@ -138,13 +139,16 @@ export function rigSource(source) {
  }
  export class AnimationPlayer {
  readonly #staggerOffset=rates.length;
+ #updateRate:"auto"|number="auto";
+ #evaluated=false;
  readonly #tickResult = new Float64Array(3);
  readonly #tickBytes = new Uint8Array(this.#tickResult.buffer);
  readonly root:Object3D;
  readonly mixer:AnimationMixer;
  ${members}
- constructor(options:{root:Object3D;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean}) {
+ constructor(options:{root:Object3D;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean;updateRate?:"auto"|number}) {
   this.root=options.root;
+  this.updateRate=options.updateRate??"auto";
   rates.push(1);
   observed.push(0);
   this.root.__trackAnimationRate(this.#staggerOffset);
@@ -160,6 +164,26 @@ export function rigSource(source) {
    const clip=this.clip(name);
    if(!name||!clip.tracks.some(track=>this.root.getObjectByName(track.name.split(".")[0])!=null)) throw new Error("Unbound animation clip "+name);
   }
+ }
+ // Core's #effectiveUpdateRate: an explicit updateRate replaces the measured band, and an event
+ // (a one-shot, a fade, a blend still ramping) stays on the gameplay tick.
+ #rateOf():number {
+  if(this.mixer.timeScale!==1)return 1;
+  if(this.#mode==="once"||this.#fadeOut.length>0||this.#blendElapsed<this.#blendDuration)return 1;
+  if(this.#updateRate!=="auto")return this.#updateRate;
+  const frame=observed[this.#staggerOffset]!;
+  const rate=frame===0?1:frame===animationFrame?rates[this.#staggerOffset]!:8;
+  return rate===2&&this.#strideSynced&&this.#strideGroundSpeed>=STRIDE_SPEED_FLOOR?1:rate;
+ }
+ get updateRate():"auto"|number{return this.#updateRate;}
+ set updateRate(value:"auto"|number){
+  if(value!=="auto"&&(!Number.isSafeInteger(value)||value<1))
+   throw new Error("AnimationPlayer.updateRate requires 'auto' or a positive safe integer.");
+  this.#updateRate=value;
+ }
+ get updateRateReport():IAnimationUpdateRateReport {
+  const rate=this.#rateOf();
+  return {rate,overridden:this.#updateRate!=="auto",evaluated:this.#evaluated,boneRate:rate};
  }
  #handBackToEngine():void {
   if(!this.#engineBank)return;
@@ -183,10 +207,9 @@ export function rigSource(source) {
       const sync=this.#strideSync ?? !this.#cameraCarried;
       // Core queues steady loops through scene update. Gameplay may inspect the previous pose
       // until a player getter requests settlement or the loop reaches the physics phase.
-      const frame=observed[this.#staggerOffset]!;
-      const rate=frame===0?1:frame===animationFrame?rates[this.#staggerOffset]!:8;
-      const step=force || (rate===2 && this.#strideSynced && this.#strideGroundSpeed>=STRIDE_SPEED_FLOOR) ||
-        (this.#updateFrame + this.#staggerOffset)%rate===0 || this.#skippedFrames>=rate;
+      const rate=this.#rateOf();
+      const step=force || (this.#updateFrame + this.#staggerOffset)%rate===0 || this.#skippedFrames>=rate;
+      this.#evaluated=step;
       this.#batchQueued=true;
       pendingTicks.push(()=>{
       this.#batchQueued=false;
@@ -209,6 +232,7 @@ export function rigSource(source) {
   }
   this.#handBackToEngine();
   this.#skippedFrames=0;
+  this.#evaluated=true;
   this.#batchReset = true;
   const before=this.mixer.time;
   this.mixer.update(dt);
@@ -219,14 +243,50 @@ export function rigSource(source) {
   this.#advanceBlend(dt);
   this.#syncStride(dt);
  }
- dispose():void{this.#settle();this.root.__trackAnimationRate(-1);this.mixer.stopAllAction();this.mixer.uncacheRoot(this.root);}
+ stop():void{
+  this.#settle();
+  this.#engineBank=false;
+  this.#jsGapDt=0;
+  this.#skippedFrames=0;
+  this.#evaluated=false;
+  this.mixer.stopAllAction();
+  this.#current=undefined;
+  this.#mode="loop";
+  this.#finished=false;
+  this.#advancedFrames=0;
+  this.#fadeOut=[];
+  this.#blendTargets=undefined;
+  this.#blendDuration=0;
+  this.#blendElapsed=0;
+  this.#blendStarts.clear();
+  this.#resetStride();
+ }
+ #resetStride():void{
+  this.#hasLastRootPosition=false;
+  this.#jsGapDt=0;
+  this.#batchReset=true;
+  this.#engineBank=false;
+  this.#strideGroundSpeed=0;
+  this.#strideRate=1;
+  this.#strideSynced=false;
+  this.#strideOverridden=false;
+  this.#strideInPlace=false;
+ }
+ dispose():void{
+  this.stop();
+  this.root.__trackAnimationRate(-1);
+  this.mixer.uncacheRoot(this.root);
+  this.#actions.clear();
+  this.#clips.clear();
+  this.#clipGroundSpeed.clear();
+ }
  }
  ${source("skeletal-mesh").find(s=>s.name?.text==="mapSizeToClone").getText()}
  export class SkeletalMesh3D extends AnimationPlayer {
- constructor(options:{source:Object3D;size?:INormaliseToMetresOptions;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean}) {
+ constructor(options:{source:Object3D;size?:INormaliseToMetresOptions;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean;updateRate?:"auto"|number}) {
   const root=new SkeletonUtils().clone(options.source);
   root.readModelChildren();
-  super({root,clips:options.clips,requiredClips:options.requiredClips,strideRoot:options.strideRoot,strideSync:options.strideSync});
+  super({root,clips:options.clips,requiredClips:options.requiredClips,strideRoot:options.strideRoot,strideSync:options.strideSync,updateRate:options.updateRate});
   if(options.size!==undefined)normaliseToMetres(root,mapSizeToClone(options.source,root,options.size));
  }
  }

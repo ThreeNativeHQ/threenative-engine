@@ -10,8 +10,11 @@ async function play(
   restart = false,
   counted = false,
   warmup = false,
+  paused = false,
 ) {
   const events: string[] = [];
+  // The frame's own marks, in the order the loop made them: draw, state publication, present.
+  const order: string[] = [];
   const walks: string[] = [];
   const alphas: number[] = [];
   let computeTicks = 0;
@@ -39,6 +42,7 @@ async function play(
       presented() {
         this.phase = "ready";
         events.push("present");
+        order.push("present");
       },
       whenFrameworkReady() {},
       whenReady() {},
@@ -61,6 +65,7 @@ async function play(
     render() {
       if (!alphas.length) observed = drawn;
       alphas.push(ctx.alpha);
+      order.push(`render ${name}`);
     },
   });
   const game = {
@@ -73,6 +78,10 @@ async function play(
       events.push("compute");
     },
     config: { maxSteps },
+    paused,
+    flushState() {
+      order.push("flush");
+    },
     start: redirect ? "boot" : "play",
     scenes: [scene("boot"), scene("play")],
     physics: {
@@ -129,7 +138,7 @@ async function play(
     drawn = true;
     return 1;
   });
-  return { events, walks, alphas, computeTicks, draws, preflights, observed };
+  return { events, order, walks, alphas, computeTicks, draws, preflights, observed };
 }
 
 it("loads a redirect before settling physics and enters it after settle", async () => {
@@ -206,4 +215,21 @@ it("walks the world once per draw with core's pruned native walk and keeps the r
   expect(draws).toBeGreaterThan(0);
   expect(walks).toEqual(Array(walks.length).fill("native force=false prune=true auto=false"));
   expect(walks.length).toBeGreaterThanOrEqual(draws);
+});
+it("samples no input on a paused frame, as core's update stage does", async () => {
+  // core game-frame-loop.ts:831-841 returns from onUpdate before game.input.tick(), scheduler.tick()
+  // and pointerEvents.tick(), so a paused frame samples nothing: a press made during the pause is
+  // still an edge on the frame the game resumes, and the pointer keeps the hover it had.
+  const { events } = await play(false, false, 2, false, false, false, true);
+  expect(events.filter((e) => e === "input")).toEqual([]);
+});
+it("publishes the frame's state after the world draw, as core's loop does", async () => {
+  // core game-frame-loop.ts:736 runs Scene.render in the world pass and :754-757 flushes after it,
+  // so a field written by ctx.beforeRender or Scene.render is in this frame's snapshot.
+  const { order } = await play(false, false, 2);
+  const drawn = order.indexOf("render play");
+  expect(drawn).toBeGreaterThan(-1);
+  expect(order.indexOf("flush")).toBeGreaterThan(drawn);
+  // The publication belongs to the frame that drew, so it lands before that frame presents.
+  expect(order.slice(drawn, order.indexOf("present"))).toContain("flush");
 });

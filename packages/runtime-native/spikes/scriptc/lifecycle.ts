@@ -17,6 +17,7 @@ interface IGame {
   hasWarmupNodes?: () => boolean;
   afterTick?: () => void;
   finishFrame?: () => void;
+  flushState?: () => void;
   beforeRender?: () => void;
   clearEntities?: () => void;
 }
@@ -270,7 +271,11 @@ export async function runGame(
         if (steps === MAX_STEPS && banked >= dt) banked = 0;
       }
       for (let step = 0; step < steps && !ctx.next; step++) {
-        ctx.tick();
+        // Core's update stage returns before it samples input, ticks the scheduler and dispatches
+        // pointer events (game-frame-loop.ts:831), so a paused frame reads none of them: a press
+        // made during the pause is still an edge on the frame the game resumes. The tick reads the
+        // clock of the step before it, so the clock advances after it, as it did before the guard.
+        if (!game.paused) ctx.tick();
         ctx.simulatedTime = ++ticks * dt;
         if (ctx.next) break;
         if (!game.paused) {
@@ -302,6 +307,10 @@ export async function runGame(
     let pixels = render(ctx.scene, ctx.camera);
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     active.render(ctx);
+    // Core's snapshot is taken after the world pass (game-frame-loop.ts:754-757), so the state a
+    // ctx.beforeRender callback or Scene.render wrote is published this frame rather than the next.
+    // Warmup frames publish nothing, as finishFrame before them.
+    if (frame > warmup) game.flushState?.();
     const layer = ctx.canvasLayer;
     if (layer.opaque) {
       layer.scene.updateMatrixWorld();
