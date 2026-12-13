@@ -7,9 +7,11 @@ import { findLibraryFindings, inspect } from "../../scripts/inspect-js-free.mjs"
 
 export function checkProcess(maps,children) {
   const paths=maps.split("\n").map(line=>line.slice(line.indexOf("/"))).filter(path=>path.startsWith("/"));
-  if (!paths.length || children.trim() || findLibraryFindings(paths).length ||
-    paths.some(path=>/\/(?:lib)?(?:node|cef|mozjs|electron|v8|webkit|javascriptcore|quickjs|hermes)(?:[-.0-9_]|$)/i.test(path)))
-    throw new Error("TN_REPLAY_UNEXPECTED_RUNTIME");
+  // Name the reason: a JS runtime, a child process and an unreadable map are different failures.
+  const runtime=paths.find(path=>/\/(?:lib)?(?:node|cef|mozjs|electron|v8|webkit|javascriptcore|quickjs|hermes)(?:[-.0-9_]|$)/i.test(path));
+  const reason=!paths.length?"no mapped files":children.trim()?"child "+children.trim():
+    findLibraryFindings(paths).length?"library "+JSON.stringify(findLibraryFindings(paths)).slice(0,300):runtime?"runtime "+runtime:"";
+  if (reason) throw new Error("TN_REPLAY_UNEXPECTED_RUNTIME "+reason);
 }
 
 export function sample(pid,binary) {
