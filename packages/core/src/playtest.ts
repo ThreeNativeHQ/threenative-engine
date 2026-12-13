@@ -506,6 +506,7 @@ function installRuntimeChannels(
         throw new Error("TN_TELEMETRY: query separately from scene sampling");
       return {
         clock: { mode: clock() },
+        // quality-allow: the telemetry query returns plain JSON data typed by interfaces, which lack the index signature JsonValue requires.
         telemetry: runtime.queryTelemetry(request.telemetry) as unknown as JsonValue,
       };
     }
