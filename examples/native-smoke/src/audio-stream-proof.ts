@@ -7,6 +7,7 @@
  * publishes one boolean per claim, so a completed request, a moving clock or silence cannot pass.
  *
  * Configuration is a query string: `?check=play|failures|bounded&source=url|asset|file&song=20&ranges=1`
+ * (`&resume=1` adds a background and foreground to `play`, driven by an Android `lifecycle` step)
  * on the page, `globalThis.__THREENATIVE_AUDIO_STREAM__` in a worker, `TN_AUDIO_STREAM` natively.
  *
  * `source=file` reads a plain relative path (`.stream-fixture/`, copied beside a native bundle).
@@ -36,6 +37,10 @@ export interface IStreamProofState extends Record<string, unknown> {
   starvationRecovered: boolean;
   loopedOnce: boolean;
   stopReleased: boolean;
+  /** AC-7 (`resume=1`): the mixer clock stood still while the app was in the background. */
+  backgroundSilent: boolean;
+  /** AC-7: the tone after foregrounding continues the song where it stopped: no skip, no replay. */
+  resumedInOrder: boolean;
   playOk: boolean;
   /** AC-4 cases. */
   stopDuringStartup: boolean;
@@ -174,6 +179,88 @@ function silentBetween(readings: readonly IReading[], from: number, to: number):
   return inside.length >= 5 && inside.every((reading) => reading.k === null);
 }
 
+interface IAway {
+  readonly hiddenAt: number;
+  readonly visibleAt: number;
+  /** How far the mixer clock moved while the app was away, in seconds. */
+  readonly clockAdvance: number;
+}
+
+/**
+ * Wait for one background and foreground of the app, driven from outside (a playtest `lifecycle`
+ * step), and read the mixer clock across it. A 50 ms tick keeps the last (time, clock) pair: the
+ * Android host parks JavaScript while away and delivers `hidden` only on return, so the last tick
+ * before `hidden` marks when the app left. A clock that moved while away means the mix played on.
+ */
+async function awayOnce(
+  ctx: ICtx<IStreamProofState>,
+  bus: AudioBus,
+  config: URLSearchParams,
+): Promise<IAway | undefined> {
+  if (config.get("resume") !== "1") return undefined;
+  const doc = globalThis.document as Document | undefined;
+  if (typeof doc?.addEventListener !== "function")
+    throw new Error("this runtime has no document visibilitychange to observe a background.");
+  const context = bus.listener.context;
+  const read = () => ({ clock: context.currentTime, t: Date.now() });
+  let last = read();
+  const tick = setInterval(() => {
+    last = read();
+  }, 50);
+  let hidden: { t: number; clock: number } | undefined;
+  let visible: { t: number; clock: number } | undefined;
+  const listener = () => {
+    if (doc.hidden) hidden ??= last;
+    else if (hidden !== undefined) visible ??= read();
+  };
+  doc.addEventListener("visibilitychange", listener);
+  ctx.state.set({ phase: "background-ready" });
+  await waitFor(
+    async () => visible,
+    (value) => value !== undefined,
+    90_000,
+  );
+  clearInterval(tick);
+  doc.removeEventListener("visibilitychange", listener);
+  if (hidden === undefined || visible === undefined)
+    throw new Error("no background and foreground were observed within 90 s");
+  ctx.state.set({ phase: "resumed" });
+  await sleep(4_000);
+  return { clockAdvance: visible.clock - hidden.clock, hiddenAt: hidden.t, visibleAt: visible.t };
+}
+
+/** Silent while away (the clock held), then the song continues in order across the gap. */
+function judgeResume(readings: readonly IReading[], away: IAway | undefined) {
+  if (away === undefined) return { record: {}, state: {} };
+  const awayMs = away.visibleAt - away.hiddenAt;
+  const before = heardTones(readings, away.hiddenAt - 4_000, away.hiddenAt);
+  const after = heardTones(readings, away.visibleAt, away.visibleAt + 4_000);
+  const across = heardTones(readings, away.hiddenAt - 4_000, away.visibleAt + 4_000);
+  const silent =
+    // A mix that played on would move the clock by the whole time away; allow one tick of slack.
+    awayMs >= 500 &&
+    away.clockAdvance >= 0 &&
+    away.clockAdvance <= Math.min(0.25, awayMs / 2_000) &&
+    heardTones(readings, away.hiddenAt + 300, away.visibleAt).length === 0;
+  const inOrder =
+    before.length >= 2 &&
+    after.length >= 3 &&
+    across.every(
+      (tone, index) => index === 0 || tone.k === ((across[index - 1]?.k ?? -1) + 1) % 10,
+    );
+  return {
+    record: {
+      resume: {
+        after: after.map((tone) => tone.k).join(""),
+        awayMs,
+        before: before.map((tone) => tone.k).join(""),
+        clockAdvance: Number(away.clockAdvance.toFixed(3)),
+      },
+    },
+    state: { backgroundSilent: silent, resumedInOrder: inOrder },
+  };
+}
+
 async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, ms: number) {
   const until = Date.now() + ms;
   for (;;) {
@@ -185,6 +272,7 @@ async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, m
 
 class StreamProof extends Scene<IStreamProofState> {
   static override readonly initialState: IStreamProofState = {
+    backgroundSilent: false,
     boundedOk: false,
     bytesAtGate: -1,
     bytesRead: -1,
@@ -204,6 +292,7 @@ class StreamProof extends Scene<IStreamProofState> {
     peakEncodedBytes: -1,
     peakLiveBytes: -1,
     phase: "boot",
+    resumedInOrder: false,
     playOk: false,
     run: "",
     sequenceContiguous: false,
@@ -250,7 +339,8 @@ class StreamProof extends Scene<IStreamProofState> {
       const fail = /fail=(\w+)/u.exec(extra)?.[1];
       const name =
         fail === undefined ? `song-${song}` : fail === "403" ? "song-missing" : `song-20-${fail}`;
-      return `.stream-fixture/${name}.ogg`;
+      // `dir`: Android packaging drops dot-directories from APK assets, so it ships them elsewhere.
+      return `${config.get("dir") ?? ".stream-fixture"}/${name}.ogg`;
     }
     const query = `run=${run}&ranges=${config.get("ranges") ?? "1"}${extra}`;
     // `asset` is a game-relative path: the page origin proxies it (vite.config.ts), a native host
@@ -352,6 +442,8 @@ class StreamProof extends Scene<IStreamProofState> {
       40_000,
     );
     await sleep(4_000);
+    // AC-7: the scenario sends the app to the background and back while the song plays.
+    const away = await awayOnce(ctx, bus, config);
     ctx.state.set({ phase: "stopping" });
     stream.stop();
     await stream.finished;
@@ -386,7 +478,9 @@ class StreamProof extends Scene<IStreamProofState> {
     const lateSound = heardTones(readings, stoppedAt + 300).length;
     const stopReleased =
       stream.state === "stopped" && final.active === 0 && lateRequests === 0 && lateSound === 0;
+    const resume = judgeResume(readings, away);
     const state = {
+      ...resume.state,
       loopedOnce,
       mutedSilent,
       pausedSilent,
@@ -398,7 +492,7 @@ class StreamProof extends Scene<IStreamProofState> {
     const toneBeforeGate = ctx.state.getState().toneBeforeGate;
     const playOk = toneBeforeGate && Object.values(state).every((value) => value !== false);
     console.info(
-      `TN_AUDIO_STREAM_PROOF:${JSON.stringify({ ...state, bytesAtGate, latency, playOk, stats: stream.stats, tones: tones.map((tone) => tone.k).join("") })}`,
+      `TN_AUDIO_STREAM_PROOF:${JSON.stringify({ ...state, bytesAtGate, latency, playOk, ...resume.record, stats: stream.stats, tones: tones.map((tone) => tone.k).join("") })}`,
     );
     ctx.state.set({ ...state, phase: "done", playOk });
   }
