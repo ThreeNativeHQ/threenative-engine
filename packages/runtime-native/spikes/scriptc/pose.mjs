@@ -23,7 +23,7 @@ export function stagePose(out, source) {
   const helpers = names
     .map((name) => pose.find((s) => s.name?.text === name).getText())
     .join("\n")
-    .replace("flushAnimationTicks();","").replace("type ThreePoseVector = readonly", "type ThreePoseVector =")
+    .replace("type ThreePoseVector = readonly", "type ThreePoseVector =")
     .replace('IPosedBoundsEnvelope["selection"]', '"default" | "explicit"')
     .replaceAll('ReturnType<Mesh["geometry"]["getAttribute"]>', "BufferAttribute")
     .replace(
@@ -59,6 +59,7 @@ export function stagePose(out, source) {
       `
  private envelope: IPosedBoundsEnvelope | undefined;
  private minimum():number {
+   flushAnimationTicks();
    this.model.updateWorldMatrix(true,true);
    const envelope = this.envelope ?? createEnvelope(this.model,this.meshes ?? collectMeshes(this.model),this.meshes===undefined?"default":"explicit");
    this.envelope=envelope;

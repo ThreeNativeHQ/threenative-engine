@@ -58,6 +58,19 @@ Method draw(void (Canvas::*method)(T...)) {
     };
 }
 
+// fillText/strokeText(text, x, y, maxWidth?). The V8 host draws the first three and ignores maxWidth.
+// ponytail: maxWidth is ignored on both hosts; condense text in Canvas2DContext when web parity matters.
+Method text(void (Canvas::*method)(const std::string&, float, float)) {
+    return [method](void* self, const Args& args, Store&) {
+        if (args.size() < 3 || args.size() > 4 ||
+            (args.size() == 4 && args[3].kind != Value::Kind::Undefined && !(number(args[3]) >= 0)))
+            throw Unsupported{"expected canvas text, x, y and an optional maxWidth"};
+        (static_cast<Canvas*>(self)->*method)(argument<const std::string&>(args[0]), argument<float>(args[1]),
+                                              argument<float>(args[2]));
+        return Value{};
+    };
+}
+
 template <typename T, typename R>
 void property(ClassBinding& b, const char* name, void (Canvas::*set)(T), R (Canvas::*get)() const) {
     b.setters[name] = [set](void* self, const Value& v) { (static_cast<Canvas*>(self)->*set)(argument<T>(v)); };
@@ -153,8 +166,8 @@ void bindCanvas(Registry& classes) {
     b.methods["fillRect"] = draw(&Canvas::fillRect);
     b.methods["strokeRect"] = draw(&Canvas::strokeRect);
     b.methods["rect"] = draw(&Canvas::rect);
-    b.methods["fillText"] = draw(&Canvas::fillText);
-    b.methods["strokeText"] = draw(&Canvas::strokeText);
+    b.methods["fillText"] = text(&Canvas::fillText);
+    b.methods["strokeText"] = text(&Canvas::strokeText);
     b.methods["beginPath"] = draw(&Canvas::beginPath);
     b.methods["closePath"] = draw(&Canvas::closePath);
     b.methods["fill"] = draw(&Canvas::fill);

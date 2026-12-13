@@ -614,6 +614,51 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   );
 });
 
+it("settles queued rig ticks before a ground snap or pose probe reads the skeleton, as core does", async () => {
+  // @ts-expect-error The spike generator has no declarations.
+  const { stagePose } = await import("../spikes/scriptc/pose.mjs");
+  const out = mkdtempSync(join(tmpdir(), "scriptw-pose-"));
+  try {
+    stagePose(out, (name: string) => {
+      const path = resolve("packages/core/src", `${name}.ts`);
+      return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true)
+        .statements;
+    });
+    const pose = readFileSync(join(out, "pose.ts"), "utf8");
+    // Shooter enemies snapped to the previous tick's feet: every joint sat 1.09e-5 m off V8.
+    expect(pose).toMatch(/private minimum\(\):number \{\s*flushAnimationTicks\(\);/);
+    expect(pose).toMatch(/function measureThreePose\([\s\S]*?flushAnimationTicks\(\);/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+it("draws one seeded rank per eligible traffic lane, independent of the native sort algorithm", () => {
+  const world = readFileSync(
+    resolve("packages/create-threenative/templates/open-world/src/systems/World.ts"),
+    "utf8",
+  );
+  const start = world.indexOf("const lanes = LANES.filter");
+  const rank = world
+    .slice(start, world.indexOf(";", start) + 1)
+    .replaceAll("this.#random", "random");
+  const pick = new Function(
+    "LANES",
+    "PLACES",
+    "POPULATION_RANGE",
+    "random",
+    `${rank}return lanes;`,
+  );
+  const lanes = [0, 1, 2, 3].map((i) => ({ i, start: { distanceTo: () => i } }));
+  const values = [0.6, 0.9, 0.1];
+  expect(pick(lanes, {}, { spawn: 3 }, () => values.shift())).toEqual([
+    lanes[2],
+    lanes[0],
+    lanes[1],
+  ]);
+  expect(values).toHaveLength(0);
+});
+
 it("keeps every tree while splitting the circuit into independently culled arcs", () => {
   const track = readFileSync(
     resolve("packages/create-threenative/templates/racing/src/track/Track.ts"),

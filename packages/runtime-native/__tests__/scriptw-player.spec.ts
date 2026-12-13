@@ -1246,6 +1246,9 @@ export class Start extends Scene<GameState,undefined>{
   c.putImageData(image,1,1);
   const read=c.getImageData(1,1,1,1).data;
   if(read[0]!==0||read[1]!==255||read[3]!==255)throw new Error("pixel upload");
+  // Midway's rear-station placards pass maxWidth. The V8 host draws the first three arguments.
+  c.font="8px sans-serif";c.fillStyle="#ffffff";
+  c.fillText("W",0,7,2);c.strokeText("W",0,7,2);c.fillText("W",0,7,undefined);
   const box=makeBox(T,1);
   const group=new T.Group();group.add(box);group.updateMatrixWorld(true);
   group.userData.mesh=box;group.userData.parts=[box];
