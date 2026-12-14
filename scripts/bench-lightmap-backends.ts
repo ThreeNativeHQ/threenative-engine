@@ -1,7 +1,10 @@
 /**
  * CPU vs CUDA static-lightmap bake on the room fixture (PRD-981).
  *
- *   pnpm exec tsx scripts/bench-lightmap-backends.ts [--out result.json] [--png dir] [--reps 3]
+ *   pnpm exec tsx scripts/bench-lightmap-backends.ts [--out result.json] [--png dir] [--reps 3] [--gi]
+ *
+ * `--gi` bakes the pass defaults (3 bounces, 64 paths per texel) instead of direct light only, on
+ * the CPU's worker threads and on CUDA, up to the 2048 atlas.
  *
  * Takes the shared GPU measurement slot (~/.cache/tmp-tn/gpu-measure.owner, the protocol
  * scripts/stress-fair.mjs uses) and waits while another session holds it. Per size it builds the
@@ -23,9 +26,10 @@ import {
 } from "../packages/assets/src/passes/lightmap-bake-cuda.js";
 import {
   bakeStaticLightmap,
+  lightmapMaterialAlbedo,
   lightmapSceneInputs,
 } from "../packages/assets/src/passes/lightmap-bake.js";
-import { createLightmapPass } from "../packages/assets/src/passes/lightmap.js";
+import { createLightmapPass, lightmapIndirect } from "../packages/assets/src/passes/lightmap.js";
 
 const args = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -35,13 +39,15 @@ const flag = (name: string): string | undefined => {
 const reps = Number(flag("--reps") ?? 3);
 const out = flag("--out");
 const pngDir = flag("--png");
+const gi = args.includes("--gi");
+const indirect = lightmapIndirect({ atlasSize: 4, padding: 1, ...(gi ? {} : { bounces: 0 }) });
 const SLOT = process.env.TN_GPU_SLOT ?? path.join(homedir(), ".cache/tmp-tn/gpu-measure.owner");
 const CASES = [
   { atlasSize: 512, detail: 0.5 },
   { atlasSize: 1024, detail: 1 },
   { atlasSize: 2048, detail: 2 },
   { atlasSize: 4096, detail: 3 },
-];
+].filter((row) => !gi || row.atlasSize <= 2048);
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const median = (values: number[]) => {
@@ -71,7 +77,7 @@ function writePng(file: string, pixels: Uint8Array, width: number, height: numbe
   writeFileSync(file, PNG.sync.write(png));
 }
 
-const release = await takeSlot(30);
+const release = await takeSlot(gi ? 120 : 30);
 try {
   // Cold compile in an empty cache, then every timed run reuses that binary.
   const coldCache = mkdtempSync(path.join(tmpdir(), "tn-lightmap-bench-"));
@@ -80,16 +86,22 @@ try {
   await cudaLightmapBinary();
   const coldCompileMs = performance.now() - compileStart;
   const rows = [];
+  const indirectOptions = gi ? {} : { bounces: 0 };
   for (const { atlasSize, detail } of CASES) {
     const glb = await lightmapRoomGlb(detail);
     const passStart = performance.now();
-    const cooked = (await createLightmapPass({ atlasSize, backend: "cpu", padding: 2 }).apply(
-      glb,
-      "room.glb",
-    )) as IAssetPassOutput;
+    const cooked = (await createLightmapPass({
+      atlasSize,
+      backend: "cpu",
+      padding: 2,
+      ...indirectOptions,
+    }).apply(glb, "room.glb")) as IAssetPassOutput;
     const cpuPassMs = performance.now() - passStart;
     const cudaPassStart = performance.now();
-    await createLightmapPass({ atlasSize, backend: "cuda", padding: 2 }).apply(glb, "room.glb");
+    await createLightmapPass({ atlasSize, backend: "cuda", padding: 2, ...indirectOptions }).apply(
+      glb,
+      "room.glb",
+    );
     const cudaPassMs = performance.now() - cudaPassStart;
     const document = await new NodeIO()
       .registerExtensions(ALL_EXTENSIONS)
@@ -101,12 +113,15 @@ try {
       .flatMap((mesh) => mesh.listPrimitives())
       .reduce((sum, primitive) => sum + (primitive.getIndices()?.getCount() ?? 0) / 3, 0);
     const bake = (backend: "cpu" | "cuda") =>
-      bakeStaticLightmap(document, atlas.width, atlas.height, 2, backend);
-    await bake("cpu");
-    await bake("cuda");
+      bakeStaticLightmap(document, atlas.width, atlas.height, 2, backend, { indirect });
+    // A GI bake is minutes long: no warm-up, and one A B pair per rep.
+    if (!gi) {
+      await bake("cpu");
+      await bake("cuda");
+    }
     const times = { cpu: [] as number[], cuda: [] as number[] };
-    let cpu = await bake("cpu");
-    let cuda = await bake("cuda");
+    let cpu = gi ? undefined : await bake("cpu");
+    let cuda = gi ? undefined : await bake("cuda");
     for (let rep = 0; rep < reps; rep += 1) {
       for (const backend of rep % 2 === 0
         ? (["cpu", "cuda"] as const)
@@ -118,9 +133,17 @@ try {
         else cuda = result;
       }
     }
+    if (cpu === undefined || cuda === undefined) throw new Error("--reps must be at least 1");
     // Device-side span and allocation from the kernel's own report.
-    const inputs = lightmapSceneInputs(document);
-    const kernel = await rasterizeCuda(inputs.triangles, inputs.lights, atlas.width, atlas.height);
+    const inputs = lightmapSceneInputs(document, await lightmapMaterialAlbedo(document));
+    const kernel = await rasterizeCuda(
+      inputs.triangles,
+      inputs.lights,
+      atlas.width,
+      atlas.height,
+      {},
+      indirect,
+    );
     let differingBytes = 0;
     let maxDifference = 0;
     for (let index = 0; index < cpu.pixels.length; index += 1) {

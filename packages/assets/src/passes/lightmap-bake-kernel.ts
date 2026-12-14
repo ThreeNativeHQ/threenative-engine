@@ -19,7 +19,9 @@ namespace {
 
 constexpr uint32_t kInputMagic = 0x4d4c4e54u;
 constexpr uint32_t kOutputMagic = 0x4f4c4e54u;
-constexpr uint32_t kVersion = 2u;
+constexpr uint32_t kVersion = 3u;
+constexpr uint32_t kMaxBounces = 8u;
+constexpr uint32_t kMaxSamples = 4096u;
 constexpr uint32_t kMaxEdge = 32768u;
 constexpr uint64_t kMaxTexels = 1ull << 28;
 constexpr uint32_t kMaxTriangles = 1u << 26;
@@ -28,14 +30,20 @@ constexpr int kLeafSize = 4;
 constexpr int kStackDepth = 64;
 constexpr long long kChunk = 1ll << 20;
 
-struct Tri { double p[9]; double n[9]; double uv[6]; };
+struct Tri { double p[9]; double n[9]; double uv[6]; double albedo[3]; };
 struct Light {
   uint32_t type; uint32_t pad;
   double color[3]; double direction[3]; double position[3];
   double intensity; double range; double cosOuter; double cosInner;
 };
 struct Node { float lo[3]; float hi[3]; int32_t first; int32_t count; };  // count == 0: inner
-static_assert(sizeof(Tri) == 24 * 8, "Tri must match the request layout");
+// Bounce light and ambient occlusion settings (lightmap-bake.ts ILightmapIndirect).
+struct Indirect {
+  uint32_t samples; uint32_t bounces; uint32_t occlusion; uint32_t pad;
+  double maxDistance; double directFraction; double indirectFraction; double fullyOccluded;
+};
+static_assert(sizeof(Tri) == 27 * 8, "Tri must match the request layout");
+static_assert(sizeof(Indirect) == 16 + 4 * 8, "Indirect must match the request layout");
 static_assert(sizeof(Light) == 8 + 13 * 8, "Light must match the request layout");
 
 [[noreturn]] void fail(int code, const char* name, const char* detail) {
@@ -114,8 +122,8 @@ __device__ inline void normalize3(double* v) {
 
 // ---- three 0.187 Ray.intersectTriangle (backfaceCulling false) + three-mesh-bvh near/far ----
 
-__device__ bool hitsTriangle(const double* o, const double* d, const float* tri, double nearT,
-                             double farT) {
+__device__ bool intersectTriangle(const double* o, const double* d, const float* tri, double nearT,
+                                  double farT, double* hitDistance, double* point) {
   double ax0 = (double)tri[0], ay0 = (double)tri[1], az0 = (double)tri[2];
   double bx0 = (double)tri[3], by0 = (double)tri[4], bz0 = (double)tri[5];
   double cx0 = (double)tri[6], cy0 = (double)tri[7], cz0 = (double)tri[8];
@@ -139,6 +147,29 @@ __device__ bool hitsTriangle(const double* o, const double* d, const float* tri,
     else { dkx = dy; dky = dx; akx = aoy; aky = aox; bkx = boy; bky = box; ckx = coy; cky = cox; }
   }
   if (dkz == 0.0) return false;
+  // Float32 pre-test of the same edge functions. It rejects only when one edge function is
+  // negative and another positive by more than 1e-5 of their term sizes. The float32 error is at
+  // most about 15 roundings (6e-8 each) of those sizes, from the conversions, the shear and the
+  // products, so the margin of about 170 roundings means the double test below would reject too.
+  // Close calls, hits, NaN and margins small enough to be denormal fall through to it.
+  {
+    float fz = (float)dkz, fsx = (float)dkx / fz, fsy = (float)dky / fz;
+    float pax = (float)akx, pay = (float)aky, paz = (float)akz;
+    float pbx = (float)bkx, pby = (float)bky, pbz = (float)bkz;
+    float pcx = (float)ckx, pcy = (float)cky, pcz = (float)ckz;
+    float fax = pax - fsx * paz, fay = pay - fsy * paz;
+    float fbx = pbx - fsx * pbz, fby = pby - fsy * pbz;
+    float fcx = pcx - fsx * pcz, fcy = pcy - fsy * pcz;
+    float max_ = fabsf(pax) + fabsf(fsx * paz), may_ = fabsf(pay) + fabsf(fsy * paz);
+    float mbx_ = fabsf(pbx) + fabsf(fsx * pbz), mby_ = fabsf(pby) + fabsf(fsy * pbz);
+    float mcx_ = fabsf(pcx) + fabsf(fsx * pcz), mcy_ = fabsf(pcy) + fabsf(fsy * pcz);
+    float fu = fcx * fby - fcy * fbx, eu = 1e-5f * (mcx_ * mby_ + mcy_ * mbx_);
+    float fv = fax * fcy - fay * fcx, ev = 1e-5f * (max_ * mcy_ + may_ * mcx_);
+    float fw = fbx * fay - fby * fax, ew = 1e-5f * (mbx_ * may_ + mby_ * max_);
+    bool negative = fu < -eu || fv < -ev || fw < -ew;
+    bool positive = fu > eu || fv > ev || fw > ew;
+    if (negative && positive && fminf(eu, fminf(ev, ew)) > 1e-30f) return false;
+  }
   double sx = dkx / dkz, sy = dky / dkz, sz = 1.0 / dkz;
   double ax = akx - sx * akz, ay = aky - sy * akz;
   double bx = bkx - sx * bkz, by = bky - sy * bkz;
@@ -155,32 +186,64 @@ __device__ bool hitsTriangle(const double* o, const double* d, const float* tri,
   double px = o[0] + d[0] * t, py = o[1] + d[1] * t, pz = o[2] + d[2] * t;
   double ex = o[0] - px, ey = o[1] - py, ez = o[2] - pz;
   double distance = sqrt(ex * ex + ey * ey + ez * ez);
-  return !(distance < nearT || distance > farT);
+  if (distance < nearT || distance > farT) return false;
+  *hitDistance = distance;
+  point[0] = px; point[1] = py; point[2] = pz;
+  return true;
 }
 
-// Conservative slab test: a padded box can only visit more nodes, never miss a triangle the exact
-// triangle test above would accept.
-__device__ bool hitsBox(const Node& node, const double* o, const double* d, double farT) {
+__device__ inline bool hitsTriangle(const double* o, const double* d, const float* tri, double nearT,
+                                    double farT) {
+  double distance, point[3];
+  return intersectTriangle(o, d, tri, nearT, farT, &distance, point);
+}
+
+// Conservative slab test in float32, which Turing runs 32x faster than double. The box grows by
+// 1e-4 x (1 + the largest coordinate in play), far above float rounding of the origin, the
+// subtraction and the reciprocal, so it can only visit more nodes, never miss a triangle the exact
+// double-precision triangle test would accept. Which nodes it visits never changes a result: any
+// hit answers a shadow ray, and the nearest hit breaks ties by triangle index.
+// The same test serves a triangle's own bounds: an accepted hit point lies inside the triangle,
+// so inside its bounds, and the padding dwarfs the rounding of the double hit point. The entry
+// receives the conservative entry distance, used only to visit the nearer child first.
+__device__ bool hitsSlab(const float* boxLo, const float* boxHi, const double* o, const double* d,
+                         double farT, float* entry) {
   // three-mesh-bvh's slab test ends in a NaN comparison for a NaN ray, so it never hits.
   if (d[0] != d[0] || d[1] != d[1] || d[2] != d[2] || o[0] != o[0] || o[1] != o[1] || o[2] != o[2])
     return false;
-  double tmin = 0.0, tmax = farT;
+  float tmin = 0.0f, tmax = farT < 3.0e38 ? (float)farT * 1.0001f + 1e-4f : INFINITY;
   for (int axis = 0; axis < 3; ++axis) {
-    double lo = (double)node.lo[axis], hi = (double)node.hi[axis];
-    double pad = 1e-6 + 1e-6 * fmax(fabs(lo), fabs(hi));
+    float origin = (float)o[axis], direction = (float)d[axis];
+    float lo = boxLo[axis], hi = boxHi[axis];
+    float pad = 1e-4f * (1.0f + fmaxf(fabsf(origin), fmaxf(fabsf(lo), fabsf(hi))));
     lo -= pad; hi += pad;
-    if (d[axis] == 0.0) {
-      if (o[axis] < lo || o[axis] > hi) return false;
+    if (direction == 0.0f) {
+      if (origin < lo || origin > hi) return false;
       continue;
     }
-    double inverse = 1.0 / d[axis];
-    double t0 = (lo - o[axis]) * inverse, t1 = (hi - o[axis]) * inverse;
-    if (t0 > t1) { double s = t0; t0 = t1; t1 = s; }
-    tmin = fmax(tmin, t0);
-    tmax = fmin(tmax, t1);
-    if (tmin > tmax * (1.0 + 1e-9) + 1e-9) return false;
+    float inverse = 1.0f / direction;
+    float t0 = (lo - origin) * inverse, t1 = (hi - origin) * inverse;
+    if (t0 > t1) { float s = t0; t0 = t1; t1 = s; }
+    tmin = fmaxf(tmin, t0);
+    tmax = fminf(tmax, t1);
+    if (tmin > tmax) return false;
   }
+  *entry = tmin;
   return true;
+}
+__device__ inline bool hitsBox(const Node& node, const double* o, const double* d, double farT,
+                               float* entry) {
+  return hitsSlab(node.lo, node.hi, o, d, farT, entry);
+}
+// Float32 bounds of one triangle; a miss here skips the double-precision test.
+__device__ inline bool hitsTriangleBox(const float* tri, const double* o, const double* d,
+                                       double farT) {
+  float lo[3], hi[3], entry;
+  for (int axis = 0; axis < 3; ++axis) {
+    lo[axis] = fminf(tri[axis], fminf(tri[3 + axis], tri[6 + axis]));
+    hi[axis] = fmaxf(tri[axis], fmaxf(tri[3 + axis], tri[6 + axis]));
+  }
+  return hitsSlab(lo, hi, o, d, farT, &entry);
 }
 
 __device__ bool occluded(const Node* nodes, const float* triangles, const double* o,
@@ -188,18 +251,71 @@ __device__ bool occluded(const Node* nodes, const float* triangles, const double
   int stack[kStackDepth];
   int top = 0;
   stack[top++] = 0;
+  float entry;
   while (top > 0) {
     const Node& node = nodes[stack[--top]];
-    if (!hitsBox(node, o, d, farT)) continue;
+    if (!hitsBox(node, o, d, farT, &entry)) continue;
     if (node.count > 0) {
-      for (int i = node.first; i < node.first + node.count; ++i)
-        if (hitsTriangle(o, d, triangles + 9 * (long long)i, nearT, farT)) return true;
+      for (int i = node.first; i < node.first + node.count; ++i) {
+        const float* tri = triangles + 9 * (long long)i;
+        if (hitsTriangleBox(tri, o, d, farT) && hitsTriangle(o, d, tri, nearT, farT)) return true;
+      }
       continue;
     }
     stack[top++] = node.first;
     stack[top++] = node.first + 1;
   }
   return false;
+}
+
+// ---- lightmap-bake.ts closest(): nearest hit, equal distances to the lower triangle index ----
+
+__device__ bool closestHit(const Node* nodes, const float* triangles, const int* order,
+                           const double* o, const double* d, double* bestDistance, int* bestTri,
+                           double* bestPoint) {
+  int stack[kStackDepth];
+  int top = 0;
+  stack[top++] = 0;
+  double best = INFINITY;
+  int bestIndex = 0x7fffffff;
+  bool found = false;
+  float entry;
+  while (top > 0) {
+    const Node& node = nodes[stack[--top]];
+    // A box past the best hit holds no nearer one; the padded slab keeps equal distances in.
+    if (!hitsBox(node, o, d, best, &entry)) continue;
+    if (node.count > 0) {
+      for (int i = node.first; i < node.first + node.count; ++i) {
+        const float* tri = triangles + 9 * (long long)i;
+        double distance, point[3];
+        if (!hitsTriangleBox(tri, o, d, best)) continue;
+        if (!intersectTriangle(o, d, tri, 1e-6, INFINITY, &distance, point)) continue;
+        int original = order[i];
+        if (distance < best || (distance == best && original < bestIndex)) {
+          best = distance; bestIndex = original; found = true;
+          bestPoint[0] = point[0]; bestPoint[1] = point[1]; bestPoint[2] = point[2];
+        }
+      }
+      continue;
+    }
+    // Nearer child on top of the stack: its hits shrink the best distance before the farther box is tested.
+    // The visit order never changes the answer, only how many boxes the best distance prunes.
+    float entryA, entryB;
+    bool hitA = hitsBox(nodes[node.first], o, d, best, &entryA);
+    bool hitB = hitsBox(nodes[node.first + 1], o, d, best, &entryB);
+    if (hitA && hitB) {
+      bool aFirst = entryA <= entryB;
+      stack[top++] = aFirst ? node.first + 1 : node.first;
+      stack[top++] = aFirst ? node.first : node.first + 1;
+    } else if (hitA) {
+      stack[top++] = node.first;
+    } else if (hitB) {
+      stack[top++] = node.first + 1;
+    }
+  }
+  *bestDistance = best;
+  *bestTri = bestIndex;
+  return found;
 }
 
 // ---- lightmap-bake.ts: sampleLight() + shadeTexel() + the byte write in rasterize() ----
@@ -333,6 +449,120 @@ __global__ void ownerTriangles(const int2* records, long long texels, int* owner
   owner[pixel] = slot < 0 ? -1 : records[slot].x;
 }
 
+// ---- lightmap-bake.ts: pcg(), uniform(), cosineDirection(), surfaceWeights(), shadeIndirect() ----
+
+__device__ inline uint32_t pcg(uint32_t value) {
+  uint32_t state = value * 747796405u + 2891336453u;
+  uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return (word >> 22u) ^ word;
+}
+
+__device__ inline double uniform(uint32_t& state) {
+  state = pcg(state);
+  return (double)(state >> 8) * (1.0 / 16777216.0);
+}
+
+__device__ void cosineDirection(const double* n, uint32_t& state, double* out) {
+  double x = 0.0, y = 0.0;
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    double u = 2.0 * uniform(state) - 1.0;
+    double v = 2.0 * uniform(state) - 1.0;
+    if (u * u + v * v < 1.0) { x = u; y = v; break; }
+  }
+  double z = sqrt(1.0 - (x * x + y * y));
+  double sign = n[2] >= 0.0 ? 1.0 : -1.0;
+  double a = -1.0 / (sign + n[2]);
+  double b = n[0] * n[1] * a;
+  double t0 = 1.0 + sign * n[0] * n[0] * a, t1 = sign * b, t2 = -sign * n[0];
+  double b0 = b, b1 = sign + n[1] * n[1] * a, b2 = -n[1];
+  out[0] = t0 * x + b0 * y + n[0] * z;
+  out[1] = t1 * x + b1 * y + n[1] * z;
+  out[2] = t2 * x + b2 * y + n[2] * z;
+}
+
+__device__ void surfaceWeights(const double* point, const double* p, double* w) {
+  double e0[3], e1[3], q[3];
+  for (int k = 0; k < 3; ++k) {
+    e0[k] = p[3 + k] - p[k];
+    e1[k] = p[6 + k] - p[k];
+    q[k] = point[k] - p[k];
+  }
+  double d00 = dot3(e0, e0), d01 = dot3(e0, e1), d11 = dot3(e1, e1);
+  double d20 = dot3(q, e0), d21 = dot3(q, e1);
+  double denominator = d00 * d11 - d01 * d01;
+  if (denominator == 0.0) { w[0] = 1.0 / 3.0; w[1] = 1.0 / 3.0; w[2] = 1.0 / 3.0; return; }
+  double second = (d11 * d20 - d01 * d21) / denominator;
+  double third = (d00 * d21 - d01 * d20) / denominator;
+  w[0] = 1.0 - second - third; w[1] = second; w[2] = third;
+}
+
+__device__ void shadeIndirect(uint32_t pixel, const double* position, const double* normal,
+                              const Indirect& settings, const Tri* tris,
+                              const Light* lights, int lightCount, const Node* nodes,
+                              const float* triangles, const int* order, double* out) {
+  int bounces = (int)settings.bounces, samples = (int)settings.samples;
+  int rays = bounces > 0 ? bounces : (settings.occlusion != 0u ? 1 : 0);
+  uint32_t seed = pcg(pixel);
+  double sum[3] = {0.0, 0.0, 0.0};
+  long long occludedRays = 0;
+  for (int sample = 0; sample < samples; ++sample) {
+    uint32_t state = pcg(seed + (uint32_t)sample * 0x9e3779b9u);
+    double throughput[3] = {1.0, 1.0, 1.0};
+    double at[3] = {position[0], position[1], position[2]};
+    double facing[3] = {normal[0], normal[1], normal[2]};
+    for (int bounce = 0; bounce < rays; ++bounce) {
+      double direction[3], origin[3], point[3], distance;
+      int hitTri;
+      cosineDirection(facing, state, direction);
+      for (int k = 0; k < 3; ++k) origin[k] = at[k] + facing[k] * 1e-5;
+      if (!closestHit(nodes, triangles, order, origin, direction, &distance, &hitTri, point)) break;
+      if (bounce == 0 && settings.occlusion != 0u && distance < settings.maxDistance) ++occludedRays;
+      if (bounce >= bounces) break;
+      const Tri& tri = tris[hitTri];
+      double w[3], hitNormal[3], light[3];
+      surfaceWeights(point, tri.p, w);
+      interpolate(tri.n, w, hitNormal);
+      normalize3(hitNormal);
+      if (dot3(hitNormal, direction) > 0.0)
+        for (int k = 0; k < 3; ++k) hitNormal[k] = hitNormal[k] * -1.0;
+      for (int k = 0; k < 3; ++k) throughput[k] = throughput[k] * tri.albedo[k];
+      if (throughput[0] == 0.0 && throughput[1] == 0.0 && throughput[2] == 0.0) break;
+      shade(point, hitNormal, lights, lightCount, nodes, triangles, light);
+      for (int k = 0; k < 3; ++k) sum[k] = sum[k] + throughput[k] * light[k];
+      for (int k = 0; k < 3; ++k) { at[k] = point[k]; facing[k] = hitNormal[k]; }
+    }
+  }
+  for (int k = 0; k < 3; ++k) out[k] = sum[k] / (double)samples;
+  out[3] = settings.occlusion == 0u
+               ? 0.0
+               : fmin(1.0, (double)occludedRays / ((double)samples * settings.fullyOccluded));
+}
+
+// Raw bounce light and occlusion of each surviving texel; owner holds triangle indices. The host
+// filters and adds them to the direct bytes, as it does for the CPU bake.
+__global__ void gatherTexels(const Tri* tris, long long first, long long count, int width,
+                             int height, const Light* lights, int lightCount, const Node* nodes,
+                             const float* triangles, const int* order, const int* owner,
+                             Indirect settings, float4* indirect) {
+  long long local = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (local >= count) return;
+  long long pixel = first + local;
+  int index = owner[pixel];
+  if (index < 0) return;
+  const Tri& tri = tris[index];
+  int px = (int)(pixel % width), py = (int)(pixel / width);
+  double x[3], y[3], w[3];
+  imageUv(tri, width, height, x, y);
+  if (!barycentric(px + 0.5, py + 0.5, x, y, w)) return;
+  double position[3], normal[3], raw[4];
+  interpolate(tri.p, w, position);
+  interpolate(tri.n, w, normal);
+  normalize3(normal);
+  shadeIndirect((uint32_t)pixel, position, normal, settings, tris, lights, lightCount, nodes,
+                triangles, order, raw);
+  indirect[pixel] = make_float4((float)raw[0], (float)raw[1], (float)raw[2], (float)raw[3]);
+}
+
 // ---- host BVH over the float32 triangle positions the CPU BVH also tests against ----
 
 struct Build { std::vector<Node> nodes; std::vector<int> order; };
@@ -393,9 +623,19 @@ template <typename T> T* upload(const T* host, size_t count, uint64_t& deviceByt
 
 int main() {
   uint32_t header[6];
+  Indirect settings{};
   readExact(header, sizeof header);
   if (header[0] != kInputMagic || header[1] != kVersion) fail(2, "FAILED", "unknown request header");
+  readExact(&settings, sizeof settings);
   uint32_t width = header[2], height = header[3], triCount = header[4], lightCount = header[5];
+  if (settings.samples == 0 || settings.samples > kMaxSamples || settings.bounces > kMaxBounces ||
+      settings.occlusion > 1u ||
+      (settings.occlusion == 1u &&
+       !(settings.maxDistance > 0.0 && settings.maxDistance < INFINITY &&
+         settings.directFraction >= 0.0 && settings.directFraction <= 1.0 &&
+         settings.indirectFraction >= 0.0 && settings.indirectFraction <= 1.0 &&
+         settings.fullyOccluded > 0.0 && settings.fullyOccluded <= 1.0)))
+    fail(2, "FAILED", "bounce or occlusion settings are out of range");
   if (width == 0 || height == 0 || width > kMaxEdge || height > kMaxEdge ||
       (uint64_t)width * height > kMaxTexels)
     fail(2, "FAILED", "atlas size is outside 1..32768 per edge or 2^28 texels");
@@ -459,6 +699,7 @@ int main() {
   Light* dLights = upload(lights.data(), lights.size(), deviceBytes);
   Node* dNodes = upload(build.nodes.data(), build.nodes.size(), deviceBytes);
   float* dTriangles = upload(ordered.data(), ordered.size(), deviceBytes);
+  int* dOrder = upload(build.order.data(), build.order.size(), deviceBytes);
   unsigned long long* dWrites = nullptr;
   check(cudaMalloc(&dWrites, (size_t)triCount * 8), "cudaMalloc writes");
   deviceBytes += (uint64_t)triCount * 8;
@@ -472,7 +713,8 @@ int main() {
   unsigned long long totalWrites = 0;
   for (auto& value : offsets) { unsigned long long count = value; value = totalWrites; totalWrites += count; }
   if (totalWrites >= (1ull << 31)) fail(2, "FAILED", "the atlas needs more than 2^31 texel writes");
-  uint64_t needed = totalWrites * sizeof(int2) + texels * (4 + 4 + 1) + 8;
+  bool gathers = settings.bounces > 0u || settings.occlusion != 0u;
+  uint64_t needed = totalWrites * sizeof(int2) + texels * (4 + 4 + 1 + (gathers ? 16 : 0)) + 8;
   size_t freeBytes = 0, totalBytes = 0;  // read after the scene uploads, so they are not counted twice
   check(cudaMemGetInfo(&freeBytes, &totalBytes), "cudaMemGetInfo");
   if (needed + (64ull << 20) > freeBytes) {
@@ -487,6 +729,11 @@ int main() {
   uchar4* dPixels = nullptr;
   unsigned char* dValid = nullptr;
   unsigned long long* dOccluded = nullptr;
+  float4* dIndirect = nullptr;
+  if (gathers) {
+    check(cudaMalloc(&dIndirect, texels * 16), "cudaMalloc indirect");
+    check(cudaMemset(dIndirect, 0, texels * 16), "memset indirect");
+  }
   check(cudaMalloc(&dRecords, std::max<size_t>(1, totalWrites) * sizeof(int2)), "cudaMalloc records");
   check(cudaMalloc(&dOwner, texels * 4), "cudaMalloc owner");
   check(cudaMalloc(&dPixels, texels * 4), "cudaMalloc pixels");
@@ -512,8 +759,26 @@ int main() {
   ownerTriangles<<<(unsigned)((texels + threads - 1) / threads), threads>>>(dRecords, (long long)texels,
                                                                          dOwner);
   check(cudaGetLastError(), "ownerTriangles");
+  if (gathers) {
+    // Each texel traces samples x rays paths; bound each launch's work, as for the direct pass.
+    // Each path vertex casts one nearest-hit ray plus one shadow ray per light.
+    long long perTexel = (long long)settings.samples * std::max<uint32_t>(1u, settings.bounces) *
+                         (1ll + (long long)lightCount);
+    long long chunk = std::max<long long>(256, std::min<long long>(kChunk, (1ll << 26) / perTexel));
+    for (long long first = 0; first < (long long)texels; first += chunk) {
+      long long count = std::min<long long>(chunk, (long long)texels - first);
+      gatherTexels<<<(unsigned)((count + threads - 1) / threads), threads>>>(
+          dTris, first, count, (int)width, (int)height, dLights, (int)lightCount, dNodes,
+          dTriangles, dOrder, dOwner, settings, dIndirect);
+      check(cudaGetLastError(), "gatherTexels");
+      check(cudaDeviceSynchronize(), "gatherTexels");
+    }
+  }
   std::vector<unsigned char> pixels(texels * 4), valid(texels);
   std::vector<int32_t> ownerTri(texels);
+  std::vector<float> indirect(gathers ? texels * 4 : 0);
+  if (gathers)
+    check(cudaMemcpy(indirect.data(), dIndirect, texels * 16, cudaMemcpyDeviceToHost), "indirect");
   unsigned long long occludedTexels = 0;
   check(cudaMemcpy(pixels.data(), dPixels, texels * 4, cudaMemcpyDeviceToHost), "pixels");
   check(cudaMemcpy(valid.data(), dValid, texels, cudaMemcpyDeviceToHost), "valid");
@@ -521,7 +786,7 @@ int main() {
   check(cudaMemcpy(&occludedTexels, dOccluded, 8, cudaMemcpyDeviceToHost), "occluded");
   double kernelMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-  for (void* pointer : {(void*)dTris, (void*)dLights, (void*)dNodes, (void*)dTriangles,
+  for (void* pointer : {(void*)dTris, (void*)dLights, (void*)dNodes, (void*)dTriangles, (void*)dOrder, (void*)dIndirect,
                         (void*)dWrites, (void*)dRecords, (void*)dOwner, (void*)dPixels,
                         (void*)dValid, (void*)dOccluded})
     cudaFree(pointer);
@@ -538,6 +803,7 @@ int main() {
       std::fwrite(pixels.data(), 1, pixels.size(), stdout) != pixels.size() ||
       std::fwrite(valid.data(), 1, valid.size(), stdout) != valid.size() ||
       std::fwrite(ownerTri.data(), 4, ownerTri.size(), stdout) != ownerTri.size() ||
+      std::fwrite(indirect.data(), 4, indirect.size(), stdout) != indirect.size() ||
       std::fflush(stdout) != 0)
     fail(3, "FAILED", "could not write the response");
   return 0;

@@ -267,8 +267,8 @@ const CONFIG_ERRORS: readonly IConfigErrorCase[] = [
     name: "rejects a non-object models.lightmap",
   },
   {
-    config: { models: { lightmap: { atlasSize: 1024, padding: 2, samples: 4 } } },
-    message: "TN_ASSETS_CONFIG_UNKNOWN_KEY: assets.models.lightmap.samples is not recognised.",
+    config: { models: { lightmap: { atlasSize: 1024, padding: 2, quality: 4 } } },
+    message: "TN_ASSETS_CONFIG_UNKNOWN_KEY: assets.models.lightmap.quality is not recognised.",
     name: "rejects an unknown models.lightmap key",
   },
   {

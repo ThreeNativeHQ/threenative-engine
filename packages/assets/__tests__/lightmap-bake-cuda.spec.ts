@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +16,7 @@ import {
 } from "../src/passes/lightmap-bake-cuda.js";
 import {
   AUTO_CUDA_MIN_TEXELS,
+  DIRECT_LIGHT_ONLY,
   type IPunctualLight,
   type ITriangle,
   bakeStaticLightmap,
@@ -31,6 +33,7 @@ const required = process.env.TN_REQUIRE_CUDA === "1";
 const available = resolveNvcc() !== null && existsSync("/dev/nvidiactl");
 
 const TRIANGLE: ITriangle = {
+  albedo: [0.5, 0.5, 0.5],
   material: "m",
   normals: [
     [0, 0, 1],
@@ -177,12 +180,17 @@ function withNanNormals(triangles: readonly ITriangle[]): ITriangle[] {
 /** Runs the exported spot check with the CPU's own occlusion index for `document`. */
 async function spotCheck(
   document: Document,
-  raster: Parameters<typeof cudaSpotCheck>[5],
+  raster: Parameters<typeof cudaSpotCheck>[3],
 ): Promise<string | null> {
   const { lights, triangles } = lightmapSceneInputs(document);
   const occlusion = await lightmapOcclusionIndex(triangles);
   try {
-    return cudaSpotCheck(triangles, lights, occlusion, 24, 24, raster);
+    return cudaSpotCheck(
+      { indirect: DIRECT_LIGHT_ONLY, lights, occlusion, triangles },
+      24,
+      24,
+      raster,
+    );
   } finally {
     occlusion.dispose();
   }
@@ -197,7 +205,7 @@ process.stdin.on("end", () => {
   const texels = input.readUInt32LE(8) * input.readUInt32LE(12);
   const out = Buffer.alloc(288 + texels * 9);
   out.writeUInt32LE(0x4f4c4e54, 0);
-  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(3, 4);
   out.write("liar", 32);
   out.fill(255, 288, 288 + texels * 5);
   process.stdout.write(out);
@@ -308,7 +316,8 @@ describe("CUDA lightmap backend: toolkit and protocol guards", () => {
     const occlusion = await lightmapOcclusionIndex(broken);
     try {
       const raster = { owners, pixels, valid: new Uint8Array(24 * 24).fill(1) };
-      expect(cudaSpotCheck(broken, lights, occlusion, 24, 24, raster)).toBeNull();
+      const scene = { indirect: DIRECT_LIGHT_ONLY, lights, occlusion, triangles: broken };
+      expect(cudaSpotCheck(scene, 24, 24, raster)).toBeNull();
     } finally {
       occlusion.dispose();
     }
@@ -328,6 +337,7 @@ describe("CUDA lightmap backend: toolkit and protocol guards", () => {
     const occlusion = await lightmapOcclusionIndex(broken);
     let rays = 0;
     const counting = {
+      closest: occlusion.closest,
       dispose: () => occlusion.dispose(),
       hits: (...args: Parameters<typeof occlusion.hits>) => {
         rays += 1;
@@ -336,7 +346,8 @@ describe("CUDA lightmap backend: toolkit and protocol guards", () => {
     };
     try {
       const raster = { owners, pixels, valid: new Uint8Array(size * size).fill(1) };
-      expect(cudaSpotCheck(broken, lights, counting, size, size, raster)).toBeNull();
+      const scene = { indirect: DIRECT_LIGHT_ONLY, lights, occlusion: counting, triangles: broken };
+      expect(cudaSpotCheck(scene, size, size, raster)).toBeNull();
     } finally {
       counting.dispose();
     }
@@ -352,6 +363,28 @@ describe("CUDA lightmap backend: toolkit and protocol guards", () => {
     expect(() => decodeCudaResponse(Buffer.alloc(288 + 36), 2, 2)).toThrow(
       /TN_ASSETS_LIGHTMAP_CUDA_FAILED: .*unknown header/u,
     );
+  });
+});
+
+describe("CPU lightmap workers where charts overlap", () => {
+  it("keep the last writer and count every shadowed write, as the single-thread bake did", async () => {
+    // Pinned from commit e1cc214e70, before the CPU bake ran on workers: 24x24 texels written
+    // twice, 600 of the 1152 writes shadowed.
+    const pinned = {
+      lower: "518b0c3a14c0c328d592a9bef2ee32b36b0b0fe762657bec2fa6555748a99eea",
+      upper: "68d410af550407ebbb63b2a9c178560ff125cd5ea9ee6c8b29600d6c97458f20",
+    };
+    for (const cpuThreads of [1, 3]) {
+      for (const lowerFirst of [true, false]) {
+        const bake = await bakeStaticLightmap(overlapScene(lowerFirst), 24, 24, 0, "cpu", {
+          cpuThreads,
+        });
+        expect([
+          createHash("sha256").update(bake.pixels).digest("hex"),
+          bake.occludedTexels,
+        ]).toEqual([lowerFirst ? pinned.lower : pinned.upper, 600]);
+      }
+    }
   });
 });
 
@@ -440,11 +473,13 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
 
   it("auto bakes a large atlas on the GPU and cooks the CPU's bytes, manifest included", async () => {
     const glb = await lightmapRoomGlb(0.5);
-    const cpu = (await createLightmapPass({ atlasSize: 512, backend: "cpu", padding: 2 }).apply(
+    // Bounce light stays on, at 16 paths per texel so the CPU reference stays fast on a busy host.
+    const light = { padding: 2, samples: 16 };
+    const cpu = (await createLightmapPass({ ...light, atlasSize: 512, backend: "cpu" }).apply(
       glb,
       "room.glb",
     )) as IAssetPassOutput;
-    const auto = (await createLightmapPass({ atlasSize: 512, padding: 2 }).apply(
+    const auto = (await createLightmapPass({ ...light, atlasSize: 512 }).apply(
       glb,
       "room.glb",
     )) as IAssetPassOutput;

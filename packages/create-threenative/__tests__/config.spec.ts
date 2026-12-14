@@ -1302,7 +1302,14 @@ const SEAM_SAMPLE = {
   lod: false,
   models: {
     compact: false,
-    lightmap: { atlasSize: 128, backend: "cpu", padding: 2 },
+    lightmap: {
+      ambientOcclusion: { maxDistance: 1 },
+      atlasSize: 128,
+      backend: "cpu",
+      bounces: 1,
+      padding: 2,
+      samples: 4,
+    },
     passes: {
       dedup: true,
       meshopt: false,

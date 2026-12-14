@@ -1,3 +1,4 @@
+import { constants as constants_ } from "node:buffer";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -14,7 +15,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { LIGHTMAP_CUDA_SOURCE } from "./lightmap-bake-kernel.js";
-import type { IPunctualLight, ITriangle } from "./lightmap-bake.js";
+import {
+  DIRECT_LIGHT_ONLY,
+  type ILightmapIndirect,
+  type IPunctualLight,
+  type ITriangle,
+} from "./lightmap-bake.js";
 
 /**
  * Optional development-time CUDA backend for the static lightmap bake (PRD-981).
@@ -37,10 +43,13 @@ const BAKE_TIMEOUT_MS = 30 * 60_000;
 const STDERR_LIMIT = 16_384;
 const INPUT_MAGIC = 0x4d4c4e54; // "TNLM"
 const OUTPUT_MAGIC = 0x4f4c4e54; // "TNLO"
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 // Per texel: RGBA, a valid flag, and the int32 index of the triangle that wrote it (-1: none).
 const BYTES_PER_TEXEL = 4 + 1 + 4;
-const TRIANGLE_DOUBLES = 24;
+/** Raw bounce light (RGB) and occlusion as float32, present when bounce light or AO is on. */
+const INDIRECT_BYTES_PER_TEXEL = 16;
+const TRIANGLE_DOUBLES = 27;
+const HEADER_BYTES = 4 * 6 + 4 * 4 + 4 * 8;
 const LIGHT_BYTES = 8 + 13 * 8;
 const OUTPUT_HEADER_BYTES = 4 + 4 + 8 + 8 + 8 + 256;
 // sm_75 (Turing) is the oldest architecture CUDA 13 still targets; the embedded PTX lets the
@@ -54,6 +63,8 @@ export interface ICudaLightmapRaster {
   readonly deviceBytes: number;
   readonly kernelMs: number;
   readonly occludedTexels: number;
+  /** Unfiltered bounce light and occlusion, four float32 per texel; absent for direct light only. */
+  readonly indirect?: Float32Array;
   /** The triangle whose write survived on each texel, or -1; the CPU spot check reads it. */
   readonly owners: Int32Array;
   readonly pixels: Uint8Array;
@@ -216,17 +227,19 @@ function lightType(light: IPunctualLight): number {
 }
 
 /**
- * Host-endian request (the kernel runs on the same machine): a 6 x u32 header, 24 doubles per
- * triangle (world positions, world normals, TEXCOORD_1), then per light a u32 type, a u32 pad and
- * 13 doubles.
+ * Host-endian request (the kernel runs on the same machine): a 6 x u32 header; the bounce settings
+ * (u32 samples, bounces, occlusion flag, pad; doubles maxDistance, directFraction,
+ * indirectFraction, fullyOccludedFraction); 27 doubles per triangle (world positions, world
+ * normals, TEXCOORD_1, diffuse albedo); then per light a u32 type, a u32 pad and 13 doubles.
  */
 export function encodeCudaRequest(
   triangles: readonly ITriangle[],
   lights: readonly IPunctualLight[],
   width: number,
   height: number,
+  indirect: ILightmapIndirect = DIRECT_LIGHT_ONLY,
 ): Buffer {
-  const headerBytes = 4 * 6;
+  const headerBytes = HEADER_BYTES;
   const lightsAt = headerBytes + triangles.length * TRIANGLE_DOUBLES * 8;
   const bytes = new ArrayBuffer(lightsAt + lights.length * LIGHT_BYTES);
   new Uint32Array(bytes, 0, 6).set([
@@ -237,10 +250,22 @@ export function encodeCudaRequest(
     triangles.length,
     lights.length,
   ]);
+  const ao = indirect.ambientOcclusion;
+  new Uint32Array(bytes, 24, 4).set([indirect.samples, indirect.bounces, ao === null ? 0 : 1, 0]);
+  new Float64Array(bytes, 40, 4).set(
+    ao === null
+      ? [0, 0, 0, 0]
+      : [ao.maxDistance, ao.directFraction, ao.indirectFraction, ao.fullyOccludedFraction],
+  );
   const doubles = new Float64Array(bytes, headerBytes, triangles.length * TRIANGLE_DOUBLES);
   for (const [index, triangle] of triangles.entries()) {
     doubles.set(
-      [...triangle.positions.flat(), ...triangle.normals.flat(), ...triangle.uv.flat()],
+      [
+        ...triangle.positions.flat(),
+        ...triangle.normals.flat(),
+        ...triangle.uv.flat(),
+        ...triangle.albedo,
+      ],
       index * TRIANGLE_DOUBLES,
     );
   }
@@ -261,15 +286,23 @@ export function encodeCudaRequest(
   return Buffer.from(bytes);
 }
 
+function responseBytes(texels: number, gathers: boolean): number {
+  return (
+    OUTPUT_HEADER_BYTES + texels * (BYTES_PER_TEXEL + (gathers ? INDIRECT_BYTES_PER_TEXEL : 0))
+  );
+}
+
 export function decodeCudaResponse(
   output: Buffer,
   width: number,
   height: number,
+  gathers = false,
 ): ICudaLightmapRaster {
   const texels = width * height;
-  if (output.length !== OUTPUT_HEADER_BYTES + texels * BYTES_PER_TEXEL) {
+  const expected = responseBytes(texels, gathers);
+  if (output.length !== expected) {
     throw new Error(
-      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned ${String(output.length)} bytes; expected ${String(OUTPUT_HEADER_BYTES + texels * BYTES_PER_TEXEL)}.`,
+      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned ${String(output.length)} bytes; expected ${String(expected)}.`,
     );
   }
   if (output.readUInt32LE(0) !== OUTPUT_MAGIC || output.readUInt32LE(4) !== PROTOCOL_VERSION) {
@@ -291,6 +324,17 @@ export function decodeCudaResponse(
         .buffer,
     ),
     valid: new Uint8Array(output.buffer, output.byteOffset + body + texels * 4, texels).slice(),
+    ...(gathers
+      ? {
+          indirect: new Float32Array(
+            new Uint8Array(
+              output.buffer,
+              output.byteOffset + body + texels * 9,
+              texels * 16,
+            ).slice().buffer,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -357,7 +401,15 @@ export function runCudaKernel(
         reject(new Error(named ?? `TN_ASSETS_LIGHTMAP_CUDA_FAILED: ${reason}`));
         return;
       }
-      resolve(Buffer.concat(chunks));
+      try {
+        resolve(Buffer.concat(chunks));
+      } catch (error) {
+        reject(
+          new Error(
+            `TN_ASSETS_LIGHTMAP_CUDA_FAILED: could not hold the response (${errorText(error)}).`,
+          ),
+        );
+      }
     });
     child.stdin.end(input);
   });
@@ -370,16 +422,24 @@ export async function rasterizeCuda(
   width: number,
   height: number,
   options: ICudaRunOptions = {},
+  indirect: ILightmapIndirect = DIRECT_LIGHT_ONLY,
 ): Promise<ICudaLightmapRaster> {
   const env = options.env ?? process.env;
+  const gathers = indirect.bounces > 0 || indirect.ambientOcclusion !== null;
+  const expected = responseBytes(width * height, gathers);
+  if (expected > constants_.MAX_LENGTH) {
+    throw new Error(
+      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: a ${String(width)}x${String(height)} response needs ${String(expected)} bytes, above Node's ${String(constants_.MAX_LENGTH)}-byte Buffer limit.`,
+    );
+  }
   const binary = await cudaLightmapBinary(env, options.nvccFallbacks ?? STANDARD_NVCC);
   if (!existsSync(binary)) throw cudaUnavailable(`the compiled kernel '${binary}' is missing`);
   const output = await runCudaKernel(
     binary,
-    encodeCudaRequest(triangles, lights, width, height),
+    encodeCudaRequest(triangles, lights, width, height, indirect),
     options.timeoutMs ?? BAKE_TIMEOUT_MS,
     env,
-    OUTPUT_HEADER_BYTES + width * height * BYTES_PER_TEXEL,
+    expected,
   );
-  return decodeCudaResponse(output, width, height);
+  return decodeCudaResponse(output, width, height, gathers);
 }

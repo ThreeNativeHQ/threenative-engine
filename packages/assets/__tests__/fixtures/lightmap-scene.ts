@@ -62,7 +62,20 @@ function addMesh(
         .setArray(new Uint16Array(index.array))
         .setBuffer(buffer),
     )
-    .setMaterial(document.createMaterial(name));
+    .setMaterial(
+      // Non-metallic and coloured, so bounce light carries a visible tint: red walls, grey floor,
+      // pale knots and spheres. glTF's default material is fully metallic and reflects no diffuse.
+      document
+        .createMaterial(name)
+        .setMetallicFactor(0)
+        .setBaseColorFactor(
+          name.startsWith("wall")
+            ? [0.8, 0.25, 0.2, 1]
+            : name === "floor"
+              ? [0.6, 0.6, 0.6, 1]
+              : [0.85, 0.8, 0.7, 1],
+        ),
+    );
   const node = document
     .createNode(name)
     .setMesh(document.createMesh(name).addPrimitive(primitive))
