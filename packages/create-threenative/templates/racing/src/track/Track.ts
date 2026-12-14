@@ -810,8 +810,12 @@ function dressCircuit(
   // **Trees** beyond the circuit, on a seeded jitter so two captures frame the same world. The
   // distance test is why a conifer never stands in the run-off.
   const pine = treeGeometry();
-  const trunks = new InstancedBatch({ geometry: pine.trunk, material: materials.trunk });
-  const canopies = new InstancedBatch({ geometry: pine.canopy, material: materials.canopy });
+  // One bounding sphere around the entire circuit submits every tree from every camera.
+  // Keep the seeded placement order and cull the ring in 30-degree arcs.
+  const arcs = Array.from({ length: 12 }, () => ({
+    trunks: new InstancedBatch({ geometry: pine.trunk, material: materials.trunk }),
+    canopies: new InstancedBatch({ geometry: pine.canopy, material: materials.canopy }),
+  }));
   let seed = 6132;
   const jitter = (): number => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -834,15 +838,19 @@ function dressCircuit(
       rotation: [0, jitter() * Math.PI, 0] as [number, number, number],
       scale: [scale, scale, scale] as [number, number, number],
     };
-    trunks.place(placement);
-    canopies.place(placement);
+    const arc = arcs[Math.floor((index * arcs.length) / 190)];
+    if (!arc) throw new Error("Missing treeline arc");
+    arc.trunks.place(placement);
+    arc.canopies.place(placement);
   }
-  for (const [batch, name] of [
-    [trunks, "treeline-trunks"],
-    [canopies, "treeline-canopies"],
-  ] as const) {
-    const mesh = batch.build({ castShadow: true, name });
-    if (mesh !== undefined) ctx.add(mesh);
+  for (const [index, { trunks, canopies }] of arcs.entries()) {
+    for (const [batch, name] of [
+      [trunks, "treeline-trunks"],
+      [canopies, "treeline-canopies"],
+    ] as const) {
+      const mesh = batch.build({ castShadow: true, name: `${name}-${index}` });
+      if (mesh !== undefined) ctx.add(mesh);
+    }
   }
 
   // **Distant hills**, so the horizon has a shape instead of a line. Placed relative to the

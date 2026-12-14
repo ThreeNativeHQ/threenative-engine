@@ -1,8 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IGamePlatformSource } from "../src/game.js";
-import { reloadAfterGpuMemoryLoss, routeGpuMemoryReload } from "../src/launch-diagnostics.js";
+import {
+  type ILaunchFailure,
+  onLaunchFailure,
+  reloadAfterGpuMemoryLoss,
+  reportLaunchFailure,
+  resetLaunchFailures,
+  routeGpuMemoryReload,
+  routeWebglFallbackReload,
+} from "../src/launch-diagnostics.js";
 import { detectPlatform } from "../src/platform.js";
-import { serveWorkerGame, startWorkerGame } from "../src/worker.js";
+import { WORKER_RELOAD_ANSWER_MS, serveWorkerGame, startWorkerGame } from "../src/worker.js";
 
 // PRD-752: a web game runs in a dedicated worker on an OffscreenCanvas. The page keeps the DOM, the
 // HUD and the input; the worker runs the unchanged portable `game.ts`. These tests link the two ends
@@ -1247,6 +1255,130 @@ describe("worker game host (PRD-752)", () => {
     expect(
       (created[0] as { gain: { setTargetAtTime: ReturnType<typeof vi.fn> } }).gain.setTargetAtTime,
     ).toHaveBeenCalledWith(0.25, 0, 0.1);
+    handle.stop();
+  });
+});
+
+// The page owns every reload a worker game asks for. The worker waits a bounded time for the page's
+// answer: accepted, the page goes away; refused or silent, the worker takes its next remedy (after a
+// GPU-memory reload, the Three.js engine) or reports why the final attempt could not be made.
+describe("a worker game's reload requests, answered, refused or unanswered", () => {
+  const shader =
+    "TN_WASM_DEVICE_ERROR: 1 error generated while compiling the shader: 1491:515: maximum parser recursive depth reached";
+  const oom = "TN_WASM_DEVICE_ERROR: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY";
+  let seen: ILaunchFailure[] = [];
+  let unsubscribe: () => void = () => undefined;
+
+  function tab(stored = new Map<string, string>()) {
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    return stored;
+  }
+
+  function linked() {
+    const { scope, worker } = link();
+    const { container } = page();
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    serveWorkerGame({ start: () => new Promise(() => {}) }, scope);
+    const handle = startWorkerGame(
+      worker as unknown as Worker,
+      container as unknown as HTMLElement,
+    );
+    void handle.ready.catch(() => undefined);
+    return { handle, reload };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    resetLaunchFailures();
+    seen = [];
+    unsubscribe = onLaunchFailure((failure) => seen.push(failure));
+    return () => {
+      unsubscribe();
+      routeGpuMemoryReload(undefined);
+      routeWebglFallbackReload(undefined);
+      resetLaunchFailures();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    };
+  });
+
+  it("reloads the page once into the Three.js engine when the worker's Wasm engine cannot start", async () => {
+    const stored = tab();
+    const { handle, reload } = linked();
+    reportLaunchFailure({ kind: "start-failed", message: shader });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(stored.get("tnWebglFallback")).toBe("1");
+    expect(stored.get("tnEngineFallbackReason")).toBe(shader);
+    expect(vi.mocked(console.warn).mock.calls.map(String).join("\n")).toContain(
+      "TN_ENGINE_FALLBACK",
+    );
+    // The page answered and is going away: no panel for a failure the next engine may not have.
+    expect(seen).toEqual([]);
+    // A page that accepted and then stayed (a reload the browser cancelled) is reported, bounded.
+    await vi.advanceTimersByTimeAsync(2 * WORKER_RELOAD_ANSWER_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.message).toContain(shader);
+    expect(seen[0]?.message).toContain("did not reload");
+    handle.stop();
+  });
+
+  it("reports both failures, once, when the page cannot reload into the Three.js engine", async () => {
+    vi.stubGlobal("sessionStorage", undefined);
+    const { handle, reload } = linked();
+    reportLaunchFailure({ kind: "start-failed", message: shader });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reload).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.kind).toBe("start-failed");
+    expect(seen[0]?.message).toContain(shader);
+    expect(seen[0]?.message).toMatch(/could not reload into the Three\.js engine/u);
+    await vi.advanceTimersByTimeAsync(2 * WORKER_RELOAD_ANSWER_MS);
+    expect(seen).toHaveLength(1);
+    handle.stop();
+  });
+
+  it("treats a page that never answers as a refusal, within a bound, and says so", async () => {
+    tab();
+    const scope = Object.assign(new EventTarget(), { postMessage: vi.fn() }) as unknown as Scope;
+    serveWorkerGame({ start: () => new Promise(() => {}) }, scope);
+    reportLaunchFailure({ kind: "start-failed", message: shader });
+    await vi.advanceTimersByTimeAsync(WORKER_RELOAD_ANSWER_MS - 100);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.message).toContain(shader);
+    expect(seen[0]?.message).toContain("did not answer");
+  });
+
+  it("gives a refused GPU-memory reload's page the Three.js engine instead, once", async () => {
+    // This tab already spent its memory reload: the page refuses a second one.
+    const stored = tab(new Map([["threenative.gpuMemoryReload", "1"]]));
+    const { handle, reload } = linked();
+    reportLaunchFailure({ kind: "start-failed", message: oom });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(stored.get("tnWebglFallback")).toBe("1");
+    expect(seen).toEqual([]);
+    handle.stop();
+  });
+
+  it("keeps the worker's own memory reload when the page accepts it", async () => {
+    const stored = tab();
+    const { handle, reload } = linked();
+    expect(reloadAfterGpuMemoryLoss(oom)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(stored.has("threenative.gpuMemoryReload")).toBe(true);
+    expect(stored.has("tnWebglFallback")).toBe(false);
     handle.stop();
   });
 });

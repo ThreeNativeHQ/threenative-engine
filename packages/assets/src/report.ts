@@ -384,7 +384,11 @@ export interface IModelSizeRow {
   readonly lightmap?: {
     readonly atlasHeight: number;
     readonly atlasWidth: number;
+    /** The backend that shaded the texels (PRD-981). */
+    readonly backend?: "cpu" | "cuda";
     readonly bakeMs: number;
+    /** Why `backend: "auto"` baked on the CPU. */
+    readonly fallbackReason?: string;
     readonly bytesAfter: number;
     readonly bytesBefore: number;
     readonly dilatedTexels: number;
@@ -544,7 +548,7 @@ export function formatModelSizes(rows: readonly IModelSizeRow[]): readonly strin
       model,
       ...reduced,
       ...images,
-      `lightmap ${row.logicalPath}: atlas ${map.atlasWidth}x${map.atlasHeight}, ${map.validTexels} valid + ${map.dilatedTexels} dilated texels, ${map.occludedTexels} occluded, ${map.bytesBefore} -> ${map.bytesAfter} bytes ${deltaLabel(map.bytesBefore, map.bytesAfter)}, bake ${map.bakeMs.toFixed(1)} ms`,
+      `lightmap ${row.logicalPath}: atlas ${map.atlasWidth}x${map.atlasHeight}, ${map.validTexels} valid + ${map.dilatedTexels} dilated texels, ${map.occludedTexels} occluded, ${map.bytesBefore} -> ${map.bytesAfter} bytes ${deltaLabel(map.bytesBefore, map.bytesAfter)}, bake ${map.bakeMs.toFixed(1)} ms${map.backend === undefined ? "" : ` on ${map.backend}`}${map.fallbackReason === undefined ? "" : ` (CUDA skipped: ${map.fallbackReason})`}`,
     ];
   });
   const before = rows.reduce((total, row) => total + row.before, 0);

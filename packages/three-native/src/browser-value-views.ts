@@ -313,6 +313,37 @@ export function defineValueViews(host: IValueViewHost): IValueViews {
     const lane = heap
       ? (address: number): number => heap(address + 8)[address / 8] as number
       : (address: number): number => read(address, 1) as number;
+    // One address and one current heap per set. Debug counts individual writes, and
+    // coercing an object to a number can grow Wasm memory between stores.
+    if (
+      name === "Vector3" &&
+      heap &&
+      !sharedTransformWrite &&
+      binding.fields?.x?.[0] === 0 &&
+      binding.fields.y?.[0] === 8 &&
+      binding.fields.z?.[0] === 16
+    ) {
+      const set = accessors.set as (this: object, x: number, y: number, z?: number) => object;
+      Object.defineProperty(accessors, "set", {
+        configurable: true,
+        writable: true,
+        value(this: object, x: number, y: number, z?: number) {
+          if (
+            typeof x !== "number" ||
+            typeof y !== "number" ||
+            (z !== undefined && typeof z !== "number")
+          )
+            return set.call(this, x, y, z);
+          const address = addressOf(this);
+          const values = heap(address + 24);
+          const at = address / 8;
+          values[at] = x;
+          values[at + 1] = y;
+          if (z !== undefined) values[at + 2] = z;
+          return this;
+        },
+      });
+    }
     if (name === "Quaternion" && binding.fields !== undefined) {
       const offsets = ["x", "y", "z", "w"].map((key) => binding.fields?.[key]?.[0] ?? 0);
       ["_x", "_y", "_z", "_w"].forEach((key, index) => {

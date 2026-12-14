@@ -52,6 +52,7 @@ import {
   bundleOwnedWeb,
   desktopEngine,
   ownedEnginePlayerPath,
+  ownedEngineRescue,
   launchAndroidConformanceActivity,
   runCommand,
   validateWindowedSurfaceOutput,
@@ -1904,4 +1905,13 @@ test("vehicle conformance resolves Rapier from its own clean catalog importer", 
     assert.ok(Object.keys(result.metafile.inputs).some(input => input.includes("rapier")));
     assert.ok(result.outputFiles[0].contents.length > 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an owned-engine row the Three.js engine rescued fails, and a Wasm row passes", () => {
+  expect(ownedEngineRescue({ engine: "threenative", fallback: null })).toBeUndefined();
+  expect(ownedEngineRescue({ engine: null, fallback: null })).toBeUndefined();
+  expect(ownedEngineRescue({ engine: "threejs", fallback: "the Wasm engine did not start: TN_WASM_BOOT_STALLED" })).toMatch(
+    /^TN_CONFORMANCE_ENGINE_FALLBACK: .*TN_WASM_BOOT_STALLED\)$/u,
+  );
+  expect(ownedEngineRescue({ engine: "threejs", fallback: null })).toMatch(/^TN_CONFORMANCE_ENGINE_FALLBACK: .*\(threejs\)$/u);
 });

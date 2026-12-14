@@ -13,6 +13,23 @@
       "kind": "wait",
       "label": "observe",
       "waitTicks": 120
+    },
+    {
+      "kind": "wait",
+      "label": "fallback",
+      "waitTicks": 120,
+      "screenshot": true
+    },
+    {
+      "kind": "wait",
+      "label": "recovered",
+      "waitTicks": 600,
+      "screenshot": true
+    },
+    {
+      "kind": "wait",
+      "label": "lifetime",
+      "waitTicks": 4800
     }
   ],
   "assert": {
@@ -23,6 +40,12 @@
         "path": "error",
         "equals": "",
         "allowTrivial": "Every sampled frame must remain free of this failure."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "meshDone",
+        "equals": true
       },
       {
         "entity": "stability",
@@ -55,6 +78,73 @@
         "path": "streamFailures",
         "equals": 0,
         "allowTrivial": "Every sampled frame must remain free of this failure."
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "scriptedFailures",
+        "equals": 1
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "fallbackWidth",
+        "equals": 128
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "fallbackAtTick",
+        "lte": 241
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "recoveredWidth",
+        "equals": 256
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "recoveredAtTick",
+        "lte": 841
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "liveBlockBytes",
+        "lte": 120000
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "poolMatches",
+        "equals": true
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "baselineStreams",
+        "equals": 4
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "baselineStreamBytes",
+        "gte": 1
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "lifetimeSamples",
+        "equals": 20
+      },
+      {
+        "entity": "stability",
+        "component": "probe",
+        "path": "lifetimeMismatches",
+        "equals": 0,
+        "allowTrivial": "Every drain must return to the warmed baseline."
       }
     ]
   },

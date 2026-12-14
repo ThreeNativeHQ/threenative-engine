@@ -831,6 +831,27 @@ describe("InputMap", () => {
     input.dispose();
   });
 
+  it("does nothing, once reported, where the browser has no Pointer Lock API (iPhone Safari)", () => {
+    // WebKit's mobile profile and iPhone Safari expose neither requestPointerLock nor exitPointerLock.
+    vi.stubGlobal("document", new EventTarget());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const target = new EventTarget();
+    const input = new InputMap({ look: { pointerRelative: true } }, target, target);
+    try {
+      expect(() => input.releaseMouse()).not.toThrow();
+      expect(() => input.captureMouse()).not.toThrow();
+      expect(() => input.releaseMouse()).not.toThrow();
+      expect(input.raw.pointer.captured).toBe(false);
+      expect(warn.mock.calls.map((call) => String(call[0]))).toEqual([
+        expect.stringMatching(/^TN_POINTER_LOCK_UNSUPPORTED:/u),
+      ]);
+    } finally {
+      input.dispose();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("releases one pointer without disturbing the other and promotes the next primary", () => {
     const target = new EventTarget();
     const input = new InputMap({ fire: { pointer: true } }, target);

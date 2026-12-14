@@ -1,4 +1,6 @@
+#include "mystral/audio/audio_bindings.h"
 #include "mystral/audio/audio_context.h"
+#include "mystral/js/engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +64,74 @@ int main() {
 #endif
 
     AudioContext context;
+
+    // A loop at fractional speed keeps both phase and interpolation through a live rate change.
+    {
+        auto samples = constantBuffer(context);
+        for (int i = 0; i < 4; ++i) samples->getChannelData(0)[i] = 0.2f * i;
+        auto loop = context.createBufferSource();
+        loop->setBuffer(samples);
+        loop->setLoop(true);
+        loop->setPlaybackRate(0.5);
+        loop->start();
+        float output[14] = {};
+        loop->process(output, 3, 2);
+        loop->setPlaybackRate(1.75);
+        loop->process(output + 6, 4, 2);
+        const float expected[] = {0, 0.1f, 0.2f, 0.3f, 0.45f, 0.2f, 0.55f};
+        for (int i = 0; i < 7; ++i) {
+            if (!closeTo(output[2 * i], expected[i]) || !closeTo(output[2 * i + 1], expected[i])) {
+                std::cerr << "audio rate or loop phase lost at frame " << i << '\n';
+                return 1;
+            }
+        }
+    }
+
+    // Three's `Audio.setPlaybackRate` automates `source.playbackRate`; the binding must carry that to
+    // the rendered rate, not keep it as a JavaScript number. A ramp buffer makes the step the rate.
+    {
+        auto engine = mystral::js::createEngine();
+        if (engine == nullptr) {
+            std::cerr << "no JavaScript engine was compiled into this build\n";
+            return 1;
+        }
+        mystral::audio::initializeAudioBindings(engine.get());
+        engine->evalWithResult(
+            "globalThis.__rateSource = new AudioContext().createBufferSource();"
+            "__rateSource.playbackRate.setValueAtTime(2, 0);",
+            "audio_graph_playback_rate.js");
+        auto* source = static_cast<mystral::audio::AudioBufferSourceNode*>(static_cast<mystral::audio::AudioNode*>(
+            engine->getPrivateData(engine->getGlobalProperty("__rateSource"))));
+        auto ramp = context.createBuffer(1, 16, 44100.0f);
+        for (int i = 0; i < 16; ++i) ramp->getChannelData(0)[i] = static_cast<float>(i);
+        source->setBuffer(ramp);
+        source->start();
+        float output[6] = {};
+        source->process(output, 3, 2);
+        const float step = output[4] - output[2];
+        mystral::audio::cleanupAudioBindings();
+        if (!closeTo(step, 2.0f)) {
+            std::cerr << "automated playbackRate was not rendered: step " << step << ", want 2\n";
+            return 1;
+        }
+    }
+
+    // A rate that ramps up from 0 inside one block holds the read head at 0, then plays the rest of the block.
+    {
+        auto source = context.createBufferSource();
+        auto ramp = context.createBuffer(1, 16, 44100.0f);
+        for (int i = 0; i < 16; ++i) ramp->getChannelData(0)[i] = static_cast<float>(i);
+        source->setBuffer(ramp);
+        source->playbackRate().setValueAtTime(0.0f, 0.0);
+        source->playbackRate().linearRampToValueAtTime(1.0f, 4.0 / 44100.0);
+        source->start();
+        float output[16] = {};
+        source->process(output, 8, 2);
+        if (!(output[14] > 0.0f)) {
+            std::cerr << "a playbackRate ramp from 0 dropped the rest of the block: last frame " << output[14] << '\n';
+            return 1;
+        }
+    }
 
     mystral::audio::AudioParam ramp(0.0f);
     ramp.setValueAtTime(0.0f, 0.0);
@@ -560,10 +630,110 @@ int main() {
         }
     }
 
+    // PRD-979: a buffer plays at its own rate. A 48 kHz stream chunk on a 44.1 kHz context used to
+    // advance one buffer frame per output frame: 9% fast and sharp, and `AudioBus.stream`, which
+    // schedules the next chunk at `frames / buffer.sampleRate`, drifted ahead of what it heard.
+    size_t resampledFrames = 0;
+    {
+        constexpr size_t kBufferFrames = 4800;  // 0.1 s at 48 kHz
+        auto buffer = context.createBuffer(1, kBufferFrames, 48000.0f);
+        std::fill_n(buffer->getChannelData(0), kBufferFrames, 1.0f);
+        auto source = context.createBufferSource();
+        source->setBuffer(buffer);
+        source->start(0.0);
+        std::vector<float> block(512 * 2, 0.0f);
+        for (int i = 0; i < 64 && source->isPlaying(); i++) {
+            std::fill(block.begin(), block.end(), 0.0f);
+            source->process(block.data(), 512, 2);
+            for (size_t f = 0; f < 512; f++)
+                if (block[f * 2] > 0.5f) resampledFrames++;
+        }
+        const double expected = kBufferFrames * context.sampleRate() / 48000.0;  // 4410 at 44.1 kHz
+        if (std::abs(static_cast<double>(resampledFrames) - expected) > 2.0) {
+            std::cerr << "a 48 kHz buffer played " << resampledFrames << " output frames, expected "
+                      << expected << '\n';
+            return 1;
+        }
+    }
+
+    // A start inside the block begins on its own frame, not at the block's first frame: the
+    // stream's quarter-second chunks are scheduled back to back and must not overlap or gap.
+    size_t lateLead = 0;
+    {
+        AudioContext offline;
+        auto source = offline.createBufferSource();
+        source->setBuffer(constantBuffer(offline, 1024));
+        const double when = offline.currentTime() + 100.0 / offline.sampleRate();
+        source->start(when);
+        std::vector<float> block(512 * 2, 0.0f);
+        source->process(block.data(), 512, 2);
+        while (lateLead < 512 && block[lateLead * 2] == 0.0f) lateLead++;
+        // The device stays paused here (nothing calls resume), so the clock is still 0.
+        if (lateLead != 100) {
+            std::cerr << "a start 100 frames into the block began at frame " << lateLead << '\n';
+            return 1;
+        }
+    }
+
+    // AnalyserNode observes what is connected into it, after the gain that feeds it.
+    size_t peakBin = 0;
+    float peakDb = -1000.0f;
+    {
+        AudioContext probe;
+        auto analyser = probe.createAnalyser();
+        if (analyser->setFftSize(1000) || !analyser->setFftSize(8192) || analyser->fftSize() != 8192) {
+            std::cerr << "fftSize accepted a non power of two or refused 8192\n";
+            return 1;
+        }
+        analyser->setSmoothingTimeConstant(0.0);
+        std::vector<float> silent(4096, 0.0f);
+        analyser->getFloatFrequencyData(silent.data(), silent.size());
+        if (!std::isinf(silent[100]) || silent[100] > 0) {
+            std::cerr << "an analyser with no input read " << silent[100] << " dB, not -Infinity\n";
+            return 1;
+        }
+        auto source = probe.createBufferSource();
+        source->setBuffer(toneBuffer(probe, 1000.0f));
+        auto gain = probe.createGain();
+        gain->gain().setValue(0.5f);
+        source->connect(gain.get());
+        gain->connect(analyser.get());
+        analyser->connect(probe.destination());
+        source->start();
+        std::vector<float> mixed(4096 * 2, 0.0f);
+        for (int i = 0; i < 3; i++) probe.renderBlock(mixed.data(), 4096);
+        std::vector<float> spectrum(4096, 0.0f);
+        analyser->getFloatFrequencyData(spectrum.data(), spectrum.size());
+        for (size_t bin = 1; bin < spectrum.size(); bin++) {
+            if (spectrum[bin] > peakDb) {
+                peakDb = spectrum[bin];
+                peakBin = bin;
+            }
+        }
+        const size_t expectedBin = static_cast<size_t>(std::lround(1000.0 * 8192.0 / probe.sampleRate()));
+        // A 0.25 amplitude sine (0.5 tone, 0.5 gain) reads about 20*log10(0.25 / 2) = -18 dB less the
+        // Blackman window's coherent gain (0.42, -7.5 dB): about -26 dB.
+        if (peakBin + 1 < expectedBin || peakBin > expectedBin + 1 || peakDb < -32.0f || peakDb > -20.0f) {
+            std::cerr << "the analyser peak was bin " << peakBin << " at " << peakDb << " dB, expected bin "
+                      << expectedBin << " near -26 dB\n";
+            return 1;
+        }
+        std::vector<float> wave(2048, 0.0f);
+        analyser->getFloatTimeDomainData(wave.data(), wave.size());
+        float maxAbs = 0.0f;
+        for (float v : wave) maxAbs = (std::max)(maxAbs, std::abs(v));
+        if (std::abs(maxAbs - 0.25f) > 0.02f) {
+            std::cerr << "the analyser time-domain peak was " << maxAbs << ", expected 0.25\n";
+            return 1;
+        }
+    }
+
     std::cout << "audio graph ok: ramp-mid=0.5 gain=0.5 right=0.1 flipped-left=0.1 ended=1"
               << " absolute-start=1 scheduled-ahead=0"
               << " lowpass=attenuated postmix=1 reduction=" << compressor->reduction()
               << " bus-sum=" << compressed << " bypass=" << bypass
-              << " target-ramp-first=" << targeted[0] << " target-ramp-last=" << targeted[7] << '\n';
+              << " target-ramp-first=" << targeted[0] << " target-ramp-last=" << targeted[7]
+              << " resampled-48k=" << resampledFrames << " sub-block-start=" << lateLead
+              << " analyser-peak-bin=" << peakBin << " analyser-peak-db=" << peakDb << '\n';
     return 0;
 }

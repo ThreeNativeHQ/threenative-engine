@@ -495,6 +495,7 @@ export interface IPlaytestDiagnosticsAssertion {
   networkErrorsOptOutReason?: string;
   runtimeDiagnosticsOptOutReason?: string;
   runtimeReady?: boolean;
+  engine?: "wasm" | "threejs";
 }
 
 export interface IPlaytestPerformanceAssertion {

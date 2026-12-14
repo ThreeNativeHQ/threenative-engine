@@ -32,7 +32,14 @@ export const MODELS_CONFIG_KEYS: readonly string[] = [
 ];
 
 /** Every `assets.models.lightmap` key this package parses. The loader must accept the same set. */
-export const LIGHTMAP_CONFIG_KEYS: readonly string[] = ["atlasSize", "padding"];
+export const LIGHTMAP_CONFIG_KEYS: readonly string[] = [
+  "ambientOcclusion",
+  "atlasSize",
+  "backend",
+  "bounces",
+  "padding",
+  "samples",
+];
 
 /** Every `assets.models.passes` key this package parses. The loader must accept the same set. */
 export const MODEL_PASS_KEYS: readonly string[] = [

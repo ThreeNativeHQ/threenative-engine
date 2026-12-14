@@ -123,6 +123,29 @@ let catalog: Required<Pick<IAssetCatalog, "elements" | "styles">> & IAssetCatalo
   elements: [],
   styles: {},
 };
+/** Sources that list the engine's shared catalogs, not this game's own files. */
+const SHARED_SOURCES = new Set(["cloudflare", "procedural", "vfx"]);
+const SHOW_SHARED = "tn-asset-library:show-shared";
+/** The game's own rows, with the style, setting and biome lists cut to the values they use. */
+function projectOnly(full: typeof catalog): typeof catalog {
+  const elements = full.elements.filter((e) => !SHARED_SOURCES.has(e.source));
+  const used = (pick: (e: IAssetElement) => readonly string[] | undefined) =>
+    new Set(elements.flatMap((e) => pick(e) ?? []));
+  const keep = <T>(table: Record<string, T> | undefined, ids: Set<string>) =>
+    table && Object.fromEntries(Object.entries(table).filter(([id]) => ids.has(id)));
+  const styles = used((e) => e.styleTags);
+  const biomes = used((e) => e.biomes);
+  return {
+    ...full,
+    elements,
+    styles: keep(full.styles, styles) ?? {},
+    settings: keep(
+      full.settings,
+      used((e) => e.settingTags),
+    ),
+    biomes: full.biomes?.filter((biome) => biomes.has(biome.id)),
+  };
+}
 const selectedStyles = new Set<string>();
 const styleNames = (element: IAssetElement) =>
   element.styleTags.map((tag) => catalog.styles[tag] ?? tag);
@@ -1696,7 +1719,23 @@ onSection((next, previous) => {
 
 try {
   await visibleOnce();
-  catalog = (await (await fetch(`${API}catalog`)).json()) as typeof catalog;
+  const full = (await (await fetch(`${API}catalog`)).json()) as typeof catalog;
+  // A game's library lists its own files; the shared catalogs wait behind a toggle. A host
+  // (embed, sheet) and a library with no project rows keep the full catalog.
+  const shared = full.elements.filter((e) => SHARED_SOURCES.has(e.source)).length;
+  const own = full.elements.length - shared;
+  const showShared = own === 0 || localStorage.getItem(SHOW_SHARED) === "1";
+  catalog = embed || sheetMode || showShared ? full : projectOnly(full);
+  if (shared && own && !embed && !sheetMode) {
+    $("shared-toggle").hidden = false;
+    $("shared-count").textContent = `(${shared.toLocaleString()})`;
+    const box = $<HTMLInputElement>("show-shared");
+    box.checked = showShared;
+    box.onchange = () => {
+      localStorage.setItem(SHOW_SHARED, box.checked ? "1" : "0");
+      location.reload();
+    };
+  }
   for (const [id, name] of Object.entries(catalog.styles)) {
     const button = el(
       "button",

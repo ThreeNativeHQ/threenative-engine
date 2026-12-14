@@ -48,6 +48,9 @@ export const executionContracts = {
   "threenative-audio-graph-test": {
     invocations: [{ args: [], passLine: "audio graph ok:" }],
   },
+  "threenative-http-stream-queue-test": {
+    invocations: [{ args: [], passLine: "http stream queue ok:" }],
+  },
   "threenative-bindings-creation-test": {
     // The pass marker is `proof: <name>`, matching the behaviour-proof protocol that
     // `tn_register_contract_test` declares in CMakeLists.txt and that

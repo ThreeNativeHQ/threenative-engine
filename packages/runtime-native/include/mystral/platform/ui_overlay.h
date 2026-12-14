@@ -263,6 +263,13 @@ bool uiOverlayTrackModifier(const std::string& key, bool down, UiKeyModifiers& m
 bool uiOverlaySetEnvironment(int dark, int reducedMotion);
 
 /**
+ * `prefers-reduced-motion` from the host, as WebKitGTK answers it: `TN_UI_REDUCED_MOTION` pins it
+ * (1 reduce, any other value no preference), else GTK's `gtk-enable-animations` in
+ * `$XDG_CONFIG_HOME/gtk-3.0/settings.ini` (false or 0 reduces). 1 reduce, 0 no preference.
+ */
+int uiOverlayHostReducedMotion();
+
+/**
  * Advance the CSS animation clock by `ticks` fixed steps. Only with `TN_CSS_UI_FIXED_STEP_MS=<ms>`
  * set at attach, which makes the clock move here and nowhere else, so a mid-transition frame is
  * reproducible by tick count. False (and nothing moves) when the clock is real time, the default.

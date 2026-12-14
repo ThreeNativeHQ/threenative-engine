@@ -10,6 +10,7 @@
 //! | `tn_css_ui_attach` | a document over `ui_root`, or the code saying why there is none |
 //! | `tn_css_ui_post` | one mutation batch, applied whole or refused whole |
 //! | `tn_css_ui_take` / `tn_css_ui_free` | the queued outbound events, newline separated |
+//! | `tn_css_ui_backdrop` | a callback to read the Scriptw game image under a blur |
 //! | `tn_css_ui_frame` | the latest premultiplied RGBA8 raster and its counter |
 //! | `tn_css_ui_set_size` | the surface's new size, in CSS pixels |
 //! | `tn_css_ui_pointer` / `tn_css_ui_hit_test` | a pointer action, and whether the UI claims a point |
@@ -42,8 +43,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use crate::{
-    ANYRENDER_VERSION, ANYRENDER_VELLO_CPU_VERSION, BLITZ_DOM_VERSION, BLITZ_PAINT_VERSION,
-    BLITZ_TRAITS_VERSION, CssUi, PARLEY_VERSION,
+    CssUi, ANYRENDER_VELLO_CPU_VERSION, ANYRENDER_VERSION, BLITZ_DOM_VERSION, BLITZ_PAINT_VERSION,
+    BLITZ_TRAITS_VERSION, PARLEY_VERSION,
 };
 
 // One UI per thread. `None` until `tn_css_ui_attach`.
@@ -93,10 +94,7 @@ impl Fail {
 
     fn message(&self) -> &str {
         match self {
-            Fail::Arg(m)
-            | Fail::State(m)
-            | Fail::Rejected(m)
-            | Fail::NoStylesheets(m) => m,
+            Fail::Arg(m) | Fail::State(m) | Fail::Rejected(m) | Fail::NoStylesheets(m) => m,
         }
     }
 }
@@ -161,7 +159,9 @@ pub extern "C" fn tn_css_ui_attach(ui_root: *const c_char, width: u32, height: u
     guard(|| {
         let root = host_str(ui_root, "tn_css_ui_attach: ui_root")?;
         if UI.with(|slot| slot.borrow().is_some()) {
-            return Err(Fail::State("tn_css_ui_attach: already attached".to_string()));
+            return Err(Fail::State(
+                "tn_css_ui_attach: already attached".to_string(),
+            ));
         }
         let mut ui = CssUi::new(width, height, 1.0)
             .map_err(|e| Fail::Arg(format!("tn_css_ui_attach: {e}")))?;
@@ -225,6 +225,55 @@ pub unsafe extern "C" fn tn_css_ui_free(ptr: *mut c_char) {
     }
 }
 
+/// Post a Skia canvas to its current CSS element.
+/// # Safety
+/// `pixels` must point at `length` readable bytes until this call returns.
+#[no_mangle]
+pub unsafe extern "C" fn tn_css_ui_canvas(
+    id: u32,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+    length: usize,
+) -> c_int {
+    guard(|| {
+        with_ui("tn_css_ui_canvas", Fail::Arg, |ui| {
+            if pixels.is_null() || length > 8192 * 8192 * 4 {
+                return Ok(0);
+            }
+            let data = unsafe { std::slice::from_raw_parts(pixels, length) };
+            Ok(ui.canvas_pixels(id, width, height, data) as c_int)
+        })
+    })
+    .unwrap_or_else(|code| code)
+}
+
+/// Route a mouse point to a registered drawing surface before ordinary clicks.
+#[no_mangle]
+pub extern "C" fn tn_css_ui_canvas_pointer(kind: u32, x: f32, y: f32, button: u32) -> c_int {
+    guard(|| {
+        with_ui("tn_css_ui_canvas_pointer", Fail::Arg, |ui| {
+            Ok(ui.canvas_pointer(kind, x, y, button) as c_int)
+        })
+    })
+    .unwrap_or_else(|code| code)
+}
+
+/// Supply the game frame lazily, only when a painted layer samples its backdrop.
+#[no_mangle]
+pub extern "C" fn tn_css_ui_backdrop(
+    source: Option<extern "C" fn(*mut u8, usize) -> i32>,
+) -> c_int {
+    guard(|| {
+        with_ui("tn_css_ui_backdrop", Fail::Arg, |ui| {
+            ui.backdrop_source = source;
+            ui.dirty = true;
+            Ok(1)
+        })
+    })
+    .unwrap_or_else(|code| code)
+}
+
 /// Render if dirty, then hand back the frame. `1` when a frame exists, `0` before the first
 /// paint.
 #[no_mangle]
@@ -257,7 +306,9 @@ pub extern "C" fn tn_css_ui_frame(out: *mut TnCssFrame) -> c_int {
 #[no_mangle]
 pub extern "C" fn tn_css_ui_set_size(width: u32, height: u32) -> c_int {
     guard(|| {
-        with_ui("tn_css_ui_set_size", Fail::Arg, |ui| ui.set_size(width, height))?;
+        with_ui("tn_css_ui_set_size", Fail::Arg, |ui| {
+            ui.set_size(width, height)
+        })?;
         Ok(0)
     })
     .unwrap_or_else(|code| code)
@@ -376,7 +427,9 @@ pub extern "C" fn tn_css_ui_focused_id() -> c_int {
 pub extern "C" fn tn_css_ui_scroll_offset(id: u32, x: *mut f64, y: *mut f64) -> c_int {
     guard(|| {
         if x.is_null() || y.is_null() {
-            return Err(Fail::Arg("tn_css_ui_scroll_offset: out is null".to_string()));
+            return Err(Fail::Arg(
+                "tn_css_ui_scroll_offset: out is null".to_string(),
+            ));
         }
         with_ui("tn_css_ui_scroll_offset", Fail::Arg, |ui| {
             Ok(ui.scroll_offset(id).map_or(0, |offset| {

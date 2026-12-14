@@ -340,6 +340,20 @@ describe("AudioBus", () => {
     bus.dispose();
   });
 
+  it("should place a world point in world space for a camera with no parent", () => {
+    audioContext();
+    const camera = new PerspectiveCamera();
+    camera.position.set(10, 0, 0);
+    camera.updateMatrixWorld(true);
+    const bus = new AudioBus({ camera, gestureTarget: new EventTarget() });
+
+    const voice = bus.playAt(buffer, new Vector3(1, 0, 2));
+
+    // Parented to the camera, the point would land at (11, 0, 2), relative to the listener.
+    expect(voice.getWorldPosition(new Vector3()).toArray()).toEqual([1, 0, 2]);
+    bus.dispose();
+  });
+
   it("should pass spatial tuning through to the positional panner", () => {
     audioContext();
     const bus = new AudioBus({ camera: new PerspectiveCamera(), gestureTarget: new EventTarget() });

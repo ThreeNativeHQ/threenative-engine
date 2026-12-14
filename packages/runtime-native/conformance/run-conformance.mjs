@@ -59,6 +59,16 @@ const runnerPath = fileURLToPath(import.meta.url);
 const NATIVE_TEMPORAL_LABELS = Object.freeze(["frame-zero", "settled", "next"]);
 const NATIVE_FRAME_FAILURE = /TN_V8_FRAME_FAILED:[^\n]*/u;
 
+/**
+ * Why a row on the owned engine is not a run of it: the generated web-engine module (or core) failed
+ * over to the Three.js engine, so the page drew upstream three. `undefined` when the Wasm engine ran.
+ * @param {{ engine?: unknown, fallback?: unknown }} ran the page's `__TN_ENGINE__` and `__tnWebEngineFallback`
+ */
+export function ownedEngineRescue(ran) {
+  if (ran.engine !== "threejs" && (ran.fallback === undefined || ran.fallback === null)) return undefined;
+  return `TN_CONFORMANCE_ENGINE_FALLBACK: the row ran on the Three.js engine, not the Wasm engine (${String(ran.fallback ?? ran.engine)})`;
+}
+
 export function temporalCaptureLabel(test) {
   const label = test?.temporal?.capture ?? "next";
   if (!NATIVE_TEMPORAL_LABELS.includes(label)) {
@@ -827,7 +837,7 @@ async function withServer(captureRoot, assetRoot, fn) {
   }
 }
 
-async function runBrowser(test, bundlePath, result, port, broker, captureRoot) {
+async function runBrowser(test, bundlePath, result, port, broker, captureRoot, ownedEngine = false) {
   if (process.platform === "linux" && !process.env.DISPLAY) {
     result.status = "blocked";
     result.blockedReason =
@@ -946,6 +956,20 @@ async function runBrowser(test, bundlePath, result, port, broker, captureRoot) {
       result.status = "fail";
       result.browser.error = outcome.error || "Chromium exited before capture completion.";
       return;
+    }
+    // A Three.js rescue draws upstream three: on the owned engine that is a failed row, never a pass.
+    if (ownedEngine) {
+      const rescue = ownedEngineRescue(
+        await page.evaluate(() => ({
+          engine: globalThis.__TN_ENGINE__ ?? null,
+          fallback: globalThis.__tnWebEngineFallback ?? null,
+        })),
+      );
+      if (rescue !== undefined) {
+        result.status = "fail";
+        result.browser.error = rescue;
+        return;
+      }
     }
     try {
       const comparisonScreenshot = test.temporal === undefined
@@ -3112,7 +3136,7 @@ async function main(argv = process.argv.slice(2)) {
           );
         }
         if (!dryRun && bundled && target === "web") {
-          await runBrowser(test, bundlePath, result, port, broker, captureRoot);
+          await runBrowser(test, bundlePath, result, port, broker, captureRoot, ownedWeb);
           if (ownedWeb) applyUpstreamReference(test, result, valueAfter(argv, "--reference"));
         } else if (!dryRun && bundled && owned) {
           await runDesktopOwned(test, bundlePath, result, runtime, captureRoot);

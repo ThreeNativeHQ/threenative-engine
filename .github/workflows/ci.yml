@@ -947,6 +947,30 @@ jobs:
           }
           await browser.close();
           NODE
+      # Midway opened in Chrome and collapsed in Safari: one browser engine proved nothing about the
+      # others. The built starter (meshopt mannequin GLB, Wasm engine, Three.js final attempt) opens
+      # in all three; scripts/browser-smoke.mjs states the rule each browser must meet.
+      - name: Install Firefox and WebKit for the cross-browser smoke
+        if: matrix.template == 'starter'
+        run: |
+          pnpm exec playwright install firefox webkit
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f || true
+          sh scripts/retry-download.sh sudo timeout --kill-after=15 300 \
+            env "PATH=$PATH" node_modules/.bin/playwright install-deps firefox webkit
+      - name: Open the built starter in Chromium, Firefox and WebKit
+        if: matrix.template == 'starter'
+        run: |
+          target="$RUNNER_TEMP/threenative-starter"
+          pnpm --dir "$target" build
+          pnpm --dir "$target" exec vite preview --host 127.0.0.1 --port 4176 --strictPort > "$RUNNER_TEMP/starter-preview.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          for attempt in $(seq 1 30); do curl --fail --silent http://127.0.0.1:4176/ >/dev/null && break; sleep 1; done
+          # main.html runs the game on the page (Midway's route). index.html runs it in a worker;
+          # WebKit gives a worker's OffscreenCanvas no WebGL2, so its worker leg is left out until a
+          # worker game can fall back to the page.
+          sh scripts/xvfb.sh node scripts/browser-smoke.mjs http://127.0.0.1:4176/main.html chromium,firefox,webkit
+          sh scripts/xvfb.sh node scripts/browser-smoke.mjs http://127.0.0.1:4176/ chromium,firefox
       # `build` already compiled this workspace and packed every tarball from this commit, and the
       # step above downloaded them. Without this the verifier packs the whole set a second time —
       # the workspace `tsc` plus ten `pnpm pack` runs — inside the job that sets the run's critical

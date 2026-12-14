@@ -11,7 +11,7 @@ Handle HandleTable::allocate(uint16_t type) {
         free_.pop_back();
     } else {
         index = static_cast<uint32_t>(slots_.size());
-        slots_.push_back(Slot{});
+        slots_.push_back(Slot{seed_});
     }
     Slot& slot = slots_[index];
     slot.type = type;

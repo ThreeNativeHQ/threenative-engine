@@ -567,6 +567,10 @@ export class AutoBatch {
       return;
     }
     this.#verify();
+    // Include the draw that discovered a shape change. A second draw of that tick
+    // cannot establish that the new meshes stayed still.
+    const advanced = tick === undefined || tick !== this.#lastTick;
+    this.#lastTick = tick;
     const shape = this.#shape();
     if (this.#state === "idle") {
       if (shape === this.#known) return;
@@ -581,8 +585,7 @@ export class AutoBatch {
       this.#frames = 0;
       return;
     }
-    if (tick === undefined || tick !== this.#lastTick) this.#frames += 1;
-    this.#lastTick = tick;
+    if (advanced) this.#frames += 1;
     if (this.#state === "quiet" && this.#frames >= QUIET_FRAMES) {
       this.#watched = this.#snapshot();
       this.#state = "watching";

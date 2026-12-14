@@ -141,8 +141,23 @@ export interface IThreeNativeModelsConfig {
         readonly protectedPattern?: string;
       };
   readonly lightmap?: {
+    /** Lightmass-style contact darkening; off by default. `true` or an override object. */
+    readonly ambientOcclusion?:
+      | boolean
+      | {
+          readonly directFraction?: number;
+          readonly fullyOccludedFraction?: number;
+          readonly indirectFraction?: number;
+          readonly maxDistance?: number;
+        };
     readonly atlasSize: number;
+    /** `"auto"` (default: CUDA when the build machine can, else CPU), `"cpu"` or `"cuda"`. */
+    readonly backend?: "auto" | "cpu" | "cuda";
+    /** Light bounces after the first hit (default 3); 0 bakes direct light only. */
+    readonly bounces?: number;
     readonly padding: number;
+    /** Bounce paths per texel (default 64). */
+    readonly samples?: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;
   readonly quantize?: {
@@ -1264,7 +1279,14 @@ export const MODELS_CONFIG_KEYS = [
   "textures",
   "virtual",
 ] as const;
-export const LIGHTMAP_CONFIG_KEYS = ["atlasSize", "padding"] as const;
+export const LIGHTMAP_CONFIG_KEYS = [
+  "ambientOcclusion",
+  "atlasSize",
+  "backend",
+  "bounces",
+  "padding",
+  "samples",
+] as const;
 export const MODEL_PASS_KEYS: readonly string[] = [
   "dedup",
   "meshopt",
@@ -1315,8 +1337,63 @@ function validateModels(raw: unknown): NonNullable<IResolvedThreeNativeConfig["a
     if (atlasSize % 4 !== 0) {
       fail("TN_CONFIG_ASSETS_INVALID", "assets.models.lightmap.atlasSize must be a multiple of 4.");
     }
+    if (
+      rawLightmap.backend !== undefined &&
+      rawLightmap.backend !== "auto" &&
+      rawLightmap.backend !== "cpu" &&
+      rawLightmap.backend !== "cuda"
+    ) {
+      fail(
+        "TN_CONFIG_ASSETS_INVALID",
+        'assets.models.lightmap.backend must be "auto", "cpu" or "cuda".',
+      );
+    }
+    if (
+      rawLightmap.bounces !== undefined &&
+      (!Number.isSafeInteger(rawLightmap.bounces) ||
+        (rawLightmap.bounces as number) < 0 ||
+        (rawLightmap.bounces as number) > 8)
+    ) {
+      fail(
+        "TN_CONFIG_ASSETS_INVALID",
+        "assets.models.lightmap.bounces must be an integer from 0 to 8.",
+      );
+    }
+    if (rawLightmap.samples !== undefined && (rawLightmap.samples as number) > 4096) {
+      fail("TN_CONFIG_ASSETS_INVALID", "assets.models.lightmap.samples must be at most 4096.");
+    }
+    if (rawLightmap.samples !== undefined) {
+      positiveInteger(
+        rawLightmap.samples,
+        1,
+        "TN_CONFIG_ASSETS_INVALID",
+        "assets.models.lightmap.samples",
+      );
+    }
+    const ambientOcclusion = rawLightmap.ambientOcclusion;
+    if (
+      ambientOcclusion !== undefined &&
+      typeof ambientOcclusion !== "boolean" &&
+      (ambientOcclusion === null || typeof ambientOcclusion !== "object")
+    ) {
+      fail(
+        "TN_CONFIG_ASSETS_INVALID",
+        "assets.models.lightmap.ambientOcclusion must be true, false or an object.",
+      );
+    }
+    // The asset compiler range-checks bounces, samples and the occlusion fields.
     lightmap = {
+      ...(ambientOcclusion === undefined
+        ? {}
+        : {
+            ambientOcclusion: ambientOcclusion as NonNullable<
+              IThreeNativeModelsConfig["lightmap"]
+            >["ambientOcclusion"],
+          }),
       atlasSize,
+      ...(rawLightmap.backend === undefined ? {} : { backend: rawLightmap.backend }),
+      ...(rawLightmap.bounces === undefined ? {} : { bounces: rawLightmap.bounces as number }),
+      ...(rawLightmap.samples === undefined ? {} : { samples: rawLightmap.samples as number }),
       padding: positiveInteger(
         rawLightmap.padding,
         1,

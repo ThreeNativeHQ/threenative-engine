@@ -326,6 +326,38 @@ describe("the animation tick batch in the player (PRD-828)", () => {
     expect(batched.mixerTime).toBeCloseTo(js.mixerTime, 12);
   });
 
+  it("keeps the frame's own time when a crossfade takes back time the engine held", () => {
+    // Held ticks bank in the engine; the crossfade's first tick hands that bank back and must still
+    // advance its own interval, or every clip switch after a held tick runs one frame behind.
+    const run = (batched: boolean): { readonly mixer: number; readonly walk: number } => {
+      const root = new Object3D();
+      const child = new Object3D();
+      child.name = "child";
+      root.add(child);
+      const idle = new AnimationClip("idle", 4, [
+        new VectorKeyframeTrack("child.position", [0, 4], [0, 0, 0, 0, 1, 0]),
+      ]);
+      const walkClip = new AnimationClip("walk", 1, [
+        new VectorKeyframeTrack("child.position", [0, 1], [0, 0, 0, 10, 0, 0]),
+      ]);
+      const player = new AnimationPlayer({ root, clips: [idle, walkClip] });
+      player.updateRate = 4_000;
+      player.play("idle");
+      if (batched)
+        (globalThis as { __tnAnimationTick?: unknown }).__tnAnimationTick = referenceBatch();
+      for (let frame = 1; frame <= 3; frame += 1) player.update(0.1);
+      player.play("walk", { fade: 0.2 });
+      player.update(0.1, true);
+      return { mixer: player.mixer.time, walk: player.mixer.clipAction(walkClip).time };
+    };
+    expect(run(false).mixer).toBeCloseTo(0.4, 12);
+    const batched = run(true);
+    expect(batched.mixer).toBeCloseTo(0.4, 12);
+    // The hand-back spends the bank and measures nothing: it carries no body, so a measurement would
+    // read zero ground speed and floor the incoming walk to the minimum stride rate for this tick.
+    expect(batched.walk).toBeCloseTo(0.4, 12);
+  });
+
   it("grounds the pose the frame shows when a GroundSnap reads a rig whose tick is still queued", () => {
     // `walker.update(dt); snap.apply(holder, ground, dt)` is an ordinary frame: the batch queues the tick and
     // the frame loop runs it after the game's update, so a snap that measures before then grounds the last

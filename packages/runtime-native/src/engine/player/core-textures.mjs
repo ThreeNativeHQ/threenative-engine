@@ -37,6 +37,18 @@ function canvasPixels(canvas) {
   return pixels;
 }
 
+// Native image fields are live views. Keep their identity so an unchanged sky
+// still matches its environment snapshot after an asynchronous measurement.
+const images = new WeakMap();
+const imageView = Object.getOwnPropertyDescriptor(NativeTexture.prototype, "image").get;
+Object.defineProperty(NativeTexture.prototype, "image", {
+  configurable: true,
+  get() {
+    if (!images.has(this)) images.set(this, imageView.call(this));
+    return images.get(this);
+  },
+});
+
 // `image` is the JS source; `needsUpdate` re-sends its texels, as three re-reads `texture.image`.
 for (const Native of [NativeDataTexture, NativeCanvasTexture, NativeVolumeTexture]) {
   const nativeImage = Object.getOwnPropertyDescriptor(Native.prototype, "image").get;

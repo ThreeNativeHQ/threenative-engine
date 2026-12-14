@@ -575,6 +575,11 @@ public final class MetadataProbe {
     // frame-rate-reapply-after-resume assertions below exercise the real resume path.
     // Match counts fail closed: a rename or another native on this path breaks loudly here
     // instead of silently testing a stale copy. JNI-backed behavior has its own real-APK proof.
+    // MystralActivity calls the streamed-fetch bridge (PRD-979); compile the production class.
+    'com/threenative/runtime/TnHttpStream.java': readFileSync(
+      new URL('../android/app/src/main/java/com/mystral/engine/TnHttpStream.java', import.meta.url),
+      'utf8',
+    ),
     'MystralActivity.java': (() => {
       const production = readFileSync(
         new URL('../android/app/src/main/java/com/mystral/engine/MystralActivity.java', import.meta.url),

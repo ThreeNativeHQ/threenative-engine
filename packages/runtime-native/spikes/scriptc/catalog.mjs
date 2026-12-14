@@ -1,0 +1,480 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { finishMeshBaseTraversal } from "./scene-extra.mjs";
+
+const catalog = fileURLToPath(new URL("../../../three-native/api/catalog.json", import.meta.url));
+
+export function scriptwCatalog(out, three) {
+  const input = JSON.parse(readFileSync(catalog, "utf8"));
+  const { reference, entries } = input;
+  if (JSON.parse(readFileSync(join(three, "package.json"), "utf8")).version !== reference.three)
+    throw new Error("scriptw needs the catalog's pinned three version");
+  appendFileSync(
+    join(out, "support.ts"),
+    readFileSync(new URL("catalog-support.ts", import.meta.url)),
+  );
+  appendFileSync(
+    join(out, "support.ts"),
+    readFileSync(new URL("../../../three-native/src/addons/data-utils.ts", import.meta.url)),
+  );
+  // three accepts a plain array for Float32BufferAttribute and types getAttribute as non-null.
+  entries.find((e) => e.name === "Float32BufferAttribute").constructor[0].type =
+    "TypedArray | number[]";
+  entries
+    .find((e) => e.name === "BufferGeometry")
+    .methods.find((m) => m.name === "getAttribute").overloads[0].returns = "BufferAttribute";
+  const entry = (name) => entries.find((e) => e.name === name);
+  entry("VectorKeyframeTrack").fields.push({ name: "values", type: "number[]", mutable: false });
+  entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
+  // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
+  entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
+  const arg = (name, type = "number", optional = true) => ({ name, type, optional });
+  entry("Texture").constructor = [
+    arg("canvas", "HTMLCanvasElement | OffscreenCanvas | null"),
+    ...["mapping","wrapS","wrapT","magFilter","minFilter","format","type","anisotropy"].map(name=>arg(name)),
+    arg("colorSpace","string"),
+  ];
+  // Let the generator place the internal handle after all four public arguments.
+  entry("AnimationClip").constructor = [
+    arg("name", "string"), arg("duration"), arg("tracks", "number[]"), arg("blendMode"),
+  ];
+  entry("CompressedTexture").constructor = [
+    ...["levelCount","width","height","format","type","mapping","wrapS","wrapT","magFilter","minFilter","anisotropy"].map(name=>arg(name)),
+    arg("colorSpace","string"),
+  ];
+  entry("Skeleton").constructor = [arg("bones", "number[]", false), arg("boneInverses", "Matrix4[]", false)];
+  entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
+  for (const name of ["Path", "Shape", "SplineCurve"])
+    entry(name).constructor = [arg("points", "Vector2[]", false)];
+  entry("TubeGeometry").constructor = [
+    arg("path", "CatmullRomCurve3 | QuadraticBezierCurve3"),
+    arg("tubularSegments"),
+    arg("radius"),
+    arg("radialSegments"),
+    arg("closed", "boolean"),
+  ];
+  entry("LatheGeometry").constructor = [
+    arg("points", "Vector2[]", false),
+    arg("segments"),
+    arg("phiStart"),
+    arg("phiLength"),
+  ];
+  entry("CatmullRomCurve3").constructor = [
+    arg("points", "Vector3[]", false),
+    arg("closed", "boolean"),
+    arg("curveType", "string"),
+    arg("tension"),
+  ];
+  entry("BufferGeometry").methods.find(
+    (m) => m.name === "setFromPoints",
+  ).overloads[0].parameters[0].type = "Vector3[]";
+  entry("Box3").methods.find((m) => m.name === "expandByPoint").overloads[0].parameters[0].type =
+    "Vector3";
+  entry("ExtrudeGeometry").constructor = [arg("shape", "Shape"), arg("options", "number[]")];
+  entry("RenderTarget").constructor = [arg("width"), arg("height"), arg("options", "number[]")];
+  const path = join(out, "catalog.json");
+  writeFileSync(path, JSON.stringify(input));
+  const support = join(out, "support.ts");
+  const toArray = "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0)";
+  writeFileSync(
+    support,
+    readFileSync(support, "utf8").replaceAll(
+      toArray,
+      `toArray(): number[];\n  toArray(array: number[] | Float32Array | Float64Array, offset?: number): number[] | Float32Array | Float64Array;\n  ${toArray}`,
+    ),
+  );
+  return path;
+}
+
+// Native scriptw currently targets Linux x64. Reuse the primary checkout's staged Skia in a worktree.
+export function buildCanvas(runtime, gen, ffi) {
+  const primary = dirname(
+    execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      encoding: "utf8",
+    }).trim(),
+  );
+  const skia = [
+    process.env.SCRIPTW_SKIA,
+    join(runtime, "third_party/skia"),
+    join(primary, "packages/runtime-native/third_party/skia"),
+  ].find((root) => root && existsSync(join(root, "build/linux-gpu/lib/Release/x64/libskia.a")));
+  if (!skia)
+    throw new Error("Stage Linux x64 Skia or set SCRIPTW_SKIA to the staged skia directory");
+  ffi.libraries.push(join(skia, "build/linux-gpu/lib/Release/x64/libskia.a"));
+  ffi.system_libraries = [...new Set([...ffi.system_libraries, "fontconfig", "freetype", "dl"])];
+  return ["spikes/scriptc/canvas.cpp", "src/canvas/canvas2d.cpp"].map((file, i) => {
+    const object = join(gen, `canvas${i}.o`);
+    execFileSync(
+      "clang++",
+      [
+        "-std=c++20",
+        "-O1",
+        "-DMYSTRAL_HAS_SKIA",
+        "-I",
+        join(runtime, "include"),
+        "-I",
+        join(runtime, "src"),
+        "-I",
+        join(skia, "build/include"),
+        "-c",
+        resolve(runtime, file),
+        "-o",
+        object,
+      ],
+      { stdio: "inherit" },
+    );
+    return object;
+  });
+}
+
+// Scriptw gives each Mesh<G, M> specialization a distinct runtime class.
+// Traversal needs one live slot for geometry and one for material.
+function stageMesh(source) {
+  let block = source;
+  const slots = [];
+  for (const [name, type, base] of [
+    ["geometry", "TGeometry", "BufferGeometry"],
+    ["material", "TMaterial", "Material | Material[]"],
+  ]) {
+    const start = block.indexOf("  private _"+name+":");
+    const setter = block.indexOf("  set "+name+"(", start);
+    const end = block.indexOf("}", setter);
+    if (start < 0 || setter < 0 || end < 0) throw new Error("Missing generated Mesh."+name);
+    const slot = block.slice(start,end+1);
+    const shared = "mesh"+name[0].toUpperCase()+name.slice(1);
+    slots.push(slot.replaceAll(type,base).replace("private _","protected _").replaceAll(" "+name+"("," "+shared+"("));
+    block = block.replace(slot, `  get ${name}(): ${type} { return this.${shared} as ${type}; }
+  set ${name}(value: ${type}) { this.${shared} = value; }`);
+  }
+  // Imported primitives may have no material, one material or grouped slots.
+  // Capture all handle IDs before adopting any of them (adoption reads type).
+  const id=slots[1].match(/get\(this.handle, (\d+)\)/)?.[1];
+  if(!id)throw new Error("TN_PLAYER_MESH_MATERIAL_SLOT");
+  slots.push(`materialSlots():Material[]{
+    const cached=this._material;
+    if(cached!==null)return Array.isArray(cached)?cached:[cached];
+    get(this.handle,${id});
+    const ids=resultObjects();
+    if(!ids.length) ids.push(resultObject());
+    const values:Material[]=[];
+    for(const id of ids){
+      const value=adoptMaterial(id);
+      if(value!==null) values.push(value);
+    }
+    return values;
+  }`);
+  return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
+${slots.join("\n")}
+}
+export class Mesh$1 extends MeshBase {`);
+}
+
+// A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve
+// the concrete constructors and use the common geometry accessor at the guard.
+export function stageMeshTraversal(gen) {
+  finishMeshBaseTraversal(join(gen,"../kit/src"));
+  // MeshBase is generated locally after the public Three.js export check.
+  for(const name of ["instances","auto-batch"]) {
+    const file=join(gen,"../"+name+".ts");
+    if(!existsSync(file))continue;
+    const code=readFileSync(file,"utf8").replace("Mesh as MeshBase,","MeshBase,");
+    writeFileSync(file,name==="auto-batch"?code
+      .replaceAll("mesh.material","mesh.meshMaterial")
+      .replaceAll("mesh.geometry","mesh.meshGeometry")
+      .replaceAll("merged.geometry","merged.meshGeometry"):code
+      .replace("const material=object.material;","const material=object.meshMaterial;")
+      .replace("const geometry=object.geometry;","const geometry=object.meshGeometry;"));
+  }
+  for (const [name, guard] of [
+    ["course", "if (!(object instanceof Mesh)) return;\n    const geometry = object.geometry as BufferGeometry;"],
+    ["touch-controls", "if (child instanceof Mesh) child.geometry.dispose();"],
+    ["../level/Course", "if (!(object instanceof Mesh) || !object.castShadow"],
+  ]) {
+    const path = join(gen, "../kit/src/render/", name + ".ts");
+    if (!existsSync(path)) continue;
+    const scene = readFileSync(path,"utf8");
+    if (!scene.includes(guard)) continue;
+    const shared = guard.replace("instanceof Mesh", "instanceof MeshBase").replace(".geometry", ".meshGeometry");
+    const result = scene.replace(guard, shared).replaceAll("object instanceof Mesh)", "object instanceof MeshBase)");
+    writeFileSync(path, 'import { MeshBase } from "three";\n' + result);
+  }
+}
+
+// Optional feature probes on Three classes need their actual native getters.
+// Only read a field on classes exposing that accessor. The public catalog
+// check still rejects construction with unbound material parameters.
+function stageMaterialProbes(gen) {
+  const file=join(gen,"../kit/src/render/decals.ts");
+  if(!existsSync(file)) return;
+  const scene=readFileSync(file,"utf8");
+  if(!scene.includes("isBatchedMesh?") && !scene.includes("isShaderMaterial?"))return;
+  const bindings=readFileSync(join(gen,"bindings.ts"),"utf8");
+  const materials=[...bindings.matchAll(/^export class (\w*Material) extends \w+ \{([\s\S]*?)^\}/gm)];
+  if(!materials.length)throw new Error("TN_PLAYER_MATERIAL_CLASSES");
+  const imports=new Set();
+  const named=(type)=>{imports.add(type);return "Scriptw"+type;};
+  function field(receiver,name){
+    let value="undefined";
+    for (const [,type,body] of materials) if(body.includes("get "+name+"()"))
+      value=receiver+" instanceof "+named(type)+" ? "+receiver+"."+name+" : "+value;
+    return value;
+  }
+  const lowered=scene
+    .replace(/(\w+) as Mesh & \{\s*isSkinnedMesh\?: boolean;\s*isInstancedMesh\?: boolean;\s*isBatchedMesh\?: boolean;\s*\}/g,
+      (_,m)=>`{isSkinnedMesh:${m}.isSkinnedMesh,isInstancedMesh:${m}.isInstancedMesh,isBatchedMesh:${m} instanceof ${named("BatchedMesh")}}`)
+    .replace(/(\w+) as typeof \1 & \{\s*isShaderMaterial\?: boolean;\s*displacementMap\?: Texture \| null;\s*positionNode\?: unknown;\s*vertexNode\?: unknown;\s*transmission\?: number;\s*\}/g,
+      (_,m)=>`{isShaderMaterial:${m}.type==="ShaderMaterial"||${m}.type==="RawShaderMaterial",
+        ${["displacementMap","positionNode","vertexNode","transmission"].map(name=>name+":"+field(m,name)).join(",")}}`);
+  if(lowered!==scene)writeFileSync(file,'import {'+[...imports].map(t=>t+" as Scriptw"+t).join(",")+'} from "three";\n'+lowered);
+}
+
+// scriptw 1372cc9 only generates scalar constructor parameters. Keep its handle protocol
+// and expose the record and material-array overloads on the generated consumer.
+export function stageKitMeshes(gen) {
+  stageMaterialProbes(gen);
+  // Validate the public Three API first. Only generated bindings expose MeshBase.
+  stageMeshTraversal(gen);
+  const extras = join(gen,"../extras.ts");
+  if (existsSync(extras)) writeFileSync(extras,readFileSync(extras,"utf8").replace("import {Mesh,MeshStandardMaterial","import {MeshBase as Mesh,MeshStandardMaterial").replace("object.material;","object.meshMaterial;"));
+  const pose = join(gen, "../pose.ts");
+  if (existsSync(pose)) {
+    writeFileSync(pose, readFileSync(pose, "utf8")
+      .replace(",Mesh,Object3D", ",MeshBase as Mesh,Object3D")
+      .replaceAll("mesh.geometry", "mesh.meshGeometry"));
+  }
+  const models = join(gen, "../kit/src/render/models.ts");
+  if (existsSync(models)) {
+    const scene = readFileSync(models, "utf8");
+    const guard = "if ((child as Mesh).isMesh !== true) return;\n    const mesh = child as Mesh;";
+    if (scene.includes(guard))
+      writeFileSync(models, 'import { MeshBase } from "three";\n' + scene
+        .replace(guard, "if (!(child instanceof MeshBase)) return; const mesh = child;")
+        .replaceAll("mesh.material", "mesh.meshMaterial")
+        .replaceAll("mesh.geometry", "mesh.meshGeometry"));
+  }
+  const assignments = join(gen, "../kit/src/render/materialAssignments.ts");
+  if (existsSync(assignments)) {
+    const scene = readFileSync(assignments, "utf8");
+    if (scene.includes("function createMaterialAssignments(")) {
+      // Structural views of Material would read a copied field. Preserve its
+      // concrete native node getter behind the existing type guard.
+      const guard=/\(material as \{ isMeshStandardNodeMaterial\?: boolean \}\)\.isMeshStandardNodeMaterial === true &&\s+\(material as \{ emissiveNode\?: unknown \}\)\.emissiveNode === null/;
+      const concrete=guard.test(scene) ? 'import {MeshStandardNodeMaterial as ScriptwStandardNodeMaterial} from "three/webgpu";\n'+
+        scene.replace(guard,"material instanceof ScriptwStandardNodeMaterial && material.emissiveNode === null") : scene;
+      writeFileSync(assignments, concrete
+        .replace("Material, Mesh, MeshStandardMaterial", "Material, MeshBase as Mesh, MeshStandardMaterial")
+        .replaceAll('Mesh["material"]', 'Mesh["meshMaterial"]')
+        .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));
+    }
+  }
+  for (const [file, functionName, slots] of [
+    ["kit/src/render/surface.ts", "untexturedSurfaces", "[object.material]"],
+    ["kit-runtime.ts", "captureScene", "Array.isArray(object.material) ? object.material : [object.material]"],
+  ]) {
+    const target = join(gen, "..", file);
+    if (!existsSync(target)) continue;
+    const code = readFileSync(target, "utf8");
+    if (code.includes(`function ${functionName}(`)) writeFileSync(target,
+      'import { MeshBase } from "three";\n'+code
+      .replace("object instanceof Mesh","object instanceof MeshBase")
+      .replace(slots,"object.materialSlots()"));
+  }
+  const rig = join(gen, "../kit/src/entities/Player.ts");
+  if (existsSync(rig)) {
+    const code = readFileSync(rig,"utf8");
+    if (code.includes("function skinnedMeshOf(")) writeFileSync(rig,code
+      .replace("type Mesh,", "MeshBase as Mesh,")
+      .replace("(object as Mesh).isMesh === true) found = object as Mesh;", "object instanceof Mesh) found = object;"));
+  }
+}
+// Scriptw gives each Mesh<G, M> its own class, and a Mesh-typed slot or an
+// instanceof Mesh narrowing holds the default one. Rigged, instanced and
+// batched meshes derive from it, so a game's Mesh[] can hold a SkinnedMesh.
+export function deriveMeshSubclasses(source) {
+  const derived=source.split("extends Mesh<BufferGeometry, Material> {").length-1;
+  if (derived!==3) throw new Error("TN_PLAYER_MESH_SUBCLASSES "+derived);
+  return source.replaceAll("extends Mesh<BufferGeometry, Material> {","extends Mesh {");
+}
+export function finishCatalog(gen) {
+  stageKitMeshes(gen);
+  const path = join(gen, "bindings.ts");
+  let source = readFileSync(path, "utf8");
+  function section(start, stop, edit) {
+    const i = source.indexOf(start);
+    const j = source.indexOf(stop, i + start.length);
+    if (i < 0 || j < 0) throw new Error(`Missing scriptw binding ${start}`);
+    const before = source.slice(i, j);
+    const after = edit(before);
+    if (before === after) throw new Error(`Unexpected scriptw binding ${start}`);
+    source = source.slice(0, i) + after + source.slice(j);
+  }
+  source=deriveMeshSubclasses(source);
+  // GLBs arrive as native handles without an existing TS wrapper. A base
+  // Material would hide the actual colour and texture and fail checked casts.
+  const typeId=source.match(/export class Material extends [\s\S]*?get type\(\): string \{ get\(this.handle, (\d+)\);/)?.[1];
+  if(!typeId)throw new Error("TN_PLAYER_MATERIAL_TYPE");
+  section("function adoptMaterial(", "\n}", block=>block.replace(
+    "if (known === undefined) return new Material(handleOf(id));",
+    `if (known === undefined) {
+      const handle=handleOf(id);
+      get(handle,${typeId});
+      const type=resultText();
+      if(type==="MeshStandardMaterial")return new MeshStandardMaterial(undefined,handle);
+      if(type==="MeshPhysicalMaterial")return new MeshPhysicalMaterial(undefined,handle);
+      if(type==="MeshBasicMaterial")return new MeshBasicMaterial(undefined,handle);
+      return new Material(handle);
+    }`));
+  // The pinned generator only lends required point arrays. Preserve omitted vs empty
+  // profiles so the engine can select its own defaults (notably LatheGeometry).
+  for (const name of ["Path", "Shape", "SplineCurve", "LatheGeometry", "CatmullRomCurve3"]) {
+    section(`function make${name}(`, "\n}\n\n", (block) =>
+      block
+        .replaceAll("(points: Vector", "(points?: Vector")
+        .replace("points.map(", "(points ?? []).map(")
+        .replace("pushAllLent($points);", "if (points === undefined) pushUndefined(); else pushAllLent($points);"),
+    );
+  }
+  for (const [name, fields, count] of [
+    [
+      "ExtrudeGeometry",
+      [
+        "curveSegments",
+        "steps",
+        "depth",
+        "bevelEnabled",
+        "bevelThickness",
+        "bevelSize",
+        "bevelOffset",
+        "bevelSegments",
+      ],
+      1,
+    ],
+    [
+      "RenderTarget",
+      [
+        "type",
+        "minFilter",
+        "magFilter",
+        "format",
+        "wrapS",
+        "wrapT",
+        "generateMipmaps",
+        "depth",
+        "count",
+        "depthBuffer",
+        "stencilBuffer",
+      ],
+      2,
+    ],
+  ]) {
+    const flag = (key) =>
+      ["bevelEnabled", "depthBuffer", "stencilBuffer", "generateMipmaps"].includes(key);
+    const type =
+      `{${fields.map((key) => `${key}?: ${flag(key) ? "boolean" : "number"}`).join("; ")}}`;
+    const push =
+      `let argc=${count};\n  ${fields
+        .map(
+          (key) =>
+            `if(options?.${key} !== undefined) { pushText("${key}"); ${flag(key) ? "pushBool" : "pushNumber"}(options.${key}); argc+=2; }`,
+        )
+        .join("\n  ")}`;
+    section(`function make${name}(`, "\n}\n\n", (block) =>
+      block
+        .replaceAll("options?: number[]", `options?: ${type}`)
+        .replace("pushNumbers(options);", push)
+        .replace(/return construct\((\d+), \d+\);/, "return construct($1, argc);"),
+    );
+  }
+  // Reuse the generated typed-array dispatch when needsUpdate uploads edited pixels.
+  section("function makeDataTexture(", "\n}\n", (block) =>
+    block.replace(
+      /^(function makeDataTexture\(data\?: ([^,]+),.*\n)( {2}if \(data === undefined\).*pushBytes.*;)/,
+      "type TexturePixels = $2;\nfunction pushTexturePixels(data?: TexturePixels): void {\n$3\n}\n$1  pushTexturePixels(data);",
+    ),
+  );
+  section("export class DataTexture extends Texture {", "\n}\n", (block) =>
+    block.replace(/(super\(.*made \?\? makeDataTexture.*;)/, "$1\n    if (data != null) this.pixelImage().data = data;"),
+  );
+  // The engine allocates compressed storage from four numbers. Upload the actual
+  // levels coarse first, matching three-native's browser facade.
+  section("function makeCompressedTexture(", "\n}\n\n", (block) =>
+    block.replace(/ {2}pushNumber\(type\);[\s\S]*?return construct\((\d+), 12\);/, "  return construct($1, 4);")
+      .replace("constructor(levelCount?: number", 'constructor(mipmaps?: {width:number;height:number;data:Uint8Array}[]')
+      .replace("makeCompressedTexture(levelCount,", "makeCompressedTexture(mipmaps?.length ?? 0,")
+      .replace(/(super\(.*made \?\? makeCompressedTexture.*;)/, `$1
+    if (!made) {
+      this.mipmaps = mipmaps ?? [];
+      ${["type","mapping","wrapS","wrapT","magFilter","minFilter","anisotropy","colorSpace"].map(k=>`if (${k} !== undefined) this.${k} = ${k};`).join("\n      ")}
+      this.sendLevels();
+      this.version = 0;
+    }`),
+  );
+  // Bones are engine handles. The generator lends the matrix values until construction ends.
+  section("function makeSkeleton(", "\n}\n\n", (block) =>
+    block
+      .replaceAll(/bones\??: number\[\]/g, "bones?: Bone[]")
+      .replaceAll("boneInverses: Matrix4[]", "boneInverses?: Matrix4[]")
+      .replace("boneInverses.map(", "(boneInverses ?? []).map(")
+      .replace("pushNumbers(bones);", "pushBones(bones ?? []);"),
+  );
+  section("function makeAnimationClip(", "\n}\n\n", (block) =>
+    block
+      .replaceAll("tracks?: number[]", "tracks?: (NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack)[]")
+      .replace("pushNumbers(tracks);", "if (tracks === undefined) pushUndefined(); else pushTracks(tracks);"),
+  );
+  section("function makeSprite(", "\n}\n\n", (block) =>
+    block.replaceAll(": SpriteMaterial", ": SpriteMaterial | SpriteNodeMaterial"),
+  );
+  section("function makeMesh(", "\n}\n\n", (block) =>
+    stageMesh(block
+      .replace("material?: Material", "material?: Material | Material[]")
+      .replace(
+        "TMaterial extends Material = Material",
+        "TMaterial extends Material | Material[] = Material | Material[]",
+      )
+      .replace("private _material: Material | null", "private _material: TMaterial | null")
+      .replace(
+        "function makeMesh(",
+        "function pushMeshMaterial(value:Material | Material[] | undefined):void { if (Array.isArray(value)) pushMaterials(value); else pushObject(value); }\nfunction makeMesh(",
+      )
+      .replace(
+        "this._material = adoptMaterial(resultObject());",
+        "this._material = adoptMaterial(resultObject()) as TMaterial;",
+      )
+      .replace(
+        "constructor(geometry?: TGeometry, material?: TMaterial, made?: Handle)",
+        "constructor(geometry?: BufferGeometry, material?: Material | Material[], made?: Handle)",
+      )
+      .replace(
+        "if (material !== undefined) this._material = material;",
+        "if (material !== undefined) this._material = material as TMaterial;",
+      )
+      .replace("pushObject(material);", "pushMeshMaterial(material);")
+      .replace(
+        "set material(value: TMaterial) { pushObject(value);",
+        "set material(value: TMaterial) { pushMeshMaterial(value);",
+      )),
+  );
+  source = source.replace(
+    "export class MeshStandardMaterial extends Material {",
+    "$&\n  get isMeshPhysicalMaterial(): boolean { return this instanceof MeshPhysicalMaterial; }",
+  );
+  const tagged = source;
+  source = source.replace(
+    /get isInstancedBufferAttribute\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/,
+    "get isInstancedBufferAttribute(): boolean { return this instanceof InstancedBufferAttribute; }",
+  );
+  if (source === tagged) throw new Error("TN_SCRIPTW_INSTANCED_TAG");
+  // Three exposes these type tags on each instance, like isMesh.
+  source = source.replace(
+    /get (isMeshBasicMaterial|isMeshStandardMaterial|isMaterial)\(\): boolean \{ get\(this.handle, \d+\); return resultBool\(\); \}/g,
+    "get $1(): true { return true; }",
+  );
+  source = source.replaceAll(
+    "get normalScale(): Vector2 {",
+    "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
+  );
+  writeFileSync(path, `import { pushBones, pushMaterials, pushTracks } from "./support.js";\n${source}`);
+}

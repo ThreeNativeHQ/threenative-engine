@@ -189,13 +189,44 @@ const narvaTextureBundles = [
 const narvaDonors = ["narva-car-wreck.glb", "narva-van-wreck.glb", "narva-sack.bin"];
 const narvaTextureSources = new Map<string, Promise<Record<string, string>>>();
 
+/**
+ * Aborts after `ms` of time the event loop was free to read the socket. A bake blocks the loop
+ * for 10-14 s at a time; a wall-clock timeout then fires on resume, before libuv reads the body
+ * that already arrived, so a loaded CI runner failed a healthy gateway. Each tick counts at most
+ * one interval, so a stall caused by our own CPU work does not count as network time.
+ */
+export function narvaNetworkTimeout(
+  ms: number,
+  tickMs = 250,
+): { signal: AbortSignal; clear(): void } {
+  const controller = new AbortController();
+  let last = performance.now();
+  let alive = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    alive += Math.min(now - last, tickMs);
+    last = now;
+    if (alive >= ms) {
+      clearInterval(timer);
+      controller.abort(new DOMException(`no response in ${ms} ms`, "TimeoutError"));
+    }
+  }, tickMs);
+  timer.unref();
+  return { signal: controller.signal, clear: () => clearInterval(timer) };
+}
+
 async function fetchNarvaMember(id: string, index: number): Promise<Buffer<ArrayBuffer>> {
-  const response = await fetch(
-    `https://gateway.threenative.com/api/assets/public/${id}/members/${index}`,
-    { signal: AbortSignal.timeout(20_000) },
-  );
-  if (!response.ok) throw new Error(`Narva source ${id}/${index}: HTTP ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
+  const timeout = narvaNetworkTimeout(20_000);
+  try {
+    const response = await fetch(
+      `https://gateway.threenative.com/api/assets/public/${id}/members/${index}`,
+      { signal: timeout.signal },
+    );
+    if (!response.ok) throw new Error(`Narva source ${id}/${index}: HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  } finally {
+    timeout.clear();
+  }
 }
 
 export async function readNarvaInput(filename: string): Promise<Buffer<ArrayBuffer>> {

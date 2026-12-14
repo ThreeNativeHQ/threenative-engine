@@ -15,7 +15,7 @@ export function createMaterialAssignments(scene: Scene, controls: IBacklightCont
   let enabled = false;
   let disposed = false;
   const converted = new Map<MeshStandardMaterial, ReturnType<typeof backlightMaterial>>();
-  const originalOf = new Map<Material, MeshStandardMaterial>();
+  const originalOf = new Map<Material, Material>();
   function enroll(root: Object3D): void {
     if (disposed) return;
     root.traverse((object) => {

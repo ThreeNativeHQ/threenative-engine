@@ -297,7 +297,7 @@ const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
 
-function padded(buffer: Buffer, fill: number): Buffer {
+export function padded(buffer: Buffer, fill: number): Buffer {
   const remainder = buffer.length % 4;
   return remainder === 0 ? buffer : Buffer.concat([buffer, Buffer.alloc(4 - remainder, fill)]);
 }
@@ -358,6 +358,10 @@ export async function writeSharedGlb(
       `TN_ASSETS_MODEL_WRITE_FAILED: '${logicalPath}' left unpacked resources: ${remaining.join(", ")}.`,
     );
   }
+  return packGlb(json, bin);
+}
+
+export function packGlb(json: GLTF.IGLTF, bin: Uint8Array | undefined): ISharedGlb {
   const jsonChunk = padded(Buffer.from(JSON.stringify(json), "utf8"), 0x20);
   const binChunk =
     bin === undefined

@@ -149,7 +149,11 @@ export class World {
     // Traffic on random lanes near the spawn, spread out so no two start nose to tail.
     const lanes = LANES.filter(
       (lane) => lane.start.distanceTo(PLACES.playerSpawn) < POPULATION_RANGE.spawn,
-    ).sort(() => this.#random() - 0.5);
+    )
+      // Sorting algorithms make different numbers of comparisons. Draw each lane's rank once.
+      .map((lane) => ({ lane, rank: this.#random() }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ lane }) => lane);
     for (let index = 0; index < POPULATION.traffic; index += 1)
       this.#spawnTraffic(lanes[index] as ILane, 0.4);
     // A few parked cars along the kerb, one of them right by the spawn so the first drive is a walk away.

@@ -747,6 +747,16 @@ js::JSValueHandle createCanvas2DContext(
             return engine->newString(ctxPtr->getLineCap().c_str());
         }));
 
+    engine->setProperty(jsCtx, "__nativeSetGlobalCompositeOperation",
+        engine->newFunction("__nativeSetGlobalCompositeOperation", [engine, ctxPtr](void*, const std::vector<js::JSValueHandle>& args) {
+            if (!args.empty()) ctxPtr->setGlobalCompositeOperation(engine->toString(args[0]));
+            return engine->newUndefined();
+        }));
+    engine->setProperty(jsCtx, "__nativeGetGlobalCompositeOperation",
+        engine->newFunction("__nativeGetGlobalCompositeOperation", [engine, ctxPtr](void*, const std::vector<js::JSValueHandle>&) {
+            return engine->newString(ctxPtr->getGlobalCompositeOperation().c_str());
+        }));
+
     engine->setProperty(jsCtx, "__nativeSetLineJoin",
         engine->newFunction("__nativeSetLineJoin", [engine, ctxPtr](void*, const std::vector<js::JSValueHandle>& args) {
             if (!args.empty()) ctxPtr->setLineJoin(engine->toString(args[0]));

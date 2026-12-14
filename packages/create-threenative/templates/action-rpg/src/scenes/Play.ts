@@ -131,7 +131,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const mannequin = this.#mannequin;
     if (mannequin === undefined)
       throw new Error("Play.enter ran before load() loaded mannequin-combat.glb.");
-    const restored = loadProgress(Play.initialState);
+    // The UI's connection outlives the scene: a UI that announced itself before this enter stays ready.
+    const { uiReady: _uiReady, ...restored } = loadProgress(Play.initialState);
     ctx.state.set(restored);
     ctx.state.flush();
 

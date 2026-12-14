@@ -147,6 +147,9 @@ export type { CameraShakeCurve, ICameraShakeOffset, ICameraShakeOptions } from "
  * @situation load and cache a PNG image or texture and assign it to a material map or UI marker
  * @situation download the next scene before the player gets there
  * @situation free the disk cache from a settings menu
+ * @situation prefetch settled with zero bytes
+ * @situation copy model geometry before a streamed LOD swap
+ * @constraint Check `ctx.assets.cache.enabled`, manifest entries and `settledBytes` before claiming prefetch warmed a scene. With the cache disabled or manifest missing, paths can settle with zero bytes. Prefetch does no decoding. Await model or texture loads for spawn content.
  * @situation prefetch assets into the Cache Storage disk cache of a large web game
  * @situation load assets from a nonstandard base path or a compiled asset manifest
  * @situation stream a large game: boot on the spawn bytes and prefetch the rest
@@ -168,7 +171,7 @@ export type { CameraShakeCurve, ICameraShakeOffset, ICameraShakeOptions } from "
  * @constraint a whole-file load requested after the reveal that the game had not `prefetch`ed logs one `TN_ASSET_LATE` line with its bytes, so a pop-in is countable from a playtest
  * @constraint web only: a native host reads installed files, so `ctx.assets.cache` reports `enabled: false` with the reason and `prefetch` resolves at once
  * @constraint streaming is engine-owned and on by default: a cooked LOD-chained model loads its `.coarse.<digest>.glb` companion first, then the full file at "soon" priority, and the full geometry replaces the coarse in place (clones and the projection mirror included); a failed coarse load falls back to the whole file and logs `TN_ASSETS_STREAM_FAILED`
- * @constraint texture streaming rides on the coarse parse: each shared `.ktx2` of that model is read by `Range` as its resident mips (the header and the tail), and the whole files replace them when the full model lands; a host without `Range` sends the whole file and keeps it whole. `TN_STREAMING_POOL` reports `files`, `residentBytes`, `fullBytes`, `deferredBytes` and `upgraded` once, two seconds after the last change
+ * @constraint texture streaming rides on the coarse parse: each shared `.ktx2` of that model is read by `Range` as its resident mips (the header and the tail), and the whole files replace them when the full model lands; a host without `Range` sends the whole file and keeps it whole. `TN_STREAMING_POOL` reports `files`, `residentBytes`, `fullBytes`, `deferredBytes`, `upgraded`, and the Range prefixes still shared as `streams` and `streamBytes`, once, two seconds after the last change; a released texture's prefix leaves `streams` once no other asset or drawn copy holds it
  * @override `assets.cache: false` turns the disk cache off and `assets.backgroundFill: false` turns the post-reveal fill off; both are reported on `ctx.assets.cache`
  * @constraint the whole texture keeps what the game set on the resident one (`anisotropy`, wrap, filters, offset, repeat, `userData`), so the swap changes the mips and nothing else
  * @override `ctx.assets.model(path, { whole: true })` resolves only once the full file has replaced the coarse companion, for a collider or navmesh that copies vertices once
@@ -208,6 +211,12 @@ export type {
   IAudioCompressorOptions,
   IAudioPlayOptions,
 } from "./audio.js";
+export type {
+  AudioStreamState,
+  IAudioStream,
+  IAudioStreamOptions,
+  IAudioStreamStats,
+} from "./audio-stream.js";
 /**
  * Route effects through a named audio bus.
  * @situation play a sound effect with a volume bus
@@ -217,6 +226,8 @@ export type {
  * @situation keep a gunshot audible at 20 metres by tuning positional falloff
  * @situation hold a loud mix below clipping with a compressor on the bus
  * @situation play cannon, wave, and ship sound effects
+ * @situation stream a long music track from a URL without downloading the whole file first
+ * @constraint stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder
  * @constraint create buses before playing clips and dispose them with the game
  * @constraint refDistance and rolloffFactor tune positional falloff and apply to playAt only
  * @constraint compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum

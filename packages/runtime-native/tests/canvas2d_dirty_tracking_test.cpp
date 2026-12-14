@@ -29,6 +29,14 @@ static void check(bool condition, const char* name) {
 }
 
 int main() {
+    Canvas2DContext path(64, 64);
+    path.setLineWidth(3);
+    path.beginPath();
+    path.lineTo(24, 24);
+    path.lineTo(48, 24);
+    path.stroke();
+    check(path.getImageData(12, 12, 1, 1).data[3] == 0, "initial lineTo starts the path without a line from the origin");
+    check(path.getImageData(36, 24, 1, 1).data[3] > 200, "second lineTo joins the first point");
     Canvas2DContext stroke(64, 64);
     stroke.setLineWidth(16);
     stroke.setLineCap("round");

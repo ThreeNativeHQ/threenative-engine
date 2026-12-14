@@ -488,7 +488,8 @@ export function definePass(
       if (host === undefined)
         throw new Error("TN_NATIVE_PASS_HOST: this back end has no RenderTarget for a PassNode");
       this.#target = new host.RenderTarget(1, 1, { type: HALF_FLOAT_TYPE });
-      this.#resize(lastSurface ?? host.surface?.());
+      const initial = lastSurface ?? host.surface?.();
+      if (initial) this.#resize(initial.width, initial.height);
       offscreen.add(this);
     }
 
@@ -551,7 +552,8 @@ export function definePass(
       if (!Number.isFinite(scale) || scale <= 0)
         throw new Error(`TN_NATIVE_PASS_RESOLUTION_SCALE: expected a number above 0, got ${scale}`);
       this.#scale = scale;
-      this.#resize(lastSurface ?? host?.surface?.());
+      const size = lastSurface ?? host?.surface?.();
+      if (size) this.setSize(size.width, size.height);
       return this;
     }
 
@@ -559,17 +561,22 @@ export function definePass(
       return this.#scale;
     }
 
-    #resize(surface: ISurface | undefined): void {
+    #resize(surfaceWidth: number, surfaceHeight: number): void {
       const target = this.#target;
-      if (target === null || surface === undefined) return;
-      const width = Math.max(1, Math.floor(surface.width * this.#scale));
-      const height = Math.max(1, Math.floor(surface.height * this.#scale));
+      if (target === null) return;
+      const width = Math.max(1, Math.floor(surfaceWidth * this.#scale));
+      const height = Math.max(1, Math.floor(surfaceHeight * this.#scale));
       if (width !== target.width || height !== target.height) target.setSize(width, height);
+    }
+
+    setSize(width: number, height: number): void {
+      this.#resize(width, height);
     }
 
     [drawPass](surface: ISurface, draw: PassDraw): void {
       if (this.#target === null) return;
-      this.#resize(surface);
+      // A lookup table can override the viewport size independently of the surface.
+      this.setSize(surface.width, surface.height);
       draw(this.#target, this.#scene, this.#camera);
     }
 
