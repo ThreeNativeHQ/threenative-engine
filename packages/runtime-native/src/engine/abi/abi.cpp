@@ -964,6 +964,12 @@ tn_status_t tn_construct(tn_context_t* context, const char* class_name, const tn
         if (!context->hold(class_name, cls->second.ctor(in, *context), *out_object)) {
             return report(diagnostic, TN_ERROR_UNSUPPORTED, 0, (std::string("TN_NATIVE_UNSUPPORTED catalog class ") + class_name).c_str());
         }
+#ifdef __EMSCRIPTEN__
+        if (tn::binding::isObject3DClass(class_name)) {
+            if (auto* created = tn::abi::objectOf(*out_object))
+                static_cast<tn::engine::Object3D*>(created->ptr.get())->enableTrackedTransform();
+        }
+#endif
         return ok(diagnostic);
     });
 }
@@ -994,6 +1000,14 @@ tn_status_t tn_invoke(tn_handle_t self, const char* method, const tn_value_t* ar
         numberArguments(in);
         void* target = object->ptr.get();
         fromBinding(context, self, entry->second(target, in, *context), result);
+#ifdef __EMSCRIPTEN__
+        if (std::strcmp(method, "clone") == 0 && result->kind == TN_VALUE_HANDLE) {
+            if (auto* cloned = tn::abi::objectOf(result->handle); cloned && tn::binding::isObject3DClass(cloned->cls)) {
+                static_cast<tn::engine::Object3D*>(cloned->ptr.get())->traverse(
+                    [](tn::engine::Object3D& node, void*) { node.enableTrackedTransform(); }, nullptr);
+            }
+        }
+#endif
         in.clear();
         in.swap(context->scratchArgs);
         return ok(diagnostic);

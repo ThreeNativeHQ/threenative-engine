@@ -104,6 +104,18 @@ public:
         return bytes_.data();
     }
 
+    /** PRD-978: internal batch diff-write without flagging dirtyAll; records byte range and bumps version on change. */
+    std::byte* writableBytesNoDirty() {
+        pull();
+        return bytes_.data();
+    }
+    void markAllDirty() {
+        ++writes_;
+        ++version_;
+        dirtyAll_ = true;
+        dirtyByteRanges_.clear();
+    }
+
 private:
     static inline std::atomic<uint64_t> released_{0};
     static inline std::atomic<uint64_t> nextId_{0};

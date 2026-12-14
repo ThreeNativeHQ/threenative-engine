@@ -83,12 +83,14 @@ inline bool sameBytes(const uint8_t* a, const uint8_t* b, std::size_t n) {
     return std::memcmp(a + i, b + i, n - i) == 0;
 }
 
-inline bool gpuJointAncestorEligible(const Object3D& ancestor, const SkinnedMesh& rig) {
+inline bool gpuJointAncestorEligible(const Object3D& ancestor, const SkinnedMesh& rig,
+                                     const Object3D* placement = nullptr) {
     const auto* flags = ancestor.ownTransformTracking();
     if (!flags || !flags[0] || ancestor.onBeforeRender) return false;
     if (!flags[2]) return true;
     // Only CPU-eager auto-world nodes strictly outside the rig's placement may escape.
-    return &ancestor != &rig && &ancestor != rig.parent && ancestor.matrixWorldAutoUpdate &&
+    return &ancestor != &rig && &ancestor != rig.parent && (!placement || &ancestor != placement) &&
+        ancestor.matrixWorldAutoUpdate &&
         (typeid(ancestor) == typeid(Object3D) ||
         typeid(ancestor) == typeid(Group) || typeid(ancestor) == typeid(Mesh));
 }
@@ -528,6 +530,8 @@ struct Renderer::Planned {
     uint64_t gpuIndirectOffset = 0;
     uint32_t gpuCullIdBase = 0;
     uint32_t gpuCullArgsSlot = UINT32_MAX;
+    bool cpuCullIds = false;        // surviving original instance indices appended at the tail of gpuCullIds
+    uint32_t cpuCullCapacity = 0;   // unculled persistent instance count for TRAA deformation stability
     /** PRD-775: a batched VSM draw's base in `vsmPageRecords` and its five-word indirect record's slot. */
     uint32_t vsmRecordBase = 0;
     uint32_t vsmArgsSlot = 0;

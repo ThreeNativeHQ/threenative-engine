@@ -10,6 +10,16 @@ bool hasVertexMaterialNodes(const Material& material) {
            material.nodes.positionNode != nullptr || material.nodes.vertexNode != nullptr ||
            material.nodes.shadowPositionNode() != nullptr;
 }
+
+bool isIdentityGpuJointWrapper(const Object3D& node, std::size_t expectedChildren) {
+    return node.type() != "Bone" && !node.pivot && !node.onBeforeRender &&
+           node.matrixAutoUpdate && node.matrixWorldAutoUpdate &&
+           node.children.size() == expectedChildren &&
+           node.position.x == 0.0 && node.position.y == 0.0 && node.position.z == 0.0 &&
+           node.quaternion.x == 0.0 && node.quaternion.y == 0.0 && node.quaternion.z == 0.0 &&
+           node.quaternion.w == 1.0 && node.scale.x == 1.0 && node.scale.y == 1.0 &&
+           node.scale.z == 1.0;
+}
 }  // namespace
 
 const std::pair<Box3, double>& DrawCache::virtualShadowBounds(const DrawItem& item, uint64_t planStamp) {
@@ -35,15 +45,37 @@ const std::pair<Box3, double>& DrawCache::virtualShadowBounds(const DrawItem& it
     ++shadowBoundsBuilds;
     shadowInstanceBoxes.clear();
     Box3 bounds;
-    if (item.gpuJoints && !item.morphGeometry && !item.positionNode && !item.nodes->shadowPositionNode() &&
-        item.gpuJoints->rigWorldBox(item.gpuJointRig, planStamp, bounds)) {
-        localShadowBox = bounds;
-        const double diameter = bounds.min.distanceTo(bounds.max);
-        shadowBounds = {bounds, diameter};
-        shadowBoundsKey = std::nullopt;
-        shadowPositionsOwner = item.positions->weak_from_this();
-        shadowInstancesOwner = instances ? instances->weak_from_this() : std::weak_ptr<const BufferStore>{};
-        return shadowBounds;
+    if (item.gpuJoints && !item.morphGeometry && !item.positionNode && !item.nodes->shadowPositionNode()) {
+        if (item.gpuJointRigs.empty()) {
+            if (item.gpuJoints->rigWorldBox(item.gpuJointRig, planStamp, bounds)) {
+                localShadowBox = bounds;
+                const double diameter = bounds.min.distanceTo(bounds.max);
+                shadowBounds = {bounds, diameter};
+                shadowBoundsKey = std::nullopt;
+                shadowPositionsOwner = item.positions->weak_from_this();
+                shadowInstancesOwner = instances ? instances->weak_from_this() : std::weak_ptr<const BufferStore>{};
+                return shadowBounds;
+            }
+        } else {
+            Box3 allBounds, rigBox;
+            bool ok = true;
+            shadowInstanceBoxes.reserve(item.gpuJointRigs.size());
+            for (const uint32_t rigIdx : item.gpuJointRigs) {
+                if (!item.gpuJoints->rigWorldBox(rigIdx, planStamp, rigBox)) { ok = false; break; }
+                allBounds.unionWith(rigBox);
+                shadowInstanceBoxes.push_back(rigBox);
+            }
+            if (ok && !allBounds.isEmpty()) {
+                localShadowBox = allBounds;
+                const double diameter = allBounds.min.distanceTo(allBounds.max);
+                shadowBounds = {allBounds, diameter};
+                shadowBoundsKey = std::nullopt;
+                shadowPositionsOwner = item.positions->weak_from_this();
+                shadowInstancesOwner = instances ? instances->weak_from_this() : std::weak_ptr<const BufferStore>{};
+                return shadowBounds;
+            }
+            shadowInstanceBoxes.clear();
+        }
     }
     // A rig's box comes from its bones (O(bones)); skinning each vertex on the CPU here cost the
     // stress lab's 120-rig crowd about 760 ms a frame.
@@ -255,6 +287,9 @@ Renderer::Renderer(WGPUInstance instance, WGPUDevice device, WGPUQueue queue, Ev
     nearest.maxAnisotropy = 1;
     outputSampler_ = wgpuDeviceCreateSampler(device, &nearest);
     passTimer_ = std::make_shared<FrameGpuTimer>(device);
+    ownedTargetEncoder_ = std::make_shared<SharedTargetEncoder>();
+    ownedTargetEncoder_->device = device;
+    ownedTargetEncoder_->gpu = &gpu_;
     setOutput(OutputState{});
     setSize(1, 1);
 }
@@ -325,27 +360,41 @@ bool GpuJointScene::current() const {
     if (!*valid) { return false; }
     if (hierarchy != Object3D::skinnedHierarchyVersion()) { return false; }
     for (const auto& saved : rigs) {
-        const auto rig = saved.mesh.lock();
         const auto placement = saved.placement.lock();
-        if (rig) ++Object3D::gpuValidationVisits_;
         if (placement) ++Object3D::gpuValidationVisits_;
-        if (!rig || !placement || rig->gpuBindExposed || !rig->attached ||
-            rig->skeleton.get() != saved.skeleton || rig->geometry.get() != saved.geometry ||
-            rig->material.get() != saved.material || rig->bindMatrix.elements != saved.bind ||
-            rig->onBeforeRender) { return false; }
-        if (!isSimilarityTransform(placement->matrixWorld.elements.data())) {
-            return false;
-        }
-        if (!isSimilarityTransform(rig->matrixWorld.elements.data())) {
-            return false;
-        }
-        if (!rig->matrixAutoUpdate || !rig->matrixWorldAutoUpdate || !rig->material ||
-            rig->material->transparent || hasVertexMaterialNodes(*rig->material) ||
-            !rig->geometry->morphPositions.empty()) { return false; }
-        for (auto* ancestor = static_cast<Object3D*>(rig.get()); ancestor; ancestor = ancestor->parent) {
-            ++Object3D::gpuValidationVisits_;
-            if (!gpuJointAncestorEligible(*ancestor, *rig)) {
+        if (!placement || !isSimilarityTransform(placement->matrixWorld.elements.data())) return false;
+        if (saved.parts.size() > 1) {
+            const auto group = saved.meshGroup.lock();
+            if (!group || group->parent != placement.get() || !isIdentityGpuJointWrapper(*group, saved.parts.size())) {
                 return false;
+            }
+        }
+        if (saved.hasArmature) {
+            const auto armature = saved.armature.lock();
+            const auto* aFlags = armature ? armature->ownTransformTracking() : nullptr;
+            if (!armature || armature->parent != placement.get() ||
+                !isIdentityGpuJointWrapper(*armature, 1) || !aFlags || !aFlags[0] || aFlags[2]) {
+                return false;
+            }
+        }
+        for (const auto& part : saved.parts) {
+            const auto rig = part.mesh.lock();
+            if (rig) ++Object3D::gpuValidationVisits_;
+            if (!rig || rig->gpuBindExposed || !rig->attached ||
+                rig->skeleton.get() != saved.skeleton || rig->geometry.get() != part.geometry ||
+                rig->material.get() != part.material || rig->bindMatrix.elements != saved.bind ||
+                rig->onBeforeRender) { return false; }
+            if (!isSimilarityTransform(rig->matrixWorld.elements.data())) {
+                return false;
+            }
+            if (!rig->matrixAutoUpdate || !rig->matrixWorldAutoUpdate || !rig->material ||
+                rig->material->transparent || hasVertexMaterialNodes(*rig->material) ||
+                !rig->geometry->morphPositions.empty()) { return false; }
+            for (auto* ancestor = static_cast<Object3D*>(rig.get()); ancestor; ancestor = ancestor->parent) {
+                ++Object3D::gpuValidationVisits_;
+                if (!gpuJointAncestorEligible(*ancestor, *rig, placement.get())) {
+                    return false;
+                }
             }
         }
     }
@@ -359,15 +408,26 @@ bool GpuJointScene::rigWorldBox(uint32_t rigIndex, uint64_t planStamp, Box3& out
         out = saved.cachedWorldBox;
         return !out.isEmpty();
     }
-    const auto mesh = saved.mesh.lock();
     const auto placement = saved.placement.lock();
-    if (!mesh || !placement || !locals) return false;
-    const auto* reaches = mesh->bindBoneReach();
-    if (!reaches) return false;
+    if (!placement || !locals || saved.parts.empty()) return false;
     const auto& topo = topology[rigIndex];
-    if (reaches->size() != topo.count || topo.inputBase + topo.count > parents.size() ||
-        (topo.inputBase + topo.count) * 12 > locals->size())
+    if (topo.inputBase + topo.count > parents.size() || (topo.inputBase + topo.count) * 12 > locals->size())
         return false;
+    std::array<double, 256> reachBuf{};
+    std::vector<double> reachHeap;
+    double* maxReach = reachBuf.data();
+    if (topo.count > reachBuf.size()) {
+        reachHeap.assign(topo.count, -1.0);
+        maxReach = reachHeap.data();
+    } else {
+        std::fill_n(maxReach, topo.count, -1.0);
+    }
+    for (const auto& part : saved.parts) {
+        const auto mesh = part.mesh.lock();
+        const auto* reaches = mesh ? mesh->bindBoneReach() : nullptr;
+        if (!reaches || reaches->size() != topo.count) return false;
+        for (uint32_t k = 0; k < topo.count; ++k) maxReach[k] = std::max(maxReach[k], (*reaches)[k]);
+    }
     std::array<double, 256> distBuf{}, scaleBuf{};
     std::vector<double> distHeap, scaleHeap;
     double* dist = distBuf.data();
@@ -398,7 +458,7 @@ bool GpuJointScene::rigWorldBox(uint32_t rigIndex, uint64_t planStamp, Box3& out
             dist[k] = dist[parent] + maxScale[parent] * tLen;
             maxScale[k] = maxScale[parent] * s;
         }
-        const double r = (*reaches)[k];
+        const double r = maxReach[k];
         if (r >= 0.0) radius = std::max(radius, dist[k] + r * maxScale[k]);
     }
     if (!hasRoot || !std::isfinite(radius + rootLocal.x + rootLocal.y + rootLocal.z)) return false;
@@ -456,35 +516,58 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
         ++Object3D::gpuMaintenanceVisits_;
         if (auto* rig = dynamic_cast<SkinnedMesh*>(&node)) static_cast<std::vector<SkinnedMesh*>*>(data)->push_back(rig);
     }, &candidates);
-    std::unordered_map<const Skeleton*, size_t> skeletons;
-    for (const auto* rig : candidates) { ++Object3D::gpuMaintenanceVisits_; ++skeletons[rig->skeleton.get()]; }
+    std::vector<Skeleton*> order;
+    std::unordered_map<const Skeleton*, std::vector<SkinnedMesh*>> bySkeleton;
     for (auto* rig : candidates) {
         ++Object3D::gpuMaintenanceVisits_;
         auto* skeleton = rig->skeleton.get();
-        if (!skeleton || skeleton->bones.empty() || skeleton->bones.size() != skeleton->boneInverses.size() ||
-            rig->weak_from_this().expired() || rig->gpuBindExposed || !rig->attached || !rig->geometry ||
-            !rig->geometry->morphPositions.empty() || !rig->material || rig->material->transparent ||
-            hasVertexMaterialNodes(*rig->material) || rig->onBeforeRender ||
-            skeletons[skeleton] != 1) continue;
-        bool eligible = true;
-        for (auto* ancestor = static_cast<Object3D*>(rig); eligible && ancestor; ancestor = ancestor->parent) {
-            ++Object3D::gpuMaintenanceVisits_;
-            if (!gpuJointAncestorEligible(*ancestor, *rig)) {
-                eligible = false;
-            }
-        }
-        if (!eligible) continue;
-        auto* placement = rig->parent;
+        if (!skeleton) continue;
+        auto& group = bySkeleton[skeleton];
+        if (group.empty()) order.push_back(skeleton);
+        group.push_back(rig);
+    }
+    for (Skeleton* skeleton : order) {
+        const auto& group = bySkeleton.at(skeleton);
+        ++Object3D::gpuMaintenanceVisits_;
+        if (group.empty() || skeleton->bones.empty() || skeleton->bones.size() != skeleton->boneInverses.size())
+            continue;
+        Object3D* meshGroup = group.size() > 1 ? group[0]->parent : nullptr;
+        Object3D* placement = meshGroup ? meshGroup->parent : group[0]->parent;
         if (placement) ++Object3D::gpuMaintenanceVisits_;
+        if (meshGroup) {
+            if (!isIdentityGpuJointWrapper(*meshGroup, group.size())) continue;
+            bool allInGroup = true;
+            for (const auto* rig : group)
+                if (rig->parent != meshGroup) { allInGroup = false; break; }
+            if (!allInGroup) continue;
+        }
         if (!placement || placement->type() == "Bone" || placement->type() == "Scene" ||
             placement->children.size() != 2 || placement->pivot)
             continue;
+        bool eligible = true;
+        const Matrix& firstBind = group[0]->bindMatrix.elements;
+        for (auto* rig : group) {
+            if (rig->weak_from_this().expired() || rig->gpuBindExposed || !rig->attached || !rig->geometry ||
+                !rig->geometry->morphPositions.empty() || !rig->material || rig->material->transparent ||
+                hasVertexMaterialNodes(*rig->material) || rig->onBeforeRender ||
+                rig->bindMatrix.elements != firstBind) {
+                eligible = false;
+                break;
+            }
+            for (auto* ancestor = static_cast<Object3D*>(rig); eligible && ancestor; ancestor = ancestor->parent) {
+                ++Object3D::gpuMaintenanceVisits_;
+                if (!gpuJointAncestorEligible(*ancestor, *rig, placement)) eligible = false;
+            }
+            if (!eligible) break;
+        }
+        if (!eligible) continue;
         std::unordered_map<const Bone*, uint32_t> indices;
         for (uint32_t i = 0; i < skeleton->bones.size(); ++i) {
             ++Object3D::gpuMaintenanceVisits_;
             auto* bone = skeleton->bone(i);
             if (!bone || !indices.emplace(bone, i).second) { eligible = false; break; }
         }
+        Object3D* armature = nullptr;
         std::vector<uint32_t> parents;
         uint32_t roots = 0;
         for (uint32_t i = 0; eligible && i < skeleton->bones.size(); ++i) {
@@ -494,6 +577,18 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
             if (!flags || !flags[0] || flags[2] || !bone->matrixAutoUpdate || !bone->matrixWorldAutoUpdate || bone->pivot || bone->onBeforeRender)
                 { eligible = false; break; }
             if (bone->parent == placement) { parents.push_back(UINT32_MAX); ++roots; }
+            else if (bone->parent != nullptr && bone->parent->parent == placement &&
+                     bone->parent != meshGroup && dynamic_cast<Bone*>(bone->parent) == nullptr) {
+                const auto* aFlags = bone->parent->ownTransformTracking();
+                if (armature != nullptr || !isIdentityGpuJointWrapper(*bone->parent, 1) ||
+                    !aFlags || !aFlags[0] || aFlags[2]) {
+                    eligible = false;
+                    break;
+                }
+                armature = bone->parent;
+                parents.push_back(UINT32_MAX);
+                ++roots;
+            }
             else {
                 const auto parent = indices.find(dynamic_cast<Bone*>(bone->parent));
                 if (parent == indices.end() || parent->second >= i) { eligible = false; break; }
@@ -506,20 +601,27 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
         }
         if (!eligible || roots != 1) continue;
         const uint32_t base = uint32_t(plan->parents.size());
+        const uint32_t rigIdx = uint32_t(plan->rigs.size());
         GpuJointScene::Rig saved;
-        saved.mesh = std::static_pointer_cast<SkinnedMesh>(rig->shared_from_this());
+        saved.mesh = std::static_pointer_cast<SkinnedMesh>(group[0]->shared_from_this());
+        if (meshGroup) saved.meshGroup = meshGroup->weak_from_this();
+        if (armature) { saved.armature = armature->weak_from_this(); saved.hasArmature = true; }
         saved.placement = placement->weak_from_this(); saved.skeleton = skeleton;
-        saved.geometry = rig->geometry.get(); saved.material = rig->material.get();
-        saved.bind = rig->bindMatrix.elements; saved.outputBase = base;
+        saved.geometry = group[0]->geometry.get(); saved.material = group[0]->material.get();
+        saved.bind = firstBind; saved.outputBase = base;
         saved.instances = std::make_shared<BufferStore>(Scalar::F32, 16);
-        plan->byMesh.emplace(rig, uint32_t(plan->rigs.size()));
+        for (auto* rig : group) {
+            saved.parts.push_back({std::static_pointer_cast<SkinnedMesh>(rig->shared_from_this()),
+                                   rig->geometry.get(), rig->material.get()});
+            plan->byMesh.emplace(rig, rigIdx);
+        }
         plan->rigs.push_back(std::move(saved));
         plan->topology.push_back({uint32_t(skeleton->bones.size()), base, base, base, base});
         plan->parents.insert(plan->parents.end(), parents.begin(), parents.end());
         for (uint32_t i = 0; i < skeleton->bones.size(); ++i) {
             ++Object3D::gpuMaintenanceVisits_;
             plan->bones.push_back(skeleton->bones[i]);
-            Matrix4 folded; folded.multiplyMatrices(skeleton->boneInverses[i], rig->bindMatrix);
+            Matrix4 folded; folded.multiplyMatrices(skeleton->boneInverses[i], group[0]->bindMatrix);
             std::array<float, 16> identity{}, inverseBind{};
             for (int k = 0; k < 16; ++k) { identity[k] = k % 5 == 0 ? 1 : 0; inverseBind[k] = float(folded.elements[k]); }
             plan->fixed.push_back(identity); plan->fixed.push_back(inverseBind);
@@ -535,14 +637,23 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
         if (!bone || !bone->enableDeferredTransform(plan->locals, i * 12, plan->valid)) { plan->revoke(); return nullptr; }
         bone->gpuJointBoundary = plan->valid; bone->gpuJointSkinnedEpoch = epoch;
     }
-    for (const auto& saved : plan->rigs) if (auto rig = saved.mesh.lock()) {
-        ++Object3D::gpuMaintenanceVisits_;
-        rig->gpuSkinValidity = plan->valid; rig->skeleton->gpuSkinValidity = plan->valid;
+    for (const auto& saved : plan->rigs) {
+        if (auto first = saved.mesh.lock(); first && first->skeleton)
+            first->skeleton->gpuSkinValidity = plan->valid;
+        for (const auto& part : saved.parts) if (auto rig = part.mesh.lock()) {
+            ++Object3D::gpuMaintenanceVisits_;
+            rig->gpuSkinValidity = plan->valid;
+        }
     }
     return plan;
 }
 
 Renderer::~Renderer() {
+    flushTargetEncoder();
+    if (ownedTargetEncoder_) {
+        ownedTargetEncoder_->gpu = nullptr;
+        ownedTargetEncoder_->device = nullptr;
+    }
     // The VSM resources own pipelines, bind groups and buffers; release them while the device and GpuResources live.
     for (auto& [light, shadow] : virtualShadows_)
         if (shadow.pagePool) shadow.pagePool->release();
@@ -695,11 +806,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     dot(worldMat[2].xyz, worldMat[2].xyz));
     // A non-finite transform keeps its instance, as the CPU path does, rather than dropping a draw a game owns.
     if (all(center == center) && maxSq == maxSq && abs(maxSq) < 1e30) {
-        let scale = sqrt(maxSq);
-        let radius = (desc.localSphere.w * scale + desc.margin.x * max(1.0, scale)) * 1.02 + 1e-3;
         let basePlane = desc.dispatch.y * 6u;
-        for (var i = 0u; i < 6u; i = i + 1u) {
-            if (dot(u.planes[basePlane + i].xyz, center) + u.planes[basePlane + i].w < -radius) { return; }
+        var disp = 0.0;
+        if (desc.margin.w > 0.0) { disp = desc.margin.w * max(1.0, sqrt(maxSq)); }
+        if (desc.margin.x >= 0.0) {
+            let ex = worldMat[0].xyz * desc.margin.x;
+            let ey = worldMat[1].xyz * desc.margin.y;
+            let ez = worldMat[2].xyz * desc.margin.z;
+            for (var i = 0u; i < 6u; i = i + 1u) {
+                let p = u.planes[basePlane + i];
+                let r = (abs(dot(p.xyz, ex)) + abs(dot(p.xyz, ey)) + abs(dot(p.xyz, ez)) + disp) * 1.01 + 1e-3;
+                if (dot(p.xyz, center) + p.w < -r) { return; }
+            }
+        } else {
+            let scale = sqrt(maxSq);
+            let radius = (desc.localSphere.w * scale + disp) * 1.02 + 1e-3;
+            for (var i = 0u; i < 6u; i = i + 1u) {
+                if (dot(u.planes[basePlane + i].xyz, center) + u.planes[basePlane + i].w < -radius) { return; }
+            }
         }
     }
     let slot = atomicAdd(&args[desc.drawMeta.w * 5u + 1u], 1u);
@@ -767,24 +891,43 @@ void Renderer::releaseTargets() {
     if (sceneColor_) wgpuTextureRelease(sceneColor_);
     if (normalView_) wgpuTextureViewRelease(normalView_);
     if (normalTexture_) wgpuTextureRelease(normalTexture_);
+    if (msaaNormalView_) wgpuTextureViewRelease(msaaNormalView_);
+    if (msaaNormalTexture_) wgpuTextureRelease(msaaNormalTexture_);
+    msaaNormalView_ = nullptr; msaaNormalTexture_ = nullptr;
     if (albedoView_) wgpuTextureViewRelease(albedoView_);
     if (albedoTexture_) wgpuTextureRelease(albedoTexture_);
     albedoView_ = nullptr; albedoTexture_ = nullptr;
+    if (msaaAlbedoView_) wgpuTextureViewRelease(msaaAlbedoView_);
+    if (msaaAlbedoTexture_) wgpuTextureRelease(msaaAlbedoTexture_);
+    msaaAlbedoView_ = nullptr; msaaAlbedoTexture_ = nullptr;
     if (emissiveView_) wgpuTextureViewRelease(emissiveView_);
     if (emissiveTexture_) wgpuTextureRelease(emissiveTexture_);
     emissiveView_ = nullptr; emissiveTexture_ = nullptr;
+    if (msaaEmissiveView_) wgpuTextureViewRelease(msaaEmissiveView_);
+    if (msaaEmissiveTexture_) wgpuTextureRelease(msaaEmissiveTexture_);
+    msaaEmissiveView_ = nullptr; msaaEmissiveTexture_ = nullptr;
     if (indirectView_) wgpuTextureViewRelease(indirectView_);
     if (indirectTexture_) wgpuTextureRelease(indirectTexture_);
     indirectView_ = nullptr; indirectTexture_ = nullptr;
+    if (msaaIndirectView_) wgpuTextureViewRelease(msaaIndirectView_);
+    if (msaaIndirectTexture_) wgpuTextureRelease(msaaIndirectTexture_);
+    msaaIndirectView_ = nullptr; msaaIndirectTexture_ = nullptr;
     for (const auto& [name, view] : mrtViews_) wgpuTextureViewRelease(view);
     for (const auto& [name, texture] : mrtTextures_) wgpuTextureRelease(texture);
     mrtViews_.clear();
     mrtTextures_.clear();
+    for (const auto& [name, view] : msaaMrtViews_) wgpuTextureViewRelease(view);
+    for (const auto& [name, texture] : msaaMrtTextures_) wgpuTextureRelease(texture);
+    msaaMrtViews_.clear();
+    msaaMrtTextures_.clear();
     if (translucentView_) wgpuTextureViewRelease(translucentView_);
     if (translucentTexture_) wgpuTextureRelease(translucentTexture_);
     translucentView_ = nullptr; translucentTexture_ = nullptr;
     if (materialView_) wgpuTextureViewRelease(materialView_);
     if (materialTexture_) wgpuTextureRelease(materialTexture_);
+    if (msaaMaterialView_) wgpuTextureViewRelease(msaaMaterialView_);
+    if (msaaMaterialTexture_) wgpuTextureRelease(msaaMaterialTexture_);
+    msaaMaterialView_ = nullptr; msaaMaterialTexture_ = nullptr;
     if (viewportColorView_) wgpuTextureViewRelease(viewportColorView_);
     if (viewportColor_) wgpuTextureRelease(viewportColor_);
     if (viewportDepthView_) wgpuTextureViewRelease(viewportDepthView_);
@@ -1013,9 +1156,14 @@ uint64_t Renderer::stagedDrawFrame(double scene, double camera, double object) c
     return 0;
 }
 
+void Renderer::flushTargetEncoder() {
+    if (const auto state = targetEncoderState()) state->flush();
+}
+
 void Renderer::encodeFrame(FrameJob& job) {
     const CpuStageMeter encodeMeter(cpuStageMs_[CpuEncode], cpuMetered_);
     FrameGpuTimer::Scope timerScope(passTimer_.get());
+    flushTargetEncoder();
     // The encode half (PRD-613): records and submits what renderPrepared planned. It reads the job,
     // the renderer's own GPU state and the geometry cache's resolved handles, and nothing the game writes.
     // A bind group released after the plan chose it would be recorded as a recycled handle: refuse the frame.
@@ -1216,7 +1364,29 @@ void Renderer::encodeFrame(FrameJob& job) {
         WGPURenderPassDescriptor shadowDesc = {};
         shadowDesc.depthStencilAttachment = &shadowDepth;
         const size_t query = passTimer_->segments.size();
-        WGPURenderPassEncoder shadowPass = beginTimedRenderPass(encoder, &shadowDesc, !ownsPassTimer_ ? 2 : shadowPlan.lamp ? kGpuLampShadowSegment : 0, {"shadow", 0, 0});
+        FrameGpuTimer::PassInfo shadowInfo{
+            shadowPlan.batchedVsm ? "vsmStatic"
+                                  : shadowPlan.mover ? "vsmMover"
+                                                     : shadowPlan.lamp ? "lampShadow" : "shadow",
+            0, 0, uint32_t(shadowPlan.draws.size())};
+        if (passTimer_->trace) {
+            if (shadowPlan.batchedVsm) {
+                const uint32_t edge = uint32_t(virtualShadows_.at(shadowPlan.virtualLight).atlas.edge());
+                shadowInfo.width = edge;
+                shadowInfo.height = edge;
+            } else if (shadowPlan.size > 0) {
+                shadowInfo.width = uint32_t(shadowPlan.size);
+                shadowInfo.height = uint32_t(shadowPlan.size);
+            } else if (shadowPlan.virtualLight < shadowMaps_.size() &&
+                       shadowMaps_[shadowPlan.virtualLight].view == shadowPlan.target) {
+                shadowInfo.width = shadowMaps_[shadowPlan.virtualLight].width;
+                shadowInfo.height = shadowMaps_[shadowPlan.virtualLight].height;
+            } else if (shadowPlan.virtualLight < cubeShadowMaps_.size()) {
+                shadowInfo.width = cubeShadowMaps_[shadowPlan.virtualLight].width;
+                shadowInfo.height = cubeShadowMaps_[shadowPlan.virtualLight].height;
+            }
+        }
+        WGPURenderPassEncoder shadowPass = beginTimedRenderPass(encoder, &shadowDesc, !ownsPassTimer_ ? 2 : shadowPlan.lamp ? kGpuLampShadowSegment : 0, shadowInfo);
         if (shadowPlan.lamp) {
             // A lamp's map is redrawn when its first face is: a cube's six passes are one redraw.
             lastFrame_.lampRedraws += &shadowPlan == shadowPasses.data() || (&shadowPlan - 1)->virtualLight != shadowPlan.virtualLight || !(&shadowPlan - 1)->lamp;
@@ -1377,37 +1547,45 @@ void Renderer::encodeFrame(FrameJob& job) {
         recorded += uint32_t(pass.rows->size() - pass.sorted);
         lastFrame_.recordMs += meterMs() - recordStarted;
     };
-    // PRD-914: the main pass's colour attachments — the scene colour first, then (one unified base pass) every post
-    // target the graph reads and every custom MRT slot, in planAux's order.
+    // PRD-914 + PRD-978: the main pass's colour attachments — the scene colour first, then (unified base pass,
+    // both 1x and 4x MSAA) every post target the graph reads and every custom MRT slot, in planAux's order.
     std::array<WGPURenderPassColorAttachment, kMaxColourTargets> mainColors{};
     std::array<WGPUTextureFormat, kMaxColourTargets> mainFormats{};
     size_t mainColorCount = 1;
+    const bool hasViewportPass = viewportSplit < plan.size();
     mainColors[0] = color;
+    if (sampleCount_ == 4 && !hasViewportPass && !keepColor_ && !preserveMsaa_)
+        mainColors[0].storeOp = WGPUStoreOp_Discard;
     mainFormats[0] = sceneFormat_;
     if (job.unifiedAux) {
-        const auto appendMainAux = [&](WGPUTextureView view, WGPUColor clear,
+        const auto appendMainAux = [&](WGPUTextureView resolvedView, WGPUTextureView msaaView, WGPUColor clear,
                                        WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
-            if (mainColorCount >= mainColors.size() || !view) return;
+            if (mainColorCount >= mainColors.size()) return;
+            const bool msaa = sampleCount_ == 4;
+            if (msaa ? (!msaaView || !resolvedView) : !resolvedView) return;
             WGPURenderPassColorAttachment& att = mainColors[mainColorCount];
             att = {};
-            att.view = view;
+            att.view = msaa ? msaaView : resolvedView;
+            att.resolveTarget = msaa ? resolvedView : nullptr;
             att.loadOp = keepColor_ ? WGPULoadOp_Load : WGPULoadOp_Clear;
-            att.storeOp = WGPUStoreOp_Store;
+            att.storeOp = (!msaa || hasViewportPass || keepColor_ || preserveMsaa_) ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
             att.clearValue = clear;
 #if defined(MYSTRAL_WEBGPU_DAWN)
             att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #endif
             mainFormats[mainColorCount++] = format;
         };
-        if (job.unifiedAuxMask & kAuxNormal) appendMainAux(normalView_, {0, 0, 0, 0});
+        if (job.unifiedAuxMask & kAuxNormal) appendMainAux(normalView_, msaaNormalView_, {0, 0, 0, 0});
         if (job.unifiedAuxMask & kAuxMaterial)
-            appendMainAux(materialView_, {0, 1, 0, 1}, WGPUTextureFormat_RG8Unorm);
-        if (job.unifiedAuxMask & kAuxAlbedo) appendMainAux(albedoView_, {0, 0, 0, 0});
-        if (job.unifiedAuxMask & kAuxEmissive) appendMainAux(emissiveView_, {0, 0, 0, 0});
-        if (job.unifiedAuxMask & kAuxIndirect) appendMainAux(indirectView_, {0, 0, 0, 0});
+            appendMainAux(materialView_, msaaMaterialView_, {0, 1, 0, 1}, WGPUTextureFormat_RG8Unorm);
+        if (job.unifiedAuxMask & kAuxAlbedo) appendMainAux(albedoView_, msaaAlbedoView_, {0, 0, 0, 0});
+        if (job.unifiedAuxMask & kAuxEmissive) appendMainAux(emissiveView_, msaaEmissiveView_, {0, 0, 0, 0});
+        if (job.unifiedAuxMask & kAuxIndirect) appendMainAux(indirectView_, msaaIndirectView_, {0, 0, 0, 0});
         for (const auto& name : job.unifiedAuxMrt) {
             const auto found = mrtViews_.find(name);
-            appendMainAux(found == mrtViews_.end() ? nullptr : found->second, {0, 0, 0, 0});
+            const auto foundMsaa = msaaMrtViews_.find(name);
+            appendMainAux(found == mrtViews_.end() ? nullptr : found->second,
+                          foundMsaa == msaaMrtViews_.end() ? nullptr : foundMsaa->second, {0, 0, 0, 0});
         }
     }
     passDesc.colorAttachmentCount = mainColorCount;

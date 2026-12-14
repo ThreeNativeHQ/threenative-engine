@@ -213,7 +213,7 @@ function checkSmaaTables(exported: ReturnType<typeof exportTslGraph>): void {
 
 function checkPostModules(name: string, modules: string[]): void {
   if (modules.length === 0) throw new Error(`${name}: native package contains no shader modules`);
-  const expectedModules: Record<string, number> = { GTAONode: 4, DenoiseNode: 4, SMAANode: 10 };
+  const expectedModules: Record<string, number> = { GTAONode: 4, DenoiseNode: 4, SMAANode: 8 };
   if (name in expectedModules && modules.length !== expectedModules[name]) {
     throw new Error(`${name}: expected ${expectedModules[name]} modules, got ${modules.length}`);
   }

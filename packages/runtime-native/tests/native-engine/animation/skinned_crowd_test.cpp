@@ -13,7 +13,7 @@ using namespace tn::engine;
 // Resolve generated straight-line WGSL lets so assertions follow operands, not declaration order.
 std::string vertexOutput(const std::string& code, const char* output) {
     std::unordered_map<std::string, std::string> values;
-    const std::regex identifier(R"(\b[el][0-9]+\b)");
+    const std::regex identifier(R"(\b[elv][0-9]+\b)");
     const auto expand = [&](const std::string& expression) {
         std::string result;
         std::size_t begin = 0;

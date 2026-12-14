@@ -39,17 +39,18 @@ BufferError BufferStore::validate(uint64_t byteOffset, uint64_t byteLength, uint
 void BufferStore::recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength) {
     if (dirtyAll_ || byteLength == 0) return;
     const uint64_t byteEnd = byteOffset + byteLength;
-    for (auto& range : dirtyByteRanges_) {
-        const uint64_t rangeEnd = range.start + range.count;
-        if (byteOffset <= rangeEnd && byteEnd >= range.start) {
-            const uint64_t mergedStart = std::min(range.start, byteOffset);
-            const uint64_t mergedEnd = std::max(rangeEnd, byteEnd);
-            range.start = mergedStart;
-            range.count = mergedEnd - mergedStart;
+    if (!dirtyByteRanges_.empty()) {
+        auto& back = dirtyByteRanges_.back();
+        const uint64_t backEnd = back.start + back.count;
+        if (byteOffset <= backEnd && byteEnd >= back.start) {
+            const uint64_t mergedStart = std::min(back.start, byteOffset);
+            const uint64_t mergedEnd = std::max(backEnd, byteEnd);
+            back.start = mergedStart;
+            back.count = mergedEnd - mergedStart;
             return;
         }
     }
-    if (dirtyByteRanges_.size() >= 64) {
+    if (dirtyByteRanges_.size() >= 512) {
         dirtyAll_ = true;
         dirtyByteRanges_.clear();
         return;

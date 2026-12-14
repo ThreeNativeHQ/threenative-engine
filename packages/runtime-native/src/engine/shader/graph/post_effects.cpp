@@ -152,25 +152,42 @@ fn rayZ(s: f32, start: f32, end: f32, perspective: bool) -> f32 {
     let ray = end-position;
     let rayLength = length(ray);
     if (rayLength==0.0) { return vec4<f32>(0.0); }
+    let M = u._cameraProjectionMatrixInverse;
+    let c0 = 2.0*M[0]; let c1 = -2.0*M[1]; let c2 = M[2]; let c3 = M[3]-M[0]+M[1];
+    let uvSpan = span/u.resolution;
+    let vBase = c0*coord.x+c1*coord.y+c3;
+    let vStep = c0*uvSpan.x+c1*uvSpan.y;
+    let depthSizeI = vec2<i32>(textureDimensions(t_depth));
+    let depthSizeF = vec2<f32>(depthSizeI);
+    let depthMax = depthSizeI-vec2<i32>(1);
+    let invSteps = 1.0/f32(steps);
+    let invStartZ = 1.0/position.z;
+    let invEndZ = 1.0/end.z;
+    let invResX = 1.0/u.resolution.x;
     var found = false;
     var hitUV = vec2<f32>(0.0);
     var hitDepth = 1.0;
     var lo = 0.0; var hi = 0.0;
     for (var i=1; i<steps; i++) {
-        let s = f32(i)/f32(steps);
-        let uvS = coord+span/u.resolution*s;
+        let s = f32(i)*invSteps;
+        let uvS = coord+uvSpan*s;
         if (any(uvS<vec2<f32>(0.0)) || any(uvS>vec2<f32>(1.0))) { break; }
-        let d = sampleDepth(uvS);
-        let point = viewPosition(uvS,d);
-        if (rayZ(s,position.z,end.z,perspective)<=point.z) {
+        let d = loadDepth(clamp(vec2<i32>(uvS*depthSizeF),vec2<i32>(0),depthMax));
+        let vz = vBase.z+vStep.z*s+c2.z*d;
+        let vw = vBase.w+vStep.w*s+c2.w*d;
+        var rz = mix(position.z,end.z,s);
+        if (perspective) { rz = 1.0/mix(invStartZ,invEndZ,s); }
+        if (rz<=vz/vw) {
+            let point = (vBase.xyz+vStep.xyz*s+c2.xyz*d)/vw;
             let away = length(cross(point-position,point-end))/rayLength;
-            let neighbor = viewPosition(uvS+vec2<f32>(1.0/u.resolution.x,0),d);
-            let thickness = max((neighbor.x-point.x)*3.0,u.thickness);
+            let nVx = c0*(uvS.x+invResX)+c1*uvS.y+c2*d+c3;
+            let neighborX = nVx.x/nVx.w;
+            let thickness = max((neighborX-point.x)*3.0,u.thickness);
             if (away<=thickness) {
                 if (dot(direction,sampleNormal(uvS))>=0.0) { continue; }
                 if (dot(point-position,normal)>u.maxDistance) { break; }
                 found=true; hitUV=uvS; hitDepth=d;
-                lo=f32(i-1)/f32(steps); hi=s;
+                lo=f32(i-1)*invSteps; hi=s;
                 break;
             }
         }
@@ -179,13 +196,19 @@ fn rayZ(s: f32, start: f32, end: f32, perspective: bool) -> f32 {
     if (u.binaryRefine!=0.0) {
         for (var i=0; i<8; i++) {
             let s = (lo+hi)*0.5;
-            let uvS = coord+span/u.resolution*s;
-            if (rayZ(s,position.z,end.z,perspective)<=viewPosition(uvS,sampleDepth(uvS)).z) { hi=s; }
+            let uvS = coord+uvSpan*s;
+            let d = loadDepth(clamp(vec2<i32>(uvS*depthSizeF),vec2<i32>(0),depthMax));
+            let vz = vBase.z+vStep.z*s+c2.z*d;
+            let vw = vBase.w+vStep.w*s+c2.w*d;
+            var rz = mix(position.z,end.z,s);
+            if (perspective) { rz = 1.0/mix(invStartZ,invEndZ,s); }
+            if (rz<=vz/vw) { hi=s; }
             else { lo=s; }
         }
-        hitUV=coord+span/u.resolution*hi; hitDepth=sampleDepth(hitUV);
+        hitUV=coord+uvSpan*hi; hitDepth=loadDepth(clamp(vec2<i32>(hitUV*depthSizeF),vec2<i32>(0),depthMax));
     }
-    let point = viewPosition(hitUV,hitDepth);
+    let hitV = vBase+vStep*hi+c2*hitDepth;
+    let point = hitV.xyz/hitV.w;
     let distanceToPlane = dot(point-position,normal);
     if (distanceToPlane>u.maxDistance) { return vec4<f32>(0.0); }
     let ratio = 1.0-distanceToPlane/u.maxDistance;
@@ -301,17 +324,30 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
     let tangent = normalize(vec3<f32>(randomVec.xy,0.0));
     let bitangent = vec3<f32>(-tangent.y,tangent.x,0.0);
     let kernel = mat3x3<f32>(tangent,bitangent,vec3<f32>(0,0,1));
-    let useReach = u.reachPx>0.0;
-    let radius = select(u.radius,u.reachPx*2.0*(-position.z)/(u.resolution.y*u._cameraProjectionMatrix[1][1]),useReach);
+    let radius = u.reachPx*2.0*viewDepth/(u.resolution.y*u._cameraProjectionMatrix[1][1]);
     let directions = select(5,3,u.samples<30.0);
     // STEPS stays floating, including the non-integral loop bound in r185.
     let steps = (u.samples+f32(directions-1))/f32(directions);
+    let invSteps = 1.0/steps;
+    let viewDir = normalize(-position);
+    let clipPos = u._cameraProjectionMatrix*vec4<f32>(position,1.0);
+    let invDepthRange = 1.0/(0.3*viewDepth);
+    let unitFalloff = u.distanceFallOff==0.0;
+    let fullFalloff = u.distanceFallOff==1.0;
+    let exp1 = u.distanceExponent==1.0;
+    let exp2 = u.distanceExponent==2.0;
+    let M = u._cameraProjectionMatrixInverse;
+    let c0 = 2.0*M[0]; let c1 = -2.0*M[1]; let c2 = M[2]; let c3 = M[3]-M[0]+M[1];
+    let baseScreen = clipScreenPosition(clipPos);
+    let invClipW = 1.0/clipPos.w;
+    let vBase = c0*baseScreen.x+c1*baseScreen.y+c3;
+    let depthSizeI = vec2<i32>(textureDimensions(t_depth));
+    let depthSizeF = vec2<f32>(depthSizeI);
+    let depthMax = depthSizeI-vec2<i32>(1);
     var ao = 0.0;
     for (var i=0; i<directions; i++) {
         let angle = f32(i)/f32(directions)*3.141592653589793+u._temporalDirection;
         let sampleDir = normalize(kernel*vec3<f32>(cos(angle),sin(angle),0.0));
-        let jitter = 0.5+0.5*noise.w;
-        let viewDir = normalize(-position);
         let sliceBitangent = normalize(cross(sampleDir,viewDir));
         let sliceTangent = cross(sliceBitangent,viewDir);
         let projNRaw = normal-sliceBitangent*dot(normal,sliceBitangent);
@@ -323,23 +359,42 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
         let tangentN = cross(projN,sliceBitangent);
         var horizons = vec2<f32>(dot(viewDir,tangentN),dot(viewDir,-tangentN));
         // `reachPx` > 0 takes Unreal's search: steps at the squared fraction of the reach with the jitter inside the
-        // step, and a sample's occlusion fades out over 0.3 of the pixel's depth instead of a metre cutoff.
+        // step, and a sample's occlusion fades out over 0.3 of the pixel's depth.
         let low = horizons;
+        let clipDir = u._cameraProjectionMatrix*vec4<f32>(sampleDir*radius,0.0);
+        let affineClip = abs(clipDir.w)<1e-7;
+        let screenStep = vec2<f32>(clipDir.x,-clipDir.y)*(0.5*invClipW);
+        let vStep = c0*screenStep.x+c1*screenStep.y;
         for (var j=0; f32(j)<steps; j++) {
-            let fraction = select((f32(j)+1.0)/steps,(f32(j)+noise.w)/steps,useReach);
-            let offset = sampleDir*radius*select(jitter,1.0,useReach)*pow(fraction,u.distanceExponent);
-            let sx = screenPosition(position+offset);
-            let dx = viewPosition(sx,sampleDepth(sx))-position;
-            if (useReach || abs(dx.z)<u.thickness) {
-                let h = mix(dot(viewDir,normalize(dx)),low.x,select(0.0,clamp(abs(dx.z)/(0.3*(-position.z)),0.0,1.0),useReach));
-                horizons.x += max(0.0,(h-horizons.x)*mix(1.0,2.0/(f32(j)+2.0),u.distanceFallOff));
+            let fraction = (f32(j)+noise.w)*invSteps;
+            var fracPow = fraction;
+            if (exp2) { fracPow = fraction*fraction; }
+            else if (!exp1) { fracPow = pow(fraction,u.distanceExponent); }
+            var falloff = 1.0;
+            if (fullFalloff) { falloff = 2.0/(f32(j)+2.0); }
+            else if (!unitFalloff) { falloff = mix(1.0,2.0/(f32(j)+2.0),u.distanceFallOff); }
+            var dx = vec3<f32>(0.0);
+            var dy = vec3<f32>(0.0);
+            if (affineClip) {
+                let sOff = screenStep*fracPow;
+                let vOff = vStep*fracPow;
+                let sx = baseScreen+sOff;
+                let vx = vBase+vOff+c2*loadDepth(clamp(vec2<i32>(sx*depthSizeF),vec2<i32>(0),depthMax));
+                dx = vx.xyz/vx.w-position;
+                let sy = baseScreen-sOff;
+                let vy = vBase-vOff+c2*loadDepth(clamp(vec2<i32>(sy*depthSizeF),vec2<i32>(0),depthMax));
+                dy = vy.xyz/vy.w-position;
+            } else {
+                let clipOffset = clipDir*fracPow;
+                let sx = clipScreenPosition(clipPos+clipOffset);
+                dx = viewPosition(sx,loadDepth(clamp(vec2<i32>(sx*depthSizeF),vec2<i32>(0),depthMax)))-position;
+                let sy = clipScreenPosition(clipPos-clipOffset);
+                dy = viewPosition(sy,loadDepth(clamp(vec2<i32>(sy*depthSizeF),vec2<i32>(0),depthMax)))-position;
             }
-            let sy = screenPosition(position-offset);
-            let dy = viewPosition(sy,sampleDepth(sy))-position;
-            if (useReach || abs(dy.z)<u.thickness) {
-                let h = mix(dot(viewDir,normalize(dy)),low.y,select(0.0,clamp(abs(dy.z)/(0.3*(-position.z)),0.0,1.0),useReach));
-                horizons.y += max(0.0,(h-horizons.y)*mix(1.0,2.0/(f32(j)+2.0),u.distanceFallOff));
-            }
+            let hx = mix(dot(viewDir,dx)*inverseSqrt(max(dot(dx,dx),1e-30)),low.x,clamp(abs(dx.z)*invDepthRange,0.0,1.0));
+            horizons.x += max(0.0,(hx-horizons.x)*falloff);
+            let hy = mix(dot(viewDir,dy)*inverseSqrt(max(dot(dy,dy),1e-30)),low.y,clamp(abs(dy.z)*invDepthRange,0.0,1.0));
+            horizons.y += max(0.0,(hy-horizons.y)*falloff);
         }
         let hPos = acos(horizons.y); let hNeg = -acos(horizons.x);
         let termPos = -cos(2.0*hPos-angleN)+nCos+2.0*hPos*nSin;
@@ -386,10 +441,20 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
     // the framebuffer coordinate itself.
     let stepJitter = interleavedGradientNoise(fragCoord.xy+vec2<f32>(1.0))
         +randNoise((coord+vec2<f32>(noiseJitterIdx))*2.0-vec2<f32>(1.0));
+    let M = u._cameraProjectionMatrixInverse;
+    let c0 = 2.0*M[0]; let c1 = -2.0*M[1]; let c2 = M[2]; let c3 = M[3]-M[0]+M[1];
+    let baseScreen = clipScreenPosition(clipPosition);
+    let invClipW = 1.0/clipPosition.w;
+    let vBase = c0*baseScreen.x+c1*baseScreen.y+c3;
+    let depthSizeI = vec2<i32>(textureDimensions(t_depth));
+    let depthMax = depthSizeI-vec2<i32>(1);
     for (var i=0; i<directions; i++) {
         let angle = f32(i)/f32(directions)*3.141592653589793+u._temporalDirection;
         let sampleDir = kernel*vec3<f32>(cos(angle),sin(angle),0.0);
         let clipDirRadius = u._cameraProjectionMatrix*vec4<f32>(sampleDir,0.0)*radius;
+        let affineClip = abs(clipDirRadius.w)<1e-7;
+        let screenStep = vec2<f32>(clipDirRadius.x,-clipDirRadius.y)*(0.5*invClipW);
+        let vStep = c0*screenStep.x+c1*screenStep.y;
         let sliceBitangent = normalize(cross(sampleDir,viewDir));
         let sliceTangent = cross(sliceBitangent,viewDir);
         let projNRaw = normal-sliceBitangent*dot(normal,sliceBitangent);
@@ -403,9 +468,25 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
         // :505-511 the march is quadratic in clip space: t = (j + 1 + stepJitter)/STEPS, sampleDist = t*t.
         for (var j=0; j<steps; j++) {
             let t = (f32(j)+1.0+stepJitter)*invSteps;
-            let clipOffset = clipDirRadius*(t*t);
-            let sx = clipScreenPosition(clipPosition+clipOffset);
-            let dx = viewPosition(sx,sampleDepth(sx))-position;
+            let tt = t*t;
+            var sx = vec2<f32>(0.0); var sy = vec2<f32>(0.0);
+            var dx = vec3<f32>(0.0); var dy = vec3<f32>(0.0);
+            if (affineClip) {
+                let sOff = screenStep*tt;
+                let vOff = vStep*tt;
+                sx = baseScreen+sOff;
+                let vx = vBase+vOff+c2*loadDepth(clamp(vec2<i32>(sx*depthSize),vec2<i32>(0),depthMax));
+                dx = vx.xyz/vx.w-position;
+                sy = baseScreen-sOff;
+                let vy = vBase-vOff+c2*loadDepth(clamp(vec2<i32>(sy*depthSize),vec2<i32>(0),depthMax));
+                dy = vy.xyz/vy.w-position;
+            } else {
+                let clipOffset = clipDirRadius*tt;
+                sx = clipScreenPosition(clipPosition+clipOffset);
+                dx = viewPosition(sx,loadDepth(clamp(vec2<i32>(sx*depthSize),vec2<i32>(0),depthMax)))-position;
+                sy = clipScreenPosition(clipPosition-clipOffset);
+                dy = viewPosition(sy,loadDepth(clamp(vec2<i32>(sy*depthSize),vec2<i32>(0),depthMax)))-position;
+            }
             let lenX = length(dx);
             let sHX = dot(viewDir,dx)/max(lenX,0.0001);
             let distFacX = min(lenX*invRadius,1.0);
@@ -414,8 +495,6 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
             if (isValidSample(sx,centerTexel,depthSize) && abs(dx.z)<u.thickness) {
                 cosHorizons.x = mix(max(cosHorizons.x,sHX),cosHorizons.x,distFacX*distFacX);
             }
-            let sy = clipScreenPosition(clipPosition-clipOffset);
-            let dy = viewPosition(sy,sampleDepth(sy))-position;
             let lenY = length(dy);
             let sHY = dot(viewDir,dy)/max(lenY,0.0001);
             let distFacY = min(lenY*invRadius,1.0);
@@ -443,27 +522,24 @@ fn denoiseTexel(coord: vec2<f32>) -> vec4<f32> {
     return texel;
 }
 struct DenoiseTap { weighted: vec4<f32>, weight: vec2<f32> }
-fn denoiseSample(center: vec2<f32>, normal: vec3<f32>, position: vec3<f32>, clipPlane: vec4<f32>,
-                 clipW: vec4<f32>, coord: vec2<f32>, neighborNormal: vec3<f32>) -> DenoiseTap {
+fn denoiseSample(center: vec2<f32>, normal: vec3<f32>, clipPlane: vec4<f32>, clipW: vec4<f32>,
+                 invLumaPhi: f32, invDepthPhi: f32, coord: vec2<f32>, neighborNormal: vec3<f32>) -> DenoiseTap {
     let texel = denoiseTexel(coord);
     let depth = sampleDepth(coord);
     let facing = max(dot(normal,neighborNormal),0.0);
+    // Evaluate the view-space plane directly in clip space so both packedSSGI and GTAO skip
+    // per-tap viewPosition mat4*vec4 reconstruction and divide.
+    let clip = vec4<f32>(vec2<f32>(coord.x,1.0-coord.y)*2.0-1.0,depth,1.0);
+    let facing2 = facing*facing;
+    var normalSimilarity = facing2*facing2*facing;
+    if (u.normalPhi != 5.0) { normalSimilarity = pow(facing,u.normalPhi); }
+    let depthSimilarity = max(1.0-abs(dot(clipPlane,clip)/dot(clipW,clip))*invDepthPhi,0.0);
     if (packedSsgi) {
-        // Reuse the depth and normal rejection for both channels. Evaluate the view-space plane
-        // directly in clip space to skip reconstructing each tap's full position.
-        let clip = vec4<f32>(vec2<f32>(coord.x,1.0-coord.y)*2.0-1.0,depth,1.0);
-        let facing2 = facing*facing;
-        var normalSimilarity = facing2*facing2*facing;
-        if (u.normalPhi != 5.0) { normalSimilarity = pow(facing,u.normalPhi); }
-        let depthSimilarity = max(1.0-abs(dot(clipPlane,clip)/dot(clipW,clip))/u.depthPhi,0.0);
         let tapLuma = vec2<f32>(luma(texel.rgb),luma(vec3<f32>(texel.a)));
-        let w = max(vec2<f32>(1.0)-abs(tapLuma-center)/u.lumaPhi,vec2<f32>(0.0))*depthSimilarity*normalSimilarity;
+        let w = max(vec2<f32>(1.0)-abs(tapLuma-center)*invLumaPhi,vec2<f32>(0.0))*depthSimilarity*normalSimilarity;
         return DenoiseTap(texel*vec4<f32>(w.x,w.x,w.x,w.y),w);
     }
-    let neighborPosition = viewPosition(coord,depth);
-    let normalSimilarity = pow(facing,u.normalPhi);
-    let lumaSimilarity = max(1.0-abs(luma(texel.rgb)-center.x)/u.lumaPhi,0.0);
-    let depthSimilarity = max(1.0-abs(dot(position-neighborPosition,normal))/u.depthPhi,0.0);
+    let lumaSimilarity = max(1.0-abs(luma(texel.rgb)-center.x)*invLumaPhi,0.0);
     let w = lumaSimilarity*depthSimilarity*normalSimilarity;
     return DenoiseTap(vec4<f32>(texel.rgb*w,0.0),vec2<f32>(w,0.0));
 }
@@ -485,7 +561,12 @@ fn denoiseSample(center: vec2<f32>, normal: vec3<f32>, position: vec3<f32>, clip
     let clipW = vec4<f32>(inverse[0].w,inverse[1].w,inverse[2].w,inverse[3].w);
     let clipPlane = vec4<f32>(normal,-dot(normal,position))*inverse;
     let center = vec2<f32>(luma(texel.rgb),luma(vec3<f32>(texel.a)));
-    let noiseUv = vec2<f32>(coord.x,1.0-coord.y)*vec2<f32>(textureDimensions(t_input))/vec2<f32>(textureDimensions(t_noise));
+    let dims = vec2<f32>(textureDimensions(t_input));
+    let invDims = 1.0/dims;
+    let invLumaPhi = 1.0/u.lumaPhi;
+    let invDepthPhi = 1.0/u.depthPhi;
+    let radiusScale = u.radius-1.0;
+    let noiseUv = vec2<f32>(coord.x,1.0-coord.y)*dims/vec2<f32>(textureDimensions(t_noise));
     let noise = textureSampleLevel(t_noise,smp_noise,noiseUv,0.0);
     let channel = i32((u.index-floor(u.index/4.0)*4.0)*2.0*3.141592653589793);
     let x = sin(noise[channel]); let y = cos(noise[channel]);
@@ -493,9 +574,12 @@ fn denoiseSample(center: vec2<f32>, normal: vec3<f32>, position: vec3<f32>, clip
     var totalWeight = vec2<f32>(1.0); var denoised = texel;
     for (var i=0; i<16; i++) {
         let dir = samples[i];
-        let offset = rotation*(dir.xy*(1.0+dir.z*(u.radius-1.0)))/vec2<f32>(textureDimensions(t_input));
-        let tap = sampleNormalRaw(coord+offset);
-        let result = denoiseSample(center,normal,position,clipPlane,clipW,coord+offset,select(normal,normalize(tap),dot(tap,tap)>0.0));
+        let offset = rotation*(dir.xy*(1.0+dir.z*radiusScale))*invDims;
+        let sampleCoord = coord+offset;
+        let tap = sampleNormalRaw(sampleCoord);
+        let tapLenSq = dot(tap,tap);
+        let nTap = select(normal,tap*inverseSqrt(max(tapLenSq,1e-20)),tapLenSq>0.0);
+        let result = denoiseSample(center,normal,clipPlane,clipW,invLumaPhi,invDepthPhi,sampleCoord,nTap);
         denoised += result.weighted; totalWeight += result.weight;
     }
     if (packedSsgi) { return denoised/vec4<f32>(totalWeight.x,totalWeight.x,totalWeight.x,totalWeight.y); }
@@ -897,7 +981,7 @@ std::vector<PostPass> postPasses(Node root, std::optional<ToneMapping> toneMappi
         } else if (effect.kind == "SMAANode") {
             const std::string edges = effect.output + "_edges", weights = effect.output + "_weights";
             const Node& tex = effect.inputs[0];
-            const bool directTexture = !custom && tex && !tex->name.empty() && !tex->sampleBias && !tex->textureBinding &&
+            const bool directTexture = tex && !tex->name.empty() && !tex->sampleBias && !tex->textureBinding &&
                 tex->bits != 1 &&
                 ((tex->kind == Kind::Texture && tex->args.size() == 1 && tex->args[0]->kind == Kind::Attribute &&
                   tex->args[0]->name == "uv") ||
@@ -929,11 +1013,14 @@ std::vector<PostPass> postPasses(Node root, std::optional<ToneMapping> toneMappi
                 material.package.variants.push_back({0, {buildStage(programs.vertex), std::move(fragment)}});
                 passes.push_back(std::move(material));
             }
-            passes.push_back(rawPass(effect, edges, kSmaaEdges, {{"input", input}}));
+            auto edgesPass = rawPass(effect, edges, kSmaaEdges, {{"input", input}});
+            edgesPass.targetFormat = PostTargetFormat::RG8Unorm;
+            passes.push_back(std::move(edgesPass));
             auto weight =
                 rawPass(effect, weights, kSmaaWeights,
                         {{"edges", edges}, {"area", effect.images[0].name}, {"search", effect.images[1].name}});
             weight.images = effect.images;
+            weight.targetFormat = PostTargetFormat::RGBA8Unorm;
             passes.push_back(std::move(weight));
             passes.push_back(rawPass(effect, effect.output, kSmaaBlend, {{"input", input}, {"weights", weights}}));
         } else {

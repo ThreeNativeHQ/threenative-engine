@@ -46,6 +46,8 @@ WGPUTexture makeTexture(WGPUDevice device, uint32_t width, uint32_t height, WGPU
  * sub-level bias.
  */
 WGPUTextureFormat passFormat(WGPUDevice device, const shader::graph::PostPass& pass) {
+    if (pass.targetFormat == shader::graph::PostTargetFormat::RG8Unorm) return WGPUTextureFormat_RG8Unorm;
+    if (pass.targetFormat == shader::graph::PostTargetFormat::RGBA8Unorm) return WGPUTextureFormat_RGBA8Unorm;
     const bool fp32 = pass.float32 && wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
     if (pass.redFormat) return fp32 ? WGPUTextureFormat_R32Float : WGPUTextureFormat_R8Unorm;
     return fp32 ? WGPUTextureFormat_RGBA32Float : WGPUTextureFormat_RGBA16Float;

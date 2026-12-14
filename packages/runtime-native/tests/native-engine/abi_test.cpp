@@ -28,6 +28,7 @@
 #include "engine/scene/projected_cull.h"
 #include "engine/scene/raycaster.h"
 #include "engine/renderer/lod/instanced_lod.h"
+#include "engine/renderer/lod/model_lod.h"
 
 #include <algorithm>
 #include <fstream>
@@ -4855,6 +4856,98 @@ void instanced_lod_partial_partition() {
     // Invalid viewport refuses without modifying state or children.
     double ctBad = 0;
     CHECK(!tn::engine::lod::selectInstancedLods(*cmesh, cstate, cam, -1.0, 1.0, ctBad));
+
+    // Bit-exact parity against selectLodLevel for !authored discrete chains across uniform fast-path skips,
+    // hysteresis coarsen/refine steps, scale variations, near-plane degeneracy, and OrthographicCamera.
+    auto checkParity = [&](const std::shared_ptr<BufferGeometry>& g0, const std::shared_ptr<BufferGeometry>& g1,
+                           const std::shared_ptr<BufferGeometry>& g2) {
+        const std::array<std::shared_ptr<BufferGeometry>, 3> lvGeoms = {g0, g1, g2};
+        auto meshP = std::make_shared<InstancedMesh>(g0, mat, 8);
+        tn::engine::lod::InstancedLodState pstate;
+        pstate.levelCount = 3;
+        pstate.chainErrors = std::vector<double>{0.0, 0.25, 0.85};
+        pstate.budget = 2.0;
+        pstate.hysteresis = 0.25;
+        pstate.local = *g0->boundingSphere;
+        pstate.states.assign(8, 0);
+        pstate.partitionOf = {0, 0, 0, 0, 1, 1, 1, 1};
+        std::vector<int> refStates(8, 0);
+
+        for (uint32_t i = 0; i < 4; ++i) {
+            Matrix4 m;
+            const double s = (i % 2 == 0) ? 1.0 : 1.75;
+            m.makeScale(s, s, s);
+            m.setPosition(Vector3{double(i) * 0.4, 0.0, 0.0});
+            meshP->setMatrixAt(i, m);
+        }
+        for (uint32_t i = 4; i < 8; ++i) {
+            Matrix4 m;
+            m.makeScale(1.2, 1.2, 1.2);
+            m.setPosition(Vector3{double(i - 4) * 0.3, 0.0, -400.0});
+            meshP->setMatrixAt(i, m);
+        }
+        for (uint32_t p = 0; p < 2; ++p) {
+            for (std::size_t l = 0; l < 3; ++l) {
+                auto child = std::make_shared<InstancedMesh>(lvGeoms[l], mat, 4);
+                child->count = 0;
+                meshP->add(*child);
+                pstate.children.push_back(child);
+            }
+        }
+        meshP->updateMatrixWorld(true);
+
+        auto verifyStep = [&](Camera& activeCam, double vh, double bias) {
+            double triOut = 0.0;
+            CHECK(tn::engine::lod::selectInstancedLods(*meshP, pstate, activeCam, vh, bias, triOut));
+            const double nearP = tn::engine::lod::cameraNear(activeCam);
+            for (uint32_t i = 0; i < 8; ++i) {
+                Matrix4 lm;
+                meshP->getMatrixAt(i, lm);
+                Matrix4 wm;
+                wm.multiplyMatrices(meshP->matrixWorld, lm);
+                const Sphere ws = tn::engine::lod::worldSphere(pstate.local, wm);
+                double depth = 0.0;
+                bool degen = false;
+                tn::engine::lod::conservativeViewDepth(activeCam, ws.center, ws.radius, nearP, depth, degen);
+                const tn::engine::lod::LodView view{&activeCam, degen, depth * bias, vh, false};
+                int refLevel = 0;
+                std::string err;
+                CHECK(tn::engine::lod::selectLodLevel(
+                    *pstate.chainErrors, refStates[i],
+                    pstate.budget / std::max(wm.getMaxScaleOnAxis(), std::numeric_limits<double>::epsilon()),
+                    pstate.hysteresis, {view}, refLevel, err));
+                CHECK(pstate.states[i] == refLevel);
+                refStates[i] = refLevel;
+            }
+        };
+
+        PerspectiveCamera persp(60, 1, 0.5, 1000);
+        // Step 1: initial close pose (partition 0 near-plane degenerate, partition 1 uniform coarsest)
+        persp.position.set(0.5, 0, 1.0);
+        persp.updateMatrixWorld(true);
+        verifyStep(persp, 720.0, 1.0);
+        // Step 2: steady / small move (exercises O(1) uniform skip on partition 1 + scale/hysteresis on partition 0)
+        persp.position.set(0.5, 0, 18.0);
+        persp.updateMatrixWorld(true);
+        verifyStep(persp, 720.0, 1.0);
+        verifyStep(persp, 720.0, 1.0);
+        // Step 3: hysteresis coarsening & refinement steps across distance sweep
+        for (double z : {35.0, 42.0, 58.0, 85.0, 140.0, 65.0, 25.0, 0.8}) {
+            persp.position.set(0.5, 0, z);
+            persp.updateMatrixWorld(true);
+            verifyStep(persp, 720.0, 1.15);
+        }
+
+        OrthographicCamera ortho(-10.0, 10.0, 10.0, -10.0, 0.5, 1000.0);
+        ortho.zoom = 1.5;
+        ortho.position.set(0.5, 0, 2.0);
+        ortho.updateMatrixWorld(true);
+        verifyStep(ortho, 720.0, 1.0);
+        ortho.position.set(0.5, 0, 50.0);
+        ortho.updateMatrixWorld(true);
+        verifyStep(ortho, 720.0, 1.0);
+    };
+    checkParity(lod0, lod1, lod2);
 }
 
 void ground_snap_apply() {
@@ -5899,6 +5992,97 @@ void raycaster_flat_intersections_match_standard_without_handles() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+void sphere_bounds_build_keeps_gpu_skin_eligible() {
+    using namespace tn::engine;
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    tn_value_t out{};
+
+    tn_handle_t holder{}, model{}, armature{}, meshGroup{}, rootBone{}, childBone{};
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &holder, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &model, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &armature, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Group", nullptr, 0, &meshGroup, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &rootBone, &d.value) == TN_OK);
+    CHECK(tn_construct(ctx, "Bone", nullptr, 0, &childBone, &d.value) == TN_OK);
+
+    auto addChild = [&](tn_handle_t p, tn_handle_t c) {
+        const tn_value_t arg = ref(c);
+        CHECK(tn_invoke(p, "add", &arg, 1, &out, &d.value) == TN_OK);
+    };
+    addChild(holder, model);
+    addChild(model, armature);
+    addChild(armature, meshGroup);
+    addChild(armature, rootBone);
+    addChild(rootBone, childBone);
+
+    auto holderObj = std::static_pointer_cast<Object3D>(tn::abi::objectOf(holder)->ptr);
+    auto modelObj = std::static_pointer_cast<Object3D>(tn::abi::objectOf(model)->ptr);
+    auto armatureObj = std::static_pointer_cast<Object3D>(tn::abi::objectOf(armature)->ptr);
+    auto meshGroupObj = std::static_pointer_cast<Object3D>(tn::abi::objectOf(meshGroup)->ptr);
+    auto rootBonePtr = std::static_pointer_cast<Bone>(tn::abi::objectOf(rootBone)->ptr);
+    auto childBonePtr = std::static_pointer_cast<Bone>(tn::abi::objectOf(childBone)->ptr);
+    for (Object3D* obj : {holderObj.get(), modelObj.get(), armatureObj.get(), meshGroupObj.get(),
+                          static_cast<Object3D*>(rootBonePtr.get()), static_cast<Object3D*>(childBonePtr.get())}) {
+        obj->enableTrackedTransform();
+    }
+    holderObj->position.y = 0.7;
+    childBonePtr->position.y = 0.5;
+
+    auto makeSkinnedGeom = [](double yMin, double yMax, int boneIdx) {
+        auto geom = std::make_shared<BufferGeometry>();
+        const std::vector<double> pos{0.0, yMin, 0.0, 0.0, yMax, 0.0, 0.2, yMin, 0.0};
+        const std::vector<double> idx{double(boneIdx), 0, 0, 0, double(boneIdx), 0, 0, 0, double(boneIdx), 0, 0, 0};
+        const std::vector<double> wts{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+        geom->setAttribute("position", BufferAttribute::fromFloats(pos, 3));
+        geom->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, idx, 4));
+        geom->setAttribute("skinWeight", BufferAttribute::fromFloats(wts, 4));
+        return geom;
+    };
+    auto mat = std::make_shared<Material>(MaterialType::Standard);
+    auto sm0 = std::make_shared<SkinnedMesh>(makeSkinnedGeom(0.1, 0.8, 0), mat);
+    auto sm1 = std::make_shared<SkinnedMesh>(makeSkinnedGeom(0.9, 1.7, 1), mat);
+    sm0->attached = true;
+    sm1->attached = true;
+    sm0->enableTrackedTransform();
+    sm1->enableTrackedTransform();
+    meshGroupObj->add(*sm0);
+    meshGroupObj->add(*sm1);
+
+    holderObj->updateMatrixWorld(true);
+    auto skeleton = std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{rootBonePtr, childBonePtr});
+    sm0->bind(skeleton);
+    sm1->bind(skeleton);
+
+    tn_value_t nullArg{};
+    nullArg.kind = TN_VALUE_NULL;
+    CHECK(tn_invoke(model, "__tnSphereBoundsBuild", &nullArg, 1, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBER && std::isfinite(out.number));
+    CHECK(!sm0->gpuBindExposed && !sm1->gpuBindExposed);
+    CHECK(rootBonePtr->ownTransformTracking()[2] == 0 && childBonePtr->ownTransformTracking()[2] == 0);
+    const double biasY = out.number;
+
+    const tn_value_t snapArgs[] = {ref(holder), num(0.0), num(1.0 / 30.0), num(-1.0), num(1), num(biasY)};
+    CHECK(tn_invoke(model, "__tnGroundSnapApply", snapArgs, 6, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBER && std::abs(out.number) < 1e-9);
+    CHECK(!sm0->gpuBindExposed && !sm1->gpuBindExposed);
+    CHECK(rootBonePtr->ownTransformTracking()[2] == 0 && childBonePtr->ownTransformTracking()[2] == 0);
+
+    childBonePtr->position.set(1.25, 0.5, -0.75);
+    childBonePtr->quaternion.set(0.0, 0.0, 0.0, 1.0);
+    childBonePtr->scale.set(1.5, 2.0, 0.5);
+    CHECK(tn_invoke(childBone, "__tnLocalTrs", nullptr, 0, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 10);
+    CHECK(out.numbers[0] == 1.25 && out.numbers[1] == 0.5 && out.numbers[2] == -0.75);
+    CHECK(out.numbers[3] == 0.0 && out.numbers[4] == 0.0 && out.numbers[5] == 0.0 && out.numbers[6] == 1.0);
+    CHECK(out.numbers[7] == 1.5 && out.numbers[8] == 2.0 && out.numbers[9] == 0.5);
+    CHECK(childBonePtr->ownTransformTracking()[2] == 0);
+
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void post_copy_unwrap_and_smaa_direct_input() {
     namespace g = tn::engine::shader::graph;
     using tn::abi::TslArg;
@@ -5926,11 +6110,24 @@ void post_copy_unwrap_and_smaa_direct_input() {
     const auto edges = std::find_if(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
         return p.output == smaaDirect->name + "_edges";
     });
+    const auto weights = std::find_if(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaDirect->name + "_weights";
+    });
     const auto blend = std::find_if(directPasses.begin(), directPasses.end(), [&](const g::PostPass& p) {
         return p.output == smaaDirect->name;
     });
     CHECK(edges != directPasses.end() && edges->reads.at("input") == graded->name);
+    CHECK(edges->targetFormat == g::PostTargetFormat::RG8Unorm);
+    CHECK(weights != directPasses.end() && weights->targetFormat == g::PostTargetFormat::RGBA8Unorm);
     CHECK(blend != directPasses.end() && blend->reads.at("input") == graded->name);
+    CHECK(blend->targetFormat == g::PostTargetFormat::Auto);
+
+    const auto customToneMapping = g::varying("color", tn::engine::shader::Type::vec(4));
+    const auto customPasses = g::postPasses(smaaDirect, std::nullopt, false, customToneMapping);
+    CHECK(customPasses.size() == 4);
+    CHECK(std::none_of(customPasses.begin(), customPasses.end(), [&](const g::PostPass& p) {
+        return p.output == smaaDirect->name + "_input";
+    }));
 
     const auto tinted = g::mul(scene, g::vec3({g::float_(0.5), g::float_(0.5), g::float_(0.5)}));
     const auto smaaExpr = tn::abi::tslCall("smaa", nullptr, {TslArg::of(tinted)}, serial);
@@ -5942,7 +6139,7 @@ void post_copy_unwrap_and_smaa_direct_input() {
     }));
 }
 
-TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
+TN_TEST_MAIN({"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},

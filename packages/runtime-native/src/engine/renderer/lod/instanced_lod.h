@@ -41,6 +41,9 @@ struct InstancedLodState {
         double maxX = 0;
         double maxY = 0;
         double maxZ = 0;
+        double maxRadius = 0;
+        double minScale = 1;
+        double maxScale = 1;
     };
 
     /** partition * levelCount + level, as the reference mints them. */

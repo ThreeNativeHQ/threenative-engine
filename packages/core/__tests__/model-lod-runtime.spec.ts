@@ -545,4 +545,108 @@ describe("ModelLod on the owned engine (PRD-898 J2)", () => {
     expect(select.mock.calls[2]?.[1]).toBe(2);
     expect(reads).not.toHaveBeenCalled();
   });
+
+  it("batches joined-rung authorities on their container and handles activation, deactivation, and refusal", async () => {
+    const container = new Group();
+    const m0 = mesh();
+    const m1 = mesh();
+    container.add(m0, m1);
+    const prototype = new Group();
+    for (let i = 0; i < 2; i += 1) {
+      const g = new BufferGeometry();
+      g.setAttribute(
+        "position",
+        new BufferAttribute(new Float32Array([0, 0, i, 1, 0, i, 0, 1, i]), 3),
+      );
+      g.setIndex(new BufferAttribute(Uint32Array.from([0, 1, 2]), 1));
+      g.computeBoundingSphere();
+      prototype.add(new Mesh(g, undefined));
+    }
+    const associations = new Map<object, Record<string, number>>([
+      [container, { meshes: 0, nodes: 0 }],
+      [m0, { meshes: 0, nodes: 0, primitives: 0 }],
+      [m1, { meshes: 0, nodes: 0, primitives: 1 }],
+    ]);
+    const parser = {
+      associations,
+      getDependency: async (type: string, index: number) =>
+        type === "mesh" ? prototype : { array: Uint32Array.from(LEVEL_INDICES[index] ?? []) },
+      json: {
+        extensions: {
+          [TN_DISCRETE_LOD]: {
+            joined: [
+              {
+                draws: 2,
+                error: 8,
+                mesh: "hull__lod_join",
+                primitives: 2,
+                sources: ["hull#0", "hull#1"],
+                triangles: 2,
+              },
+            ],
+          },
+        },
+        meshes: [
+          {
+            name: "hull",
+            primitives: [
+              { extensions: { [TN_DISCRETE_LOD]: definition() } },
+              { extensions: { [TN_DISCRETE_LOD]: definition() } },
+            ],
+          },
+          { name: "hull__lod_join", primitives: [{}, {}] },
+        ],
+      },
+    };
+
+    const plugin = new DiscreteLodPlugin();
+    plugin.setParser(parser as never);
+    await plugin.afterRoot({ scene: container });
+    plugin.attach(container, { hysteresis: 0.15, maxPixelError: 1 });
+
+    const scene = new Scene();
+    scene.add(container);
+    const attachContainer = vi.fn();
+    const attachM0 = vi.fn();
+    const attachM1 = vi.fn();
+    (container as Group & Record<string, unknown>).__tnModelLodAttach = attachContainer;
+    (m0 as Mesh & Record<string, unknown>).__tnModelLodAttach = attachM0;
+    (m1 as Mesh & Record<string, unknown>).__tnModelLodAttach = attachM1;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    const select = vi
+      .fn()
+      .mockReturnValueOnce([0, 3])
+      .mockReturnValueOnce([0, 1, 1, 1])
+      .mockReturnValueOnce([0, 3, 1, 0]);
+    (camera as PerspectiveCamera & Record<string, unknown>).__tnModelLodSelect = select;
+    const sets = vi.fn();
+    (camera as PerspectiveCamera & Record<string, unknown>).__tnModelLodMeshes = sets;
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // Frame 1: joined rung (index 3) activates on container
+    expect(updateModelLods(scene, camera, 1080)).toBe(2);
+    expect(attachContainer).toHaveBeenCalledTimes(1);
+    expect(attachM0).not.toHaveBeenCalled();
+    expect(attachM1).toHaveBeenCalledTimes(1);
+    expect(attachContainer.mock.calls[0]?.[0]).toEqual([0, 0.05, 5, 8]);
+    expect(sets.mock.calls[0]).toEqual([[container, m1]]);
+    expect(m0.visible).toBe(false);
+    expect(m1.visible).toBe(false);
+
+    // Frame 2: returns to discrete LOD1 (4 triangles each = 8 total)
+    expect(updateModelLods(scene, camera, 1080)).toBe(8);
+    expect(m0.visible).toBe(true);
+    expect(m1.visible).toBe(true);
+    expect(m0.geometry.index?.count).toBe(12);
+
+    // Frame 3: moving sibling invalidates baseline -> refused -> reset to LOD0 & re-attached at 0
+    m1.position.x = 5;
+    m1.updateMatrix();
+    expect(updateModelLods(scene, camera, 1080)).toBe(12);
+    expect(m0.visible).toBe(true);
+    expect(m0.geometry.index?.count).toBe(18);
+    expect(attachContainer).toHaveBeenCalledTimes(2);
+    expect(attachContainer.mock.calls[1]?.[4]).toBe(0);
+  });
 });

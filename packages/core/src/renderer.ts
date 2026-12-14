@@ -1016,9 +1016,9 @@ function wrapRenderer(
           else Reflect.deleteProperty(object, key);
         };
         const originalParent = scene.parent;
-        const originalMatrix = scene.matrix.clone();
-        const originalMatrixWorld = scene.matrixWorld.clone();
         const attached = scoped && !isInObject3DSubtree(outputRoot, scene);
+        const originalMatrix = attached ? scene.matrix.clone() : undefined;
+        const originalMatrixWorld = attached ? scene.matrixWorld.clone() : undefined;
         if (attached) outputRoot.add(scene);
         renderingFrame += 1;
         try {
@@ -1069,9 +1069,9 @@ function wrapRenderer(
           if (attached) {
             outputRoot.remove(scene);
             if (originalParent !== null) originalParent.add(scene);
+            if (originalMatrix !== undefined) scene.matrix.copy(originalMatrix);
+            if (originalMatrixWorld !== undefined) scene.matrixWorld.copy(originalMatrixWorld);
           }
-          scene.matrix.copy(originalMatrix);
-          scene.matrixWorld.copy(originalMatrixWorld);
         }
         // Every pipeline this covered render requested now exists in the renderer's caches, so the
         // first visible frame finds them instead of compiling them synchronously. A renderer with

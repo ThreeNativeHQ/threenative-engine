@@ -158,14 +158,18 @@ Color& InstancedMesh::getColorAt(uint32_t index, Color& target) const {
 // every drawn instance's copy of it under its own matrix, unioned in.
 void InstancedMesh::computeBoundingSphere() {
     if (!boundingSphere) boundingSphere = std::make_shared<Sphere>();
-    if (!geometry) return;
-    if (!geometry->boundingSphere) geometry->computeBoundingSphere();
+    const auto& geom =
+        (lodShadowGeometry && geometry && !geometry->drawRange.full() && geometry->drawRange.count == 0)
+            ? lodShadowGeometry
+            : geometry;
+    if (!geom) return;
+    if (!geom->boundingSphere) geom->computeBoundingSphere();
     boundingSphere->makeEmpty();
     Matrix4 instance;
     Sphere world;
     for (uint32_t i = 0; i < count; ++i) {
         getMatrixAt(i, instance);
-        world.copy(*geometry->boundingSphere).applyMatrix4(instance);
+        world.copy(*geom->boundingSphere).applyMatrix4(instance);
         boundingSphere->unionWith(world);
     }
 }

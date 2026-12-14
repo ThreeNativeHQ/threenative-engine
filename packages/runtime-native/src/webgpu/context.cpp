@@ -368,8 +368,10 @@ static void installDeviceCallbacks(WGPUDeviceDescriptor& deviceDesc, mystral::we
     (void)context;
 #endif
 #if defined(MYSTRAL_WEBGPU_DAWN)
-    // Preserve FXC's error blob and generated HLSL instead of reporting only E_FAIL.
-    static const char* const enabled[] = {"dump_shaders_on_failure"};
+    // Preserve FXC's error blob and generated HLSL instead of reporting only E_FAIL, and use
+    // VK_KHR_dynamic_rendering so Dawn-d14ae3d9 avoids RecordBeginRenderPass's 9-entry clearValues
+    // stack overflow with >= 5 resolved 4x MSAA color attachments.
+    static const char* const enabled[] = {"dump_shaders_on_failure", "vulkan_use_dynamic_rendering"};
 #if defined(TN_ENGINE_HOST_SERVICES)
     // Dawn rounds timestamp queries to a coarse step by default (a browser's fingerprinting guard),
     // so every pass of a small frame read the same time and the engine's GPU timer measured nothing.
@@ -380,7 +382,7 @@ static void installDeviceCallbacks(WGPUDeviceDescriptor& deviceDesc, mystral::we
     static WGPUDawnTogglesDescriptor toggles = [] {
         WGPUDawnTogglesDescriptor descriptor = {};
         descriptor.chain.sType = WGPUSType_DawnTogglesDescriptor;
-        descriptor.enabledToggleCount = 1;
+        descriptor.enabledToggleCount = sizeof(enabled) / sizeof(enabled[0]);
         descriptor.enabledToggles = enabled;
 #if defined(TN_ENGINE_HOST_SERVICES)
         descriptor.disabledToggleCount = 1;

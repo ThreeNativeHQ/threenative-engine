@@ -28,6 +28,62 @@ int authoredLevelForDistance(const std::vector<double>& distances, double scaled
     return level;
 }
 
+double discreteProjectedError(double worldError, double baseScale, bool isOrtho, double depth) {
+    if (worldError <= 0.0)
+        return 0.0;
+    if (isOrtho)
+        return worldError * baseScale;
+    if (!(depth > 0.0))
+        return std::numeric_limits<double>::infinity();
+    return worldError * (baseScale / depth);
+}
+
+int selectDiscreteTarget(const std::vector<double>& absoluteErrors, double budgetPixels, double baseScale, bool isOrtho,
+                         double depth, bool degenerate) {
+    if (absoluteErrors.empty() || !(budgetPixels > 0.0) || degenerate)
+        return 0;
+    const int last = static_cast<int>(absoluteErrors.size()) - 1;
+    for (int index = last; index >= 1; index -= 1) {
+        const double projected =
+            discreteProjectedError(absoluteErrors[static_cast<std::size_t>(index)], baseScale, isOrtho, depth);
+        if (projected <= budgetPixels)
+            return index;
+    }
+    return 0;
+}
+
+int selectDiscreteLevel(const std::vector<double>& absoluteErrors, int current, double budgetPixels, double hysteresis,
+                        double baseScale, bool isOrtho, double depth, bool degenerate) {
+    if (absoluteErrors.empty())
+        return 0;
+    const int last = static_cast<int>(absoluteErrors.size()) - 1;
+    if (!(budgetPixels > 0.0))
+        return 0;
+    const int clampedCurrent =
+        static_cast<int>(std::min(std::max(static_cast<double>(current), 0.0), static_cast<double>(last)));
+    const int target = selectDiscreteTarget(absoluteErrors, budgetPixels, baseScale, isOrtho, depth, degenerate);
+    if (target <= clampedCurrent)
+        return target;
+    if (degenerate)
+        return clampedCurrent;
+    const double threshold = (1.0 - hysteresis) * budgetPixels;
+    const double projected =
+        discreteProjectedError(absoluteErrors[static_cast<std::size_t>(target)], baseScale, isOrtho, depth);
+    return projected >= threshold ? clampedCurrent : target;
+}
+
+void minMaxViewZForBounds(const InstancedLodState::PartitionBounds& b, double vz0, double vz1, double vz2, double vz3,
+                          double& minViewZ, double& maxViewZ) {
+    const double xLo = vz0 * b.minX;
+    const double xHi = vz0 * b.maxX;
+    const double yLo = vz1 * b.minY;
+    const double yHi = vz1 * b.maxY;
+    const double zLo = vz2 * b.minZ;
+    const double zHi = vz2 * b.maxZ;
+    minViewZ = std::min(xLo, xHi) + std::min(yLo, yHi) + std::min(zLo, zHi) + vz3;
+    maxViewZ = std::max(xLo, xHi) + std::max(yLo, yHi) + std::max(zLo, zHi) + vz3;
+}
+
 void minMaxDistanceToBounds(const Vector3& p, const InstancedLodState::PartitionBounds& b, double& minDist,
                             double& maxDist) {
     const double dxMin = p.x < b.minX ? (b.minX - p.x) : (p.x > b.maxX ? (p.x - b.maxX) : 0.0);
@@ -194,15 +250,24 @@ bool selectInstancedLods(InstancedMesh& mesh, InstancedLodState& state, Camera& 
         std::fill(state.partitionSourceDirty.begin(), state.partitionSourceDirty.end(), uint8_t{1});
     }
 
+    bool anySourceDirty = false;
     Matrix4 matrix;
     Matrix4 world;
     for (std::size_t p = 0; p < partitionCount; ++p) {
         if (!state.partitionSourceDirty[p])
             continue;
+        anySourceDirty = true;
         state.partitionUniformLevel[p] = -1;
         auto& pb = state.partitionBounds[p];
+        if (state.partitionIndices[p].empty()) {
+            pb = InstancedLodState::PartitionBounds{};
+            continue;
+        }
         pb.minX = pb.minY = pb.minZ = std::numeric_limits<double>::infinity();
         pb.maxX = pb.maxY = pb.maxZ = -std::numeric_limits<double>::infinity();
+        pb.maxRadius = 0.0;
+        pb.minScale = std::numeric_limits<double>::infinity();
+        pb.maxScale = 0.0;
         for (uint32_t index : state.partitionIndices[p]) {
             mesh.getMatrixAt(index, matrix);
             world.multiplyMatrices(mesh.matrixWorld, matrix);
@@ -219,10 +284,37 @@ bool selectInstancedLods(InstancedMesh& mesh, InstancedLodState& state, Camera& 
             pb.maxX = std::max(pb.maxX, cs.cx);
             pb.maxY = std::max(pb.maxY, cs.cy);
             pb.maxZ = std::max(pb.maxZ, cs.cz);
+            pb.maxRadius = std::max(pb.maxRadius, cs.radius);
+            pb.minScale = std::min(pb.minScale, cs.maxScale);
+            pb.maxScale = std::max(pb.maxScale, cs.maxScale);
         }
+    }
+    if (!authored && anySourceDirty) {
+        double maxScale = 0.0;
+        for (const auto& pb : state.partitionBounds) {
+            if (std::isfinite(pb.maxScale) && pb.maxScale > maxScale) maxScale = pb.maxScale;
+        }
+        mesh.lodShadowMaxScale = maxScale;
     }
 
     const double nearPlane = authored ? 0.0 : cameraNear(camera);
+    const bool isOrtho = !authored && dynamic_cast<const OrthographicCamera*>(&camera) != nullptr;
+    double baseScale = 0.0;
+    if (!authored) {
+        std::string error;
+        if (!lodPixelScale(camera, viewportHeight, 1.0, baseScale, error)) {
+            state.sorted = false;
+            return false;
+        }
+    }
+    const auto& viewInv = camera.matrixWorldInverse.elements;
+    const double vz0 = viewInv[2];
+    const double vz1 = viewInv[6];
+    const double vz2 = viewInv[10];
+    const double vz3 = viewInv[14];
+    const bool affineView =
+        viewInv[3] == 0.0 && viewInv[7] == 0.0 && viewInv[11] == 0.0 && viewInv[15] == 1.0;
+
     for (std::size_t p = 0; p < partitionCount; ++p) {
         const auto& indices = state.partitionIndices[p];
         if (indices.empty())
@@ -265,33 +357,75 @@ bool selectInstancedLods(InstancedMesh& mesh, InstancedLodState& state, Camera& 
             if (changed)
                 state.partitionDirty[p] = 1;
         } else {
+            const auto& chainErrors = *state.chainErrors;
+            const auto& pb = state.partitionBounds[p];
+            const int uniform = state.partitionUniformLevel[p];
+            if (affineView && !state.partitionDirty[p] && uniform >= 0 && pb.minScale > 0.0 &&
+                std::isfinite(pb.minScale) && std::isfinite(pb.maxScale)) {
+                const int last = static_cast<int>(chainErrors.size()) - 1;
+                if (last < 0 || !(state.budget > 0.0)) {
+                    if (uniform == 0)
+                        continue;
+                } else {
+                    double minViewZ = 0.0;
+                    double maxViewZ = 0.0;
+                    minMaxViewZForBounds(pb, vz0, vz1, vz2, vz3, minViewZ, maxViewZ);
+                    const double eps = 1e-9 * (1.0 + std::abs(minViewZ) + std::abs(maxViewZ) + std::max(0.0, pb.maxRadius));
+                    const double minDepth = -maxViewZ - std::max(0.0, pb.maxRadius) - eps;
+                    const double maxDepth = -minViewZ + eps;
+                    const double clampedUniform = std::min(uniform, last);
+                    if (uniform == clampedUniform && minDepth > nearPlane) {
+                        const double budgetNear = state.budget / std::max(pb.maxScale, std::numeric_limits<double>::epsilon());
+                        const double budgetFar = state.budget / std::max(pb.minScale, std::numeric_limits<double>::epsilon());
+                        const int targetNear =
+                            selectDiscreteTarget(chainErrors, budgetNear, baseScale, isOrtho, minDepth * bias, false);
+                        if (targetNear >= uniform) {
+                            const double thresholdFar = (1.0 - state.hysteresis) * budgetFar;
+                            bool canCoarsen = false;
+                            for (int k = uniform + 1; k <= last; ++k) {
+                                const double projectedFar = discreteProjectedError(
+                                    chainErrors[static_cast<std::size_t>(k)], baseScale, isOrtho, maxDepth * bias);
+                                if (projectedFar < thresholdFar) {
+                                    canCoarsen = true;
+                                    break;
+                                }
+                            }
+                            if (!canCoarsen)
+                                continue;
+                        }
+                    }
+                }
+            }
             bool changed = state.partitionDirty[p] != 0;
+            int firstLevel = -1;
+            bool allSame = true;
             for (uint32_t index : indices) {
                 const auto& cs = state.cachedSpheres[index];
-                double depth = 0;
+                double depth = 0.0;
                 bool degenerate = false;
-                conservativeViewDepth(camera, Vector3(cs.cx, cs.cy, cs.cz), cs.radius, nearPlane, depth, degenerate);
-                LodView view;
-                view.camera = &camera;
-                view.viewportHeight = viewportHeight;
-                view.depth = depth * bias;
-                view.degenerate = degenerate;
-                int level = 0;
-                std::string error;
-                if (!selectLodLevel(*state.chainErrors, state.states[index],
-                                    state.budget / std::max(cs.maxScale, std::numeric_limits<double>::epsilon()),
-                                    state.hysteresis, {view}, level, error)) {
-                    state.sorted = false;
-                    return false;
+                if (affineView) {
+                    const double viewZ = vz0 * cs.cx + vz1 * cs.cy + vz2 * cs.cz + vz3;
+                    depth = -viewZ - std::max(0.0, cs.radius);
+                    degenerate = depth <= nearPlane;
+                } else {
+                    conservativeViewDepth(camera, Vector3(cs.cx, cs.cy, cs.cz), cs.radius, nearPlane, depth, degenerate);
                 }
-                if (level < 0)
-                    level = 0;
+                const int level = selectDiscreteLevel(
+                    chainErrors, state.states[index],
+                    state.budget / std::max(cs.maxScale, std::numeric_limits<double>::epsilon()), state.hysteresis,
+                    baseScale, isOrtho, depth * bias, degenerate);
                 state.scratch[index] = level;
+                if (firstLevel < 0)
+                    firstLevel = level;
+                else if (firstLevel != level)
+                    allSame = false;
                 if (!changed && state.states[index] != level)
                     changed = true;
             }
             if (changed)
                 state.partitionDirty[p] = 1;
+            else
+                state.partitionUniformLevel[p] = allSame ? firstLevel : -1;
         }
     }
 
