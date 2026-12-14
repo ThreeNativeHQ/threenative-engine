@@ -15,6 +15,7 @@
         "@threenative/assets#formatPassCosts": "export function formatPassCosts(rows: readonly IPassCostRow[]): readonly string[] { … }",
         "@threenative/assets#formatTextureSizes": "export function formatTextureSizes(rows: readonly ITextureSizeRow[]): readonly string[] { … }",
         "@threenative/assets#lightmapPass": "export function lightmapPass(options: ILightmapPassOptions): IAssetPass { … }",
+        "@threenative/assets#losslessWebModelPass": "export function losslessWebModelPass(): IAssetPass { … }",
         "@threenative/assets#materialSignature": "export function materialSignature(material: IMaterialState): string { … }",
         "@threenative/assets#materialStateOf": "export function materialStateOf(material: Material): IMaterialState { … }",
         "@threenative/assets#modelPass": "export function modelPass(options: IModelPassOptions = { … }",

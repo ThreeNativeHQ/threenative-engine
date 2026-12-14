@@ -16,6 +16,23 @@ globalThis.AudioContext = function AudioContext() {
       frequencyBinCount: { get: () => node._getFftSize() / 2 },
       smoothingTimeConstant: { get: () => node._getSmoothing(), set: (value) => node._setSmoothing(value) },
     });
+    // Reuse the native analyser's float reads and scale only the bins the caller requested.
+    let samples;
+    const readBytes = (out, read, size, min, scale) => {
+      if (!(out instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
+      const count = Math.min(out.length, size);
+      if (!count) return;
+      if (!samples || samples.length !== node.fftSize) samples = new Float32Array(node.fftSize);
+      read(samples);
+      for (let i = 0; i < count; i++) {
+        out[i] = Math.max(0, Math.min(255, Math.floor((samples[i] - min) * scale)));
+      }
+    };
+    node.getByteFrequencyData = (out) => readBytes(
+      out, node.getFloatFrequencyData, node.frequencyBinCount, node.minDecibels,
+      255 / (node.maxDecibels - node.minDecibels)
+    );
+    node.getByteTimeDomainData = (out) => readBytes(out, node.getFloatTimeDomainData, node.fftSize, -1, 128);
     return node;
   };
   return this;

@@ -169,6 +169,14 @@ describe("asset library server", () => {
     expect(byId.stage?.kind).toBe("stage");
   });
 
+  it("puts the DEV pill on a game page that has no <head> tag", async () => {
+    // HTML lets a page omit <head>; a hand-made game (dinomon) did, and the pill vanished.
+    const headless = "<!doctype html><html><title>game</title><body>game</body></html>";
+    const html = await server.transformIndexHtml("/", headless);
+    expect(html).toContain('bar.id = "tn-dev-shell"');
+    expect(html.indexOf("tn-dev-shell")).toBeLessThan(html.indexOf("<body>"));
+  });
+
   it("serves the shell page with the brand favicon, its entry and Basis transcoder", async () => {
     const page = await get("");
     expect(page.status).toBe(200);
