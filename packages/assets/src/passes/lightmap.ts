@@ -1,10 +1,13 @@
 /// <reference path="../xatlasjs.d.ts" />
+import { existsSync } from "node:fs";
 
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { type Accessor, type Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import type { Api } from "xatlasjs/dist/node/api.mjs";
 import type { IAssetPass, IAssetPassOutput } from "../compile.js";
+import { cookThreadBudget } from "../worker-pool.js";
 import {
   DEFAULT_AMBIENT_OCCLUSION,
   type IAmbientOcclusion,
@@ -129,20 +132,41 @@ async function readDocument(input: Buffer, logicalPath: string): Promise<Documen
   }
 }
 
+let atlasApiPromise: Promise<InstanceType<ReturnType<typeof Api>>> | undefined;
+
+/**
+ * The xatlas module, made once per thread: its unwrap threads are workers started with it, so a
+ * module per pass would leave them running. PRD-983 rebuilt xatlasjs 0.2.0 with threads
+ * (`scripts/build-xatlas.sh`). The atlas is byte-identical on every thread count. The glue is
+ * loaded from its file, not bundled, because each of its threads loads that file.
+ */
 async function createAtlasApi(): Promise<InstanceType<ReturnType<typeof Api>>> {
-  const [{ Api }, { default: createXAtlasModule }] = await Promise.all([
-    import("xatlasjs/dist/node/api.mjs"),
-    import("xatlasjs/dist/node/xatlas.js"),
-  ]);
-  const XAtlas = Api(createXAtlasModule);
-  const wasmPath = createRequire(import.meta.url).resolve("xatlasjs/dist/node/xatlas.wasm");
-  let loaded = (): void => {};
-  const ready = new Promise<void>((resolve) => {
-    loaded = resolve;
-  });
-  const api = new XAtlas(loaded, () => wasmPath);
-  await ready;
-  return api;
+  atlasApiPromise ??= (async () => {
+    const { Api } = await import("xatlasjs/dist/node/api.mjs");
+    const glue = fileURLToPath(
+      new URL(
+        import.meta.url.endsWith(".js") ? "./xatlas.cjs" : "../../vendor/xatlas/xatlas.cjs",
+        import.meta.url,
+      ),
+    );
+    const createXAtlasModule = createRequire(import.meta.url)(glue) as (
+      options?: Record<string, unknown>,
+    ) => Promise<unknown>;
+    const wasm = glue.replace(/xatlas\.cjs$/u, "xatlas.wasm");
+    // Without its Wasm the module never finishes loading, so a missing file fails here instead.
+    if (!existsSync(wasm))
+      throw new Error(`TN_ASSETS_LIGHTMAP_XATLAS_MISSING: the unwrap module ${wasm} is missing.`);
+    const threads = cookThreadBudget();
+    const XAtlas = Api((options) => createXAtlasModule({ ...options, xatlasThreads: threads }));
+    let loaded = (): void => {};
+    const ready = new Promise<void>((resolve) => {
+      loaded = resolve;
+    });
+    const api = new XAtlas(loaded, () => wasm);
+    await ready;
+    return api;
+  })();
+  return atlasApiPromise;
 }
 
 function primitivesOf(document: Document): IPrimitiveRow[] {
@@ -156,6 +180,21 @@ function primitivesOf(document: Document): IPrimitiveRow[] {
 }
 
 type AtlasApi = Awaited<ReturnType<typeof createAtlasApi>>;
+
+/**
+ * api.mjs reads and writes the module's exported heap views directly. When an unwrap thread grows
+ * the shared memory, this thread's views keep the old length, and a read past it returns an empty
+ * array: a 33k-vertex mesh came back with no indices (PRD-983 review). Rebuild the views before
+ * api.mjs touches the heap.
+ */
+function refreshHeapViews(api: AtlasApi): void {
+  const module = api.xatlas;
+  const buffer = module.wasmMemory.buffer;
+  if (module.HEAPU32.buffer.byteLength === buffer.byteLength) return;
+  module.HEAPF32 = new Float32Array(buffer);
+  module.HEAPU16 = new Uint16Array(buffer);
+  module.HEAPU32 = new Uint32Array(buffer);
+}
 type AtlasResult = ReturnType<AtlasApi["generateAtlas"]>;
 
 function chartCount(atlas: AtlasResult): number {
@@ -265,6 +304,21 @@ function writeAtlas(document: Document, rows: IPrimitiveRow[], atlas: AtlasResul
     if (row === undefined) {
       throw new Error(`TN_ASSETS_LIGHTMAP_ATLAS_INVALID: missing primitive '${result.mesh}'.`);
     }
+    // An unwrap keeps every triangle. A short index list is a corrupt result, never a cook.
+    const indexCount =
+      row.primitive.getIndices()?.getCount() ?? row.primitive.getAttribute("POSITION")?.getCount();
+    if (result.index.length !== indexCount) {
+      throw new Error(
+        `TN_ASSETS_LIGHTMAP_ATLAS_INVALID: the unwrap of '${result.mesh}' returned ${String(result.index.length)} indices for ${String(indexCount)}.`,
+      );
+    }
+    // xatlasjs returns 16-bit indices, so an unwrap whose seams push a primitive past 65,536
+    // vertices wraps them into garbage geometry. Reject it before the bake runs on it.
+    if (result.vertex.coords1.length / 2 > 65_536) {
+      throw new Error(
+        `TN_ASSETS_LIGHTMAP_GEOMETRY_UNSUPPORTED: the unwrap of '${result.mesh}' needs ${String(result.vertex.coords1.length / 2)} vertices, past xatlasjs's 65,536-vertex Uint16 limit. Split the primitive.`,
+      );
+    }
     remapAttributes(document, buffer, row, result);
     row.primitive.setAttribute(
       "TEXCOORD_1",
@@ -296,60 +350,67 @@ async function bakeUv2(
 ): Promise<IAssetPassOutput> {
   const startedAt = performance.now();
   const api = await createAtlasApi();
+  // No await between create and destroy: one module serves every pass on this thread, and the
+  // atlas result is a copy, so it outlives the module's atlas.
   api.createAtlas();
+  let atlas: AtlasResult;
   try {
+    refreshHeapViews(api);
     for (const row of rows) addPrimitive(api, row, logicalPath);
-    const atlas = api.generateAtlas(
+    api.generateAtlas(
       {},
       { blockAlign: true, padding, resolution: atlasSize, texelsPerUnit: 0 },
+      false,
     );
-    writeAtlas(document, rows, atlas);
-    const bake = await bakeStaticLightmap(document, atlas.width, atlas.height, padding, backend, {
-      indirect,
-    });
-    const lightmap = await encodeLinearRgbaKtx2(bake.pixels, bake.width, bake.height, astc);
-    return {
-      auxiliaryOutputs: [
-        {
-          buffer: lightmap,
-          extension: ".ktx2",
-          manifestField: "lightmaps",
-          metadata: {
-            // The manifest is the same on every machine; only a demanded GPU bake names itself.
-            ...(backend === "cuda" ? { backend } : {}),
-            bytesBefore: bake.pixels.byteLength,
-            dilatedTexels: bake.dilatedTexels,
-            format: astc ? "astc4x4" : "etc1s",
-            ...indirectKey(indirect),
-            materialTargets: bake.materialTargets,
-            occludedTexels: bake.occludedTexels,
-            texCoord: 1,
-            validTexels: bake.validTexels,
-          },
-          role: "lightmap",
-        },
-      ],
-      buffer: Buffer.from(
-        await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document),
-      ),
-      entry: {
-        lightmapBakeMs: performance.now() - startedAt,
-        lightmapBackend: bake.backend,
-        ...(bake.fallbackReason === undefined ? {} : { lightmapFallback: bake.fallbackReason }),
-        lightmapAtlas: {
-          atlasCount: atlas.atlasCount,
-          chartCount: chartCount(atlas),
-          height: atlas.height,
-          padding,
-          skippedMeshes: [],
-          texelsPerUnit: atlas.texelsPerUnit,
-          width: atlas.width,
-        },
-      },
-    };
+    refreshHeapViews(api);
+    atlas = api.getAtlas();
   } finally {
     api.destroyAtlas();
   }
+  writeAtlas(document, rows, atlas);
+  const bake = await bakeStaticLightmap(document, atlas.width, atlas.height, padding, backend, {
+    indirect,
+  });
+  const lightmap = await encodeLinearRgbaKtx2(bake.pixels, bake.width, bake.height, astc);
+  return {
+    auxiliaryOutputs: [
+      {
+        buffer: lightmap,
+        extension: ".ktx2",
+        manifestField: "lightmaps",
+        metadata: {
+          // The manifest is the same on every machine; only a demanded GPU bake names itself.
+          ...(backend === "cuda" ? { backend } : {}),
+          bytesBefore: bake.pixels.byteLength,
+          dilatedTexels: bake.dilatedTexels,
+          format: astc ? "astc4x4" : "etc1s",
+          ...indirectKey(indirect),
+          materialTargets: bake.materialTargets,
+          occludedTexels: bake.occludedTexels,
+          texCoord: 1,
+          validTexels: bake.validTexels,
+        },
+        role: "lightmap",
+      },
+    ],
+    buffer: Buffer.from(
+      await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document),
+    ),
+    entry: {
+      lightmapBakeMs: performance.now() - startedAt,
+      lightmapBackend: bake.backend,
+      ...(bake.fallbackReason === undefined ? {} : { lightmapFallback: bake.fallbackReason }),
+      lightmapAtlas: {
+        atlasCount: atlas.atlasCount,
+        chartCount: chartCount(atlas),
+        height: atlas.height,
+        padding,
+        skippedMeshes: [],
+        texelsPerUnit: atlas.texelsPerUnit,
+        width: atlas.width,
+      },
+    },
+  };
 }
 
 /** The bounce settings that change the bytes, for the cache key and the manifest. */

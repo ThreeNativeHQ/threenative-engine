@@ -250,6 +250,10 @@ lightmap: { atlasSize: 1024, padding: 2, ambientOcclusion: { maxDistance: 0.5 } 
   enough (about 1 s of work on one core), with the same bytes on any thread count.
 - Bounce light costs hundreds of rays per texel, so `auto` uses CUDA from a 64x64 atlas up, and the
   CUDA deadline grows with the texel-path count.
+- The xatlas UV unwrap and the KTX2 encode of the lightmap, and of every texture of 256x256 or
+  more, also run on several threads (up to 8; a compile pool worker uses its share of the cores).
+  The bytes are the same on any thread count. RDO UASTC encodes stay on one thread, because their
+  bytes depend on the thread count.
 - The manifest lists the bounce settings of each lightmap (`indirect`). Emissive surfaces and sky
   light do not add light yet.
 

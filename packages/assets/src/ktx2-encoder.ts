@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   KHR_DF_MODEL_ASTC,
   KHR_DF_TRANSFER_LINEAR,
@@ -8,8 +10,9 @@ import {
   read as readKTX2,
   write as writeKTX2,
 } from "ktx-parse";
-import BASIS from "../vendor/basis-encoder/basis_encoder.js";
+import BASIS from "../vendor/basis-encoder/basis_encoder_threads.js";
 import { resampleRgba } from "./passes/resample.js";
+import { cookThreadBudget } from "./worker-pool.js";
 
 /** Included in both pass and shared-image cache keys whenever encoded bytes can change (v4: a projected atlas leaves the JPEG contest). */
 export const KTX2_ENCODER_VERSION = "basis-v2.5-ldr16m-zstd-rdo-fast-capped-projected-v4";
@@ -37,6 +40,7 @@ interface IEncodeOptions {
 }
 
 interface IBasisEncoder {
+  controlThreading(enabled: boolean, extraThreads: number): void;
   delete(): void;
   encode(output: Uint8Array): number;
   setCreateKTX2File(enabled: boolean): void;
@@ -90,10 +94,31 @@ interface IBasisModule {
   initializeBasis(): void;
 }
 
+/**
+ * Encoder threads (PRD-983). ETC1S and plain UASTC write the same bytes on any thread count, so
+ * this changes only time. Below MIN_THREADED_TEXELS the thread hand-off costs more than it saves.
+ */
+const ENCODE_THREADS = cookThreadBudget();
+const MIN_THREADED_TEXELS = 256 * 256;
+
 let modulePromise: Promise<IBasisModule> | undefined;
 
 async function basisModule(): Promise<IBasisModule> {
-  modulePromise ??= BASIS().then((value) => {
+  // Each encoder thread is a worker that loads the glue as a file, beside the bundle in dist/.
+  // Without that file the module never finishes loading, so a missing file fails here instead.
+  const glue = fileURLToPath(
+    new URL(
+      import.meta.url.endsWith(".js")
+        ? "./basis_encoder_threads.js"
+        : "../vendor/basis-encoder/basis_encoder_threads.js",
+      import.meta.url,
+    ),
+  );
+  if (ENCODE_THREADS > 1 && !existsSync(glue))
+    throw new Error(`TN_ASSETS_KTX2_ENCODER_MISSING: the encoder thread file ${glue} is missing.`);
+  // Start the threads with the module: a thread that starts while the encode blocks this thread
+  // would wait forever for its worker to load.
+  modulePromise ??= BASIS({ tnThreadPoolSize: ENCODE_THREADS - 1 }).then((value) => {
     const module = value as IBasisModule;
     module.initializeBasis();
     return module;
@@ -150,6 +175,9 @@ export async function encodeToKTX2(
     }
     if (options.isPerceptual !== undefined) encoder.setPerceptual(options.isPerceptual);
     encoder.setTexType(0);
+    // RDO UASTC output depends on the thread count, so it stays on one thread (PRD-983).
+    if (ENCODE_THREADS > 1 && options.rdoLambda === undefined && texels >= MIN_THREADED_TEXELS)
+      encoder.controlThreading(true, ENCODE_THREADS - 1);
 
     const accepted = encoder.setSliceSourceImage(
       0,
