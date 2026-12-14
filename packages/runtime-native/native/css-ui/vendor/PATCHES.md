@@ -432,7 +432,7 @@ hunk 3 is ~94, almost all of it `draw_inline_decorations`, and deletes the 40-li
   rectangle changed from opaque black to red, the stroked line paints green, and escaped
   text cannot add an image element.
 
-## `stylo-0.20.0` — 118 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
+## `stylo-0.20.0` — 119 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
 
 ### 1. a colour transition to an `oklch()` value interpolated in sRGB
 
@@ -698,6 +698,17 @@ to delete once the query worked.
 * **Proves it:** those three cells pass at **0.9819, 0.9821 and 0.9821**, and the `type` family goes
   13/41 → **17/41**. The trim applies only to the glyph run that reaches the end of its own run, so a
   line's earlier runs keep their inner spaces.
+
+### 17. a sheet posted after a hover panicked in the class invalidation
+
+* **Where:** `servo/selector_parser.rs` (`ServoElementSnapshot::get_attr` returns `None` when the
+  snapshot took no attributes).
+* **Why:** a hover snapshots the element's state only. A stylesheet change then walks the snapshot's
+  classes (`StylesheetInvalidationSet::invalidation_kind_for` -> `each_class`), and `get_attr`
+  unwrapped the attributes that were never taken, so the whole batch was rejected (-2). The live
+  element's classes are walked on their own, so a snapshot without attributes has nothing to add.
+* **Proves it:** `tests/interaction.rs::a_new_sheet_after_a_hover_restyles_instead_of_panicking`, and
+  the host contract `tests/css_ui_overlay_test.cpp` ("the input fixture reaches the document").
 
 ## `parley-0.11.1` — 240 added code lines
 

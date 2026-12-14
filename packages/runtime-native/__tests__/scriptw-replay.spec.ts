@@ -170,4 +170,11 @@ it("runs the V8 replay arm on the session display with no motion preference, as 
   );
   expect(overlay).toContain('std::env::var("TN_UI_REDUCED_MOTION")');
   expect(overlay).toContain('set_gtk_enable_animations(pin != "1")');
+  // The Scriptw arms pin the same preference: their CSS host follows the desktop's GTK setting too.
+  for (const arm of ["replay-player.mjs", "replay-lockstep.mjs"]) {
+    const source = readFileSync(new URL(`../spikes/scriptc/${arm}`, import.meta.url), "utf8");
+    expect(source).toMatch(/TN_UI_REDUCED_MOTION: ?"0"/);
+  }
+  const host = readFileSync(new URL("../src/platform/ui_overlay.cpp", import.meta.url), "utf8");
+  expect(host).toContain("g_cssReducedMotion = uiOverlayHostReducedMotion();");
 });

@@ -91,8 +91,8 @@ export function replayLaunchEnv({ env, player, viewport: { width, height } }) {
     // The Scriptw arm draws on the session's display, so V8 does too: a private Xvfb gave V8 its
     // own cursor and settings (a pointer at the screen centre hovered a tower-defense pad).
     TN_PLAYTEST_HOST_DISPLAY: "1",
-    // Both UI hosts answer `prefers-reduced-motion` with no preference. The native CSS host has no
-    // desktop source for it; WebKitGTK would otherwise follow the desktop's animation setting.
+    // Both UI hosts answer `prefers-reduced-motion` with no preference (replay-player.mjs pins the
+    // Scriptw arm too); unpinned, both follow the desktop's GTK animation setting.
     TN_UI_REDUCED_MOTION: "0",
   };
 }

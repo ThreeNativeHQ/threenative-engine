@@ -124,7 +124,7 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
   const binary=realpathSync(dir+"/tn-scriptw-player");
   if(!inspect({binary,resources:dir}).jsFree)throw new Error("TN_REPLAY_PACKAGE");
   const child = spawn(dir+"/play", [], {
-    env: { ...process.env, ...env, TN_PLAYER_FRAMES:"2147483647", TN_PLAYER_DRIVER: "1", TN_PLAYER_CLOCK: scenario.awaitStartup===false?"frame-step":"fixed-step", TN_PLAYER_WARMUP:scenario.warmupFrames?String(scenario.warmupFrames):undefined, TN_PLAYER_SAMPLE_RESOURCES: "1", TN_SCRIPTW_WINDOW: `${scenario.viewport.width}x${scenario.viewport.height}` },
+    env: { ...process.env, ...env, TN_PLAYER_FRAMES:"2147483647", TN_PLAYER_DRIVER: "1", TN_PLAYER_CLOCK: scenario.awaitStartup===false?"frame-step":"fixed-step", TN_PLAYER_WARMUP:scenario.warmupFrames?String(scenario.warmupFrames):undefined, TN_PLAYER_SAMPLE_RESOURCES: "1", TN_UI_REDUCED_MOTION: "0", TN_SCRIPTW_WINDOW: `${scenario.viewport.width}x${scenario.viewport.height}` },
     timeout:1800000,killSignal:"SIGKILL",stdio: ["pipe", "pipe", "pipe"],
   });
   let buffer = "";

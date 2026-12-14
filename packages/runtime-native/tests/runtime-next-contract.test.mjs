@@ -57,7 +57,7 @@ const RUNTIME_SCRIPT_HASHES = {
   'audio-gain-param.js': 'd12e77670eaafe552e90d9fcc78a95d51f872922880bb95b8d51e1bad23b9723',
   'audio-param.js': '375719b8424e57c24aec55ccf012d7e7048c39c72af4dfa25c5ee96bc722e683',
   'audio-panner-properties.js': '347b79924b271915fce4259f5cd1ca48ce334d59d76b18730014bd1670cf1cea',
-  'canvas2d-properties.js': 'e9bd1ff7562fca7cb16ec1c57ffb05aee9dbead65e1d38cebb9d2d710af5bdf7',
+  'canvas2d-properties.js': 'cbf3babc67c09a1ab86f2c4eec79d8c54cd79fcce6aa9f24836ee6e8e7abd7c9',
 };
 
 const RUNTIME_SCRIPT_LOADERS = {

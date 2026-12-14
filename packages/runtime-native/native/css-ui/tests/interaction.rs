@@ -2391,3 +2391,32 @@ fn hud_canvas_scales_pixels_and_reports_a_captured_pointer_in_box_coordinates() 
         ]
     );
 }
+
+#[test]
+fn a_new_sheet_after_a_hover_restyles_instead_of_panicking() {
+    // A hover snapshots the element's state and no attributes; a sheet with class rules posted after
+    // it walks that snapshot's classes. The servo snapshot unwrapped the attributes it never took.
+    let mut ui = ui(
+        200,
+        100,
+        &[
+            sheet("a", ".b{position:fixed;left:0;top:0;width:80px;height:40px;background:#27272a}"),
+            create(1, "button"),
+            attr(1, "class", "b"),
+            append(0, 1),
+        ],
+    );
+    // The pointer state changes and the next batch arrives before any frame resolves it.
+    let (width, height, _) = ui.viewport();
+    ui.pointer("move", 40.0 / width as f32, 20.0 / height as f32, 0).expect("hover");
+    let batch = format!(
+        r#"{{"ops":[{},{},{},{}]}}"#,
+        sheet("c", ".c{position:fixed;left:100px;top:0;width:40px;height:40px;background:#00ff00}"),
+        create(2, "div"),
+        attr(2, "class", "c"),
+        append(0, 2)
+    );
+    ui.post(&batch).expect("the second sheet restyles the hovered document");
+    assert!(ui.render(), "and the document paints");
+    assert_eq!(rgb(&ui, 120, 20), [0, 255, 0]);
+}
