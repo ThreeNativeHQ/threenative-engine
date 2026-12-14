@@ -954,6 +954,7 @@ jobs:
         if: matrix.template == 'starter'
         run: |
           pnpm exec playwright install firefox webkit
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f || true
           sh scripts/retry-download.sh sudo timeout --kill-after=15 300 \
             env "PATH=$PATH" node_modules/.bin/playwright install-deps firefox webkit
       - name: Open the built starter in Chromium, Firefox and WebKit
