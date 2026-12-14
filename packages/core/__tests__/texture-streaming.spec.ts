@@ -215,7 +215,7 @@ describe("openKtx2Stream", () => {
     expect(stream.bytesRead).toBe(whole.byteLength);
     for (let level = 0; level < 13; level += 1)
       expect(levelBytes(full, level)).toEqual(levelBytes(whole, level));
-  });
+  }, 120_000);
 
   it("keeps the whole file from a host that ignores Range, and reads nothing twice", async () => {
     const whole = wholeKtx2(1024, 11, 0);

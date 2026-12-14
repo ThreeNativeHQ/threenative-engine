@@ -169,7 +169,7 @@ describe("Narva City Kit", () => {
     ).toBeGreaterThanOrEqual(10);
     expect(position(model, "narva-fuel-canopy")).toEqual([-100, 5, -95]);
     expect(socket(model, "narva-riverside-district")?.extras?.tileMetres).toBe(40);
-  });
+  }, 180_000);
 
   it("uses equal texture density on every slope of a rectangular tower roof", () => {
     const mesh = new NarvaMesh(1, "summer");

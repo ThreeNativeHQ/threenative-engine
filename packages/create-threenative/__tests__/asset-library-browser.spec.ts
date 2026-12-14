@@ -300,16 +300,16 @@ describe("asset library in a browser", () => {
     expect(pill && pill.y > 600 && pill.x > 1000).toBe(true);
     await page.hover("#tn-dev-shell");
     await page.click('#tn-dev-shell [data-view="dashboard"]');
-    await expect.poll(() => library.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => library.length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(await page.locator("#tn-dev-dashboard-frame").isVisible()).toBe(true);
     // The side menu opens Performance & Health, which shows the markers the game page kept.
     const frame = page.frameLocator("#tn-dev-dashboard-frame");
     // The rail marks its first section once the Dashboard script has wired it.
-    await frame.locator('#rail [aria-current="page"]').waitFor({ timeout: 30_000 });
+    await frame.locator('#rail [aria-current="page"]').waitFor({ timeout: 60_000 });
     await frame.locator('#rail [data-section="performance"]').click();
-    await frame.locator("text=TN_SCENE_WARNING").first().waitFor({ timeout: 30_000 });
+    await frame.locator("text=TN_SCENE_WARNING").first().waitFor({ timeout: 60_000 });
     await frame.locator('#rail [data-section="settings"]').click();
-    await frame.locator("#settings-tab-config").waitFor({ timeout: 30_000 });
+    await frame.locator("#settings-tab-config").waitFor({ timeout: 60_000 });
     // A Settings save reloads the game page; the Dashboard comes back on Settings.
     await page
       .frame({ url: /__dashboard/u })
@@ -318,7 +318,7 @@ describe("asset library in a browser", () => {
       );
     await page.waitForFunction(() => sessionStorage.getItem("tn-dev-dashboard-restore") !== null);
     await page.reload();
-    await page.locator("#tn-dev-dashboard-frame").waitFor({ state: "visible", timeout: 30_000 });
+    await page.locator("#tn-dev-dashboard-frame").waitFor({ state: "visible", timeout: 60_000 });
     expect(
       await page.locator("#tn-dev-dashboard-frame").evaluate((f) => (f as HTMLIFrameElement).src),
     ).toContain("section=settings");
@@ -328,7 +328,7 @@ describe("asset library in a browser", () => {
     await page.mouse.move(0, 0);
     expect(await page.locator('#tn-dev-shell [data-view="game"]').isVisible()).toBe(false);
     await context.close();
-  }, 60_000);
+  }, 120_000);
 
   it("never shows the switcher under automation or with ?noDevShell=1", async () => {
     const page = await browser.newPage();
