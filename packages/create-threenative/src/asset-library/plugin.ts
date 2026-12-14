@@ -64,7 +64,15 @@ export interface IAssetLibraryVitePlugin {
   configureServer(server: IViteServer): void;
   transformIndexHtml: {
     readonly order: "post";
-    handler(html: string, context: { readonly path: string }): string;
+    handler(
+      html: string,
+      context: { readonly path: string },
+    ):
+      | string
+      | {
+          html: string;
+          tags: { tag: string; children: string; injectTo: "head-prepend" }[];
+        };
   };
 }
 
@@ -669,10 +677,13 @@ if (import.meta.hot) import.meta.hot.accept(${spec}, (next) => next && handle.re
         )
           return html;
         const target = options.project === false ? mount : dashboard;
-        return html.replace(
-          /<head([^>]*)>/u,
-          `<head$1><script>${devShellScript(mount, target)}</script>`,
-        );
+        // A tag, not a `<head>` string replace: Vite places it even when the page omits `<head>`.
+        return {
+          html,
+          tags: [
+            { tag: "script", children: devShellScript(mount, target), injectTo: "head-prepend" },
+          ],
+        };
       },
     },
   };

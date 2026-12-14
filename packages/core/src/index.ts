@@ -147,6 +147,9 @@ export type { CameraShakeCurve, ICameraShakeOffset, ICameraShakeOptions } from "
  * @situation load and cache a PNG image or texture and assign it to a material map or UI marker
  * @situation download the next scene before the player gets there
  * @situation free the disk cache from a settings menu
+ * @situation prefetch settled with zero bytes
+ * @situation copy model geometry before a streamed LOD swap
+ * @constraint Check `ctx.assets.cache.enabled`, manifest entries and `settledBytes` before claiming prefetch warmed a scene. With the cache disabled or manifest missing, paths can settle with zero bytes. Prefetch does no decoding. Await model or texture loads for spawn content.
  * @situation prefetch assets into the Cache Storage disk cache of a large web game
  * @situation load assets from a nonstandard base path or a compiled asset manifest
  * @situation stream a large game: boot on the spawn bytes and prefetch the rest

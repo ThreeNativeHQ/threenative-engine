@@ -168,6 +168,48 @@ async function workspaceVersion(packageName: string): Promise<string> {
 }
 
 describe("threenative doctor", () => {
+  it("warns when vite.config drops threenative(), which mounts the DEV pill", () => {
+    const withConfig = (text: string | undefined) =>
+      check(
+        diagnoseProject(
+          snapshot({
+            files: new Set([...HEALTHY.files, ...(text === undefined ? [] : ["vite.config.ts"])]),
+            readText: (relative) =>
+              relative === "vite.config.ts" ? text : HEALTHY.readText(relative),
+          }),
+        ),
+        "dev shell",
+      );
+    expect(withConfig("plugins: [threenative(), react()]").status).toBe("ok");
+    expect(withConfig("plugins: [createAssetLibraryPlugin({ project: false })]").status).toBe("ok");
+    const dropped = withConfig("plugins: [createEngineFreshnessPlugin(), react()]");
+    expect(dropped.status).toBe("warn");
+    expect(dropped.fix).toContain("threenative()");
+    expect(withConfig(undefined).detail).toContain("no vite.config");
+    expect(withConfig("// threenative() goes here\nplugins: [react()]").status).toBe("warn");
+  });
+
+  it("keeps the DEV pill in every kit: each template's vite.config passes the dev shell check", async () => {
+    const templates = path.resolve("packages/create-threenative/templates");
+    const kits = (await readdir(templates, { withFileTypes: true })).filter((e) => e.isDirectory());
+    expect(kits.length).toBeGreaterThan(0);
+    for (const kit of kits) {
+      const file = path.join(templates, kit.name, "vite.config.ts");
+      const text = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+      const result = check(
+        diagnoseProject(
+          snapshot({
+            files: new Set([...HEALTHY.files, ...(text === undefined ? [] : ["vite.config.ts"])]),
+            readText: (relative) =>
+              relative === "vite.config.ts" ? text : HEALTHY.readText(relative),
+          }),
+        ),
+        "dev shell",
+      );
+      expect({ kit: kit.name, status: result.status }).toEqual({ kit: kit.name, status: "ok" });
+    }
+  });
+
   it("fails a pinned manifest that cannot serve the build, for every native target", () => {
     // The packager reads the pin before the network for android too, so an empty pin must fail
     // there rather than leave `--target android` reporting a buildable project.

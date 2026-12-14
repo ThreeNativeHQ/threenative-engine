@@ -157,6 +157,51 @@ describe("asset library in a browser", () => {
     }
   }, 30_000);
 
+  it("lists only the game's own assets until the user shows the shared library", async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    try {
+      await page.route("**/api/catalog", async (route) => {
+        const response = await route.fetch();
+        const catalog = await response.json();
+        const shared = (source: string, name: string) => ({
+          id: name,
+          name,
+          kind: "model",
+          source,
+          styleTags: ["shared-style"],
+        });
+        await route.fulfill({
+          response,
+          json: {
+            ...catalog,
+            styles: { ...catalog.styles, "shared-style": "Shared style" },
+            elements: [
+              ...catalog.elements,
+              shared("cloudflare", "Cloud barrel"),
+              shared("vfx", "Healing Aura"),
+            ],
+          },
+        });
+      });
+      await page.goto(`${base}/__assets/`);
+      const assets = page.getByRole("navigation", { name: "Assets" });
+      const toggle = page.getByRole("checkbox", { name: /Show shared library \(2\)/u });
+      await toggle.waitFor();
+      expect(await assets.getByText(/Cloud barrel|Healing Aura/u).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Shared style", exact: true }).count()).toBe(0);
+      expect(await toggle.isChecked()).toBe(false);
+      await toggle.check();
+      // The reload lists the shared rows in their own folder, closed until the user opens it.
+      await assets.getByText("Cloud barrel", { exact: true }).waitFor({ state: "attached" });
+      expect(await assets.getByText("Healing Aura", { exact: true }).count()).toBe(1);
+      expect(await page.getByRole("checkbox", { name: /Show shared library/u }).isChecked()).toBe(
+        true,
+      );
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
   it("renders a labelled, non-blank turntable sheet and then sets the READY flag", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     await page.goto(`${base}/__assets/?sheet=turntable${MODEL}`);

@@ -223,13 +223,14 @@ constexpr const char* kAudioScript = R"JS((() => {
     analyser.minDecibels = -90;
     analyser.maxDecibels = -10;
     analyser.smoothingTimeConstant = 0.8;
-    const byteFreq = new Uint8Array(binCount);
+    const byteFreq = new Uint8Array(binCount + 1).fill(255);
     analyser.getByteFrequencyData(byteFreq);
-    const byteTime = new Uint8Array(analyser.fftSize);
+    const byteTime = new Uint8Array(analyser.fftSize + 1).fill(255);
     analyser.getByteTimeDomainData(byteTime);
-    // Silence, by the spec's conversions: every time-domain byte is 128, every frequency byte 0.
-    if (!byteTime.every((b) => b === 128) || !byteFreq.every((b) => b === 0))
-      throw new Error("analyser byte readers off spec: time " + byteTime.join(",") + " freq " + byteFreq.join(","));
+    if (binCount !== 32 || byteFreq[binCount] !== 255 || byteTime[64] !== 255 ||
+        byteFreq.subarray(0, binCount).some(v => v !== 0) || byteTime.subarray(0, 64).some(v => v !== 128)) {
+      throw new Error("silent analyser bytes or output bounds are incorrect");
+    }
     const floatFreq = new Float32Array(binCount);
     analyser.getFloatFrequencyData(floatFreq);
     const floatTime = new Float32Array(analyser.fftSize);

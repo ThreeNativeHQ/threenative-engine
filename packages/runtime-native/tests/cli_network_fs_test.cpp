@@ -166,7 +166,7 @@ void closeSocket(SocketHandle socketHandle) {
 
 class MockHttpServer {
 public:
-    MockHttpServer() {
+    explicit MockHttpServer(const std::string& body = "hello") {
 #ifdef _WIN32
         WSADATA winsockData{};
         if (WSAStartup(MAKEWORD(2, 2), &winsockData) != 0) return;
@@ -191,7 +191,9 @@ public:
         port_ = ntohs(addr.sin_port);
 
         running_ = true;
-        worker_ = std::thread([this]() {
+        const std::string response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Custom-Hdr: test-val\r\nContent-Length: " +
+            std::to_string(body.size()) + "\r\n\r\n" + body;
+        worker_ = std::thread([this, response]() {
             while (running_) {
                 fd_set fds;
                 FD_ZERO(&fds);
@@ -207,8 +209,12 @@ public:
                     if (clientFd != kInvalidSocket) {
                         char buf[1024];
                         recv(clientFd, buf, static_cast<int>(sizeof(buf)), 0);
-                        const char* resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Custom-Hdr: test-val\r\nContent-Length: 5\r\n\r\nhello";
-                        send(clientFd, resp, static_cast<int>(std::strlen(resp)), 0);
+                        size_t sent = 0;
+                        while (sent < response.size()) {
+                            const auto n = send(clientFd, response.data() + sent, static_cast<int>(response.size() - sent), 0);
+                            if (n <= 0) break;
+                            sent += static_cast<size_t>(n);
+                        }
                         closeSocket(clientFd);
                     }
                 }
@@ -886,6 +892,7 @@ bool testHttpSubsystem() {
     mystral::http::getHttpClient().get(serverUrl, opts);
 
     // Asynchronous HttpClient
+    bool streamsOk = true;
     auto& asyncClient = mystral::http::AsyncHttpClient::instance();
     asyncClient.init();
     if (asyncClient.isReady()) {
@@ -899,12 +906,39 @@ bool testHttpSubsystem() {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         asyncClient.processCompletedRequests();
+
+        using Event = mystral::http::HttpStreamEvent;
+        // Force curl to pause and resume. The last partial chunk must precede End.
+        const std::string expected = std::string(2 * asyncClient.kStreamChunkBytes, 'a') + "end";
+        MockHttpServer streamServer(expected);
+        const std::string url = "http://127.0.0.1:" + std::to_string(streamServer.port()) + "/stream";
+        std::vector<Event> events;
+        const auto record = [&](Event event) { events.push_back(std::move(event)); };
+        const auto cancelled = asyncClient.openStream("GET", "http://127.0.0.1:0/", {}, record, opts);
+        asyncClient.cancelStream(cancelled);
+        const auto id = asyncClient.openStream("POST", url, {1, 2}, record, opts);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (asyncClient.activeStreamCount() && std::chrono::steady_clock::now() < deadline) {
+            loop.runOnce();
+            asyncClient.pullStream(id, false);
+            asyncClient.processCompletedRequests();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::string body;
+        for (const auto& event : events) {
+            if (event.kind == Event::Kind::Data) body.append(event.data.begin(), event.data.end());
+        }
+        streamsOk = streamServer.valid() && asyncClient.activeStreamCount() == 0 && events.size() >= 4 &&
+            events.front().kind == Event::Kind::Head && events.front().head.ok &&
+            events.front().head.headers["x-custom-hdr"] == "test-val" && body == expected &&
+            events.back().kind == Event::Kind::End && events.back().error.empty();
+        if (!streamsOk) std::cerr << "loopback stream events did not match the fixture\n";
     }
     asyncClient.shutdown();
     mystral::http::getAsyncHttpClient();
     loop.shutdown();
 
-    return true;
+    return streamsOk;
 }
 
 // One streamed request, read to its end: what `fetch` hands `Response.body`.

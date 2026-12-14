@@ -214,6 +214,10 @@ int main() {
     expect(mystral::vfs::getEmbeddedEntryPath() == "src/game.js", "getEmbeddedEntryPath via env");
     std::vector<uint8_t> outBytes;
     expect(mystral::vfs::readEmbeddedFile("assets/ship.glb", outBytes), "readEmbeddedFile via env");
+    expect(mystral::vfs::readEmbeddedFileRange("assets/ship.glb", 12, 100, outBytes) &&
+           std::string(outBytes.begin(), outBytes.end()) == "bytes", "range stops before the next asset");
+    expect(mystral::vfs::readEmbeddedFileRange("assets/ship.glb", 100, 2, outBytes) &&
+           outBytes.empty(), "past-end range returns no bytes");
 #ifndef _WIN32
     unsetenv("MYSTRAL_BUNDLE");
 #else

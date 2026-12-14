@@ -26,6 +26,22 @@ function searchResults(
 }
 
 describe("threenative-engine-mcp", () => {
+  it.each(["lossless web GLB compression", "compress a model without quantization"])(
+    "finds the exact web cook for %s",
+    (query) => {
+      expect(searchResults(query)[0]?.symbol).toBe("losslessWebModelPass");
+    },
+  );
+
+  it("explains zero-byte prefetch and one-time geometry copies", () => {
+    const loader = searchResults("prefetch settled with zero bytes")[0];
+    expect(loader?.symbol).toBe("createAssetLoader");
+    expect(loader?.constraints.join(" ")).toContain("settledBytes");
+    expect(
+      searchResults("copy model geometry before a streamed LOD swap")[0]?.overrides?.join(" "),
+    ).toContain("whole: true");
+  });
+
   it.each(november25CapabilityTraces)(
     "Nov 25 trace: $id",
     ({ situation, scope, expected, excluded }) => {
