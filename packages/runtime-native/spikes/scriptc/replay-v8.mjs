@@ -114,6 +114,7 @@ export async function replayV8({
   if ((!capture && existsSync(cwd)) || existsSync(artifacts))
     throw new Error(`TN_REPLAY_V8_EXPECT_EMPTY ${root}`);
   mkdirSync(root, { recursive: true });
+  const { width, height } = plan.scenario.viewport;
   const launch = replayLaunchEnv({ env, player, viewport: plan.scenario.viewport });
   launch.TN_PLAYTEST_CLOCK = undefined;
   const sha256 = digest(launch.THREENATIVE_ENGINE_PLAYER);

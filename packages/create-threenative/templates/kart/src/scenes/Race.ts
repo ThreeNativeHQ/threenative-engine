@@ -26,6 +26,7 @@ import { TouchControls } from "../render/touch-controls.js";
 import type { GameState, IMapDot, IResult } from "../state.js";
 import { type ICourse, buildCourse } from "../track/Course.js";
 import { RACE, Racer, rank } from "../track/Race.js";
+import { frameSteps } from "./frame-steps.js";
 
 export type GameCtx = ICtx<GameState>;
 
@@ -508,18 +509,10 @@ export class Race extends Scene<GameState> {
       if (entrant.player) toast(kind === "burr" ? "SPUN OUT!" : "ACORN HIT!", 1.2);
     };
 
-    return (frameCtx, rawDt) => {
-      loading.update();
-      if (frameCtx.input.justPressed("restart")) {
-        frameCtx.state.set(Race.initialState);
-        frameCtx.state.flush();
-        void frameCtx.goto("race");
-        return;
-      }
-      const dt = Math.min(rawDt, 1 / 30);
+    let touch: ReturnType<NonNullable<typeof touchControls>["update"]> | undefined;
+    const step = (frameCtx: ICtx<GameState>, dt: number, first: boolean): void => {
       elapsed += dt;
       const input = frameCtx.input;
-      const touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
 
       // ---- The countdown ------------------------------------------------------------------
       const racing = elapsed >= GO_AT;
@@ -562,13 +555,13 @@ export class Race extends Scene<GameState> {
               : -1;
 
       // ---- The player's hands -------------------------------------------------------------
-      if (input.justPressed("autopilot")) autopilot = !autopilot;
+      if (first && input.justPressed("autopilot")) autopilot = !autopilot;
       const steer = input.vector("move").x + (touch?.move.x ?? 0);
       playerInput.throttle = throttleHeld;
       playerInput.brake = input.pressed("brake") || (touch !== undefined && touch.move.y < -0.5);
       playerInput.steer = Math.max(-1, Math.min(1, steer));
       playerInput.drift = input.pressed("drift") || touch?.driftHeld === true;
-      playerInput.item = input.justPressed("item") || touch?.itemPressed === true;
+      playerInput.item = first && (input.justPressed("item") || touch?.itemPressed === true);
 
       // ---- Drive every kart --------------------------------------------------------------
       const leader = player.racer.progress;
@@ -837,6 +830,21 @@ export class Race extends Scene<GameState> {
       statePatch.time = player.racer.finished ? player.racer.finishTime : raceTime;
       statePatch.wrongWay = player.racer.wrongWay;
       frameCtx.state.set(statePatch);
+    };
+
+    return (frameCtx, rawDt) => {
+      loading.update();
+      if (frameCtx.input.justPressed("restart")) {
+        frameCtx.state.set(Race.initialState);
+        frameCtx.state.flush();
+        void frameCtx.goto("race");
+        return;
+      }
+      touch = touchControls?.update(frameCtx.input.raw.pointers, frameCtx.viewport.size);
+      // A long frame runs as steps of at most 1/30 s, so the race keeps real time below 30 FPS
+      // instead of slowing down with the frame rate. Input edges belong to the frame's first step.
+      const steps = frameSteps(rawDt);
+      for (let i = 0; i < steps; i += 1) step(frameCtx, rawDt / steps, i === 0);
     };
   }
 
