@@ -1038,7 +1038,9 @@ function devShellCheck(snapshot: IProjectSnapshot): IDoctorCheck {
     'Put threenative() first in vite.config plugins: import { threenative } from "create-threenative".';
   if (file === undefined)
     return { detail: "no vite.config, so pnpm dev shows no DEV pill", fix, name, status: "warn" };
-  if (/\b(threenative|createAssetLibraryPlugin)\(/u.test(snapshot.readText(file) ?? ""))
+  // Comments do not count: the kits' own comment names `threenative()`.
+  const code = (snapshot.readText(file) ?? "").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "");
+  if (/\b(threenative|createAssetLibraryPlugin)\(/u.test(code))
     return { detail: `${file} mounts the DEV pill and Dev Dashboard`, name, status: "ok" };
   return {
     detail: `${file} has no threenative() plugin, so pnpm dev shows no DEV pill`,
