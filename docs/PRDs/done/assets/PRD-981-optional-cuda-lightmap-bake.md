@@ -4,11 +4,11 @@ prd_contract: v1
 
 # PRD-981 — Bake static lightmaps on an NVIDIA GPU when the build machine has one
 
-**Status:** IN REVIEW (2026-12-13)
+**Status:** DONE (2026-12-13)
 **Priority:** P2 — The CPU bake took 31.5 s of an 80 s cook for a 65k-triangle room at a 3692x4296 atlas. Large static levels pay that on every rebake.
 **Complexity:** 5 (MEDIUM): 1–5 implementation files (+1), a new native child process and toolchain boundary (+2), a GPU kernel that must match the CPU reference (+2). Risk override none.
 **Owner:** João
-**Depends on:** [PRD-256](../done/PRD-256-static-light-is-a-standard-baked-asset.md), the CPU bake this PRD accelerates.
+**Depends on:** [PRD-256](../PRD-256-static-light-is-a-standard-baked-asset.md), the CPU bake this PRD accelerates.
 
 ## Context
 
@@ -63,9 +63,9 @@ flowchart LR
 
 #### Phase 1: CUDA backend behind the existing bake
 
-- [x] [local, implementing agent] The kernel compiles with the machine's nvcc and runs on the GPU from the asset pass. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 9/9 pass on an RTX 2080 (sm_75), driver 620.73.04, CUDA 13.5. The cold compile takes 2.7 s and later bakes reuse the cached binary. Red on 25f370d722: 4/9 fail, because the bake has no backend parameter and the pass ignores `backend`.
-- [x] [local, implementing agent] CUDA output is byte-identical to the CPU. proof: the same spec covers open and occluded texels, dilated borders, and a chart that crosses the atlas edge. The room fixture adds a sun, a ranged point light, a coned spot light, a mirrored non-uniform transform and xatlas seams through `createLightmapPass`. Result 2026-12-13: the pixels, the valid/occluded/dilated counts, the cooked GLB and the KTX2 are all equal. The metadata differs only by `backend: "cuda"`.
-- [x] [local, implementing agent] An explicit CUDA request fails closed with the reason. proof: the same spec. Result 2026-12-13: these cases all reject with a named `TN_ASSETS_LIGHTMAP_CUDA_*` error and no texels: no nvcc (`UNAVAILABLE ... no nvcc was found`), a hidden GPU (`CUDA_VISIBLE_DEVICES=""`, `UNAVAILABLE ... no CUDA-capable device`), a truncated request (`FAILED: the request ended early`) and a run past its deadline (`TIMEOUT`). Relative PATH entries are ignored.
+- [x] [local, implementing agent] The kernel compiles with the machine's nvcc and runs on the GPU from the asset pass. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 11/11 pass on an RTX 2080 (sm_75), driver 620.73.04, CUDA 13.5. The cold compile takes 2.7 s and later bakes reuse the cached binary. Red on 25f370d722: 4/9 fail, because the bake has no backend parameter and the pass ignores `backend`.
+- [x] [local, implementing agent] CUDA output is byte-identical to the CPU. proof: the same spec covers open and occluded texels, dilated borders, and a chart that crosses the atlas edge. Two charts that overlap in UV are baked in both node orders: the CPU answers differ, and CUDA matches each order. A first-writer mutation of the kernel turns only this case red. The room fixture adds a sun, a ranged point light, a coned spot light, a mirrored non-uniform transform and xatlas seams through `createLightmapPass`. Result 2026-12-13: the pixels, the valid/occluded/dilated counts, the cooked GLB and the KTX2 are all equal. The metadata differs only by `backend: "cuda"`.
+- [x] [local, implementing agent] An explicit CUDA request fails closed with the reason. proof: the same spec. Result 2026-12-13: these cases all reject with a named `TN_ASSETS_LIGHTMAP_CUDA_*` error and no texels: no nvcc (`UNAVAILABLE ... no nvcc was found`), a hidden GPU (`CUDA_VISIBLE_DEVICES=""`, `UNAVAILABLE ... no CUDA-capable device`), a truncated request (`FAILED: the request ended early`) and a run past its deadline (`TIMEOUT`). Relative PATH entries are ignored. A cached kernel whose folder others can write is refused.
 - [x] [local, implementing agent] The default CPU bake is unchanged. proof: SHA-256 of the 512 room pass output on 25f370d722 against this branch, plus the cacheKey assertion in `lightmap-pass.spec.ts`. Result 2026-12-13: GLB `7fa5fabde67b7806`, KTX2 `f23c9f9aa0f3efc3` and the metadata JSON are identical. `backend: "cpu"` keeps the old cache key, so existing cook-cache entries stay valid.
 
 #### Phase 2: Config, discovery and docs
@@ -75,20 +75,20 @@ flowchart LR
 
 #### Phase 3: Measure it
 
-- [x] [local, implementing agent] CPU and CUDA bake times on matched room fixtures. proof: `pnpm exec tsx scripts/bench-lightmap-backends.ts --reps 3`, run under the shared GPU slot. Result 2026-12-13, median of 3 in A B B A order after one warm-up per arm, with the same atlas, padding and lights (3), and 0 differing bytes at every size:
+- [x] [local, implementing agent] CPU and CUDA bake times on matched room fixtures. proof: `pnpm exec tsx scripts/bench-lightmap-backends.ts --reps 3`, run under the shared GPU slot. Result 2026-12-13 on the final code (after review fixes), median of 3 in A B B A order after one warm-up per arm, with the same atlas, padding and lights (3), and 0 differing bytes at every size:
 
 | Atlas | Triangles | CPU bake | CUDA bake (spawn + transfer + dilate) | CUDA device span | Speedup | Device alloc | Full pass CPU → CUDA |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 544x540 | 2,184 | 586 ms | 393 ms | 193 ms | 1.49x | 5 MiB | 2.3 s → 1.8 s |
-| 1036x1036 | 7,824 | 2,373 ms | 591 ms | 241 ms | 4.01x | 17 MiB | 5.7 s → 3.7 s |
-| 2056x2072 | 29,568 | 8,515 ms | 662 ms | 272 ms | 12.87x | 68 MiB | 25.6 s → 17.1 s |
-| 3692x4296 | 65,264 | 31,511 ms | 2,245 ms | 1,023 ms | 14.04x | 249 MiB | 79.9 s → 48.1 s |
+| 544x540 | 2,184 | 473 ms | 273 ms | 130 ms | 1.73x | 5 MiB | 1.8 s → 1.4 s |
+| 1036x1036 | 7,824 | 1,992 ms | 415 ms | 197 ms | 4.79x | 17 MiB | 4.8 s → 3.4 s |
+| 2056x2072 | 29,568 | 8,038 ms | 904 ms | 282 ms | 8.89x | 68 MiB | 18.2 s → 11.4 s |
+| 3692x4296 | 65,264 | 29,272 ms | 1,930 ms | 796 ms | 15.17x | 249 MiB | 71.8 s → 39.0 s |
 
-Hardware: NVIDIA GeForce RTX 2080 8 GiB (driver 620.73.04, CUDA 13.5, sm_75), Linux 7.3.6, Node 20.19.6. The host load average was 29 at the start and 13 at the end because other lanes shared the CPU, so the CPU times may be inflated. The device span covers the BVH build, upload, kernels and download, but not the process or CUDA context start. The allocation excludes the CUDA context. The full-pass rows include xatlas and KTX2 encoding. Those steps do not change, so the pass gains less than the bake. This is cook time only. Runtime FPS does not change.
+Hardware: NVIDIA GeForce RTX 2080 8 GiB (driver 620.73.04, CUDA 13.5, sm_75), Linux 7.3.6, Node 20.19.6. The host load average was 12 at the start and 11 at the end because other lanes shared the CPU. An earlier run on the first commit, at load average 29, gave 1.49x, 4.01x, 12.87x and 14.04x, also with 0 differing bytes. The cold nvcc compile took 1.7 s and 2.7 s in the two runs. The device span covers the BVH build, upload, kernels and download, but not the process or CUDA context start. The allocation excludes the CUDA context. The full-pass rows include xatlas and KTX2 encoding. Those steps do not change, so the pass gains less than the bake. This is cook time only. Runtime FPS does not change.
 
 ## Acceptance Criteria
 
-- [x] AC-1 [local, implementing agent] — An explicit CUDA bake produces the same portable GLB and KTX2 as the CPU, or fails with a named reason. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 9/9 pass, byte-equal outputs, four fail-closed cases.
+- [x] AC-1 [local, implementing agent] — An explicit CUDA bake produces the same portable GLB and KTX2 as the CPU, or fails with a named reason. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 11/11 pass, byte-equal outputs, five fail-closed cases.
 - [x] AC-2 [local, implementing agent] — A project that does not set `backend` cooks the same bytes as before and needs no CUDA. proof: the hash comparison and cacheKey test in Phase 1. On a machine with no nvcc the GPU suite is skipped and the toolkit guards still run. `TN_REQUIRE_CUDA=1` turns that skip into a failure. Result 2026-12-13: identical hashes.
 
 ## Decisions

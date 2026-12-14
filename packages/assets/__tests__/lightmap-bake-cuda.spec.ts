@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Document } from "@gltf-transform/core";
@@ -120,6 +120,49 @@ function blockerScene(receiverUv: readonly number[]): Document {
   return document;
 }
 
+/**
+ * Two quads at different heights share one UV square, so every texel is written twice and the
+ * later node must win. A ranged point light and a spot cone make the two writes differ.
+ */
+function overlapScene(lowerFirst: boolean): Document {
+  const document = new Document();
+  const scene = document.createScene("scene");
+  const full = [0, 0, 1, 0, 1, 1, 0, 1];
+  const lower = document
+    .createNode("lower")
+    .setMesh(quad(document, "lower", [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], full));
+  const upper = document
+    .createNode("upper")
+    .setMesh(quad(document, "upper", [-1, -1, 0.6, 1, -1, 0.6, 1, 1, 0.9, -1, 1, 0.9], full));
+  for (const node of lowerFirst ? [lower, upper] : [upper, lower]) scene.addChild(node);
+  const lights = document.createExtension(KHRLightsPunctual);
+  scene.addChild(
+    document
+      .createNode("lamp")
+      .setTranslation([0.4, -0.3, 1.6])
+      .setExtension(
+        "KHR_lights_punctual",
+        lights.createLight("lamp").setType("point").setIntensity(1.5).setRange(4),
+      ),
+  );
+  scene.addChild(
+    document
+      .createNode("spot")
+      .setTranslation([-0.5, 0.5, 2.5])
+      .setExtension(
+        "KHR_lights_punctual",
+        lights
+          .createLight("spot")
+          .setType("spot")
+          .setColor([0.3, 0.5, 1])
+          .setIntensity(4)
+          .setInnerConeAngle(0.2)
+          .setOuterConeAngle(0.5),
+      ),
+  );
+  return document;
+}
+
 describe("CUDA lightmap backend: toolkit and protocol guards", () => {
   it("finds no nvcc when no root, PATH entry or fallback holds one", async () => {
     const env = { PATH: "/nonexistent-tn-cuda" };
@@ -180,6 +223,22 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
     ]);
   });
 
+  it("keeps the CPU's last writer where charts overlap", async () => {
+    const lowerFirst = await bakeStaticLightmap(overlapScene(true), 24, 24, 0);
+    const upperFirst = await bakeStaticLightmap(overlapScene(false), 24, 24, 0);
+    // The fixture only proves ordering if the order changes the CPU answer.
+    expect(Buffer.from(lowerFirst.pixels).equals(Buffer.from(upperFirst.pixels))).toBe(false);
+    for (const [order, cpu] of [
+      [true, lowerFirst],
+      [false, upperFirst],
+    ] as const) {
+      const cuda = await bakeStaticLightmap(overlapScene(order), 24, 24, 0, "cuda");
+      expect(Buffer.from(cuda.pixels).equals(Buffer.from(cpu.pixels))).toBe(true);
+      expect(cuda.occludedTexels).toBe(cpu.occludedTexels);
+    }
+    expect(lowerFirst.occludedTexels).toBeGreaterThan(0);
+  });
+
   it("cooks the same GLB and KTX2 through the asset pass as the CPU does", async () => {
     // Three light types (ranged point, coned spot, sun), a mirrored non-uniform transform and
     // xatlas chart seams with padding dilation: the shipped bytes must not depend on the backend.
@@ -208,6 +267,20 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
     await expect(rasterizeCuda([TRIANGLE], [SUN], 4, 4, { env })).rejects.toThrow(
       /TN_ASSETS_LIGHTMAP_CUDA_UNAVAILABLE: .*device/u,
     );
+  });
+
+  it("refuses a cached kernel whose folder others can write", async () => {
+    const binary = await cudaLightmapBinary();
+    const folder = path.dirname(binary);
+    chmodSync(folder, 0o777);
+    try {
+      await expect(cudaLightmapBinary()).rejects.toThrow(
+        /TN_ASSETS_LIGHTMAP_CUDA_UNAVAILABLE: .*writable by others/u,
+      );
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    await expect(cudaLightmapBinary()).resolves.toBe(binary);
   });
 
   it("rejects a truncated request and stops a bake past its timeout", async () => {

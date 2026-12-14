@@ -12,6 +12,7 @@ export const LIGHTMAP_CUDA_SOURCE = String.raw`
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 namespace {
@@ -84,6 +85,11 @@ __device__ inline Box texelBox(const double* x, const double* y, int width, int 
   // The JavaScript clamps one side only; the second clamp keeps the int cast defined for a
   // triangle far outside the atlas, whose loop is empty either way.
   Box box;
+  for (int i = 0; i < 3; ++i)
+    if (x[i] != x[i] || y[i] != y[i]) {  // Math.min/max propagate NaN: the CPU loop never runs
+      box.minX = 0; box.maxX = -1; box.minY = 0; box.maxY = -1;
+      return box;
+    }
   box.minX = (int)fmin((double)width, fmax(0.0, floor(fmin(fmin(x[0], x[1]), x[2]))));
   box.maxX = (int)fmax(-1.0, fmin((double)(width - 1), ceil(fmax(fmax(x[0], x[1]), x[2]))));
   box.minY = (int)fmin((double)height, fmax(0.0, floor(fmin(fmin(y[0], y[1]), y[2]))));
@@ -155,6 +161,9 @@ __device__ bool hitsTriangle(const double* o, const double* d, const float* tri,
 // Conservative slab test: a padded box can only visit more nodes, never miss a triangle the exact
 // triangle test above would accept.
 __device__ bool hitsBox(const Node& node, const double* o, const double* d, double farT) {
+  // three-mesh-bvh's slab test ends in a NaN comparison for a NaN ray, so it never hits.
+  if (d[0] != d[0] || d[1] != d[1] || d[2] != d[2] || o[0] != o[0] || o[1] != o[1] || o[2] != o[2])
+    return false;
   double tmin = 0.0, tmax = farT;
   for (int axis = 0; axis < 3; ++axis) {
     double lo = (double)node.lo[axis], hi = (double)node.hi[axis];
@@ -223,7 +232,7 @@ __device__ bool shade(const double* position, const double* normal, const Light*
       double offset[3];
       for (int k = 0; k < 3; ++k) offset[k] = light.position[k] - position[k];
       double distance = sqrt(dot3(offset, offset));
-      if (distance == 0.0 || (light.range >= 0.0 && distance > light.range)) continue;
+      if (distance == 0.0 || (light.range == light.range && distance > light.range)) continue;
       strength = light.intensity / fmax(distance * distance, 1e-6);
       if (light.type == 2u) {
         double fromLight[3] = {offset[0], offset[1], offset[2]};
@@ -240,7 +249,9 @@ __device__ bool shade(const double* position, const double* normal, const Light*
       for (int k = 0; k < 3; ++k) direction[k] = offset[k] * inverse;
       maximum = distance - 1e-5;
     }
-    double lambert = fmax(0.0, dot3(normal, direction));
+    double cosine = dot3(normal, direction);
+    // Math.max(0, NaN) is NaN: the CPU still casts the ray and the NaN then poisons the texel.
+    double lambert = cosine != cosine ? cosine : fmax(0.0, cosine);
     if (lambert == 0.0) continue;
     if (occluded(nodes, triangles, origin, direction, 1e-6, maximum)) {
       anyOccluded = true;
@@ -381,8 +392,14 @@ int main() {
     fail(2, "FAILED", "atlas size is outside 1..32768 per edge or 2^28 texels");
   if (triCount == 0 || triCount > kMaxTriangles) fail(2, "FAILED", "triangle count is outside 1..2^26");
   if (lightCount == 0 || lightCount > kMaxLights) fail(2, "FAILED", "light count is outside 1..4096");
-  std::vector<Tri> tris(triCount);
-  std::vector<Light> lights(lightCount);
+  std::vector<Tri> tris;
+  std::vector<Light> lights;
+  try {
+    tris.resize(triCount);
+    lights.resize(lightCount);
+  } catch (const std::bad_alloc&) {
+    fail(4, "OUT_OF_MEMORY", "host memory for the request");
+  }
   readExact(tris.data(), tris.size() * sizeof(Tri));
   readExact(lights.data(), lights.size() * sizeof(Light));
   if (std::fgetc(stdin) != EOF) fail(2, "FAILED", "the request has trailing bytes");
@@ -427,8 +444,6 @@ int main() {
     }
   }
 
-  size_t freeBytes = 0, totalBytes = 0;
-  check(cudaMemGetInfo(&freeBytes, &totalBytes), "cudaMemGetInfo");
   uint64_t texels = (uint64_t)width * height;
   uint64_t deviceBytes = 0;
   Tri* dTris = upload(tris.data(), tris.size(), deviceBytes);
@@ -449,6 +464,8 @@ int main() {
   for (auto& value : offsets) { unsigned long long count = value; value = totalWrites; totalWrites += count; }
   if (totalWrites >= (1ull << 31)) fail(2, "FAILED", "the atlas needs more than 2^31 texel writes");
   uint64_t needed = totalWrites * sizeof(int2) + texels * (4 + 4 + 1) + 8;
+  size_t freeBytes = 0, totalBytes = 0;  // read after the scene uploads, so they are not counted twice
+  check(cudaMemGetInfo(&freeBytes, &totalBytes), "cudaMemGetInfo");
   if (needed + (64ull << 20) > freeBytes) {
     char detail[256];
     std::snprintf(detail, sizeof detail, "the bake needs %llu MiB and the device has %llu MiB free",

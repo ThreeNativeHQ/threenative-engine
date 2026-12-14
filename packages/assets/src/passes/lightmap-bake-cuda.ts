@@ -44,6 +44,8 @@ const OUTPUT_HEADER_BYTES = 4 + 4 + 8 + 8 + 8 + 256;
 // sm_75 (Turing) is the oldest architecture CUDA 13 still targets; the embedded PTX lets the
 // driver JIT the same kernel for any newer GPU.
 const NVCC_ARCH = ["-gencode", "arch=compute_75,code=[sm_75,compute_75]"];
+// -fmad=false is what keeps the kernel byte-identical to the CPU: every flag is in the cache hash.
+const NVCC_FLAGS = ["-O3", "-std=c++17", "-fmad=false", ...NVCC_ARCH];
 
 export interface ICudaLightmapRaster {
   readonly device: string;
@@ -58,6 +60,19 @@ export function cudaUnavailable(reason: string): Error {
   return new Error(
     `TN_ASSETS_LIGHTMAP_CUDA_UNAVAILABLE: lightmap backend "cuda" was requested but ${reason}. Remove assets.models.lightmap.backend (or set it to "cpu") to bake on the CPU.`,
   );
+}
+
+/**
+ * A cached kernel runs only when this user owns it and its folder and neither is group- or
+ * world-writable: the cache path is predictable, so a shared XDG_CACHE_HOME must not plant code.
+ */
+function ownedPrivately(file: string): boolean {
+  const uid = process.getuid?.();
+  if (uid === undefined) return true;
+  return [file, path.dirname(file)].every((entry) => {
+    const stats = statSync(entry);
+    return stats.uid === uid && (stats.mode & 0o022) === 0;
+  });
 }
 
 function isExecutable(file: string): boolean {
@@ -124,11 +139,10 @@ async function compileKernel(nvcc: string, binary: string): Promise<string> {
   const output = path.join(directory, `lightmap-bake-${unique}.tmp`);
   writeFileSync(source, LIGHTMAP_CUDA_SOURCE, { mode: 0o600 });
   try {
-    await execFileAsync(
-      nvcc,
-      ["-O3", "-std=c++17", "-fmad=false", ...NVCC_ARCH, "-o", output, source],
-      { maxBuffer: 4 * 1024 * 1024, timeout: COMPILE_TIMEOUT_MS },
-    );
+    await execFileAsync(nvcc, [...NVCC_FLAGS, "-o", output, source], {
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: COMPILE_TIMEOUT_MS,
+    });
     // A rename is atomic: a concurrent worker sees no binary or a whole one, never a partial file.
     renameSync(output, binary);
   } catch (error) {
@@ -154,11 +168,18 @@ export async function cudaLightmapBinary(
   const hash = createHash("sha256")
     .update(LIGHTMAP_CUDA_SOURCE)
     .update(await nvccVersion(nvcc))
-    .update(NVCC_ARCH.join(" "))
+    .update(NVCC_FLAGS.join(" "))
     .digest("hex")
     .slice(0, 24);
   const binary = path.join(cacheRoot(env), hash, "lightmap-bake");
-  if (isExecutable(binary)) return binary;
+  if (isExecutable(binary)) {
+    if (!ownedPrivately(binary)) {
+      throw cudaUnavailable(
+        `the cached kernel '${binary}' or its folder is not owned by this user or is writable by others`,
+      );
+    }
+    return binary;
+  }
   let pending = building.get(binary);
   if (pending === undefined) {
     pending = compileKernel(nvcc, binary).finally(() => building.delete(binary));
@@ -218,7 +239,7 @@ export function encodeCudaRequest(
       ...light.direction,
       ...light.position,
       light.intensity,
-      light.range ?? -1,
+      light.range ?? Number.NaN, // NaN: no range
       // The CPU baker evaluates these cosines in JavaScript; sending them keeps libm out of parity.
       Math.cos(light.outerConeAngle),
       Math.cos(light.innerConeAngle),
@@ -262,17 +283,28 @@ export function runCudaKernel(
   input: Buffer,
   timeoutMs: number,
   env: NodeJS.ProcessEnv = process.env,
+  maxBytes = Number.POSITIVE_INFINITY,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [], { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const chunks: Buffer[] = [];
     let stderr = "";
     let timedOut = false;
+    let received = 0;
+    let oversized = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stdout.on("data", (chunk: Buffer) => {
+      received += chunk.length;
+      if (received > maxBytes) {
+        oversized = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      chunks.push(chunk);
+    });
     child.stderr.on("data", (chunk: Buffer) => {
       if (stderr.length < STDERR_LIMIT) stderr += chunk.toString("utf8");
     });
@@ -293,16 +325,19 @@ export function runCudaKernel(
         );
         return;
       }
-      if (code !== 0) {
-        const reason = stderr.trim().slice(0, STDERR_LIMIT) || `exit ${String(code ?? signal)}`;
-        // The kernel names its own errors (TN_ASSETS_LIGHTMAP_CUDA_*); keep them as the message.
+      if (oversized) {
         reject(
           new Error(
-            reason.startsWith("TN_ASSETS_LIGHTMAP_CUDA_")
-              ? reason
-              : `TN_ASSETS_LIGHTMAP_CUDA_FAILED: ${reason}`,
+            `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel wrote more than ${String(maxBytes)} bytes.`,
           ),
         );
+        return;
+      }
+      if (code !== 0) {
+        const reason = stderr.trim().slice(0, STDERR_LIMIT) || `exit ${String(code ?? signal)}`;
+        // The kernel names its own errors (TN_ASSETS_LIGHTMAP_CUDA_*); keep its line as the message.
+        const named = /TN_ASSETS_LIGHTMAP_CUDA_[A-Z_]+: .*/u.exec(reason)?.[0];
+        reject(new Error(named ?? `TN_ASSETS_LIGHTMAP_CUDA_FAILED: ${reason}`));
         return;
       }
       resolve(Buffer.concat(chunks));
@@ -327,6 +362,7 @@ export async function rasterizeCuda(
     encodeCudaRequest(triangles, lights, width, height),
     options.timeoutMs ?? BAKE_TIMEOUT_MS,
     env,
+    OUTPUT_HEADER_BYTES + width * height * 5,
   );
   return decodeCudaResponse(output, width, height);
 }
