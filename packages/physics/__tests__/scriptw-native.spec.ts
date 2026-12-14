@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as RAPIER from "@dimforge/rapier3d-compat";
@@ -22,7 +22,13 @@ it.runIf(compiler)(
       pathToFileURL(join(compiler ?? "", "packages/compiler/dist/index.js")).href
     );
     const ffiProfilePath = join(out, "ffi.json");
-    writeFileSync(ffiProfilePath, JSON.stringify(buildPhysics(out)));
+    // The profile also lists the kit plugin's bindings; this game compiles only the simulation.
+    const profile = buildPhysics(out);
+    const source = readFileSync(physicsSource, "utf8");
+    profile.functions = profile.functions.filter(({ name }: { name: string }) =>
+      source.includes(`declare function ${name}(`),
+    );
+    writeFileSync(ffiProfilePath, JSON.stringify(profile));
     const game = join(out, "game.ts");
     writeFileSync(
       game,

@@ -3,10 +3,10 @@
 #include <filesystem>
 #include "mystral/platform/input.h"
 #include "mystral/platform/window.h"
+#include "mystral/console_markers.h"
 #ifdef TN_SCRIPTW_HUD
 #include "mystral/platform/ui_overlay.h"
 #include "mystral/canvas/canvas2d.h"
-#include "mystral/console_markers.h"
 #include <cerrno>
 #include <deque>
 extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
