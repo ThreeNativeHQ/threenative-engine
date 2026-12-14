@@ -151,7 +151,7 @@ public:
                 if (stream.headSent && stream.wanted && !stream.pending.empty()) {
                     const size_t take = stream.unbounded
                         ? stream.pending.size()
-                        : std::min(stream.pending.size(), chunkBytes_);
+                        : (std::min)(stream.pending.size(), chunkBytes_);
                     HttpStreamEvent data;
                     data.kind = HttpStreamEvent::Kind::Data;
                     data.data.assign(stream.pending.begin(), stream.pending.begin() + static_cast<ptrdiff_t>(take));

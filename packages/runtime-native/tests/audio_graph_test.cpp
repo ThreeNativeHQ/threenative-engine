@@ -651,7 +651,7 @@ int main() {
         std::vector<float> wave(2048, 0.0f);
         analyser->getFloatTimeDomainData(wave.data(), wave.size());
         float maxAbs = 0.0f;
-        for (float v : wave) maxAbs = std::max(maxAbs, std::abs(v));
+        for (float v : wave) maxAbs = (std::max)(maxAbs, std::abs(v));
         if (std::abs(maxAbs - 0.25f) > 0.02f) {
             std::cerr << "the analyser time-domain peak was " << maxAbs << ", expected 0.25\n";
             return 1;

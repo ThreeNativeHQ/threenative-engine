@@ -15,6 +15,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The character-asset archive extracts into a sibling scratch directory renamed into the cache and removed in finally.",
   ],
   [
+    "scripts/bench-lightmap-backends.ts",
+    "The lightmap benchmark compiles the CUDA kernel into one cold cache directory and removes it in finally.",
+  ],
+  [
     "packages/terrain/src/cook/cook.ts",
     "A cook bakes its Arbor tree GLBs into one scratch folder, which the cooked world copies and the cook removes in finally.",
   ],

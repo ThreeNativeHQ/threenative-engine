@@ -7,12 +7,39 @@
 
 #include <bit>
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <set>
 
 namespace tn::engine::shader {
 
 namespace {
+
+// WebKit's WGSL parser (Safari) refuses a module once its recursion passes 128 levels ("maximum parser
+// recursive depth reached"): each `name(` costs it two (argument list and operand), each `(` or `[` one.
+// A single-use value nested deeper than this is bound to a `let`, as a shared one is, so no statement
+// comes near the limit. Ordinary shaders stay well below it and keep their text, and so their pipeline key.
+constexpr int kInlineNesting = 32;
+
+// True once the nesting passes kInlineNesting. It stops there, so at most 32 brackets are open and one
+// bit each (call or not) fits a uint64_t: no allocation in the emitter's hottest path.
+bool tooDeep(std::string_view text) {
+    uint64_t calls = 0;
+    int depth = 0;
+    char previous = ' ';
+    for (const char c : text) {
+        if (c == '(' || c == '[') {
+            const bool call = c == '(' && (std::isalnum(static_cast<unsigned char>(previous)) || previous == '_' || previous == '>');
+            calls = calls << 1 | call;
+            if ((depth += 1 + call) > kInlineNesting) return true;
+        } else if ((c == ')' || c == ']') && depth > 0) {
+            depth -= 1 + static_cast<int>(calls & 1);
+            calls >>= 1;
+        }
+        if (c != ' ') previous = c;
+    }
+    return false;
+}
 // r185 WGSLNodeBuilder.js inverse helpers, unchanged.
 TN_WGSL_STRIPPED(kMathInverseWGSL, R"WGSL(
 fn tsl_inverse_mat2( m : mat2x2<f32> ) -> mat2x2<f32> {
@@ -178,7 +205,7 @@ std::string WgslEmitter::expr(ExprId id) const {
         case Op::LoadVar: case Op::LoadStorage: case Op::AtomicAdd: return text;  // already a name
         default: break;
     }
-    if (uses_[id] < 2 || out_ == nullptr) return text;
+    if ((uses_[id] < 2 && !tooDeep(text)) || out_ == nullptr) return text;
     *out_ += std::string(static_cast<size_t>(depth_) * 2, ' ') + "let e" + std::to_string(id) + " = " + text + ";\n";
     bound_[id] = true;
     boundStack_.push_back(id);

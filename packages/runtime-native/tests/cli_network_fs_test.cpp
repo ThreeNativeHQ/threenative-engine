@@ -27,7 +27,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#include <algorithm>
 #include <chrono>
+#include <csignal>
+#include <functional>
 #include <cstring>
 #include <atomic>
 #include <cstdlib>
@@ -239,6 +242,84 @@ private:
 #ifdef _WIN32
     bool winsockReady_ = false;
 #endif
+};
+
+// PRD-979's streamed fetch over the loopback: one thread per connection, so a paused (unread)
+// transfer blocks only its own send. GET /big answers kStreamBodyBytes of a known pattern; GET
+// /redirect answers 302 to /big.
+constexpr size_t kStreamBodyBytes = 3 * 64 * 1024 + 1234;
+
+uint8_t streamByte(size_t index) { return static_cast<uint8_t>((index * 31 + 7) & 0xff); }
+
+class StreamHttpServer {
+public:
+    StreamHttpServer() {
+        serverFd_ = socket(AF_INET, SOCK_STREAM, 0);
+        if (serverFd_ == kInvalidSocket) return;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(serverFd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) return;
+        if (listen(serverFd_, 10) < 0) return;
+        SocketLength len = sizeof(addr);
+        getsockname(serverFd_, reinterpret_cast<sockaddr*>(&addr), &len);
+        port_ = ntohs(addr.sin_port);
+        running_ = true;
+        acceptor_ = std::thread([this]() {
+            while (running_) {
+                fd_set fds;
+                FD_ZERO(&fds);
+                FD_SET(serverFd_, &fds);
+                timeval tv{ 0, 50000 };
+                if (select(static_cast<int>(serverFd_) + 1, &fds, nullptr, nullptr, &tv) <= 0) continue;
+                SocketHandle clientFd = accept(serverFd_, nullptr, nullptr);
+                if (clientFd != kInvalidSocket) connections_.emplace_back([clientFd]() { serve(clientFd); });
+            }
+        });
+    }
+
+    ~StreamHttpServer() {
+        running_ = false;
+        if (acceptor_.joinable()) acceptor_.join();
+        for (auto& connection : connections_) connection.join();
+        if (serverFd_ != kInvalidSocket) closeSocket(serverFd_);
+    }
+
+    int port() const { return port_; }
+
+private:
+    static void sendAll(SocketHandle fd, const char* data, size_t size) {
+        while (size > 0) {
+            const auto sent = send(fd, data, static_cast<int>(size), 0);
+            if (sent <= 0) return;  // the client cancelled and closed
+            data += sent;
+            size -= static_cast<size_t>(sent);
+        }
+    }
+
+    static void serve(SocketHandle fd) {
+        char request[1024] = {};
+        recv(fd, request, static_cast<int>(sizeof(request) - 1), 0);
+        if (std::strncmp(request, "GET /redirect", 13) == 0) {
+            const char* moved = "HTTP/1.1 302 Found\r\nLocation: /big\r\nContent-Length: 0\r\n\r\n";
+            sendAll(fd, moved, std::strlen(moved));
+        } else {
+            const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                     "X-Stream-Case: Kept\r\nContent-Length: " +
+                                     std::to_string(kStreamBodyBytes) + "\r\n\r\n";
+            sendAll(fd, head.data(), head.size());
+            std::vector<char> body(kStreamBodyBytes);
+            for (size_t i = 0; i < body.size(); ++i) body[i] = static_cast<char>(streamByte(i));
+            sendAll(fd, body.data(), body.size());
+        }
+        closeSocket(fd);
+    }
+
+    SocketHandle serverFd_ = kInvalidSocket;
+    int port_ = 0;
+    std::atomic<bool> running_{ false };
+    std::thread acceptor_;
+    std::vector<std::thread> connections_;
 };
 
 void exerciseCliHelpers() {
@@ -860,6 +941,153 @@ bool testHttpSubsystem() {
     return streamsOk;
 }
 
+// One streamed request, read to its end: what `fetch` hands `Response.body`.
+struct StreamRead {
+    int heads = 0, dataEvents = 0, ends = 0, status = 0;
+    size_t largestChunk = 0;
+    std::string url, error, caseHeader;
+    std::vector<uint8_t> bytes;
+};
+
+bool pumpUntil(const std::function<bool()>& done) {
+    auto& loop = mystral::async::EventLoop::instance();
+    auto& client = mystral::http::AsyncHttpClient::instance();
+    for (int i = 0; i < 2500 && !done(); ++i) {
+        loop.runOnce();
+        client.processCompletedRequests();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return done();
+}
+
+bool streamedBodyIsExact(const StreamRead& read, const char* name) {
+    bool ok = read.heads == 1 && read.ends == 1 && read.error.empty() && read.status == 200 &&
+              read.caseHeader == "Kept" && read.bytes.size() == kStreamBodyBytes;
+    for (size_t i = 0; ok && i < read.bytes.size(); ++i) ok = read.bytes[i] == streamByte(i);
+    if (!ok)
+        std::cerr << name << ": heads " << read.heads << " ends " << read.ends << " status " << read.status
+                  << " error '" << read.error << "' bytes " << read.bytes.size() << "\n";
+    return ok;
+}
+
+bool testHttpStreams() {
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);  // a cancelled transfer closes while the server still sends
+#endif
+    auto& loop = mystral::async::EventLoop::instance();
+    loop.init();
+    auto& client = mystral::http::AsyncHttpClient::instance();
+    client.init();
+    StreamHttpServer server;
+    if (server.port() == 0 || !client.isReady()) {
+        std::cerr << "could not start the streaming fixture\n";
+        return false;
+    }
+    const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+    using mystral::http::AsyncHttpClient;
+    using mystral::http::HttpStreamEvent;
+    bool ok = true;
+
+    // Pulled one chunk at a time: the transfer pauses at one chunk, so the body arrives in several
+    // Data events and the bytes survive in order. A pulled event is at most one chunk; the rest a
+    // finished transfer hands over is at most one chunk plus one curl write (CURL_MAX_WRITE_SIZE).
+    const auto read = [&](const std::string& path, bool unbounded, StreamRead& out) {
+        uint32_t id = 0;
+        id = client.openStream("GET", base + path, {}, [&out, &client, &id, unbounded](HttpStreamEvent event) {
+            if (event.kind == HttpStreamEvent::Kind::Head) {
+                out.heads++;
+                out.status = event.head.status;
+                out.url = event.head.url;
+                const auto header = event.head.headers.find("x-stream-case");
+                if (header != event.head.headers.end()) out.caseHeader = header->second;
+            } else if (event.kind == HttpStreamEvent::Kind::Data) {
+                out.dataEvents++;
+                out.largestChunk = (std::max)(out.largestChunk, event.data.size());
+                out.bytes.insert(out.bytes.end(), event.data.begin(), event.data.end());
+                client.pullStream(id, unbounded);
+            } else {
+                out.ends++;
+                out.error = event.error;
+            }
+        });
+        client.pullStream(id, unbounded);
+        return pumpUntil([&out]() { return out.ends > 0; });
+    };
+
+    StreamRead chunked;
+    ok = read("/big", false, chunked) && streamedBodyIsExact(chunked, "chunked stream") && ok;
+    if (chunked.dataEvents < 3 || chunked.largestChunk > AsyncHttpClient::kStreamChunkBytes + 16 * 1024) {
+        std::cerr << "chunked stream was not paced: " << chunked.dataEvents << " events, largest "
+                  << chunked.largestChunk << " bytes\n";
+        ok = false;
+    }
+
+    StreamRead whole;
+    ok = read("/big", true, whole) && streamedBodyIsExact(whole, "unbounded stream") && ok;
+
+    // A redirect's own headers are dropped; the head is the final response's.
+    StreamRead moved;
+    ok = read("/redirect", true, moved) && streamedBodyIsExact(moved, "redirected stream") && ok;
+    if (moved.url.size() < 4 || moved.url.compare(moved.url.size() - 4, 4, "/big") != 0) {
+        std::cerr << "redirected stream reported url '" << moved.url << "'\n";
+        ok = false;
+    }
+
+    // Cancelled after its first chunk: no further event, and the stream is released.
+    int afterCancel = 0;
+    bool cancelled = false;
+    uint32_t cancelId = 0;
+    cancelId = client.openStream("GET", base + "/big", {}, [&](HttpStreamEvent event) {
+        if (cancelled) {
+            afterCancel++;
+            return;
+        }
+        if (event.kind == HttpStreamEvent::Kind::Data) {
+            cancelled = true;
+            client.cancelStream(cancelId);
+        } else {
+            client.pullStream(cancelId, false);
+        }
+    });
+    client.pullStream(cancelId, false);
+    if (!pumpUntil([&]() { return cancelled && client.activeStreamCount() == 0; }) || afterCancel != 0) {
+        std::cerr << "cancelled stream: cancelled " << cancelled << " active " << client.activeStreamCount()
+                  << " events after cancel " << afterCancel << "\n";
+        ok = false;
+    }
+    client.cancelStream(cancelId);  // safe on an ended id
+    client.cancelStream(987654);    // and on an unknown one
+
+    // Nothing listens: only End, carrying the transfer error.
+    StreamRead refused;
+    const SocketHandle probe = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    SocketLength len = sizeof(addr);
+    getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len);
+    closeSocket(probe);
+    const std::string closedPath = ":" + std::to_string(ntohs(addr.sin_port)) + "/gone";
+    uint32_t refusedId = client.openStream("GET", "http://127.0.0.1" + closedPath, {}, [&](HttpStreamEvent event) {
+        if (event.kind == HttpStreamEvent::Kind::Head) refused.heads++;
+        if (event.kind == HttpStreamEvent::Kind::End) {
+            refused.ends++;
+            refused.error = event.error;
+        }
+    });
+    client.pullStream(refusedId, false);
+    if (!pumpUntil([&]() { return refused.ends > 0; }) || refused.heads != 0 || refused.error.empty()) {
+        std::cerr << "refused stream: heads " << refused.heads << " ends " << refused.ends << " error '"
+                  << refused.error << "'\n";
+        ok = false;
+    }
+
+    client.shutdown();
+    loop.shutdown();
+    return ok;
+}
+
 bool testFsSubsystem(const fs::path& tempDir) {
     fs::path testFile = tempDir / "async_test.txt";
     {
@@ -1304,6 +1532,10 @@ int main() {
     }
     if (!testHttpSubsystem()) {
         std::cerr << "testHttpSubsystem failed\n";
+        ok = false;
+    }
+    if (!testHttpStreams()) {
+        std::cerr << "testHttpStreams failed\n";
         ok = false;
     }
     if (!testFsSubsystem(tempDir)) {

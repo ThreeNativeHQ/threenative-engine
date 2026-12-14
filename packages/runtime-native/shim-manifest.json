@@ -83,6 +83,10 @@
       "evidence": "packages/runtime-native/src/runtime-scripts/event-constructors-setup.js"
     },
     {
+      "name": "ProgressEvent",
+      "evidence": "packages/runtime-native/src/runtime-scripts/event-constructors-setup.js"
+    },
+    {
       "name": "ReadableStream",
       "evidence": "packages/runtime-native/src/runtime-scripts/streams-polyfill.js"
     },
