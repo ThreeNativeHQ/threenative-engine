@@ -191,6 +191,68 @@ fail closed on KTX2 because those native hosts do not yet carry a decoder.
 | Negative control | Setting `material.lightMap = null` made `staticLightReady` and the win assertion fail. |
 | Native status | Linux desktop rendered the packed GLB/KTX2 with a clean playtest; Android/iOS still fail closed because their hosts have no KTX2 decoder. |
 
+### CUDA bake backend (development time)
+
+The lightmap bake shades the atlas on an NVIDIA GPU when the build machine can, and on the CPU
+otherwise. It is for the machine that cooks the assets, not for players: the output is the same
+standard GLB and KTX2, byte for byte, and every player platform loads it as before. The CPU stays
+the reference.
+
+| `backend` | Behavior |
+| --- | --- |
+| `"auto"` (default) | CUDA when `nvcc`, the NVIDIA driver and a GPU are present and the atlas has at least 512x512 texels. Otherwise, and when CUDA fails or the spot check disagrees, the CPU bakes and the compile report says why. |
+| `"cpu"` | The CPU reference. CUDA is not touched. |
+| `"cuda"` | CUDA or a `TN_ASSETS_LIGHTMAP_CUDA_*` build error. It does not fall back. |
+
+- Every GPU bake is spot-checked: the CPU re-bakes 1% of the triangles (at least 64) and 1% of the
+  written texels (at least 256) and compares the bytes, the coverage and the write order. A
+  difference rejects the GPU result with `TN_ASSETS_LIGHTMAP_CUDA_MISMATCH`.
+- The first CUDA bake compiles the kernel with the machine's own `nvcc` (`CUDA_PATH`, `CUDA_HOME`,
+  `PATH`, `/usr/local/cuda` or `/opt/cuda`) into `$XDG_CACHE_HOME/threenative/lightmap-cuda/`
+  (default `~/.cache/...`). Later bakes reuse it. It needs a GPU of sm_75 (Turing) or newer.
+- The compile report names the backend of each lightmap (`bake ... ms on cuda`). The manifest is
+  the same on every machine, so only an explicit `"cuda"` records `backend` there.
+- The kernel repeats the CPU arithmetic in double precision, so both backends write the same
+  bytes. Only the pruning runs in float32: the BVH and triangle bound tests and an edge pre-test.
+  Their margins can send more triangles to the exact test, but they never drop a hit.
+- Re-measure with `pnpm exec tsx scripts/bench-lightmap-backends.ts` (`--gi` for bounce light).
+  It takes the shared GPU measurement slot.
+
+### Bounce light and ambient occlusion
+
+The bake adds bounce light by default, as Unreal Lightmass does: 3 bounces
+(`NumIndirectLightingBounces`) and 64 cosine-weighted paths per texel. Ambient occlusion is off by
+default, as in Lightmass.
+
+```ts
+lightmap: { atlasSize: 1024, padding: 2 }                         // 3 bounces, 64 paths
+lightmap: { atlasSize: 1024, padding: 2, bounces: 0 }             // direct light only
+lightmap: { atlasSize: 1024, padding: 2, samples: 256 }           // less noise, 4x the time
+lightmap: { atlasSize: 1024, padding: 2, ambientOcclusion: true } // Lightmass AO defaults
+lightmap: { atlasSize: 1024, padding: 2, ambientOcclusion: { maxDistance: 0.5 } }
+```
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `bounces` | 3 | 0 to 8. `0` bakes the direct-light output of the earlier bake, byte for byte. |
+| `samples` | 64 | 1 to 4096 paths per texel. 64 can leave faint blotches on large flat floors. 256 removes them at 4x the time. |
+| `ambientOcclusion` | `false` | `true`, or an object with `maxDistance` (2 m), `directFraction` (0.5), `indirectFraction` (1) and `fullyOccludedFraction` (1). |
+
+- Each path gathers direct light, with shadow rays, at every hit, times the diffuse albedo it has
+  crossed. The albedo is the base colour factor times the mean base colour texture, times
+  (1 - metallic). A fully metallic or black surface ends the path.
+- The sampler is seeded by the texel and the path and uses only exact arithmetic, so CUDA, the CPU
+  and any number of CPU threads write the same bytes. The spot check also compares the raw
+  float32 bounce light.
+- A 5x5 tent filter smooths the bounce light inside each UV chart. It does not cross a chart seam
+  or a face that turns more than 60 degrees.
+- On the CPU, direct light and bounce light run on one worker thread per core once a bake is big
+  enough (about 1 s of work on one core), with the same bytes on any thread count.
+- Bounce light costs hundreds of rays per texel, so `auto` uses CUDA from a 64x64 atlas up, and the
+  CUDA deadline grows with the texel-path count.
+- The manifest lists the bounce settings of each lightmap (`indirect`). Emissive surfaces and sky
+  light do not add light yet.
+
 ## Audio conditioning
 
 `AssetKind` classified `.ogg`, `.wav` and `.mp3` as audio from the beginning and nothing acted on

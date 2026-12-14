@@ -5,7 +5,14 @@ import { type Accessor, type Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import type { Api } from "xatlasjs/dist/node/api.mjs";
 import type { IAssetPass, IAssetPassOutput } from "../compile.js";
-import { bakeStaticLightmap } from "./lightmap-bake.js";
+import {
+  DEFAULT_AMBIENT_OCCLUSION,
+  type IAmbientOcclusion,
+  type ILightmapIndirect,
+  type LightmapBackend,
+  bakeStaticLightmap,
+  validateLightmapIndirect,
+} from "./lightmap-bake.js";
 import { encodeLinearRgbaKtx2 } from "./texture.js";
 
 /**
@@ -15,8 +22,50 @@ import { encodeLinearRgbaKtx2 } from "./texture.js";
  */
 
 export interface ILightmapPassOptions {
+  /**
+   * Contact darkening from nearby geometry, as Unreal Lightmass applies it; off by default, as in
+   * Lightmass. `true` takes the Lightmass defaults (2 m reach, half on direct light, all on bounce
+   * light); an object overrides any of them.
+   */
+  readonly ambientOcclusion?: boolean | Partial<IAmbientOcclusion>;
   readonly atlasSize: number;
+  /**
+   * Where texels are shaded; every choice writes the same portable `.ktx2`. `"auto"` (default)
+   * bakes on an NVIDIA GPU when the build machine has `nvcc` and a driver and the atlas has at least
+   * 512x512 texels, checks a 1% CPU re-bake, and otherwise bakes on the CPU and reports why.
+   * `"cpu"` is the reference. `"cuda"` demands the GPU and throws `TN_ASSETS_LIGHTMAP_CUDA_*`
+   * instead of falling back.
+   */
+  readonly backend?: LightmapBackend;
+  /**
+   * Light bounces after the first hit (Unreal Lightmass `NumIndirectLightingBounces`, default 3).
+   * `0` bakes direct light only, the pre-GI output byte for byte.
+   */
+  readonly bounces?: number;
   readonly padding: number;
+  /** Bounce paths per texel (default 64); a tent filter inside each UV chart smooths the rest. */
+  readonly samples?: number;
+}
+
+/** Lightmass's default bounce count (UE 5.8.3: WorldSettings.h:212). */
+export const DEFAULT_LIGHTMAP_BOUNCES = 3;
+/** Paths per texel: with the chart filter, 64 is free of visible grain on the room fixture. */
+export const DEFAULT_LIGHTMAP_SAMPLES = 64;
+
+/** Resolves the pass's bounce and occlusion options; throws TN_ASSETS_LIGHTMAP_CONFIG_INVALID. */
+export function lightmapIndirect(options: ILightmapPassOptions): ILightmapIndirect {
+  const ao = options.ambientOcclusion === undefined ? false : options.ambientOcclusion;
+  if (typeof ao !== "boolean" && (ao === null || typeof ao !== "object")) {
+    throw new Error(
+      "TN_ASSETS_LIGHTMAP_CONFIG_INVALID: ambientOcclusion must be true, false or an object.",
+    );
+  }
+  return validateLightmapIndirect({
+    ambientOcclusion:
+      ao === false ? null : { ...DEFAULT_AMBIENT_OCCLUSION, ...(ao === true ? {} : ao) },
+    bounces: options.bounces === undefined ? DEFAULT_LIGHTMAP_BOUNCES : options.bounces,
+    samples: options.samples === undefined ? DEFAULT_LIGHTMAP_SAMPLES : options.samples,
+  });
 }
 
 interface IPrimitiveRow {
@@ -242,6 +291,8 @@ async function bakeUv2(
   padding: number,
   logicalPath: string,
   astc: boolean,
+  backend: LightmapBackend,
+  indirect: ILightmapIndirect,
 ): Promise<IAssetPassOutput> {
   const startedAt = performance.now();
   const api = await createAtlasApi();
@@ -253,7 +304,9 @@ async function bakeUv2(
       { blockAlign: true, padding, resolution: atlasSize, texelsPerUnit: 0 },
     );
     writeAtlas(document, rows, atlas);
-    const bake = await bakeStaticLightmap(document, atlas.width, atlas.height, padding);
+    const bake = await bakeStaticLightmap(document, atlas.width, atlas.height, padding, backend, {
+      indirect,
+    });
     const lightmap = await encodeLinearRgbaKtx2(bake.pixels, bake.width, bake.height, astc);
     return {
       auxiliaryOutputs: [
@@ -262,9 +315,12 @@ async function bakeUv2(
           extension: ".ktx2",
           manifestField: "lightmaps",
           metadata: {
+            // The manifest is the same on every machine; only a demanded GPU bake names itself.
+            ...(backend === "cuda" ? { backend } : {}),
             bytesBefore: bake.pixels.byteLength,
             dilatedTexels: bake.dilatedTexels,
             format: astc ? "astc4x4" : "etc1s",
+            ...indirectKey(indirect),
             materialTargets: bake.materialTargets,
             occludedTexels: bake.occludedTexels,
             texCoord: 1,
@@ -278,6 +334,8 @@ async function bakeUv2(
       ),
       entry: {
         lightmapBakeMs: performance.now() - startedAt,
+        lightmapBackend: bake.backend,
+        ...(bake.fallbackReason === undefined ? {} : { lightmapFallback: bake.fallbackReason }),
         lightmapAtlas: {
           atlasCount: atlas.atlasCount,
           chartCount: chartCount(atlas),
@@ -294,6 +352,21 @@ async function bakeUv2(
   }
 }
 
+/** The bounce settings that change the bytes, for the cache key and the manifest. */
+function indirectKey(indirect: ILightmapIndirect): Record<string, unknown> {
+  if (indirect.bounces === 0 && indirect.ambientOcclusion === null) return {};
+  return {
+    indirect: {
+      bounces: indirect.bounces,
+      samples: indirect.samples,
+      ...(indirect.ambientOcclusion === null
+        ? {}
+        : { ambientOcclusion: indirect.ambientOcclusion }),
+      filter: "chart-tent-5-v1",
+    },
+  };
+}
+
 export function lightmapPass(options: ILightmapPassOptions): IAssetPass {
   return createLightmapPass(options);
 }
@@ -302,6 +375,13 @@ export function lightmapPass(options: ILightmapPassOptions): IAssetPass {
 export function createLightmapPass(options: ILightmapPassOptions, astc = false): IAssetPass {
   const atlasSize = positiveInteger(options.atlasSize, "atlasSize");
   const padding = positiveInteger(options.padding, "padding");
+  const backend = options.backend ?? "auto";
+  const indirect = lightmapIndirect(options);
+  if (backend !== "auto" && backend !== "cpu" && backend !== "cuda") {
+    throw new Error(
+      `TN_ASSETS_LIGHTMAP_CONFIG_INVALID: backend must be "auto", "cpu" or "cuda"; received ${String(backend)}.`,
+    );
+  }
   // BC7 (and BC1/ETC2) compress in 4x4 blocks: an atlas edge that is not a multiple of four
   // produces a KTX2 the decoders reject or pad silently. Reject it here rather than shipping it.
   if (atlasSize % 4 !== 0) {
@@ -315,6 +395,11 @@ export function createLightmapPass(options: ILightmapPassOptions, astc = false):
       atlasSize,
       padding,
       ...(astc ? { gpuFormat: "astc4x4-linear-v1" } : {}),
+      // `auto` and `cpu` cook the same bytes, so they share the old key and every existing
+      // cook-cache entry stays valid. Only a demanded GPU bake keys (and labels) its own output.
+      ...(backend === "cuda" ? { backend } : {}),
+      // Direct light only keeps the pre-GI key, so those cook-cache entries stay valid.
+      ...indirectKey(indirect),
     }),
     name: "lightmap-uv2",
     async apply(input: Buffer, logicalPath: string): Promise<Buffer | IAssetPassOutput> {
@@ -323,7 +408,7 @@ export function createLightmapPass(options: ILightmapPassOptions, astc = false):
       assertStatic(document, logicalPath);
       const rows = primitivesOf(document);
       if (rows.length === 0) return input;
-      return bakeUv2(document, rows, atlasSize, padding, logicalPath, astc);
+      return bakeUv2(document, rows, atlasSize, padding, logicalPath, astc, backend, indirect);
     },
   };
 }

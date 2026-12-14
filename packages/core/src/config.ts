@@ -127,8 +127,32 @@ export interface IThreeNativeModelsConfig {
       };
   /** Standard glTF TEXCOORD_1 atlas generation for offline static-light assets. */
   readonly lightmap?: {
+    /**
+     * Contact darkening, as Unreal Lightmass applies it; off by default. `true` takes the Lightmass
+     * defaults, an object overrides `maxDistance` (metres), `directFraction`, `indirectFraction`
+     * or `fullyOccludedFraction`.
+     */
+    readonly ambientOcclusion?:
+      | boolean
+      | {
+          readonly directFraction?: number;
+          readonly fullyOccludedFraction?: number;
+          readonly indirectFraction?: number;
+          readonly maxDistance?: number;
+        };
     readonly atlasSize: number;
+    /**
+     * Where the bake shades texels; every choice writes the same portable `.ktx2`. `"auto"`
+     * (default) uses an NVIDIA GPU when the build machine has the CUDA toolkit and a driver and the
+     * atlas is at least 512x512, checks a 1% CPU re-bake, and otherwise bakes on the CPU and says
+     * why in the compile report. `"cpu"` is the reference. `"cuda"` fails the build without CUDA.
+     */
+    readonly backend?: "auto" | "cpu" | "cuda";
+    /** Light bounces after the first hit (default 3, as Lightmass); 0 bakes direct light only. */
+    readonly bounces?: number;
     readonly padding: number;
+    /** Bounce paths per texel (default 64). */
+    readonly samples?: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;
   readonly quantize?: {
