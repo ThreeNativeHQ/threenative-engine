@@ -344,7 +344,7 @@ bool EmbeddedBundle::readFile(const std::string& path, std::vector<uint8_t>& out
     if (!info) {
         return false;
     }
-    return readFileRange(exePath_, bundleStart_ + info->offset, info->size, out);
+    return vfs::readFileRange(exePath_, bundleStart_ + info->offset, info->size, out);
 }
 
 bool EmbeddedBundle::readFileRange(const std::string& path, uint64_t offset, uint64_t length,

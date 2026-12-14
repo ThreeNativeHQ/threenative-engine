@@ -227,6 +227,9 @@ constexpr const char* kAudioScript = R"JS((() => {
     analyser.getByteFrequencyData(byteFreq);
     const byteTime = new Uint8Array(analyser.fftSize);
     analyser.getByteTimeDomainData(byteTime);
+    // Silence, by the spec's conversions: every time-domain byte is 128, every frequency byte 0.
+    if (!byteTime.every((b) => b === 128) || !byteFreq.every((b) => b === 0))
+      throw new Error("analyser byte readers off spec: time " + byteTime.join(",") + " freq " + byteFreq.join(","));
     const floatFreq = new Float32Array(binCount);
     analyser.getFloatFrequencyData(floatFreq);
     const floatTime = new Float32Array(analyser.fftSize);
