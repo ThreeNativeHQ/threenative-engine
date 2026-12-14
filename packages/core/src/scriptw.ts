@@ -8,6 +8,7 @@ import {
   Texture,
   Vector2,
   Scene as World,
+  type Wrapping,
 } from "three";
 
 declare function playerDecodeImage(id: number, bytes: Uint8Array): number;
@@ -32,7 +33,7 @@ declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 const encoder = new TextEncoder();
 export interface ITextureOptions {
   readonly data?: boolean;
-  readonly wrap?: number;
+  readonly wrap?: Wrapping;
   readonly repeat?: number | readonly [number, number];
   readonly anisotropy?: number;
 }
