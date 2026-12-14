@@ -151,6 +151,7 @@ it("finishes issued GPU copies at counted frame boundaries only in untimed compa
 });
 
 it("runs the V8 replay arm on the session display with no motion preference, as the Scriptw arm", async () => {
+  // @ts-expect-error The spike has no declarations.
   const { replayLaunchEnv } = await import("../spikes/scriptc/replay-v8.mjs");
   const launch = replayLaunchEnv({
     env: { TN_UI_REDUCED_MOTION: "1" },

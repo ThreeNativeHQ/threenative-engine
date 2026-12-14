@@ -67,7 +67,6 @@ interface IScriptwModule {
  * changed; a held tick measures only. That is the whole contract a banded, single-clip rig uses.
  */
 function scriptwAnimationPlayer(): IScriptwModule {
-  // @ts-expect-error The spike generator has no declarations.
   const source = rigSource((name: string) => {
     const path = resolve("packages/core/src", `${name}.ts`);
     return ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true)

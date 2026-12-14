@@ -6,13 +6,13 @@ import { expect, it, vi } from "vitest";
 import { compareCheckpoints } from "../spikes/scriptc/comparison.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as captures from "../spikes/scriptc/replay-captures.mjs";
-// @ts-expect-error The spike has no declarations.
 import {
   captureReplay,
   gameplayAssertions,
   readControls,
   unjudged,
   writeControls,
+  // @ts-expect-error The spike has no declarations.
 } from "../spikes/scriptc/replay-desktop.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as native from "../spikes/scriptc/replay-player.mjs";
