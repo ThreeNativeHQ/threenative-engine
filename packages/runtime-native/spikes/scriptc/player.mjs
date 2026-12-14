@@ -417,7 +417,7 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
      ffi.functions.push({name:"playerHudValue",symbol:"playerHudValue",params:[],returns:"f64"});
      ffi.functions.push({name:"playerHudDragging",symbol:"playerHudDragging",params:[],returns:"u32"});
    }
-   if(weather)for(const name of ["playerHudCapture","playerHudCaptureBytes"])ffi.functions.push({name,symbol:name,params:[],returns:"u32"});
+   if(weather)for(const name of ["playerHudCapture","playerHudCaptureBytes","playerHudReducedMotion"])ffi.functions.push({name,symbol:name,params:[],returns:"u32"});
    const weatherTick=weather?'const relay=(name:string,payload?:unknown)=>game.ui.send(name,payload);weatherFrame(ctx.state.getState(),ctx.frameTime,ctx.input.raw.keys.has("Escape"),ctx.input.raw.keys.has("KeyP"),ctx.input.raw.keys.has("KeyF"),relay);':"";
    const timing=range?',ctx.frameTime,ctx.input.raw.keys.has("Escape")':"";
    if(interactive)ffi.functions.push({name:"playerHudAction",symbol:"playerHudAction",params:[],returns:"u32"});

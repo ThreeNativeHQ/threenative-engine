@@ -859,6 +859,10 @@ extern "C" uint32_t playerHudModifiers() {
     const SDL_Keymod mods = SDL_GetModState();
     return ((mods & SDL_KMOD_CTRL) ? 1u : 0u) | ((mods & SDL_KMOD_SHIFT) ? 2u : 0u);
 }
+// prefers-reduced-motion as the CSS host answers it: the replay pin, else the desktop's GTK setting.
+extern "C" uint32_t playerHudReducedMotion() {
+    return static_cast<uint32_t>(mystral::platform::uiOverlayHostReducedMotion());
+}
 extern "C" uint32_t playerHudFullscreen() {
     return (SDL_GetWindowFlags(desktop().window) & SDL_WINDOW_FULLSCREEN) != 0;
 }

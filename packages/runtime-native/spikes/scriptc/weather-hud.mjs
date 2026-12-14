@@ -71,10 +71,12 @@ let previousWeather:{paused:boolean;safe:boolean;sound:boolean;strikes:number}|u
 let lastP=false;
 let lastF=false;
 let choseQuality=false;
+let reducedApplied=false;
 function say(message:string):void{toast=message;toastEnd=nowMs+${duration};}
 declare function playerHudCapture():number;
 declare function playerHudCaptureBytes():number;
 declare function playerHudFullscreen():number;
+declare function playerHudReducedMotion():number;
 declare function playerHudSetFullscreen(enabled:boolean):number;
 declare function playerSurfaceSize():number;
 declare function playerSurfaceHeight():number;
@@ -92,6 +94,13 @@ export function weatherFrame(state:GameState,time:number,escape:boolean,p:boolea
   if(f&&!lastF)fullscreen();
   if(escape&&state.helpOpen)send("closeHelp");
   lastP=p;lastF=f;
+  // GameUi.tsx sends the host's prefers-reduced-motion once state exists, and a reduced host boots calm.
+  if(!reducedApplied){
+    reducedApplied=true;
+    const reduced=playerHudReducedMotion()!==0;
+    send("setReducedMotion",reduced);
+    if(reduced){send("setSafe",true);send("setAutoLightning",false);send("setCinematic",false);}
+  }
   if(!choseQuality&&state.softwareRendering!==undefined){
     choseQuality=true;
     if(state.qualityExplicit!==true&&!state.softwareRendering)send("setQuality",playerSurfaceSize()<${narrow}?"performance":"high");

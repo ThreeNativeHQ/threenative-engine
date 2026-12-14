@@ -1108,6 +1108,7 @@ it.each(["snow", "rain"])("keeps %s controls live through drag and release", asy
           preset: "storm",
           strikes: 0,
         };
+  vi.stubGlobal("playerHudReducedMotion", () => 0);
   if (kit === "rain") weatherFrame(published, 0, false, false, false, vi.fn());
   const mount = renderHud(published, 1080, 0, false);
   controls.post(mount);
@@ -1202,6 +1203,30 @@ it("lets Rain's filled slider show through the native track and centers its thum
   );
   expect(css).toMatch(/::-webkit-slider-runnable-track\s*\{[^}]*background: transparent/);
   expect(css).toMatch(/::-webkit-slider-thumb\s*\{[^}]*margin-top: -2\.5px/);
+});
+
+it.each([
+  [
+    1,
+    [
+      ["setReducedMotion", true],
+      ["setSafe", true],
+      ["setAutoLightning", false],
+      ["setCinematic", false],
+    ],
+  ],
+  [0, [["setReducedMotion", false]]],
+])("sends the host's reduced motion %i once, as rain's GameUi does", async (host, sent) => {
+  const out = makeTempDirSync("scriptw-reduced-");
+  stageHud(out, join(resolve("packages/create-threenative/templates/rain/src"), "game.ts"));
+  const { weatherFrame } = await import(pathToFileURL(join(out, "hud.ts")).href);
+  vi.stubGlobal("playerHudReducedMotion", () => host);
+  const send = vi.fn();
+  const state = { loading: { ready: true }, qualityExplicit: true, strikes: 0 };
+  weatherFrame(state, 0, false, false, false, send);
+  weatherFrame(state, 16, false, false, false, send);
+  expect(send.mock.calls).toEqual(sent);
+  vi.unstubAllGlobals();
 });
 
 it("uses the wall clock for weather notifications even when the GPU misses frames", () => {
