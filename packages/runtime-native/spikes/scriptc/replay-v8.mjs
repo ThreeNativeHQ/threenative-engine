@@ -80,6 +80,23 @@ function install(project, cwd, packages, env) {
   return join(cwd, "dist-native", name, name);
 }
 
+export function replayLaunchEnv({ env, player, viewport: { width, height } }) {
+  return {
+    ...process.env,
+    ...env,
+    THREENATIVE_ENGINE_PLAYER: resolve(player),
+    TN_PLAYER_WIDTH: String(width),
+    TN_PLAYER_HEIGHT: String(height),
+    TN_PLAYER_FULLSCREEN: "0",
+    // The Scriptw arm draws on the session's display, so V8 does too: a private Xvfb gave V8 its
+    // own cursor and settings (a pointer at the screen centre hovered a tower-defense pad).
+    TN_PLAYTEST_HOST_DISPLAY: "1",
+    // Both UI hosts answer `prefers-reduced-motion` with no preference. The native CSS host has no
+    // desktop source for it; WebKitGTK would otherwise follow the desktop's animation setting.
+    TN_UI_REDUCED_MOTION: "0",
+  };
+}
+
 export async function replayV8({
   project,
   out,
@@ -97,16 +114,7 @@ export async function replayV8({
   if ((!capture && existsSync(cwd)) || existsSync(artifacts))
     throw new Error(`TN_REPLAY_V8_EXPECT_EMPTY ${root}`);
   mkdirSync(root, { recursive: true });
-  const { width, height } = plan.scenario.viewport;
-  const launch = {
-    ...process.env,
-    ...env,
-    THREENATIVE_ENGINE_PLAYER: resolve(player),
-    TN_PLAYER_WIDTH: String(width),
-    TN_PLAYER_HEIGHT: String(height),
-    TN_PLAYER_FULLSCREEN: "0",
-    TN_XVFB_SCREEN: `${width}x${height}x24`,
-  };
+  const launch = replayLaunchEnv({ env, player, viewport: plan.scenario.viewport });
   launch.TN_PLAYTEST_CLOCK = undefined;
   const sha256 = digest(launch.THREENATIVE_ENGINE_PLAYER);
   const launcher = capture ? capture.launcher : install(resolve(project), cwd, packages, launch);

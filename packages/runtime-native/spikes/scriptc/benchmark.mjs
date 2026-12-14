@@ -13,7 +13,7 @@ import {loadStressReplay,stressComparison} from "./replay-stress.mjs";
 import {coldLaunch} from "./cold.mjs";
 import {timedV8} from "./timed-v8.mjs";
 import {workloads,timedPlayer,assessWorkload,timingSummary,recommendation} from "./timing.mjs";
-import {packageRecords} from "./replay-desktop.mjs";
+import {packageRecords,readControls} from "./replay-desktop.mjs";
 
 const digest=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -183,7 +183,7 @@ export async function benchmark({out,suite,mode,pin,lab,locked}){
   const release=resolve(out,"release");
   const records=packageRecords(read(join(release,"packages.json")),pin);
   const controlFile=resolve(out,"replay/controls.json");
-  const controls=read(controlFile);
+  const controls=readControls(controlFile);
   if(!isDeepStrictEqual(controls.pin,pin))throw new Error("TN_TIMING_STALE_CONTROL");
   const baseline=mode==="baseline";
   const results={};

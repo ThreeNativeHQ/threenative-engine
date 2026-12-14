@@ -149,3 +149,25 @@ it("finishes issued GPU copies at counted frame boundaries only in untimed compa
     expect(player).toContain("drainReplayStorage(");
   }
 });
+
+it("runs the V8 replay arm on the session display with no motion preference, as the Scriptw arm", async () => {
+  const { replayLaunchEnv } = await import("../spikes/scriptc/replay-v8.mjs");
+  const launch = replayLaunchEnv({
+    env: { TN_UI_REDUCED_MOTION: "1" },
+    player: "/tmp/player",
+    viewport: { width: 1280, height: 720 },
+  });
+  expect(launch).toMatchObject({
+    TN_PLAYTEST_HOST_DISPLAY: "1",
+    TN_UI_REDUCED_MOTION: "0",
+    TN_PLAYER_WIDTH: "1280",
+    TN_PLAYER_HEIGHT: "720",
+  });
+  expect(launch.TN_XVFB_SCREEN).toBeUndefined();
+  const overlay = readFileSync(
+    new URL("../native/ui-overlay/src/offscreen.rs", import.meta.url),
+    "utf8",
+  );
+  expect(overlay).toContain('std::env::var("TN_UI_REDUCED_MOTION")');
+  expect(overlay).toContain('set_gtk_enable_animations(pin != "1")');
+});

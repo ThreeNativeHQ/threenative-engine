@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -7,7 +7,13 @@ import { compareCheckpoints } from "../spikes/scriptc/comparison.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as captures from "../spikes/scriptc/replay-captures.mjs";
 // @ts-expect-error The spike has no declarations.
-import { captureReplay, gameplayAssertions, unjudged } from "../spikes/scriptc/replay-desktop.mjs";
+import {
+  captureReplay,
+  gameplayAssertions,
+  readControls,
+  unjudged,
+  writeControls,
+} from "../spikes/scriptc/replay-desktop.mjs";
 // @ts-expect-error The spike has no declarations.
 import * as native from "../spikes/scriptc/replay-player.mjs";
 // @ts-expect-error The spike has no declarations.
@@ -542,4 +548,30 @@ it("measures a GPU timestamp that went stale on one clock while the tier decisio
   expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
   Object.assign(last.entities, { quality: { ...quality, overloadBudgetMs: 17 } });
   expect(compareCheckpoints(v8, scriptw).pass).toBe(false);
+});
+
+it("keeps each replay outcome in its own file so the suite's controls stay under the string limit", () => {
+  const suite = mkdtempSync(join(tmpdir(), "scriptw-controls-"));
+  try {
+    const outcomes = ["kart", "stress-lab-max"].map((id) => ({
+      row: { id },
+      frames: [60],
+      inputs: { passes: [["TN_GPU_PASSES:{}"], []] },
+    }));
+    writeControls(suite, { pin: { names: ["kart"] }, players: {}, outcomes, parity: false });
+    expect(JSON.parse(readFileSync(join(suite, "controls.json"), "utf8")).outcomes).toEqual([
+      "kart",
+      "stress-lab-max",
+    ]);
+    expect(readControls(join(suite, "controls.json"))).toEqual({
+      pin: { names: ["kart"] },
+      players: {},
+      outcomes,
+      parity: false,
+    });
+    writeFileSync(join(suite, "outcomes", "kart.json"), JSON.stringify({ row: { id: "rain" } }));
+    expect(() => readControls(join(suite, "controls.json"))).toThrow("TN_REPLAY_CONTROLS kart");
+  } finally {
+    rmSync(suite, { recursive: true, force: true });
+  }
 });

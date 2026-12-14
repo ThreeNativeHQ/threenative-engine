@@ -9,6 +9,27 @@ import { replayPlayer } from "./replay-player.mjs";
 import { replayV8 } from "./replay-v8.mjs";
 import { activePasses,compareCheckpoints } from "./comparison.mjs";
 
+// One file per outcome: the raw checkpoints and pass lines of 39 rows exceed V8's 512 MiB string
+// limit as a single JSON text, while each row stays well inside it.
+export function writeControls(suite,{pin,players,outcomes,parity}){
+  mkdirSync(join(suite,"outcomes"));
+  for(const outcome of outcomes)
+    writeFileSync(join(suite,"outcomes",outcome.row.id+".json"),JSON.stringify(outcome),{flag:"wx"});
+  writeFileSync(join(suite,"controls.json"),JSON.stringify({pin,players,outcomes:outcomes.map(o=>o.row.id),parity}),{flag:"wx"});
+}
+
+export function readControls(file){
+  const controls=JSON.parse(readFileSync(file,"utf8"));
+  if(!Array.isArray(controls.outcomes)||!controls.outcomes.every(id=>typeof id==="string"&&/^[a-z0-9-]+$/.test(id)))
+    throw new Error("TN_REPLAY_CONTROLS");
+  controls.outcomes=controls.outcomes.map(id=>{
+    const outcome=JSON.parse(readFileSync(join(dirname(file),"outcomes",id+".json"),"utf8"));
+    if(outcome.row?.id!==id)throw new Error("TN_REPLAY_CONTROLS "+id);
+    return outcome;
+  });
+  return controls;
+}
+
 export function packageRecords(manifest,pin){
   if(!isDeepStrictEqual(manifest.pin,pin)||!Array.isArray(manifest.records)||
     !isDeepStrictEqual(manifest.records.map(r=>r.name).sort(),pin.names))
@@ -119,6 +140,6 @@ export async function replayDesktop({out,suite,pin,lab}){
   }
   console.log(`Matched ${passed}/${pin.names.length+1} desktop comparisons`);
   const parity=passed===pin.names.length+1;
-  writeFileSync(join(suite,"controls.json"),JSON.stringify({pin,players,outcomes,parity}),{flag:"wx"});
+  writeControls(suite,{pin,players,outcomes,parity});
   return parity;
 }
