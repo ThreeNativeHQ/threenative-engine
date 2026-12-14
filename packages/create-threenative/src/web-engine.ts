@@ -115,6 +115,9 @@ function browserModule(built: string, source: string): string {
 /** The binding runtime every upstream three import resolves through. */
 const runtimeModule = () => browserModule("web-engine-runtime.js", "browser-entry.ts");
 
+/** Core's `STARTUP_STALL_MS`: how long the Wasm engine's start may stand still before it fails over. */
+export const WASM_BOOT_STALL_MS = 45_000;
+
 // The engine is the default; upstream three is the user's choice to make, never a build fix.
 const OPT_OUT =
   'engine: "threejs" in threenative.config.ts switches to upstream three only when the user asks for it.';
@@ -435,6 +438,43 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
       // that sends none). `__tnIsolation` (web-brand's boot script) is pending while it reloads the page.
       const off = (detail: string): string =>
         `${THREADS_OFF}: ${detail} Serve the game over https or localhost (the build's service worker adds Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp), or send both headers; on itch.io enable "SharedArrayBuffer support".`;
+      // The Wasm engine's start is bounded by core's startup stall policy (STARTUP_STALL_MS): it may
+      // take as long as it needs while it moves (each downloaded chunk of the engine binary, each boot
+      // phase), and fails over once it stands still that long. A slow mobile download keeps moving; a
+      // hung instantiate or bind does not. A visible tab only: a hidden one is paused, not stalled.
+      // The failed boot is fenced: a module that instantiates after the deadline never reaches bind,
+      // so it attaches nothing to the page, and its worker threads are ended.
+      const bootDeadline = [
+        `  const __tnStallMs = ${WASM_BOOT_STALL_MS};`,
+        '  let __tnMovedAt = Date.now(), __tnPhase = "probe", __tnLate = false, __tnWatch;',
+        "  const __tnMoved = (phase) => { __tnPhase = phase; __tnMovedAt = Date.now(); };",
+        "  const __tnFetch = globalThis.fetch;",
+        "  const __tnCountingFetch = function (input, init) {",
+        "    const pending = __tnFetch.call(this, input, init);",
+        "    if (!/\\.wasm(?:[?#]|$)/u.test(String(input?.url ?? input))) return pending;",
+        '    __tnMoved("engine binary requested");',
+        "    return pending.then((response) => {",
+        '      if (!response.body || typeof TransformStream !== "function") return response;',
+        "      const counted = response.body.pipeThrough(new TransformStream({",
+        '        transform(chunk, out) { __tnMoved("engine binary downloading"); out.enqueue(chunk); },',
+        "      }));",
+        "      return new Response(counted, { headers: response.headers, status: response.status, statusText: response.statusText });",
+        "    });",
+        "  };",
+        '  if (typeof __tnFetch === "function") globalThis.fetch = __tnCountingFetch;',
+        "  const __tnDeadline = new Promise((_, reject) => {",
+        "    __tnWatch = setInterval(() => {",
+        '      if (globalThis.document?.visibilityState === "hidden") __tnMovedAt = Date.now();',
+        "      else if (Date.now() - __tnMovedAt >= __tnStallMs)",
+        "        reject(new Error(`TN_WASM_BOOT_STALLED: the Wasm engine made no startup progress for ${__tnStallMs / 1000} s (last: ${__tnPhase})`));",
+        "    }, 1000);",
+        "  });",
+        "  const __tnFence = (create) => (options) => Promise.resolve(create(options)).then((module) => {",
+        "    if (!__tnLate) return module;",
+        "    try { module?.PThread?.terminateAllThreads?.(); } catch {}",
+        "    return new Promise(() => undefined);",
+        "  });",
+      ];
       const head = [
         `import { bindWebEngine } from ${JSON.stringify(runtimeModule())};`,
         "const __tnProbeWebGpu = async () => {",
@@ -463,8 +503,11 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "let __tnWebGpu = await __tnProbeWebGpu();",
         "let engine;",
         "if (__tnWebGpu.ok) {",
+        ...bootDeadline,
         "  try {",
+        "  await Promise.race([__tnDeadline, (async () => {",
         "  if (globalThis.crossOriginIsolated !== true) await globalThis.__tnIsolation;",
+        '  __tnMoved("cross-origin isolation settled");',
       ];
       const threadsReport = "${globalThis.__tnWebThreads}";
       const lines = strict
@@ -472,7 +515,8 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
             "  if (globalThis.crossOriginIsolated !== true)",
             `    throw new Error(${JSON.stringify(off("this page is not cross-origin isolated, so the engine cannot start its worker threads."))});`,
             `  const createModule = (await import(${JSON.stringify(threads)})).default;`,
-            `  engine = await bindWebEngine(createModule, ${JSON.stringify(names)});`,
+            '  __tnMoved("engine module loaded");',
+            `  engine = await bindWebEngine(__tnFence(createModule), ${JSON.stringify(names)});`,
             '  if (!String(globalThis.__tnWebThreads).startsWith("on"))',
             `    throw new Error(\`${THREADS_OFF}: the engine's job pool started no worker thread (${threadsReport}).\`);`,
           ]
@@ -486,7 +530,8 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
                   `      : await import(${JSON.stringify(single)})`,
                   "  ).default;",
                 ]),
-            `  engine = await bindWebEngine(createModule, ${JSON.stringify(names)});`,
+            '  __tnMoved("engine module loaded");',
+            `  engine = await bindWebEngine(__tnFence(createModule), ${JSON.stringify(names)});`,
             '  if (!String(globalThis.__tnWebThreads).startsWith("on"))',
             `    console.warn(\`${off(`the engine runs without worker threads (${threadsReport}), so frames cost more.`).replaceAll("`", "\\`")}\`);`,
           ];
@@ -496,7 +541,9 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
       // binds Three.js here, before any game module ran. A strict threads refusal is the game's own
       // named override and stays a refusal.
       const tail = [
+        "  })()]);",
         "  } catch (__tnError) {",
+        "    __tnLate = true;",
         "    const __tnReason = __tnError instanceof Error ? __tnError.message : String(__tnError);",
         `    if (__tnReason.startsWith(${JSON.stringify(THREADS_OFF)})) throw __tnError;`,
         "    __tnWebGpu = { ok: false, reason: `the Wasm engine did not start: ${__tnReason}` };",
@@ -511,6 +558,9 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "      }",
         "    } catch {}",
         "    if (__tnReloading) await new Promise(() => undefined);",
+        "  } finally {",
+        "    clearInterval(__tnWatch);",
+        "    if (globalThis.fetch === __tnCountingFetch) globalThis.fetch = __tnFetch;",
         "  }",
         "}",
         "if (!__tnWebGpu.ok) {",

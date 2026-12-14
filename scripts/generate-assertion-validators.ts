@@ -40,6 +40,8 @@ function predicate(type: string): string {
       return 'typeof value === "string" && value.replace(/\\s/gu, "").length >= MIN_TRIVIALITY_REASON_LENGTH';
     case "'browser' or 'native'":
       return 'value === "browser" || value === "native"';
+    case "'wasm' or 'threejs'":
+      return 'value === "wasm" || value === "threejs"';
     case "Array<'web' | 'desktop' | 'bevy'>":
       return "Array.isArray(value)";
     case "string[] (minimum 2)":

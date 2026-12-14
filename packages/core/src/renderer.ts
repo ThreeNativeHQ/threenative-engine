@@ -31,6 +31,7 @@ import {
   GPU_MEMORY_SETTLE_MS,
   reloadAfterGpuMemoryLoss,
   reloadIntoWebglFallback,
+  whileReloading,
 } from "./launch-diagnostics.js";
 import { type RendererToneMapping, applyRendererToneMapping } from "./look/default-tone-mapping.js";
 import { qualityTiers } from "./look/quality.js";
@@ -2575,18 +2576,20 @@ async function openRenderer(
         error instanceof Error && error.message.startsWith("TN_NATIVE_UNCATALOGUED_WEBGLRENDERER:");
       // The Wasm engine has no WebGL fallback, so a GPU still full after the retry has one native cure
       // left, the memory reload, and it comes before the Three.js engine (the final attempt).
+      // While a reload runs this waits for the page to go; a worker's page that refuses (or never
+      // answers) returns why, and the next remedy runs, down to TN_NO_RENDERER naming each refusal.
+      let refused = "";
       if (
         webgpuFailure !== undefined &&
         reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true)
       )
-        await new Promise(() => undefined);
+        refused += ` ${await whileReloading()}.`;
       if (
         webglUnavailable &&
         webgpuFailure !== undefined &&
         reloadIntoWebglFallback(webgpuFailure, options.reloadOnGpuMemoryLoss !== false, report)
-      ) {
-        await new Promise(() => undefined);
-      }
+      )
+        refused += ` ${await whileReloading()}.`;
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
         : webglRefusal?.includes("= Disabled")
@@ -2596,7 +2599,7 @@ async function openRenderer(
         webglUnavailable || !(error instanceof Error) ? "" : ` WebGL2 failed: ${error.message}`;
       throw Object.assign(
         new Error(
-          `TN_NO_RENDERER: ${guidance}${webglFailure}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
+          `TN_NO_RENDERER: ${guidance}${webglFailure}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}${refused}`,
           { cause: error },
         ),
         { code: "TN_NO_RENDERER" as const },

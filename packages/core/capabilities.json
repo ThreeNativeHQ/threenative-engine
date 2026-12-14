@@ -13076,7 +13076,8 @@
         "policy.noNetworkErrors: boolean",
         "policy.noRuntimeDiagnostics: boolean",
         "policy.runtimeReady?: boolean",
-        "policy.runtimeDiagnosticsOptOutReason?: string"
+        "policy.runtimeDiagnosticsOptOutReason?: string",
+        "policy.engine?: \"wasm\" | \"threejs\""
       ],
       "signature": "export function failedDiagnosticsAssertion(policy: IPlaytestDiagnosticsPolicy): IPlaytestAssertionResult { … }",
       "situations": [

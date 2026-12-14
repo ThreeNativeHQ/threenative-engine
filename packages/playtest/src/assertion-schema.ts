@@ -333,6 +333,7 @@ export const PLAYTEST_ASSERTION_REGISTRY: readonly IPlaytestAssertionSchemaEntry
       { description: "Required bounded justification when noNetworkErrors is false.", name: "networkErrorsOptOutReason", type: "non-empty string" },
       { description: "Required bounded justification when noRuntimeDiagnostics is false.", name: "runtimeDiagnosticsOptOutReason", type: "non-empty string" },
       { description: "Require runtime readiness.", name: "runtimeReady", type: "boolean" },
+      { description: "The engine the run must play on. Unset or 'wasm', a launch the Three.js engine rescued (a TN_ENGINE_FALLBACK or TN_RENDERER_FALLBACK_RELOAD line: the Wasm engine failed to start and the page reloaded into Three.js) fails with TN_PLAYTEST_ENGINE_FALLBACK, so a broken Wasm engine never passes as a working Three.js page. 'threejs' is a fallback or compatibility scenario: the run must reach the Three.js engine (one of those lines, or TN_RENDERER_FALLBACK), else TN_PLAYTEST_ENGINE_NOT_THREEJS.", name: "engine", type: "'wasm' or 'threejs'" },
     ],
     cardinality: "object",
     kind: "diagnostics",
