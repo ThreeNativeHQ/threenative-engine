@@ -21,23 +21,24 @@ namespace {
 // comes near the limit. Ordinary shaders stay well below it and keep their text, and so their pipeline key.
 constexpr int kInlineNesting = 32;
 
-int nesting(std::string_view text) {
-    int deepest = 0, depth = 0;
-    std::vector<int> open;
+// True once the nesting passes kInlineNesting. It stops there, so at most 32 brackets are open and one
+// bit each (call or not) fits a uint64_t: no allocation in the emitter's hottest path.
+bool tooDeep(std::string_view text) {
+    uint64_t calls = 0;
+    int depth = 0;
     char previous = ' ';
     for (const char c : text) {
         if (c == '(' || c == '[') {
             const bool call = c == '(' && (std::isalnum(static_cast<unsigned char>(previous)) || previous == '_' || previous == '>');
-            open.push_back(call ? 2 : 1);
-            depth += open.back();
-            deepest = std::max(deepest, depth);
-        } else if ((c == ')' || c == ']') && !open.empty()) {
-            depth -= open.back();
-            open.pop_back();
+            calls = calls << 1 | call;
+            if ((depth += 1 + call) > kInlineNesting) return true;
+        } else if ((c == ')' || c == ']') && depth > 0) {
+            depth -= 1 + static_cast<int>(calls & 1);
+            calls >>= 1;
         }
         if (c != ' ') previous = c;
     }
-    return deepest;
+    return false;
 }
 // r185 WGSLNodeBuilder.js inverse helpers, unchanged.
 TN_WGSL_STRIPPED(kMathInverseWGSL, R"WGSL(
@@ -204,7 +205,7 @@ std::string WgslEmitter::expr(ExprId id) const {
         case Op::LoadVar: case Op::LoadStorage: case Op::AtomicAdd: return text;  // already a name
         default: break;
     }
-    if ((uses_[id] < 2 && nesting(text) <= kInlineNesting) || out_ == nullptr) return text;
+    if ((uses_[id] < 2 && !tooDeep(text)) || out_ == nullptr) return text;
     *out_ += std::string(static_cast<size_t>(depth_) * 2, ' ') + "let e" + std::to_string(id) + " = " + text + ";\n";
     bound_[id] = true;
     boundStack_.push_back(id);
