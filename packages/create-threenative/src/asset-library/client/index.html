@@ -43,6 +43,10 @@
           <kbd class="text-muted">/</kbd>
           <button id="filter" class="tool size-6 data-[active=true]:text-accent" data-icon="filter" title="Filter assets" aria-pressed="false" aria-controls="filters"></button>
         </div>
+        <label id="shared-toggle" hidden class="flex cursor-pointer items-center gap-2 text-xs text-muted">
+          <input id="show-shared" name="show-shared" type="checkbox" class="accent-accent" />
+          <span>Show shared library <span id="shared-count"></span></span>
+        </label>
         <fieldset>
           <legend class="mb-1.5 text-muted">Visual style</legend>
           <div id="style-tags" class="flex flex-wrap gap-1"></div>

@@ -168,6 +168,26 @@ async function workspaceVersion(packageName: string): Promise<string> {
 }
 
 describe("threenative doctor", () => {
+  it("warns when vite.config drops threenative(), which mounts the DEV pill", () => {
+    const withConfig = (text: string | undefined) =>
+      check(
+        diagnoseProject(
+          snapshot({
+            files: new Set([...HEALTHY.files, ...(text === undefined ? [] : ["vite.config.ts"])]),
+            readText: (relative) =>
+              relative === "vite.config.ts" ? text : HEALTHY.readText(relative),
+          }),
+        ),
+        "dev shell",
+      );
+    expect(withConfig("plugins: [threenative(), react()]").status).toBe("ok");
+    expect(withConfig("plugins: [createAssetLibraryPlugin({ project: false })]").status).toBe("ok");
+    const dropped = withConfig("plugins: [createEngineFreshnessPlugin(), react()]");
+    expect(dropped.status).toBe("warn");
+    expect(dropped.fix).toContain("threenative()");
+    expect(withConfig(undefined).detail).toContain("no vite.config");
+  });
+
   it("fails a pinned manifest that cannot serve the build, for every native target", () => {
     // The packager reads the pin before the network for android too, so an empty pin must fail
     // there rather than leave `--target android` reporting a buildable project.
