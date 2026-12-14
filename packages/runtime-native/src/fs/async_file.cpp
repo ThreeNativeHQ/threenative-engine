@@ -14,6 +14,32 @@
 #include <fstream>
 #include <mutex>
 
+namespace mystral {
+namespace fs {
+
+/** `[offset, offset + length)` of the file, clamped to its end; a whole file by default. */
+static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
+                          std::vector<uint8_t>& data, std::string& error) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        error = "Failed to open file: " + path;
+        return false;
+    }
+    const uint64_t size = static_cast<uint64_t>(file.tellg());
+    const uint64_t start = offset < size ? offset : size;
+    const uint64_t count = length < size - start ? length : size - start;
+    file.seekg(static_cast<std::streamoff>(start), std::ios::beg);
+    data.resize(static_cast<size_t>(count));
+    if (count > 0 && !file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(count))) {
+        error = "Failed to read file: " + path;
+        return false;
+    }
+    return true;
+}
+
+} // namespace fs
+} // namespace mystral
+
 #if defined(MYSTRAL_HAS_LIBUV) && !defined(__ANDROID__) && !defined(IOS)
 
 #include <uv.h>
@@ -47,6 +73,8 @@ static void queueCompleted(AsyncFileCallback callback, std::vector<uint8_t> data
 struct ReadContext {
     uv_work_t work;
     std::string path;
+    uint64_t offset = 0;
+    uint64_t length = UINT64_MAX;
     AsyncFileCallback callback;
     std::vector<uint8_t> data;
     std::string error;
@@ -64,23 +92,7 @@ struct AsyncFileReader::Impl {
  */
 static void readFileWorker(uv_work_t* req) {
     auto* ctx = static_cast<ReadContext*>(req->data);
-
-    // Read the file synchronously (we're on a worker thread)
-    std::ifstream file(ctx->path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        ctx->error = "Failed to open file: " + ctx->path;
-        return;
-    }
-
-    size_t size = file.tellg();
-    file.seekg(0, std::ios::beg);
-
-    ctx->data.resize(size);
-    if (!file.read(reinterpret_cast<char*>(ctx->data.data()), size)) {
-        ctx->error = "Failed to read file: " + ctx->path;
-        ctx->data.clear();
-        return;
-    }
+    if (!readFileBytes(ctx->path, ctx->offset, ctx->length, ctx->data, ctx->error)) ctx->data.clear();
 }
 
 /**
@@ -140,19 +152,13 @@ bool AsyncFileReader::isReady() const {
     return impl_->initialized;
 }
 
-void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callback) {
+void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callback,
+                               uint64_t offset, uint64_t length) {
     if (!impl_->initialized) {
-        // Fall back to sync read if not initialized
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (!file.is_open()) {
-            if (callback) callback({}, "Failed to open file: " + path);
-            return;
-        }
-        size_t size = file.tellg();
-        file.seekg(0, std::ios::beg);
-        std::vector<uint8_t> data(size);
-        file.read(reinterpret_cast<char*>(data.data()), size);
-        if (callback) callback(std::move(data), "");
+        std::vector<uint8_t> data;
+        std::string error;
+        readFileBytes(path, offset, length, data, error);
+        if (callback) callback(std::move(data), std::move(error));
         return;
     }
 
@@ -166,6 +172,8 @@ void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callba
     auto* ctx = new ReadContext();
     ctx->work.data = ctx;
     ctx->path = path;
+    ctx->offset = offset;
+    ctx->length = length;
     ctx->callback = std::move(callback);
 
     // Queue the work on libuv's thread pool
@@ -230,18 +238,13 @@ void AsyncFileReader::shutdown() {}
 
 bool AsyncFileReader::isReady() const { return false; }
 
-void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callback) {
+void AsyncFileReader::readFile(const std::string& path, AsyncFileCallback callback,
+                               uint64_t offset, uint64_t length) {
     // Synchronous fallback
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        if (callback) callback({}, "Failed to open file: " + path);
-        return;
-    }
-    size_t size = file.tellg();
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> data(size);
-    file.read(reinterpret_cast<char*>(data.data()), size);
-    if (callback) callback(std::move(data), "");
+    std::vector<uint8_t> data;
+    std::string error;
+    readFileBytes(path, offset, length, data, error);
+    if (callback) callback(std::move(data), std::move(error));
 }
 
 bool AsyncFileReader::processCompletedReads() { return false; }

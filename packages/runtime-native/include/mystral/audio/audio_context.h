@@ -30,6 +30,7 @@ class PannerNode;
 class BiquadFilterNode;
 class DynamicsCompressorNode;
 class AudioDestinationNode;
+class AnalyserNode;
 
 struct AudioVector3 {
     float x;
@@ -169,8 +170,14 @@ public:
     /** The registered chain, in connect order. Read under `AudioContext::mixMutex`. */
     const std::vector<AudioNode*>& postMixNodes() const { return postMix_; }
 
+    /** Analysers the mixer closes a block on after every voice. Under `AudioContext::mixMutex`. */
+    void addAnalyser(AnalyserNode* node);
+    void removeAnalyser(AnalyserNode* node);
+    const std::vector<AnalyserNode*>& analysers() const { return analysers_; }
+
 private:
     std::vector<AudioNode*> postMix_;
+    std::vector<AnalyserNode*> analysers_;
 };
 
 /**
@@ -294,6 +301,51 @@ private:
 };
 
 /**
+ * AnalyserNode - observes what is connected into it, for `getFloatFrequencyData` and
+ * `getFloatTimeDomainData`.
+ *
+ * The mixer walks one voice at a time, so `process` sums each voice's block into a per-block
+ * accumulator, and the mixer closes the block once every voice (and post-mix sum) has run:
+ * `commitBlock` appends the mono sum to a history ring. Silence therefore advances the history
+ * too, which a paused or stopped stream needs: an analyser that only moved when a voice reached it
+ * would keep reporting the last tone it heard. The ring and accumulator are allocated here, so the
+ * audio thread allocates nothing. The transform runs on the caller's thread, under the mix lock
+ * only for the copy: Blackman window, |X[k]| / N, Web Audio's smoothing, then dB.
+ */
+class AnalyserNode : public AudioNode {
+public:
+    static constexpr size_t kMaxFftSize = 32768;
+    static constexpr size_t kMaxBlockFrames = 4096;
+
+    explicit AnalyserNode(AudioContext* context);
+    ~AnalyserNode() override;
+
+    /** A power of two in [32, 32768], as Web Audio requires; false (unchanged) otherwise. */
+    bool setFftSize(size_t size);
+    size_t fftSize() const { return fftSize_.load(std::memory_order_relaxed); }
+    void setSmoothingTimeConstant(double value);
+    double smoothingTimeConstant() const { return smoothing_.load(std::memory_order_relaxed); }
+
+    void process(float* output, size_t numFrames, int numChannels) override;
+    /** Audio thread, under the mix lock: append this block's sum to the history. */
+    void commitBlock(size_t numFrames);
+
+    void getFloatTimeDomainData(float* out, size_t count);
+    void getFloatFrequencyData(float* out, size_t count);
+
+private:
+    /** The newest `count` history samples, oldest first, copied under the mix lock. */
+    void readHistory(float* out, size_t count);
+
+    std::atomic<size_t> fftSize_{2048};
+    std::atomic<double> smoothing_{0.8};
+    std::vector<float> block_;
+    std::vector<float> history_;
+    size_t write_ = 0;
+    std::vector<float> smoothed_;
+};
+
+/**
  * AudioBufferSourceNode - plays an AudioBuffer
  */
 class AudioBufferSourceNode : public AudioNode {
@@ -333,6 +385,7 @@ private:
     double loopEnd_ = 0;
     std::atomic<bool> isPlaying_{false};
     std::atomic<bool> endedPending_{false};
+    /** Read head in buffer frames; fractional when the buffer rate differs from the context's. */
     double playbackPosition_ = 0;
     AudioParam playbackRate_{1.0f};
     double startTime_ = 0;
@@ -368,6 +421,7 @@ public:
     std::unique_ptr<PannerNode> createPanner();
     std::unique_ptr<BiquadFilterNode> createBiquadFilter();
     std::unique_ptr<DynamicsCompressorNode> createDynamicsCompressor();
+    std::unique_ptr<AnalyserNode> createAnalyser();
 
     void setListenerPosition(float x, float y, float z);
     void setListenerOrientation(float forwardX, float forwardY, float forwardZ,
@@ -468,6 +522,49 @@ void resumeAllContexts();
 
 /** How many contexts are registered. For proofs, and for the resume marker. */
 size_t liveContextCount();
+
+/**
+ * Incremental Ogg Vorbis decoding, one packet at a time, for the WebCodecs `AudioDecoder` shim.
+ *
+ * stb_vorbis's pushdata API reads Ogg pages, not packets, so each packet is wrapped in a page of
+ * its own (with an unknown granule, so stb trims nothing: the caller owns end trimming, as
+ * WebCodecs callers do). The decoder holds one Vorbis setup; nothing here is shared or global.
+ */
+class VorbisStreamDecoder {
+public:
+    VorbisStreamDecoder() = default;
+    ~VorbisStreamDecoder();
+    VorbisStreamDecoder(const VorbisStreamDecoder&) = delete;
+    VorbisStreamDecoder& operator=(const VorbisStreamDecoder&) = delete;
+
+    /**
+     * Configure from a WebCodecs Vorbis description: Xiph-laced identification, comment and setup
+     * headers. False with `error` set on a malformed description.
+     */
+    bool open(const uint8_t* description, size_t length, std::string& error);
+    /**
+     * Decode one packet into planar float (`channels` planes of `frames` samples each). A packet
+     * that completes no audio (the first, which only primes the overlap) yields zero frames.
+     */
+    bool decode(const uint8_t* packet, size_t length, std::vector<float>& planar, int& frames,
+                std::string& error);
+    int channels() const { return channels_; }
+    int sampleRate() const { return sampleRate_; }
+
+private:
+    void* vorbis_ = nullptr;
+    int channels_ = 0;
+    int sampleRate_ = 0;
+    uint32_t sequence_ = 0;
+    std::vector<uint8_t> page_;
+};
+
+/**
+ * Wrap one packet in an Ogg page (single packet, CRC filled), the form stb_vorbis's pushdata API
+ * reads. `flags` are the page header flags; the granule is left unknown. Exposed for the test.
+ */
+void wrapOggPacket(const uint8_t* packet, size_t length, uint32_t sequence, uint8_t flags,
+                   std::vector<uint8_t>& page);
 
 /**
  * Decode audio file data (WAV, MP3, OGG, etc.)

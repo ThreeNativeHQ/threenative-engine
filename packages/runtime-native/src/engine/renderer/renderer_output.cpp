@@ -75,6 +75,7 @@ void Renderer::setPostNode(std::shared_ptr<const shader::PostNode> post) {
 void Renderer::setPostGraph(shader::graph::Node root) {
     const auto temporal = shader::graph::traaEffect(root);
     setPostNode(root ? std::make_shared<shader::PostNode>(shader::graph::serializedPost(root, output_.toneMapping, output_.srgb, output_.customToneMapping)) : nullptr);
+    if (precachesAfterReveal() && root != postGraph_) switchingPost_ = true;
     postGraph_ = root;
     if (temporal && temporal != liveTraa_) setTraa(TraaOptions{});
     if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); applySampleCount(); }

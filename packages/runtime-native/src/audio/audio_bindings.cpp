@@ -8,6 +8,7 @@
 #include "mystral/audio/audio_context.h"
 #include "mystral/js/engine.h"
 #include "runtime_scripts.h"
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -25,6 +26,17 @@ static std::unordered_map<void*, std::unique_ptr<GainNode>> g_gainNodes;
 static std::unordered_map<void*, std::unique_ptr<PannerNode>> g_pannerNodes;
 static std::unordered_map<void*, std::unique_ptr<BiquadFilterNode>> g_biquadNodes;
 static std::unordered_map<void*, std::unique_ptr<DynamicsCompressorNode>> g_compressorNodes;
+static std::unordered_map<void*, std::unique_ptr<AnalyserNode>> g_analyserNodes;
+static std::unordered_map<uint32_t, std::unique_ptr<VorbisStreamDecoder>> g_vorbisDecoders;
+static uint32_t g_nextVorbisDecoder = 1;
+
+// Buffers and source nodes whose JavaScript object was collected. The GC callback only records
+// them, because it can fire inside any allocation, including one made while `processAudioEvents`
+// walks `g_sourceNodes`; the erase happens at the top of the next `processAudioEvents`. Without
+// this every `createBuffer` and `createBufferSource` was kept for the life of the process: a
+// stream schedules four of each per second, and an hour of music would keep an hour of PCM.
+static std::vector<void*> g_releasedBuffers;
+static std::vector<void*> g_releasedSources;
 
 static js::Engine* g_jsEngine = nullptr;
 
@@ -231,6 +243,7 @@ js::JSValueHandle createAudioBufferJS(js::Engine* engine, std::shared_ptr<AudioB
     AudioBuffer* bufferPtr = buffer.get();
     g_audioBuffers[bufferPtr] = buffer;
     engine->setPrivateData(jsBuffer, bufferPtr);
+    engine->registerRelease(jsBuffer, [bufferPtr]() { g_releasedBuffers.push_back(bufferPtr); });
 
     // Properties
     engine->setProperty(jsBuffer, "sampleRate", engine->newNumber(buffer->sampleRate()));
@@ -250,7 +263,57 @@ js::JSValueHandle createAudioBufferJS(js::Engine* engine, std::shared_ptr<AudioB
             if (!data) return g_jsEngine->newUndefined();
 
             // Create Float32Array view into native buffer (no copy - JS writes directly to native memory)
-            return g_jsEngine->createFloat32ArrayView(data, length);
+            auto view = g_jsEngine->createFloat32ArrayView(data, length);
+            // The view borrows the buffer's samples, so it keeps the buffer alive for as long as it
+            // lives, even after the AudioBuffer object itself has been collected.
+            auto it = g_audioBuffers.find(bufferPtr);
+            if (it != g_audioBuffers.end()) {
+                g_jsEngine->registerRelease(view, [keep = it->second]() {});
+            }
+            return view;
+        })
+    );
+
+    // copyToChannel(source, channel, startInChannel = 0) / copyFromChannel(destination, channel,
+    // startInChannel = 0): Web Audio's copies between a Float32Array and one channel, as many
+    // frames as both hold. `AudioBus.stream` fills each quarter-second buffer this way.
+    const auto channelCopy = [](bool into) {
+        return [into](AudioBuffer* target, const std::vector<js::JSValueHandle>& args) -> js::JSValueHandle {
+            auto* engine = g_jsEngine;
+            if (args.size() < 2) {
+                engine->throwTypeError("copyToChannel/copyFromChannel need an array and a channel");
+                return engine->newUndefined();
+            }
+            size_t bytes = 0;
+            auto* samples = static_cast<float*>(engine->getArrayBufferData(args[0], &bytes));
+            const double channelValue = engine->toNumber(args[1]);
+            const double startValue = args.size() > 2 ? engine->toNumber(args[2]) : 0.0;
+            if (samples == nullptr && bytes != 0) {
+                engine->throwTypeError("copyToChannel/copyFromChannel need a Float32Array");
+                return engine->newUndefined();
+            }
+            if (!(channelValue >= 0) || channelValue >= target->numberOfChannels() || !(startValue >= 0)) {
+                engine->throwException("IndexSizeError: channel or startInChannel is out of range");
+                return engine->newUndefined();
+            }
+            float* channel = target->getChannelData(static_cast<int>(channelValue));
+            const size_t start = static_cast<size_t>(startValue);
+            const size_t length = target->length();
+            if (start >= length) return engine->newUndefined();
+            const size_t count = std::min(bytes / sizeof(float), length - start);
+            if (into) std::copy_n(samples, count, channel + start);
+            else std::copy_n(channel + start, count, samples);
+            return engine->newUndefined();
+        };
+    };
+    engine->setProperty(jsBuffer, "copyToChannel",
+        engine->newFunction("copyToChannel", [bufferPtr, copy = channelCopy(true)](void*, const std::vector<js::JSValueHandle>& args) {
+            return copy(bufferPtr, args);
+        })
+    );
+    engine->setProperty(jsBuffer, "copyFromChannel",
+        engine->newFunction("copyFromChannel", [bufferPtr, copy = channelCopy(false)](void*, const std::vector<js::JSValueHandle>& args) {
+            return copy(bufferPtr, args);
         })
     );
 
@@ -280,14 +343,13 @@ js::JSValueHandle createSourceNodeJS(js::Engine* engine, AudioBufferSourceNode* 
                 return g_jsEngine->newUndefined();
             }
 
-            // Find the shared_ptr by matching the raw pointer
+            // The registry is keyed by the native pointer, so this is a lookup, not a scan of every
+            // buffer ever made.
             AudioBuffer* rawBuffer = static_cast<AudioBuffer*>(privateData);
-            for (auto& pair : g_audioBuffers) {
-                if (pair.second.get() == rawBuffer) {
-                    nodePtr->setBuffer(pair.second);
-                    std::cout << "[Audio] Buffer set on source node (" << rawBuffer->length() << " frames)" << std::endl;
-                    return g_jsEngine->newUndefined();
-                }
+            auto found = g_audioBuffers.find(rawBuffer);
+            if (found != g_audioBuffers.end()) {
+                nodePtr->setBuffer(found->second);
+                return g_jsEngine->newUndefined();
             }
 
             std::cerr << "[Audio] Warning: buffer not found in registry" << std::endl;
@@ -316,9 +378,7 @@ js::JSValueHandle createSourceNodeJS(js::Engine* engine, AudioBufferSourceNode* 
             double offset = args.size() > 1 ? g_jsEngine->toNumber(args[1]) : 0;
             double duration = args.size() > 2 ? g_jsEngine->toNumber(args[2]) : -1;
 
-            std::cout << "[Audio] source.start() called - when=" << when << " offset=" << offset << std::endl;
             nodePtr->start(when, offset, duration);
-            std::cout << "[Audio] source.start() - isPlaying=" << nodePtr->isPlaying() << std::endl;
             return g_jsEngine->newUndefined();
         })
     );
@@ -596,6 +656,7 @@ js::JSValueHandle createAudioContextJS(js::Engine* engine, AudioContext* ctxPtr)
             // Pass undefined for context (not needed for our implementation)
             auto jsNode = createSourceNodeJS(g_jsEngine, nodePtr, g_jsEngine->newUndefined());
             g_sourceNodes[nodePtr] = std::move(node);
+            g_jsEngine->registerRelease(jsNode, [nodePtr]() { g_releasedSources.push_back(nodePtr); });
             g_jsEngine->freezeHandle(jsNode);
             g_sourceHandles[nodePtr] = jsNode;
 
@@ -646,6 +707,53 @@ js::JSValueHandle createAudioContextJS(js::Engine* engine, AudioContext* ctxPtr)
             auto* nodePtr = node.get();
             auto jsNode = createDynamicsCompressorJS(g_jsEngine, nodePtr, g_jsEngine->newUndefined());
             g_compressorNodes[nodePtr] = std::move(node);
+            return jsNode;
+        })
+    );
+
+    // createAnalyser() - observes what is connected into it (PRD-979's output probe). The
+    // fftSize / smoothingTimeConstant accessors are added by audio-context-constructor.js.
+    engine->setProperty(jsCtx, "createAnalyser",
+        engine->newFunction("createAnalyser", [ctxPtr](void*, const std::vector<js::JSValueHandle>&) {
+            auto node = ctxPtr->createAnalyser();
+            auto* nodePtr = node.get();
+            auto jsNode = g_jsEngine->newObject();
+            installAudioNodeBindings(g_jsEngine, jsNode, nodePtr);
+            g_jsEngine->setProperty(jsNode, "_setFftSize",
+                g_jsEngine->newFunction("_setFftSize", [nodePtr](void*, const std::vector<js::JSValueHandle>& args) {
+                    const double value = args.empty() ? 0.0 : g_jsEngine->toNumber(args[0]);
+                    if (!(value > 0) || !nodePtr->setFftSize(static_cast<size_t>(value)))
+                        g_jsEngine->throwException("IndexSizeError: fftSize must be a power of two in [32, 32768]");
+                    return g_jsEngine->newUndefined();
+                }));
+            g_jsEngine->setProperty(jsNode, "_getFftSize",
+                g_jsEngine->newFunction("_getFftSize", [nodePtr](void*, const std::vector<js::JSValueHandle>&) {
+                    return g_jsEngine->newNumber(static_cast<double>(nodePtr->fftSize()));
+                }));
+            g_jsEngine->setProperty(jsNode, "_setSmoothing",
+                g_jsEngine->newFunction("_setSmoothing", [nodePtr](void*, const std::vector<js::JSValueHandle>& args) {
+                    if (!args.empty()) nodePtr->setSmoothingTimeConstant(g_jsEngine->toNumber(args[0]));
+                    return g_jsEngine->newUndefined();
+                }));
+            g_jsEngine->setProperty(jsNode, "_getSmoothing",
+                g_jsEngine->newFunction("_getSmoothing", [nodePtr](void*, const std::vector<js::JSValueHandle>&) {
+                    return g_jsEngine->newNumber(nodePtr->smoothingTimeConstant());
+                }));
+            const auto readInto = [nodePtr](bool frequency) {
+                return [nodePtr, frequency](void*, const std::vector<js::JSValueHandle>& args) {
+                    size_t bytes = 0;
+                    auto* out = args.empty() ? nullptr : static_cast<float*>(g_jsEngine->getArrayBufferData(args[0], &bytes));
+                    if (out == nullptr) return g_jsEngine->newUndefined();
+                    if (frequency) nodePtr->getFloatFrequencyData(out, bytes / sizeof(float));
+                    else nodePtr->getFloatTimeDomainData(out, bytes / sizeof(float));
+                    return g_jsEngine->newUndefined();
+                };
+            };
+            g_jsEngine->setProperty(jsNode, "getFloatFrequencyData", g_jsEngine->newFunction("getFloatFrequencyData", readInto(true)));
+            g_jsEngine->setProperty(jsNode, "getFloatTimeDomainData", g_jsEngine->newFunction("getFloatTimeDomainData", readInto(false)));
+            g_jsEngine->setProperty(jsNode, "minDecibels", g_jsEngine->newNumber(-100));
+            g_jsEngine->setProperty(jsNode, "maxDecibels", g_jsEngine->newNumber(-30));
+            g_analyserNodes[nodePtr] = std::move(node);
             return jsNode;
         })
     );
@@ -775,6 +883,53 @@ void initializeAudioBindings(js::Engine* engine) {
         }
     );
 
+    // The WebCodecs AudioDecoder shim (webcodecs-audio-decoder.js) decodes Ogg Vorbis packets
+    // through these. Decoding runs on the calling (game) thread, never the mix callback.
+    engine->setGlobalProperty("__tnVorbisOpen",
+        engine->newFunction("__tnVorbisOpen", [](void*, const std::vector<js::JSValueHandle>& args) -> js::JSValueHandle {
+            auto* engine = g_jsEngine;
+            size_t length = 0;
+            auto* data = args.empty() ? nullptr : static_cast<const uint8_t*>(engine->getArrayBufferData(args[0], &length));
+            auto decoder = std::make_unique<VorbisStreamDecoder>();
+            std::string error = "AudioDecoder: the Vorbis description is missing";
+            if (data == nullptr || !decoder->open(data, length, error)) {
+                engine->throwException(error.c_str());
+                return engine->newUndefined();
+            }
+            const uint32_t id = g_nextVorbisDecoder++;
+            auto result = engine->newObject();
+            engine->setProperty(result, "id", engine->newNumber(id));
+            engine->setProperty(result, "channels", engine->newNumber(decoder->channels()));
+            engine->setProperty(result, "sampleRate", engine->newNumber(decoder->sampleRate()));
+            g_vorbisDecoders[id] = std::move(decoder);
+            return result;
+        }));
+    engine->setGlobalProperty("__tnVorbisDecode",
+        engine->newFunction("__tnVorbisDecode", [](void*, const std::vector<js::JSValueHandle>& args) -> js::JSValueHandle {
+            auto* engine = g_jsEngine;
+            auto it = args.size() < 2 ? g_vorbisDecoders.end()
+                                      : g_vorbisDecoders.find(static_cast<uint32_t>(engine->toNumber(args[0])));
+            if (it == g_vorbisDecoders.end()) {
+                engine->throwException("AudioDecoder: the decoder is closed");
+                return engine->newUndefined();
+            }
+            size_t length = 0;
+            auto* data = static_cast<const uint8_t*>(engine->getArrayBufferData(args[1], &length));
+            std::vector<float> planar;
+            int frames = 0;
+            std::string error;
+            if (data == nullptr || !it->second->decode(data, length, planar, frames, error)) {
+                engine->throwException(error.empty() ? "AudioDecoder: empty packet" : error.c_str());
+                return engine->newUndefined();
+            }
+            return engine->createFloat32Array(planar.data(), planar.size());
+        }));
+    engine->setGlobalProperty("__tnVorbisClose",
+        engine->newFunction("__tnVorbisClose", [](void*, const std::vector<js::JSValueHandle>& args) {
+            if (!args.empty()) g_vorbisDecoders.erase(static_cast<uint32_t>(g_jsEngine->toNumber(args[0])));
+            return g_jsEngine->newUndefined();
+        }));
+
     // QuickJS native callbacks used directly with `new` keep their empty
     // constructor receiver. Copy the native context surface onto a JavaScript
     // receiver so Three.js gets the browser constructor contract on every engine.
@@ -785,12 +940,25 @@ void initializeAudioBindings(js::Engine* engine) {
     if (!evalAudioScript(*engine, runtime_scripts::Script::install_async_audio_decode, "install-async-audio-decode.js")) {
         std::cerr << "[Audio] Failed to install the async audio decode drain" << std::endl;
     }
+    if (!evalAudioScript(*engine, runtime_scripts::Script::webcodecs_audio_decoder, "webcodecs-audio-decoder.js")) {
+        std::cerr << "[Audio] Failed to install the WebCodecs AudioDecoder" << std::endl;
+    }
 
     std::cout << "[Audio] Web Audio API bindings initialized" << std::endl;
 }
 
 void processAudioEvents() {
     if (!g_jsEngine) return;
+
+    // Collected since the last call (see `g_releasedBuffers`). A source node unregisters from its
+    // context in its destructor, under the mixer's lock, so the mix callback never sees it freed.
+    for (void* key : g_releasedSources) {
+        g_sourceHandles.erase(key);
+        g_sourceNodes.erase(key);
+    }
+    g_releasedSources.clear();
+    for (void* key : g_releasedBuffers) g_audioBuffers.erase(key);
+    g_releasedBuffers.clear();
 
     // A finished decode is data waiting for a V8 object, and this is the only thread allowed to
     // build one. Bounded per call, so a frame that took a burst of queue entries still returns.
@@ -841,6 +1009,10 @@ void cleanupAudioBindings() {
     g_pannerNodes.clear();
     g_biquadNodes.clear();
     g_compressorNodes.clear();
+    g_analyserNodes.clear();
+    g_vorbisDecoders.clear();
+    g_releasedSources.clear();
+    g_releasedBuffers.clear();
     g_audioBuffers.clear();
     g_jsEngine = nullptr;
 }

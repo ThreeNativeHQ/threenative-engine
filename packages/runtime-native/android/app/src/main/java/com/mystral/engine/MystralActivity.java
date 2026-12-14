@@ -89,6 +89,15 @@ public class MystralActivity extends SDLActivity {
         }
     }
 
+    /** Streamed `fetch` (PRD-979): called over JNI from the runtime thread; see `TnHttpStream`. */
+    public void openHttpStream(int id, String method, String url, String[] headers, byte[] body) {
+        TnHttpStream.open(id, method, url, headers, body);
+    }
+
+    public void cancelHttpStream(int id) {
+        TnHttpStream.cancel(id);
+    }
+
     /**
      * Return top, right, bottom and left display cutout/system-bar insets in drawable pixels.
      * Native refreshes this coarse value when SDL reports a resize or system-bar change.

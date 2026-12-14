@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { NodeIO } from "@gltf-transform/core";
-import type { Document } from "@gltf-transform/core";
+import { Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect, it, vi } from "vitest";
@@ -10,12 +9,14 @@ import {
   buildFixtureDocument,
   buildFixtureGlb,
 } from "../../../test-support/generate-fixture-model.js";
+import { losslessWebModelPass } from "../src/passes/lossless-web.js";
 import {
   assertNoDrift,
   assertSimplifiedWithinBounds,
   modelPass,
   reachableStats,
 } from "../src/passes/model.js";
+import { packGlb, unpackGlb } from "../src/passes/shared-images.js";
 
 /** Re-reads pass output exactly as self-verification does: codecs registered. */
 async function readVerified(buffer: Buffer): Promise<ReturnType<Document["getRoot"]>> {
@@ -33,6 +34,54 @@ function countTriangles(document: ReturnType<Document["getRoot"]>): number {
       .reduce((total, primitive) => total + (primitive.getIndices()?.getCount() ?? 0), 0) / 3
   );
 }
+
+describe("losslessWebModelPass", () => {
+  it("packs skinned geometry without rounding attributes or changing pixels", async () => {
+    const input = Buffer.from(await buildFixtureGlb());
+    const result = await losslessWebModelPass().apply(input, "character.glb");
+    if (Buffer.isBuffer(result)) throw new Error("expected savings");
+    expect(result.buffer.length).toBeLessThan(input.length);
+    expect(await losslessWebModelPass().apply(result.buffer, "packed.glb")).toBe(result.buffer);
+    const source = await readVerified(input);
+    const output = await readVerified(result.buffer);
+    expect(result.entry?.extensions).toContain("EXT_meshopt_compression");
+    expect(result.entry?.extensions).toContain("EXT_texture_webp");
+    expect(output.listAccessors().map((a) => a.getArray())).toEqual(
+      source.listAccessors().map((a) => a.getArray()),
+    );
+    const sharp = (await import("sharp")).default;
+    const pixels = (root: typeof source) =>
+      Promise.all(
+        root.listTextures().map((t) =>
+          sharp(t.getImage() ?? undefined)
+            .ensureAlpha()
+            .raw()
+            .toBuffer(),
+        ),
+      );
+    expect(await pixels(output)).toEqual(await pixels(source));
+  });
+  it("keeps tiny inputs, custom extensions and non-models intact", async () => {
+    const pass = losslessWebModelPass();
+    const doc = new Document();
+    const position = doc
+      .createAccessor()
+      .setType("VEC3")
+      .setArray(new Float32Array(36))
+      .setBuffer(doc.createBuffer());
+    doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute("POSITION", position));
+    const tiny = Buffer.from(await new NodeIO().writeBinary(doc));
+    expect(await pass.apply(tiny, "tiny.glb")).toBe(tiny);
+    const json = unpackGlb(Buffer.from(await buildFixtureGlb()));
+    json.json.extensionsUsed = ["TN_discrete_lod"];
+    const custom = packGlb(json.json, json.bin).buffer;
+    expect(await pass.apply(custom, "custom.glb")).toBe(custom);
+    expect(await pass.apply(tiny, "other.png")).toBe(tiny);
+    await expect(pass.apply(Buffer.from("broken"), "broken.glb")).rejects.toThrow(
+      "TN_ASSETS_MODEL_UNREADABLE",
+    );
+  });
+});
 
 describe("modelPass", () => {
   it("should not grow a 150-byte source image", async () => {

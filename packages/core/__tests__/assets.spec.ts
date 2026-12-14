@@ -1347,6 +1347,404 @@ describe("IAssetLoader compressed textures", () => {
     assets.dispose();
   });
 
+  /** Every live mip's compressed blocks, summed from the textures themselves: the pool's oracle. */
+  const liveBlockBytes = (textures: readonly CompressedTexture[]): number =>
+    textures.reduce(
+      (sum, texture) =>
+        sum +
+        texture.mipmaps.reduce(
+          (bytes, mip) => bytes + Math.ceil(mip.width / 4) * Math.ceil(mip.height / 4) * 16,
+          0,
+        ),
+      0,
+    );
+  /** Ranged hosts for named `.ktx2` outputs behind one manifest, and every read each one saw. */
+  function ktx2Hosts(
+    names: readonly string[],
+    side: number,
+    levels: number,
+    intercept?: (name: string, range: string | null) => Promise<Response | undefined> | undefined,
+    aliases: Readonly<Record<string, string>> = {},
+  ) {
+    const file = wholeKtx2(side, levels, 0);
+    const hosts = new Map(names.map((name) => [name, ktx2Host(file, { ranges: true })]));
+    const entries = {
+      ...Object.fromEntries(names.map((name) => [`${name}.png`, { output: `${name}.ktx2` }])),
+      ...Object.fromEntries(
+        Object.entries(aliases).map(([path, name]) => [path, { output: `${name}.ktx2` }]),
+      ),
+    };
+    const read = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json")) return manifestResponse({ version: 1, entries });
+      const name = /\/([^/]+)\.ktx2$/u.exec(url)?.[1] ?? "";
+      const host = hosts.get(name);
+      if (host === undefined) return new Response(null, { status: 404 });
+      const intercepted = await intercept?.(name, new Headers(init?.headers).get("range"));
+      if (intercepted !== undefined) {
+        host.ranges.push(new Headers(init?.headers).get("range"));
+        return intercepted;
+      }
+      return host.read(input, init);
+    };
+    const fine = (name: string) =>
+      (hosts.get(name)?.ranges ?? []).filter((range) => !range?.startsWith("bytes=0-")).length;
+    const opens = (name: string) =>
+      (hosts.get(name)?.ranges ?? []).filter((range) => range?.startsWith("bytes=0-")).length;
+    return { fine, opens, read };
+  }
+  const bcRenderer = {
+    hasFeature: (name: string) => name === "texture-compression-bc",
+    isWebGPURenderer: true,
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+
+  // PRD-975 AC-1: a failed upgrade leaves its usable mips bound, so they stay charged to the pool.
+  it.each(["503", "decoder"] as const)(
+    "keeps a failed upgrade's live mips charged to the pool (%s)",
+    async (failure) => {
+      let failNext = false;
+      const hosts = ktx2Hosts(["a", "b", "c"], 2048, 12, (name, range) =>
+        failure === "503" && name === "a" && range !== null && !range.startsWith("bytes=0-")
+          ? Promise.resolve(new Response(null, { status: 503 }))
+          : undefined,
+      );
+      vi.stubGlobal("fetch", hosts.read);
+      if (failure === "decoder") {
+        const parse = KTX2Loader.prototype.parse;
+        vi.spyOn(KTX2Loader.prototype, "parse").mockImplementation(function (
+          this: KTX2Loader,
+          buffer,
+          onLoad,
+          onError,
+        ) {
+          if (!failNext) return parse.call(this, buffer, onLoad, onError);
+          failNext = false;
+          onError?.(new Error("decoder refused the level"));
+          return Promise.resolve(undefined as never);
+        });
+      }
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const failures = () =>
+        warn.mock.calls.filter(([line]) => String(line).startsWith("TN_ASSETS_STREAM_FAILED"));
+      let clock = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      const pool = 120_000;
+      const assets = createAssetLoader({
+        basePath: "/assets",
+        cache: false,
+        renderer: bcRenderer,
+        texturePoolBytes: pool,
+      });
+      const scene = new Group();
+      const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+      camera.updateMatrixWorld();
+      const meshes = new Map<CompressedTexture, Mesh>();
+      const add = async (name: string) => {
+        const map = (await assets.texture(`${name}.png`)) as CompressedTexture;
+        const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map }));
+        meshes.set(map, mesh);
+        scene.add(mesh);
+        return map;
+      };
+      const show = (visible: CompressedTexture) => {
+        clock += 101;
+        for (const [map, mesh] of meshes) mesh.position.set(map === visible ? 0 : 100, 0, -2);
+        scene.updateMatrixWorld(true);
+        assets.updateTextureMips?.(scene, camera, 2048);
+      };
+      const a = await add("a");
+      const b = await add("b");
+      const tail = a.image.width;
+      expect(tail).toBe(128);
+      await assets.startBackgroundFill();
+      failNext = true;
+      show(a);
+      await vi.waitFor(() => expect(failures()).toHaveLength(1));
+      expect(a.image.width).toBe(tail); // the fallback still draws
+      const c = await add("c");
+      show(b);
+      await settle();
+      // A, B and C's tails plus B's next level do not fit: B waits instead of overrunning the pool.
+      expect(b.image.width).toBe(tail);
+      expect(hosts.fine("b")).toBe(0);
+      expect(liveBlockBytes([a, b, c])).toBeLessThanOrEqual(pool);
+      // Repeated scans never retry the failed level.
+      for (let scan = 0; scan < 5; scan += 1) {
+        show(a);
+        await settle();
+      }
+      expect(hosts.fine("a")).toBe(1);
+      expect(failures()).toHaveLength(1);
+      // Releasing A frees its tail, and B's next level now fits.
+      assets.release("texture", "a.png");
+      scene.remove(meshes.get(a) as Mesh);
+      meshes.delete(a);
+      show(b);
+      await vi.waitFor(() => expect(b.image.width).toBe(tail * 2));
+      expect(liveBlockBytes([b, c])).toBeLessThanOrEqual(pool);
+      assets.dispose();
+    },
+  );
+
+  it("never retries a failed level and lets queued background fill run at once", async () => {
+    vi.stubGlobal("caches", new FakeCacheStorage());
+    vi.stubGlobal("navigator", {
+      connection: { saveData: false },
+      storage: { persist: async () => true },
+    });
+    const bytes = wholeKtx2(256, 9, 0);
+    const host = ktx2Host(bytes, { ranges: true });
+    let failFine: (() => void) | undefined;
+    let bgStarts = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("assets.manifest.json"))
+        return manifestResponse({
+          version: 1,
+          entries: {
+            "bg.bin": { bytes: 4, kind: "texture", output: "bg.11223344.bin" },
+            "rock.png": { bytes: bytes.byteLength, kind: "texture", output: "rock.a1b2c3d4.ktx2" },
+          },
+        });
+      if (url.includes("bg.11223344.bin")) {
+        bgStarts += 1;
+        return new Response(new Uint8Array(4));
+      }
+      const range =
+        init?.headers !== undefined
+          ? new Headers(init.headers).get("range")
+          : input instanceof Request
+            ? input.headers.get("range")
+            : null;
+      if (range !== null && !range.startsWith("bytes=0-")) {
+        host.ranges.push(range);
+        await new Promise<void>((resolve) => {
+          failFine = resolve;
+        });
+        return new Response(null, { status: 503 });
+      }
+      return host.read(input, init);
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({ basePath: "/assets", renderer: bcRenderer });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    assets.openTextureResidency?.();
+    clock = 101;
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    await vi.waitFor(() => expect(failFine).toBeDefined());
+    const fill = assets.startBackgroundFill();
+    await settle();
+    expect(bgStarts).toBe(0); // held behind the visible upgrade
+    failFine?.();
+    // Well inside the 250 ms hold timer: the failure itself releases the queued fill.
+    await vi.waitFor(() => expect(bgStarts).toBe(1), { timeout: 100 });
+    await fill;
+    const reads = host.ranges.length;
+    for (let scan = 0; scan < 5; scan += 1) {
+      clock += 101;
+      assets.updateTextureMips?.(mesh, camera, 2048);
+      await settle();
+    }
+    expect(host.ranges).toHaveLength(reads);
+    expect(texture.image.width).toBe(128);
+    assets.dispose();
+  });
+
+  // PRD-975 AC-2: a Range prefix lives while an owner holds it and is retired at the last release.
+  it("shares one prefix between owners until the final release, then opens a fresh one", async () => {
+    const file = wholeKtx2(2048, 12, 0);
+    const host = ktx2Host(file, { ranges: true });
+    const uri = "/assets/rock.ktx2";
+    type HostedLoader = GLTFLoader & {
+      imageSource?: (url: string) => Promise<Uint8Array | undefined>;
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === uri) return host.read(input, init);
+      if (url.endsWith(".glb")) return new Response('{"asset":{"version":"2.0"}}');
+      return manifestResponse({
+        version: 1,
+        entries: {
+          "rock.png": { output: "rock.ktx2" },
+          "alias.png": { output: "rock.ktx2" },
+          "ship.glb": {
+            kind: "model",
+            output: "ship.glb",
+            sharedImages: [{ codec: "uastc", output: "rock.ktx2" }],
+          },
+        },
+      });
+    });
+    const prototype = GLTFLoader.prototype;
+    Object.defineProperty(prototype, "imageSource", { configurable: true, writable: true });
+    vi.spyOn(prototype, "parse").mockImplementation(function (
+      this: HostedLoader,
+      _bytes: ArrayBuffer,
+      _path: string,
+      onLoad: (result: unknown) => void,
+      onError?: (reason: unknown) => void,
+    ) {
+      void Promise.resolve(this.imageSource?.(uri)).then(
+        () => onLoad({ nativeImageUris: [uri], scene: new Group() }),
+        onError,
+      );
+      return this;
+    } as never);
+    const opens = () => host.ranges.filter((range) => range?.startsWith("bytes=0-")).length;
+    const assets = createAssetLoader({
+      backgroundFill: false,
+      basePath: "/assets",
+      cache: false,
+      renderer: bcRenderer,
+    });
+    try {
+      // Two logical paths, one file: one prefix until both are released.
+      const first = await assets.texture("rock.png");
+      await assets.texture("alias.png");
+      expect(opens()).toBe(1);
+      assets.release("texture", "rock.png");
+      await assets.texture("rock.png");
+      expect(opens()).toBe(1);
+      assets.release("texture", "rock.png");
+      assets.release("texture", "alias.png");
+      expect(streamedTextureOf(first)).toBeUndefined(); // nothing reachable keeps the old prefix
+      await assets.texture("rock.png");
+      expect(opens()).toBe(2);
+
+      // A configured copy is an owner of its own while the game holds it.
+      const copy = await assets.texture("rock.png", { repeat: 2 });
+      assets.release("texture", "rock.png");
+      await assets.texture("alias.png");
+      expect(opens()).toBe(2);
+      copy.dispose();
+      assets.release("texture", "alias.png");
+      await assets.texture("rock.png");
+      expect(opens()).toBe(3);
+
+      // A model sharing the image keeps the prefix after the texture's release.
+      await assets.model("ship.glb");
+      assets.release("texture", "rock.png");
+      await assets.texture("rock.png");
+      expect(opens()).toBe(3);
+      assets.release("model", "ship.glb");
+      assets.release("texture", "rock.png");
+      await assets.texture("rock.png");
+      expect(opens()).toBe(4);
+
+      // Released before it settled: the late texture is disposed and its prefix retired.
+      assets.release("texture", "rock.png");
+      const early = assets.texture("alias.png");
+      assets.release("texture", "alias.png");
+      const late = await early;
+      expect(streamedTextureOf(late)).toBeUndefined();
+      await assets.texture("rock.png");
+      expect(opens()).toBe(6);
+
+      // Clear retires every prefix.
+      assets.clear();
+      await assets.texture("rock.png");
+      expect(opens()).toBe(7);
+    } finally {
+      Reflect.deleteProperty(prototype, "imageSource");
+      assets.dispose();
+    }
+  });
+
+  it("reports the shared Range streams and their bytes, and drops a released one", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const lines: Array<{ streams?: number; streamBytes?: number }> = [];
+    vi.spyOn(console, "info").mockImplementation((line: unknown) => {
+      if (String(line).startsWith("TN_STREAMING_POOL "))
+        lines.push(JSON.parse(String(line).slice("TN_STREAMING_POOL ".length)));
+    });
+    const assets = createAssetLoader({ basePath: "/assets", cache: false, renderer: bcRenderer });
+    const texture = await assets.texture("rock.png");
+    const bytes = (await streamOf(texture)).bytesRead;
+    expect(bytes).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(lines.at(-1)).toMatchObject({ streams: 1, streamBytes: bytes }), {
+      timeout: 4000,
+    });
+    assets.release("texture", "rock.png");
+    await vi.waitFor(() => expect(lines.at(-1)).toMatchObject({ streams: 0, streamBytes: 0 }), {
+      timeout: 4000,
+    });
+    assets.dispose();
+  });
+
+  it("keeps a replacement load's texture and stream from a late old read or rejection", async () => {
+    const pending: { range: string | null; resolve: (fail: boolean) => void }[] = [];
+    let defer = true;
+    const hosts = ktx2Hosts(
+      ["rock"],
+      2048,
+      12,
+      (_name, range) =>
+        defer
+          ? new Promise<Response | undefined>((resolve) => {
+              pending.push({
+                range,
+                resolve: (fail) => resolve(fail ? new Response(null, { status: 503 }) : undefined),
+              });
+            })
+          : undefined,
+      { "alias.png": "rock" },
+    );
+    vi.stubGlobal("fetch", hosts.read);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({ basePath: "/assets", cache: false, renderer: bcRenderer });
+    // An open rejected after its owner left must not evict the replacement's stream.
+    const stale = assets.texture("rock.png");
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    assets.release("texture", "rock.png");
+    const replacement = assets.texture("rock.png");
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]?.resolve(false);
+    const texture = (await replacement) as CompressedTexture;
+    pending[0]?.resolve(true);
+    await expect(stale).rejects.toThrow(/TN_ASSETS_UNRESOLVED/u);
+    expect(streamedTextureOf(texture)).toBeDefined();
+    expect(hosts.opens("rock")).toBe(2);
+    defer = false;
+    await assets.texture("alias.png"); // joins the replacement's prefix: it was not evicted
+    expect(hosts.opens("rock")).toBe(2);
+    assets.release("texture", "alias.png");
+    defer = true;
+
+    // A finer read of a released texture lands after its replacement: it changes nothing there.
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }));
+    mesh.position.set(0, 0, -2);
+    mesh.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    clock += 101;
+    assets.updateTextureMips?.(mesh, camera, 2048);
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    const tail = texture.image.width;
+    assets.release("texture", "rock.png");
+    defer = false;
+    const next = (await assets.texture("rock.png")) as CompressedTexture;
+    expect(hosts.opens("rock")).toBe(3);
+    pending[2]?.resolve(false);
+    await settle();
+    expect(next.image.width).toBe(tail);
+    expect(streamedTextureOf(next)).toBeDefined();
+    await assets.texture("alias.png");
+    expect(hosts.opens("rock")).toBe(3);
+    assets.dispose();
+  });
+
   it("holds background fill downloads while visible streamed textures are promoting mips", async () => {
     vi.stubGlobal("caches", new FakeCacheStorage());
     vi.stubGlobal("navigator", {

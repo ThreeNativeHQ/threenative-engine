@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "name": "native-smoke-audio-stream-bounded-android",
+  "target": "desktop",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 2,
+  "artifacts": {
+    "console": true,
+    "screenshots": false
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "unlock-audio",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "label": "bounded-done",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "done"
+      },
+      "timeoutMs": 150000,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "check",
+        "equals": "bounded",
+        "allowTrivial": "The page URL picks the check; this pins the scenario to it."
+      },
+      {
+        "id": "state",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Initially empty; an exception in the proof fills it, so a pass needs it to stay empty after phase done."
+      },
+      {
+        "id": "state",
+        "path": "boundedOk",
+        "equals": true
+      }
+    ]
+  }
+}

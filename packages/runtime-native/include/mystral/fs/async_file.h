@@ -17,6 +17,7 @@
  * The callback runs on the main thread during EventLoop::runOnce().
  */
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -64,10 +65,12 @@ public:
     bool isReady() const;
 
     /**
-     * Read a file asynchronously.
+     * Read a file asynchronously: the whole file, or up to `length` bytes from `offset` (clamped
+     * to the end, so a read past it returns no bytes). `fetch` streams a body this way (PRD-979).
      * The callback is invoked on the main thread when complete.
      */
-    void readFile(const std::string& path, AsyncFileCallback callback);
+    void readFile(const std::string& path, AsyncFileCallback callback, uint64_t offset = 0,
+                  uint64_t length = UINT64_MAX);
 
     /**
      * Process completed file reads, invoking their callbacks.

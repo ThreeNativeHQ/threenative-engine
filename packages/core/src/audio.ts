@@ -6,6 +6,7 @@ import {
   AudioContext as ThreeAudioContext,
   type Vector3,
 } from "three";
+import { AudioStreamVoice, type IAudioStream, type IAudioStreamOptions } from "./audio-stream.js";
 import { hostGestureTarget, hostWindow } from "./platform.js";
 
 /**
@@ -268,6 +269,7 @@ export class AudioBus {
   /** Retired voices ready to sound again, split by kind: a panner cannot be un-built. */
   #freeFlat: PooledVoice[] = [];
   #freePositional: PooledVoice[] = [];
+  #streams = new Set<AudioStreamVoice>();
   #maxVoices: number;
   /** The bus master compressor, ahead of the listener's volume gain. See `#installCompressor`. */
   #compressor: DynamicsCompressorNode | undefined;
@@ -416,6 +418,7 @@ export class AudioBus {
       voice.pause();
       entry.held = true;
     }
+    for (const stream of this.#streams) stream.pause();
   }
 
   /** Sound the held voices again from where they stopped, then release anything queued. */
@@ -432,6 +435,7 @@ export class AudioBus {
       }
       this.#sound(entry, CLICKLESS_SECONDS);
     }
+    for (const stream of this.#streams) stream.resume();
     this.#flushQueue();
   }
 
@@ -494,6 +498,7 @@ export class AudioBus {
     const context = this.listener.context as AudioContext & { resume?: () => Promise<void> };
     if (context.resume !== undefined) await context.resume();
     this.#unlocked = true;
+    for (const stream of this.#streams) stream.resume();
     this.#flushQueue();
   }
 
@@ -561,6 +566,34 @@ export class AudioBus {
   }
 
   /**
+   * Play a long Ogg Vorbis track from an `https:` URL or a packaged asset path while it downloads.
+   *
+   * The handle comes back at once, so a stalled start can still be stopped. Playback begins after
+   * a few seconds are buffered and holds at most `maxBufferedSeconds` of decoded audio (default 4)
+   * and about 320 KiB of encoded bytes, whatever the song's length; a stopped track transfers
+   * nothing more. It follows this bus's volume, pause and disposal, and loops by default like
+   * `music`. `finished` resolves at the end or on `stop`, and rejects on an HTTP error, a refused
+   * or interrupted transfer, or a corrupt stream; the error names the URL without its query.
+   * Needs the platform's WebCodecs Vorbis decoder; a runtime without one fails `finished`.
+   */
+  stream(source: string, options: IAudioStreamOptions = {}): IAudioStream {
+    if (this.#disposed) throw new Error("AudioBus.stream: this bus is disposed.");
+    const stream = new AudioStreamVoice(
+      {
+        canPlay: () => this.#unlocked && !this.#paused && !this.#disposed,
+        context: this.listener.context,
+        destination: this.#compressor ?? this.listener.getInput(),
+        release: (voice) => this.#streams.delete(voice),
+      },
+      source,
+      options,
+    );
+    this.#streams.add(stream);
+    if (this.#paused) stream.pause();
+    return stream;
+  }
+
+  /**
    * Stop one voice and give it back to the pool.
    *
    * The missing primitive: `stop()` silenced every voice or none, and stopping the handle
@@ -583,6 +616,7 @@ export class AudioBus {
   }
 
   stop(): void {
+    for (const stream of [...this.#streams]) stream.stop();
     for (const { voice } of this.#queue) voice.removeFromParent();
     this.#queue = [];
     for (const entry of this.#live.splice(0)) this.#retire(entry);

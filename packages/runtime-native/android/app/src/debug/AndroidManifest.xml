@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets a playtest reach its host-side test origin over plain HTTP on the
+     loopback that `adb reverse` forwards (PRD-979). Release builds keep the platform default,
+     which refuses cleartext everywhere. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>

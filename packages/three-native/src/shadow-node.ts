@@ -19,6 +19,7 @@ interface IShadowObject {
   id: number;
   parent?: IShadowObject | null;
   geometry?: object;
+  __walk?(visibleOnly: boolean, withParents: boolean, meshesOnly: boolean): IShadowObject[];
   traverse(callback: (child: IShadowObject) => void): void;
 }
 /** Transfer registered chain data: the derived rungs and their errors. Native chooses its rung separately for every shadow level. */
@@ -83,6 +84,14 @@ export function reportVirtualShadowFrame(pending: number, rendered: number): voi
   }
 }
 
+function walkShadowMeshes(root: IShadowObject, visit: (child: IShadowObject) => void): void {
+  if (typeof root.__walk !== "function") {
+    root.traverse(visit);
+    return;
+  }
+  for (const child of root.__walk(false, false, true)) visit(child);
+}
+
 export function syncVirtualShadowLods(): void {
   const chains = (globalThis as Record<symbol, unknown>)[
     Symbol.for("threenative.discreteLodChains")
@@ -97,10 +106,9 @@ export function syncVirtualShadowLods(): void {
     }
     let root = node.light as IShadowObject;
     while (root.parent) root = root.parent;
-    if (typeof root.traverse !== "function") continue;
-    if (walkStillCurrent(node, root)) continue;
+    if (typeof root.traverse !== "function" || walkStillCurrent(node, root)) continue;
     const present = new Set<number>();
-    root.traverse((child) => {
+    walkShadowMeshes(root, (child) => {
       if (!child.geometry) return;
       const chain = chains.get(child.geometry)?.chain;
       if (!chain || chain.levels.length < 2) return;

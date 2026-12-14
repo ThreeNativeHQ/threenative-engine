@@ -66,6 +66,16 @@ export type {
  * @example const pass = modelPass({ simplify: { ratio: 0.5 } });
  */
 export { modelPass } from "./passes/model.js";
+/**
+ * Compresses self-contained web GLBs while preserving accessor bytes, index order and decoded pixels.
+ * @situation lossless web GLB compression
+ * @situation compress a model without quantization
+ * @situation shrink GLB download without changing geometry or texture pixels
+ * @constraint Apply directly to web GLBs before publishing. Requires Meshopt and WebP support. Do not run a lossy model cook first.
+ * @constraint Keeps custom extensions, already compressed models and files without savings unchanged. Only eligible 8-bit PNGs convert to lossless WebP. JPEG bytes stay intact.
+ * @example const pass = losslessWebModelPass();
+ */
+export { losslessWebModelPass } from "./passes/lossless-web.js";
 export type { AudioBand } from "./passes/audio-dsp.js";
 export type {
   AudioConditioning,

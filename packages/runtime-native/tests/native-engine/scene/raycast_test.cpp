@@ -242,6 +242,11 @@ void subtreeBvh() {
     };
     auto root=std::make_shared<Group>();
     std::vector<std::shared_ptr<Object3D>> keep;
+    struct Branch : Object3D {
+        mutable int classifications = 0;
+        std::string_view type() const override { ++classifications; return "Object3D"; }
+    } branch;
+    root->add(branch);
     std::vector<Mesh*> meshes;
     uint32_t seed=0x51b7ee;
     const auto random=[&]() { seed=1664525*seed+1013904223; return double(seed)/4294967296.0; };
@@ -348,6 +353,12 @@ void subtreeBvh() {
     resetRaycastTrianglesTested(); resetRaycastMeshesTested();
     const auto cachedHits=focused.intersectObject(*root,true);
     const auto cachedTriangles=raycastTrianglesTested(), cachedMeshes=raycastMeshesTested();
+    const int classified = branch.classifications;
+    Object3D world, prop;
+    world.add(*root);
+    world.add(prop);
+    sameHits(focused.intersectObject(*root,true), cachedHits, "pick after unrelated spawn");
+    check(classified > 0 && branch.classifications == classified, "unrelated spawn rebuilt the picking tree");
     auto brute=focused; brute.meshBruteForceForTesting=true;
     resetRaycastTrianglesTested(); resetRaycastMeshesTested();
     const auto bruteHits=brute.intersectObject(*root,true);

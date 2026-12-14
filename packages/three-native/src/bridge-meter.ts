@@ -52,6 +52,8 @@ export const WINDOW_FRAMES = 120;
 export const REDUNDANT_SHARE = 1 / 50;
 
 interface ICensus {
+  dropped: number;
+  untrackedReads: number;
   readonly byName: Map<string, number>;
   /** `<object key> <name>` -> gets in this frame. */
   readonly byRead: Map<string, number>;
@@ -110,12 +112,12 @@ export function callerOf(stack: string | undefined): string {
       /(?:[a-z]+:\/\/[^/]+)?\/(?:[^/()\s]*\/)*([^/()\s]+\/[^/()\s]+?)(?:\?[^:)\s]*)?(:\d+)(?::\d+)?/u,
       "$1$2",
     );
-  return (
+  const caller =
     frames
       .slice(at, at + 3)
       .map(short)
-      .join(" < ") || "unknown"
-  );
+      .join(" < ") || "unknown";
+  return new TextEncoder().encode(caller).length <= 512 ? caller : "unknown";
 }
 
 /**
@@ -158,7 +160,7 @@ export function createBridgeMeter(host: IBridgeMeterHost): IBridgeMeter {
     let redundant = 0;
     for (const count of done.redundantByName.values()) redundant += count;
     if (done.printed) {
-      let crossed = 0;
+      let crossed = done.dropped;
       for (const count of done.byName.values()) crossed += count;
       const top = topCrossings(done.byName, done.callers, CENSUS_TOP);
       // The debug path's own observation: what every crossing of the frame cost, at this host's
@@ -170,6 +172,9 @@ export function createBridgeMeter(host: IBridgeMeterHost): IBridgeMeter {
         `${BRIDGE_CENSUS_MARKER}:${JSON.stringify({
           window,
           crossings: crossed,
+          ...(done.dropped || done.untrackedReads
+            ? { dropped: done.dropped, untrackedReads: done.untrackedReads, incomplete: true }
+            : {}),
           ...(frameMs === undefined || crossingMs === undefined
             ? {}
             : {
@@ -220,11 +225,24 @@ export function createBridgeMeter(host: IBridgeMeterHost): IBridgeMeter {
       if (((globalThis as Record<string, unknown>)[PLAYTEST_OBSERVING_GLOBAL] as number) > 0)
         return;
       const label = `${kind} ${host.typeName(self.type)}.${name}`;
+      if (
+        !census.byName.has(label) &&
+        (census.byName.size >= 128 ||
+          label.length > 256 ||
+          new TextEncoder().encode(label).length > 256)
+      ) {
+        census.dropped++;
+        return;
+      }
       census.byName.set(label, (census.byName.get(label) ?? 0) + 1);
       if (census.printed && !census.callers.has(label))
         census.callers.set(label, callerOf(host.stack()));
       if (kind !== "get") return;
       const read = `${self.key} ${name}`;
+      if (self.key.length > 64 || (census.byRead.size >= 1024 && !census.byRead.has(read))) {
+        census.untrackedReads++;
+        return;
+      }
       const seen = (census.byRead.get(read) ?? 0) + 1;
       census.byRead.set(read, seen);
       if (seen < 2) return;
@@ -245,6 +263,8 @@ export function createBridgeMeter(host: IBridgeMeterHost): IBridgeMeter {
         finish(done);
       } else if (frames > WARMUP_FRAMES && frames % WINDOW_FRAMES === 0) {
         census = {
+          dropped: 0,
+          untrackedReads: 0,
           byName: new Map(),
           byRead: new Map(),
           redundantByName: new Map(),
