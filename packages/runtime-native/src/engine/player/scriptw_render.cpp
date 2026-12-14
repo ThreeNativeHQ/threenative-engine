@@ -34,7 +34,6 @@ static int playerBackdrop(uint8_t* dst, size_t size);
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
-#include <thread>
 
 extern "C" tn_handle_t bind_handle(double id);
 
@@ -445,11 +444,11 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
                         presented ? renderer.readPresented(done) : renderer.readPixels(done);
     if (status != GpuStatus::Ok)
         return {};
-    for (int i = 0; i < 4000 && !capture->done; ++i) {
+    // Bounded by a deadline, never by a sleep (native_engine_no_blocking_waits): the copy lands on a later drain.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!capture->done && std::chrono::steady_clock::now() < deadline) {
         renderer.poll();
         events.drain();
-        if (!capture->done)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return std::move(capture->pixels);
 }
@@ -513,7 +512,6 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
                 events.drain();
                 if (std::chrono::steady_clock::now() >= deadline)
                     throw std::runtime_error("pipeline warmup timed out");
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             if (!pipeline->get())
                 throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: async creation returned null");
@@ -749,7 +747,6 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         main.events.drain();
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("post environment bake timed out");
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (!database.diagnostics().empty()) throw std::runtime_error(database.diagnostics().front());
     for (const auto& diagnostic : renderer.diagnostics()) {
