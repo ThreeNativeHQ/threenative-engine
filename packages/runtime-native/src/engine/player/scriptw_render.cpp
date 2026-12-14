@@ -6,6 +6,7 @@
 #ifdef TN_SCRIPTW_HUD
 #include "mystral/platform/ui_overlay.h"
 #include "mystral/canvas/canvas2d.h"
+#include "mystral/console_markers.h"
 #include <cerrno>
 #include <deque>
 extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
@@ -162,7 +163,7 @@ struct FrameMeter {
         if (durations.size() != 300) return;
         const double elapsed = std::accumulate(intervals.begin(), intervals.end(), 0.0);
         const auto hitches = std::count_if(intervals.begin(), intervals.end(), [](double ms){return ms >= 2000;});
-        std::printf("TN_FRAME_BUDGET:{\"window\":%u,\"frames\":%zu,\"presents\":%zu,"
+        std::printf(TN_MARKER_FRAME_BUDGET ":{\"window\":%u,\"frames\":%zu,\"presents\":%zu,"
                     "\"fps\":%.6f,\"presentedFps\":%.6f,\"hitches\":%lld",
                     ++window, durations.size(), durations.size(), 1000*intervals.size()/elapsed,
                     1000*intervals.size()/elapsed, static_cast<long long>(hitches));
@@ -181,7 +182,7 @@ struct FrameMeter {
         const auto now = Clock::now();
         const auto samples = renderer.gpuSamples();
         const auto ms = [](auto d){ return std::chrono::duration<double,std::milli>(d).count(); };
-        std::printf("TN_PLAYER_FRAME:{\"frame\":%u,\"frameMs\":%.6f,\"cpuFrameMs\":%.6f,"
+        std::printf(TN_MARKER_PLAYER_FRAME ":{\"frame\":%u,\"frameMs\":%.6f,\"cpuFrameMs\":%.6f,"
                     "\"cpuFrameCpuMs\":%.6f,\"presentedMs\":%.6f,\"gpuTiming\":{"
                     "\"enabled\":%s,\"fresh\":%s,\"elapsedMs\":%.6f}}\n",
                     frame, ms(now-start), ms(swap-start), cpuEnd-cpuStart,
