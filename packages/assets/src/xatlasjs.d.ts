@@ -1,8 +1,3 @@
-declare module "xatlasjs/dist/node/xatlas.js" {
-  const createXAtlasModule: (options?: Record<string, unknown>) => Promise<unknown>;
-  export default createXAtlasModule;
-}
-
 declare module "xatlasjs/dist/node/api.mjs" {
   export function Api(
     createXAtlasModule: (options?: Record<string, unknown>) => Promise<unknown>,
@@ -26,7 +21,16 @@ declare module "xatlasjs/dist/node/api.mjs" {
       generateAtlas(
         chartOptions: Record<string, unknown>,
         packOptions: Record<string, unknown>,
+        returnMeshes?: boolean,
       ): IXAtlasResult;
+      getAtlas(): IXAtlasResult;
+      /** The Emscripten module: api.mjs reads its exported heap views directly. */
+      readonly xatlas: {
+        HEAPF32: Float32Array;
+        HEAPU16: Uint16Array;
+        HEAPU32: Uint32Array;
+        readonly wasmMemory: WebAssembly.Memory;
+      };
     };
   };
 

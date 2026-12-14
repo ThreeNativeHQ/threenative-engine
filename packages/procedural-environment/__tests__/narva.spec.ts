@@ -4,7 +4,7 @@ import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
 import { bakeNarva, environmentElements } from "../src/index.js";
 import { landmark } from "../src/narva-buildings.js";
-import { NarvaMesh } from "../src/narva-kit.js";
+import { NarvaMesh, narvaNetworkTimeout } from "../src/narva-kit.js";
 import { resolveNarva } from "../src/narva.js";
 
 interface IGlb {
@@ -139,6 +139,18 @@ describe("Narva City Kit", () => {
     expect(a.images?.length).toBeGreaterThan(0);
     expect(a.images?.every((image) => image.mimeType === "image/webp" && !image.uri)).toBe(true);
     expect(c.images ?? []).toHaveLength(0);
+  });
+
+  it("does not count a bake's own event-loop stall as gateway time", async () => {
+    const timeout = narvaNetworkTimeout(200, 20);
+    const blockedUntil = performance.now() + 400;
+    while (performance.now() < blockedUntil) {
+      // A synchronous bake step: the socket cannot be read, so this is not network time.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(timeout.signal.aborted).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(timeout.signal.reason).toMatchObject({ name: "TimeoutError" });
   });
 
   it("assembles customs and commercial lots beside connected district roads", async () => {

@@ -505,7 +505,7 @@ void AnalyserNode::setSmoothingTimeConstant(double value) {
 }
 
 void AnalyserNode::process(float* output, size_t numFrames, int numChannels) {
-    const size_t frames = std::min(numFrames, kMaxBlockFrames);
+    const size_t frames = (std::min)(numFrames, kMaxBlockFrames);
     for (size_t frame = 0; frame < frames; frame++) {
         float sum = 0.0f;
         for (int channel = 0; channel < numChannels; channel++) sum += output[frame * numChannels + channel];
@@ -515,7 +515,7 @@ void AnalyserNode::process(float* output, size_t numFrames, int numChannels) {
 }
 
 void AnalyserNode::commitBlock(size_t numFrames) {
-    const size_t frames = std::min(numFrames, kMaxBlockFrames);
+    const size_t frames = (std::min)(numFrames, kMaxBlockFrames);
     for (size_t frame = 0; frame < frames; frame++) {
         history_[write_] = block_[frame];
         block_[frame] = 0.0f;
@@ -534,7 +534,7 @@ void AnalyserNode::readHistory(float* out, size_t count) {
 
 void AnalyserNode::getFloatTimeDomainData(float* out, size_t count) {
     const size_t size = fftSize();
-    const size_t take = std::min(count, size);
+    const size_t take = (std::min)(count, size);
     std::vector<float> samples(size);
     readHistory(samples.data(), size);
     std::copy_n(samples.begin(), take, out);
@@ -573,7 +573,7 @@ void AnalyserNode::getFloatFrequencyData(float* out, size_t count) {
         }
     }
     const double tau = smoothingTimeConstant();
-    const size_t bins = std::min(count, size / 2);
+    const size_t bins = (std::min)(count, size / 2);
     for (size_t k = 0; k < size / 2; k++) {
         const double magnitude = std::sqrt(re[k] * re[k] + im[k] * im[k]) / static_cast<double>(size);
         const double value = tau * smoothed_[k] + (1.0 - tau) * magnitude;
@@ -1388,7 +1388,7 @@ bool VorbisStreamDecoder::decode(const uint8_t* packet, size_t length, std::vect
     frames = samples;
     planar.resize(static_cast<size_t>(samples) * static_cast<size_t>(channels_));
     for (int channel = 0; channel < channels_; channel++) {
-        std::copy_n(output[std::min(channel, channels - 1)], samples,
+        std::copy_n(output[(std::min)(channel, channels - 1)], samples,
                     planar.begin() + static_cast<ptrdiff_t>(channel) * samples);
     }
     return true;

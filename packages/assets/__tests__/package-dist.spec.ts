@@ -1,10 +1,16 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildFixtureGlb } from "../../../test-support/generate-fixture-model.js";
+import type { IAssetPassOutput } from "../src/compile.js";
+import { lightmapRoomGlb } from "./fixtures/lightmap-scene.js";
 
-type AssetsDist = { readonly modelPass: typeof import("../src/index.js").modelPass };
+type AssetsDist = {
+  readonly lightmapPass: typeof import("../src/index.js").lightmapPass;
+  readonly modelPass: typeof import("../src/index.js").modelPass;
+};
 
 /**
  * The published package must keep its glTF-Transform graph private. `extensions` and
@@ -20,7 +26,7 @@ describe("packed @threenative/assets", () => {
     expect(manifest.files).toContain("THIRD_PARTY_NOTICES.md");
     expect(manifest.files).toContain("LICENSES");
     await expect(
-      readFile(path.resolve("packages/assets/dist/basis_encoder.wasm")),
+      readFile(path.resolve("packages/assets/dist/basis_encoder_threads.wasm")),
     ).resolves.not.toHaveLength(0);
     await expect(
       readFile(path.resolve("packages/assets/THIRD_PARTY_NOTICES.md"), "utf8"),
@@ -59,6 +65,26 @@ describe("packed @threenative/assets", () => {
   // which killed `pnpm dlx --package <assets tarball>` and every scaffold with it. The Blender
   // bridge is inlined and its scripts are copied into `dist/`, exactly as `@threenative/core`
   // carries the blender server, so this package declares no runtime dependency on it.
+  // PRD-983: the encoder and unwrap threads are workers that load their glue as a file, so the
+  // packed output must carry it, and a cook from dist/ must write the bytes the source does.
+  it("should cook a lightmap from the packed output with its threaded glue", async () => {
+    const dist = new URL("../dist/index.js", import.meta.url);
+    const { lightmapPass } = (await import(pathToFileURL(dist.pathname).href)) as AssetsDist;
+    const cooked = (await lightmapPass({
+      atlasSize: 512,
+      backend: "cpu",
+      bounces: 0,
+      padding: 2,
+    }).apply(await lightmapRoomGlb(1), "room.glb")) as IAssetPassOutput;
+    const hash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+    expect(hash(cooked.buffer)).toBe(
+      "4b247fca2234804b93a79260aadf7a496852b9e64068207fe70828c3ffc1b04a",
+    );
+    expect(cooked.auxiliaryOutputs?.map((output) => hash(output.buffer))).toEqual([
+      "f23c9f9aa0f3efc3bd97c27566632513a02a857ac362c5a43a1039099e2954e2",
+    ]);
+  }, 120_000);
+
   it("should carry the Blender scripts rather than depending on the server package", async () => {
     const manifest = JSON.parse(
       await readFile(path.resolve("packages/assets/package.json"), "utf8"),

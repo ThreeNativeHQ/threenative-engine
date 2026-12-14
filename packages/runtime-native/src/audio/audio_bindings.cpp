@@ -300,7 +300,7 @@ js::JSValueHandle createAudioBufferJS(js::Engine* engine, std::shared_ptr<AudioB
             const size_t start = static_cast<size_t>(startValue);
             const size_t length = target->length();
             if (start >= length) return engine->newUndefined();
-            const size_t count = std::min(bytes / sizeof(float), length - start);
+            const size_t count = (std::min)(bytes / sizeof(float), length - start);
             if (into) std::copy_n(samples, count, channel + start);
             else std::copy_n(channel + start, count, samples);
             return engine->newUndefined();

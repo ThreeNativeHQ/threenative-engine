@@ -1,5 +1,5 @@
 import { availableParallelism, totalmem } from "node:os";
-import { Worker } from "node:worker_threads";
+import { Worker, isMainThread, workerData } from "node:worker_threads";
 
 import type { IAppliedPasses } from "./pass-chain.js";
 import type { IWorkerReply, PassSpec, WorkerApplied } from "./worker-protocol.js";
@@ -40,6 +40,22 @@ export function defaultConcurrency(cores = availableParallelism(), memory = tota
 }
 
 export const DEFAULT_CONCURRENCY = defaultConcurrency();
+
+/**
+ * Threads one texture encode or UV unwrap may use (PRD-983). The main thread takes the machine. A
+ * pool worker takes its share (`cookThreads` in its workerData), so 12 pool workers do not each
+ * start 8 threads. Any other worker uses one. Above 8 threads the encode stops gaining.
+ */
+export function cookThreadBudget(
+  mainThread = isMainThread,
+  data: unknown = workerData,
+  cores = availableParallelism(),
+): number {
+  const share = (data as { readonly cookThreads?: unknown } | null | undefined)?.cookThreads;
+  const budget = mainThread ? cores : Number.isSafeInteger(share) ? (share as number) : 1;
+  return Math.max(1, Math.min(MAX_COOK_THREADS, budget));
+}
+const MAX_COOK_THREADS = 8;
 
 export function resolveConcurrency(requested: number | undefined): number {
   if (requested === undefined) return DEFAULT_CONCURRENCY;
@@ -107,8 +123,10 @@ export function createPassPool(
     }
   };
 
+  const cookThreads = Math.max(1, Math.floor(availableParallelism() / concurrency));
   const launch = (): Worker => {
-    const worker = new Worker(workerUrl);
+    // Each worker encodes and unwraps on its share of the cores, so the pool never oversubscribes.
+    const worker = new Worker(workerUrl, { workerData: { cookThreads } });
     workers.push(worker);
     worker.on("message", (reply: IWorkerReply) => {
       const waiter = pending.get(reply.id);

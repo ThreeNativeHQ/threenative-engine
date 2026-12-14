@@ -49,6 +49,7 @@ export interface IPlaytestDiagnosticsPolicy {
   noRuntimeDiagnostics: boolean;
   runtimeReady?: boolean;
   runtimeDiagnosticsOptOutReason?: string;
+  engine?: "wasm" | "threejs";
 }
 
 export interface IPlaytestCaptureProvenance {

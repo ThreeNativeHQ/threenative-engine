@@ -77,7 +77,8 @@ type WorkerInbound =
   | IWorkerEventMessage
   | IWorkerRpcMessage
   | { type: "tn-worker-visibility"; hidden: boolean }
-  | { type: "tn-worker-gamepads"; gamepads: (WorkerGamepad | null)[] };
+  | { type: "tn-worker-gamepads"; gamepads: (WorkerGamepad | null)[] }
+  | { type: "tn-worker-reload-answer"; id: number; refusal?: string };
 
 type WorkerOutbound =
   | { type: "tn-worker-ready" }
@@ -87,8 +88,8 @@ type WorkerOutbound =
   | { type: "tn-worker-revealed" }
   | { type: "tn-worker-failed"; message: string }
   | { type: "tn-worker-console-error"; line: string }
-  | { type: "tn-worker-gpu-memory-reload"; reason: string }
-  | { type: "tn-worker-webgl-fallback-reload"; reason: string }
+  | { type: "tn-worker-gpu-memory-reload"; id?: number; reason: string }
+  | { type: "tn-worker-webgl-fallback-reload"; id?: number; reason: string; line?: string }
   | { type: "tn-worker-pointer-lock"; lock: boolean }
   | { type: "tn-worker-attribute"; name: string; value: string }
   | {
@@ -106,6 +107,9 @@ interface IPendingCall {
   resolve(value: unknown): void;
   reject(error: Error): void;
 }
+
+/** How long a worker game waits for its page to answer a reload, and then for the page to go away. */
+export const WORKER_RELOAD_ANSWER_MS = 10_000;
 
 /** Debug surfaces the playtest harness drives from the page; they exist inside the worker only. */
 const MIRRORED_GLOBALS = ["__THREENATIVE_PLAYTEST_BRIDGE__", "__THREENATIVE__"] as const;
@@ -346,10 +350,43 @@ export function serveWorkerGame(
   const visibility = Object.assign(new EventTarget(), { visibilityState: "visible" as string });
   scope.__tnAppVisibility = visibility;
   const ui = holdUiBridge(scope);
-  // The page owns the reload and its once-per-tab guard; the worker only names why.
-  routeGpuMemoryReload((reason) => post({ reason, type: "tn-worker-gpu-memory-reload" }));
+  // The page owns the reload and its once-per-tab guard; the worker names why and waits, bounded, for
+  // the page's answer. Accepted, the page goes away; refused, silent, or accepted and still here, the
+  // worker hears why and takes its next remedy (launch-diagnostics' whileReloading).
+  const answers = new Map<number, (refusal: string | undefined) => void>();
+  let nextReload = 0;
+  const askPage = (
+    type: "tn-worker-gpu-memory-reload" | "tn-worker-webgl-fallback-reload",
+    reason: string,
+    line?: string,
+  ): Promise<string> =>
+    new Promise((refused) => {
+      const id = ++nextReload;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settle = (why: string): void => {
+        clearTimeout(timer);
+        answers.delete(id);
+        refused(why);
+      };
+      const wait = (why: string): void => {
+        clearTimeout(timer);
+        timer = setTimeout(() => settle(why), WORKER_RELOAD_ANSWER_MS);
+      };
+      wait(`the page did not answer within ${WORKER_RELOAD_ANSWER_MS} ms`);
+      answers.set(id, (refusal) => {
+        if (refusal !== undefined) settle(refusal);
+        else
+          wait(
+            `the page accepted the reload but did not reload within ${WORKER_RELOAD_ANSWER_MS} ms`,
+          );
+      });
+      post(line === undefined ? { id, reason, type } : { id, line, reason, type });
+    });
+  routeGpuMemoryReload((reason) => askPage("tn-worker-gpu-memory-reload", reason));
   relayConsoleErrors(scope.console, (line) => post({ line, type: "tn-worker-console-error" }));
-  routeWebglFallbackReload((reason) => post({ reason, type: "tn-worker-webgl-fallback-reload" }));
+  routeWebglFallbackReload((reason, line) =>
+    askPage("tn-worker-webgl-fallback-reload", reason, line),
+  );
 
   const initialise = async (message: IWorkerInitMessage): Promise<void> => {
     try {
@@ -552,6 +589,9 @@ export function serveWorkerGame(
         break;
       case "tn-worker-visibility":
         applyVisibility(message.hidden);
+        break;
+      case "tn-worker-reload-answer":
+        answers.get(message.id)?.(message.refusal);
         break;
     }
   };
@@ -926,11 +966,28 @@ export function startWorkerGame(
         printWorkerError(message.line);
         break;
       case "tn-worker-gpu-memory-reload":
-        reloadPageOnce(message.reason);
+      case "tn-worker-webgl-fallback-reload": {
+        // The page holds the once-per-tab guard, so it answers: the worker must not wait forever.
+        let refusal: string | undefined;
+        try {
+          const reloading =
+            message.type === "tn-worker-gpu-memory-reload"
+              ? reloadPageOnce(message.reason)
+              : reloadPageIntoWebglFallback(message.reason, undefined, message.line);
+          if (!reloading)
+            refusal =
+              "the page cannot reload: it has no location.reload or sessionStorage guard, or this tab already reloaded once for it";
+        } catch (error) {
+          refusal = error instanceof Error ? error.message : String(error);
+        }
+        if (message.id !== undefined)
+          send(
+            refusal === undefined
+              ? { id: message.id, type: "tn-worker-reload-answer" }
+              : { id: message.id, refusal, type: "tn-worker-reload-answer" },
+          );
         break;
-      case "tn-worker-webgl-fallback-reload":
-        reloadPageIntoWebglFallback(message.reason);
-        break;
+      }
       case "tn-worker-rpc-result": {
         const call = pending.get(message.id);
         if (call === undefined) break;

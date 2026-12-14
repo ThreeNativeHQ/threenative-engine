@@ -661,7 +661,27 @@ export function parseLightmap(raw: unknown): ILightmapPassOptions {
       "TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.padding must be a positive integer.",
     );
   }
-  return { atlasSize: raw.atlasSize as number, padding: raw.padding as number };
+  if (
+    raw.backend !== undefined &&
+    raw.backend !== "auto" &&
+    raw.backend !== "cpu" &&
+    raw.backend !== "cuda"
+  ) {
+    throw new Error(
+      'TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.backend must be "auto", "cpu" or "cuda".',
+    );
+  }
+  // The pass resolves and range-checks bounces, samples and ambientOcclusion when it is built.
+  return {
+    ...(raw.ambientOcclusion === undefined
+      ? {}
+      : { ambientOcclusion: raw.ambientOcclusion as ILightmapPassOptions["ambientOcclusion"] }),
+    atlasSize: raw.atlasSize as number,
+    ...(raw.backend === undefined ? {} : { backend: raw.backend }),
+    ...(raw.bounces === undefined ? {} : { bounces: raw.bounces as number }),
+    padding: raw.padding as number,
+    ...(raw.samples === undefined ? {} : { samples: raw.samples as number }),
+  };
 }
 
 export function parseModelPasses(raw: unknown): IModelPassesOptions {
