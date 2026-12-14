@@ -1,0 +1,8 @@
+extended-motion base run1-vs-run2: meanAbs=0.0252 bbox=(0, 0, 1280, 720)
+extended-motion cand run1-vs-run2: meanAbs=0.0145 bbox=(0, 0, 1280, 720)
+extended-motion base-run1-vs-cand-run1: meanAbs=1.3251 bbox=(0, 0, 1280, 720)
+wrote /home/joao/.cache/tmp-tn/prd978/ac5/sheets/extended-motion-sheet.png (2560, 1592)
+extended-return base run1-vs-run2: meanAbs=0.1069 bbox=(0, 0, 1280, 720)
+extended-return cand run1-vs-run2: meanAbs=0.0862 bbox=(0, 0, 1280, 720)
+extended-return base-run1-vs-cand-run1: meanAbs=1.3163 bbox=(0, 0, 1280, 720)
+wrote /home/joao/.cache/tmp-tn/prd978/ac5/sheets/extended-return-sheet.png (2560, 1592)
