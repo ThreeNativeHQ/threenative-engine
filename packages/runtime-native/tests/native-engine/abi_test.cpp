@@ -2922,9 +2922,16 @@ void matrix_walk_count() {
     const std::array<double, 16> exactWorld{-2, .25, .5, 0, .75, 3, 1.25, 0, -.5, .125, 4, 0, 7, -8, 9, 1};
     groupObject->matrixWorld.elements = exactWorld;
     const auto* nativeFlags = groupObject->ownTransformTracking();
-    CHECK(nativeFlags[0] == 0 && nativeFlags[2] == 1);
+    // The Wasm host shares transform columns with core's JS through memory views, so it admits a
+    // constructed node to tracked mode at construction (PRD-978); the native host stays eager until tracked.
+#if defined(__EMSCRIPTEN__)
+    constexpr uint8_t kPrimingTracked = 1, kPrimingEscaped = 0;
+#else
+    constexpr uint8_t kPrimingTracked = 0, kPrimingEscaped = 1;
+#endif
+    CHECK(nativeFlags[0] == kPrimingTracked && nativeFlags[2] == kPrimingEscaped);
     CHECK(tn_invoke(group, "__tnCopyMatrixWorld", &snapshotArg, 1, &out, &d.value) == TN_OK);
-    CHECK(snapshot->elements == exactWorld && nativeFlags[0] == 0 && nativeFlags[2] == 1);
+    CHECK(snapshot->elements == exactWorld && nativeFlags[0] == kPrimingTracked && nativeFlags[2] == kPrimingEscaped);
     groupObject->enableTrackedTransform();
     CHECK(tn_invoke(group, "__tnCopyMatrixWorld", &snapshotArg, 1, &out, &d.value) == TN_OK);
     CHECK(snapshot->elements == exactWorld && nativeFlags[0] == 1 && nativeFlags[2] == 0);
