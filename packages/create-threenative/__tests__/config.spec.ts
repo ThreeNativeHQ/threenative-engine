@@ -1302,7 +1302,14 @@ const SEAM_SAMPLE = {
   lod: false,
   models: {
     compact: false,
-    lightmap: { atlasSize: 128, padding: 2 },
+    lightmap: {
+      ambientOcclusion: { maxDistance: 1 },
+      atlasSize: 128,
+      backend: "cpu",
+      bounces: 1,
+      padding: 2,
+      samples: 4,
+    },
     passes: {
       dedup: true,
       meshopt: false,
@@ -1400,6 +1407,23 @@ it("rejects a lightmap atlas size that is not a multiple of four on both sides o
       config: { models: { lightmap: { atlasSize: 130, padding: 2 } } } as never,
     }),
   ).rejects.toThrow("TN_ASSETS_CONFIG_INVALID");
+});
+
+it("rejects an unknown lightmap backend on both sides of the seam", async () => {
+  const root = await project();
+  await mkdir(path.join(root, "assets"));
+  await writeFile(path.join(root, "assets/keep.txt"), "kept");
+  await config(
+    root,
+    'export default { assets: { models: { lightmap: { atlasSize: 128, backend: "optix", padding: 2 } } } };',
+  );
+  await expect(loadConfig(root)).rejects.toThrow(/TN_CONFIG_ASSETS_INVALID: .*backend/u);
+  await expect(
+    compileAssets({
+      cwd: root,
+      config: { models: { lightmap: { atlasSize: 128, backend: "optix", padding: 2 } } } as never,
+    }),
+  ).rejects.toThrow(/TN_ASSETS_CONFIG_INVALID: .*backend/u);
 });
 
 // Templates whose imports the native engine does not bind yet (PRD-573 slice 8). Each pins
