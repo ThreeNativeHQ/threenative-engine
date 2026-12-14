@@ -872,7 +872,7 @@ describe("render camera cull", () => {
       expect(matrixWorldReads).toBe(0);
       expect(state.rate).toBe(1);
     } finally {
-      untrackAnimationRate(rig);
+      untrackAnimationRate(rig, state);
     }
   });
 });

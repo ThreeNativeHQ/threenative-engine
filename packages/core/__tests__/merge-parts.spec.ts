@@ -889,7 +889,7 @@ describe("mergeParts and mergeByMaterial provenance preservation", () => {
     const rootCopy = vi.fn((target: Matrix4) => target.copy(rootWorld));
     const meshCopy = vi.fn((target: Matrix4) => target.copy(meshWorld));
     (root as Group & Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = rootCopy;
-    (mesh as Mesh & Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = meshCopy;
+    (mesh as unknown as Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = meshCopy;
 
     const [baked] = mergeByMaterial(root, { label: "hook-merge" });
     expect(baked).toBeDefined();
