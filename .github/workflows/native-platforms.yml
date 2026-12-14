@@ -2727,6 +2727,9 @@ jobs:
           target="$RUNNER_TEMP/threenative-ios-consumer"
           cp examples/native-smoke/src/physics.ts "$target/src/game.ts"
           cp examples/native-smoke/vite.config.ts "$target/vite.config.ts"
+          # The config imports its stream origin by path (PRD-979); the bundler resolves it at load.
+          mkdir -p "$target/scripts"
+          cp examples/native-smoke/scripts/stream-origin.mjs "$target/scripts/stream-origin.mjs"
           cp packages/physics/__tests__/fixtures/physics-parity.scenario.json \
             "$target/physics-parity.scenario.json"
           pnpm --dir "$target" install --ignore-scripts

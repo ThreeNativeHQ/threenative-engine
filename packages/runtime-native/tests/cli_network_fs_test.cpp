@@ -1002,7 +1002,7 @@ bool testHttpStreams() {
                 if (header != event.head.headers.end()) out.caseHeader = header->second;
             } else if (event.kind == HttpStreamEvent::Kind::Data) {
                 out.dataEvents++;
-                out.largestChunk = std::max(out.largestChunk, event.data.size());
+                out.largestChunk = (std::max)(out.largestChunk, event.data.size());
                 out.bytes.insert(out.bytes.end(), event.data.begin(), event.data.end());
                 client.pullStream(id, unbounded);
             } else {

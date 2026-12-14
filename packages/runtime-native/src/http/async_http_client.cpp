@@ -794,7 +794,7 @@ static bool processStreams(AsyncHttpClientImpl& impl) {
             if (!ctx.pending.empty()) {
                 const size_t take = ctx.unbounded
                     ? ctx.pending.size()
-                    : std::min(ctx.pending.size(), AsyncHttpClient::kStreamChunkBytes);
+                    : (std::min)(ctx.pending.size(), AsyncHttpClient::kStreamChunkBytes);
                 HttpStreamEvent data;
                 data.kind = HttpStreamEvent::Kind::Data;
                 data.data.assign(ctx.pending.begin(), ctx.pending.begin() + static_cast<ptrdiff_t>(take));
