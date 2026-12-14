@@ -578,7 +578,7 @@ function checkMemory(memory) {
 async function measureArm(
   browser,
   arm,
-  { pass, settle, commit, qualify, group, condition, memory },
+  { pass, settle, commit, qualify, group, condition, hostWarmup = 0, memory },
 ) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
@@ -611,9 +611,12 @@ async function measureArm(
     await page.setViewportSize({ width: 1280, height: 720 });
     const t0 = Date.now();
     const sample = qualify ? hostSampler(group) : undefined;
+    // The laptop trips package_throttle_count during the cold-start compile even at `balanced`.
+    // Host telemetry therefore starts after the warmup (--host-warmup), like the report's own windows.
+    const hostStart = t0 + hostWarmup * 1000;
     const host = [];
     const read = () => {
-      if (sample) {
+      if (sample && Date.now() >= hostStart) {
         try {
           host.push(sample());
         } catch (error) {
@@ -673,6 +676,7 @@ async function measureArm(
         ? {
             host,
             condition,
+            hostWarmup,
             gpuPasses: gpuSegments(await page.evaluate(() => globalThis.__tnGpuSegments)),
             surfaces: await page.evaluate(() =>
               globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
@@ -968,6 +972,7 @@ function checkRunOrder(arms, runs, first) {
       !isDeepStrictEqual(run.build, reference.build) ||
       Boolean(run.memory) !== Boolean(first.memory) ||
       run.condition !== first.condition ||
+      run.hostWarmup !== first.hostWarmup ||
       run.adapterInfo !== first.adapterInfo ||
       run.report.adapter !== first.report.adapter
     )
@@ -1029,6 +1034,7 @@ function fairOptions(arms, passes, flags) {
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
     condition: Number(flags.condition ?? 0),
+    hostWarmup: Number(flags["host-warmup"] ?? 0),
     lockWait: Number(flags["lock-wait"] ?? 3600),
     locked: flags.locked !== undefined,
     huntCdp: flags["hunt-cdp"] ?? "http://127.0.0.1:9333",
@@ -1125,6 +1131,7 @@ async function measurePass(pass, options, order, { open, log }) {
         settle: options.settle,
         qualify: options.qualify,
         condition: options.condition,
+        hostWarmup: options.hostWarmup,
         memory: options.memory,
         group,
         commit: arm.commit ?? options.commit,
@@ -1189,6 +1196,8 @@ export async function runFair(argv, { ledgerPath }) {
   if (options.memory && !options.qualify) throw new Error("--memory requires --qualify");
   if (!Number.isFinite(options.condition) || options.condition < 0)
     throw new Error("invalid --condition seconds");
+  if (!Number.isFinite(options.hostWarmup) || options.hostWarmup < 0)
+    throw new Error("invalid --host-warmup seconds");
   if (options.qualify || options.compare)
     options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
   if (options.compare) {
