@@ -764,6 +764,12 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
         ? {
             atlasHeight: Number(lightmapAtlas.height),
             atlasWidth: Number(lightmapAtlas.width),
+            ...(applied.entry.lightmapBackend === "cuda" || applied.entry.lightmapBackend === "cpu"
+              ? { backend: applied.entry.lightmapBackend as "cpu" | "cuda" }
+              : {}),
+            ...(typeof applied.entry.lightmapFallback === "string"
+              ? { fallbackReason: applied.entry.lightmapFallback }
+              : {}),
             bakeMs: applied.entry.lightmapBakeMs,
             bytesAfter: lightmapOutput.buffer.length,
             bytesBefore: Number(lightmapMetadata.bytesBefore),

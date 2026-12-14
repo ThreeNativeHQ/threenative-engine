@@ -102,7 +102,7 @@ export type { ILightmapPassOptions } from "./passes/lightmap.js";
  * @situation generate TEXCOORD_1 data for a lightmapped scene
  * @situation bake a large lightmap faster on an NVIDIA GPU with CUDA
  * @constraint the input must be a static self-contained GLB with at least one punctual light
- * @constraint `backend: "cuda"` is development-time only: it needs nvcc and an NVIDIA GPU on the build machine, writes the same portable KTX2 as the CPU, and fails the build instead of falling back
+ * @constraint `backend` defaults to `"auto"`: CUDA when the build machine has nvcc, an NVIDIA GPU and a 512x512+ atlas, checked by a 1% CPU re-bake, else the CPU with the reason in the compile report; output is the same portable KTX2 either way; `"cuda"` fails the build instead of falling back, `"cpu"` never touches CUDA
  * @example const pass = lightmapPass({ atlasSize: 1024, padding: 2 });
  */
 export { lightmapPass } from "./passes/lightmap.js";

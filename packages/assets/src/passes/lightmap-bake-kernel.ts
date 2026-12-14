@@ -19,7 +19,7 @@ namespace {
 
 constexpr uint32_t kInputMagic = 0x4d4c4e54u;
 constexpr uint32_t kOutputMagic = 0x4f4c4e54u;
-constexpr uint32_t kVersion = 1u;
+constexpr uint32_t kVersion = 2u;
 constexpr uint32_t kMaxEdge = 32768u;
 constexpr uint64_t kMaxTexels = 1ull << 28;
 constexpr uint32_t kMaxTriangles = 1u << 26;
@@ -324,6 +324,15 @@ __global__ void shadeWrites(const Tri* tris, const int2* records, long long firs
   valid[record.y] = 1;
 }
 
+// After shading, swap each texel's winning write slot for that write's triangle index (-1: none),
+// so the host can re-shade a sample of texels on the CPU and compare.
+__global__ void ownerTriangles(const int2* records, long long texels, int* owner) {
+  long long pixel = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (pixel >= texels) return;
+  int slot = owner[pixel];
+  owner[pixel] = slot < 0 ? -1 : records[slot].x;
+}
+
 // ---- host BVH over the float32 triangle positions the CPU BVH also tests against ----
 
 struct Build { std::vector<Node> nodes; std::vector<int> order; };
@@ -500,10 +509,15 @@ int main() {
     check(cudaGetLastError(), "shadeWrites");
     check(cudaDeviceSynchronize(), "shadeWrites");
   }
+  ownerTriangles<<<(unsigned)((texels + threads - 1) / threads), threads>>>(dRecords, (long long)texels,
+                                                                         dOwner);
+  check(cudaGetLastError(), "ownerTriangles");
   std::vector<unsigned char> pixels(texels * 4), valid(texels);
+  std::vector<int32_t> ownerTri(texels);
   unsigned long long occludedTexels = 0;
   check(cudaMemcpy(pixels.data(), dPixels, texels * 4, cudaMemcpyDeviceToHost), "pixels");
   check(cudaMemcpy(valid.data(), dValid, texels, cudaMemcpyDeviceToHost), "valid");
+  check(cudaMemcpy(ownerTri.data(), dOwner, texels * 4, cudaMemcpyDeviceToHost), "owners");
   check(cudaMemcpy(&occludedTexels, dOccluded, 8, cudaMemcpyDeviceToHost), "occluded");
   double kernelMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -522,7 +536,9 @@ int main() {
   std::strncpy(reinterpret_cast<char*>(out + 32), properties.name, 255);
   if (std::fwrite(out, 1, sizeof out, stdout) != sizeof out ||
       std::fwrite(pixels.data(), 1, pixels.size(), stdout) != pixels.size() ||
-      std::fwrite(valid.data(), 1, valid.size(), stdout) != valid.size() || std::fflush(stdout) != 0)
+      std::fwrite(valid.data(), 1, valid.size(), stdout) != valid.size() ||
+      std::fwrite(ownerTri.data(), 4, ownerTri.size(), stdout) != ownerTri.size() ||
+      std::fflush(stdout) != 0)
     fail(3, "FAILED", "could not write the response");
   return 0;
 }

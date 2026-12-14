@@ -661,9 +661,14 @@ export function parseLightmap(raw: unknown): ILightmapPassOptions {
       "TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.padding must be a positive integer.",
     );
   }
-  if (raw.backend !== undefined && raw.backend !== "cpu" && raw.backend !== "cuda") {
+  if (
+    raw.backend !== undefined &&
+    raw.backend !== "auto" &&
+    raw.backend !== "cpu" &&
+    raw.backend !== "cuda"
+  ) {
     throw new Error(
-      'TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.backend must be "cpu" or "cuda".',
+      'TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.backend must be "auto", "cpu" or "cuda".',
     );
   }
   return {

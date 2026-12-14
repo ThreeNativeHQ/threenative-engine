@@ -17,10 +17,11 @@ import { encodeLinearRgbaKtx2 } from "./texture.js";
 export interface ILightmapPassOptions {
   readonly atlasSize: number;
   /**
-   * Where texels are shaded. `"cpu"` (default) is the reference. `"cuda"` is an opt-in
-   * development-time accelerator: it compiles a kernel with the build machine's `nvcc` and needs an
-   * NVIDIA GPU, writes the same portable `.ktx2`, and throws `TN_ASSETS_LIGHTMAP_CUDA_*` instead of
-   * falling back to the CPU when CUDA is missing or fails.
+   * Where texels are shaded; every choice writes the same portable `.ktx2`. `"auto"` (default)
+   * bakes on an NVIDIA GPU when the build machine has `nvcc` and a driver and the atlas has at least
+   * 512x512 texels, checks a 1% CPU re-bake, and otherwise bakes on the CPU and reports why.
+   * `"cpu"` is the reference. `"cuda"` demands the GPU and throws `TN_ASSETS_LIGHTMAP_CUDA_*`
+   * instead of falling back.
    */
   readonly backend?: LightmapBackend;
   readonly padding: number;
@@ -270,8 +271,8 @@ async function bakeUv2(
           extension: ".ktx2",
           manifestField: "lightmaps",
           metadata: {
-            // CPU metadata stays byte-for-byte what it was; only an opt-in backend names itself.
-            ...(bake.backend === "cpu" ? {} : { backend: bake.backend }),
+            // The manifest is the same on every machine; only a demanded GPU bake names itself.
+            ...(backend === "cuda" ? { backend } : {}),
             bytesBefore: bake.pixels.byteLength,
             dilatedTexels: bake.dilatedTexels,
             format: astc ? "astc4x4" : "etc1s",
@@ -288,6 +289,8 @@ async function bakeUv2(
       ),
       entry: {
         lightmapBakeMs: performance.now() - startedAt,
+        lightmapBackend: bake.backend,
+        ...(bake.fallbackReason === undefined ? {} : { lightmapFallback: bake.fallbackReason }),
         lightmapAtlas: {
           atlasCount: atlas.atlasCount,
           chartCount: chartCount(atlas),
@@ -312,10 +315,10 @@ export function lightmapPass(options: ILightmapPassOptions): IAssetPass {
 export function createLightmapPass(options: ILightmapPassOptions, astc = false): IAssetPass {
   const atlasSize = positiveInteger(options.atlasSize, "atlasSize");
   const padding = positiveInteger(options.padding, "padding");
-  const backend = options.backend ?? "cpu";
-  if (backend !== "cpu" && backend !== "cuda") {
+  const backend = options.backend ?? "auto";
+  if (backend !== "auto" && backend !== "cpu" && backend !== "cuda") {
     throw new Error(
-      `TN_ASSETS_LIGHTMAP_CONFIG_INVALID: backend must be "cpu" or "cuda"; received ${String(backend)}.`,
+      `TN_ASSETS_LIGHTMAP_CONFIG_INVALID: backend must be "auto", "cpu" or "cuda"; received ${String(backend)}.`,
     );
   }
   // BC7 (and BC1/ETC2) compress in 4x4 blocks: an atlas edge that is not a multiple of four
@@ -331,8 +334,9 @@ export function createLightmapPass(options: ILightmapPassOptions, astc = false):
       atlasSize,
       padding,
       ...(astc ? { gpuFormat: "astc4x4-linear-v1" } : {}),
-      // Absent for the CPU so every existing cook-cache entry stays valid.
-      ...(backend === "cpu" ? {} : { backend }),
+      // `auto` and `cpu` cook the same bytes, so they share the old key and every existing
+      // cook-cache entry stays valid. Only a demanded GPU bake keys (and labels) its own output.
+      ...(backend === "cuda" ? { backend } : {}),
     }),
     name: "lightmap-uv2",
     async apply(input: Buffer, logicalPath: string): Promise<Buffer | IAssetPassOutput> {

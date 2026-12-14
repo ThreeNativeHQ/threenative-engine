@@ -83,7 +83,7 @@ try {
   for (const { atlasSize, detail } of CASES) {
     const glb = await lightmapRoomGlb(detail);
     const passStart = performance.now();
-    const cooked = (await createLightmapPass({ atlasSize, padding: 2 }).apply(
+    const cooked = (await createLightmapPass({ atlasSize, backend: "cpu", padding: 2 }).apply(
       glb,
       "room.glb",
     )) as IAssetPassOutput;

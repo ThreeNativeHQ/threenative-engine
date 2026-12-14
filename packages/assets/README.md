@@ -191,19 +191,27 @@ fail closed on KTX2 because those native hosts do not yet carry a decoder.
 | Negative control | Setting `material.lightMap = null` made `staticLightReady` and the win assertion fail. |
 | Native status | Linux desktop rendered the packed GLB/KTX2 with a clean playtest; Android/iOS still fail closed because their hosts have no KTX2 decoder. |
 
-### Optional CUDA bake backend (development time)
+### CUDA bake backend (development time)
 
-`lightmap: { atlasSize, padding, backend: "cuda" }` shades the atlas on an NVIDIA GPU instead of the
-CPU. It is for the machine that cooks the assets, not for players: the output is the same standard
-GLB and KTX2, byte for byte, and every player platform loads it as before. The CPU stays the
-default and the reference.
+The lightmap bake shades the atlas on an NVIDIA GPU when the build machine can, and on the CPU
+otherwise. It is for the machine that cooks the assets, not for players: the output is the same
+standard GLB and KTX2, byte for byte, and every player platform loads it as before. The CPU stays
+the reference.
 
+| `backend` | Behavior |
+| --- | --- |
+| `"auto"` (default) | CUDA when `nvcc`, the NVIDIA driver and a GPU are present and the atlas has at least 512x512 texels. Otherwise, and when CUDA fails or the spot check disagrees, the CPU bakes and the compile report says why. |
+| `"cpu"` | The CPU reference. CUDA is not touched. |
+| `"cuda"` | CUDA or a `TN_ASSETS_LIGHTMAP_CUDA_*` build error. It does not fall back. |
+
+- Every GPU bake is spot-checked: the CPU re-bakes 1% of the triangles (at least 64) and 1% of the
+  written texels (at least 256) and compares the bytes, the coverage and the write order. A
+  difference rejects the GPU result with `TN_ASSETS_LIGHTMAP_CUDA_MISMATCH`.
 - The first CUDA bake compiles the kernel with the machine's own `nvcc` (`CUDA_PATH`, `CUDA_HOME`,
   `PATH`, `/usr/local/cuda` or `/opt/cuda`) into `$XDG_CACHE_HOME/threenative/lightmap-cuda/`
   (default `~/.cache/...`). Later bakes reuse it. It needs a GPU of sm_75 (Turing) or newer.
-- When `nvcc`, the driver or the GPU is missing, or the kernel fails, the build stops with a
-  `TN_ASSETS_LIGHTMAP_CUDA_*` error that names the reason. A `"cuda"` request never falls back
-  to the CPU in silence. Remove `backend` (or set `"cpu"`) to bake on the CPU.
+- The compile report names the backend of each lightmap (`bake ... ms on cuda`). The manifest is
+  the same on every machine, so only an explicit `"cuda"` records `backend` there.
 - The kernel repeats the CPU arithmetic in double precision. It computes the same direct
   Lambert light and shadow visibility, not multi-bounce GI.
 - Re-measure with `pnpm exec tsx scripts/bench-lightmap-backends.ts`. It takes the shared GPU

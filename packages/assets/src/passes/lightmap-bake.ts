@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { Document, Node, Primitive } from "@gltf-transform/core";
 import type { Light } from "@gltf-transform/extensions";
 import { BufferAttribute, BufferGeometry, DoubleSide, Ray, Vector3 } from "three";
@@ -23,14 +24,25 @@ export interface IPunctualLight {
   readonly type: "directional" | "point" | "spot";
 }
 
-/** Where the texels are shaded. `cpu` is the default and the reference; `cuda` is opt-in. */
-export type LightmapBackend = "cpu" | "cuda";
+/**
+ * Where the texels are shaded. `auto` (default) uses CUDA when the machine can and the atlas is
+ * large enough, and the CPU otherwise. `cpu` is the reference. `cuda` demands the GPU.
+ */
+export type LightmapBackend = "auto" | "cpu" | "cuda";
+
+/** Atlases below this many texels bake faster on the CPU than CUDA can start (PRD-981 bench). */
+export const AUTO_CUDA_MIN_TEXELS = 512 * 512;
+
+/** `auto` gives up on a stalled or shared GPU after this, because the CPU can still bake. */
+const AUTO_CUDA_TIMEOUT_MS = 2 * 60_000;
 
 export interface ILightmapBakeResult {
   /** The backend that actually shaded the texels; an explicit `cuda` never reports a CPU bake. */
-  readonly backend: LightmapBackend;
+  readonly backend: "cpu" | "cuda";
   /** The CUDA device that ran the bake; absent for the CPU. */
   readonly device?: string;
+  /** Why `auto` baked on the CPU; absent when CUDA ran or the CPU was asked for. */
+  readonly fallbackReason?: string;
   readonly dilatedTexels: number;
   readonly height: number;
   readonly materialTargets: readonly string[];
@@ -236,12 +248,15 @@ function sceneLights(nodes: readonly Node[]): IPunctualLight[] {
   return lights;
 }
 
-interface IOcclusionIndex {
+export interface IOcclusionIndex {
   dispose(): void;
   hits(origin: Vec3, direction: Vec3, maximum: number): boolean;
 }
 
-async function buildOcclusionIndex(triangles: readonly ITriangle[]): Promise<IOcclusionIndex> {
+/** The CPU's shadow-ray index; exported for the CUDA spot-check spec. */
+export async function lightmapOcclusionIndex(
+  triangles: readonly ITriangle[],
+): Promise<IOcclusionIndex> {
   const { MeshBVH } = await import("three-mesh-bvh");
   const geometry = new BufferGeometry();
   geometry.setAttribute(
@@ -339,45 +354,198 @@ function shadeTexel(
   return { color, occluded };
 }
 
+interface ITexelBox {
+  readonly imageUv: readonly [Vec2, Vec2, Vec2];
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly minX: number;
+  readonly minY: number;
+}
+
+function texelBox(triangle: ITriangle, width: number, height: number): ITexelBox {
+  const imageUv = triangle.uv.map(([u, v]) => [u * width, (1 - v) * height] as Vec2) as [
+    Vec2,
+    Vec2,
+    Vec2,
+  ];
+  return {
+    imageUv,
+    maxX: Math.min(width - 1, Math.ceil(Math.max(...imageUv.map((value) => value[0])))),
+    maxY: Math.min(height - 1, Math.ceil(Math.max(...imageUv.map((value) => value[1])))),
+    minX: Math.max(0, Math.floor(Math.min(...imageUv.map((value) => value[0])))),
+    minY: Math.max(0, Math.floor(Math.min(...imageUv.map((value) => value[1])))),
+  };
+}
+
+/** The surface point a triangle puts on texel (x, y), or null when it does not cover it. */
+function texelAt(
+  triangle: ITriangle,
+  box: ITexelBox,
+  x: number,
+  y: number,
+): { normal: Vec3; position: Vec3 } | null {
+  if (x < box.minX || x > box.maxX || y < box.minY || y > box.maxY) return null;
+  const weights = barycentric([x + 0.5, y + 0.5], box.imageUv as [Vec2, Vec2, Vec2]);
+  if (weights === null) return null;
+  return {
+    normal: normalize(interpolate(triangle.normals, weights)),
+    position: interpolate(triangle.positions, weights),
+  };
+}
+
+/**
+ * Visits every texel centre a triangle covers, in the CPU baker's row order. `limit` caps the box
+ * positions tried, so a spot check stays a bounded share of the bake.
+ */
+function forEachTexel(
+  triangle: ITriangle,
+  width: number,
+  height: number,
+  visit: (pixel: number, position: Vec3, normal: Vec3) => void,
+  limit = Number.POSITIVE_INFINITY,
+): void {
+  const box = texelBox(triangle, width, height);
+  let tried = 0;
+  for (let y = box.minY; y <= box.maxY; y += 1) {
+    for (let x = box.minX; x <= box.maxX; x += 1) {
+      if (tried++ >= limit) return;
+      const texel = texelAt(triangle, box, x, y);
+      if (texel !== null) visit(y * width + x, texel.position, texel.normal);
+    }
+  }
+}
+
+function channel(value: number): number {
+  return Math.round(Math.min(1, Math.max(0, value)) * 255);
+}
+
+interface IRaster {
+  occludedTexels: number;
+  pixels: Uint8Array;
+  valid: Uint8Array;
+}
+
 function rasterize(
   triangles: readonly ITriangle[],
   lights: readonly IPunctualLight[],
   occlusion: IOcclusionIndex,
   width: number,
   height: number,
-): { occludedTexels: number; pixels: Uint8Array; valid: Uint8Array } {
+): IRaster {
   const pixels = new Uint8Array(width * height * 4);
   const valid = new Uint8Array(width * height);
   let occludedTexels = 0;
   for (const triangle of triangles) {
-    const imageUv = triangle.uv.map(([u, v]) => [u * width, (1 - v) * height] as Vec2) as [
-      Vec2,
-      Vec2,
-      Vec2,
-    ];
-    const minX = Math.max(0, Math.floor(Math.min(...imageUv.map((value) => value[0]))));
-    const maxX = Math.min(width - 1, Math.ceil(Math.max(...imageUv.map((value) => value[0]))));
-    const minY = Math.max(0, Math.floor(Math.min(...imageUv.map((value) => value[1]))));
-    const maxY = Math.min(height - 1, Math.ceil(Math.max(...imageUv.map((value) => value[1]))));
-    for (let y = minY; y <= maxY; y += 1) {
-      for (let x = minX; x <= maxX; x += 1) {
-        const weights = barycentric([x + 0.5, y + 0.5], imageUv);
-        if (weights === null) continue;
-        const position = interpolate(triangle.positions, weights);
-        const normal = normalize(interpolate(triangle.normals, weights));
-        const shaded = shadeTexel(position, normal, lights, occlusion);
-        const pixel = y * width + x;
-        const offset = pixel * 4;
-        pixels[offset] = Math.round(Math.min(1, Math.max(0, shaded.color[0])) * 255);
-        pixels[offset + 1] = Math.round(Math.min(1, Math.max(0, shaded.color[1])) * 255);
-        pixels[offset + 2] = Math.round(Math.min(1, Math.max(0, shaded.color[2])) * 255);
-        pixels[offset + 3] = 255;
-        valid[pixel] = 1;
-        if (shaded.occluded) occludedTexels += 1;
-      }
-    }
+    forEachTexel(triangle, width, height, (pixel, position, normal) => {
+      const shaded = shadeTexel(position, normal, lights, occlusion);
+      const offset = pixel * 4;
+      pixels[offset] = channel(shaded.color[0]);
+      pixels[offset + 1] = channel(shaded.color[1]);
+      pixels[offset + 2] = channel(shaded.color[2]);
+      pixels[offset + 3] = 255;
+      valid[pixel] = 1;
+      if (shaded.occluded) occludedTexels += 1;
+    });
   }
   return { occludedTexels, pixels, valid };
+}
+
+type ISpotRaster = Pick<IRaster, "pixels" | "valid"> & { readonly owners: Int32Array };
+
+/** Share of triangles (and of written texels) the CPU re-bakes to check every GPU bake. */
+export const CUDA_SPOT_CHECK_SHARE = 0.01;
+
+/** Texels the spot check may shade in each of its two passes: half of the share each. */
+function spotBudget(width: number, height: number): number {
+  return Math.max(2048, Math.ceil((width * height * CUDA_SPOT_CHECK_SHARE) / 2));
+}
+
+function spotIndices(count: number, minimum: number): number[] {
+  const samples = Math.min(count, Math.max(minimum, Math.ceil(count * CUDA_SPOT_CHECK_SHARE)));
+  return Array.from({ length: samples }, (_, index) => Math.floor((index * count) / samples));
+}
+
+/**
+ * Re-bakes a deterministic sample on the CPU and compares it with a GPU raster. Sampled triangles
+ * must reach every texel they cover, never be overwritten by an earlier triangle, and match the
+ * CPU bytes where they won. Sampled written texels must lie inside the triangle that claims them
+ * and match the CPU bytes. Returns the first difference, or null.
+ */
+export function cudaSpotCheck(
+  triangles: readonly ITriangle[],
+  lights: readonly IPunctualLight[],
+  occlusion: IOcclusionIndex,
+  width: number,
+  height: number,
+  raster: ISpotRaster,
+): string | null {
+  const at = (pixel: number) =>
+    `texel ${String(pixel % width)},${String(Math.floor(pixel / width))}`;
+  const compare = (pixel: number, position: Vec3, normal: Vec3): string | null => {
+    const shaded = shadeTexel(position, normal, lights, occlusion);
+    // Through a byte array, as the raster stores it: NaN light becomes 0 on both sides.
+    const expected = [...new Uint8Array([...shaded.color.map(channel), 255])];
+    const actual = [...raster.pixels.subarray(pixel * 4, pixel * 4 + 4)];
+    return expected.every((value, index) => value === actual[index])
+      ? null
+      : `${at(pixel)} is [${actual.join(",")}] on the GPU and [${expected.join(",")}] on the CPU`;
+  };
+  const spot = { at, compare, height, raster, triangles, width };
+  return spotTriangles(spot) ?? spotTexels(spot);
+}
+
+interface ISpot {
+  at(pixel: number): string;
+  compare(pixel: number, position: Vec3, normal: Vec3): string | null;
+  height: number;
+  raster: ISpotRaster;
+  triangles: readonly ITriangle[];
+  width: number;
+}
+
+/** Sampled triangles: every texel they cover is written, by them or by a later triangle. */
+function spotTriangles({ at, compare, height, raster, triangles, width }: ISpot): string | null {
+  const sampled = spotIndices(triangles.length, 16);
+  const limit = Math.ceil(spotBudget(width, height) / Math.max(1, sampled.length));
+  for (const index of sampled) {
+    let difference: string | null = null;
+    const visit = (pixel: number, position: Vec3, normal: Vec3) => {
+      const owner = raster.owners[pixel] ?? -1;
+      if (difference !== null || owner > index) return;
+      if (raster.valid[pixel] !== 1) {
+        difference = `${at(pixel)} of triangle ${String(index)} is empty on the GPU`;
+      } else if (owner < index) {
+        difference = `${at(pixel)} kept triangle ${String(owner)}, but triangle ${String(index)} writes it later`;
+      } else difference = compare(pixel, position, normal);
+    };
+    forEachTexel(triangles[index] as ITriangle, width, height, visit, limit);
+    if (difference !== null) return difference;
+  }
+  return null;
+}
+
+/** Sampled atlas texels: each written one lies inside the triangle that claims it and matches the CPU. */
+function spotTexels({ at, compare, height, raster, triangles, width }: ISpot): string | null {
+  const texels = width * height;
+  const stride = Math.max(1, Math.floor(texels / spotBudget(width, height)));
+  for (let pixel = 0; pixel < texels; pixel += stride) {
+    if (raster.valid[pixel] !== 1) continue;
+    const owner = raster.owners[pixel] ?? -1;
+    const triangle = triangles[owner];
+    if (triangle === undefined) {
+      return `${at(pixel)} is written on the GPU by no triangle (${String(owner)})`;
+    }
+    const texel = texelAt(
+      triangle,
+      texelBox(triangle, width, height),
+      pixel % width,
+      Math.floor(pixel / width),
+    );
+    if (texel === null) return `${at(pixel)} lies outside triangle ${String(owner)} that claims it`;
+    const difference = compare(pixel, texel.position, texel.normal);
+    if (difference !== null) return difference;
+  }
+  return null;
 }
 
 function dilate(
@@ -428,12 +596,51 @@ export function lightmapSceneInputs(document: Document): {
   return { lights: sceneLights(nodes), triangles: sceneTriangles(document, nodes) };
 }
 
+function autoSkipReason(width: number, height: number, triangles: number): string | null {
+  if (width * height < AUTO_CUDA_MIN_TEXELS) {
+    return `the ${String(width)}x${String(height)} atlas is below the ${String(AUTO_CUDA_MIN_TEXELS)}-texel CUDA threshold`;
+  }
+  if (triangles === 0) return "the scene has no lightmapped triangle";
+  // The runner resolves POSIX `nvcc` and spawns a POSIX binary; other platforms bake on the CPU.
+  if (process.platform !== "linux")
+    return `CUDA baking supports Linux only, not ${process.platform}`;
+  // Without the driver's device node there is nothing to run on: skip the nvcc compile too.
+  if (!existsSync("/dev/nvidiactl")) return "no NVIDIA driver device (/dev/nvidiactl) is present";
+  return null;
+}
+
+/** Bakes on the GPU and throws `TN_ASSETS_LIGHTMAP_CUDA_MISMATCH` when the CPU spot check disagrees. */
+async function checkedCudaRaster(
+  triangles: readonly ITriangle[],
+  lights: readonly IPunctualLight[],
+  occlusion: IOcclusionIndex,
+  width: number,
+  height: number,
+  options: ILightmapBakeOptions,
+): Promise<IRaster & { device: string }> {
+  const { rasterizeCuda } = await import("./lightmap-bake-cuda.js");
+  const cuda = await rasterizeCuda(triangles, lights, width, height, options.cuda);
+  const difference = cudaSpotCheck(triangles, lights, occlusion, width, height, cuda);
+  if (difference !== null) {
+    throw new Error(
+      `TN_ASSETS_LIGHTMAP_CUDA_MISMATCH: the CPU spot check disagrees with the GPU bake: ${difference}.`,
+    );
+  }
+  return cuda;
+}
+
+/** Test seams for the CUDA path: toolkit environment, nvcc fallback roots and a deadline. */
+export interface ILightmapBakeOptions {
+  readonly cuda?: import("./lightmap-bake-cuda.js").ICudaRunOptions;
+}
+
 export async function bakeStaticLightmap(
   document: Document,
   width: number,
   height: number,
   padding: number,
-  backend: LightmapBackend = "cpu",
+  backend: LightmapBackend = "auto",
+  options: ILightmapBakeOptions = {},
 ): Promise<ILightmapBakeResult> {
   const { lights, triangles } = lightmapSceneInputs(document);
   if (lights.length === 0) {
@@ -441,23 +648,36 @@ export async function bakeStaticLightmap(
       "TN_ASSETS_LIGHTMAP_LIGHTS_MISSING: the static scene contains no punctual light.",
     );
   }
-  let raster: { occludedTexels: number; pixels: Uint8Array; valid: Uint8Array };
-  let device: string | undefined;
-  if (backend === "cuda") {
-    const { rasterizeCuda } = await import("./lightmap-bake-cuda.js");
-    const cuda = await rasterizeCuda(triangles, lights, width, height);
-    raster = cuda;
-    device = cuda.device;
-  } else {
-    const occlusion = await buildOcclusionIndex(triangles);
-    raster = rasterize(triangles, lights, occlusion, width, height);
+  let fallbackReason =
+    backend === "auto" ? (autoSkipReason(width, height, triangles.length) ?? undefined) : undefined;
+  const occlusion = await lightmapOcclusionIndex(triangles);
+  let raster: IRaster & { device?: string };
+  try {
+    const cuda =
+      backend === "cpu" || fallbackReason !== undefined
+        ? undefined
+        : await checkedCudaRaster(triangles, lights, occlusion, width, height, {
+            cuda: {
+              ...(backend === "auto" ? { timeoutMs: AUTO_CUDA_TIMEOUT_MS } : {}),
+              ...options.cuda,
+            },
+          }).catch((error: unknown) => {
+            // An explicit request fails closed; `auto` keeps the CPU answer and says why.
+            if (backend === "cuda") throw error;
+            fallbackReason = error instanceof Error ? error.message : String(error);
+            return undefined;
+          });
+    raster = cuda ?? rasterize(triangles, lights, occlusion, width, height);
+  } finally {
     occlusion.dispose();
   }
+  const device = raster.device;
   const validTexels = raster.valid.reduce((sum, value) => sum + (value === 1 ? 1 : 0), 0);
   const dilatedTexels = dilate(raster.pixels, raster.valid, width, height, padding);
   return {
-    backend,
+    backend: device === undefined ? "cpu" : "cuda",
     ...(device === undefined ? {} : { device }),
+    ...(fallbackReason === undefined ? {} : { fallbackReason }),
     dilatedTexels,
     height,
     materialTargets: [...new Set(triangles.map((triangle) => triangle.material))].sort(),

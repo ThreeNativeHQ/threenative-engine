@@ -129,11 +129,12 @@ export interface IThreeNativeModelsConfig {
   readonly lightmap?: {
     readonly atlasSize: number;
     /**
-     * Where the bake shades texels: `"cpu"` (default, the reference) or `"cuda"`, an opt-in
-     * development-time accelerator that needs the CUDA toolkit and an NVIDIA GPU on the build
-     * machine. Both write the same portable `.ktx2`; `"cuda"` fails the build when CUDA is missing.
+     * Where the bake shades texels; every choice writes the same portable `.ktx2`. `"auto"`
+     * (default) uses an NVIDIA GPU when the build machine has the CUDA toolkit and a driver and the
+     * atlas is at least 512x512, checks a 1% CPU re-bake, and otherwise bakes on the CPU and says
+     * why in the compile report. `"cpu"` is the reference. `"cuda"` fails the build without CUDA.
      */
-    readonly backend?: "cpu" | "cuda";
+    readonly backend?: "auto" | "cpu" | "cuda";
     readonly padding: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;

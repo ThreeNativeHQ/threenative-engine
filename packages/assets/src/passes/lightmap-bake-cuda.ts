@@ -37,7 +37,9 @@ const BAKE_TIMEOUT_MS = 30 * 60_000;
 const STDERR_LIMIT = 16_384;
 const INPUT_MAGIC = 0x4d4c4e54; // "TNLM"
 const OUTPUT_MAGIC = 0x4f4c4e54; // "TNLO"
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
+// Per texel: RGBA, a valid flag, and the int32 index of the triangle that wrote it (-1: none).
+const BYTES_PER_TEXEL = 4 + 1 + 4;
 const TRIANGLE_DOUBLES = 24;
 const LIGHT_BYTES = 8 + 13 * 8;
 const OUTPUT_HEADER_BYTES = 4 + 4 + 8 + 8 + 8 + 256;
@@ -52,8 +54,17 @@ export interface ICudaLightmapRaster {
   readonly deviceBytes: number;
   readonly kernelMs: number;
   readonly occludedTexels: number;
+  /** The triangle whose write survived on each texel, or -1; the CPU spot check reads it. */
+  readonly owners: Int32Array;
   readonly pixels: Uint8Array;
   readonly valid: Uint8Array;
+}
+
+/** Test seams only: a toolkit environment, fallback roots and a deadline. */
+export interface ICudaRunOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly nvccFallbacks?: readonly string[];
+  readonly timeoutMs?: number;
 }
 
 export function cudaUnavailable(reason: string): Error {
@@ -182,7 +193,9 @@ export async function cudaLightmapBinary(
   }
   let pending = building.get(binary);
   if (pending === undefined) {
-    pending = compileKernel(nvcc, binary).finally(() => building.delete(binary));
+    // Kept after a failure too: a toolkit that cannot compile is not retried for every model.
+    // A different nvcc hashes to a different binary, so a fixed toolkit compiles afresh.
+    pending = compileKernel(nvcc, binary);
     building.set(binary, pending);
   }
   return pending;
@@ -254,9 +267,9 @@ export function decodeCudaResponse(
   height: number,
 ): ICudaLightmapRaster {
   const texels = width * height;
-  if (output.length !== OUTPUT_HEADER_BYTES + texels * 5) {
+  if (output.length !== OUTPUT_HEADER_BYTES + texels * BYTES_PER_TEXEL) {
     throw new Error(
-      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned ${String(output.length)} bytes; expected ${String(OUTPUT_HEADER_BYTES + texels * 5)}.`,
+      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned ${String(output.length)} bytes; expected ${String(OUTPUT_HEADER_BYTES + texels * BYTES_PER_TEXEL)}.`,
     );
   }
   if (output.readUInt32LE(0) !== OUTPUT_MAGIC || output.readUInt32LE(4) !== PROTOCOL_VERSION) {
@@ -273,6 +286,10 @@ export function decodeCudaResponse(
     kernelMs: output.readDoubleLE(16),
     occludedTexels: Number(output.readBigUInt64LE(8)),
     pixels: new Uint8Array(output.buffer, output.byteOffset + body, texels * 4).slice(),
+    owners: new Int32Array(
+      new Uint8Array(output.buffer, output.byteOffset + body + texels * 5, texels * 4).slice()
+        .buffer,
+    ),
     valid: new Uint8Array(output.buffer, output.byteOffset + body + texels * 4, texels).slice(),
   };
 }
@@ -352,17 +369,17 @@ export async function rasterizeCuda(
   lights: readonly IPunctualLight[],
   width: number,
   height: number,
-  options: { readonly env?: NodeJS.ProcessEnv; readonly timeoutMs?: number } = {},
+  options: ICudaRunOptions = {},
 ): Promise<ICudaLightmapRaster> {
   const env = options.env ?? process.env;
-  const binary = await cudaLightmapBinary(env);
+  const binary = await cudaLightmapBinary(env, options.nvccFallbacks ?? STANDARD_NVCC);
   if (!existsSync(binary)) throw cudaUnavailable(`the compiled kernel '${binary}' is missing`);
   const output = await runCudaKernel(
     binary,
     encodeCudaRequest(triangles, lights, width, height),
     options.timeoutMs ?? BAKE_TIMEOUT_MS,
     env,
-    OUTPUT_HEADER_BYTES + width * height * 5,
+    OUTPUT_HEADER_BYTES + width * height * BYTES_PER_TEXEL,
   );
   return decodeCudaResponse(output, width, height);
 }

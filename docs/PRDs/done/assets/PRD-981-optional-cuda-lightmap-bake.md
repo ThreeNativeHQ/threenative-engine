@@ -23,8 +23,12 @@ so this PRD uses the CUDA toolkit that is present (13.5).
 
 ## Solution
 
-`assets.models.lightmap.backend` is a new optional key, `"cpu"` (default) or `"cuda"`. The same
-key exists on `lightmapPass()`. With `"cuda"`, `bakeStaticLightmap` sends the world triangles and
+`assets.models.lightmap.backend` is a new optional key: `"auto"` (default), `"cpu"` or `"cuda"`.
+The same key exists on `lightmapPass()`. `"auto"` bakes on CUDA when the build machine has `nvcc`,
+the NVIDIA driver and a GPU and the atlas has at least 512x512 texels. It bakes on the CPU
+otherwise, and also when CUDA fails or the CPU spot check disagrees. The compile report names the
+backend and the fallback reason. `"cpu"` never touches CUDA, and `"cuda"` fails instead of falling
+back. On the CUDA path, `bakeStaticLightmap` sends the world triangles and
 lights to a CUDA executable over stdin and reads pixels, valid flags and the occluded count from
 stdout. The executable is built once from source embedded in
 `packages/assets/src/passes/lightmap-bake-cuda.ts`. It has four steps:
@@ -43,11 +47,13 @@ three-mesh-bvh near/far distance check. The output is therefore byte-identical, 
 ```mermaid
 flowchart LR
   Pass["lightmapPass(backend)"] --> Bake["bakeStaticLightmap"]
-  Bake -->|cpu default| CPU["rasterize + three-mesh-bvh"]
-  Bake -->|cuda opt-in| Runner["lightmap-bake-cuda.ts: nvcc compile once, spawn, no shell"]
+  Bake -->|cpu, or auto fallback| CPU["rasterize + three-mesh-bvh"]
+  Bake -->|auto with GPU, or cuda| Runner["lightmap-bake-cuda.ts: nvcc compile once, spawn, no shell"]
   Runner --> Kernel["CUDA: coverage, last writer, shade + BVH any-hit"]
+  Kernel --> Spot["CPU spot check: 1% of triangles and texels"]
+  Spot -->|mismatch under auto| CPU
   CPU --> Dilate["dilate + KTX2 (unchanged)"]
-  Kernel --> Dilate
+  Spot -->|match| Dilate
 ```
 
 ## Non-Goals
@@ -57,7 +63,6 @@ flowchart LR
 - OptiX, NVIDIA hardware RT cores, NVTT texture processing, WebGPU terrain baking and native
   hardware ray tracing.
 - A runtime dependency. Players load the same GLB and KTX2.
-- Automatic backend selection. An `"auto"` mode would make the cooked bytes depend on the machine.
 
 ## Execution Phases
 
@@ -67,6 +72,9 @@ flowchart LR
 - [x] [local, implementing agent] CUDA output is byte-identical to the CPU. proof: the same spec covers open and occluded texels, dilated borders, and a chart that crosses the atlas edge. Two charts that overlap in UV are baked in both node orders: the CPU answers differ, and CUDA matches each order. A first-writer mutation of the kernel turns only this case red. The room fixture adds a sun, a ranged point light, a coned spot light, a mirrored non-uniform transform and xatlas seams through `createLightmapPass`. Result 2026-12-13: the pixels, the valid/occluded/dilated counts, the cooked GLB and the KTX2 are all equal. The metadata differs only by `backend: "cuda"`.
 - [x] [local, implementing agent] An explicit CUDA request fails closed with the reason. proof: the same spec. Result 2026-12-13: these cases all reject with a named `TN_ASSETS_LIGHTMAP_CUDA_*` error and no texels: no nvcc (`UNAVAILABLE ... no nvcc was found`), a hidden GPU (`CUDA_VISIBLE_DEVICES=""`, `UNAVAILABLE ... no CUDA-capable device`), a truncated request (`FAILED: the request ended early`) and a run past its deadline (`TIMEOUT`). Relative PATH entries are ignored. A cached kernel whose folder others can write is refused.
 - [x] [local, implementing agent] The default CPU bake is unchanged. proof: SHA-256 of the 512 room pass output on 25f370d722 against this branch, plus the cacheKey assertion in `lightmap-pass.spec.ts`. Result 2026-12-13: GLB `7fa5fabde67b7806`, KTX2 `f23c9f9aa0f3efc3` and the metadata JSON are identical. `backend: "cpu"` keeps the old cache key, so existing cook-cache entries stay valid.
+
+- [x] [local, implementing agent] `"auto"` is the default and falls back to the CPU bytes on every CUDA failure. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 21/21 pass. A 512 room pass under `auto` bakes on CUDA and cooks the CPU's GLB, KTX2 and metadata. `auto` keeps the CPU bytes and names the reason for a small atlas, no toolkit, a hidden GPU, a missed deadline, and a fake kernel that answers well-formed wrong bytes (`TN_ASSETS_LIGHTMAP_CUDA_MISMATCH`). Explicit `"cuda"` throws in the same cases. Mutations that remove the fallback, the size threshold, the spot check or its order check each turn their own case red.
+- [x] [local, implementing agent] The CPU spot check is correct and bounded, and runs without a GPU. proof: the three `spot check` cases in the same spec. Result 2026-12-13: it passes the CPU's own raster and names a wrong byte, a broken write order, an empty texel, an unknown owner and a texel outside its claimed triangle. NaN light stored as 0 is accepted. On a 2048x2048 atlas with 4 atlas-sized triangles it casts at most 1.05% of the texels times the lights in shadow rays. Mutations back to the reviewed defects (NaN compare, unbounded triangle pass, per-sample full-triangle scan) turn these cases red; the last one ran past the 300 s kill.
 
 #### Phase 2: Config, discovery and docs
 
@@ -86,6 +94,17 @@ flowchart LR
 
 Hardware: NVIDIA GeForce RTX 2080 8 GiB (driver 620.73.04, CUDA 13.5, sm_75), Linux 7.3.6, Node 20.19.6. The host load average was 12 at the start and 11 at the end because other lanes shared the CPU. An earlier run on the first commit, at load average 29, gave 1.49x, 4.01x, 12.87x and 14.04x, also with 0 differing bytes. The cold nvcc compile took 1.7 s and 2.7 s in the two runs. The device span covers the BVH build, upload, kernels and download, but not the process or CUDA context start. The allocation excludes the CUDA context. The full-pass rows include xatlas and KTX2 encoding. Those steps do not change, so the pass gains less than the bake. This is cook time only. Runtime FPS does not change.
 
+- [x] [local, implementing agent] The spot check's cost on the CUDA path. proof: the same bench command, whose CUDA arm now also builds the CPU BVH and runs the spot check. Result 2026-12-13 at load average 38 falling to 11 (noisier than the table above), 0 differing bytes at every size:
+
+| Atlas | CPU bake | CUDA bake + spot check | CUDA device span | Speedup |
+| --- | --- | --- | --- | --- |
+| 544x540 | 496 ms | 335 ms | 132 ms | 1.48x |
+| 1036x1036 | 1,858 ms | 595 ms | 215 ms | 3.12x |
+| 2056x2072 | 8,279 ms | 1,069 ms | 345 ms | 7.75x |
+| 3692x4296 | 37,266 ms | 3,372 ms | 1,305 ms | 11.05x |
+
+The check and the CPU BVH add about 60 ms to 1.4 s against the earlier run. Part of that is host load, which also raised the device span, because the host builds the GPU BVH. `auto` stays faster than the CPU from the 512x512 threshold up.
+
 ## Acceptance Criteria
 
 - [x] AC-1 [local, implementing agent] — An explicit CUDA bake produces the same portable GLB and KTX2 as the CPU, or fails with a named reason. proof: `TN_REQUIRE_CUDA=1 pnpm exec vitest run packages/assets/__tests__/lightmap-bake-cuda.spec.ts`. Result 2026-12-13: 11/11 pass, byte-equal outputs, five fail-closed cases.
@@ -95,6 +114,7 @@ Hardware: NVIDIA GeForce RTX 2080 8 GiB (driver 620.73.04, CUDA 13.5, sm_75), Li
 
 - 2026-12-13, implementing agent: plain CUDA, not OptiX. No OptiX SDK is installed. The SDK is gated behind an NVIDIA licence agreement that only the owner can accept.
 - 2026-12-13, implementing agent: no visual judge. The CUDA output is byte-identical to the CPU reference and the default output is unchanged, so nothing on screen changes. The bench script writes both atlases as PNGs for anyone who wants to look.
-- 2026-12-13, implementing agent: explicit opt-in only, with no crossover policy. The GPU was faster at every measured size, from 544x540 up. A tiny bake (16x16) is still dominated by the about 200 ms CUDA start-up.
+- 2026-12-13, implementing agent: explicit opt-in only, with no crossover policy. The GPU was faster at every measured size, from 544x540 up. A tiny bake (16x16) is still dominated by the about 200 ms CUDA start-up. Superseded the same day by the next decision.
+- 2026-12-13, owner: `"auto"` becomes the default (option 1 of 4: auto with a size threshold and a CPU spot check). The original objection, machine-dependent bytes, does not hold because the CUDA output is byte-identical. The spot check guards real levels that the fixtures do not cover. The 512x512 threshold sits just below the smallest atlas where CUDA won (544x540, 1.7x). Only an explicit `"cuda"` keys the cook cache and labels the manifest, so manifests stay the same on every machine.
 - 2026-12-13, implementing agent: Linux and POSIX only for now. The runner looks for `nvcc`, not `nvcc.exe`. Windows support waits for a Windows build machine to prove it.
 - 2026-12-13, implementing agent: unselected owner ideas. These stay deferred: photorealistic reference rendering (5/5, it needs path tracing, which this PRD does not add), Strata terrain baking on WebGPU (4/5), NVTT texture processing (4/5) and native hardware RT (4/5, very high complexity). All 3/5-and-lower ideas are out of scope.

@@ -142,8 +142,8 @@ export interface IThreeNativeModelsConfig {
       };
   readonly lightmap?: {
     readonly atlasSize: number;
-    /** `"cpu"` (default) or the opt-in development-time `"cuda"` bake backend. */
-    readonly backend?: "cpu" | "cuda";
+    /** `"auto"` (default: CUDA when the build machine can, else CPU), `"cpu"` or `"cuda"`. */
+    readonly backend?: "auto" | "cpu" | "cuda";
     readonly padding: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;
@@ -1319,10 +1319,14 @@ function validateModels(raw: unknown): NonNullable<IResolvedThreeNativeConfig["a
     }
     if (
       rawLightmap.backend !== undefined &&
+      rawLightmap.backend !== "auto" &&
       rawLightmap.backend !== "cpu" &&
       rawLightmap.backend !== "cuda"
     ) {
-      fail("TN_CONFIG_ASSETS_INVALID", 'assets.models.lightmap.backend must be "cpu" or "cuda".');
+      fail(
+        "TN_CONFIG_ASSETS_INVALID",
+        'assets.models.lightmap.backend must be "auto", "cpu" or "cuda".',
+      );
     }
     lightmap = {
       atlasSize,
