@@ -54,10 +54,13 @@ export function onLaunchFailure(listener: (failure: ILaunchFailure) => void): ()
 export function resetLaunchFailures(): void {
   reported.clear();
   revealed = false;
+  memoryRemedy = undefined;
 }
 
 /** True once startup revealed the world: a failure after it is gameplay, never a reason to change engines. */
 let revealed = false;
+/** This realm's GPU-memory reload: switched off by the game, or already under way. */
+let memoryRemedy: "off" | "reloading" | undefined;
 
 /** Startup revealed the world. From here on no failure fails over to the Three.js engine. */
 export function markLaunchRevealed(): void {
@@ -226,6 +229,7 @@ export function routeGpuMemoryReload(route: ((reason: string) => void) | undefin
 export function reloadAfterGpuMemoryLoss(reason: string, enabled = true): boolean {
   if (!GPU_MEMORY_EXHAUSTED.test(reason)) return false;
   if (!enabled) {
+    memoryRemedy = "off";
     console.warn(
       `TN_GPU_MEMORY_RELOAD: off (renderer.reloadOnGpuMemoryLoss: false); reload the page to recover. ${reason}`,
     );
@@ -233,9 +237,12 @@ export function reloadAfterGpuMemoryLoss(reason: string, enabled = true): boolea
   }
   if (routeReload !== undefined) {
     routeReload(reason);
+    memoryRemedy = "reloading";
     return true;
   }
-  return reloadPageOnce(reason);
+  if (!reloadPageOnce(reason)) return false;
+  memoryRemedy = "reloading";
+  return true;
 }
 
 /** The page half of {@link reloadAfterGpuMemoryLoss}: the guard, the report and the reload. */
@@ -299,8 +306,9 @@ function engineFallbackReason(): string | undefined {
  * whether the page is reloading.
  *
  * Never fails over: after the reveal (gameplay errors stay gameplay errors), a page already on the
- * Three.js engine (an explicit `engine: "threejs"` build, or the page this opened), a GPU still owed its
- * one memory reload (the native remedy comes first), a realm with no page, or a tab that already did.
+ * Three.js engine (an explicit `engine: "threejs"` build, or the page this opened), a realm with no page,
+ * or a tab that already did. A GPU owed its one memory reload gets it first (unless the game switched it
+ * off), whichever path reported the failure.
  */
 export function failOverToThreeEngine(
   reason: string,
@@ -312,13 +320,9 @@ export function failOverToThreeEngine(
     sessionStorage?: Pick<Storage, "getItem">;
   };
   if (typeof page.__tnWebEngineFallback === "string") return false;
-  if (GPU_MEMORY_EXHAUSTED.test(reason)) {
-    try {
-      if (page.sessionStorage?.getItem(GPU_MEMORY_RELOAD_KEY) === null) return false;
-    } catch {
-      return false;
-    }
-  }
+  // The memory reload is the Wasm engine's own remedy: under way, it owns the page; owed, it runs first.
+  if (memoryRemedy === "reloading") return true;
+  if (memoryRemedy !== "off" && reloadAfterGpuMemoryLoss(reason)) return true;
   return reloadIntoWebglFallback(
     reason,
     true,

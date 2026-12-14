@@ -305,6 +305,7 @@ describe("the Three.js engine as the final startup attempt", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     resetLaunchFailures();
+    routeGpuMemoryReload(undefined);
     return () => {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
@@ -344,11 +345,29 @@ describe("the Three.js engine as the final startup attempt", () => {
 
   it("lets the GPU-memory reload, the Wasm engine's own remedy, run first", () => {
     const { reload, stored } = page();
+    vi.useFakeTimers();
     const oom = "TN_WASM_DEVICE_LOST: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY";
-    expect(failOverToThreeEngine(oom)).toBe(false);
-    stored.set("threenative.gpuMemoryReload", "1");
+    // Owed, whichever path reported it: the memory reload runs, not the engine switch.
     expect(failOverToThreeEngine(oom)).toBe(true);
+    expect(stored.has("threenative.gpuMemoryReload")).toBe(true);
+    expect(stored.has("tnWebglFallback")).toBe(false);
+    // Under way: a second report in the same page leaves it alone.
+    expect(failOverToThreeEngine(oom)).toBe(true);
+    vi.runAllTimers();
     expect(reload).toHaveBeenCalledTimes(1);
+    // The reloaded page, memory reload spent: the Three.js engine is the final attempt.
+    resetLaunchFailures();
+    expect(failOverToThreeEngine(oom)).toBe(true);
+    expect(stored.get("tnWebglFallback")).toBe("1");
+    expect(reload).toHaveBeenCalledTimes(2);
+    // A game that switched the memory reload off goes straight to the Three.js engine.
+    resetLaunchFailures();
+    const next = page();
+    reloadAfterGpuMemoryLoss(oom, false);
+    expect(failOverToThreeEngine(oom)).toBe(true);
+    expect(next.stored.has("threenative.gpuMemoryReload")).toBe(false);
+    expect(next.stored.get("tnWebglFallback")).toBe("1");
+    vi.useRealTimers();
   });
 
   it("names both engines' reasons when the Three.js engine fails too", () => {
