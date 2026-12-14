@@ -7,12 +7,38 @@
 
 #include <bit>
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <set>
 
 namespace tn::engine::shader {
 
 namespace {
+
+// WebKit's WGSL parser (Safari) refuses a module once its recursion passes 128 levels ("maximum parser
+// recursive depth reached"): each `name(` costs it two (argument list and operand), each `(` or `[` one.
+// A single-use value nested deeper than this is bound to a `let`, as a shared one is, so no statement
+// comes near the limit. Ordinary shaders stay well below it and keep their text, and so their pipeline key.
+constexpr int kInlineNesting = 32;
+
+int nesting(std::string_view text) {
+    int deepest = 0, depth = 0;
+    std::vector<int> open;
+    char previous = ' ';
+    for (const char c : text) {
+        if (c == '(' || c == '[') {
+            const bool call = c == '(' && (std::isalnum(static_cast<unsigned char>(previous)) || previous == '_' || previous == '>');
+            open.push_back(call ? 2 : 1);
+            depth += open.back();
+            deepest = std::max(deepest, depth);
+        } else if ((c == ')' || c == ']') && !open.empty()) {
+            depth -= open.back();
+            open.pop_back();
+        }
+        if (c != ' ') previous = c;
+    }
+    return deepest;
+}
 // r185 WGSLNodeBuilder.js inverse helpers, unchanged.
 TN_WGSL_STRIPPED(kMathInverseWGSL, R"WGSL(
 fn tsl_inverse_mat2( m : mat2x2<f32> ) -> mat2x2<f32> {
@@ -178,7 +204,7 @@ std::string WgslEmitter::expr(ExprId id) const {
         case Op::LoadVar: case Op::LoadStorage: case Op::AtomicAdd: return text;  // already a name
         default: break;
     }
-    if (uses_[id] < 2 || out_ == nullptr) return text;
+    if ((uses_[id] < 2 && nesting(text) <= kInlineNesting) || out_ == nullptr) return text;
     *out_ += std::string(static_cast<size_t>(depth_) * 2, ' ') + "let e" + std::to_string(id) + " = " + text + ";\n";
     bound_[id] = true;
     boundStack_.push_back(id);
