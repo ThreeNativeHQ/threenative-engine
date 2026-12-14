@@ -51,7 +51,7 @@ Use the same definitions for native FFI and the Wasm imports. Reject a version m
 ## Non-Goals
 
 Keep V8 as the default. Do not change game rules, replace the renderer or implement a second physics engine.
-[PRD-976](PRD-976-scriptw-kits-and-stress-lab.md) owns game qualification and timing.
+[PRD-976](../../BLOCKED/requires-quiet-rtx-desktop/PRD-976-scriptw-kits-and-stress-lab.md) owns game qualification and timing.
 
 ## Acceptance Criteria
 

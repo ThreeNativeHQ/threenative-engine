@@ -1,18 +1,18 @@
 # PRD-976 — Can Scriptw ship all 37 kits without JavaScript on Linux?
 
-**Status:** IN PROGRESS
+**Status:** BLOCKED — the paired RTX 2080 run needs a quiet desktop window (see Blocked on).
 **Priority:** P2 — We lack full-kit parity and paired frame measurements to decide whether Scriptw can replace desktop V8.
 **Complexity:** 7 (HIGH) — 6–10 implementation files (2), player integration (2), sandbox build boundary (2), Scriptw API (1). Risk override is none.
 **Owner:** João
-**Work package:** N05 — [Native TypeScript qualification](README.md)
-**Depends on:** [PRD-975](PRD-975-scriptw-public-engine-bindings.md) for compiled runs. V8 baselines can start independently.
+**Work package:** N05 — [Native TypeScript qualification](../../native-engine/N05-native-typescript-qualification/README.md)
+**Depends on:** [PRD-975](../../native-engine/N05-native-typescript-qualification/PRD-975-scriptw-public-engine-bindings.md) for compiled runs. V8 baselines can start independently.
 
 ## Context
 
 Can we remove the JavaScript runtime from the **whole Linux desktop game**, including the HUD, without sacrificing gameplay, graphics or speed?
 Keep V8 as the default until the evidence supports a change.
 
-[PRD-975](PRD-975-scriptw-public-engine-bindings.md) compiled Platformer and passed the binary inspector.
+[PRD-975](../../native-engine/N05-native-typescript-qualification/PRD-975-scriptw-public-engine-bindings.md) compiled Platformer and passed the binary inspector.
 The game stopped at `TN_NATIVE_POST_UNSUPPORTED autoExposure` before frame one.
 The 4,000-mesh test excluded drawing. Neither result predicts playable FPS.
 On web, three kits took 1.90× to 3.83× as long per simulation tick with the split WasmGC build as with JS.
@@ -94,6 +94,8 @@ Continue independent cases. Leave incomplete proof open and label missing measur
 
 **2026-12-11 decision so far — keep V8.** The initial Platformer probe stopped at auto exposure. Native exposure, bloom and contact shadows have since reached GPU probes. Several other render stages still refuse to run. The V8 UI build for Platformer emitted JavaScript. Reusing that overlay would fail the whole-application rule. No paired timing or visual verdict is available.
 
+**2026-12-14 decision — keep V8.** The laptop proved 38/38 links and 39/39 V8 replay matches at one revision. The paired RTX 2080 timing never ran, so no kit and no lab preset has a measured Scriptw win. The rule above needs one. V8 stays the Linux default until the timed suite runs.
+
 ## Non-Goals
 
 - Web work, Android, iOS, macOS and Windows qualification.
@@ -106,6 +108,10 @@ Continue independent cases. Leave incomplete proof open and label missing measur
 - [ ] AC-3 [local, playtest agent] All kit replays and both lab presets match V8 gameplay and presentation. proof: Phase 2 replay and visual verdict on PR #907.
 - [ ] AC-4 [local, benchmark agent] Five paired results yield the Linux decision under the rule above, with measured bottlenecks and prioritized fixes for any losses. proof: Phase 3 comparison on PR #907.
 
+## Blocked on
+
+- A quiet RTX 2080 desktop window (owner away 10 min, load1 < 4, GPU < 15% and < 60 °C, Tctl < 80 °C, no foreign GPU tests) for `bench-final.sh all`: the desktop inspect row (AC-2), the desktop replay row and its captures (AC-3), and the timed suite with its decision (AC-4). The 2026-12-13/14 admission monitor waited its full 6 h over 1,007 checks. Load stayed between 30 and 107 and foreign Playwright and CI GPU jobs ran throughout.
+
 ## Integration Ledger
 
 | Consumer | Entry and observable result | Evidence |
@@ -116,6 +122,7 @@ Continue independent cases. Leave incomplete proof open and label missing measur
 
 ## Decisions
 
+- 2026-12-14 (wrap-up) Keep V8 on Linux: no paired timing exists, so no Scriptw win is measured. File the PRD under BLOCKED; the remaining rows need the quiet RTX window only.
 - 2026-12-11 (João) Keep the work on PR #907. Assess compiler changes without forking Scriptw.
 - 2026-12-11 (plan) Refocus the unstarted PRD-976 on native after the web simulation results. Remove the Chromium baseline, inspection, replay and ranking boxes. Retain the five desktop comparisons and expand compilation and parity to every kit.
 - 2026-12-11 (plan) Require the whole app to be JS-free for adoption. The earlier game-only inspection excluded the web HUD and could miss a runtime dependency.
@@ -263,6 +270,8 @@ The previous 20,000-object observation cap truncated the 24,575-object Max scene
 
 **Scout fixes, 2026-12-13.** Two read-only DeepSeek scouts compared Scriptw with core and found four behavior gaps. Each one has a test that failed before its fix and passes after it. A paused frame no longer reads input, ticks the scheduler or dispatches pointer events, as in core (`game-frame-loop.ts:831`). Game state now publishes after the world draw, so a value written at render time reaches the UI in the same frame (`game-frame-loop.ts:754-757`). The rig honors the `updateRate` override and reports `updateRateReport` (`animation.ts:735-753`). It also has `stop()`, and `dispose()` clears its state (`animation.ts:1743-1765`). A fifth finding, a clip map in `requiredClips`, is not supported: Scriptw's compiler rejects its union array type (SC2009), and no kit uses that form. On the laptop, after these fixes, the Scriptw suite passed 195 of 195 tests, all 15 Midway scenarios passed, all 38 kits built and the replay passed 39 of 39 rows.
 
+**Wrap-up gate, 2026-12-14 (`682bd73f67`, `develop` merged).** One revision on the Debian laptop: the Scriptw suite passed 199/199 tests in 23 files, all 38 entries linked and all 39 replay rows matched V8, Stress Lab Max and Real included. Root `pnpm typecheck` passed. The merged native contracts passed: CSS overlay, audio graph, QuickJS host and 43 runtime-next contract tests. Midway certified 15/15 and its briefing scenario passed 10 runs in a row. Fixes, each with a test that failed first: Scriptw reduced motion follows `TN_UI_REDUCED_MOTION`, else GTK `gtk-enable-animations` (Rain at pin 1 and pin 0 matched V8 in both players). A stylesheet posted after a hover no longer panics stylo. The source-list guard excludes the Scriptw render glue. Every kit ships the Shooter's backlight source. The Scriptw texture option takes three's `Wrapping`.
+
 #### Phase 3: Decide whether to replace V8
 
 **Status:** IN PROGRESS
@@ -272,5 +281,7 @@ The previous 20,000-object observation cap truncated the 24,575-object Max scene
 **Timing harness.** The cold launch probes reached first presentation on both players. The builds differed and host load exceeded the limit. Two V8 Platformer replays produced 1,322 measured frames. No qualifying window or adoption verdict yet.
 
 **Timing excluded.** Ryzen 9 5900X, RTX 2080, driver 620.73.04. The perf parser accepted both lab logs and marked absolute results invalid under host load (40.98 at parse time). The measurement and build locks were held by another run when checked. No noise floor, paired window, frame saving or regression estimate is qualified.
+
+**Timing blocked, 2026-12-14.** The admission monitor kept every gate and waited its 6 h limit. The last check read load1 45.55, GPU 42 %, Tctl 80 °C and three foreign headless Chromium GPU processes. No timed row ran.
 
 - [ ] The timed suite produces noise bounds and a paired verdict per workload. proof: `node "$runner" --baseline desktop --suite timed` followed by `node "$runner" --assess desktop --suite timed` (AC-4).
