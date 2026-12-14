@@ -17,6 +17,7 @@ import {
   readAssetProvenance,
   writeAssetProvenance,
 } from "./asset-provenance.js";
+import { copyMatrixWorld } from "./engine-hooks.js";
 
 /**
  * One piece on its way into a merged buffer.
@@ -725,7 +726,9 @@ function widenIndex(geometry: BufferGeometry): void {
  */
 export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions): Mesh[] {
   root.updateMatrixWorld(true);
-  const toRoot = new Matrix4().copy(root.matrixWorld).invert();
+  const toRoot = new Matrix4();
+  if (!copyMatrixWorld(root, toRoot)) toRoot.copy(root.matrixWorld);
+  toRoot.invert();
   const byMaterial = new Map<Material, IMergeGroup[]>();
   const kept: Mesh[] = [];
   /** The group a part joins: the last one, or a new one once that one has taken its vertex budget. */
@@ -760,12 +763,16 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
     group.vertices += verticesOf(part.geometry);
     return group;
   };
+  const renderableWorld = new Matrix4();
   root.traverse((object) => {
     // three's own discriminators, read structurally the way `assets.ts` reads `isTexture`.
     const renderable = object as Mesh & { isInstancedMesh?: boolean; isSkinnedMesh?: boolean };
     if (!renderable.isMesh || renderable.isSkinnedMesh) return;
     if (Array.isArray(renderable.material) || options.skip?.(renderable) === true) return;
-    const place = toRoot.clone().multiply(renderable.matrixWorld);
+    const world = copyMatrixWorld(renderable, renderableWorld)
+      ? renderableWorld
+      : renderable.matrixWorld;
+    const place = toRoot.clone().multiply(world);
     if (renderable.isInstancedMesh !== true) {
       add(
         renderable.material,

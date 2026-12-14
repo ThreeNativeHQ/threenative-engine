@@ -6,6 +6,7 @@
 #include "engine/shader/tsl/tsl.h"
 
 #include <bit>
+#include <cctype>
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -433,18 +434,27 @@ void roughDiffuse() {
     CHECK(without.code.find("0.189468") == std::string::npos);
 }
 
-// A lamp with a range shades only the fragments it reaches: each unshadowed point or spot light's BRDF sits in one
-// branch on its distance attenuation. A sun and a lamp that reads a shadow map keep the straight path.
+// Every lamp (including shadowed P/S/Q/R) skips BRDF (and PCF shadow taps for P/S) outside range/cone/N.L;
+// directional/VSM lights also skip shadow taps + BRDF when back-facing (unless foliage SSS or clearcoat reads N.L<=0),
+// while screen derivatives stay hoisted in uniform control flow before the first branch.
 void lampRangeBranch() {
-    const auto branches = [](const char* kinds, bool physical, const VertexVariant& variant = {}) {
-        const auto programs = physical ? buildPhysical(StandardMaterial{}, variant, LightLayout{kinds})
-                                       : buildStandard(StandardMaterial{}, variant, LightLayout{kinds});
+    const auto emitStd = [](const char* kinds, bool physical, const VertexVariant& variant = {},
+                            const StandardMaterial& mat = {}) {
+        const auto programs = physical ? buildPhysical(mat, variant, LightLayout{kinds})
+                                       : buildStandard(mat, variant, LightLayout{kinds});
         CHECK(programs.diagnostics.empty());
         const auto fragment = WgslEmitter::emit(programs.fragment, 1);
         CHECK(fragment.ok());
+        return fragment.code;
+    };
+    const auto countIfs = [](const std::string& code) {
         size_t count = 0;
-        for (size_t at = fragment.code.find("if ("); at != std::string::npos; at = fragment.code.find("if (", at + 1)) ++count;
+        for (size_t at = code.find("if ("); at != std::string::npos; at = code.find("if (", at + 1)) ++count;
         return count;
+    };
+    const auto branches = [&](const char* kinds, bool physical, const VertexVariant& variant = {},
+                              const StandardMaterial& mat = {}) {
+        return countIfs(emitStd(kinds, physical, variant, mat));
     };
     for (bool phong : {false, true}) {
         const auto lit = [&](const char* kinds) {
@@ -452,22 +462,64 @@ void lampRangeBranch() {
             CHECK(programs.diagnostics.empty());
             const auto fragment = WgslEmitter::emit(programs.fragment, 1);
             CHECK(fragment.ok());
-            size_t count = 0;
-            for (size_t at = fragment.code.find("if ("); at != std::string::npos; at = fragment.code.find("if (", at + 1)) ++count;
-            return count;
+            return countIfs(fragment.code);
         };
-        CHECK(lit("dps") == lit("d") + 2);
-        CHECK(lit("dP") == lit("d"));
+        CHECK(lit("d") >= 1);
+        CHECK(lit("dps") == lit("d") + 4);
+        CHECK(lit("dPS") == lit("d") + 4);
     }
     VertexVariant rough; rough.roughDiffuse = true;
     VertexVariant mapped; mapped.environment = true;
+    VertexVariant foliage; foliage.twoSidedFoliage = true;
+    StandardMaterial coatedMat; coatedMat.clearcoat = 1.0f;
+    VertexVariant coated; coated.clearcoat = true;
     for (bool physical : {false, true}) {
         const size_t sun = branches("d", physical);
-        CHECK(branches("dps", physical) == sun + 2);
-        CHECK(branches("dp-p", physical) == sun + 2);
-        CHECK(branches("dP", physical) == sun);  // its shadow taps need uniform control flow
-        CHECK(branches("dps", physical, rough) == branches("d", physical, rough) + 2);
-        CHECK(branches("dpp", physical, mapped) == branches("d", physical, mapped) + 2);
+        CHECK(sun >= 1);
+        CHECK(branches("dps", physical) == sun + 4);
+        CHECK(branches("dp-p", physical) == sun + 4);
+        CHECK(branches("dP", physical) == sun + 2);
+        CHECK(branches("dS", physical) == sun + 2);
+        CHECK(branches("dps", physical, rough) == branches("d", physical, rough) + 4);
+        CHECK(branches("dpp", physical, mapped) == branches("d", physical, mapped) + 4);
+        CHECK(branches("d", physical, foliage) < sun);
+        CHECK(branches("dp", physical, foliage) == branches("d", physical, foliage) + 1);
+        if (physical) CHECK(branches("d", true, coated, coatedMat) < sun);
+
+        const std::string stress = emitStd("1SSSS", physical);
+        const size_t firstIf = stress.find("if (");
+        CHECK(firstIf != std::string::npos);
+        CHECK(stress.find("textureSampleCompareLevel") > firstIf);
+        const size_t lastDpdx = stress.rfind("dpdx");
+        const size_t lastDpdy = stress.rfind("dpdy");
+        CHECK(lastDpdx == std::string::npos || lastDpdx < firstIf);
+        CHECK(lastDpdy == std::string::npos || lastDpdy < firstIf);
+        for (const char* kind : {"Q", "R"}) {
+            const std::string soft = emitStd(kind, physical);
+            const size_t softIf = soft.find("if (");
+            CHECK(softIf != std::string::npos);
+            CHECK(soft.rfind("dpdx") < softIf && soft.rfind("dpdy") < softIf);
+        }
+        const std::string qr = emitStd("QR", physical);
+        CHECK(countIfs(qr) >= 2);
+        int depth = 0;
+        bool pendingIf = false;
+        std::vector<int> ifDepths;
+        for (size_t pos = 0; pos < qr.size(); ++pos) {
+            if (qr.compare(pos, 4, "if (") == 0 &&
+                (pos == 0 || !(std::isalnum(static_cast<unsigned char>(qr[pos - 1])) || qr[pos - 1] == '_'))) {
+                pendingIf = true;
+            } else if ((qr.compare(pos, 4, "dpdx") == 0 || qr.compare(pos, 4, "dpdy") == 0) &&
+                       (pos == 0 || !(std::isalnum(static_cast<unsigned char>(qr[pos - 1])) || qr[pos - 1] == '_'))) {
+                CHECK(ifDepths.empty());
+            } else if (qr[pos] == '{') {
+                ++depth;
+                if (pendingIf) { ifDepths.push_back(depth); pendingIf = false; }
+            } else if (qr[pos] == '}') {
+                if (!ifDepths.empty() && depth == ifDepths.back()) ifDepths.pop_back();
+                --depth;
+            }
+        }
     }
 }
 
@@ -1166,4 +1218,46 @@ void viewMipBiasSamples() {
     CHECK(colored.code.find("u.f_viewMipBias") != std::string::npos);
 }
 
-TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});
+void skinIdentityBindVariant() {
+    for (bool shadowGroup : {false, true}) {
+        VertexVariant full, fast;
+        full.skinned = fast.skinned = true;
+        full.skinnedPalette = fast.skinnedPalette = !shadowGroup;
+        full.instanced = fast.instanced = shadowGroup;
+        full.skinInstanceValues = fast.skinInstanceValues = shadowGroup;
+        fast.skinIdentityBind = true;
+        CHECK(full.key() != fast.key());
+
+        for (bool depth : {false, true}) {
+            const auto slowProg = depth ? buildDepth(full) : buildStandard({}, full);
+            const auto fastProg = depth ? buildDepth(fast) : buildStandard({}, fast);
+            const auto slowVs = buildStage(slowProg.vertex, 0);
+            const auto fastVs = buildStage(fastProg.vertex, 0);
+            const auto fastFs = buildStage(fastProg.fragment, 1);
+            CHECK(slowVs.wgsl.ok() && fastVs.wgsl.ok() && fastFs.wgsl.ok());
+            if (!depth) stagesAgree(fastProg.fragment, fastVs.wgsl.code, fastFs.wgsl.code);
+            // Zero-weight lanes 1..3 branch in the fast vertex variant and skip bindMatrix loads.
+            CHECK(fastVs.wgsl.code.find("if ((0f <") != std::string::npos ||
+                  fastVs.wgsl.code.find("if (0f <") != std::string::npos);
+            if (shadowGroup) {
+                const auto countOccurrences = [](const std::string& hay, const std::string& needle) {
+                    std::size_t count = 0, pos = 0;
+                    while ((pos = hay.find(needle, pos)) != std::string::npos) {
+                        ++count;
+                        pos += needle.size();
+                    }
+                    return count;
+                };
+                const std::size_t slowReads = countOccurrences(slowVs.wgsl.code, "s_shadowSkin[");
+                const std::size_t fastReads = countOccurrences(fastVs.wgsl.code, "s_shadowSkin[");
+                CHECK(slowReads == 9);
+                CHECK(fastReads == 1);
+            } else {
+                CHECK(slowVs.wgsl.code.find("bindMatrix") != std::string::npos);
+                CHECK(fastVs.wgsl.code.find("bindMatrix") == std::string::npos);
+            }
+        }
+    }
+}
+
+TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"skin_identity_bind_variant", skinIdentityBindVariant}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});

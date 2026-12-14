@@ -13,23 +13,45 @@ bool maskedMap(const DrawItem& item) {
     return item.transparent || (item.material != nullptr && (item.material->alphaTest > 0 || item.material->alphaHash));
 }
 
-bool extractInstanceLocalSphere(const DrawItem& drawn, Vector3& center, double& radius) {
+bool extractInstanceLocalBounds(const DrawItem& drawn, Vector3& center, Vector3& halfExtents,
+                                double& radius, bool& hasBox) {
+    hasBox = false;
+    auto setFromBox = [&](const Box3& box) {
+        box.getCenter(center);
+        box.getSize(halfExtents);
+        halfExtents.multiplyScalar(0.5);
+        radius = halfExtents.length();
+        hasBox = true;
+        return radius >= 0.0 &&
+               std::isfinite(center.x + center.y + center.z + halfExtents.x + halfExtents.y + halfExtents.z + radius);
+    };
     if (drawn.geometryBox && !drawn.geometryBox->isEmpty()) {
-        drawn.geometryBox->getCenter(center);
-        radius = drawn.geometryBox->min.distanceTo(center);
-    } else if (drawn.shadowObject != nullptr) {
+        return setFromBox(*drawn.geometryBox);
+    }
+    if (drawn.shadowObject != nullptr) {
         const auto* mesh = dynamic_cast<const Mesh*>(drawn.shadowObject);
         if (!mesh || !mesh->geometry) return false;
+        if (!mesh->geometry->boundingBox)
+            const_cast<BufferGeometry*>(mesh->geometry.get())->computeBoundingBox();
+        if (mesh->geometry->boundingBox && !mesh->geometry->boundingBox->isEmpty()) {
+            return setFromBox(*mesh->geometry->boundingBox);
+        }
         if (!mesh->geometry->boundingSphere)
             const_cast<BufferGeometry*>(mesh->geometry.get())->computeBoundingSphere();
         const Sphere* sphere = mesh->geometry->boundingSphere.get();
         if (!sphere) return false;
         center = sphere->center;
         radius = sphere->radius;
-    } else {
-        return false;
+        halfExtents = {};
+        return radius >= 0.0 && std::isfinite(center.x + center.y + center.z + radius);
     }
-    return radius >= 0.0 && std::isfinite(center.x + center.y + center.z + radius);
+    return false;
+}
+
+bool extractInstanceLocalSphere(const DrawItem& drawn, Vector3& center, double& radius) {
+    Vector3 halfExtents{};
+    bool hasBox = false;
+    return extractInstanceLocalBounds(drawn, center, halfExtents, radius, hasBox);
 }
 
 struct CulledCustomSource {
@@ -60,6 +82,19 @@ bool collectCustomInstanceSources(const DrawItem& drawn, uint32_t srcCount, uint
 std::array<uint64_t, 3> storeStampOf(const BufferStore* s) {
     if (!s) return {};
     return {s->id() ^ (s->epoch() * 0x9e3779b97f4a7c15ull), s->writes(), s->version()};
+}
+
+bool isIdentityMatrix(const Matrix& m) {
+    static constexpr Matrix kIdentity = {
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+    };
+    for (std::size_t i = 0; i < 16; ++i) {
+        if (std::abs(m[i] - kIdentity[i]) > 1e-6) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -382,7 +417,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         textures_->allocatedUploadSlot = false;
         textures_->limitUpload = revealed_;
     }
-    // Target draws the post graph does not sample (a sky the world material reads) are recorded ahead of the scene pass.
+    if (!compilation) flushTargetEncoder();
     if (!compilation) recordDeferred(false);
     const uint64_t id = compilation ? renderId_ : ++renderId_;
     // Taken at once: a frame that throws must not leave a borrowed view armed for the next one.
@@ -427,8 +462,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     const Matrix& view = camera.matrixWorldInverse;
     ++planSerial_;  // FM2: a program's frame slab is one plan old at most
-    geometry_->cache.sweep();  // GPU copies of attributes released since the last frame
-    sweepTextures();    // ...and of textures that no longer exist
+    if (ownsPassTimer_) {
+        geometry_->cache.sweep();  // GPU copies of attributes released since the last frame
+        sweepTextures();    // ...and of textures that no longer exist
+    }
     // A sibling replaced or released a shared map texture: this renderer's groups may bind its old view.
     // Seeing the change is not making one: bumping the count here made the siblings hand it back and
     // forth, and every renderer dropped its groups and bundles on every frame.
@@ -484,7 +521,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     depth.depthClearValue = 1.0f;
     const bool timed = ownsPassTimer_ && passTimer_->active();
 
-    const auto opaque = sortDraws(items, camera, features().stablePasses && features().stableRows);
+    const auto opaque = items.size() <= 1
+        ? (items.empty() ? std::vector<std::pair<double, const DrawItem*>>{}
+                         : std::vector<std::pair<double, const DrawItem*>>{{0.0, &items[0]}})
+        : sortDraws(items, camera, features().stablePasses && features().stableRows);
 
     double stageStarted = meterStart(cpuMetered_);
     // The light layout every lit program this frame is specialized for, in three's light order.
@@ -574,6 +614,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     state.pinned |= planControl.pinned.count(object->id()) != 0;
                 }
         };
+        const auto gpuJointsBounded = [&](const DrawItem& item) {
+            if (!item.gpuJoints || item.morphGeometry || item.positionNode || item.nodes->shadowPositionNode())
+                return false;
+            Box3 probe;
+            if (item.gpuJointRigs.empty())
+                return item.gpuJoints->rigWorldBox(item.gpuJointRig, planStamp, probe);
+            for (const uint32_t rigIdx : item.gpuJointRigs)
+                if (!item.gpuJoints->rigWorldBox(rigIdx, planStamp, probe)) return false;
+            return true;
+        };
         if (steadyDirtyFast) {
             shadow.atlas.updateCastersChanged({}, {}, {});
         } else if (incrementalDirtyFast) {
@@ -613,7 +663,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     continue;
                 }
                 if (item.castShadow && shadow.atlas.options().autoDepth && !displacedByGeometryBox(item) &&
-                    (item.positionNode || item.nodes->shadowPositionNode() || item.gpuJoints))
+                    (item.positionNode || item.nodes->shadowPositionNode() || (item.gpuJoints && !gpuJointsBounded(item))))
                     throw std::runtime_error("TN_VIRTUAL_SHADOW_UNSUPPORTED: automatic depth for GPU-deformed casters; supply lightDistance and depthRange");
                 const shadows::CasterInputs inputs = buildInputs(item);
                 bool stale = false;
@@ -654,7 +704,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 // Bind-pose bounds cannot fit a GPU-displaced caster without clipping its shadow.
                 if (item.castShadow && shadow.atlas.options().autoDepth && !displacedByGeometryBox(item) &&
-                    (item.positionNode || item.nodes->shadowPositionNode() || item.gpuJoints))
+                    (item.positionNode || item.nodes->shadowPositionNode() || (item.gpuJoints && !gpuJointsBounded(item))))
                     throw std::runtime_error("TN_VIRTUAL_SHADOW_UNSUPPORTED: automatic depth for GPU-deformed casters; supply lightDistance and depthRange");
                 const shadows::CasterInputs inputs = buildInputs(item);
                 bool stale = false;
@@ -815,7 +865,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 !virtualShadows_.empty() ? &casterRecords_.begin()->second : nullptr;
             for (const DrawItem& item : items) {
                 if (!item.mainPass || !item.receiveShadow) continue;
-                if (vsmRecord != nullptr && !item.instanceMatrices) {
+                if (vsmRecord != nullptr) {
                     const auto itemIndex = std::size_t(&item - items.data());
                     if (itemIndex < vsmRecord->size() && (*vsmRecord)[itemIndex].casts) {
                         const Box3& bounds = (*vsmRecord)[itemIndex].bounds;
@@ -1002,7 +1052,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             instanceSlots_.clear(); instanceTop_ = 0;
             // The cull's records follow the places they name: a started-over storage reuses those slots, so the
             // retained rows that point at them must re-record.
-            gpuCullSlotTop_ = 0; gpuCullPrevSlots_.clear(); dropBundles();
+            gpuCullSlotTop_ = 0; gpuCullPrevSlotEnd_ = 0; shadowGpuCullSlots_.clear(); dropBundles();
         }
     }
     std::vector<const DrawItem*> mainItems(opaque.size());
@@ -1021,14 +1071,24 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // because the persistent instance ids keep previous-frame history coherent.
     struct GpuCullLocal {
         Vector3 center{};
+        Vector3 halfExtents{};
         double radius = 0, dispMargin = 0;
+        bool hasBox = false;
     };
     std::vector<bool> mainGpuCulled(opaque.size(), false);
+    bool anyMainGpuCulled = false;
     std::vector<GpuCullLocal> gpuCullLocals(opaque.size());
+    std::vector<uint32_t> cpuCullIds;
+    struct MainCpuCull {
+        bool active = false;
+        uint32_t offset = 0;
+        uint32_t count = 0;
+    };
+    std::vector<MainCpuCull> mainCpuCull(opaque.size());
     const bool useGpuInstanceCull = instanceCullEnabled() && gpuInstanceCullEnabled();
-    const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local) {
-        if (!drawn.mainPass || drawn.transparent || drawn.indirect || drawn.boneMatrices || drawn.gpuJoints ||
-            drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
+    const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local, bool checkMain = true) {
+        if ((checkMain && (!drawn.mainPass || drawn.transparent)) || drawn.indirect || drawn.boneMatrices ||
+            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
             return false;
         if (drawn.instanceMatrices->count() < uint64_t{drawn.instanceCount} * 16) return false;
         if (drawn.instanceColors && drawn.instanceColors->count() < uint64_t{drawn.instanceCount} * 3) return false;
@@ -1038,7 +1098,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const bool hasDisp = bool(drawn.positionNode || drawn.nodes->shadowPositionNode());
         local.dispMargin = drawn.material ? drawn.material->maxPositionOffset : 0.0;
         if (hasDisp && local.dispMargin <= 0.0 && !displacedByGeometryBox(drawn)) return false;
-        return extractInstanceLocalSphere(drawn, local.center, local.radius);
+        return extractInstanceLocalBounds(drawn, local.center, local.halfExtents, local.radius, local.hasBox);
     };
     if (instanceCullEnabled()) {
         if (!compilation && planSerial_ % 256 == 0) {
@@ -1047,24 +1107,65 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 else ++it;
             }
         }
-        Matrix4 projViewMat;
-        projViewMat.elements = multiply(camera.projectionMatrix, view);
-        Frustum viewFrustum;
-        viewFrustum.setFromProjectionMatrix(projViewMat, CoordinateSystem::WebGPU, false);
-        std::vector<std::pair<uint32_t, float>> survivorsScratch;
-        std::vector<uint32_t> orderedScratch;
-        for (std::size_t idx = 0; idx < opaque.size(); ++idx) {
-            const DrawItem* orig = opaque[idx].second;
-            if (useGpuInstanceCull && gpuCullEligible(*orig, gpuCullLocals[idx])) {
-                mainGpuCulled[idx] = true;
-                continue;
+        bool anyInstanced = false;
+        for (const auto& entry : opaque) {
+            if (entry.second->instanceMatrices && entry.second->instanceCount > 1) {
+                anyInstanced = true;
+                break;
             }
-            if (compilation || traa_) continue;
-            const DrawItem* culled = cullMainInstanceItem(*orig, viewFrustum, view, *job_, survivorsScratch,
-                                                          orderedScratch);
-            if (culled != orig) {
-                mainItems[idx] = culled;
-                mainCapacities[idx] = orig->instanceCount;
+        }
+        if (anyInstanced) {
+            Matrix4 projViewMat;
+            projViewMat.elements = multiply(camera.projectionMatrix, view);
+            Frustum viewFrustum;
+            viewFrustum.setFromProjectionMatrix(projViewMat, CoordinateSystem::WebGPU, false);
+            std::vector<std::pair<uint32_t, float>> survivorsScratch;
+            std::vector<uint32_t> orderedScratch;
+            for (std::size_t idx = 0; idx < opaque.size(); ++idx) {
+                const DrawItem* orig = opaque[idx].second;
+                if (useGpuInstanceCull && gpuCullEligible(*orig, gpuCullLocals[idx])) {
+                    mainGpuCulled[idx] = true;
+                    anyMainGpuCulled = true;
+                    continue;
+                }
+                if (orig->mainPass && !orig->transparent && orig->gpuJoints && !orig->gpuJointRigs.empty() &&
+                    orig->instanceMatrices && orig->instanceCount == orig->gpuJointRigs.size() &&
+                    orig->instanceCount > 1 && !orig->indirect && !orig->morphGeometry && !orig->positionNode &&
+                    !orig->nodes->shadowPositionNode() &&
+                    (!orig->attributes || std::none_of(orig->attributes->begin(), orig->attributes->end(),
+                        [](const DrawItem::CustomAttribute& a) { return a.perInstance; }))) {
+                    if (compilation) {
+                        mainCpuCull[idx].active = true;
+                        continue;
+                    }
+                    std::vector<uint32_t> survivors;
+                    survivors.reserve(orig->gpuJointRigs.size());
+                    Box3 rigBox;
+                    bool ok = true;
+                    for (uint32_t n = 0; n < orig->gpuJointRigs.size(); ++n) {
+                        if (!orig->gpuJoints->rigWorldBox(orig->gpuJointRigs[n], planStamp, rigBox)) {
+                            ok = false;
+                            break;
+                        }
+                        if (!std::isfinite(rigBox.min.x + rigBox.min.y + rigBox.min.z +
+                                           rigBox.max.x + rigBox.max.y + rigBox.max.z) ||
+                            frustumIntersectsBox(viewFrustum, rigBox)) {
+                            survivors.push_back(n);
+                        }
+                    }
+                    if (ok) {
+                        mainCpuCull[idx] = {true, uint32_t(cpuCullIds.size()), uint32_t(survivors.size())};
+                        cpuCullIds.insert(cpuCullIds.end(), survivors.begin(), survivors.end());
+                        continue;
+                    }
+                }
+                if (compilation || traa_) continue;
+                const DrawItem* culled =
+                    cullMainInstanceItem(*orig, viewFrustum, view, *job_, survivorsScratch, orderedScratch);
+                if (culled != orig) {
+                    mainItems[idx] = culled;
+                    mainCapacities[idx] = orig->instanceCount;
+                }
             }
         }
     }
@@ -1246,19 +1347,29 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (!drawn->boneMatrices && !drawn->morphGeometry) continue;
         Deform& d = deforms[drawn];
         if (drawn->boneMatrices) {
-            if (drawn->gpuJoints) {
+            if (drawn->gpuJoints && !drawn->gpuJointRigs.empty()) {
                 if (drawn->gpuJoints != gpuJoints_ || !jointPrefix) throw std::runtime_error("TN_GPU_JOINTS: invalidated before submission");
-                d.boneBase = jointWritten;
-                auto place = [&](uint32_t rig) {
-                    if (rig >= jointOutputs.size() || jointOutputs[rig] != UINT32_MAX)
-                        throw std::runtime_error("TN_GPU_JOINTS: duplicate or invalid batch rig");
-                    jointOutputs[rig] = jointWritten;
-                    jointWritten += gpuJoints_->topology[rig].count;
-                };
-                if (drawn->gpuJointRigs.empty()) place(drawn->gpuJointRig);
-                else for (uint32_t rig : drawn->gpuJointRigs) place(rig);
-                paletteWrites += drawn->gpuJointRigs.empty() ? 1u : uint32_t(drawn->gpuJointRigs.size());
-            } else if (!drawn->boneStride) {
+                const uint32_t firstRig = drawn->gpuJointRigs.front();
+                if (firstRig < jointOutputs.size() && jointOutputs[firstRig] != UINT32_MAX) {
+                    const uint32_t base = jointOutputs[firstRig];
+                    uint32_t expected = base;
+                    for (uint32_t rig : drawn->gpuJointRigs) {
+                        if (rig >= jointOutputs.size() || jointOutputs[rig] != expected)
+                            throw std::runtime_error("TN_GPU_JOINTS: batch rig sequence mismatch");
+                        expected += gpuJoints_->topology[rig].count;
+                    }
+                    d.boneBase = base;
+                } else {
+                    d.boneBase = jointWritten;
+                    for (uint32_t rig : drawn->gpuJointRigs) {
+                        if (rig >= jointOutputs.size() || jointOutputs[rig] != UINT32_MAX)
+                            throw std::runtime_error("TN_GPU_JOINTS: duplicate or invalid batch rig");
+                        jointOutputs[rig] = jointWritten;
+                        jointWritten += gpuJoints_->topology[rig].count;
+                    }
+                    paletteWrites += uint32_t(drawn->gpuJointRigs.size());
+                }
+            } else if (!drawn->gpuJoints && !drawn->boneStride) {
                 d.boneBase = placePalette(*drawn->boneMatrices, 0, drawn->boneVersion) + drawn->boneOffset;
             }
         }
@@ -1312,6 +1423,18 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             d.morphBaseInfluence = g->morphTargetsRelative ? 1 : 1 - sum;
         }
     }
+    for (const auto& [depthKey, drawn] : opaque) {
+        if (!drawn->gpuJoints || !drawn->gpuJointRigs.empty()) continue;
+        if (drawn->gpuJoints != gpuJoints_ || !jointPrefix) throw std::runtime_error("TN_GPU_JOINTS: invalidated before submission");
+        const uint32_t rig = drawn->gpuJointRig;
+        if (rig >= jointOutputs.size()) throw std::runtime_error("TN_GPU_JOINTS: invalid rig index");
+        if (jointOutputs[rig] == UINT32_MAX) {
+            jointOutputs[rig] = jointWritten;
+            jointWritten += gpuJoints_->topology[rig].count;
+            ++paletteWrites;
+        }
+        deforms[drawn].boneBase = jointOutputs[rig];
+    }
     auto putSkin = [&](uint64_t v, const shader::UniformField* const* vs, const DrawItem& item) {
         const auto found = deforms.find(&item);
         if (found == deforms.end()) return;
@@ -1352,6 +1475,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         k.instanced = item.instanceMatrices != nullptr; k.instanceColor = item.instanceColors != nullptr;
         k.indirect = item.indirect != nullptr; k.skinned = item.boneMatrices != nullptr; k.palette = item.boneStride != 0;
         k.shadowGroup = item.shadowGroup;
+        k.skinIdentityBind = item.boneMatrices != nullptr &&
+            (item.shadowGroup ? item.skinIdentityBind
+                              : (item.gpuJoints != nullptr ||
+                                 (isIdentityMatrix(item.bindMatrix) && isIdentityMatrix(item.bindMatrixInverse))));
         return k;
     };
     auto variantOf = [invariantPosition](const DrawItem& item, bool gpuCulled = false) {
@@ -1381,6 +1508,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         v.skinned = item.boneMatrices != nullptr;
         v.skinnedPalette = item.boneStride != 0;
         v.skinInstanceValues = item.shadowGroup && item.boneMatrices != nullptr;
+        v.skinIdentityBind = item.boneMatrices != nullptr &&
+            (item.shadowGroup ? item.skinIdentityBind
+                              : (item.gpuJoints != nullptr ||
+                                 (isIdentityMatrix(item.bindMatrix) && isIdentityMatrix(item.bindMatrixInverse))));
         if (item.morphGeometry) {
             v.morphTargets = static_cast<uint8_t>(item.morphGeometry->morphPositions.size());
             v.morphNormals = !item.morphGeometry->morphNormals.empty();
@@ -1451,7 +1582,9 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         mix(item.depthBias); mix(std::bit_cast<uint32_t>(item.depthBiasSlopeScale));
         mix(item.background); mix(target.frontFace == WGPUFrontFace_CW);
         mix(static_cast<uint64_t>(item.topology));
-        mix(item.indices ? item.indices->scalar() == Scalar::U32 : 0);
+        const bool stripIndexed = item.indices &&
+            (item.topology == WGPUPrimitiveTopology_LineStrip || item.topology == WGPUPrimitiveTopology_TriangleStrip);
+        mix(stripIndexed ? (item.indices->scalar() == Scalar::U32 ? 2ull : 1ull) : 0ull);
         mix(static_cast<uint64_t>(target.skinIndex));
         mix(target.instanceStepMask);
         mix(sampleCount_);
@@ -1474,6 +1607,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const uint64_t submitEpoch = compilation ? 0 : deformationEpoch_ + 1;
     job.deformationEpoch = submitEpoch;
     job.gpuCullDraws.clear(); job.gpuCullDrawRanges.clear(); job.gpuCullTotalInstances = 0;
+    job.gpuCullFrustum.fill(0.0f);
+    job.gpuCullFrustumCount = 1;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
     std::vector<Planned>& velocityPlan = job.velocityPlan;
@@ -1488,9 +1623,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         uint32_t idBase = 0;              // where its surviving ids go in `gpuCullIds`
         uint32_t argsSlot = UINT32_MAX;   // its five-word record in `gpuCullArgs_`
     };
-    std::vector<GpuCullPlace> gpuCullPlaces(opaque.size());
+    std::vector<GpuCullPlace> gpuCullPlaces(anyMainGpuCulled ? opaque.size() : 0);
     uint32_t gpuCullSlotNext = gpuCullSlotTop_;  // the highest record index this frame needs, persistent or temporary
-    if (!compilation) {
+    uint32_t gpuCullIdCursor = 0;
+    if (!compilation && anyMainGpuCulled) {
         std::vector<InstanceSlot*> slotOf(opaque.size(), nullptr);
         std::vector<std::size_t> culled;
         uint32_t persistentIdEnd = 0;
@@ -1526,6 +1662,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 place.argsSlot = tempSlot++;
             gpuCullSlotNext = std::max(gpuCullSlotNext, place.argsSlot + 1);
         }
+        gpuCullIdCursor = fallbackId;
     }
     const auto colourTarget = [&](const DrawItem& item, const Program& program) {
         // material.side: FrontSide culls back faces, BackSide front faces, DoubleSide none.
@@ -1750,14 +1887,38 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
     }
     std::sort(mrtSlots.begin(), mrtSlots.end());
-    // PRD-914: at sampleCount 1 the main pass can hold the post targets itself, beside `color`, so the frame draws
-    // once instead of the separate aux pass. It needs one attachment per named target and custom slot on top of the
-    // colour, within the device's eight; at 4x the separate pass stays. `mainAuxKey` is the layout the main bundles
-    // were recorded for, mixed into each draw's pipeline key.
+    // PRD-914 + PRD-978: the main pass can hold the post targets itself beside `color` (both 1x and 4x MSAA, when
+    // attachment count and aligned bytes per sample fit the device's WebGPU limits), so the frame draws once instead of
+    // paying a separate aux geometry pass. `mainAuxKey` is the layout the main bundles were recorded for.
     const std::size_t namedTargets = std::size_t(std::popcount(auxMask));
     const std::size_t auxTotal = namedTargets + mrtSlots.size();
-    const bool unifiedAux =
-        unifiedAuxEnabled() && sampleCount_ == 1 && auxTotal > 0 && (1 + auxTotal <= kMaxColourTargets);
+    const auto attachmentLayout = [](WGPUTextureFormat fmt) -> std::pair<uint32_t, uint32_t> {
+        switch (fmt) {
+        case WGPUTextureFormat_RG8Unorm: return {2u, 1u};
+        case WGPUTextureFormat_RGBA16Float: return {8u, 2u};
+        case WGPUTextureFormat_RGBA32Float: return {16u, 4u};
+        default: return {4u, 4u};
+        }
+    };
+    uint32_t bytesPerSample = attachmentLayout(sceneFormat_).first;
+    const auto addAttachmentBytes = [&](WGPUTextureFormat fmt) {
+        const auto [size, align] = attachmentLayout(fmt);
+        bytesPerSample = ((bytesPerSample + align - 1u) / align) * align + size;
+    };
+    for (const uint8_t bit : {kAuxNormal, kAuxMaterial, kAuxAlbedo, kAuxEmissive, kAuxIndirect}) {
+        if (auxMask & bit)
+            addAttachmentBytes(bit == kAuxMaterial ? WGPUTextureFormat_RG8Unorm : WGPUTextureFormat_RGBA16Float);
+    }
+    for (std::size_t slot = 0; slot < mrtSlots.size(); ++slot) addAttachmentBytes(WGPUTextureFormat_RGBA16Float);
+    const WGPULimits& limits = deviceLimits();
+    const std::size_t maxAttachments = limits.maxColorAttachments > 0
+        ? std::min<std::size_t>(kMaxColourTargets, limits.maxColorAttachments)
+        : kMaxColourTargets;
+    const uint32_t maxBytesPerSample = limits.maxColorAttachmentBytesPerSample > 0
+        ? limits.maxColorAttachmentBytesPerSample
+        : 32u;
+    const bool unifiedAux = unifiedAuxEnabled() && (sampleCount_ == 1 || sampleCount_ == 4) && auxTotal > 0 &&
+        (1 + auxTotal <= maxAttachments) && bytesPerSample <= maxBytesPerSample;
     uint64_t mainAuxKey = 0;
     if (unifiedAux) {
         mainAuxKey = hashBytes(&auxMask, sizeof(auxMask)) ^ 0x9e3779b97f4a7c15ull;
@@ -1773,9 +1934,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.auxMask = unifiedAux ? 0 : auxMask;
     job.auxMrt = unifiedAux ? std::vector<std::string>{} : mrtSlots;
     for (std::size_t opaqueIdx = 0; opaqueIdx < opaque.size(); ++opaqueIdx) {
-        const DrawItem& item = *mainItems[opaqueIdx];
-        if (!item.mainPass) continue;
-        shader::VertexVariant variant = variantOf(item, mainGpuCulled[opaqueIdx]);
+        const DrawItem* planItem = mainItems[opaqueIdx];
+        if (!planItem->mainPass) continue;
+        const bool isMainCpuCulled = !compilation && mainCpuCull[opaqueIdx].active;
+        if (isMainCpuCulled) {
+            if (mainCpuCull[opaqueIdx].count == 0) continue;
+            DrawItem& cut = job.culledMainItems.emplace_back(*planItem);
+            cut.instanceCount = mainCpuCull[opaqueIdx].count;
+            instanceBases[&cut] = instanceBases.at(planItem);
+            if (const auto dit = deforms.find(planItem); dit != deforms.end()) deforms[&cut] = dit->second;
+            planItem = &cut;
+        }
+        const DrawItem& item = *planItem;
+        shader::VertexVariant variant = variantOf(item, mainGpuCulled[opaqueIdx] || mainCpuCull[opaqueIdx].active);
         const std::string selective = selectiveLights(item);
         const uint64_t lightsKey = drawLightsKey(item, selective);
         DrawCache* cache = item.cache;
@@ -1798,7 +1969,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const bool depthMoved = !(cache->variant == was);
                 cache->kind = item.kind; cache->variant = variant; cache->lightsKey = lightsKey;
                 cache->program = built; cache->pipeline = nullptr; cache->targetKey = 0;
-                if (depthMoved) { cache->depthProgram = nullptr; cache->depthPipeline = nullptr; }
+                if (depthMoved) {
+                    cache->depth.program = nullptr; cache->depth.pipeline = nullptr;
+                    cache->spotGpuDepth.program = nullptr; cache->spotGpuDepth.pipeline = nullptr;
+                }
                 cache->auxPipeline = nullptr; cache->auxTargetKey = 0;
                 cache->translucentPipeline = nullptr; cache->translucentTargetKey = 0;
             }
@@ -1813,7 +1987,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // slot, sprite) masks them: its colour still draws, the targets keep the opaque values behind it.
         const shader::StageModule* mainFragment = &program.fragment;
         if (unifiedAux) {
-            for (std::size_t i = 0; i < auxTotal; ++i) target.moreColors[i] = WGPUTextureFormat_RGBA16Float;
+            size_t auxSlot = 0;
+            for (const uint8_t bit : {kAuxNormal, kAuxMaterial, kAuxAlbedo, kAuxEmissive, kAuxIndirect}) {
+                if (auxMask & bit)
+                    target.moreColors[auxSlot++] = bit == kAuxMaterial ? WGPUTextureFormat_RG8Unorm
+                                                                       : WGPUTextureFormat_RGBA16Float;
+            }
+            for (; auxSlot < auxTotal; ++auxSlot) target.moreColors[auxSlot] = WGPUTextureFormat_RGBA16Float;
             target.materialColorWrite = item.colorWrite;
             const bool custom = !mrtSlots.empty() && item.nodes &&
                 std::any_of(item.nodes->mrt.begin(), item.nodes->mrt.end(), [&](const shader::MrtOutput& slot) {
@@ -2010,7 +2190,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             GpuCullDrawDesc desc;
             for (std::size_t e = 0; e < 16; ++e) desc.model[e] = float(item.matrixWorld[e]);
             desc.localSphere = {float(local.center.x), float(local.center.y), float(local.center.z), float(local.radius)};
-            desc.margin = {float(local.dispMargin), 0, 0, 0};
+            desc.margin = {local.hasBox ? float(local.halfExtents.x) : -1.0f, float(local.halfExtents.y),
+                           float(local.halfExtents.z), float(local.dispMargin)};
             desc.meta = {uint32_t(instanceBases.at(&item)), item.instanceCount, place.idBase, place.argsSlot};
             desc.dispatch = {dispatchBase, 0u, 0u, 0u};
             job.gpuCullDraws.push_back(desc);
@@ -2018,6 +2199,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             job.gpuCullTotalInstances += item.instanceCount;
             put(frameUniforms_, v, vs[kGpuCullIdBase], std::array<double, 1>{double(place.idBase)});
             gpuCullPlanIndex = plan.size();
+        } else if (isMainCpuCulled) {
+            put(frameUniforms_, v, vs[kGpuCullIdBase], std::array<double, 1>{double(mainCpuCull[opaqueIdx].offset)});
         }
         plan.push_back({&item, &program, pipeline, static_cast<uint32_t>(v), static_cast<uint32_t>(f)});
         if (item.drawRange.count == 0 && item.instanceCount == 1 && !item.indirect)
@@ -2026,10 +2209,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         plan.back().viewOffset = viewSliceIdx;
         plan.back().prepass = prepassPipeline;
         plan.back().prepassSolid = equalDraw && solidCandidate && !program.hasDiscard;
+        if (isMainCpuCulled) {
+            plan.back().cpuCullIds = true;
+            plan.back().cpuCullCapacity = mainItems[opaqueIdx]->instanceCount;
+            plan.back().gpuCullIdBase = mainCpuCull[opaqueIdx].offset;
+        }
         if (!compilation && mainGpuCulled[opaqueIdx]) gpuCullPlanDraws.push_back(gpuCullPlanIndex);
     }
-    // PRD-914 Phase 3: once the plan knows every draw the cull serves, build its inputs and point each draw at its
-    // own five-word indirect record. The GPU writes the instance count; the plan's `instanceCount` stays the capacity.
+    // Fill frustum 0 for main-pass GPU-culled draws here; spotlight frustums append during shadow planning below,
+    // and the shared cull buffers upload once after the shadow loop finishes.
     if (!compilation && !job.gpuCullDraws.empty()) {
         Matrix4 projViewMat;
         projViewMat.elements = multiply(camera.projectionMatrix, view);
@@ -2042,72 +2230,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             job.gpuCullFrustum[i * 4 + 2] = float(plane.normal.z);
             job.gpuCullFrustum[i * 4 + 3] = float(plane.constant);
         }
-        const uint32_t counts[4] = {uint32_t(job.gpuCullDraws.size()), job.gpuCullTotalInstances, 0u, 0u};
-        std::memcpy(job.gpuCullFrustum.data() + 24, counts, sizeof counts);
-        FrameStorage& ids = storages_["gpuCullIds"];
-        uint32_t idEnd = 0, slotEnd = 0;
-        for (const GpuCullDrawDesc& desc : job.gpuCullDraws) {
-            idEnd = std::max(idEnd, desc.meta[2] + desc.meta[1]);
-            slotEnd = std::max(slotEnd, desc.meta[3] + 1);
-        }
-        for (uint32_t prev : gpuCullPrevSlots_) slotEnd = std::max(slotEnd, prev + 1);
-        slotEnd = std::max(slotEnd, gpuCullSlotNext);
-        const uint64_t idsBytes = uint64_t{idEnd} * 4;
-        if (idsBytes > ids.capacity) {
-            gpuCullGroups_.clear();
-            gpu_.destroy(ids.buffer);
-            ids.capacity = std::max<uint64_t>(idsBytes * 2, 64 * 1024);
-            ids.buffer = gpu_.createBuffer(ids.capacity,
-                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-            ids.uploaded.clear();
-            ids.uploadedBuffer = Handle{};
-            rebuildGroups();
-        }
-        const uint64_t argsBytes = uint64_t{std::max(1u, slotEnd)} * 20;
-        if (argsBytes > gpuCullArgsCap_) {
-            gpuCullGroups_.clear();
-            if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
-            gpuCullArgsCap_ = std::max<uint64_t>(argsBytes * 2, 64 * 1024);
-            gpuCullArgs_ = gpu_.createBuffer(gpuCullArgsCap_, WGPUBufferUsage_Indirect | WGPUBufferUsage_Storage |
-                WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-        }
-        const uint64_t descBytes = uint64_t{job.gpuCullDraws.size()} * sizeof(GpuCullDrawDesc);
-        if (descBytes > gpuCullDescsCap_) {
-            gpuCullGroups_.clear();
-            if (gpuCullDescsCap_) gpu_.destroy(gpuCullDescs_);
-            gpuCullDescsCap_ = std::max<uint64_t>(descBytes * 2, 64 * 1024);
-            gpuCullDescs_ = gpu_.createBuffer(gpuCullDescsCap_, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        }
-        gpu_.writeBuffer(gpuCullDescs_, 0, job.gpuCullDraws.data(), job.gpuCullDraws.size() * sizeof(GpuCullDrawDesc));
-        // Each record is written where its draw keeps it; a record the last plan wrote and this one does not (its draw
-        // left the view) counts no instance, because the retained row still points at it.
-        std::vector<uint32_t> activeSlots;
-        activeSlots.reserve(job.gpuCullDraws.size());
-        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
-            const auto [first, count] = job.gpuCullDrawRanges[k];
-            const uint32_t record[5] = {count, 0u, first, 0u, 0u};
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(job.gpuCullDraws[k].meta[3]) * 20, record, sizeof record);
-            activeSlots.push_back(job.gpuCullDraws[k].meta[3]);
-        }
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            if (std::find(activeSlots.begin(), activeSlots.end(), prev) != activeSlots.end()) continue;
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_ = std::move(activeSlots);
-        gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), job.gpuCullFrustum.size() * sizeof(float));
-        for (std::size_t k = 0; k < gpuCullPlanDraws.size(); ++k) {
-            Planned& draw = plan[gpuCullPlanDraws[k]];
-            draw.gpuIndirect = gpu_.buffer(gpuCullArgs_);
-            draw.gpuIndirectOffset = uint64_t(job.gpuCullDraws[k].meta[3]) * 20;
-        }
-    } else if (!compilation && !gpuCullPrevSlots_.empty()) {
-        // Every record this cull wrote last plan now counts no instance; retained rows still point at them.
-        for (uint32_t prev : gpuCullPrevSlots_) {
-            const uint32_t zero = 0;
-            gpu_.writeBuffer(gpuCullArgs_, uint64_t(prev) * 20 + 4, &zero, sizeof zero);
-        }
-        gpuCullPrevSlots_.clear();
     }
     if (slabCopyTimed) {
         waste::debugAdd(waste::counters().uniformSlabCopyBytes, slabCopyBytes);
@@ -2141,6 +2263,25 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             if (!drawn->castShadow || drawn->instanceCount == 0 || !drawn->positions) continue;
             LampBounds& b = lampBounds[idx];
             b.ready = true;
+            if (drawn->gpuJoints && !drawn->morphGeometry && !drawn->positionNode &&
+                !drawn->nodes->shadowPositionNode()) {
+                if (drawn->gpuJointRigs.empty()) {
+                    Box3 bounds;
+                    if (drawn->gpuJoints->rigWorldBox(drawn->gpuJointRig, planStamp, bounds)) {
+                        b.hasBox = true;
+                        b.box = bounds;
+                    }
+                } else {
+                    Box3 allBounds, rigBox;
+                    bool ok = true;
+                    for (uint32_t rigIdx : drawn->gpuJointRigs) {
+                        if (!drawn->gpuJoints->rigWorldBox(rigIdx, planStamp, rigBox)) { ok = false; break; }
+                        allBounds.unionWith(rigBox);
+                    }
+                    if (ok && !allBounds.isEmpty()) { b.hasBox = true; b.box = allBounds; }
+                }
+                continue;
+            }
             if (!drawn->shadowObject || drawn->positionNode || drawn->nodes->shadowPositionNode() ||
                 drawn->morphGeometry || drawn->gpuJoints) {
                 continue;
@@ -2185,40 +2326,51 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     }
     // Each shadow-casting light's depth pass: every caster through the shadow camera, back faces for
     // front-sided materials (three's _shadowSide), depth only. Order is free: depth keeps the nearest.
-    struct ShadowDrawKey {
-        const DrawItem* item;
-        const Program* program;
-        uint64_t instanceBase;
-        uint32_t recordBase = 0;  // PRD-775: each batched VSM draw's own records
-        bool operator==(const ShadowDrawKey&) const = default;
-    };
-    struct ShadowDrawKeyHash {
-        std::size_t operator()(const ShadowDrawKey& k) const noexcept {
-            std::size_t h = std::hash<const DrawItem*>{}(k.item);
-            h ^= std::hash<const Program*>{}(k.program) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-            h ^= std::hash<uint64_t>{}(k.instanceBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-            h ^= std::hash<uint32_t>{}(k.recordBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-    std::unordered_map<ShadowDrawKey, std::pair<uint32_t, uint32_t>, ShadowDrawKeyHash> shadowSliceOffsets;
     std::vector<ViewSliceData> shadowViewSlices;
     std::vector<ShadowPass>& shadowPasses = job.shadowPasses;
     std::size_t spotBatch = 0;
-    // PRD-775 Phase 1: every virtual light's static pages, cull rows and records, shared by one cull dispatch.
-    std::vector<shadows::VsmGpuPage> vsmPages;
-    std::vector<const shadows::AtlasPage*> vsmPageSources;
-    std::vector<shadows::VsmLevelGridGpu> vsmLevels;
-    std::vector<uint32_t> vsmTileLookup;
-    std::vector<shadows::VsmCullDrawDesc> vsmDraws;
-    std::vector<uint32_t> vsmInitialArgs;
-    uint32_t vsmTotalInstances = 0, vsmTotalRecords = 0, vsmArgsSlots = 0;
-    for (std::size_t i = 0; i < lights.direct.size(); ++i) {
-        if (skipShadows_ || !lights.direct[i].shadow) continue;
+    const bool anyDirectShadow = !skipShadows_ && std::any_of(lights.direct.begin(), lights.direct.end(),
+                                                              [](const DirectLight& l) { return bool(l.shadow); });
+    if (anyDirectShadow) {
+        struct ShadowDrawKey {
+            const DrawItem* item;
+            const Program* program;
+            uint64_t instanceBase;
+            uint32_t recordBase = 0;  // PRD-775: each batched VSM draw's own records
+            uint32_t gpuCullIdBase = 0;
+            bool operator==(const ShadowDrawKey&) const = default;
+        };
+        struct ShadowDrawKeyHash {
+            std::size_t operator()(const ShadowDrawKey& k) const noexcept {
+                std::size_t h = std::hash<const DrawItem*>{}(k.item);
+                h ^= std::hash<const Program*>{}(k.program) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h ^= std::hash<uint64_t>{}(k.instanceBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.recordBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.gpuCullIdBase) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        std::unordered_map<ShadowDrawKey, std::pair<uint32_t, uint32_t>, ShadowDrawKeyHash> shadowSliceOffsets;
+        // PRD-775 Phase 1: every virtual light's static pages, cull rows and records, shared by one cull dispatch.
+        std::vector<shadows::VsmGpuPage> vsmPages;
+        std::vector<const shadows::AtlasPage*> vsmPageSources;
+        std::vector<shadows::VsmLevelGridGpu> vsmLevels;
+        std::vector<uint32_t> vsmTileLookup;
+        std::vector<shadows::VsmCullDrawDesc> vsmDraws;
+        std::vector<uint32_t> vsmInitialArgs;
+        uint32_t vsmTotalInstances = 0, vsmTotalRecords = 0, vsmArgsSlots = 0;
+        for (std::size_t i = 0; i < lights.direct.size(); ++i) {
+            if (!lights.direct[i].shadow) continue;
         const DirectLight::Shadow& shadow = *lights.direct[i].shadow;
         const auto virtualIt = virtualShadows_.find(i);
         const bool virtualMap = virtualIt != virtualShadows_.end();
         const std::size_t firstPass = shadowPasses.size();
+        const std::size_t prevGpuCullDraws = job.gpuCullDraws.size();
+        const std::size_t prevCpuCullIds = cpuCullIds.size();
+        const uint32_t prevGpuCullInstances = job.gpuCullTotalInstances;
+        const uint32_t prevGpuCullFrustums = job.gpuCullFrustumCount;
+        const uint32_t prevGpuCullIdCursor = gpuCullIdCursor;
+        const uint32_t prevGpuCullSlotNext = gpuCullSlotNext;
         const bool lampMap = lights.direct[i].kind != DirectLight::Kind::Directional && !virtualMap;
         const bool lamp = lampMap && !compilation;
         // Every page selects its casters from the same frozen draw list with the same read-only reducer, so the
@@ -2441,25 +2593,123 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         int firstMoverFace = passCount;
         if (virtualMap && !compilation)
             for (int face = passCount - 1; face >= 0 && soloPages[std::size_t(face)]->mover; --face) firstMoverFace = face;
-        const bool cullMoverPages = features().cullSkinnedMoverPages && pageIndex && firstMoverFace < passCount;
+        const bool moverLodActive = virtualMap && virtualIt->second.atlas.options().shadowLodBias;
+        const bool cullMoverPages = pageIndex && firstMoverFace < passCount;
+        struct MoverCore {
+            bool valid = false;
+            double winU = 0.0;
+            double winV = 0.0;
+            double coreEdge = 0.0;
+            std::array<double, 3> axisU{};
+            std::array<double, 3> axisV{};
+        };
+        std::vector<MoverCore> moverCores;
+        std::vector<double> moverFilterPads;
+        if (virtualMap && !compilation && firstMoverFace < passCount) {
+            const auto& vsmOpts = virtualIt->second.atlas.options();
+            const int levelCount = int(vsmOpts.clipExtents.size());
+            std::vector<bool> hasMoverPass(std::size_t(levelCount), false);
+            for (int face = firstMoverFace; face < passCount; ++face) {
+                const int level = soloPages[std::size_t(face)]->level;
+                if (level >= 0 && level < levelCount) hasMoverPass[std::size_t(level)] = true;
+            }
+            const auto tableIt = storages_.find("vsmTable" + std::to_string(i));
+            const std::vector<float>* tablePtr = tableIt != storages_.end() ? &tableIt->second.data : nullptr;
+            moverCores.resize(std::size_t(levelCount));
+            moverFilterPads.assign(std::size_t(levelCount), 0.0);
+            for (int level = 0; level < levelCount; ++level) {
+                const double moverTexel = 2.0 * vsmOpts.clipExtents[std::size_t(level)] / double(vsmOpts.moverMapSize);
+                double filterPad =
+                    std::max(double(vsmOpts.border) + 1.0, lights.direct[i].shadow->radius + 2.0) * moverTexel;
+                if (lights.direct[i].shadow->sourceAngleFilter) {
+                    filterPad = std::max(filterPad, 4.0 * moverTexel) +
+                        std::min(1.0, std::tan(std::max(0.0, (*lights.direct[i].shadow->sourceAngleFilter)[0])) * 8.0);
+                }
+                moverFilterPads[std::size_t(level)] = filterPad;
+                if (level + 1 >= levelCount || !hasMoverPass[std::size_t(level)] || !tablePtr) continue;
+                const std::size_t base = std::size_t(level) * 36;
+                if (base + 35 >= tablePtr->size() || (*tablePtr)[base + 35] <= 0.0f) continue;
+                const double extent = double((*tablePtr)[base + 18]);
+                const double guard = double((*tablePtr)[base + 19]);
+                const double mapSize = double((*tablePtr)[base + 23]);
+                if (extent <= 0.0 || guard <= 0.0 || mapSize <= 0.0) continue;
+                const double edge = extent * guard;
+                const double band = std::max(extent - edge, 4.0 * extent / mapSize);
+                const double coreEdge = edge - band;
+                if (coreEdge <= 0.0) continue;
+                moverCores[std::size_t(level)] = MoverCore{
+                    true,
+                    double((*tablePtr)[base + 16]),
+                    double((*tablePtr)[base + 17]),
+                    coreEdge,
+                    {double((*tablePtr)[base + 20]), double((*tablePtr)[base + 21]), double((*tablePtr)[base + 22])},
+                    {double((*tablePtr)[base + 24]), double((*tablePtr)[base + 25]), double((*tablePtr)[base + 26])},
+                };
+            }
+        }
+        const auto inFinerMoverCore = [&](int level, const Box3& box) {
+            if (moverCores.empty() || level <= 0 || level >= int(moverCores.size()) || box.isEmpty()) return false;
+            const double pad = moverFilterPads[std::size_t(level)];
+            const double cx = 0.5 * (box.min.x + box.max.x);
+            const double cy = 0.5 * (box.min.y + box.max.y);
+            const double cz = 0.5 * (box.min.z + box.max.z);
+            const double hx = 0.5 * (box.max.x - box.min.x);
+            const double hy = 0.5 * (box.max.y - box.min.y);
+            const double hz = 0.5 * (box.max.z - box.min.z);
+            for (int fine = level - 1; fine >= 0; --fine) {
+                const MoverCore& core = moverCores[std::size_t(fine)];
+                if (!core.valid) continue;
+                const double limit = core.coreEdge - pad;
+                if (limit <= 0.0) continue;
+                const double cu = cx * core.axisU[0] + cy * core.axisU[1] + cz * core.axisU[2];
+                const double ru = hx * std::abs(core.axisU[0]) + hy * std::abs(core.axisU[1]) + hz * std::abs(core.axisU[2]);
+                if (std::abs(cu - core.winU) + ru > limit) continue;
+                const double cv = cx * core.axisV[0] + cy * core.axisV[1] + cz * core.axisV[2];
+                const double rv = hx * std::abs(core.axisV[0]) + hy * std::abs(core.axisV[1]) + hz * std::abs(core.axisV[2]);
+                if (std::abs(cv - core.winV) + rv <= limit) return true;
+            }
+            return false;
+        };
         std::vector<Box3> moverBounds;
         if (cullMoverPages) {
             moverBounds.resize(items.size());
             for (const DrawItem* drawn : moverCasters) {
-                if (!drawn->skinnedRig || !drawn->boneMatrices || drawn->gpuJoints || drawn->instanceMatrices ||
-                    drawn->morphGeometry || drawn->indirect || drawn->nodes->vertexNode || displaced(drawn) ||
-                    !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
-                    continue;
-                // A compute dispatch can change the rendered attributes without changing their CPU copies.
-                const auto& cache = geometry_->cache;
-                if (cache.usedAsStorage(*drawn->positions) || cache.usedAsStorage(*drawn->skinIndices) ||
-                    cache.usedAsStorage(*drawn->skinWeights))
-                    continue;
+                if (drawn->morphGeometry || drawn->indirect) continue;
                 Box3 box;
-                if (!drawn->skinnedRig->boneReachBounds(box, planStamp)) continue;
-                Matrix4 model;
-                model.elements = drawn->matrixWorld;
-                box = shadows::affineTransformBox(box, model);
+                if (drawn->gpuJoints) {
+                    if (drawn->nodes->vertexNode || displaced(drawn)) continue;
+                    if (drawn->gpuJointRigs.empty()) {
+                        if (!drawn->gpuJoints->rigWorldBox(drawn->gpuJointRig, planStamp, box)) continue;
+                    } else {
+                        Box3 rigBox;
+                        bool ok = true;
+                        for (uint32_t rigIdx : drawn->gpuJointRigs) {
+                            if (!drawn->gpuJoints->rigWorldBox(rigIdx, planStamp, rigBox)) { ok = false; break; }
+                            box.unionWith(rigBox);
+                        }
+                        if (!ok) continue;
+                    }
+                } else if (drawn->instanceMatrices) {
+                    if (!bounded(drawn)) continue;
+                    box = casterOf(drawn).bounds;
+                } else if (features().cullSkinnedMoverPages && drawn->skinnedRig && drawn->boneMatrices) {
+                    if (drawn->nodes->vertexNode || displaced(drawn) ||
+                        !drawn->positions || !drawn->skinIndices || !drawn->skinWeights)
+                        continue;
+                    // A compute dispatch can change the rendered attributes without changing their CPU copies.
+                    const auto& cache = geometry_->cache;
+                    if (cache.usedAsStorage(*drawn->positions) || cache.usedAsStorage(*drawn->skinIndices) ||
+                        cache.usedAsStorage(*drawn->skinWeights))
+                        continue;
+                    if (!drawn->skinnedRig->boneReachBounds(box, planStamp)) continue;
+                    Matrix4 model;
+                    model.elements = drawn->matrixWorld;
+                    box = shadows::affineTransformBox(box, model);
+                } else if (!drawn->skinnedRig && !drawn->boneMatrices && bounded(drawn)) {
+                    box = casterOf(drawn).bounds;
+                } else {
+                    continue;
+                }
                 if (box.isEmpty() || !std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z))
                     continue;
                 Box3& padded = moverBounds[std::size_t(drawn - items.data())];
@@ -2469,9 +2719,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 padded.expandByScalar(0.002 * coordinates);
             }
         }
-        std::size_t firstMoverPass = 0;
+        constexpr std::size_t kNoMoverPass = ~std::size_t(0);
+        std::vector<std::size_t> moverPassIdx(std::size_t(passCount), kNoMoverPass);
         const auto selectFace = [&](std::size_t face) {
-            if (int(face) > firstMoverFace && !cullMoverPages) return;
+            if (int(face) > firstMoverFace && !cullMoverPages && !moverLodActive) return;
             try {
                 const shadows::AtlasPage* page = virtualMap && !compilation ? soloPages[face] : nullptr;
                 std::vector<const DrawItem*>& selected = selectedCasters[face];
@@ -2491,9 +2742,26 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     for (const DrawItem* drawn : *candidates) {
                         if (!page->mover && bounded(drawn) && !drawn->gpuJoints &&
                             !atlas.overlaps(*page, casterOf(drawn).bounds)) continue;
-                        if (page->mover && cullMoverPages) {
-                            const Box3& box = moverBounds[std::size_t(drawn - items.data())];
-                            if (!box.isEmpty() && !frustumIntersectsBox(moverFrustum, box)) continue;
+                        if (page->mover) {
+                            const std::size_t idx = std::size_t(drawn - items.data());
+                            if (cullMoverPages) {
+                                const Box3& box = moverBounds[idx];
+                                if (!box.isEmpty()) {
+                                    if (!frustumIntersectsBox(moverFrustum, box)) continue;
+                                    if (inFinerMoverCore(page->level, box)) continue;
+                                }
+                            }
+                            const double gate = atlas.casterGate(page->level);
+                            if (gate > 0.0) {
+                                if (cullMoverPages && !moverBounds[idx].isEmpty()) {
+                                    const Box3& b = moverBounds[idx];
+                                    const double dx = b.max.x - b.min.x, dy = b.max.y - b.min.y, dz = b.max.z - b.min.z;
+                                    if (dx * dx + dy * dy + dz * dz < gate * gate) continue;
+                                } else if (bounded(drawn) && !drawn->gpuJoints && !drawn->skinnedRig &&
+                                           casterOf(drawn).diameter < gate) {
+                                    continue;
+                                }
+                            }
                         }
                         selected.push_back(drawn);
                     }
@@ -2559,6 +2827,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 uint32_t lookupOffset = 0, tiles = 0, pageStart = 0;
                 uint32_t levelIndex = 0;
                 double minCell = 0;
+                double maxPadCells = 0;
                 double lodBudget = 0;
                 std::size_t pageCount = 0;
             };
@@ -2575,6 +2844,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 info.pageStart = uint32_t(vsmPages.size());
                 info.levelIndex = uint32_t(vsmLevels.size());
                 info.minCell = std::min(1.0 / grid.invCellU, 1.0 / grid.invCellV);
+                info.maxPadCells = std::max(((grid.highU - grid.lowU) + 2.0 * grid.slopU) * grid.invCellU,
+                                            ((grid.highV - grid.lowV) + 2.0 * grid.slopV) * grid.invCellV);
                 const shadows::AtlasPage* first = nullptr;
                 vsmTileLookup.resize(vsmTileLookup.size() + std::size_t(tiles) * tiles, 0xFFFFFFFFu);
                 for (std::size_t vi = 0; vi < virtualPages[i].size(); ++vi) {
@@ -2672,15 +2943,18 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         }
                         const DrawItem* selected = drawn;
                         if (level > 0 && atlas.options().shadowLodBias && drawn->drawRange.full() &&
-                            (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
+                            (drawn->shadowLodChain != nullptr || drawn->shadowObject ||
+                             (drawn->topology == WGPUPrimitiveTopology_TriangleList && drawn->autoShadowLodChain != nullptr))) {
                             // Same choice as the per-page path: a settled static batch carries its own chain and
-                            // merged scale; a plain caster reads its chain by object id.
+                            // merged scale; a plain caster reads its chain by object id; else falls back to auto LOD.
                             const shadows::ShadowLodChain* chainPtr = drawn->shadowLodChain;
-                            if (chainPtr == nullptr) {
+                            if (chainPtr == nullptr && drawn->shadowObject) {
                                 const auto& lods = atlas.options().control->lods;
                                 const auto lod = lods.find(drawn->shadowObject->id());
                                 chainPtr = lod != lods.end() ? &lod->second : nullptr;
                             }
+                            if (chainPtr == nullptr && drawn->topology == WGPUPrimitiveTopology_TriangleList)
+                                chainPtr = drawn->autoShadowLodChain;
                             if (chainPtr != nullptr) {
                                 const auto& chain = *chainPtr;
                                 int shown = 0;
@@ -2698,7 +2972,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                     chain.rungs[std::size_t(rung - 1)]->index) {
                                     DrawItem& copy = job.shadowLodItems.emplace_back(*drawn);
                                     copy.indices = chain.rungs[std::size_t(rung - 1)]->index->store.get();
-                                    copy.cache = nullptr;
+                                    const bool keepCache =
+                                        (drawn->topology != WGPUPrimitiveTopology_LineStrip &&
+                                         drawn->topology != WGPUPrimitiveTopology_TriangleStrip) ||
+                                        (drawn->indices && copy.indices &&
+                                         drawn->indices->scalar() == copy.indices->scalar());
+                                    if (!keepCache) copy.cache = nullptr;
+                                    if (const auto dit = deforms.find(drawn); dit != deforms.end())
+                                        deforms[&copy] = dit->second;
+                                    if (const auto iit = instanceBases.find(drawn); iit != instanceBases.end())
+                                        instanceBases[&copy] = iit->second;
                                     selected = &copy;
                                 }
                             }
@@ -2720,7 +3003,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                             masked = shadowMasked(*item.material, *item.nodes);
                             alphaHash = variant.alphaHash;
                             shader::VertexVariant depthVariant = variant;
-                            if (cache && cache->program) depthVariant.gpuCulled = cache->variant.gpuCulled;
+                            depthVariant.gpuCulled = false;
                             depthVariant.vsmBatched = true;
                             depthVariant.vsmClipDistances = vsmClipDistancesEnabled();
                             cachedDepth = &depthProgram(depthVariant, masked);
@@ -2775,7 +3058,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                             maxRecords = recordsFor(item.instanceCount, maxPagesPerInst);
                         } else if (instanced) {
                             flags |= 1u;
-                            const double span = std::ceil(casterOf(drawn).diameter / std::max(1e-9, info.minCell)) + 3.0;
+                            const double span = std::floor(casterOf(drawn).diameter / std::max(1e-9, info.minCell) + info.maxPadCells) + 1.0;
                             const uint32_t square = span >= 65535.0 ? UINT32_MAX : uint32_t(span) * uint32_t(span);
                             maxPagesPerInst = std::min<uint32_t>(maxPagesPerInst, std::max<uint32_t>(1u, square));
                             maxRecords = recordsFor(item.instanceCount, maxPagesPerInst);
@@ -2833,6 +3116,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         DrawItem& row = job.vsmDrawItems.emplace_back(item);
                         row.instanceCount = maxRecords;
                         row.cache = nullptr;
+                        if (const auto dit = deforms.find(&item); dit != deforms.end())
+                            deforms[&row] = dit->second;
+                        else if (const auto dit2 = deforms.find(drawn); dit2 != deforms.end())
+                            deforms[&row] = dit2->second;
                         Planned& planned = batched.draws.emplace_back(Planned{&row, cachedDepth, pipeline, 0, 0, instanceBase});
                         planned.vsmRecordBase = recordBase;
                         planned.vsmArgsSlot = argsSlot;
@@ -2855,42 +3142,146 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             pass.mover = page->mover;
             if (!page->mover) { pass.virtualLight = i; pass.virtualLevel = page->level; }
         }
-        if (face == firstMoverFace) firstMoverPass = shadowPasses.size() - 1;
         if (face > firstMoverFace) {
             int shared = firstMoverFace;
-            if (cullMoverPages)
+            if (cullMoverPages || moverLodActive)
                 while (shared < face && selectedCasters[std::size_t(shared)] != selectedCasters[std::size_t(face)])
                     ++shared;
             if (shared < face) {
-                pass.draws = shadowPasses[firstMoverPass + std::size_t(shared - firstMoverFace)].draws;
-                continue;
+                const std::size_t sharedIdx = moverPassIdx[std::size_t(shared)];
+                const bool lodDiffers = virtualMap && virtualIt->second.atlas.options().shadowLodBias &&
+                    page->level != soloPages[std::size_t(shared)]->level;
+                if (!lodDiffers && sharedIdx == kNoMoverPass) {
+                    const auto& atlas = virtualIt->second.atlas;
+                    auto& tableData = storages_["vsmTable" + std::to_string(i)].data;
+                    const std::size_t moverFlagIdx =
+                        (atlas.options().clipExtents.size() * 9 + std::size_t(atlas.pageCount()) + std::size_t(page->level)) * 4 + 3;
+                    if (moverFlagIdx < tableData.size()) tableData[moverFlagIdx] = 0.0f;
+                    shadowPasses.pop_back();
+                    continue;
+                }
+                if (sharedIdx != kNoMoverPass) {
+                    const auto& prevPass = shadowPasses[sharedIdx];
+                    const bool hasGpuCull = std::any_of(prevPass.draws.begin(), prevPass.draws.end(),
+                        [](const Planned& p) { return p.gpuCullArgsSlot != UINT32_MAX || p.cpuCullIds; });
+                    if (!hasGpuCull && !lodDiffers) {
+                        pass.draws = prevPass.draws;
+                        moverPassIdx[std::size_t(face)] = shadowPasses.size() - 1;
+                        continue;
+                    }
+                }
             }
         }
         // The error a coarser rung may have on this page: its texels in world units, along the window's
         // wider axis (see PageAtlas::update), times the budget the node allows.
-        const double lodBudget = page && !page->mover
-            ? (page->highU - page->lowU) / double(virtualIt->second.atlas.options().pageTexels + 2 * virtualIt->second.atlas.options().border) *
-                  virtualIt->second.atlas.options().shadowLodTexels : 0;
+        double lodBudget = 0.0;
+        if (page && page->level > 0) {
+            const auto& vsmOpts = virtualIt->second.atlas.options();
+            if (vsmOpts.shadowLodBias) {
+                const double texelSize = page->mover
+                    ? (2.0 * vsmOpts.clipExtents[std::size_t(page->level)] / double(vsmOpts.moverMapSize))
+                    : ((page->highU - page->lowU) / double(vsmOpts.pageTexels + 2 * vsmOpts.border));
+                lodBudget = texelSize * vsmOpts.shadowLodTexels;
+            }
+        }
+        const auto& spotAt = lights.direct[i].position;
+        const Vector3 spotPos(spotAt[0], spotAt[1], spotAt[2]);
+        const auto spotExt = mapExtent(i);
+        const double spotEdge = isSpotLamp ? double(std::min(spotExt[0], spotExt[1])) : 0.0;
+        const double spotProjY = isSpotLamp ? std::abs(shadow.projection[5]) : 0.0;
+        const bool spotLodActive = isSpotLamp && spotEdge > 0.0 && spotProjY > 0.0;
+        const Frustum* passCullFrustum = nullptr;
+        std::optional<Frustum> moverPassFrustum;
+        uint32_t passFrustumIdx = UINT32_MAX;
+        uint64_t passGpuCullTag = 0;
+        if (!compilation && cullInstances) {
+            if (isSpotLamp && spotFrustums[i]) {
+                passCullFrustum = &*spotFrustums[i];
+                passGpuCullTag = 0;
+            } else if (page && page->mover && cullMoverPages) {
+                Matrix4 mv;
+                mv.multiplyMatrices(page->projection, page->view);
+                moverPassFrustum.emplace();
+                moverPassFrustum->setFromProjectionMatrix(mv, CoordinateSystem::WebGPU, false);
+                passCullFrustum = &*moverPassFrustum;
+                passGpuCullTag = uint64_t(page->level) + 1;
+            }
+        }
         // FM8: the page's casters as this loop resolves them, before they become rows.
         struct PageCaster {
             const DrawItem* item = nullptr;
             Program* program = nullptr;
             WGPURenderPipeline pipeline = nullptr;
             double instanceBase = 0;
+            uint32_t gpuCullIdBase = 0;
+            uint32_t gpuCullArgsSlot = UINT32_MAX;
+            bool cpuCullIds = false;
         };
         std::vector<PageCaster> pageCasters;
         pageCasters.reserve(selectedCasters[std::size_t(face)].size());
         std::vector<uint32_t> flatInstances;  // FG1: the flat scan's instances of one caster on this page
         for (const DrawItem* drawn : selectedCasters[std::size_t(face)]) {
             const DrawItem* selected = drawn;
+            constexpr uint32_t kMinShadowGpuCullInstances = 8;
+            bool shadowGpuCulled = false;
+            bool shadowCpuCulled = false;
+            GpuCullLocal shadowGpuLocal{};
+            if (useGpuInstanceCull && passCullFrustum && drawn->instanceCount >= kMinShadowGpuCullInstances &&
+                (passFrustumIdx != UINT32_MAX || job.gpuCullFrustumCount < FrameJob::kMaxGpuCullFrustums) &&
+                instanceBases.find(drawn) != instanceBases.end() &&
+                gpuCullEligible(*drawn, shadowGpuLocal, false)) {
+                shadowGpuCulled = true;
+            }
             // FG1: an instanced caster draws, on a static page, only the instances that can reach it: the page's cell
             // of the level index, or - in the diagnostic flat scan, which keeps no index - the same range test run
             // over every instance. A caster none of whose instances reaches the page has no row.
             std::span<const uint32_t> pageInstances;
             bool trimmed = false;  // pageInstances names this caster's instances on the page
+            // A spotlight or VSM mover page culls gpuJointRigs batches per rig on CPU using gpuCullIds,
+            // preserving persistent matrix & bone indices without duplicating 20-float instance slices.
+            if (!shadowGpuCulled && passCullFrustum && drawn->gpuJoints && !drawn->gpuJointRigs.empty() &&
+                drawn->instanceMatrices && drawn->instanceCount == drawn->gpuJointRigs.size() &&
+                drawn->instanceCount > 1 && !drawn->indirect && !drawn->morphGeometry && !displaced(drawn) &&
+                !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
+                instanceBases.find(drawn) != instanceBases.end()) {
+                flatInstances.clear();
+                bool ok = true;
+                const bool haveCachedBoxes = drawn->cache && drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount;
+                Box3 rigBox;
+                for (uint32_t n = 0; n < drawn->instanceCount; ++n) {
+                    const Box3* boxPtr = nullptr;
+                    if (haveCachedBoxes) {
+                        boxPtr = &drawn->cache->shadowInstanceBoxes[n];
+                    } else {
+                        if (!drawn->gpuJoints->rigWorldBox(drawn->gpuJointRigs[n], planStamp, rigBox)) {
+                            ok = false;
+                            break;
+                        }
+                        boxPtr = &rigBox;
+                    }
+                    const Box3& box = *boxPtr;
+                    if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) {
+                        flatInstances.push_back(n);
+                    } else if (frustumIntersectsBox(*passCullFrustum, box)) {
+                        bool coveredByFiner = false;
+                        if (page && page->mover && !moverCores.empty()) {
+                            Box3 padded = box;
+                            const double coordinates = std::max({1.0, std::abs(box.min.x), std::abs(box.min.y), std::abs(box.min.z),
+                                std::abs(box.max.x), std::abs(box.max.y), std::abs(box.max.z)});
+                            padded.expandByScalar(0.002 * coordinates);
+                            coveredByFiner = inFinerMoverCore(page->level, padded);
+                        }
+                        if (!coveredByFiner) flatInstances.push_back(n);
+                    }
+                }
+                if (ok) {
+                    if (flatInstances.empty()) continue;
+                    shadowCpuCulled = true;
+                }
+            }
             // A spotlight sees only part of a large rigid batch. Reuse the world boxes from the
             // lamp bounds pass and the same compact matrix/color rows as a virtual shadow page.
-            if (isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
+            if (!shadowGpuCulled && !shadowCpuCulled && isSpotLamp && cullInstances && drawn->instanceMatrices && drawn->instanceCount > 1 &&
                 drawn->cache && drawn->shadowObject && !drawn->indirect && !drawn->gpuJoints &&
                 !drawn->boneMatrices && !drawn->morphGeometry && !displaced(drawn) &&
                 !drawn->nodes->vertexNode && (!drawn->attributes || drawn->attributes->empty()) &&
@@ -2941,71 +3332,154 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 if (trimmed && pageInstances.empty()) continue;
             }
-            if (page && !page->mover && page->level > 0 && drawn->drawRange.full() &&
-                virtualIt->second.atlas.options().shadowLodBias &&
-                (drawn->shadowLodChain != nullptr || drawn->shadowObject)) {
+            const bool vsmLod = page && page->level > 0 && lodBudget > 0.0;
+            if ((vsmLod || spotLodActive) && drawn->drawRange.full() &&
+                (drawn->shadowLodChain != nullptr || drawn->shadowObject ||
+                 (drawn->topology == WGPUPrimitiveTopology_TriangleList && drawn->autoShadowLodChain != nullptr))) {
                 // A settled static batch carries its own chain and the largest scale of the meshes it merged, so a
-                // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster still
-                // reads its chain by object id.
-                const auto& lods = virtualIt->second.atlas.options().control->lods;
+                // page picks a rung without the per-mesh lookup and the main draw's matrix; a plain caster reads
+                // its chain by object id; otherwise fall back to its automatic shadow LOD chain.
                 const shadows::ShadowLodChain* chain = drawn->shadowLodChain;
-                if (chain == nullptr) {
-                    const auto lod = lods.find(drawn->shadowObject->id());
-                    chain = lod != lods.end() ? &lod->second : nullptr;
+                if (chain == nullptr && drawn->shadowObject) {
+                    const uint64_t objId = drawn->shadowObject->id();
+                    if (virtualMap) {
+                        const auto& lods = virtualIt->second.atlas.options().control->lods;
+                        const auto lod = lods.find(objId);
+                        chain = lod != lods.end() ? &lod->second : nullptr;
+                    } else {
+                        for (const auto& [vLight, vShadow] : virtualShadows_) {
+                            (void)vLight;
+                            const auto& lods = vShadow.atlas.options().control->lods;
+                            if (lods.empty()) continue;
+                            const auto lod = lods.find(objId);
+                            if (lod != lods.end()) {
+                                chain = &lod->second;
+                                break;
+                            }
+                        }
+                    }
                 }
+                if (chain == nullptr && drawn->topology == WGPUPrimitiveTopology_TriangleList)
+                    chain = drawn->autoShadowLodChain;
                 if (chain != nullptr) {
                     // The coarsest rung whose error this page's budget allows, and never finer
                     // than the rung the main pass draws (its index buffer is one of the chain's).
                     int shown = 0;
                     for (std::size_t r = 0; r < chain->rungs.size(); ++r)
                         if (chain->rungs[r]->index && chain->rungs[r]->index->store.get() == drawn->indices) shown = int(r) + 1;
-                    double scale = drawn->shadowLodMaxScale;
-                    if (scale <= 0.0) {
-                        Matrix4 model; model.elements = drawn->matrixWorld;
-                        scale = model.getMaxScaleOnAxis();
-                    }
-                    const int rung = shadows::shadowLodRung(chain->errors, shown, lodBudget, scale);
-                    if (rung > 0 && std::size_t(rung) <= chain->rungs.size() && chain->rungs[std::size_t(rung - 1)]->index) {
-                        auto& copy = job.shadowLodItems.emplace_back(*drawn);
-                        copy.indices = chain->rungs[std::size_t(rung - 1)]->index->store.get();
-                        copy.cache = nullptr;
-                        selected = &copy;
+                    if (shown < int(chain->rungs.size()) && shown < int(chain->errors.size())) {
+                        double activeBudget = lodBudget;
+                        if (!vsmLod) {
+                            const auto boxDistSq = [&](const Box3& b) {
+                                const double dx = std::max({b.min.x - spotPos.x, 0.0, spotPos.x - b.max.x});
+                                const double dy = std::max({b.min.y - spotPos.y, 0.0, spotPos.y - b.max.y});
+                                const double dz = std::max({b.min.z - spotPos.z, 0.0, spotPos.z - b.max.z});
+                                return dx * dx + dy * dy + dz * dz;
+                            };
+                            double dist = 0.0;
+                            if (drawn->instanceCount > 1 && drawn->cache &&
+                                drawn->cache->shadowInstanceBoxes.size() == drawn->instanceCount) {
+                                const double nearSq = shadow.near > 0.0 ? shadow.near * shadow.near : 0.0;
+                                double minDistSq = std::numeric_limits<double>::infinity();
+                                const auto& boxes = drawn->cache->shadowInstanceBoxes;
+                                std::span<const uint32_t> activeSpotInstances =
+                                    trimmed ? std::span<const uint32_t>(pageInstances)
+                                            : (shadowCpuCulled && !flatInstances.empty()
+                                                   ? std::span<const uint32_t>(flatInstances)
+                                                   : std::span<const uint32_t>{});
+                                if (!activeSpotInstances.empty()) {
+                                    // `trimmed` or `shadowCpuCulled` holds spot-frustum survivors when `isSpotLamp`.
+                                    const Frustum* spotFrustum = (!isSpotLamp && spotFrustums[i]) ? &*spotFrustums[i] : nullptr;
+                                    for (const uint32_t idx : activeSpotInstances) {
+                                        if (idx >= boxes.size()) continue;
+                                        const Box3& ib = boxes[idx];
+                                        const double d2 = boxDistSq(ib);
+                                        if (d2 >= minDistSq) continue;
+                                        if (spotFrustum && !frustumIntersectsBox(*spotFrustum, ib)) continue;
+                                        minDistSq = d2;
+                                        if (minDistSq <= nearSq) break;
+                                    }
+                                } else {
+                                    const Frustum* spotFrustum = spotFrustums[i] ? &*spotFrustums[i] : nullptr;
+                                    for (const Box3& ib : boxes) {
+                                        const double d2 = boxDistSq(ib);
+                                        if (d2 >= minDistSq) continue;
+                                        if (spotFrustum && !frustumIntersectsBox(*spotFrustum, ib)) continue;
+                                        minDistSq = d2;
+                                        if (minDistSq <= nearSq) break;
+                                    }
+                                }
+                                if (std::isfinite(minDistSq)) dist = std::sqrt(minDistSq);
+                            } else {
+                                const Box3& wb = (drawn->cache ? *drawn->cache : uncachedBounds)
+                                                     .virtualShadowBounds(*drawn, planStamp)
+                                                     .first;
+                                dist = std::sqrt(boxDistSq(wb));
+                            }
+                            if (!(dist > 0.0)) dist = shadow.near > 0.0 ? shadow.near : 1.0;
+                            activeBudget = (2.0 * dist / (spotProjY * spotEdge)) * 2.0;
+                        }
+                        double scale = drawn->shadowLodMaxScale;
+                        if (scale <= 0.0) {
+                            Matrix4 model; model.elements = drawn->matrixWorld;
+                            scale = model.getMaxScaleOnAxis();
+                        }
+                        const int rung = shadows::shadowLodRung(chain->errors, shown, activeBudget, scale);
+                        if (rung > 0 && std::size_t(rung) <= chain->rungs.size() && chain->rungs[std::size_t(rung - 1)]->index) {
+                            auto& copy = job.shadowLodItems.emplace_back(*drawn);
+                            copy.indices = chain->rungs[std::size_t(rung - 1)]->index->store.get();
+                            const bool keepCache =
+                                (drawn->topology != WGPUPrimitiveTopology_LineStrip &&
+                                 drawn->topology != WGPUPrimitiveTopology_TriangleStrip) ||
+                                (drawn->indices && copy.indices &&
+                                 drawn->indices->scalar() == copy.indices->scalar());
+                            if (!keepCache) copy.cache = nullptr;
+                            if (const auto dit = deforms.find(drawn); dit != deforms.end())
+                                deforms[&copy] = dit->second;
+                            if (const auto iit = instanceBases.find(drawn); iit != instanceBases.end())
+                                instanceBases[&copy] = iit->second;
+                            selected = &copy;
+                        }
                     }
                 }
             }
             const DrawItem& item = *selected;
             DrawCache* cache = item.cache;
+            const bool depthGpuCulled = shadowGpuCulled || shadowCpuCulled;
+            DrawCache::DepthSlot* depthCache = cache ? (depthGpuCulled ? &cache->spotGpuDepth : &cache->depth) : nullptr;
             Program* cachedDepth = nullptr;
             bool masked = false, alphaHash = false;
             const DepthRowKey rowKey = depthRowKey(item);
-            if (cache && cache->depthProgram && item.variantStamp != 0 && cache->depthStamp == item.variantStamp &&
-                cache->depthKey == rowKey) {
+            if (depthCache && depthCache->program && item.variantStamp != 0 && depthCache->stamp == item.variantStamp &&
+                depthCache->key == rowKey) {
                 // Nothing the variant reads has moved since this draw last resolved it: no variant to build.
-                cachedDepth = static_cast<Program*>(cache->depthProgram);
-                masked = cache->depthMasked;
+                cachedDepth = static_cast<Program*>(depthCache->program);
+                masked = depthCache->masked;
                 alphaHash = cache->variant.alphaHash;
             } else {
-                shader::VertexVariant variant = variantOf(item);
+                shader::VertexVariant variant = variantOf(item, depthGpuCulled);
                 // shortcut: shadow coverage reads opacity/map; lower node and vertex alpha before admitting those casters.
                 if (variant.alphaHash && (item.nodes->colorNode || item.nodes->opacityNode || variant.vertexColors == 4))
                     throw std::runtime_error("TN_NATIVE_SHADOW_ALPHA_UNSUPPORTED: alphaHash shadow supports material opacity and diffuse-map alpha only");
                 masked = shadowMasked(*item.material, *item.nodes);
                 alphaHash = variant.alphaHash;
-                // The depth program never culls: it reads the full instance store, so the main draw's `gpuCulled`
-                // stays on the shared record without making the shadow pass rebuild it every frame.
                 shader::VertexVariant depthVariant = variant;
-                if (cache && cache->program) depthVariant.gpuCulled = cache->variant.gpuCulled;
-                if (cache && cache->depthProgram && cache->variant == depthVariant && cache->depthMasked == masked)
-                    cachedDepth = static_cast<Program*>(cache->depthProgram);
-                else {
+                depthVariant.gpuCulled = depthGpuCulled;
+                if (depthCache && depthCache->program) {
+                    shader::VertexVariant cachedVariant = cache->variant;
+                    cachedVariant.gpuCulled = depthGpuCulled;
+                    if (cachedVariant == depthVariant && depthCache->masked == masked)
+                        cachedDepth = static_cast<Program*>(depthCache->program);
+                }
+                if (!cachedDepth) {
                     cachedDepth = &depthProgram(depthVariant, masked);
-                    if (cache) {
+                    if (depthCache) {
                         if (!cache->program) cache->variant = variant;  // a shadow-only draw has no main program to set it
-                        cache->depthProgram = cachedDepth; cache->depthPipeline = nullptr; cache->depthTargetKey = 0;
-                        cache->depthMasked = masked;
+                        depthCache->program = cachedDepth; depthCache->pipeline = nullptr; depthCache->targetKey = 0;
+                        depthCache->masked = masked;
                     }
                 }
-                if (cache) { cache->depthStamp = item.variantStamp; cache->depthKey = rowKey; }
+                if (depthCache) { depthCache->stamp = item.variantStamp; depthCache->key = rowKey; }
             }
             const shader::StageModule* depthFragment = (masked || alphaHash) ? &cachedDepth->fragment : nullptr;
             Program& program = *cachedDepth;
@@ -3031,7 +3505,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 // after startup finds it compiled. The batched variant is kept apart from the mover/lamp cache.
                 if (virtualMap && vsmGpuPagesEnabled()) {
                     shader::VertexVariant batchedVariant = variantOf(item);
-                    if (cache && cache->program) batchedVariant.gpuCulled = cache->variant.gpuCulled;
+                    batchedVariant.gpuCulled = false;
                     batchedVariant.vsmBatched = true;
                     batchedVariant.vsmClipDistances = vsmClipDistancesEnabled();
                     Program& batched = depthProgram(batchedVariant, masked);
@@ -3054,15 +3528,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             const uint64_t depthTargetKey = drawTargetKey(item, target) * 6 + (faces == 2 ? 0 : faces == 0 ? 1 : 2) + (lampBackFace ? 3 : 0);  // a virtual page and a lamp cull one caster differently
             WGPURenderPipeline pipeline;
-            if (cache && cache->depthPipeline && cache->depthTargetKey == depthTargetKey) {
-                pipeline = static_cast<WGPURenderPipeline>(cache->depthPipeline);
+            if (depthCache && depthCache->pipeline && depthCache->targetKey == depthTargetKey) {
+                pipeline = static_cast<WGPURenderPipeline>(depthCache->pipeline);
             } else {
                 bool deferred = false;
                 pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, target, deferred)
                                             : pipelines_->get(program.vertex, depthFragment, target);
                 if (deferred) { skipDeferredCaster(drawn); continue; }
                 if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: shadow depth program");
-                if (cache) { cache->depthTargetKey = depthTargetKey; cache->depthPipeline = pipeline; }
+                if (depthCache) { depthCache->targetKey = depthTargetKey; depthCache->pipeline = pipeline; }
             }
             // PRD-775: warm the batched depth pipeline while an async-loaded caster renders as a mover so settling
             // onto static pages does not compile a late `vsmBatched` shader/pipeline.
@@ -3070,7 +3544,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 (!cache->vsmDepthProgram || cache->vsmDepthStamp != item.variantStamp || cache->vsmDepthKey != rowKey ||
                  !cache->vsmDepthPipeline)) {
                 shader::VertexVariant batchedVariant = variantOf(item);
-                if (cache->program) batchedVariant.gpuCulled = cache->variant.gpuCulled;
+                batchedVariant.gpuCulled = false;
                 batchedVariant.vsmBatched = true;
                 batchedVariant.vsmClipDistances = vsmClipDistancesEnabled();
                 Program& batched = depthProgram(batchedVariant, masked);
@@ -3104,8 +3578,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 // matrix, the colour and the item's own world matrix are the bytes the whole-caster row read.
                 DrawItem& cut = job.shadowGroupItems.emplace_back(item);
                 cut.instanceCount = uint32_t(pageInstances.size());
+                if (const auto dit = deforms.find(&item); dit != deforms.end()) deforms[&cut] = dit->second;
+                else if (const auto dit2 = deforms.find(drawn); dit2 != deforms.end()) deforms[&cut] = dit2->second;
                 const std::size_t from = std::size_t(rowBase) * 4, at = instances.size();
                 rowBase = double(at / 4);
+                instanceBases[&cut] = rowBase;
                 instances.resize(at + pageInstances.size() * 20);
                 for (std::size_t n = 0; n < pageInstances.size(); ++n)
                     std::memcpy(&instances[at + n * 20], &instances[from + std::size_t(pageInstances[n]) * 20], 20 * sizeof(float));
@@ -3115,7 +3592,56 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 waste::debugAdd(waste::counters().shadowPageRows);
                 waste::debugAdd(waste::counters().shadowPageInstances, rowItem->instanceMatrices ? rowItem->instanceCount : 0);
             }
-            pageCasters.push_back({rowItem, &program, pipeline, rowBase});
+            uint32_t spotIdBase = 0;
+            uint32_t spotArgsSlot = UINT32_MAX;
+            if (shadowCpuCulled) {
+                DrawItem& cut = job.shadowGroupItems.emplace_back(item);
+                cut.instanceCount = uint32_t(flatInstances.size());
+                if (const auto dit = deforms.find(&item); dit != deforms.end()) deforms[&cut] = dit->second;
+                else if (const auto dit2 = deforms.find(drawn); dit2 != deforms.end()) deforms[&cut] = dit2->second;
+                rowItem = &cut;
+                spotIdBase = uint32_t(cpuCullIds.size());
+                cpuCullIds.insert(cpuCullIds.end(), flatInstances.begin(), flatInstances.end());
+            } else if (shadowGpuCulled) {
+                if (passFrustumIdx == UINT32_MAX) {
+                    passFrustumIdx = job.gpuCullFrustumCount++;
+                    for (std::size_t p = 0; p < 6; ++p) {
+                        const Plane& plane = passCullFrustum->planes[p];
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 0] = float(plane.normal.x);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 1] = float(plane.normal.y);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 2] = float(plane.normal.z);
+                        job.gpuCullFrustum[passFrustumIdx * 24 + p * 4 + 3] = float(plane.constant);
+                    }
+                }
+                const uint64_t lightKey = lights.direct[i].id ? lights.direct[i].id : uint64_t(i + 1);
+                const uint64_t passKey = (lightKey * 0x9e3779b97f4a7c15ull) ^ (passGpuCullTag + 1);
+                for (const auto& entry : shadowGpuCullSlots_) {
+                    if (entry.passKey == passKey && entry.drawKey == item.key) {
+                        spotArgsSlot = entry.slot;
+                        break;
+                    }
+                }
+                if (spotArgsSlot == UINT32_MAX) {
+                    spotArgsSlot = gpuCullSlotTop_++;
+                    shadowGpuCullSlots_.push_back({passKey, item.key, spotArgsSlot});
+                }
+                gpuCullSlotNext = std::max(gpuCullSlotNext, spotArgsSlot + 1);
+                spotIdBase = gpuCullIdCursor;
+                gpuCullIdCursor += item.instanceCount;
+                GpuCullDrawDesc desc{};
+                for (std::size_t e = 0; e < 16; ++e) desc.model[e] = float(item.matrixWorld[e]);
+                desc.localSphere = {float(shadowGpuLocal.center.x), float(shadowGpuLocal.center.y),
+                                    float(shadowGpuLocal.center.z), float(shadowGpuLocal.radius)};
+                desc.margin = {shadowGpuLocal.hasBox ? float(shadowGpuLocal.halfExtents.x) : -1.0f,
+                               float(shadowGpuLocal.halfExtents.y), float(shadowGpuLocal.halfExtents.z),
+                               float(shadowGpuLocal.dispMargin)};
+                desc.meta = {uint32_t(rowBase), item.instanceCount, spotIdBase, spotArgsSlot};
+                desc.dispatch = {job.gpuCullTotalInstances, passFrustumIdx, 0u, 0u};
+                job.gpuCullDraws.push_back(desc);
+                job.gpuCullDrawRanges.push_back(sourceElementSpan(item));
+                job.gpuCullTotalInstances += item.instanceCount;
+            }
+            pageCasters.push_back({rowItem, &program, pipeline, rowBase, spotIdBase, spotArgsSlot, shadowCpuCulled});
         }
         // FM8: a page drew one row per caster, so a crowd's 240 casters cost 720 rows under a three-level sun.
         // The casters this page selected that share a depth program, a material and their vertex buffers draw
@@ -3159,9 +3685,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const DrawItem& item = *caster.item;
                 if (!item.drawRange.full() || item.morphGeometry || item.morphInfluences || item.positionNode) return false;
                 if (item.nodes->shadowPositionNode() || item.nodes->vertexNode) return false;
-                if (item.instanceMatrices || item.gpuJoints || item.sprite || item.background) return false;
+                const bool gpuSingleRig = item.gpuJoints && item.gpuJointRigs.empty() && item.instanceCount == 1 &&
+                                          item.instanceMatrices && item.instanceMatrices->count() >= 16;
+                if (item.sprite || item.background) return false;
+                if (!gpuSingleRig && (item.instanceMatrices || item.gpuJoints || item.boneStride)) return false;
                 if (item.nodeTextures || item.nodeStorages || item.reflectors) return false;
-                if (item.boneStride || item.positions == nullptr) return false;
+                if (item.positions == nullptr) return false;
                 if (item.boneMatrices && (item.skinnedRig == nullptr || item.skinnedRig->skeleton == nullptr ||
                                           item.skinnedRig->skeleton->bones.empty())) return false;
                 // A rig with no palette this frame (an AutoLOD rung's copy) keeps its own row.
@@ -3211,7 +3740,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (std::size_t c = 0; c < pageCasters.size(); ++c) {
             const PageCaster& caster = pageCasters[c];
             if (groupOf[c] == kNoGroup) {
-                pass.draws.push_back({caster.item, caster.program, caster.pipeline, 0, 0, caster.instanceBase});
+                Planned p{caster.item, caster.program, caster.pipeline, 0, 0, caster.instanceBase};
+                p.gpuCullIdBase = caster.gpuCullIdBase;
+                p.gpuCullArgsSlot = caster.gpuCullArgsSlot;
+                p.cpuCullIds = caster.cpuCullIds;
+                pass.draws.push_back(p);
                 continue;
             }
             const std::size_t at = groupOf[c];
@@ -3231,6 +3764,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row.instanceMatrices = &shadowGroupInstances();
             row.bindMatrix = row.bindMatrixInverse = Matrix4{}.elements;
             row.boneStride = 0;
+            row.gpuJoints.reset();
+            row.gpuJointRigs.clear();
+            row.skinIdentityBind = row.boneMatrices != nullptr &&
+                std::all_of(recorded.begin(), recorded.end(), [](const DrawItem* member) {
+                    return member->gpuJoints != nullptr ||
+                        (isIdentityMatrix(member->bindMatrix) && isIdentityMatrix(member->bindMatrixInverse));
+                });
             const double instanceBase = double(instances.size() / 4);  // the storage indexes in vec4s
             if (row.boneMatrices) {
                 std::vector<float>& skin = storages_["shadowSkin"].data;
@@ -3240,13 +3780,20 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     if (deform == deforms.end())
                         throw std::runtime_error("TN_SHADOW_GROUP_PALETTE: a grouped caster has no palette this frame");
                     skin.insert(skin.end(), {float(deform->second.boneBase), 0.0f, 0.0f, 0.0f});
-                    for (double e : member->bindMatrix) skin.push_back(float(e));
-                    for (double e : member->bindMatrixInverse) skin.push_back(float(e));
+                    if (!row.skinIdentityBind) {
+                        for (double e : member->bindMatrix) skin.push_back(float(e));
+                        for (double e : member->bindMatrixInverse) skin.push_back(float(e));
+                    }
                 }
                 deforms[&row].boneBase = skinBase;
             }
             for (const DrawItem* member : recorded) {
-                for (double e : member->matrixWorld) instances.push_back(float(e));
+                if (member->gpuJoints && member->instanceMatrices && member->instanceMatrices->count() >= 16) {
+                    const auto* m = reinterpret_cast<const float*>(member->instanceMatrices->data());
+                    instances.insert(instances.end(), m, m + 16);
+                } else {
+                    for (double e : member->matrixWorld) instances.push_back(float(e));
+                }
                 instances.insert(instances.end(), {1.0f, 1.0f, 1.0f, 0.0f});  // no instance colour: a depth pass reads none
             }
             const bool masked = shadowMasked(*row.material, *row.nodes);
@@ -3257,7 +3804,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             // share both: the key names a pipeline this frame's rows already built, so a grouped page finds it
             // instead of a variant key string and a pipeline-table probe per page per frame.
             const ShadowGroupPipelineKey groupKey{groups[at].program, groups[at].pipeline, masked,
-                                                  row.boneMatrices != nullptr, lampBackFace, faces};
+                                                  row.boneMatrices != nullptr, lampBackFace, faces, row.skinIdentityBind};
             const auto cachedGroup = shadowGroupPipelines_.find(groupKey);
             Program& program = cachedGroup != shadowGroupPipelines_.end() ? *cachedGroup->second.program
                                                                         : depthProgram(variantOf(row), masked);
@@ -3281,6 +3828,18 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             Planned& planned = pass.draws.emplace_back(Planned{&row, &program, pipeline, 0, 0, instanceBase});
             planned.members = recorded.data();
             planned.memberCount = uint32_t(recorded.size());
+        }
+        if (page && page->mover) {
+            if (pass.draws.empty()) {
+                const auto& atlas = virtualIt->second.atlas;
+                auto& tableData = storages_["vsmTable" + std::to_string(i)].data;
+                const std::size_t moverFlagIdx =
+                    (atlas.options().clipExtents.size() * 9 + std::size_t(atlas.pageCount()) + std::size_t(page->level)) * 4 + 3;
+                if (moverFlagIdx < tableData.size()) tableData[moverFlagIdx] = 0.0f;
+                shadowPasses.pop_back();
+            } else {
+                moverPassIdx[std::size_t(face)] = shadowPasses.size() - 1;
+            }
         }
         }
         // PRD-650: a lamp keeps last frame's map while nothing it draws changed: its cameras, its map
@@ -3319,7 +3878,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         if (b) { mixDraw(b->version()); mixDraw(b->epoch()); }
                     };
                     const auto mixItem = [&](const DrawItem& item) {
-                        animated |= item.positionNode || item.nodes->shadowPositionNode() || item.boneMatrices || item.morphGeometry || item.gpuJoints;
+                        animated |= item.positionNode || item.nodes->shadowPositionNode() ||
+                                    item.boneMatrices || item.morphGeometry || item.gpuJoints;
                         mixDraw(item.key); mixDrawMatrix(item.matrixWorld); mixDraw(item.instanceCount);
                         mixDraw(std::bit_cast<uint64_t>(item.drawRange.start));
                         mixDraw(std::bit_cast<uint64_t>(item.drawRange.count));
@@ -3348,6 +3908,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             uint64_t& last = mapSignatures_[i];
             if (!animated && last == h) {
                 shadowPasses.erase(shadowPasses.begin() + std::ptrdiff_t(firstPass), shadowPasses.end());
+                job.gpuCullDraws.resize(prevGpuCullDraws);
+                job.gpuCullDrawRanges.resize(prevGpuCullDraws);
+                cpuCullIds.resize(prevCpuCullIds);
+                job.gpuCullTotalInstances = prevGpuCullInstances;
+                job.gpuCullFrustumCount = prevGpuCullFrustums;
+                gpuCullIdCursor = prevGpuCullIdCursor;
+                gpuCullSlotNext = prevGpuCullSlotNext;
                 ++job.keptShadowMaps;
                 continue;  // a cache hit packs and uploads nothing for this map
             }
@@ -3397,7 +3964,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     maxViewLights = std::max(maxViewLights, program.viewLightCount);
                     planned.viewOffset = shadowSliceIdx;
                     planned.shadowViewSlice = !passNeedsLights;
-                    const ShadowDrawKey dk{&item, &program, static_cast<uint64_t>(planned.instanceBase), planned.vsmRecordBase};
+                    const ShadowDrawKey dk{&item, &program, static_cast<uint64_t>(planned.instanceBase),
+                                           planned.vsmRecordBase, planned.gpuCullIdBase};
                     if (const auto dup = shadowSliceOffsets.find(dk); dup != shadowSliceOffsets.end()) {
                         planned.vertexOffset = dup->second.first;
                         planned.fragmentOffset = dup->second.second;
@@ -3420,6 +3988,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 }
                 put(frameUniforms_, v, program.vertexSlots[kModelMatrix], item.matrixWorld);
                 if (item.instanceMatrices) put(frameUniforms_, v, program.vertexSlots[kInstanceBase], std::array<double, 1>{planned.instanceBase});
+                if (planned.gpuCullArgsSlot != UINT32_MAX || planned.cpuCullIds)
+                    put(frameUniforms_, v, program.vertexSlots[kGpuCullIdBase], std::array<double, 1>{double(planned.gpuCullIdBase)});
                 if (program.variant.vsmBatched)
                     put(frameUniforms_, v, program.vertexSlots[kVsmRecordBase], std::array<double, 1>{double(planned.vsmRecordBase)});
                 if (!sharedView) {
@@ -3435,48 +4005,167 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 planned.fragmentOffset = static_cast<uint32_t>(fragmentBlock ? f : 0);
                 if (sharedView) {
                     shadowSliceOffsets.emplace(
-                        ShadowDrawKey{&item, &program, static_cast<uint64_t>(planned.instanceBase), planned.vsmRecordBase},
+                        ShadowDrawKey{&item, &program, static_cast<uint64_t>(planned.instanceBase),
+                                      planned.vsmRecordBase, planned.gpuCullIdBase},
                         std::pair{planned.vertexOffset, planned.fragmentOffset});
                 }
             }
         }
-    }
-
-    job.spotPlaneHints.resize(spotBatch);
-    addCpuStage(CpuShadowBuild, stageStarted);
-    // PRD-775 Phase 1: the batched passes read the pages and records this prepares, through the renderer's own
-    // `vsmGpuPages` and `vsmPageRecords` storages. A grow reallocates those handles, so the cached bind groups and
-    // bundles go before any draw is encoded against them.
-    if (!compilation && !vsmPages.empty()) {
-        if (!gpuVsm_) gpuVsm_ = std::make_unique<shadows::GpuVsmResources>();
-        shadows::VsmCullUniforms uniforms{};
-        uniforms.totalDraws = uint32_t(vsmDraws.size());
-        uniforms.totalInstances = vsmTotalInstances;
-        uniforms.totalPages = uint32_t(vsmPages.size());
-        uniforms.levelCount = uint32_t(vsmLevels.size());
-        bool groupsGrew = false;
-        FrameStorage& pageStorage = storages_["vsmGpuPages"];
-        FrameStorage& recordStorage = storages_["vsmPageRecords"];
-        if (!gpuVsm_->prepareBuffers(gpu_, device_, vsmDraws, uniforms, vsmLevels, vsmTileLookup, vsmPages,
-                                     vsmInitialArgs, vsmArgsSlots, vsmTotalRecords, pageStorage.buffer,
-                                     pageStorage.capacity, recordStorage.buffer, recordStorage.capacity,
-                                     groupsGrew))
-            throw std::runtime_error("TN_NATIVE_VSM_GPU_PAGES: the page records could not be prepared");
-        if (groupsGrew) {
-            rebuildGroups();
-            pageStorage.uploadedBuffer = Handle{};
-            recordStorage.uploadedBuffer = Handle{};
         }
-        const WGPUBuffer args = gpuVsm_->argsBuffer();
-        if (!vsmDraws.empty() && args == nullptr)
-            throw std::runtime_error("TN_NATIVE_VSM_GPU_PAGES: the indirect records are unavailable");
-        for (ShadowPass& pass : shadowPasses)
-            if (pass.batchedVsm)
-                for (Planned& draw : pass.draws) {
-                    draw.gpuIndirect = args;
-                    draw.gpuIndirectOffset = uint64_t(draw.vsmArgsSlot) * 20;
-                }
-        job.dispatchVsmCull = !vsmDraws.empty();
+
+        job.spotPlaneHints.resize(spotBatch);
+        addCpuStage(CpuShadowBuild, stageStarted);
+        // PRD-775 Phase 1: the batched passes read the pages and records this prepares, through the renderer's own
+        // `vsmGpuPages` and `vsmPageRecords` storages. A grow reallocates those handles, so the cached bind groups and
+        // bundles go before any draw is encoded against them.
+        if (!compilation && !vsmPages.empty()) {
+            if (!gpuVsm_) gpuVsm_ = std::make_unique<shadows::GpuVsmResources>();
+            shadows::VsmCullUniforms uniforms{};
+            uniforms.totalDraws = uint32_t(vsmDraws.size());
+            uniforms.totalInstances = vsmTotalInstances;
+            uniforms.totalPages = uint32_t(vsmPages.size());
+            uniforms.levelCount = uint32_t(vsmLevels.size());
+            bool groupsGrew = false;
+            FrameStorage& pageStorage = storages_["vsmGpuPages"];
+            FrameStorage& recordStorage = storages_["vsmPageRecords"];
+            if (!gpuVsm_->prepareBuffers(gpu_, device_, vsmDraws, uniforms, vsmLevels, vsmTileLookup, vsmPages,
+                                         vsmInitialArgs, vsmArgsSlots, vsmTotalRecords, pageStorage.buffer,
+                                         pageStorage.capacity, recordStorage.buffer, recordStorage.capacity,
+                                         groupsGrew))
+                throw std::runtime_error("TN_NATIVE_VSM_GPU_PAGES: the page records could not be prepared");
+            if (groupsGrew) {
+                rebuildGroups();
+                pageStorage.uploadedBuffer = Handle{};
+                recordStorage.uploadedBuffer = Handle{};
+            }
+            const WGPUBuffer args = gpuVsm_->argsBuffer();
+            if (!vsmDraws.empty() && args == nullptr)
+                throw std::runtime_error("TN_NATIVE_VSM_GPU_PAGES: the indirect records are unavailable");
+            for (ShadowPass& pass : shadowPasses)
+                if (pass.batchedVsm)
+                    for (Planned& draw : pass.draws) {
+                        draw.gpuIndirect = args;
+                        draw.gpuIndirectOffset = uint64_t(draw.vsmArgsSlot) * 20;
+                    }
+            job.dispatchVsmCull = !vsmDraws.empty();
+        }
+    } else {
+        job.spotPlaneHints.resize(0);
+        addCpuStage(CpuShadowBuild, stageStarted);
+    }
+    // PRD-914 Phase 3 + Cut A1: once main and spotlight plans know every draw the GPU cull serves, build its shared
+    // inputs and point each draw (main and spotlight) at its own five-word indirect record.
+    uint32_t gpuCullIdEnd = 0;
+    if (!compilation && !job.gpuCullDraws.empty()) {
+        const uint32_t counts[4] = {uint32_t(job.gpuCullDraws.size()), job.gpuCullTotalInstances, 0u, 0u};
+        std::memcpy(job.gpuCullFrustum.data() + FrameJob::kMaxGpuCullFrustums * 24, counts, sizeof counts);
+        FrameStorage& ids = storages_["gpuCullIds"];
+        uint32_t idEnd = 0, slotEnd = 0;
+        for (const GpuCullDrawDesc& desc : job.gpuCullDraws) {
+            idEnd = std::max(idEnd, desc.meta[2] + desc.meta[1]);
+            slotEnd = std::max(slotEnd, desc.meta[3] + 1);
+        }
+        gpuCullIdEnd = idEnd;
+        slotEnd = std::max(slotEnd, gpuCullPrevSlotEnd_);
+        slotEnd = std::max(slotEnd, gpuCullSlotNext);
+        const uint64_t idsBytes = uint64_t{idEnd + uint32_t(cpuCullIds.size())} * 4;
+        if (idsBytes > ids.capacity) {
+            gpuCullGroups_.clear();
+            gpu_.destroy(ids.buffer);
+            ids.capacity = std::max<uint64_t>(idsBytes * 2, 64 * 1024);
+            ids.buffer = gpu_.createBuffer(ids.capacity,
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
+            ids.uploaded.clear();
+            ids.uploadedBuffer = Handle{};
+            rebuildGroups();
+        }
+        const uint64_t argsBytes = uint64_t{std::max(1u, slotEnd)} * 20;
+        if (argsBytes > gpuCullArgsCap_) {
+            gpuCullGroups_.clear();
+            if (gpuCullArgsCap_) gpu_.destroy(gpuCullArgs_);
+            gpuCullArgsCap_ = std::max<uint64_t>(argsBytes * 2, 64 * 1024);
+            gpuCullArgs_ = gpu_.createBuffer(gpuCullArgsCap_, WGPUBufferUsage_Indirect | WGPUBufferUsage_Storage |
+                WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
+        }
+        const uint64_t descBytes = uint64_t{job.gpuCullDraws.size()} * sizeof(GpuCullDrawDesc);
+        if (descBytes > gpuCullDescsCap_) {
+            gpuCullGroups_.clear();
+            if (gpuCullDescsCap_) gpu_.destroy(gpuCullDescs_);
+            gpuCullDescsCap_ = std::max<uint64_t>(descBytes * 2, 64 * 1024);
+            gpuCullDescs_ = gpu_.createBuffer(gpuCullDescsCap_, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        }
+        gpu_.writeBuffer(gpuCullDescs_, 0, job.gpuCullDraws.data(), job.gpuCullDraws.size() * sizeof(GpuCullDrawDesc));
+        uint32_t writeSlotEnd = gpuCullPrevSlotEnd_;
+        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k)
+            writeSlotEnd = std::max(writeSlotEnd, job.gpuCullDraws[k].meta[3] + 1);
+        gpuCullArgsStage_.assign(std::size_t(writeSlotEnd) * 5, 0);
+        uint32_t nextSlotEnd = 0;
+        for (std::size_t k = 0; k < job.gpuCullDraws.size(); ++k) {
+            const uint32_t slot = job.gpuCullDraws[k].meta[3];
+            nextSlotEnd = std::max(nextSlotEnd, slot + 1);
+            const auto [first, count] = job.gpuCullDrawRanges[k];
+            uint32_t* dst = gpuCullArgsStage_.data() + std::size_t(slot) * 5;
+            dst[0] = count;
+            dst[1] = 0;
+            dst[2] = first;
+            dst[3] = 0;
+            dst[4] = 0;
+        }
+        if (writeSlotEnd > 0)
+            gpu_.writeBuffer(gpuCullArgs_, 0, gpuCullArgsStage_.data(), uint64_t(writeSlotEnd) * 20);
+        gpuCullPrevSlotEnd_ = nextSlotEnd;
+        if (job.gpuCullFrustumCount >= FrameJob::kMaxGpuCullFrustums) {
+            gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), job.gpuCullFrustum.size() * sizeof(float));
+        } else {
+            const uint64_t frustumBytes = uint64_t(std::max(1u, job.gpuCullFrustumCount)) * 24 * sizeof(float);
+            gpu_.writeBuffer(gpuCullUniforms_, 0, job.gpuCullFrustum.data(), frustumBytes);
+            constexpr uint64_t countsOffset = uint64_t(FrameJob::kMaxGpuCullFrustums) * 24 * sizeof(float);
+            gpu_.writeBuffer(gpuCullUniforms_, countsOffset, counts, sizeof counts);
+        }
+        const WGPUBuffer argsBuf = gpu_.buffer(gpuCullArgs_);
+        for (std::size_t k = 0; k < gpuCullPlanDraws.size(); ++k) {
+            Planned& draw = plan[gpuCullPlanDraws[k]];
+            draw.gpuIndirect = argsBuf;
+            draw.gpuIndirectOffset = uint64_t(job.gpuCullDraws[k].meta[3]) * 20;
+        }
+        for (ShadowPass& pass : shadowPasses) {
+            for (Planned& draw : pass.draws) {
+                if (draw.gpuCullArgsSlot == UINT32_MAX) continue;
+                draw.gpuIndirect = argsBuf;
+                draw.gpuIndirectOffset = uint64_t(draw.gpuCullArgsSlot) * 20;
+            }
+        }
+    } else if (!compilation && gpuCullPrevSlotEnd_ > 0) {
+        gpuCullArgsStage_.assign(std::size_t(gpuCullPrevSlotEnd_) * 5, 0);
+        gpu_.writeBuffer(gpuCullArgs_, 0, gpuCullArgsStage_.data(), uint64_t(gpuCullPrevSlotEnd_) * 20);
+        gpuCullPrevSlotEnd_ = 0;
+    }
+    if (!compilation && !cpuCullIds.empty()) {
+        FrameStorage& ids = storages_["gpuCullIds"];
+        const uint32_t cpuBase = gpuCullIdEnd;
+        const uint64_t totalBytes = uint64_t{cpuBase + uint32_t(cpuCullIds.size())} * 4;
+        if (totalBytes > ids.capacity) {
+            gpuCullGroups_.clear();
+            gpu_.destroy(ids.buffer);
+            ids.capacity = std::max<uint64_t>(totalBytes * 2, 64 * 1024);
+            ids.buffer = gpu_.createBuffer(ids.capacity,
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
+            ids.uploaded.clear();
+            ids.uploadedBuffer = Handle{};
+            rebuildGroups();
+        }
+        gpu_.writeBuffer(ids.buffer, uint64_t{cpuBase} * 4, cpuCullIds.data(), uint64_t{cpuCullIds.size()} * 4);
+        if (cpuBase > 0) {
+            const auto patchBase = [&](Planned& draw) {
+                if (!draw.cpuCullIds) return;
+                draw.gpuCullIdBase += cpuBase;
+                put(frameUniforms_, draw.vertexOffset, draw.program->vertexSlots[kGpuCullIdBase],
+                    std::array<double, 1>{double(draw.gpuCullIdBase)});
+            };
+            for (Planned& draw : plan) patchBase(draw);
+            for (ShadowPass& pass : shadowPasses)
+                for (Planned& draw : pass.draws) patchBase(draw);
+        }
     }
     // PRD-775 Phase 3: each virtual light's GPU page manager maps this frame's virtual pages before the shadow
     // passes. It is the only writer of the table's page entries; the renderer's storage upload skips that range.
@@ -3662,7 +4351,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 ++bufCount;
             };
             // Instance matrices move freely: BufferStore epoch/writes/version stamps detect edits with zero CPU hashing.
-            mixU64(item.instanceCount);
+            const uint32_t deformationInstanceCount = draw.cpuCullIds ? draw.cpuCullCapacity : item.instanceCount;
+            mixU64(deformationInstanceCount);
             mixU64(reinterpret_cast<uintptr_t>(instStore));
             mixU64(instStore ? instStore->count() : 0);
             const auto remember = [&](BufferStore* store) {
@@ -3681,7 +4371,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             current.instanceEpoch = instStore ? instStore->epoch() : 0;
             current.instanceWrites = instStore ? instStore->writes() : 0;
             current.instanceVersion = instStore ? instStore->version() : 0;
-            current.instanceCount = item.instanceCount;
+            current.instanceCount = deformationInstanceCount;
             current.instanceStore = instStore;
             current.instanceStoreCount = instStore ? instStore->count() : 0;
             if (instStore) {
@@ -3904,8 +4594,16 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             const auto auxTarget = [&] {
                 PipelineTarget target{WGPUTextureFormat_RGBA16Float, WGPUTextureFormat_Depth32Float,
                     item.side == 2 ? WGPUCullMode_None : item.side == 1 ? WGPUCullMode_Front : WGPUCullMode_Back};
-                // The first output takes location 0 (the first attachment); the rest are this pipeline's further targets.
-                for (std::size_t i = 0; i + 1 < namedTargets + mrtSlots.size(); ++i) target.moreColors[i] = WGPUTextureFormat_RGBA16Float;
+                size_t auxSlot = 0;
+                const auto pushAuxFormat = [&](WGPUTextureFormat fmt) {
+                    if (auxSlot == 0) target.color = fmt;
+                    else target.moreColors[auxSlot - 1] = fmt;
+                    ++auxSlot;
+                };
+                for (const uint8_t bit : {kAuxNormal, kAuxMaterial, kAuxAlbedo, kAuxEmissive, kAuxIndirect})
+                    if (auxMask & bit)
+                        pushAuxFormat(bit == kAuxMaterial ? WGPUTextureFormat_RG8Unorm : WGPUTextureFormat_RGBA16Float);
+                for (std::size_t slot = 0; slot < mrtSlots.size(); ++slot) pushAuxFormat(WGPUTextureFormat_RGBA16Float);
                 target.layout = draw.program->pipelineLayout; target.depthWrite = false;
                 target.colorWrite = item.colorWrite;
                 target.materialColorWrite = item.colorWrite;
@@ -3976,24 +4674,46 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             job.auxPlan.push_back(aux);
         }
         if (compilation) return;
-        const auto target = [&](bool read, WGPUTexture& texture, WGPUTextureView& view, std::initializer_list<const char*> inputs) {
+        const auto target = [&](bool read, WGPUTexture& texture, WGPUTextureView& view, WGPUTexture& msaaTexture,
+                                WGPUTextureView& msaaView, std::initializer_list<const char*> inputs,
+                                WGPUTextureFormat format = WGPUTextureFormat_RGBA16Float) {
             if (!read) return;
             if (!texture) {
                 WGPUTextureDescriptor desc = {};
                 desc.dimension = WGPUTextureDimension_2D; desc.size = {inputWidth_, inputHeight_, 1};
-                desc.format = WGPUTextureFormat_RGBA16Float; desc.mipLevelCount = 1; desc.sampleCount = 1;
+                desc.format = format; desc.mipLevelCount = 1; desc.sampleCount = 1;
                 desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc;
                 texture = wgpuDeviceCreateTexture(device_, &desc);
-                view = view2d(texture, WGPUTextureFormat_RGBA16Float);
+                view = view2d(texture, format);
+            }
+            if (sampleCount_ == 4 && unifiedAux && !msaaTexture) {
+                WGPUTextureDescriptor desc = {};
+                desc.dimension = WGPUTextureDimension_2D; desc.size = {inputWidth_, inputHeight_, 1};
+                desc.format = format; desc.mipLevelCount = 1; desc.sampleCount = 4;
+                desc.usage = WGPUTextureUsage_RenderAttachment;
+                msaaTexture = wgpuDeviceCreateTexture(device_, &desc);
+                msaaView = view2d(msaaTexture, format);
             }
             for (const char* input : inputs) postEffects_->input(input, view);
         };
-        target(normalPass, normalTexture_, normalView_, {"normal"});
-        target(materialPass, materialTexture_, materialView_, {"metalness", "roughness"});
-        target(albedoPass, albedoTexture_, albedoView_, {"albedo"});
-        target(emissivePass, emissiveTexture_, emissiveView_, {"emissive"});
-        target(indirectPass, indirectTexture_, indirectView_, {"indirectDiffuse"});
-        target(translucentPass, translucentTexture_, translucentView_, {"translucent"});
+        target(normalPass, normalTexture_, normalView_, msaaNormalTexture_, msaaNormalView_, {"normal"});
+        target(materialPass, materialTexture_, materialView_, msaaMaterialTexture_, msaaMaterialView_,
+               {"metalness", "roughness"}, WGPUTextureFormat_RG8Unorm);
+        target(albedoPass, albedoTexture_, albedoView_, msaaAlbedoTexture_, msaaAlbedoView_, {"albedo"});
+        target(emissivePass, emissiveTexture_, emissiveView_, msaaEmissiveTexture_, msaaEmissiveView_, {"emissive"});
+        target(indirectPass, indirectTexture_, indirectView_, msaaIndirectTexture_, msaaIndirectView_,
+               {"indirectDiffuse"});
+        if (translucentPass) {
+            if (!translucentTexture_) {
+                WGPUTextureDescriptor desc = {};
+                desc.dimension = WGPUTextureDimension_2D; desc.size = {inputWidth_, inputHeight_, 1};
+                desc.format = WGPUTextureFormat_RGBA16Float; desc.mipLevelCount = 1; desc.sampleCount = 1;
+                desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc;
+                translucentTexture_ = wgpuDeviceCreateTexture(device_, &desc);
+                translucentView_ = view2d(translucentTexture_, WGPUTextureFormat_RGBA16Float);
+            }
+            postEffects_->input("translucent", translucentView_);
+        }
         // A custom MRT slot's target, allocated on first use at the scene's size and readable by the post graph under
         // the slot's own name (three's PassNode.getTextureNode(slot)).
         for (const auto& name : mrtSlots) {
@@ -4007,6 +4727,15 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 view = view2d(texture, WGPUTextureFormat_RGBA16Float);
                 mrtTextures_[name] = texture;
                 mrtViews_[name] = view;
+            }
+            if (sampleCount_ == 4 && unifiedAux && !msaaMrtTextures_[name]) {
+                WGPUTextureDescriptor desc = {};
+                desc.dimension = WGPUTextureDimension_2D; desc.size = {inputWidth_, inputHeight_, 1};
+                desc.format = WGPUTextureFormat_RGBA16Float; desc.mipLevelCount = 1; desc.sampleCount = 4;
+                desc.usage = WGPUTextureUsage_RenderAttachment;
+                WGPUTexture msaaTex = wgpuDeviceCreateTexture(device_, &desc);
+                msaaMrtTextures_[name] = msaaTex;
+                msaaMrtViews_[name] = view2d(msaaTex, WGPUTextureFormat_RGBA16Float);
             }
             if (postEffects_) postEffects_->input(name, view);
         }
@@ -4298,6 +5027,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const bool storageScanTimed = waste::debugEnabled().load(std::memory_order_relaxed);
     uint64_t storageScanNanos = 0, storageScanBytes = 0;
     for (auto& [name, storage] : storages_) {
+        if (storage.data.empty() && !jointPrefix) continue;
         const uint64_t prefix = name == "boneMatrices" ? jointPrefix : 0;
         if (prefix + storage.data.size() * 4 > storage.capacity) {
             gpu_.destroy(storage.buffer);
@@ -4767,8 +5497,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     planAux();
 
     if (!compilation && gpuJoints_ && (!gpuJoints_->drawUse.empty() || Object3D::poseObserver)) {
-        const auto mark = [](const Planned& p) {
-            const auto& item = *p.item;
+        const auto markItem = [](const DrawItem& item) {
             if (!item.gpuJoints || !item.instanceCount) return;
             auto& use = item.gpuJoints->drawUse;
             const auto markRig = [&](uint32_t rig) {
@@ -4781,6 +5510,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             };
             if (item.gpuJointRigs.empty()) markRig(item.gpuJointRig);
             else for (const auto rig : item.gpuJointRigs) markRig(rig);
+        };
+        const auto mark = [&](const Planned& p) {
+            markItem(*p.item);
+            if (p.members != nullptr && p.memberCount > 0)
+                for (uint32_t m = 0; m < p.memberCount; ++m) markItem(*p.members[m]);
         };
         for (const auto& p : plan) mark(p);
         for (const auto& pass : shadowPasses) for (const auto& p : pass.draws) mark(p);
@@ -4812,39 +5546,72 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // A bundle references buffers and offsets, not their contents. Matrix, colour, camera and
     // light writes therefore leave it valid; changed draw order, resources or counts rebuild it.
     // The aux and velocity passes replay their draws the same way, each from its own key.
-    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key, std::vector<uint32_t>* rows = nullptr) {
+    const auto bundleKeyOf = [&](const std::vector<Planned>& draws, std::vector<uint64_t>& key,
+                                 std::vector<uint32_t>* rows = nullptr, bool syncStores = true) {
         key.clear();
-        if (rows) rows->clear();
+        key.reserve(draws.size() * 48);
+        if (rows) {
+            rows->clear();
+            rows->reserve(draws.size());
+        }
         for (const Planned& p : draws) {
             if (rows) rows->push_back(static_cast<uint32_t>(key.size()));
             const DrawItem& item = *p.item;
-            key.insert(key.end(), {reinterpret_cast<uintptr_t>(p.pipeline),
-                reinterpret_cast<uintptr_t>(p.vertexGroup ? p.vertexGroup : p.program->groups[0]),
-                reinterpret_cast<uintptr_t>(p.mapGroup ? p.mapGroup : p.program->groups[1]),
-                p.vertexOffset, p.fragmentOffset, item.instanceCount,
-                reinterpret_cast<uintptr_t>(p.program->usesViewGroup ? (p.shadowViewSlice ? shadowViewGroup_ : viewGroup_) : nullptr),
-                p.viewOffset, std::bit_cast<uint64_t>(item.drawRange.start), std::bit_cast<uint64_t>(item.drawRange.count)});
+            key.push_back(reinterpret_cast<uintptr_t>(p.pipeline));
+            key.push_back(reinterpret_cast<uintptr_t>(p.vertexGroup ? p.vertexGroup : p.program->groups[0]));
+            key.push_back(reinterpret_cast<uintptr_t>(p.mapGroup ? p.mapGroup : p.program->groups[1]));
+            key.push_back(p.vertexOffset);
+            key.push_back(p.fragmentOffset);
+            key.push_back(item.instanceCount);
+            key.push_back(reinterpret_cast<uintptr_t>(p.program->usesViewGroup ? (p.shadowViewSlice ? shadowViewGroup_ : viewGroup_) : nullptr));
+            key.push_back(p.viewOffset);
+            key.push_back(std::bit_cast<uint64_t>(item.drawRange.start));
+            key.push_back(std::bit_cast<uint64_t>(item.drawRange.count));
             const auto appendStore = [&](BufferStore* store) {
-                const Handle handle = store ? geometry_->cache.sync(*store,
-                    store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) : Handle{};
-                key.insert(key.end(), {handle.type, handle.context, handle.index, handle.generation,
-                    store ? store->byteLength() : 0, store ? static_cast<uintptr_t>(store->scalar()) : 0});
+                const Handle handle = store
+                    ? (syncStores ? geometry_->cache.sync(*store,
+                                                         store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex)
+                                  : geometry_->cache.syncIfMissing(*store,
+                                                         store == item.indices ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex))
+                    : Handle{};
+                key.push_back(handle.type);
+                key.push_back(handle.context);
+                key.push_back(handle.index);
+                key.push_back(handle.generation);
+                key.push_back(store ? store->byteLength() : 0);
+                key.push_back(store ? static_cast<uintptr_t>(store->scalar()) : 0);
             };
             appendStore(item.indices);
             for (const auto& attribute : p.program->vertex.attributes) appendStore(vertexSourceOf(item, attribute));
             if (item.indirect) {
-                const Handle handle = geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect);
-                key.insert(key.end(), {handle.type, handle.context, handle.index, handle.generation, item.indirectOffset});
+                const Handle handle = syncStores
+                    ? geometry_->cache.sync(*item.indirect, WGPUBufferUsage_Indirect)
+                    : geometry_->cache.syncIfMissing(*item.indirect, WGPUBufferUsage_Indirect);
+                key.push_back(handle.type);
+                key.push_back(handle.context);
+                key.push_back(handle.index);
+                key.push_back(handle.generation);
+                key.push_back(item.indirectOffset);
             }
             // PRD-914 Phase 3: a GPU-culled draw records the cull's own record; a new buffer or offset is a new row.
-            if (p.gpuIndirect) key.insert(key.end(), {reinterpret_cast<uintptr_t>(p.gpuIndirect), p.gpuIndirectOffset});
+            if (p.gpuIndirect) {
+                key.push_back(reinterpret_cast<uintptr_t>(p.gpuIndirect));
+                key.push_back(p.gpuIndirectOffset);
+            }
         }
     };
-    bundleKeyOf(plan, job.bundleKey, &job.bundleRows);
-    std::vector<uint32_t> auxKeyRows, velocityKeyRows;
-    bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows);
-    bundleKeyOf(velocityPlan, job.velocityKey, &velocityKeyRows);
-    job.velocityKey.push_back(0);  // a trailing word, as the main (split) and aux (mask and slots) keys have
+    bundleKeyOf(plan, job.bundleKey, &job.bundleRows, true);
+    const bool trackAuxRows = !job.auxPlan.empty() || (auxRows_ && !auxRows_->rows.empty());
+    if (trackAuxRows) bundleKeyOf(job.auxPlan, job.auxKey, &auxKeyRows_, false);
+    else { job.auxKey.clear(); auxKeyRows_.clear(); }
+    const bool trackVelocityRows = traa_ != nullptr || !velocityPlan.empty() || (velocityRows_ && !velocityRows_->rows.empty());
+    if (trackVelocityRows) {
+        bundleKeyOf(velocityPlan, job.velocityKey, &velocityKeyRows_, false);
+        job.velocityKey.push_back(0);  // a trailing word, as the main (split) and aux (mask and slots) keys have
+    } else {
+        job.velocityKey.clear();
+        velocityKeyRows_.clear();
+    }
     job.shadowKeys.resize(features().stablePasses ? shadowPasses.size() : 0);
     for (std::size_t k = 0; k < job.shadowKeys.size(); ++k) bundleKeyOf(shadowPasses[k].draws, job.shadowKeys[k]);
     // The pass's own layout: its named targets and its custom MRT slots, so a frame that adds a slot records
@@ -5160,8 +5927,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             out.tail = tail;
             out.tailKey = std::move(tailKey);
         };
-        retainTail(*auxRows_, job.auxPlan, job.auxKey, auxKeyRows, auxKeyTail, job.auxRows);
-        retainTail(*velocityRows_, velocityPlan, job.velocityKey, velocityKeyRows, 1, job.velocityRows);
+        if (trackAuxRows) retainTail(*auxRows_, job.auxPlan, job.auxKey, auxKeyRows_, auxKeyTail, job.auxRows);
+        if (trackVelocityRows) retainTail(*velocityRows_, velocityPlan, job.velocityKey, velocityKeyRows_, 1, job.velocityRows);
     } else if (features().stableRows) {
         for (auto* rows : {&mainRows_, &auxRows_, &velocityRows_})
             if (*rows) (*rows)->clear();  // the next record may release what they hold
@@ -5250,6 +6017,215 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     if (defer) return id;
     encodePending();
     return id;
+}
+
+bool Renderer::captureFastQuad(const Mesh& mesh, const Camera& camera, std::array<double, 4> clear, bool autoClear,
+                               const std::vector<std::pair<const Texture*, WGPUTextureView>>& nodeTexViews) {
+    fastQuad_ = FastQuadCache{};
+    if (!canFastQuad() || !autoClear || keepColor_ || keepDepth_ || !job_ || job_->plan.size() != 1 ||
+        !job_->shadowPasses.empty() || !job_->auxPlan.empty() || !job_->velocityPlan.empty() ||
+        !job_->translucentPlan.empty() || !diagnostics_.empty() || mesh.parent != nullptr ||
+        camera.parent != nullptr || !mesh.geometry || !mesh.material || !mesh.material->maps.empty())
+        return false;
+    const Planned& p = job_->plan[0];
+    const DrawItem& item = *p.item;
+    if (!p.program || !p.pipeline || item.indirect || item.boneMatrices || item.gpuJoints || item.morphGeometry ||
+        item.instanceMatrices || item.nodeStorages || item.reflectors ||
+        item.map || item.normalMap || item.envMap || item.pmremMap ||
+        std::any_of(item.pbrMaps.begin(), item.pbrMaps.end(), [](const Texture* t) { return t != nullptr; }))
+        return false;
+    const DrawProbes probes = probesOf(*p.program);
+    if (probes.viewport) return false;
+
+    fastQuad_.mesh = &mesh;
+    fastQuad_.meshId = mesh.id();
+    fastQuad_.geometry = mesh.geometry.get();
+    fastQuad_.geometryId = mesh.geometry->id;
+    fastQuad_.geometryRevision = mesh.geometry->revision();
+    fastQuad_.material = mesh.material.get();
+    fastQuad_.materialId = mesh.material->id;
+    fastQuad_.materialVersion = mesh.material->version();
+    fastQuad_.camera = &camera;
+    fastQuad_.cameraId = camera.id();
+    fastQuad_.meshMatrix = mesh.matrixWorld.elements;
+    fastQuad_.cameraWorldInverse = camera.matrixWorldInverse.elements;
+    fastQuad_.cameraProjection = camera.projectionMatrix.elements;
+    fastQuad_.sourceScene = sourceScene_;
+    fastQuad_.sourceDepth = sourceDepth_;
+    fastQuad_.sceneFormat = sceneFormat_;
+    fastQuad_.width = inputWidth_;
+    fastQuad_.height = inputHeight_;
+    fastQuad_.sceneView = sceneView_;
+    fastQuad_.depthView = depthView_;
+    fastQuad_.clear = clear;
+    fastQuad_.autoClear = autoClear;
+    fastQuad_.groupEpoch = groupEpoch_;
+    fastQuad_.texturesGeneration = textures_->generation;
+    fastQuad_.probesPostTexture = probes.postTexture;
+    fastQuad_.postStamp = probes.postTexture ? postViewsStamp() : 0;
+    const Material& mat = *mesh.material;
+    fastQuad_.diffuse = {static_cast<float>(mat.color.r), static_cast<float>(mat.color.g), static_cast<float>(mat.color.b)};
+    fastQuad_.opacity = static_cast<float>(mat.opacity);
+    fastQuad_.program = p.program;
+    fastQuad_.pipeline = p.pipeline;
+    fastQuad_.vertexGroup = p.vertexGroup ? p.vertexGroup : p.program->groups[0];
+    fastQuad_.mapGroup = p.mapGroup ? p.mapGroup : p.program->groups[1];
+    if ((fastQuad_.vertexGroup == nullptr && !p.program->vertex.bindings.empty()) ||
+        (fastQuad_.mapGroup == nullptr && !p.program->fragment.bindings.empty()) ||
+        (p.program->usesViewGroup && viewGroup_ == nullptr))
+        return false;
+    fastQuad_.vertexOffset = p.vertexOffset;
+    fastQuad_.fragmentOffset = p.fragmentOffset;
+    fastQuad_.viewOffset = p.viewOffset;
+    fastQuad_.vertexBlock = p.program->vertex.uniformBlockSize != 0;
+    fastQuad_.fragmentBlock = p.program->fragment.uniformBlockSize != 0;
+    fastQuad_.usesViewGroup = p.program->usesViewGroup;
+
+    uint32_t slot = 0;
+    const auto& vertexAttributes = p.program->vertex.attributes;
+    for (std::size_t i = 0; i < vertexAttributes.size(); ++i) {
+        const shader::VertexAttribute& a = vertexAttributes[i];
+        if (shader::sharesMatrixSlot(vertexAttributes, i)) continue;
+        BufferStore* source = vertexSourceOf(item, a);
+        if (!source) return false;
+        const auto resolved = geometry_->cache.resolved(*source);
+        const WGPUBuffer buf = geometry_->gpu.buffer(resolved.buffer);
+        if (!buf) return false;
+        fastQuad_.vertexStores.push_back({source, source->version(), slot++, buf, resolved.bytes});
+    }
+    if (item.indices) {
+        const auto indices = geometry_->cache.resolved(*item.indices);
+        const bool wide = indices.scalar == Scalar::U32;
+        fastQuad_.indexStore = item.indices;
+        fastQuad_.indexVersion = item.indices->version();
+        fastQuad_.indexBuffer = geometry_->gpu.buffer(indices.buffer);
+        if (!fastQuad_.indexBuffer) return false;
+        fastQuad_.indexFormat = wide ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Uint16;
+        fastQuad_.indexBytes = (indices.bytes + 3) & ~uint64_t{3};
+        const auto [first, count] = elementSpan(item, uint32_t(indices.bytes / (wide ? 4 : 2)));
+        fastQuad_.first = first;
+        fastQuad_.count = count;
+    } else {
+        if (!item.positions) return false;
+        const auto [first, count] = elementSpan(item, uint32_t(geometry_->cache.resolved(*item.positions).bytes / 12));
+        fastQuad_.first = first;
+        fastQuad_.count = count;
+    }
+    for (const auto& [tex, view] : nodeTexViews) {
+        fastQuad_.nodeTextures.push_back({tex, tex ? tex->version() : 0, view, tex && !tex->renderTarget.expired()});
+    }
+    fastQuad_.vertexNodeUniforms = p.program->vertexNodeUniforms;
+    fastQuad_.fragmentNodeUniforms = p.program->fragmentNodeUniforms;
+    fastQuad_.baseUniforms = frameUniforms_;
+    fastQuad_.valid = true;
+    return true;
+}
+
+bool Renderer::encodeFastQuad(const Mesh& mesh, std::array<double, 4> clear) {
+    if (!fastQuad_.valid || !canFastQuad()) return false;
+    auto encState = targetEncoderState();
+    if (encState && fastQuad_.encodedEpoch == encState->epoch) {
+        encState->flush();
+    }
+    const uint64_t id = ++renderId_;
+    const float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - start_).count();
+    frameDelta_ = frameTime_ == 0 ? 1.0f / 60.0f : std::max(0.0f, now - frameTime_);
+    frameTime_ = now;
+    diagnostics_.clear();
+
+    if (!fastQuad_.vertexNodeUniforms.empty() || !fastQuad_.fragmentNodeUniforms.empty()) {
+        static const LightState kEmptyLights{};
+        frameUniforms_ = fastQuad_.baseUniforms;
+        putNodes(frameUniforms_, fastQuad_.vertexOffset, fastQuad_.vertexNodeUniforms, mesh.material->nodes, frameTime_,
+                 frameDelta_, kEmptyLights);
+        putNodes(frameUniforms_, fastQuad_.fragmentOffset, fastQuad_.fragmentNodeUniforms, mesh.material->nodes,
+                 frameTime_, frameDelta_, kEmptyLights);
+        const uint64_t bytes = frameUniforms_.size();
+        if (bytes > 0 && (uploadedUniforms_.size() != bytes ||
+                          std::memcmp(frameUniforms_.data(), uploadedUniforms_.data(), bytes) != 0)) {
+            if (bytes > uniformCapacity_) {
+                fastQuad_.valid = false;
+                return false;
+            }
+            gpu_.writeBuffer(uniformBuffer_, 0, frameUniforms_.data(), bytes);
+            uploadedUniforms_.assign(frameUniforms_.begin(), frameUniforms_.end());
+        }
+    }
+
+    WGPUCommandEncoder encoder = encState ? encState->ensure() : nullptr;
+    bool ownEncoder = false;
+    if (!encoder) {
+        WGPUCommandEncoderDescriptor encDesc = {};
+        encoder = wgpuDeviceCreateCommandEncoder(device_, &encDesc);
+        ownEncoder = true;
+    } else {
+        fastQuad_.encodedEpoch = encState->epoch;
+        if (gpu_.buffer(uniformBuffer_)) encState->noteRead(gpu_.buffer(uniformBuffer_));
+        if (fastQuad_.usesViewGroup && gpu_.buffer(viewBuffer_)) encState->noteRead(gpu_.buffer(viewBuffer_));
+        for (const auto& s : fastQuad_.vertexStores) encState->noteRead(s.buffer);
+        if (fastQuad_.indexBuffer) encState->noteRead(fastQuad_.indexBuffer);
+    }
+
+    {
+        FrameGpuTimer::Scope timerScope(passTimer_.get());
+        WGPURenderPassColorAttachment color = {};
+        color.view = sceneView_;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        color.clearValue = {clear[0], clear[1], clear[2], clear[3]};
+#if defined(MYSTRAL_WEBGPU_DAWN)
+        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+#endif
+        WGPURenderPassDepthStencilAttachment depth = {};
+        depth.view = depthView_;
+        depth.depthLoadOp = WGPULoadOp_Clear;
+        depth.depthStoreOp = WGPUStoreOp_Store;
+        depth.depthClearValue = 1.0f;
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &color;
+        passDesc.depthStencilAttachment = &depth;
+        WGPURenderPassEncoder pass = beginTimedRenderPass(encoder, &passDesc, 2, {"scene", inputWidth_, inputHeight_});
+        wgpuRenderPassEncoderSetPipeline(pass, fastQuad_.pipeline);
+        for (const auto& vb : fastQuad_.vertexStores) {
+            wgpuRenderPassEncoderSetVertexBuffer(pass, vb.slot, vb.buffer, 0, vb.bytes);
+        }
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, fastQuad_.vertexGroup, fastQuad_.vertexBlock ? 1 : 0,
+                                        &fastQuad_.vertexOffset);
+        wgpuRenderPassEncoderSetBindGroup(pass, 1, fastQuad_.mapGroup, fastQuad_.fragmentBlock ? 1 : 0,
+                                        &fastQuad_.fragmentOffset);
+        if (fastQuad_.usesViewGroup) {
+            wgpuRenderPassEncoderSetBindGroup(pass, 2, viewGroup_, 1, &fastQuad_.viewOffset);
+        }
+        if (fastQuad_.indexBuffer) {
+            wgpuRenderPassEncoderSetIndexBuffer(pass, fastQuad_.indexBuffer, fastQuad_.indexFormat, 0,
+                                               fastQuad_.indexBytes);
+            wgpuRenderPassEncoderDrawIndexed(pass, fastQuad_.count, 1, fastQuad_.first, 0, 0);
+        } else {
+            wgpuRenderPassEncoderDraw(pass, fastQuad_.count, 1, fastQuad_.first, 0);
+        }
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+
+    if (ownEncoder) {
+        WGPUCommandBufferDescriptor commandDesc = {};
+        submit(wgpuCommandEncoderFinish(encoder, &commandDesc));
+        wgpuCommandEncoderRelease(encoder);
+    }
+
+    lastFrame_ = FrameStats{};
+    lastFrame_.draws = 1;
+    lastFrame_.triangles = fastQuad_.count / 3;
+    lastFrame_.uniformBytes = frameUniforms_.size() + (sharedViewEnabled() ? viewUniforms_.size() : 0);
+    lastFrame_.renderId = id;
+    lastFrame_.sceneId = fastQuad_.meshId;
+    lastFrame_.cameraId = fastQuad_.cameraId;
+    {
+        std::lock_guard lock(frameMailMutex_);
+        frameMail_ = lastFrame_;
+    }
+    return true;
 }
 
 }  // namespace tn::engine

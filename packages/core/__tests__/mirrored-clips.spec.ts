@@ -8,8 +8,9 @@ import {
   Vector3,
   VectorKeyframeTrack,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reconcileMirroredClips } from "../src/assets.js";
+import { LOCAL_TRS_HOOK } from "../src/engine-hooks.js";
 
 /**
  * The fixture's bone, or a failure that names it. A missing bone means the fixture drifted, and
@@ -167,5 +168,34 @@ describe("reconcileMirroredClips", () => {
       tracks: [new VectorKeyframeTrack("box.position", [0, 1], [0, 0, 1, 0, 0, 1])],
     } as AnimationClip;
     expect(reconcileMirroredClips(new Group(), [clip])).toBe(false);
+  });
+
+  it("reads bone positions through __tnLocalTrs without touching bone.position", () => {
+    const rig = forwardRig();
+    const clip = mirroredClip(rig);
+    let positionReads = 0;
+    const localTrsCalls = vi.fn();
+    rig.traverse((object) => {
+      if ((object as Bone).isBone !== true) return;
+      const pos = object.position;
+      const trs = [pos.x, pos.y, pos.z, 0, 0, 0, 1, 1, 1, 1] as const;
+      (object as Bone & Record<string, unknown>)[LOCAL_TRS_HOOK] = () => {
+        localTrsCalls();
+        return trs;
+      };
+      Object.defineProperty(object, "position", {
+        configurable: true,
+        get: () => {
+          positionReads += 1;
+          return pos;
+        },
+      });
+    });
+
+    expect(reconcileMirroredClips(rig, [clip])).toBe(true);
+    expect(localTrsCalls).toHaveBeenCalled();
+    expect(positionReads).toBe(0);
+    const spine = clip.tracks.find((track) => track.name === "spine.position");
+    expect(spine?.values[2]).toBeCloseTo(0.4, 6);
   });
 });

@@ -139,13 +139,11 @@ target_include_directories(tn_engine_shader PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 # stb_image is third-party C in a C++ unit: its own warnings are not this engine's.
 set_source_files_properties(src/engine/shader/graph/smaa_tables.cpp PROPERTIES COMPILE_OPTIONS "-w")
 if(EMSCRIPTEN)
-    # Compile cold shader emission/package/graph units at -Os under Emscripten (native keeps -O3) to hold LIMITS.webEngineBytes.
-    set_source_files_properties(src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
+    # Compile cold shader IR/emission/package/graph units at -Oz under Emscripten (native keeps -O3) to hold LIMITS.webEngineBytes.
+    set_source_files_properties(src/engine/shader/ir.cpp src/engine/shader/wgsl.cpp src/engine/shader/package.cpp
         src/engine/shader/output.cpp src/engine/shader/tonemap.cpp
         src/engine/shader/graph/graph.cpp src/engine/shader/graph/serialized.cpp
-        src/engine/shader/graph/post_effects.cpp PROPERTIES COMPILE_OPTIONS "-Os")
-    # Standard-shader generation runs at pipeline creation. Trim this emitter to fit the threaded Wasm cap.
-    set_source_files_properties(src/engine/shader/standard.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+        src/engine/shader/graph/post_effects.cpp src/engine/shader/standard.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # meshoptimizer's decoders for EXT/KHR_meshopt_compression (provisioned by download-deps): MIT, three
@@ -221,7 +219,7 @@ set(TN_ENGINE_RENDERER_SOURCES src/engine/renderer/gpu_resources.cpp src/engine/
     src/engine/renderer/geometry_cache.cpp src/engine/renderer/pipeline_cache.cpp src/engine/renderer/renderer.cpp
     src/engine/renderer/renderer_frame.cpp src/engine/renderer/renderer_material.cpp src/engine/renderer/renderer_output.cpp
     src/engine/renderer/renderer_program.cpp src/engine/renderer/renderer_shadow.cpp
-    src/engine/renderer/shadows/virtual/gpu_pages.cpp
+    src/engine/renderer/shadows/shadow_lod_auto.cpp src/engine/renderer/shadows/virtual/gpu_pages.cpp
     src/engine/renderer/render_database.cpp src/engine/renderer/compute.cpp
     src/engine/renderer/post/traa.cpp src/engine/renderer/post/effects.cpp src/engine/renderer/probes/capture.cpp
     src/engine/renderer/render_target_pass.cpp)
@@ -249,10 +247,11 @@ function(tn_engine_renderer_target)
         "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL tn_engine_renderer_link_check \"${expected}\")")
 endfunction()
 if(EMSCRIPTEN)
-    # Cold renderer setup/PSO/GPU-VSM setup units under -Os on Wasm (hot frame loops remain -O3) to hold LIMITS.webEngineBytes.
+    # Cold renderer setup/PSO/GPU-VSM/probe setup units under -Os on Wasm (hot frame loops remain -O3) to hold LIMITS.webEngineBytes.
     set_source_files_properties(src/engine/renderer/device_state.cpp src/engine/renderer/package_loader.cpp
         src/engine/renderer/pipeline_cache.cpp src/engine/renderer/renderer_program.cpp
-        src/engine/renderer/shadows/virtual/gpu_pages.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+        src/engine/renderer/shadows/shadow_lod_auto.cpp
+        src/engine/renderer/shadows/virtual/gpu_pages.cpp src/engine/renderer/probes/capture.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     # PRD-532: the same renderer over the browser's WebGPU through Dawn's emdawnwebgpu port, whose
     # webgpu.h is Dawn's. No host services: nothing here may assume a native driver.
     tn_engine_renderer_target()
@@ -326,6 +325,10 @@ if(EXISTS ${TN_CGLTF_DIR}/cgltf.h)
     # cgltf is third-party C in a C++ unit: its own warnings are not this engine's.
     set_source_files_properties(src/engine/assets/gltf/cgltf_impl.cpp src/engine/assets/gltf/image_decode.cpp
         PROPERTIES COMPILE_OPTIONS "-w;-Oz")
+    if(EMSCRIPTEN)
+        # Cold load-time glTF converter: size-optimize on Wasm to hold LIMITS.webEngineBytes (native keeps -O3).
+        set_source_files_properties(src/engine/assets/gltf/loader.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
+    endif()
     # EXT_texture_webp: libwebp built from the pinned `webp-source` (download-deps.mjs), one build
     # for desktop, Android and iOS. Without the source the extension stays refused by name.
     file(GLOB TN_WEBP_SOURCE_CANDIDATES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webp-source/libwebp-*)
@@ -520,6 +523,7 @@ endif()
 tn_native_engine_test(tn-native-engine-material-test tests/native-engine/material_test.cpp
     native_engine_material_alpha_hash=alpha_hash
     native_engine_material_normal_map_zero_det=normal_map_zero_det
+    native_engine_material_skin_identity_bind_variant=skin_identity_bind_variant
     native_engine_material_depth_node_writes_frag_depth=depth_node_writes_frag_depth
     native_engine_material_unsupported=unsupported
     native_engine_material_standard_builds=builds
@@ -583,6 +587,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_authored_output=authored_output
     native_engine_starter_post_bindings=starter_post_bindings
     native_engine_post_denoise_one_lane=denoise_over_a_red_field_keeps_one_lane
+    native_engine_post_copy_unwrap_smaa_direct=post_copy_unwrap_and_smaa_direct_input
+    native_engine_abi_sphere_bounds_build=sphere_bounds_build_keeps_gpu_skin_eligible
     native_engine_abi_tsl_ssr_parameters=tsl_ssr_parameters
     native_engine_abi_tsl_texture_store=tsl_texture_store
     native_engine_abi_tsl_storage_texture_read=tsl_storage_texture_read
@@ -964,6 +970,10 @@ if(EMSCRIPTEN)
     target_link_options(tn_engine_shader PUBLIC -fwasm-exceptions)
     target_compile_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
     target_link_options(tn_engine_bindings PUBLIC -fwasm-exceptions)
+    # Cold geometry/material/TSL-node construction bindings run at scene setup, not per frame:
+    # compile them at -Oz on Wasm (native keeps -O3) to hold LIMITS.webEngineBytes with headroom.
+    set_source_files_properties(src/engine/abi/bindings_geometry.cpp src/engine/abi/bindings_material.cpp
+        src/engine/abi/tsl_call.cpp PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # PRD-531 phase 1: the registry printed as JSON, the truth of what is natively implemented and

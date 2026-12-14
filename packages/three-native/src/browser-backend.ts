@@ -1019,7 +1019,7 @@ export function defineBrowserClasses(
       defineValueView(name, accessors, binding, skip);
     }
     for (const method of binding.methods) {
-      if (valueClass !== undefined && Object.hasOwn(prototype, method)) continue;
+      if (valueClass !== undefined && method in prototype) continue;
       // A geometry's attribute lookups are kept with its labels, until anything else runs on it.
       const query = method === "getAttribute" || method === "hasAttribute";
       // A read-only method keeps them too: core's projection asks each mesh __tnVisibleInWorld a frame,
@@ -1254,6 +1254,46 @@ export function defineBrowserClasses(
           configurable: true,
           writable: true,
           value: scalarHook(method, prototype[method] as EngineMethod),
+        });
+      }
+    }
+    // Scene queries stay native: borrowing a live matrix view would permanently escape tracked
+    // transforms (mirrors V8's adapters/v8/math/entry.js).
+    if (name === "Box3") {
+      type BoxLike = {
+        min: { x: number; y: number; z: number; set(x: number, y: number, z: number): unknown };
+        max: { x: number; y: number; z: number; set(x: number, y: number, z: number): unknown };
+      };
+      let boxScratch: (object & BoxLike) | undefined;
+      for (const queryMethod of ["setFromObject", "expandByObject"] as const) {
+        if (!binding.methods.includes(queryMethod)) continue;
+        const fallback = prototype[queryMethod] as (
+          this: object,
+          object: unknown,
+          precise?: boolean,
+        ) => unknown;
+        Object.defineProperty(prototype, queryMethod, {
+          configurable: true,
+          writable: true,
+          value(this: object & BoxLike, object: unknown, precise = false) {
+            const objectRef = (object as Partial<IWrapped> | null)?.[REF];
+            if (objectRef === undefined) return fallback.call(this, object, precise);
+            if (pending.size > 0 || dirty.size > 0) writeBack();
+            const ownRef = (this as Partial<IWrapped>)[REF];
+            if (ownRef !== undefined) {
+              runtime.invoke(ownRef, queryMethod, [objectRef, Boolean(precise)]);
+              return this;
+            }
+            boxScratch ??= wrap(runtime.construct("Box3", [])) as object & BoxLike;
+            if (queryMethod === "expandByObject") {
+              boxScratch.min.set(this.min.x, this.min.y, this.min.z);
+              boxScratch.max.set(this.max.x, this.max.y, this.max.z);
+            }
+            runtime.invoke(refOf(boxScratch), queryMethod, [objectRef, Boolean(precise)]);
+            this.min.set(boxScratch.min.x, boxScratch.min.y, boxScratch.min.z);
+            this.max.set(boxScratch.max.x, boxScratch.max.y, boxScratch.max.z);
+            return this;
+          },
         });
       }
     }

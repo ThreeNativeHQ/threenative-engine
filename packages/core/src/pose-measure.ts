@@ -419,12 +419,36 @@ function getEnvelope(
  * read one world-matrix translation per contributing bone and allocate nothing. The returned
  * object is cached for the root and updated in place; copy it if it must outlive the next call.
  */
-/** PRD-898 J4: which envelope's spheres the engine holds for each root. */
-const engineEnvelope = new WeakMap<Object3D, IPosedBoundsEnvelope>();
+/** PRD-898 J4: which envelope (JS or native-built) the engine currently holds for each root. */
+const engineEnvelope = new WeakMap<Object3D, object>();
+
+interface INativeEnvelopeEntry {
+  readonly selection: "default" | "explicit";
+  readonly meshes: readonly Object3D[] | undefined;
+  readonly biasY: number;
+}
+
+const nativeEnvelopeCache = new WeakMap<Object3D, INativeEnvelopeEntry[]>();
+
+function findNativeEnvelope(
+  root: Object3D,
+  selection: "default" | "explicit",
+  meshes: readonly Object3D[] | undefined,
+): INativeEnvelopeEntry | undefined {
+  const entries = nativeEnvelopeCache.get(root);
+  if (entries === undefined) return undefined;
+  for (const entry of entries) {
+    if (entry.selection !== selection) continue;
+    if (selection === "default") return entry;
+    if (entry.meshes !== undefined && meshes !== undefined && sameMeshes(entry.meshes, meshes))
+      return entry;
+  }
+  return undefined;
+}
 
 /**
- * Single-call GroundSnap execution on the owned engine (`__tnGroundSnapApply`), attaching the
- * envelope once and keeping descendants' world matrices synchronized without a second bone walk.
+ * Single-call GroundSnap execution on the owned engine (`__tnGroundSnapApply`), building/attaching
+ * the envelope natively (`__tnSphereBoundsBuild`) when supported so GPU skinning is never exposed.
  * Returns `undefined` when the hook is absent (plain three.js or JS-only mocks), so `GroundSnap`
  * falls back to `posedBounds` + JS world correction.
  */
@@ -437,19 +461,64 @@ export function groundSnapApplyNative(
   maxRate: number | undefined,
   enabled: boolean,
 ): number | null | undefined {
-  const hook = sphereBoundsHook(root)?.groundSnapApply;
-  if (hook === undefined) return undefined;
+  const hook = sphereBoundsHook(root);
+  if (hook?.groundSnapApply === undefined) return undefined;
   flushAnimationTicks();
+  if (hook.buildEnvelope !== undefined && (meshes === undefined || meshes.length > 0)) {
+    const selection = meshes === undefined ? "default" : "explicit";
+    let entry = findNativeEnvelope(root, selection, meshes);
+    if (entry === undefined || engineEnvelope.get(root) !== entry) {
+      const biasY = hook.buildEnvelope.call(root, meshes ?? null);
+      if (Number.isFinite(biasY)) {
+        entry = { selection, meshes: meshes === undefined ? undefined : [...meshes], biasY };
+        const cached = nativeEnvelopeCache.get(root) ?? [];
+        const existingIndex = cached.findIndex((item) =>
+          selection === "default"
+            ? item.selection === "default"
+            : item.selection === "explicit" &&
+              item.meshes !== undefined &&
+              meshes !== undefined &&
+              sameMeshes(item.meshes, meshes),
+        );
+        if (existingIndex >= 0) cached[existingIndex] = entry;
+        else cached.push(entry);
+        nativeEnvelopeCache.set(root, cached);
+        engineEnvelope.set(root, entry);
+      } else {
+        entry = undefined;
+      }
+    }
+    if (entry !== undefined) {
+      const clearance = hook.groundSnapApply.call(
+        root,
+        group,
+        surfaceY,
+        dt,
+        maxRate ?? -1,
+        enabled,
+        entry.biasY,
+      );
+      return Number.isFinite(clearance) ? clearance : null;
+    }
+  }
   const envelope = getEnvelope(root, meshes);
   if (engineEnvelope.get(root) !== envelope) {
-    sphereBoundsHook(root)?.attach.call(
+    hook.attach.call(
       root,
       [...envelope.bones.map((s) => s.bone), ...envelope.statics.map((s) => s.object)],
       [...envelope.bones.map((s) => s.radius), ...envelope.statics.map((s) => s.radius)],
     );
     engineEnvelope.set(root, envelope);
   }
-  const clearance = hook.call(root, group, surfaceY, dt, maxRate ?? -1, enabled, envelope.biasY);
+  const clearance = hook.groundSnapApply.call(
+    root,
+    group,
+    surfaceY,
+    dt,
+    maxRate ?? -1,
+    enabled,
+    envelope.biasY,
+  );
   return Number.isFinite(clearance) ? clearance : null;
 }
 

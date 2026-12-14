@@ -30,6 +30,7 @@ import {
 import { type AssetMemo, createAssetMemo } from "./asset-memo.js";
 import { TN_VIRTUAL_GEOMETRY, VirtualGeometryPlugin } from "./clustered-mesh.js";
 import { compressedFormatFor } from "./compressed-texture-preparation.js";
+import { localTrs } from "./engine-hooks.js";
 import { GEOMETRY_ASSET_KEY } from "./geometry-capture.js";
 import { attachInstancedLod } from "./instanced-batch-lod.js";
 import {
@@ -1099,7 +1100,8 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
       if (track.name.slice(dot + 1) !== "position") continue;
       const bone = bones.get(track.name.slice(0, dot));
       if (bone === undefined) continue;
-      const bindZ = bone.position.z;
+      const trs = localTrs(bone);
+      const bindZ = trs !== undefined ? (trs[2] as number) : bone.position.z;
       if (Math.abs(bindZ) < MIRROR_VOTE_FLOOR) continue;
       const values = track.values;
       let sum = 0;

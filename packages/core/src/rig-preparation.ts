@@ -1,4 +1,5 @@
 import type { AnimationClip, Object3D } from "three";
+import { localTrs } from "./engine-hooks.js";
 
 /**
  * Skeletal preparation reused across clones of one source rig.
@@ -165,6 +166,11 @@ function strideSignature(source: Object3D, clip: AnimationClip): string | undefi
     if ((object as { isBone?: boolean }).isBone === true) return;
     if (object.name.length > 0 && driven.has(object.name)) return;
     hash = hashString(hash, object.name);
+    const trs = localTrs(object);
+    if (trs !== undefined) {
+      for (let i = 0; i < 10; i += 1) hash = hashFloat(hash, trs[i] ?? 0);
+      return;
+    }
     hash = hashFloat(hash, object.position.x);
     hash = hashFloat(hash, object.position.y);
     hash = hashFloat(hash, object.position.z);

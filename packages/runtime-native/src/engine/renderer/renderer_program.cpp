@@ -436,7 +436,7 @@ Renderer::Program& Renderer::depthProgram(const shader::VertexVariant& variant, 
     shader::VertexVariant kind = variant;
     kind.instanceColor = false;
     kind.vsmBatched = variant.vsmBatched;
-    kind.gpuCulled = false;  // the shadow pass visits the full instance store; only a main draw reads the culled ids
+    kind.gpuCulled = variant.gpuCulled;
     kind.vertexColors = 0;
     kind.invariantPosition = false;  // the shadow depth pass shares its vertex stage with nothing
     kind.leafReceiver = false;       // a depth pass receives no shadow

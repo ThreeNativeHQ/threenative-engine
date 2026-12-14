@@ -223,6 +223,7 @@ TN_WGSL_STRIPPED(kPmremIntegration, R"WGSL(
 }  // namespace
 
 void Renderer::copyDepthToTexture(const Texture& texture) {
+    flushTargetEncoder();
     if (!texture.depthTexture || texture.width != inputWidth_ || texture.height != inputHeight_)
         throw std::runtime_error("TN_NATIVE_DEPTH_EXTENT: attachment must match its render target");
     const auto* destination = materialTexture(texture);
@@ -250,6 +251,7 @@ WGPUTexture Renderer::createLayerArray(uint32_t width, uint32_t height, uint32_t
 }
 
 void Renderer::copySceneColorToLayer(WGPUTexture array, uint32_t layer, uint32_t layers, uint32_t levels, bool mipmaps) {
+    flushTargetEncoder();
     WGPUImageCopyTexture_Compat source{}, target{};
     source.texture = sceneColor_; source.aspect = WGPUTextureAspect_All;
     target.texture = array; target.aspect = WGPUTextureAspect_All; target.origin = {0, 0, layer};
@@ -275,6 +277,7 @@ void Renderer::initTexture(const Texture& texture) {
 // three's Renderer.copyTextureToTexture and WebGPUBackend.copyTextureToTexture: both textures are initialised, the
 // region is one command, and a destination that generates mipmaps rebuilds them after a level 0 write.
 void Renderer::copyTextureToTexture(const Texture& source, const Texture& destination, const TextureCopy& copy) {
+    flushTargetEncoder();
     FrameGpuTimer::Scope timerScope(nullptr);
     // A render target's texture is its last render, read or written in place (three copies a cube face, a 3D slice or
     // a row of SH coefficients so); any other texture is its own uploaded record.
@@ -1005,6 +1008,7 @@ Renderer::BackgroundCube& Renderer::backgroundCube(const Texture& texture) {
 }
 
 void Renderer::dropBundles() {
+    fastQuad_.valid = false;
     for (WGPURenderBundle* bundle :
          {&mainBundle_, &prepassBundle_, &prepassTailBundle_, &tailBundle_, &viewportBundle_, &auxBundle_, &velocityBundle_, &mainDelta_, &auxDelta_, &velocityDelta_,
           &auxTail_, &velocityTail_}) {

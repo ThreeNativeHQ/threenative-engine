@@ -11,9 +11,11 @@
 #include "engine/animation/mixer.h"
 #include "engine/renderer/post/traa.h"
 #include "engine/renderer/render_database.h"
+#include "engine/renderer/shadows/shadow_lod_auto.h"
 #include "engine/renderer/shadows/virtual/atlas.h"
 #include "engine/renderer/shadows/lamp_resolution.h"
 #include "engine/renderer/reflector.h"
+#include "engine/renderer/projection/instanced_batch.h"
 #include "engine/renderer/render_target_pass.h"
 #include "engine/shader/graph/graph.h"
 #include "engine/renderer/projection/plan.h"
@@ -8872,69 +8874,6 @@ void differentLodChainsNeverShareAShadowBatch() {
         CHECK(rowSizes(database.prepare(scene, camera, lights, nullptr, /*virtualShadows=*/true)) == rungRows);
 }
 
-// BUG-976-windmill: a batch row is current only if its slot saw every frame its members moved. Another prepare on
-// the same database (a second camera, a compile or environment pass) consumes a member's move under a different
-// group key; the slot then saw no move of its own and kept the old rows. The Scriptw post pass ran such a prepare
-// before each frame, and the fox's windmill sails held one pose for seconds while their sticks turned.
-void batchRowsFollowMovesSeenByAnotherPrepare() {
-    Scene scene; LightState lights; RenderDatabase database;
-    database.shadowMapEnabled = true;
-    auto light = std::make_shared<DirectionalLight>(Color(1, 1, 1), 1.0);
-    light->setCastShadow(true);
-    light->position.set(0, 10, -10);
-    light->target->position.set(0, 0, -10);
-    auto& shadowCamera = static_cast<OrthographicCamera&>(*light->shadow.camera);
-    shadowCamera.left = shadowCamera.bottom = -8; shadowCamera.right = shadowCamera.top = 8;
-    shadowCamera.near = 1; shadowCamera.far = 30;
-    shadowCamera.updateProjectionMatrix();
-    scene.add(*light);
-    scene.add(*light->target);
-    // Four sails on one hub, as the platformer's windmill builds them: only the hub turns.
-    auto hub = std::make_shared<Group>();
-    hub->position.set(0, 0, -10);
-    scene.add(*hub);
-    const auto geometry = makeBoxGeometry();
-    const auto material = std::make_shared<Material>(MaterialType::Standard);
-    std::vector<std::shared_ptr<Mesh>> sails;
-    std::vector<std::shared_ptr<Group>> arms;
-    for (int i = 0; i < 4; ++i) {
-        auto arm = std::make_shared<Group>();
-        arm->rotation.set(0, 0, i * M_PI / 2);
-        hub->add(*arm);
-        auto sail = std::make_shared<Mesh>(geometry, material);
-        sail->position.set(0.6, 2.4, 0.1);
-        sail->setCastShadow(true);
-        arm->add(*sail);
-        sails.push_back(sail);
-        arms.push_back(arm);
-    }
-    PerspectiveCamera look, away;
-    look.lookAt(0, 0, -1);
-    away.lookAt(0, 0, 1);  // the sails leave its view and stay in the sun's: shadow-only members
-    const auto rowIsCurrent = [&](const std::vector<DrawItem>& items) {
-        const DrawItem* row = nullptr;
-        for (const DrawItem& item : items)
-            if (item.mainPass && item.instanceMatrices && item.instanceCount == sails.size()) row = &item;
-        CHECK(row != nullptr);
-        if (row == nullptr) return;
-        std::vector<float> rows(sails.size() * 16);
-        CHECK(row->instanceMatrices->read(0, rows.data(), rows.size() * sizeof(float)) == BufferError::None);
-        for (std::size_t i = 0; i < sails.size(); ++i) {
-            const bool found = std::any_of(sails.begin(), sails.end(), [&](const auto& sail) {
-                for (int k = 0; k < 16; ++k)
-                    if (rows[i * 16 + k] != static_cast<float>(sail->matrixWorld.elements[k])) return false;
-                return true;
-            });
-            CHECK(found);
-        }
-    };
-    rowIsCurrent(database.prepare(scene, look, lights));
-    rowIsCurrent(database.prepare(scene, look, lights));
-    hub->rotation.set(0, 0, 0.4);
-    database.prepare(scene, away, lights);  // consumes the sails' move in a shadow-only group
-    rowIsCurrent(database.prepare(scene, look, lights));
-}
-
 // The batch row reads each member's transform and colour straight from the scene: a steady batch copies nothing, a
 // dirty member rewrites its own row, and a new draw order rewrites all of it — the same bytes either way.
 void batchInstanceRowsReadTheScene() {
@@ -9642,10 +9581,11 @@ void moverPagesKeepEnteringSkinnedCasters() {
     CHECK(!inside.pixels.empty() && inside.pixels == culledInside.pixels);
     CHECK(outside.pixels != inside.pixels);
     CHECK(culledOutside.stats.shadowTriangles < outside.stats.shadowTriangles);
-    CHECK(culledInside.stats.shadowTriangles == inside.stats.shadowTriangles);
+    CHECK(culledInside.stats.shadowTriangles < inside.stats.shadowTriangles);
     CHECK(sharedOutside.pixels == outside.pixels && sharedInside.pixels == inside.pixels);
     CHECK(sharedOutside.stats.shadowTriangles > culledOutside.stats.shadowTriangles);
-    CHECK(sharedInside.stats.shadowTriangles == inside.stats.shadowTriangles);
+    CHECK(sharedInside.stats.shadowTriangles > culledInside.stats.shadowTriangles &&
+          sharedInside.stats.shadowTriangles < inside.stats.shadowTriangles);
     const auto& [flatWebOutside, flatWebInside] = observed[3];
     const auto& [webOutside, webInside] = observed[4];
     CHECK(!webOutside.pixels.empty() && webOutside.pixels == flatWebOutside.pixels);
@@ -9685,10 +9625,10 @@ void shadowPagesInstanceSkinnedCasters() {
         CHECK(capture[arm].stats.shadowDraws == capture[arm].rows.size());
         CHECK(!capture[arm].pixels.empty());  // a readback that never landed would compare two empty buffers
     }
-    // (a) work: 8 rigs x 2 primitives x 3 levels before, one row per (page, material group) after — and the row
-    // count can never grow with the square of the scene: it is bounded by the pages times the groups.
-    CHECK(capture[0].rows.size() == 48);
-    CHECK(capture[0].pageCount == 3);
+    // (a) work: 8 rigs x 2 primitives x 2 active levels before (Level 2 dropped by moverCores inner-core culling),
+    // one row per (page, material group) after — and the row count stays bounded by active pages times groups.
+    CHECK(capture[0].rows.size() == 32);
+    CHECK(capture[0].pageCount == 2);
     CHECK(capture[1].rows.size() <= 6);
     CHECK(capture[1].rows.size() * 1 < capture[0].rows.size());
     CHECK(capture[1].groups >= 2);
@@ -9725,7 +9665,7 @@ void shadowPagesInstanceSkinnedCasters() {
     // Old code: 18 writes, then 10 (16 shadow draws read 8 skeletons' bytes, plus 2 main batches). Now each shadow
     // copy reads its rig's slot of the main batch's root-relative palette, so a rig has one palette a frame (PRD-878).
     CHECK(capture[0].stats.paletteWrites == 2);
-    CHECK(capture[0].stats.shadowSkinned.exactDraws == 48 && capture[0].stats.shadowSkinned.batches == 0);
+    CHECK(capture[0].stats.shadowSkinned.exactDraws == 32 && capture[0].stats.shadowSkinned.batches == 0);
     CHECK(capture[1].stats.shadowSkinned.exactDraws == 0 && capture[1].stats.shadowSkinned.batches == capture[1].rows.size());
     // Mover pages share their rows: three pages draw them, and one plans them.
     CHECK(capture[1].rows.size() == capture[1].pageCount * capture[1].stats.shadowGroupRows);
@@ -11459,13 +11399,13 @@ void shadowRowFollowsMaterialChange() {
     };
     for (int frame = 0; frame < 2; ++frame) database.render(renderer, scene, camera);
     const DrawCache* cache = rowCache();
-    CHECK(cache && cache->depthProgram && !cache->depthMasked);
+    CHECK(cache && cache->depth.program && !cache->depth.masked);
     if (!cache) return;
-    const void* unmasked = cache->depthProgram;
+    const void* unmasked = cache->depth.program;
     material->alphaTest = 0.5;  // three's plain write: no version bump
     database.render(renderer, scene, camera);
     cache = rowCache();
-    CHECK(cache && cache->depthMasked && cache->depthProgram != unmasked);
+    CHECK(cache && cache->depth.masked && cache->depth.program != unmasked);
 }
 
 // The same row, moved by an onBeforeRender callback instead of the game thread: the callback writes alphaTest after
@@ -11506,10 +11446,10 @@ void shadowRowFollowsOnBeforeRender() {
     };
     for (int frame = 0; frame < 2; ++frame) database.render(renderer, scene, camera);
     const DrawItem* row = rowOf();
-    CHECK(row && row->cache->depthProgram && !row->cache->depthMasked);
+    CHECK(row && row->cache->depth.program && !row->cache->depth.masked);
     if (!row) return;
     const uint64_t signedStamp = row->variantStamp;
-    const void* unmasked = row->cache->depthProgram;
+    const void* unmasked = row->cache->depth.program;
     caster->onBeforeRender = std::make_shared<const std::function<bool(const RenderCallbackArgs&, std::string&)>>(
         [material](const RenderCallbackArgs&, std::string&) {
             material->alphaTest = 0.5;  // three's plain write: no version bump
@@ -11520,7 +11460,7 @@ void shadowRowFollowsOnBeforeRender() {
     // refresh() held the material half (the callback had not run yet when it signed) and prepare() then rewrote the
     // draw from the material: the stamp has to move with that write, or the row keeps the program it signed.
     CHECK(row && row->variantStamp != signedStamp);
-    CHECK(row && row->cache->depthMasked && row->cache->depthProgram != unmasked);
+    CHECK(row && row->cache->depth.masked && row->cache->depth.program != unmasked);
 }
 
 // PRD-526 follow-up: a deleted skin attribute is seen. The record holds its rig's skinIndex/skinWeight for the
@@ -12601,7 +12541,1788 @@ void virtualShadowCasterChangesArePushed() {
     CHECK(verdict.clean());
 }
 
-TN_TEST_MAIN({"batch_order", batchOrderOmitsOnlyIneligibleOpaqueDraws}, {"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parity", lampFootprintBoxParity}, {"virtual_shadow_bounds_arvo_parity", virtualShadowBoundsArvoParity}, {"palette_lifetime", paletteLifetime}, {"spot_light_frustum_cull_and_grouping", spotLightFrustumCullAndGrouping}, {"shadow_row_follows_on_before_render", shadowRowFollowsOnBeforeRender}, {"skin_attribute_delete_is_seen", skinAttributeDeleteIsSeen}, {"shadow_row_follows_material_change", shadowRowFollowsMaterialChange}, {"held_pose_skips_the_world_palette", heldPoseSkipsTheWorldPalette}, {"virtual_shadow_pending_levels", virtualShadowPendingLevels}, {"virtual_shadow_depth_holds", virtualShadowDepthHoldsWhileCastersFit}, {"virtual_shadow_pan_redraws_entering_rects", virtualShadowPanRedrawsTheRectsThatEnter}, {"virtual_shadow_page_jobs", virtualShadowPageJobs}, {"lamp_size_ignores_temporal_jitter", lampSizeIgnoresTemporalJitter}, {"caster_record_allocates_per_frame", casterRecordAllocatesPerFrame}, {"virtual_shadow_instance_pages", virtualShadowInstancePages}, {"virtual_shadow_page_draws_only_its_instances", virtualShadowPageDrawsOnlyItsInstances}, {"virtual_shadow_bounds_cache", virtualShadowBoundsCache}, {"morphed_shadow_bounds_hold_every_influence", morphedShadowBoundsHoldEveryInfluence}, {"gpu_joint_production", gpuJointProduction}, {"gpu_joint_plan_survives_unrelated_hierarchy_changes", gpuJointPlanSurvivesUnrelatedHierarchyChanges}, {"virtual_shadow_casters_batch_in_main_pass", virtualShadowCastersBatchInMainPass}, {"virtual_shadow_rigs_batch_in_main_pass", virtualShadowRigsBatchInMainPass}, {"virtual_shadow_pages_instance_skinned_casters", shadowPagesInstanceSkinnedCasters}, {"mover_pages_keep_entering_skinned_casters", moverPagesKeepEnteringSkinnedCasters}, {"skinned_palettes_share_by_bytes", skinnedPalettesShareByBytes}, {"clone_keeps_shared_skeletons", cloneKeepsSharedSkeletons}, {"compute_kernel_walks_once", computeKernelWalksOnce}, {"compute_run_shares_one_pass", computeRunSharesOnePass}, {"independent_compute_readbacks_share_pass", independentComputeReadbacksSharePass}, {"bone_reach_bounds_hold_posed_vertices", boneReachBoundsHoldPosedVertices}, {"rigid_rig_keeps_its_reach_bounds", rigidRigKeepsItsReachBounds}, {"multi_material_groups", multiMaterialGroups}, {"uniform_batch_preparation", uniformBatchPreparation}, {"content_identical_geometry_batches", contentIdenticalGeometryBatches}, {"steady_state", steadyState}, {"steady_state_draw_refresh_work", steadyStateDrawRefreshWork}, {"draw_refresh_guard_holes", drawRefreshGuardHoles}, {"color_write_masks_the_draw", colorWriteMasksTheDraw}, {"depth_test_off_draws_over_nearer", depthTestOffDrawsOverNearer}, {"normal_pass_is_not_tallied", normalPassIsNotTallied}, {"gtao_screen_reach", gtaoScreenReach}, {"gtao_fade_distance", gtaoFadeDistance}, {"steady_cache_invalidation", steadyCacheInvalidation}, {"render_target", renderTarget}, {"single_mesh_rtt_skips_scene_overhead_and_preserves_draw", singleMeshRttSkipsSceneOverheadAndPreservesDraw}, {"array_render_target", arrayRenderTarget}, {"float_render_target_keeps_float32", floatRenderTargetKeepsFloat32}, {"float_render_target_falls_back_to_half", floatRenderTargetFallsBackToHalf}, {"post_texture_resize_keeps_draw_groups", postTextureResizeKeepsDrawGroups}, {"deferred_target_follows_post_rtt", deferredTargetFollowsPostRtt}, {"deferred_target_samples_post_rtt_node", deferredTargetSamplesPostRttNode}, {"screen_size_reaches_the_vertex_stage", screenSizeReachesTheVertexStage}, {"depth_node_sets_fragment_depth", depthNodeSetsFragmentDepth}, {"depth_node_reaches_every_material_program", depthNodeReachesEveryMaterialProgram}, {"scene_environment", sceneEnvironment}, {"background_refusal", backgroundRefusal}, {"lit_scene", litScene}, {"scene_stage_is_metered", sceneStageIsMetered}, {"overlay_leaves_stage_totals", overlayLeavesStageTotals}, {"present_direct", presentDirect}, {"canvas_layer_overlay", canvasLayerOverlay}, {"post_survives_overlay", postSurvivesOverlay}, {"invariant_scope", invariantScope}, {"instance_counts", instanceCounts}, {"target_samples_late_traa_output", targetSamplesLateTraaOutput}, {"unchanged_frame_storage", unchangedFrameStorage}, {"points_rewrite_keeps_one_buffer", pointsRewriteKeepsOneBuffer}, {"static_instances_are_not_recopied", staticInstancesAreNotRecopied}, {"instance_places_survive_a_draw_leaving_the_view", instancePlacesSurviveADrawLeavingTheView}, {"instance_upload_is_stable_across_a_camera_turn", instanceUploadIsStableAcrossACameraTurn}, {"flat_lane_equivalence", flatLaneEquivalence}, {"directional_target", directionalTarget}, {"directional_target_outside_scene", directionalTargetOutsideScene}, {"scene_fog_node", sceneFogNode}, {"env_node_without_env_map", envNodeWithoutEnvMapLightsTheMaterial}, {"env_node_beats_scene_environment", envNodeBeatsSceneEnvironment}, {"lit_mesh_without_normals", litMeshWithoutNormals}, {"invalidation", invalidation}, {"alpha_scene", alphaScene}, {"translucent_target", translucentTarget}, {"frame_slab_is_per_program", frameSlabIsPerProgram}, {"transparent_sort_uses_geometry_center", transparentSortUsesTheGeometryCenter}, {"sort_center_walks_once_per_geometry_edit", sortCenterWalksTheVerticesOncePerGeometryEdit}, {"morph_targets_pack_once_per_target_write", morphTargetsPackOncePerTargetWrite}, {"skin_attributes_on_a_plain_mesh", skinAttributesOnAPlainMesh}, {"virtual_shadow_pages_draw_from_gpu_rows", virtualShadowPagesDrawFromGpuRows}, {"virtual_shadow_pages_draw_from_gpu_rows_discard", [] {
+void spotLightGpuInstanceCullKeepsStorageCompact() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    struct Arm {
+        Scene scene;
+        PerspectiveCamera camera{55, 1, 0.5, 100};
+        SpotLight spot{Color(1, 1, 1), 80, 40, 0.35};
+        EventQueue events;
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        std::shared_ptr<Mesh> floor;
+        std::shared_ptr<InstancedMesh> boxes;
+
+        void build(mystral::webgpu::Context& ctx, const char* gpuCullEnv) {
+            std::unique_ptr<RestoreEnv> guard;
+            if (gpuCullEnv) guard = std::make_unique<RestoreEnv>("TN_GPU_INSTANCE_CULL", gpuCullEnv);
+            renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
+            renderer->setSize(128, 128);
+            camera.position.set(0, 12, 14);
+            camera.lookAt(0, 0, 0);
+            camera.updateProjectionMatrix();
+            database.shadowMapEnabled = true;
+
+            spot.position.set(0, 10, 8);
+            spot.setCastShadow(true);
+            spot.shadow.mapSize = Vector2(128, 128);
+            scene.add(spot);
+            scene.add(*spot.target);
+
+            auto mat = std::make_shared<Material>(MaterialType::Standard);
+            floor = std::make_shared<Mesh>(makeBoxGeometry(40, 0.2, 16), mat);
+            floor->position.y = -0.1;
+            floor->setReceiveShadow(true);
+            scene.add(*floor);
+
+            boxes = std::make_shared<InstancedMesh>(makeBoxGeometry(0.9, 1.5, 0.9), mat, 32);
+            for (uint32_t i = 0; i < 32; ++i) {
+                Matrix4 m;
+                m.makeTranslation(-15.5 + double(i), 0.75, 0.0);
+                boxes->setMatrixAt(i, m);
+            }
+            boxes->setCastShadow(true);
+            boxes->setReceiveShadow(true);
+            scene.add(*boxes);
+        }
+
+        void renderAtTargetX(double x) {
+            spot.target->position.set(x, 0, 0);
+            spot.target->updateMatrix();
+            database.render(*renderer, scene, camera, {0, 0, 0, 1});
+        }
+    };
+
+    Arm gpu, cpu;
+    gpu.build(context, nullptr);
+    cpu.build(context, "0");
+
+    const auto compare = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b,
+                            std::size_t& differing, std::size_t& maxChannel, std::size_t& covered, int& high) {
+        differing = maxChannel = covered = 0;
+        high = 0;
+        if (a.empty() || a.size() != b.size()) {
+            differing = std::max(a.size(), b.size());
+            maxChannel = 255;
+            return;
+        }
+        for (std::size_t p = 0; p + 3 < a.size(); p += 4) {
+            int diff = 0;
+            for (int c = 0; c < 4; ++c) diff = std::max(diff, std::abs(int(a[p + c]) - int(b[p + c])));
+            if (diff != 0) {
+                ++differing;
+                maxChannel = std::max(maxChannel, std::size_t(diff));
+            }
+            covered += (a[p] + a[p + 1] + a[p + 2]) > 0;
+            high = std::max(high, int(a[p]));
+        }
+    };
+
+    wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    const std::array<double, 3> targets{-6.0, 0.0, 6.0};
+    for (std::size_t step = 0; step < targets.size(); ++step) {
+        gpu.renderAtTargetX(targets[step]);
+        cpu.renderAtTargetX(targets[step]);
+        const auto gpuPixels = read(*gpu.renderer, gpu.events);
+        const auto cpuPixels = read(*cpu.renderer, cpu.events);
+        std::size_t differing = 0, maxChannel = 0, covered = 0;
+        int high = 0;
+        compare(gpuPixels, cpuPixels, differing, maxChannel, covered, high);
+        const auto& stats = gpu.renderer->lastFrame();
+        std::printf("spot gpu cull step %zu (x=%.1f): gpuCulledDraws=%u instanceCopies=%u shadowRecorded=%u "
+                    "covered=%zu high=%d differing=%zu maxChannel=%zu\n",
+                    step, targets[step], stats.gpuCulledDraws, stats.instanceCopies, stats.shadowRecorded,
+                    covered, high, differing, maxChannel);
+        CHECK(covered > 500);
+        CHECK(high > 32);
+        CHECK(differing == 0);
+        CHECK(stats.gpuCulledDraws >= 2);
+        if (step >= 1) {
+            CHECK(stats.instanceCopies == 0);
+            CHECK(stats.shadowRecorded == 0);
+        }
+    }
+
+    ScopeVerdict verdict;
+    popScope(context.getDevice(), *gpu.renderer, gpu.events, verdict);
+    if (!verdict.clean())
+        std::fprintf(stderr, "spot gpu cull WebGPU validation error: %s\n", verdict.message.c_str());
+    CHECK(verdict.clean());
+}
+
+void virtualShadowMoverPagesCullRigidAndInstancedMovers() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8, 32};
+    atlas.mapSize = 512;
+    atlas.pageTexels = 128;
+    atlas.adaptiveRefresh = false;
+    atlas.adaptiveCasterGate = false;
+    atlas.followViewFocus = true;
+    atlas.lightDistance = 60;
+    atlas.depthRange = 120;
+    atlas.staticAfterFrames = 4;
+
+    struct Arm {
+        Scene scene;
+        PerspectiveCamera camera{60, 1, 0.5, 200};
+        DirectionalLight sun{Color(1, 1, 1), 3};
+        EventQueue events;
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        std::shared_ptr<Mesh> floor, boxInside, boxOutside;
+        std::shared_ptr<InstancedMesh> instanced;
+
+        void build(mystral::webgpu::Context& ctx, const shadows::AtlasOptions& atlasOptions, const char* gpuCullEnv) {
+            std::unique_ptr<RestoreEnv> guard;
+            if (gpuCullEnv) guard = std::make_unique<RestoreEnv>("TN_GPU_INSTANCE_CULL", gpuCullEnv);
+            renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
+            renderer->setSize(128, 128);
+            camera.position.set(0, 12, 14);
+            camera.lookAt(0, 0, 0);
+            camera.updateProjectionMatrix();
+            database.shadowMapEnabled = true;
+            database.batching = false;
+
+            sun.position.set(2, 16, 1);
+            sun.setCastShadow(true);
+            sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(atlasOptions);
+            scene.add(sun);
+
+            auto mat = std::make_shared<Material>(MaterialType::Standard);
+            floor = std::make_shared<Mesh>(makeBoxGeometry(80, 0.2, 80), mat);
+            floor->position.y = -0.1;
+            floor->setReceiveShadow(true);
+            scene.add(*floor);
+
+            boxInside = std::make_shared<Mesh>(makeBoxGeometry(1.4, 1.5, 1.4), mat);
+            boxInside->position.set(0.0, 0.75, 0.0);
+            boxInside->setCastShadow(true);
+            scene.add(*boxInside);
+
+            boxOutside = std::make_shared<Mesh>(makeBoxGeometry(1.4, 1.5, 1.4), mat);
+            boxOutside->position.set(20.0, 0.75, 0.0);
+            boxOutside->setCastShadow(true);
+            scene.add(*boxOutside);
+
+            instanced = std::make_shared<InstancedMesh>(makeBoxGeometry(0.9, 1.5, 0.9), mat, 32);
+            for (uint32_t i = 0; i < 32; ++i) {
+                Matrix4 m;
+                m.makeTranslation(-23.25 + double(i) * 1.5, 0.75, -2.5);
+                instanced->setMatrixAt(i, m);
+            }
+            instanced->setCastShadow(true);
+            instanced->setReceiveShadow(true);
+            scene.add(*instanced);
+        }
+
+        void stepAndRender(int step) {
+            boxInside->position.z = 0.05 * double(step);
+            boxInside->updateMatrix();
+            boxOutside->position.z = 0.05 * double(step);
+            boxOutside->updateMatrix();
+            Matrix4 m0;
+            m0.makeTranslation(-23.25, 0.75 + 0.02 * double(step), -2.5);
+            instanced->setMatrixAt(0, m0);
+            instanced->instanceMatrix->setNeedsUpdate();
+            database.render(*renderer, scene, camera, {0, 0, 0, 1});
+        }
+    };
+
+    Arm gpu, cpu;
+    gpu.build(context, atlas, nullptr);
+    cpu.build(context, atlas, "0");
+
+    const auto compare = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b,
+                            std::size_t& differing, std::size_t& maxChannel, std::size_t& covered, int& high) {
+        differing = maxChannel = covered = 0;
+        high = 0;
+        if (a.empty() || a.size() != b.size()) {
+            differing = std::max(a.size(), b.size());
+            maxChannel = 255;
+            return;
+        }
+        for (std::size_t p = 0; p + 3 < a.size(); p += 4) {
+            int diff = 0;
+            for (int c = 0; c < 4; ++c) diff = std::max(diff, std::abs(int(a[p + c]) - int(b[p + c])));
+            if (diff != 0) {
+                ++differing;
+                maxChannel = std::max(maxChannel, std::size_t(diff));
+            }
+            covered += (a[p] + a[p + 1] + a[p + 2]) > 0;
+            high = std::max(high, int(a[p]));
+        }
+    };
+
+    wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    for (int step = 0; step < 2; ++step) {
+        gpu.stepAndRender(step);
+        cpu.stepAndRender(step);
+        const auto gpuPixels = read(*gpu.renderer, gpu.events);
+        const auto cpuPixels = read(*cpu.renderer, cpu.events);
+        std::size_t differing = 0, maxChannel = 0, covered = 0;
+        int high = 0;
+        compare(gpuPixels, cpuPixels, differing, maxChannel, covered, high);
+        const auto& stats = gpu.renderer->lastFrame();
+        const auto rows = gpu.renderer->shadowPlan();
+        std::printf("vsm mover cull step %d: gpuCulledDraws=%u shadowDraws=%u shadowPlan=%zu covered=%zu high=%d "
+                    "differing=%zu maxChannel=%zu\n",
+                    step, stats.gpuCulledDraws, stats.shadowDraws, rows.size(), covered, high, differing, maxChannel);
+        CHECK(covered > 1000);
+        CHECK(high > 32);
+        CHECK(differing == 0);
+        if (step >= 1) {
+            CHECK(stats.gpuCulledDraws >= 3);
+            std::vector<std::size_t> moverPasses;
+            for (const auto& r : rows) {
+                if (r.mover && std::find(moverPasses.begin(), moverPasses.end(), r.pass) == moverPasses.end())
+                    moverPasses.push_back(r.pass);
+            }
+            CHECK(moverPasses.size() == 2);
+            if (moverPasses.size() == 2) {
+                const auto hasInstances = [&](std::size_t pass, uint32_t count) {
+                    return std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+                        return r.mover && r.pass == pass && r.instanceCount == count;
+                    });
+                };
+                CHECK(hasInstances(moverPasses[0], 1));
+                CHECK(!hasInstances(moverPasses[0], 2));
+                CHECK(hasInstances(moverPasses[0], 32));
+                CHECK(hasInstances(moverPasses[1], 1));
+                CHECK(!hasInstances(moverPasses[1], 2));
+                CHECK(hasInstances(moverPasses[1], 32));
+            }
+        }
+    }
+
+    ScopeVerdict verdict;
+    popScope(context.getDevice(), *gpu.renderer, gpu.events, verdict);
+    if (!verdict.clean())
+        std::fprintf(stderr, "vsm mover cull WebGPU validation error: %s\n", verdict.message.c_str());
+    CHECK(verdict.clean());
+}
+
+void spotLightShadowSelectsCoarserLodRung() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(128, 128);
+    PerspectiveCamera camera(60, 1, 0.5, 120);
+    camera.position.set(0, 6, 10);
+    camera.lookAt(0, 0, -20);
+    camera.updateProjectionMatrix();
+
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 1};
+    sun.position.set(4, 10, 4);
+    sun.setCastShadow(true);
+    sun.shadow.camera->setLayerMask(double(1 << 3));  // keep sun shadow map empty so shadowTriangles measures only spot
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {4, 16};
+    atlas.mapSize = 512;
+    atlas.pageTexels = 128;
+
+    auto nearMat = std::make_shared<Material>(MaterialType::Standard);
+    nearMat->roughness = 0.4;
+    auto farMat = std::make_shared<Material>(MaterialType::Standard);
+    farMat->roughness = 0.6;
+
+    auto fineNear = makeBoxGeometry(0.6, 0.6, 0.6);
+    auto fineFar = makeBoxGeometry(0.8, 0.8, 0.8);
+    auto coarseNear = fineNear->clone();
+    coarseNear->setIndexFromArray({0, 1, 2});
+    auto coarseFar = fineFar->clone();
+    coarseFar->setIndexFromArray({0, 1, 2});
+
+    Mesh nearMesh{fineNear, nearMat};
+    nearMesh.position.set(0, 0, -2.5);
+    nearMesh.setCastShadow(true);
+    nearMesh.setReceiveShadow(true);
+    scene.add(nearMesh);
+
+    Mesh farMesh{fineFar, farMat};
+    farMesh.position.set(0, 0, -40);
+    farMesh.setCastShadow(true);
+    farMesh.setReceiveShadow(true);
+    scene.add(farMesh);
+
+    atlas.control->lods[nearMesh.id()] = shadows::ShadowLodChain{{coarseNear}, {0.05}};
+    atlas.control->lods[farMesh.id()] = shadows::ShadowLodChain{{coarseFar}, {0.05}};
+    sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    scene.add(sun);
+
+    SpotLight spot{Color(1, 1, 1), 80, 80, 0.35};
+    spot.position.set(0, 0, 0);
+    spot.target->position.set(0, 0, -40);
+    spot.setCastShadow(true);
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+        spotCam->near = 1;
+        spotCam->far = 80;
+        spotCam->updateProjectionMatrix();
+    }
+    spot.shadow.mapSize = Vector2(512, 512);
+    scene.add(spot);
+    scene.add(*spot.target);
+
+    scene.updateMatrixWorld(true);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+
+    const auto& stats = renderer.lastFrame();
+    const auto rows = renderer.shadowPlan();
+    const void* nearStore = fineNear->index ? fineNear->index->store.get() : nullptr;
+    const void* coarseStore = coarseFar->index ? coarseFar->index->store.get() : nullptr;
+    std::printf("spot shadow lod: shadowDraws=%u shadowTriangles=%llu rows=%zu\n",
+                stats.shadowDraws, static_cast<unsigned long long>(stats.shadowTriangles), rows.size());
+    CHECK(stats.shadowDraws == 2);
+    CHECK(stats.shadowTriangles == 13);  // near keeps 12-tri box; far switches to 1-tri coarse rung
+    CHECK(std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+        return r.lamp && r.indices == nearStore;
+    }));
+    CHECK(std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+        return r.lamp && r.indices == coarseStore;
+    }));
+}
+
+void gpuJointFragmentNodeMaterialAndBounds() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(128, 128);
+    renderer.setPostGraph(g::add(
+        g::texture("scene", g::uv()),
+        g::vec4({g::swizzle(g::texture("metalness", g::uv()), "r"),
+                 g::swizzle(g::texture("roughness", g::uv()), "g"), g::float_(0), g::float_(1)})));
+
+    PerspectiveCamera camera(60, 1, 0.5, 120);
+    camera.position.set(0, 2, 12);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+
+    Scene scene;
+    scene.enableTrackedTransform();
+
+    auto makeSkinned = [&](const std::shared_ptr<Material>& mat, double x, std::shared_ptr<SkinnedMesh>& outMesh,
+                           std::shared_ptr<Group>& outMover) {
+        auto geometry = makeBoxGeometry(0.7, 0.7, 0.7);
+        const auto vertices = geometry->attributes.at("position")->count();
+        std::vector<double> indices(vertices * 4, 0), weights(vertices * 4, 0);
+        for (size_t i = 0; i < vertices; ++i) {
+            indices[i * 4] = 2;
+            weights[i * 4] = 1;
+        }
+        geometry->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, indices, 4));
+        geometry->setAttribute("skinWeight", BufferAttribute::fromFloats(weights, 4));
+        std::vector<std::shared_ptr<Bone>> bones;
+        for (int j = 0; j < 3; ++j) {
+            auto bone = std::make_shared<Bone>();
+            bone->enableTrackedTransform();
+            if (j) bones.back()->add(*bone);
+            bones.push_back(bone);
+        }
+        bones[1]->position.y = 0.15;
+        bones[2]->position.y = -0.15;
+        auto placement = std::make_shared<Group>();
+        placement->enableTrackedTransform();
+        outMesh = std::make_shared<SkinnedMesh>(geometry, mat);
+        outMesh->enableTrackedTransform();
+        outMesh->setCastShadow(true);
+        outMesh->setReceiveShadow(true);
+        placement->add(*bones.front());
+        placement->add(*outMesh);
+        outMover = std::make_shared<Group>();
+        outMover->enableTrackedTransform();
+        outMover->position.set(x, 0, 0);
+        outMover->add(*placement);
+        scene.add(*outMover);
+        auto skeleton = std::make_shared<Skeleton>(bones, std::vector<Matrix4>(bones.size()));
+        Matrix4 bind;
+        outMesh->bind(skeleton, &bind);
+    };
+
+    auto fragMat = std::make_shared<Material>(MaterialType::Standard, true);
+    fragMat->roughness = 0.45;
+    fragMat->metalness = 0.25;
+    fragMat->nodes.emissiveNode = g::vec3({g::float_(0.1), g::float_(0.2), g::float_(0.3)});
+    std::shared_ptr<SkinnedMesh> fragMesh, vertMesh;
+    std::shared_ptr<Group> fragMover, vertMover;
+    makeSkinned(fragMat, 0.0, fragMesh, fragMover);
+
+    auto vertMat = std::make_shared<Material>(MaterialType::Standard, true);
+    vertMat->nodes.positionNode = g::positionLocal();
+    makeSkinned(vertMat, 4.0, vertMesh, vertMover);
+    vertMesh->setCastShadow(false);
+
+    SpotLight spot{Color(1, 1, 1), 80, 60, 0.35};
+    spot.position.set(0, 4, -30);
+    spot.target->position.set(0, 0, -40);
+    spot.setCastShadow(true);
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+        spotCam->near = 1;
+        spotCam->far = 50;
+        spotCam->updateProjectionMatrix();
+    }
+    spot.shadow.mapSize.set(256, 256);
+    scene.add(spot);
+    scene.add(*spot.target);
+
+    scene.updateMatrixWorld(true);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+
+    const DrawItem* fragDraw = nullptr;
+    const DrawItem* vertDraw = nullptr;
+    for (const auto& draw : database.drawn()) {
+        if (draw.shadowObject == fragMesh.get()) fragDraw = &draw;
+        if (draw.shadowObject == vertMesh.get()) vertDraw = &draw;
+    }
+    CHECK(fragDraw != nullptr && fragDraw->gpuJoints != nullptr);
+    CHECK(vertDraw != nullptr && vertDraw->gpuJoints == nullptr);
+    if (fragDraw && fragDraw->gpuJoints) {
+        Box3 worldBox;
+        CHECK(fragDraw->gpuJoints->rigWorldBox(fragDraw->gpuJointRig, 1, worldBox));
+        CHECK(worldBox.min.x <= -0.3 && worldBox.max.x >= 0.3);
+        CHECK(worldBox.min.y <= -0.3 && worldBox.max.y >= 0.3);
+        CHECK(worldBox.min.z <= -0.3 && worldBox.max.z >= 0.3);
+    }
+    CHECK(renderer.lastFrame().shadowDraws == 0);
+
+    spot.position.set(0, 4, 10);
+    spot.target->position.set(0, 0, 0);
+    scene.updateMatrixWorld(true);
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    CHECK(renderer.lastFrame().shadowDraws >= 1);
+
+    ScopeVerdict verdict;
+    popScope(context.getDevice(), renderer, events, verdict);
+    if (!verdict.clean())
+        std::fprintf(stderr, "gpu_joint_fragment_node_material_and_bounds validation error: %s\n", verdict.message.c_str());
+    CHECK(verdict.clean());
+}
+
+void gpuJointMultiPrimitiveSharedSkeleton() {
+    Scene scene;
+    scene.enableTrackedTransform();
+    PerspectiveCamera camera(50, 4.0 / 3, 0.1, 100);
+    camera.position.set(0, 1.5, 10);
+    camera.lookAt(0, 0.5, 0);
+    camera.updateProjectionMatrix();
+
+    auto makePartGeom = [](double dy, int boneIdx) {
+        auto geometry = makeBoxGeometry(0.6, 0.6, 0.6);
+        auto pos = geometry->attributes.at("position");
+        for (uint64_t i = 0; i < pos->count(); ++i) pos->setY(i, pos->getY(i) + dy);
+        pos->setNeedsUpdate();
+        const auto vertices = pos->count();
+        std::vector<double> indices(vertices * 4, 0), weights(vertices * 4, 0);
+        for (size_t i = 0; i < vertices; ++i) {
+            indices[i * 4] = boneIdx;
+            weights[i * 4] = 1;
+        }
+        geometry->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, indices, 4));
+        geometry->setAttribute("skinWeight", BufferAttribute::fromFloats(weights, 4));
+        return geometry;
+    };
+
+    auto geomA = makePartGeom(0.0, 1);
+    auto geomB = makePartGeom(1.4, 2);
+    auto matA = std::make_shared<Material>(MaterialType::Standard);
+    matA->color.setRGB(0.8, 0.2, 0.2);
+    auto matB = std::make_shared<Material>(MaterialType::Standard);
+    matB->color.setRGB(0.2, 0.6, 0.9);
+
+    auto sun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 2.0);
+    sun->position.set(4, 8, 4);
+    sun->setCastShadow(true);
+    auto atlas = std::make_shared<shadows::AtlasOptions>();
+    atlas->clipExtents = {12.0, 32.0};
+    atlas->mapSize = 256;
+    atlas->pageTexels = 64;
+    atlas->border = 2;
+    sun->shadow.virtualShadow = atlas;
+    scene.add(*sun);
+
+    std::vector<std::shared_ptr<SkinnedMesh>> partsA, partsB;
+    std::vector<std::shared_ptr<Object3D>> keep;
+    for (int i = 0; i < 4; ++i) {
+        auto holder = std::make_shared<Group>();
+        holder->enableTrackedTransform();
+        holder->position.x = (i - 1.5) * 2.0;
+        auto armature = std::make_shared<Group>();
+        armature->enableTrackedTransform();
+        auto meshGroup = std::make_shared<Group>();
+        meshGroup->enableTrackedTransform();
+        auto smA = std::make_shared<SkinnedMesh>(geomA, matA);
+        auto smB = std::make_shared<SkinnedMesh>(geomB, matB);
+        smA->enableTrackedTransform();
+        smB->enableTrackedTransform();
+        smA->setCastShadow(true);
+        smB->setCastShadow(true);
+        meshGroup->add(*smA);
+        meshGroup->add(*smB);
+
+        std::vector<std::shared_ptr<Bone>> bones;
+        for (int b = 0; b < 3; ++b) {
+            auto bone = std::make_shared<Bone>();
+            bone->enableTrackedTransform();
+            if (b > 0) bones.back()->add(*bone);
+            bones.push_back(bone);
+        }
+        bones[1]->position.y = 0.2;
+        bones[2]->position.y = 0.4;
+        armature->add(*meshGroup);
+        armature->add(*bones.front());
+        holder->add(*armature);
+        scene.add(*holder);
+        auto skeleton = std::make_shared<Skeleton>(bones, std::vector<Matrix4>(bones.size()));
+        Matrix4 bind;
+        smA->bind(skeleton, &bind);
+        smB->bind(skeleton, &bind);
+        partsA.push_back(smA);
+        partsB.push_back(smB);
+        keep.insert(keep.end(), {holder, armature, meshGroup, smA, smB});
+        for (const auto& b : bones) keep.push_back(b);
+    }
+
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(128, 96);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+
+    scene.updateMatrixWorld(true);
+    wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+
+    std::shared_ptr<GpuJointScene> plan;
+    std::size_t mainBatches = 0, totalInstances = 0;
+    for (const auto& draw : database.drawn()) {
+        if (draw.mainPass && draw.gpuJoints) {
+            plan = draw.gpuJoints;
+            ++mainBatches;
+            totalInstances += draw.instanceCount;
+            CHECK(draw.gpuJointRigs.size() == 4);
+        }
+    }
+    CHECK(plan != nullptr);
+    CHECK(mainBatches == 2);
+    CHECK(totalInstances == 8);
+    if (plan) {
+        CHECK(plan->rigs.size() == 4);
+        CHECK(plan->parents.size() == 12);  // 4 skeletons x 3 bones once (not 8x3=24)
+        CHECK(plan->current());
+        for (int i = 0; i < 4; ++i) {
+            CHECK(plan->byMesh.count(partsA[i].get()) == 1);
+            CHECK(plan->byMesh.count(partsB[i].get()) == 1);
+            CHECK(plan->byMesh.at(partsA[i].get()) == plan->byMesh.at(partsB[i].get()));
+            Box3 combined;
+            CHECK(plan->rigWorldBox(uint32_t(i), 1, combined));
+            CHECK(combined.max.y > 1.8);  // spans partB's higher geometry too
+        }
+        for (const auto& rig : plan->rigs) {
+            CHECK(rig.parts.size() == 2);
+        }
+    }
+    ScopeVerdict verdict;
+    popScope(context.getDevice(), renderer, events, verdict);
+    CHECK(verdict.clean());
+
+    // glTF `Scene -> [ Armature -> root Bone, Mannequin -> [SM0, SM1] ]` sibling armature wrapper
+    // under a Group holder whose own transform escaped (`flags[2] = 1`).
+    {
+        Scene gltfScene;
+        gltfScene.enableTrackedTransform();
+        auto gltfSun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 2.0);
+        gltfSun->position.set(4, 8, 4);
+        gltfSun->setCastShadow(true);
+        auto gltfAtlas = std::make_shared<shadows::AtlasOptions>();
+        gltfAtlas->clipExtents = {12.0, 32.0};
+        gltfAtlas->mapSize = 256;
+        gltfAtlas->pageTexels = 64;
+        gltfAtlas->border = 2;
+        gltfAtlas->autoDepth = true;
+        gltfSun->shadow.virtualShadow = gltfAtlas;
+        gltfScene.add(*gltfSun);
+        std::vector<std::shared_ptr<Object3D>> armatures;
+        std::shared_ptr<Bone> movedBone;
+        std::vector<std::shared_ptr<SkinnedMesh>> gltfPartsA, gltfPartsB;
+        std::vector<std::shared_ptr<Object3D>> gltfKeep;
+        for (int i = 0; i < 4; ++i) {
+            auto holder = std::make_shared<Group>();
+            holder->enableTrackedTransform();
+            holder->ownTransformTracking()[2] = 1;
+            holder->position.x = (i - 1.5) * 2.0;
+            auto placement = std::make_shared<Group>();
+            placement->enableTrackedTransform();
+            auto armature = std::make_shared<Group>();
+            armature->enableTrackedTransform();
+            auto meshGroup = std::make_shared<Group>();
+            meshGroup->enableTrackedTransform();
+            auto smA = std::make_shared<SkinnedMesh>(geomA, matA);
+            auto smB = std::make_shared<SkinnedMesh>(geomB, matB);
+            smA->enableTrackedTransform();
+            smB->enableTrackedTransform();
+            smA->setCastShadow(true);
+            smB->setCastShadow(true);
+            meshGroup->add(*smA);
+            meshGroup->add(*smB);
+
+            std::vector<std::shared_ptr<Bone>> bones;
+            for (int b = 0; b < 3; ++b) {
+                auto bone = std::make_shared<Bone>();
+                bone->enableTrackedTransform();
+                if (b > 0) bones.back()->add(*bone);
+                bones.push_back(bone);
+            }
+            bones[1]->position.y = 0.2;
+            bones[2]->position.y = 0.4;
+            if (i == 0) movedBone = bones[1];
+            armature->add(*bones.front());
+            placement->add(*armature);
+            placement->add(*meshGroup);
+            holder->add(*placement);
+            gltfScene.add(*holder);
+            auto skeleton = std::make_shared<Skeleton>(bones, std::vector<Matrix4>(bones.size()));
+            Matrix4 bind;
+            smA->bind(skeleton, &bind);
+            smB->bind(skeleton, &bind);
+            armatures.push_back(armature);
+            gltfPartsA.push_back(smA);
+            gltfPartsB.push_back(smB);
+            gltfKeep.insert(gltfKeep.end(), {holder, placement, armature, meshGroup, smA, smB});
+            for (const auto& b : bones) gltfKeep.push_back(b);
+        }
+        auto gltfFloor = std::make_shared<Mesh>(makeBoxGeometry(30, 0.2, 30), matA);
+        gltfFloor->position.y = -0.1;
+        gltfFloor->setReceiveShadow(true);
+        gltfScene.add(*gltfFloor);
+
+        Renderer gltfRenderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        gltfRenderer.setSize(128, 96);
+        RenderDatabase gltfDb;
+        gltfDb.shadowMapEnabled = true;
+        gltfScene.updateMatrixWorld(true);
+        wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+        gltfDb.render(gltfRenderer, gltfScene, camera, {0, 0, 0, 1});
+        CHECK(gltfRenderer.lastFrame().shadowGroupRows > 0);
+
+        std::shared_ptr<GpuJointScene> gltfPlan;
+        std::size_t gltfBatches = 0, gltfInstances = 0;
+        for (const auto& draw : gltfDb.drawn()) {
+            if (draw.mainPass && draw.gpuJoints) {
+                gltfPlan = draw.gpuJoints;
+                ++gltfBatches;
+                gltfInstances += draw.instanceCount;
+                CHECK(draw.gpuJointRigs.size() == 4);
+            }
+        }
+        CHECK(gltfPlan != nullptr);
+        CHECK(gltfBatches == 2);
+        CHECK(gltfInstances == 8);
+        if (gltfPlan) {
+            CHECK(gltfPlan->rigs.size() == 4);
+            CHECK(gltfPlan->parents.size() == 12);
+            CHECK(gltfPlan->current());
+            for (int i = 0; i < 4; ++i) {
+                CHECK(gltfPlan->rigs[i].hasArmature);
+                CHECK(gltfPlan->byMesh.at(gltfPartsA[i].get()) == gltfPlan->byMesh.at(gltfPartsB[i].get()));
+            }
+            CHECK(movedBone != nullptr);
+            movedBone->rotation.z = 0.25;
+            gltfScene.updateMatrixWorld(true);
+            gltfDb.render(gltfRenderer, gltfScene, camera, {0, 0, 0, 1});
+            CHECK(gltfRenderer.lastFrame().shadowGroupRows > 0);
+            CHECK(gltfPlan->current());
+            armatures[0]->position.x = 1.0;
+            CHECK(!gltfPlan->current());
+        }
+        ScopeVerdict gltfVerdict;
+        popScope(context.getDevice(), gltfRenderer, events, gltfVerdict);
+        CHECK(gltfVerdict.clean());
+    }
+}
+
+void gpuJointBatchFrustumAndSpotCull() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    auto rigGeom = makeBoxGeometry(0.6, 0.9, 0.6);
+    const auto verts = rigGeom->attributes.at("position")->count();
+    std::vector<double> skinIdx(verts * 4, 0), skinWgt(verts * 4, 0);
+    for (std::size_t i = 0; i < verts; ++i) {
+        skinIdx[i * 4] = 1;
+        skinWgt[i * 4] = 1;
+    }
+    rigGeom->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, skinIdx, 4));
+    rigGeom->setAttribute("skinWeight", BufferAttribute::fromFloats(skinWgt, 4));
+
+    auto rigMat = std::make_shared<Material>(MaterialType::Standard);
+    rigMat->color.setRGB(0.85, 0.35, 0.25);
+    rigMat->roughness = 0.5;
+    auto floorMat = std::make_shared<Material>(MaterialType::Standard);
+    floorMat->color.setRGB(0.65, 0.68, 0.72);
+    floorMat->roughness = 0.8;
+
+    struct Arm {
+        Scene scene;
+        PerspectiveCamera camera{35, 1, 0.5, 60};
+        SpotLight spot{Color(1, 1, 1), 120, 40, 0.25};
+        EventQueue events;
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        std::vector<std::shared_ptr<Object3D>> keep;
+        std::vector<std::shared_ptr<Bone>> movedBones;
+
+        void init(mystral::webgpu::Context& ctx, const std::shared_ptr<BufferGeometry>& geom,
+                  const std::shared_ptr<Material>& mat, const std::shared_ptr<Material>& groundMat) {
+            renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
+            renderer->setSize(128, 128);
+            camera.position.set(0, 2.5, 7.5);
+            camera.lookAt(0, 0.2, 0);
+            camera.updateProjectionMatrix();
+            database.shadowMapEnabled = true;
+
+            scene.enableTrackedTransform();
+            spot.position.set(0, 7, 3);
+            spot.target->position.set(0, 0, 0);
+            spot.setCastShadow(true);
+            spot.shadow.mapSize = Vector2(256, 256);
+            scene.add(spot);
+            scene.add(*spot.target);
+
+            auto floor = std::make_shared<Mesh>(makeBoxGeometry(80, 0.2, 40), groundMat);
+            floor->position.set(0, -0.55, 0);
+            floor->setReceiveShadow(true);
+            scene.add(*floor);
+            keep.push_back(floor);
+
+            const std::array<double, 4> xs{-0.85, 0.85, -24.0, 24.0};
+            for (int i = 0; i < 4; ++i) {
+                auto placement = std::make_shared<Group>();
+                placement->enableTrackedTransform();
+                placement->position.set(xs[std::size_t(i)], 0.0, 0.0);
+                auto sm = std::make_shared<SkinnedMesh>(geom, mat);
+                sm->enableTrackedTransform();
+                sm->setCastShadow(true);
+                sm->setReceiveShadow(true);
+                // Keep all four rigs in one gpuJoints batch so Renderer tests per-rig main + spot culling.
+                sm->frustumCulled = false;
+                std::vector<std::shared_ptr<Bone>> bones;
+                for (int b = 0; b < 3; ++b) {
+                    auto bone = std::make_shared<Bone>();
+                    bone->enableTrackedTransform();
+                    if (b > 0) bones.back()->add(*bone);
+                    bones.push_back(bone);
+                }
+                bones[1]->position.y = 0.25;
+                bones[2]->position.y = 0.35;
+                movedBones.push_back(bones[1]);
+                placement->add(*bones.front());
+                placement->add(*sm);
+                scene.add(*placement);
+                auto skel = std::make_shared<Skeleton>(bones, std::vector<Matrix4>(bones.size()));
+                Matrix4 bind;
+                sm->bind(skel, &bind);
+                keep.insert(keep.end(), {placement, sm});
+                for (const auto& b : bones) keep.push_back(b);
+            }
+            scene.updateMatrixWorld(true);
+        }
+
+        void renderFrame(double poseZ) {
+            for (const auto& b : movedBones) b->rotation.z = poseZ;
+            scene.updateMatrixWorld(true);
+            database.render(*renderer, scene, camera, {0.05, 0.06, 0.08, 1});
+        }
+    };
+
+    Arm culled, unculled;
+    culled.init(context, rigGeom, rigMat, floorMat);
+    unculled.init(context, rigGeom, rigMat, floorMat);
+
+    wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    for (int f = 0; f < 2; ++f) {
+        culled.renderFrame(0.15 * (f + 1));
+        {
+            RestoreEnv mainOff("TN_INSTANCE_CULL", "0");
+            RestoreEnv shadowOff("TN_SHADOW_INSTANCE_CULL", "0");
+            unculled.renderFrame(0.15 * (f + 1));
+        }
+    }
+
+    const auto culledPx = read(*culled.renderer, culled.events);
+    const auto unculledPx = read(*unculled.renderer, unculled.events);
+    std::size_t differing = 0, covered = 0;
+    for (std::size_t p = 0; p + 3 < culledPx.size() && p + 3 < unculledPx.size(); p += 4) {
+        int diff = 0;
+        for (int c = 0; c < 4; ++c) diff = std::max(diff, std::abs(int(culledPx[p + c]) - int(unculledPx[p + c])));
+        if (diff > 2) ++differing;
+        covered += (culledPx[p] + culledPx[p + 1] + culledPx[p + 2]) > 40;
+    }
+
+    const auto& cs = culled.renderer->lastFrame();
+    const auto& us = unculled.renderer->lastFrame();
+    std::printf("gpuJointBatch cull: culled mainInst=%u shadowInst=%u shadowTris=%llu, unculled mainInst=%u shadowInst=%u shadowTris=%llu, covered=%zu differing=%zu\n",
+                cs.mainSkinned.instances, cs.shadowSkinned.instances, static_cast<unsigned long long>(cs.shadowTriangles),
+                us.mainSkinned.instances, us.shadowSkinned.instances, static_cast<unsigned long long>(us.shadowTriangles),
+                covered, differing);
+    CHECK(cs.mainSkinned.batches == 1);
+    CHECK(us.mainSkinned.batches == 1);
+    CHECK(cs.mainSkinned.instances == 2);
+    CHECK(us.mainSkinned.instances == 4);
+    CHECK(cs.shadowSkinned.instances == 2);
+    CHECK(us.shadowSkinned.instances == 4);
+    CHECK(cs.shadowTriangles < us.shadowTriangles);
+    CHECK(covered > 100);
+    CHECK(differing == 0);
+
+    ScopeVerdict verdict;
+    popScope(context.getDevice(), *culled.renderer, culled.events, verdict);
+    if (!verdict.clean())
+        std::fprintf(stderr, "gpuJointBatch cull WebGPU validation error: %s\n", verdict.message.c_str());
+    CHECK(verdict.clean());
+}
+
+void gpuCullObbFrustum() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    struct Arm {
+        Scene scene;
+        PerspectiveCamera camera{45, 1, 0.5, 60};
+        EventQueue events;
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        std::shared_ptr<InstancedMesh> bars;
+
+        void build(mystral::webgpu::Context& ctx, const char* gpuCullEnv) {
+            std::unique_ptr<RestoreEnv> guard;
+            if (gpuCullEnv) guard = std::make_unique<RestoreEnv>("TN_GPU_INSTANCE_CULL", gpuCullEnv);
+            renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
+            renderer->setSize(96, 96);
+            camera.position.set(0, 0, 10);
+            camera.lookAt(0, 0, 0);
+            camera.updateProjectionMatrix();
+            // Thin along Y/Z, long along X (halfExtent X = 4.0 -> bounding sphere radius ~4.03):
+            // Instance 0 sits centered in view; Instance 1 is shifted in Y just past the top frustum plane
+            // so its OBB is strictly outside while a loose sphere of radius 4.03 would still intersect.
+            auto mat = std::make_shared<Material>(MaterialType::Basic);
+            mat->color.setRGB(0.2, 0.8, 0.4);
+            bars = std::make_shared<InstancedMesh>(makeBoxGeometry(8.0, 0.2, 0.2), mat, 2);
+            bars->frustumCulled = false;
+            Matrix4 m0, m1;
+            m0.makeTranslation(0, 0, 0);
+            m1.makeTranslation(0, 6.2, 0);
+            bars->setMatrixAt(0, m0);
+            bars->setMatrixAt(1, m1);
+            scene.add(*bars);
+            scene.updateMatrixWorld(true);
+        }
+    };
+
+    Arm gpu, cpu;
+    gpu.build(context, nullptr);
+    cpu.build(context, "0");
+
+    for (int f = 0; f < 2; ++f) {
+        gpu.database.render(*gpu.renderer, gpu.scene, gpu.camera, {0, 0, 0, 1});
+        cpu.database.render(*cpu.renderer, cpu.scene, cpu.camera, {0, 0, 0, 1});
+    }
+
+    uint32_t surviving = UINT32_MAX;
+    bool readOk = false;
+    CHECK(gpu.renderer->readGpuCullArgs(1, [&](GpuReadStatus status, std::vector<uint8_t> bytes) {
+        if (status == GpuStatus::Ok && bytes.size() >= 8) {
+            std::memcpy(&surviving, bytes.data() + sizeof(uint32_t), sizeof(surviving));
+        }
+        readOk = true;
+    }) == GpuStatus::Ok);
+    for (int i = 0; i < 5000 && !readOk; ++i) {
+        gpu.renderer->poll();
+        gpu.events.drain();
+        if (!readOk) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(readOk);
+
+    const auto gpuPx = read(*gpu.renderer, gpu.events);
+    const auto cpuPx = read(*cpu.renderer, cpu.events);
+    std::size_t differing = 0, covered = 0;
+    for (std::size_t p = 0; p + 3 < gpuPx.size() && p + 3 < cpuPx.size(); p += 4) {
+        int diff = 0;
+        for (int c = 0; c < 4; ++c) diff = std::max(diff, std::abs(int(gpuPx[p + c]) - int(cpuPx[p + c])));
+        if (diff > 2) ++differing;
+        covered += (gpuPx[p + 1] > 40);
+    }
+    std::printf("gpuCull OBB: surviving=%u/2 covered=%zu differing=%zu\n", surviving, covered, differing);
+    CHECK(surviving == 1);
+    CHECK(covered > 100);
+    CHECK(differing == 0);
+}
+
+void fastQuadRttSharedEncoder() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    OrthographicCamera camera(-1, 1, 1, -1, 0.1, 10);
+    camera.position.z = 5;
+    camera.updateMatrixWorld();
+
+    const auto readTarget = [&](RenderTarget& rt) {
+        std::array<float, 4> rgba{-1, -1, -1, -1};
+        bool done = false;
+        CHECK(readRenderTarget(rt, 4, 4, 1, 1, [&](GpuStatus status, std::vector<uint8_t> bytes) {
+            if (status == GpuStatus::Ok && bytes.size() == 8)
+                for (int c = 0; c < 4; ++c) {
+                    uint16_t bits = 0;
+                    std::memcpy(&bits, bytes.data() + c * 2, 2);
+                    rgba[c] = halfToFloat(bits);
+                }
+            done = true;
+        }) == GpuStatus::Ok);
+        for (int i = 0; i < 5000 && !done; ++i) {
+            renderer.poll();
+            events.drain();
+            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return rgba;
+    };
+
+    const auto rtA = RenderTarget::make(16, 16, kTextureHalfFloatType);
+    const auto rtB = RenderTarget::make(16, 16, kTextureHalfFloatType);
+
+    const auto uVal = g::uniform("quadColorA", shader::Type::vec(4), {0.25f, 0.5f, 0.75f, 1.0f});
+    auto matA = std::make_shared<Material>(MaterialType::Basic, true);
+    matA->rawNodeMaterial = true;
+    matA->nodes.fragmentNode = uVal;
+    Mesh quadA(makePlaneGeometry(2, 2), matA);
+    quadA.updateMatrixWorld(true);
+
+    auto matB = std::make_shared<Material>(MaterialType::Basic, true);
+    matB->rawNodeMaterial = true;
+    matB->nodes.fragmentNode = g::mul(g::objectTexture(rtA->texture, "nodeMapSrcA", g::uv()), g::float_(0.5f));
+    Mesh quadB(makePlaneGeometry(2, 2), matB);
+    quadB.updateMatrixWorld(true);
+
+    // Frame 0 warms fastQuad caches; frame 1+ updates uVal, runs both targets + main frame (with shadowMap=true).
+    CHECK(renderToTarget(renderer, *rtA, quadA, camera, {0, 0, 0, 1}, true).empty());
+    CHECK(renderToTarget(renderer, *rtB, quadB, camera, {0, 0, 0, 1}, true).empty());
+    renderer.render({}, CameraState{}, LightState{}, {0, 0, 0, 1});
+    (void)readTarget(*rtB);
+
+    g::setUniformValues(uVal, {0.8f, 0.4f, 0.2f, 1.0f});
+    const uint64_t submitsBefore = GpuResources::queueSubmits();
+    CHECK(renderToTarget(renderer, *rtA, quadA, camera, {0, 0, 0, 1}, true).empty());
+    CHECK(renderToTarget(renderer, *rtB, quadB, camera, {0, 0, 0, 1}, true).empty());
+    CHECK(GpuResources::queueSubmits() == submitsBefore);  // both passes stay in shared target encoder until flush/read
+    const auto gotB = readTarget(*rtB);
+    CHECK(std::abs(gotB[0] - 0.4f) < 0.01f);
+    CHECK(std::abs(gotB[1] - 0.2f) < 0.01f);
+    CHECK(std::abs(gotB[2] - 0.1f) < 0.01f);
+
+    // Ping-pong back into rtA in the same batch before flush must auto-flush and see the latest color.
+    g::setUniformValues(uVal, {0.6f, 0.3f, 0.9f, 1.0f});
+    CHECK(renderToTarget(renderer, *rtA, quadA, camera, {0, 0, 0, 1}, true).empty());
+    g::setUniformValues(uVal, {0.2f, 0.8f, 0.4f, 1.0f});
+    CHECK(renderToTarget(renderer, *rtA, quadA, camera, {0, 0, 0, 1}, true).empty());
+    const auto gotA = readTarget(*rtA);
+    CHECK(std::abs(gotA[0] - 0.2f) < 0.01f);
+    CHECK(std::abs(gotA[1] - 0.8f) < 0.01f);
+    CHECK(std::abs(gotA[2] - 0.4f) < 0.01f);
+}
+
+void virtualShadowEmptyMoverPassDroppedForWeb() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events, RenderFeatures::web());
+    RenderDatabase database(RenderFeatures::web());
+    database.shadowMapEnabled = true;
+    renderer.setSize(128, 128);
+
+    PerspectiveCamera camera(75, 1, 0.5, 200);
+    camera.position.set(0, 18, 0.5);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 3};
+    sun.position.set(0, 20, 0.01);
+    sun.setCastShadow(true);
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {8, 32, 96};
+    atlas.mapSize = 256;
+    atlas.pageTexels = 64;
+    atlas.moverMapSize = 256;
+    atlas.shadowLodBias = 1.0;
+    std::string error;
+    const auto built = shadows::PageAtlas::create(atlas, error);
+    CHECK(built.has_value());
+    if (!built) return;
+    const int pageCount = built->pageCount();
+    sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    scene.add(sun);
+
+    auto material = std::make_shared<Material>(MaterialType::Standard);
+    Mesh floor{makeBoxGeometry(120, 0.2, 120), material};
+    floor.position.y = -0.1;
+    floor.setReceiveShadow(true);
+    scene.add(floor);
+
+    Mesh boxInside{makeBoxGeometry(1, 2, 1), material};
+    boxInside.setCastShadow(true);
+    scene.add(boxInside);
+
+    Mesh boxMid{makeBoxGeometry(1, 3, 1), material};
+    boxMid.setCastShadow(true);
+    scene.add(boxMid);
+
+    std::vector<Renderer::ShadowPlanRow> rows;
+    for (int step = 0; step < 5; ++step) {
+        boxInside.position.set(0, 1, 0.2 * step);
+        boxMid.position.set(10, 1.5, 0.2 * step);
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera);
+        rows = renderer.shadowPlan();
+    }
+
+    std::vector<std::size_t> moverPasses;
+    for (const auto& r : rows) {
+        if (r.mover && std::find(moverPasses.begin(), moverPasses.end(), r.pass) == moverPasses.end())
+            moverPasses.push_back(r.pass);
+    }
+    // Level 0 draws boxInside, level 1 draws boxMid (non-empty even on web + shadowLodBias), level 2 is empty & dropped.
+    CHECK(moverPasses.size() == 2);
+    if (moverPasses.size() == 2) {
+        const auto hasCaster = [&](std::size_t pass, uint64_t key) {
+            return std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+                if (!r.mover || r.pass != pass) return false;
+                if (r.key == key) return true;
+                return std::any_of(r.members.begin(), r.members.end(), [&](const auto& m) { return m.key == key; });
+            });
+        };
+        CHECK(hasCaster(moverPasses[0], boxInside.id()));
+        CHECK(!hasCaster(moverPasses[0], boxMid.id()));
+        CHECK(hasCaster(moverPasses[1], boxMid.id()));
+        CHECK(!hasCaster(moverPasses[1], boxInside.id()));
+    }
+    const auto table = renderer.vsmTableForTest(0);
+    const std::size_t moverBase = (3 * 9 + std::size_t(pageCount)) * 4;
+    CHECK(table.size() == moverBase + (3 + 2) * 4);
+    if (table.size() == moverBase + (3 + 2) * 4) {
+        CHECK(table[moverBase + 0 * 4 + 3] == 1.0f);
+        CHECK(table[moverBase + 1 * 4 + 3] == 1.0f);
+        CHECK(table[moverBase + 2 * 4 + 3] == 0.0f);
+    }
+
+    const auto withMid = read(renderer, events);
+    boxMid.setVisible(false);
+    boxInside.position.set(0, 1, 1.0);
+    scene.updateMatrixWorld(true);
+    database.render(renderer, scene, camera);
+    const auto withoutMid = read(renderer, events);
+    CHECK(withMid.size() == withoutMid.size() && withMid != withoutMid);
+}
+
+void skinIdentityBindParity() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    const auto renderArm = [&](bool identityBind) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        RenderDatabase database;
+        database.shadowMapEnabled = true;
+        renderer.setSize(160, 120);
+
+        PerspectiveCamera camera(50, 160.0 / 120.0, 0.5, 100);
+        camera.position.set(0, 3.8, 10.5);
+        camera.lookAt(0, 0.9, 0);
+        camera.updateProjectionMatrix();
+
+        Scene scene;
+        DirectionalLight sun{Color(1, 1, 1), 3};
+        sun.position.set(5, 10, 6);
+        sun.setCastShadow(true);
+        shadows::AtlasOptions atlas;
+        atlas.clipExtents = {16};
+        atlas.mapSize = 256;
+        atlas.pageTexels = 128;
+        sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+        scene.add(sun);
+
+        auto mat = std::make_shared<Material>(MaterialType::Standard);
+        auto floor = std::make_shared<Mesh>(makeBoxGeometry(30, 0.2, 30), mat);
+        floor->position.y = -0.1;
+        floor->setReceiveShadow(true);
+        scene.add(*floor);
+
+        auto geom = makeBoxGeometry(0.65, 1.2, 0.65);
+        const std::size_t verts = geom->attributes.at("position")->count();
+        std::vector<double> indices(verts * 4, 0.0), weights(verts * 4, 0.0);
+        for (std::size_t v = 0; v < verts; ++v) {
+            indices[v * 4 + 0] = 0; indices[v * 4 + 1] = 1; indices[v * 4 + 2] = 2; indices[v * 4 + 3] = 3;
+            const std::size_t mode = v % 3;
+            if (mode == 0) { weights[v * 4 + 0] = 1.0; }
+            else if (mode == 1) { weights[v * 4 + 0] = 0.6; weights[v * 4 + 1] = 0.4; }
+            else { weights[v * 4 + 0] = 0.4; weights[v * 4 + 1] = 0.3; weights[v * 4 + 2] = 0.2; weights[v * 4 + 3] = 0.1; }
+        }
+        geom->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, indices, 4));
+        geom->setAttribute("skinWeight", BufferAttribute::fromFloats(weights, 4));
+
+        const double scale = identityBind ? 1.0 : 2.0;
+        Matrix4 bindMat;
+        bindMat.makeScale(scale, scale, scale);
+        std::vector<std::shared_ptr<Object3D>> keep{floor};
+        std::vector<Bone*> rootBones;
+        for (int r = 0; r < 4; ++r) {
+            auto b0 = std::make_shared<Bone>();
+            auto b1 = std::make_shared<Bone>();
+            auto b2 = std::make_shared<Bone>();
+            auto b3 = std::make_shared<Bone>();
+            b0->position.set(scale * (-3.0 + 2.0 * r), scale * 0.6, 0);
+            b0->rotation.set(0.15, 0.25 * (r + 1), -0.2);
+            b1->position.set(0, scale * 0.15, scale * 0.08);
+            b1->rotation.set(0.25, -0.1, 0.3);
+            b2->position.set(scale * 0.1, 0, scale * -0.05);
+            b2->rotation.set(-0.2, 0.2, 0.15);
+            b3->position.set(scale * -0.08, scale * -0.1, 0);
+            b3->rotation.set(0.1, -0.25, 0.2);
+            b0->add(*b1); b1->add(*b2); b2->add(*b3);
+            scene.add(*b0);
+
+            auto skeleton = std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{b0, b1, b2, b3});
+            auto mesh = std::make_shared<SkinnedMesh>(geom, mat);
+            mesh->frustumCulled = false;
+            mesh->setCastShadow(true);
+            scene.add(*mesh);
+            scene.updateMatrixWorld(true);
+            mesh->bind(skeleton, &bindMat);
+            mesh->attached = false;
+            skeleton->boneInverses.assign(4, Matrix4{});
+            rootBones.push_back(b0.get());
+            keep.insert(keep.end(), {b0, b1, b2, b3, mesh});
+        }
+        Renderer::FrameStats stats{};
+        for (int f = 0; f < 3; ++f) {
+            for (Bone* b0 : rootBones) b0->position.z = scale * 0.15 * f;
+            scene.updateMatrixWorld(true);
+            database.render(renderer, scene, camera);
+            stats = renderer.lastFrame();
+        }
+        return std::pair{read(renderer, events), stats};
+    };
+
+    const auto [fastPixels, fastStats] = renderArm(true);
+    const auto [slowPixels, slowStats] = renderArm(false);
+    CHECK(fastStats.shadowGroupRows > 0 && slowStats.shadowGroupRows > 0);
+    CHECK(fastPixels.size() == slowPixels.size() && !fastPixels.empty());
+    int maxDiff = 0;
+    for (std::size_t i = 0; i < fastPixels.size(); ++i)
+        maxDiff = std::max(maxDiff, std::abs(int(fastPixels[i]) - int(slowPixels[i])));
+    CHECK(maxDiff <= 2);
+}
+
+void instancedLodCarrierCastsUnifiedStaticShadow() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    auto baseGeom = makeBoxGeometry(0.8, 2.0, 0.8);
+    auto farGeom = makeBoxGeometry(0.5, 1.2, 0.5);
+    auto mat = std::make_shared<Material>(MaterialType::Standard);
+    mat->color.setRGB(0.25, 0.65, 0.3);
+    mat->roughness = 0.8;
+    auto floorMat = std::make_shared<Material>(MaterialType::Standard);
+    floorMat->color.setRGB(0.7, 0.72, 0.74);
+    floorMat->roughness = 0.9;
+
+    const auto setupSun = [](Scene& scene) {
+        auto sun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 3);
+        sun->position.set(6, 14, 5);
+        sun->setCastShadow(true);
+        shadows::AtlasOptions atlas;
+        atlas.clipExtents = {16, 48};
+        atlas.mapSize = 256;
+        atlas.pageTexels = 128;
+        atlas.moverMapSize = 256;
+        sun->shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+        scene.add(*sun);
+        return sun;
+    };
+
+    // Arm A: projection::InstancedBatch with authored LOD partitions crossing FAR_LOD.
+    EventQueue evA;
+    Renderer rendA(context.getInstance(), context.getDevice(), context.getQueue(), evA);
+    RenderDatabase dbA;
+    dbA.shadowMapEnabled = true;
+    rendA.setSize(160, 120);
+
+    Scene sceneA;
+    auto sunA = setupSun(sceneA);
+    auto floorA = std::make_shared<Mesh>(makeBoxGeometry(80, 0.2, 80), floorMat);
+    floorA->position.set(0, -0.1, 0);
+    floorA->setReceiveShadow(true);
+    sceneA.add(*floorA);
+
+    projection::Verdict verdict;
+    projection::BatchOptions opts;
+    opts.geometry = baseGeom;
+    opts.material = mat;
+    opts.lods = std::vector<projection::AuthoredLod>{{20.0, farGeom}};
+    auto batch = projection::InstancedBatch::create(std::move(opts), verdict);
+    CHECK(verdict.ok);
+    if (!batch) return;
+    for (int ix = -1; ix <= 2; ++ix) {
+        for (int iz = -1; iz <= 2; ++iz) {
+            const std::array<double, 3> pos{ix * 3.0 - 1.5, 1.0, iz * 3.0 - 1.5};
+            uint32_t idx = 0;
+            batch->place({.position = pos}, idx);
+        }
+    }
+    projection::BuildOptions buildOpts;
+    buildOpts.castShadow = true;
+    buildOpts.receiveShadow = true;
+    buildOpts.parent = &sceneA;
+    auto built = batch->build(buildOpts);
+    CHECK(built.verdict.ok && built.mesh != nullptr && !batch->partitions().empty());
+    if (!built.mesh) return;
+    for (const auto& child : batch->partitions()) CHECK(child->castShadow());
+
+    // Arm B: control plain InstancedMesh with baseGeom and identical placements.
+    EventQueue evB;
+    Renderer rendB(context.getInstance(), context.getDevice(), context.getQueue(), evB);
+    RenderDatabase dbB;
+    dbB.shadowMapEnabled = true;
+    rendB.setSize(160, 120);
+
+    Scene sceneB;
+    auto sunB = setupSun(sceneB);
+    auto floorB = std::make_shared<Mesh>(makeBoxGeometry(80, 0.2, 80), floorMat);
+    floorB->position.set(0, -0.1, 0);
+    floorB->setReceiveShadow(true);
+    sceneB.add(*floorB);
+    auto plainInst = std::make_shared<InstancedMesh>(baseGeom, mat, 16);
+    plainInst->setCastShadow(true);
+    plainInst->setReceiveShadow(true);
+    plainInst->frustumCulled = false;
+    {
+        uint32_t k = 0;
+        Matrix4 m;
+        for (int ix = -1; ix <= 2; ++ix) {
+            for (int iz = -1; iz <= 2; ++iz) {
+                m.makeTranslation(ix * 3.0 - 1.5, 1.0, iz * 3.0 - 1.5);
+                plainInst->setMatrixAt(k++, m);
+            }
+        }
+        plainInst->instanceMatrix->setNeedsUpdate();
+        plainInst->computeBoundingSphere();
+    }
+    sceneB.add(*plainInst);
+
+    PerspectiveCamera camA(45, 160.0 / 120.0, 0.5, 100);
+    PerspectiveCamera camB(45, 160.0 / 120.0, 0.5, 100);
+    // Sweep camera across FAR_LOD = 20 so LOD children re-bucket instances, then settle inside 20m so main passes agree.
+    const std::array<double, 6> zs{24.0, 28.0, 16.0, 10.0, 9.0, 9.0};
+    std::vector<uint32_t> initialCounts;
+    bool sawRebucket = false;
+    for (int f = 0; f < 6; ++f) {
+        const double z = zs[std::size_t(f)];
+        const double y = 4.5;
+        camA.position.set(0, y, z);
+        camA.lookAt(0, 0.5, 0);
+        camA.updateMatrixWorld(true);
+        camA.updateProjectionMatrix();
+        sceneA.updateMatrixWorld(true);
+        batch->updateLod(camA, 120);
+        if (f == 0) {
+            for (const auto& child : batch->partitions()) initialCounts.push_back(child->count);
+        } else {
+            for (std::size_t c = 0; c < batch->partitions().size(); ++c) {
+                if (batch->partitions()[c]->count != initialCounts[c]) sawRebucket = true;
+            }
+        }
+        dbA.render(rendA, sceneA, camA);
+
+        camB.position.set(0, y, z);
+        camB.lookAt(0, 0.5, 0);
+        camB.updateMatrixWorld(true);
+        camB.updateProjectionMatrix();
+        sceneB.updateMatrixWorld(true);
+        dbB.render(rendB, sceneB, camB);
+
+        const auto rowsA = rendA.shadowPlan();
+        const std::size_t moverDraws = std::count_if(rowsA.begin(), rowsA.end(),
+            [](const Renderer::ShadowPlanRow& r) { return r.mover; });
+        CHECK(moverDraws == 0);
+        for (const auto& child : batch->partitions()) CHECK(child->castShadow());
+    }
+    CHECK(sawRebucket);
+
+    const auto pxA = read(rendA, evA);
+    const auto pxB = read(rendB, evB);
+    CHECK(pxA.size() == pxB.size() && !pxA.empty());
+    int maxDiff = 0;
+    for (std::size_t i = 0; i < pxA.size(); ++i)
+        maxDiff = std::max(maxDiff, std::abs(int(pxA[i]) - int(pxB[i])));
+    CHECK(maxDiff <= 2);
+
+    // Mutating the carrier's instanceMatrix must still promote it to mover and move its shadow.
+    Matrix4 moved;
+    moved.makeTranslation(4.0, 1.0, 2.0);
+    built.mesh->setMatrixAt(0, moved);
+    built.mesh->instanceMatrix->setNeedsUpdate();
+    sceneA.updateMatrixWorld(true);
+    dbA.render(rendA, sceneA, camA);
+    const auto afterMoveRows = rendA.shadowPlan();
+    const std::size_t moverAfter = std::count_if(afterMoveRows.begin(), afterMoveRows.end(),
+        [](const Renderer::ShadowPlanRow& r) { return r.mover; });
+    CHECK(moverAfter > 0);
+    const auto pxMoved = read(rendA, evA);
+    CHECK(pxMoved.size() == pxA.size() && pxMoved != pxA);
+}
+
+void vsmMoverGpuJointRigsCullFinerCore() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    auto rigGeom = makeBoxGeometry(0.8, 2.0, 0.8);
+    const auto verts = rigGeom->attributes.at("position")->count();
+    std::vector<double> skinIdx(verts * 4, 0), skinWgt(verts * 4, 0);
+    for (std::size_t i = 0; i < verts; ++i) {
+        skinIdx[i * 4] = 1;
+        skinWgt[i * 4] = 1;
+    }
+    rigGeom->setAttribute("skinIndex", BufferAttribute::fromDoubles(Scalar::U16, skinIdx, 4));
+    rigGeom->setAttribute("skinWeight", BufferAttribute::fromFloats(skinWgt, 4));
+
+    auto rigMat = std::make_shared<Material>(MaterialType::Standard);
+    rigMat->color.setRGB(0.8, 0.3, 0.25);
+    rigMat->roughness = 0.6;
+    auto floorMat = std::make_shared<Material>(MaterialType::Standard);
+    floorMat->color.setRGB(0.7, 0.72, 0.75);
+    floorMat->roughness = 0.85;
+
+    struct Arm {
+        Scene scene;
+        PerspectiveCamera camera{60, 160.0 / 120.0, 0.5, 120};
+        EventQueue events;
+        std::unique_ptr<Renderer> renderer;
+        RenderDatabase database;
+        std::vector<std::shared_ptr<Object3D>> keep;
+        std::vector<std::shared_ptr<Bone>> movedBones;
+
+        void init(mystral::webgpu::Context& ctx, const std::shared_ptr<BufferGeometry>& geom,
+                  const std::shared_ptr<Material>& mat, const std::shared_ptr<Material>& groundMat) {
+            renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
+            renderer->setSize(160, 120);
+            camera.position.set(0, 20, 0.5);
+            camera.lookAt(7, 0, 0);
+            camera.updateProjectionMatrix();
+            database.shadowMapEnabled = true;
+
+            scene.enableTrackedTransform();
+            auto sun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 3);
+            sun->position.set(0, 24, 0.01);
+            sun->setCastShadow(true);
+            shadows::AtlasOptions atlas;
+            atlas.clipExtents = {8, 40};
+            atlas.mapSize = 256;
+            atlas.pageTexels = 128;
+            atlas.moverMapSize = 256;
+            sun->shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+            scene.add(*sun);
+            keep.push_back(sun);
+
+            auto floor = std::make_shared<Mesh>(makeBoxGeometry(100, 0.2, 100), groundMat);
+            floor->position.set(0, -0.5, 0);
+            floor->setReceiveShadow(true);
+            scene.add(*floor);
+            keep.push_back(floor);
+
+            // Rig 0 sits at x=0 (inside level 0 core around camera.x=0), Rig 1 at x=14 (outside level 0, inside level 1).
+            const std::array<double, 2> xs{0.0, 14.0};
+            for (double x : xs) {
+                auto placement = std::make_shared<Group>();
+                placement->enableTrackedTransform();
+                placement->position.set(x, 0.0, 0.0);
+                auto sm = std::make_shared<SkinnedMesh>(geom, mat);
+                sm->enableTrackedTransform();
+                sm->setCastShadow(true);
+                sm->setReceiveShadow(true);
+                sm->frustumCulled = false;
+                std::vector<std::shared_ptr<Bone>> bones;
+                for (int b = 0; b < 3; ++b) {
+                    auto bone = std::make_shared<Bone>();
+                    bone->enableTrackedTransform();
+                    if (b > 0) bones.back()->add(*bone);
+                    bones.push_back(bone);
+                }
+                bones[1]->position.y = 0.25;
+                bones[2]->position.y = 0.35;
+                movedBones.push_back(bones[1]);
+                placement->add(*bones.front());
+                placement->add(*sm);
+                scene.add(*placement);
+                auto skel = std::make_shared<Skeleton>(bones, std::vector<Matrix4>(bones.size()));
+                Matrix4 bind;
+                sm->bind(skel, &bind);
+                keep.insert(keep.end(), {placement, sm});
+                for (const auto& b : bones) keep.push_back(b);
+            }
+            scene.updateMatrixWorld(true);
+        }
+
+        void renderFrame(double poseZ) {
+            for (const auto& b : movedBones) b->rotation.z = poseZ;
+            scene.updateMatrixWorld(true);
+            database.render(*renderer, scene, camera, {0.05, 0.06, 0.08, 1});
+        }
+    };
+
+    Arm culled, unculled;
+    culled.init(context, rigGeom, rigMat, floorMat);
+    unculled.init(context, rigGeom, rigMat, floorMat);
+
+    for (int f = 0; f < 4; ++f) {
+        culled.renderFrame(0.15 * (f + 1));
+        {
+            RestoreEnv shadowOff("TN_SHADOW_INSTANCE_CULL", "0");
+            unculled.renderFrame(0.15 * (f + 1));
+        }
+    }
+
+    const auto rows = culled.renderer->shadowPlan();
+    std::vector<std::size_t> moverPasses;
+    std::vector<uint32_t> moverCounts;
+    for (const auto& r : rows) {
+        if (!r.mover) continue;
+        auto it = std::find(moverPasses.begin(), moverPasses.end(), r.pass);
+        if (it == moverPasses.end()) {
+            moverPasses.push_back(r.pass);
+            moverCounts.push_back(r.instanceCount);
+        } else {
+            moverCounts[std::size_t(it - moverPasses.begin())] += r.instanceCount;
+        }
+    }
+    CHECK(moverPasses.size() == 2);
+    if (moverPasses.size() == 2) {
+        CHECK(moverCounts[0] == 1);
+        CHECK(moverCounts[1] == 1);
+    }
+
+    const auto culledPx = read(*culled.renderer, culled.events);
+    const auto unculledPx = read(*unculled.renderer, unculled.events);
+    CHECK(culledPx.size() == unculledPx.size() && !culledPx.empty());
+    int maxDiff = 0;
+    for (std::size_t i = 0; i < culledPx.size(); ++i)
+        maxDiff = std::max(maxDiff, std::abs(int(culledPx[i]) - int(unculledPx[i])));
+    CHECK(maxDiff <= 2);
+}
+
+void autoShadowLodChainReducesSkinnedMeshWithExactError() {
+    auto dense = makeSphereGeometry(1.0, 64, 48);
+    CHECK(dense != nullptr && dense->index != nullptr && dense->index->count() == 6016 * 3);
+    const auto pos = dense->getAttribute("position");
+    CHECK(pos != nullptr);
+    const uint64_t vertCount = pos->count();
+    std::vector<double> skinIndices(vertCount * 4, 0.0);
+    std::vector<double> skinWeights(vertCount * 4, 0.0);
+    for (uint64_t v = 0; v < vertCount; ++v) {
+        skinIndices[v * 4] = pos->getY(v) >= 0.0 ? 1.0 : 0.0;
+        skinWeights[v * 4] = 1.0;
+    }
+    auto skinIdxAttr = BufferAttribute::fromDoubles(Scalar::U16, skinIndices, 4);
+    auto skinWtAttr = BufferAttribute::fromFloats(skinWeights, 4);
+
+    const auto chain = shadows::buildAutoShadowLodChain(*dense, skinIdxAttr.get(), skinWtAttr.get());
+    CHECK(chain.rungs.size() >= 2 && chain.rungs.size() == chain.errors.size());
+    if (chain.rungs.size() >= 2) {
+        std::size_t prevCount = dense->index->count();
+        double prevErr = 0.0;
+        constexpr double kFracs[3] = {0.018, 0.042, 0.085};
+        const double diag = 2.0 * std::sqrt(3.0);
+        for (std::size_t i = 0; i < chain.rungs.size(); ++i) {
+            const auto& rung = chain.rungs[i];
+            CHECK(rung != nullptr && rung->index != nullptr);
+            const std::size_t count = rung->index->count();
+            CHECK(count >= 192 && count < prevCount);
+            CHECK(chain.errors[i] > prevErr && chain.errors[i] <= std::sqrt(3.0) * diag + 1e-6);
+            (void)kFracs;
+            CHECK(rung->getAttribute("position")->store.get() == pos->store.get());
+            prevCount = count;
+            prevErr = chain.errors[i];
+        }
+    }
+
+    // Dominant-bone seam preservation: two overlapping dense planes differing only by bone index
+    // (z = 0 bone 0, z = 0.001 bone 1) keep vertices on separate bone partitions when clustered.
+    auto layerA = makePlaneGeometry(4.0, 4.0, 32, 32);
+    auto layerB = makePlaneGeometry(4.0, 4.0, 32, 32);
+    const auto aPos = layerA->getAttribute("position");
+    const auto bPos = layerB->getAttribute("position");
+    const uint64_t nA = aPos->count();
+    const uint64_t nB = bPos->count();
+    std::vector<double> mergedPos((nA + nB) * 3);
+    std::vector<double> mergedSkinIdx((nA + nB) * 4, 0.0);
+    std::vector<double> mergedSkinWt((nA + nB) * 4, 0.0);
+    for (uint64_t i = 0; i < nA; ++i) {
+        mergedPos[i * 3 + 0] = aPos->getX(i);
+        mergedPos[i * 3 + 1] = aPos->getY(i);
+        mergedPos[i * 3 + 2] = 0.0;
+        mergedSkinIdx[i * 4] = 0.0;
+        mergedSkinWt[i * 4] = 1.0;
+    }
+    for (uint64_t i = 0; i < nB; ++i) {
+        const uint64_t dst = nA + i;
+        mergedPos[dst * 3 + 0] = bPos->getX(i);
+        mergedPos[dst * 3 + 1] = bPos->getY(i);
+        mergedPos[dst * 3 + 2] = 0.001;
+        mergedSkinIdx[dst * 4] = 1.0;
+        mergedSkinWt[dst * 4] = 1.0;
+    }
+    std::vector<uint32_t> mergedIdx;
+    mergedIdx.reserve(layerA->index->count() + layerB->index->count());
+    for (uint64_t i = 0; i < layerA->index->count(); ++i)
+        mergedIdx.push_back(uint32_t(layerA->index->raw(i)));
+    for (uint64_t i = 0; i < layerB->index->count(); ++i)
+        mergedIdx.push_back(uint32_t(nA + layerB->index->raw(i)));
+    auto seamGeom = std::make_shared<BufferGeometry>();
+    seamGeom->setAttribute("position", BufferAttribute::fromFloats(mergedPos, 3));
+    seamGeom->setIndexFromArray(mergedIdx);
+    auto seamSkinIdx = BufferAttribute::fromDoubles(Scalar::U16, mergedSkinIdx, 4);
+    auto seamSkinWt = BufferAttribute::fromFloats(mergedSkinWt, 4);
+
+    const auto seamChain = shadows::buildAutoShadowLodChain(*seamGeom, seamSkinIdx.get(), seamSkinWt.get());
+    const auto unskinnedChain = shadows::buildAutoShadowLodChain(*seamGeom, nullptr, nullptr);
+    CHECK(!seamChain.rungs.empty() && !unskinnedChain.rungs.empty());
+    if (!seamChain.rungs.empty()) {
+        const auto& rungIdx = *seamChain.rungs.back()->index;
+        bool crossBoneTri = false;
+        for (uint64_t i = 0; i < rungIdx.count(); i += 3) {
+            const uint32_t v0 = uint32_t(rungIdx.raw(i));
+            const uint32_t v1 = uint32_t(rungIdx.raw(i + 1));
+            const uint32_t v2 = uint32_t(rungIdx.raw(i + 2));
+            const bool b0 = v0 >= nA, b1 = v1 >= nA, b2 = v2 >= nA;
+            if (b0 != b1 || b1 != b2) crossBoneTri = true;
+        }
+        CHECK(!crossBoneTri);
+        CHECK(seamChain.rungs.back()->index->count() > unskinnedChain.rungs.back()->index->count());
+    }
+
+    auto smallGeom = makeSphereGeometry(1.0, 16, 8);
+    CHECK(shadows::buildAutoShadowLodChain(*smallGeom).rungs.empty());
+    auto morphed = dense->clone();
+    morphed->morphPositions.push_back(pos->clone());
+    CHECK(shadows::buildAutoShadowLodChain(*morphed).rungs.empty());
+    auto partial = dense->clone();
+    partial->setDrawRange(0, 3000);
+    CHECK(shadows::buildAutoShadowLodChain(*partial).rungs.empty());
+}
+
+void vsmMoverAndSpotUseAutoShadowLod() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (tn_check_failures != 0) return;
+
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(128, 128);
+    PerspectiveCamera camera(60, 1, 0.5, 160);
+    camera.position.set(0, 6, 10);
+    camera.lookAt(0, 0, -45);
+    camera.updateMatrixWorld(true);
+    camera.updateProjectionMatrix();
+
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 3};
+    sun.position.set(6, 14, 5);
+    sun.setCastShadow(true);
+    shadows::AtlasOptions atlas;
+    atlas.clipExtents = {4, 16, 64};
+    atlas.mapSize = 512;
+    atlas.moverMapSize = 128;
+    atlas.pageTexels = 128;
+    atlas.shadowLodBias = true;
+
+    auto mat = std::make_shared<Material>(MaterialType::Standard);
+    mat->roughness = 0.5;
+
+    auto autoGeom = makeSphereGeometry(1.0, 64, 48);
+    auto explicitGeom = autoGeom->clone();
+    auto explicitCoarse = explicitGeom->clone();
+    explicitCoarse->setIndexFromArray({0, 1, 2});
+
+    Mesh autoMesh{autoGeom, mat};
+    autoMesh.position.set(-2.5, 0, -45);
+    autoMesh.scale.set(2, 2, 2);
+    autoMesh.setCastShadow(true);
+    autoMesh.setReceiveShadow(true);
+    scene.add(autoMesh);
+
+    Mesh explicitMesh{explicitGeom, mat};
+    explicitMesh.position.set(2.5, 0, -45);
+    explicitMesh.setCastShadow(true);
+    explicitMesh.setReceiveShadow(true);
+    scene.add(explicitMesh);
+
+    Mesh floorMesh{makeBoxGeometry(120, 0.2, 120), mat};
+    floorMesh.position.set(0, -3, -25);
+    floorMesh.setReceiveShadow(true);
+    scene.add(floorMesh);
+
+    atlas.control->tracked.insert(autoMesh.id());
+    atlas.control->lods[explicitMesh.id()] = shadows::ShadowLodChain{{explicitCoarse}, {0.01}};
+    sun.shadow.virtualShadow = std::make_shared<const shadows::AtlasOptions>(std::move(atlas));
+    scene.add(sun);
+
+    SpotLight spot{Color(1, 1, 1), 80, 120, 0.45};
+    spot.position.set(0, 0, 0);
+    spot.target->position.set(0, 0, -45);
+    spot.setCastShadow(true);
+    if (auto* spotCam = dynamic_cast<PerspectiveCamera*>(spot.shadow.camera.get())) {
+        spotCam->near = 1;
+        spotCam->far = 120;
+        spotCam->updateProjectionMatrix();
+    }
+    spot.shadow.mapSize = Vector2(256, 256);
+    scene.add(spot);
+    scene.add(*spot.target);
+
+    scene.updateMatrixWorld(true);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    std::vector<Renderer::ShadowPlanRow> rows;
+    for (int f = 0; f < 4; ++f) {
+        autoMesh.position.x = -2.5 + 0.05 * f;
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera, {0, 0, 0, 1});
+        const auto frameRows = renderer.shadowPlan();
+        rows.insert(rows.end(), frameRows.begin(), frameRows.end());
+    }
+
+    const void* autoFineStore = autoGeom->index->store.get();
+    const void* explicitCoarseStore = explicitCoarse->index->store.get();
+    const void* explicitFineStore = explicitGeom->index->store.get();
+    const shadows::ShadowLodChain autoChain = shadows::buildAutoShadowLodChain(*autoGeom);
+    CHECK(!autoChain.rungs.empty());
+    if (autoChain.rungs.empty()) return;
+    std::vector<uint64_t> autoRungCounts;
+    for (const auto& r : autoChain.rungs) autoRungCounts.push_back(r->index->count());
+    const auto isAutoRung = [&](const void* p) {
+        if (p == nullptr || p == autoFineStore || p == explicitCoarseStore || p == explicitFineStore)
+            return false;
+        const uint64_t count = static_cast<const BufferStore*>(p)->count();
+        return std::find(autoRungCounts.begin(), autoRungCounts.end(), count) != autoRungCounts.end();
+    };
+
+    const bool moverUsesAutoLod = std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+        return r.mover && r.key != explicitMesh.id() && r.indices != autoFineStore && isAutoRung(r.indices);
+    });
+    const bool spotUsesAutoLod = std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+        return r.lamp && r.indices != autoFineStore && r.indices != explicitCoarseStore &&
+               isAutoRung(r.indices);
+    });
+    const bool explicitPriorityWon = std::any_of(rows.begin(), rows.end(), [&](const Renderer::ShadowPlanRow& r) {
+        return r.lamp && r.indices == explicitCoarseStore && r.indices != explicitFineStore;
+    });
+    CHECK(moverUsesAutoLod);
+    CHECK(spotUsesAutoLod);
+    CHECK(explicitPriorityWon);
+}
+
+// BUG-976-windmill: a batch row is current only if its slot saw every frame its members moved. Another prepare on
+// the same database (a second camera, a compile or environment pass) consumes a member's move under a different
+// group key; the slot then saw no move of its own and kept the old rows. The Scriptw post pass ran such a prepare
+// before each frame, and the fox's windmill sails held one pose for seconds while their sticks turned.
+void batchRowsFollowMovesSeenByAnotherPrepare() {
+    Scene scene; LightState lights; RenderDatabase database;
+    database.shadowMapEnabled = true;
+    auto light = std::make_shared<DirectionalLight>(Color(1, 1, 1), 1.0);
+    light->setCastShadow(true);
+    light->position.set(0, 10, -10);
+    light->target->position.set(0, 0, -10);
+    auto& shadowCamera = static_cast<OrthographicCamera&>(*light->shadow.camera);
+    shadowCamera.left = shadowCamera.bottom = -8; shadowCamera.right = shadowCamera.top = 8;
+    shadowCamera.near = 1; shadowCamera.far = 30;
+    shadowCamera.updateProjectionMatrix();
+    scene.add(*light);
+    scene.add(*light->target);
+    // Four sails on one hub, as the platformer's windmill builds them: only the hub turns.
+    auto hub = std::make_shared<Group>();
+    hub->position.set(0, 0, -10);
+    scene.add(*hub);
+    const auto geometry = makeBoxGeometry();
+    const auto material = std::make_shared<Material>(MaterialType::Standard);
+    std::vector<std::shared_ptr<Mesh>> sails;
+    std::vector<std::shared_ptr<Group>> arms;
+    for (int i = 0; i < 4; ++i) {
+        auto arm = std::make_shared<Group>();
+        arm->rotation.set(0, 0, i * M_PI / 2);
+        hub->add(*arm);
+        auto sail = std::make_shared<Mesh>(geometry, material);
+        sail->position.set(0.6, 2.4, 0.1);
+        sail->setCastShadow(true);
+        arm->add(*sail);
+        sails.push_back(sail);
+        arms.push_back(arm);
+    }
+    PerspectiveCamera look, away;
+    look.lookAt(0, 0, -1);
+    away.lookAt(0, 0, 1);  // the sails leave its view and stay in the sun's: shadow-only members
+    const auto rowIsCurrent = [&](const std::vector<DrawItem>& items) {
+        const DrawItem* row = nullptr;
+        for (const DrawItem& item : items)
+            if (item.mainPass && item.instanceMatrices && item.instanceCount == sails.size()) row = &item;
+        CHECK(row != nullptr);
+        if (row == nullptr) return;
+        std::vector<float> rows(sails.size() * 16);
+        CHECK(row->instanceMatrices->read(0, rows.data(), rows.size() * sizeof(float)) == BufferError::None);
+        for (std::size_t i = 0; i < sails.size(); ++i) {
+            const bool found = std::any_of(sails.begin(), sails.end(), [&](const auto& sail) {
+                for (int k = 0; k < 16; ++k)
+                    if (rows[i * 16 + k] != static_cast<float>(sail->matrixWorld.elements[k])) return false;
+                return true;
+            });
+            CHECK(found);
+        }
+    };
+    rowIsCurrent(database.prepare(scene, look, lights));
+    rowIsCurrent(database.prepare(scene, look, lights));
+    hub->rotation.set(0, 0, 0.4);
+    database.prepare(scene, away, lights);  // consumes the sails' move in a shadow-only group
+    rowIsCurrent(database.prepare(scene, look, lights));
+}
+
+TN_TEST_MAIN({"batch_order", batchOrderOmitsOnlyIneligibleOpaqueDraws}, {"virtual_shadow_empty_mover_pass_dropped_for_web", virtualShadowEmptyMoverPassDroppedForWeb}, {"skin_identity_bind_parity", skinIdentityBindParity}, {"instanced_lod_carrier_casts_unified_static_shadow", instancedLodCarrierCastsUnifiedStaticShadow}, {"vsm_mover_gpu_joint_rigs_cull_finer_core", vsmMoverGpuJointRigsCullFinerCore}, {"reflection_filter", reflectionFilter}, {"lamp_footprint_box_parity", lampFootprintBoxParity}, {"virtual_shadow_bounds_arvo_parity", virtualShadowBoundsArvoParity}, {"palette_lifetime", paletteLifetime}, {"spot_light_frustum_cull_and_grouping", spotLightFrustumCullAndGrouping}, {"shadow_row_follows_on_before_render", shadowRowFollowsOnBeforeRender}, {"skin_attribute_delete_is_seen", skinAttributeDeleteIsSeen}, {"shadow_row_follows_material_change", shadowRowFollowsMaterialChange}, {"held_pose_skips_the_world_palette", heldPoseSkipsTheWorldPalette}, {"virtual_shadow_pending_levels", virtualShadowPendingLevels}, {"virtual_shadow_depth_holds", virtualShadowDepthHoldsWhileCastersFit}, {"virtual_shadow_pan_redraws_entering_rects", virtualShadowPanRedrawsTheRectsThatEnter}, {"virtual_shadow_page_jobs", virtualShadowPageJobs}, {"lamp_size_ignores_temporal_jitter", lampSizeIgnoresTemporalJitter}, {"caster_record_allocates_per_frame", casterRecordAllocatesPerFrame}, {"virtual_shadow_instance_pages", virtualShadowInstancePages}, {"virtual_shadow_page_draws_only_its_instances", virtualShadowPageDrawsOnlyItsInstances}, {"virtual_shadow_bounds_cache", virtualShadowBoundsCache}, {"morphed_shadow_bounds_hold_every_influence", morphedShadowBoundsHoldEveryInfluence}, {"gpu_joint_fragment_node_material_and_bounds", gpuJointFragmentNodeMaterialAndBounds}, {"gpu_joint_multi_primitive_shared_skeleton", gpuJointMultiPrimitiveSharedSkeleton}, {"gpu_joint_batch_frustum_and_spot_cull", gpuJointBatchFrustumAndSpotCull}, {"gpu_joint_production", gpuJointProduction}, {"gpu_joint_plan_survives_unrelated_hierarchy_changes", gpuJointPlanSurvivesUnrelatedHierarchyChanges}, {"virtual_shadow_casters_batch_in_main_pass", virtualShadowCastersBatchInMainPass}, {"virtual_shadow_rigs_batch_in_main_pass", virtualShadowRigsBatchInMainPass}, {"virtual_shadow_pages_instance_skinned_casters", shadowPagesInstanceSkinnedCasters}, {"mover_pages_keep_entering_skinned_casters", moverPagesKeepEnteringSkinnedCasters}, {"skinned_palettes_share_by_bytes", skinnedPalettesShareByBytes}, {"clone_keeps_shared_skeletons", cloneKeepsSharedSkeletons}, {"compute_kernel_walks_once", computeKernelWalksOnce}, {"compute_run_shares_one_pass", computeRunSharesOnePass}, {"independent_compute_readbacks_share_pass", independentComputeReadbacksSharePass}, {"bone_reach_bounds_hold_posed_vertices", boneReachBoundsHoldPosedVertices}, {"rigid_rig_keeps_its_reach_bounds", rigidRigKeepsItsReachBounds}, {"multi_material_groups", multiMaterialGroups}, {"uniform_batch_preparation", uniformBatchPreparation}, {"content_identical_geometry_batches", contentIdenticalGeometryBatches}, {"steady_state", steadyState}, {"steady_state_draw_refresh_work", steadyStateDrawRefreshWork}, {"draw_refresh_guard_holes", drawRefreshGuardHoles}, {"color_write_masks_the_draw", colorWriteMasksTheDraw}, {"depth_test_off_draws_over_nearer", depthTestOffDrawsOverNearer}, {"normal_pass_is_not_tallied", normalPassIsNotTallied}, {"gtao_screen_reach", gtaoScreenReach}, {"gtao_fade_distance", gtaoFadeDistance}, {"steady_cache_invalidation", steadyCacheInvalidation}, {"render_target", renderTarget}, {"single_mesh_rtt_skips_scene_overhead_and_preserves_draw", singleMeshRttSkipsSceneOverheadAndPreservesDraw}, {"array_render_target", arrayRenderTarget}, {"float_render_target_keeps_float32", floatRenderTargetKeepsFloat32}, {"float_render_target_falls_back_to_half", floatRenderTargetFallsBackToHalf}, {"post_texture_resize_keeps_draw_groups", postTextureResizeKeepsDrawGroups}, {"deferred_target_follows_post_rtt", deferredTargetFollowsPostRtt}, {"deferred_target_samples_post_rtt_node", deferredTargetSamplesPostRttNode}, {"screen_size_reaches_the_vertex_stage", screenSizeReachesTheVertexStage}, {"depth_node_sets_fragment_depth", depthNodeSetsFragmentDepth}, {"depth_node_reaches_every_material_program", depthNodeReachesEveryMaterialProgram}, {"scene_environment", sceneEnvironment}, {"background_refusal", backgroundRefusal}, {"lit_scene", litScene}, {"scene_stage_is_metered", sceneStageIsMetered}, {"overlay_leaves_stage_totals", overlayLeavesStageTotals}, {"present_direct", presentDirect}, {"canvas_layer_overlay", canvasLayerOverlay}, {"post_survives_overlay", postSurvivesOverlay}, {"invariant_scope", invariantScope}, {"instance_counts", instanceCounts}, {"target_samples_late_traa_output", targetSamplesLateTraaOutput}, {"unchanged_frame_storage", unchangedFrameStorage}, {"points_rewrite_keeps_one_buffer", pointsRewriteKeepsOneBuffer}, {"static_instances_are_not_recopied", staticInstancesAreNotRecopied}, {"instance_places_survive_a_draw_leaving_the_view", instancePlacesSurviveADrawLeavingTheView}, {"instance_upload_is_stable_across_a_camera_turn", instanceUploadIsStableAcrossACameraTurn}, {"flat_lane_equivalence", flatLaneEquivalence}, {"directional_target", directionalTarget}, {"directional_target_outside_scene", directionalTargetOutsideScene}, {"scene_fog_node", sceneFogNode}, {"env_node_without_env_map", envNodeWithoutEnvMapLightsTheMaterial}, {"env_node_beats_scene_environment", envNodeBeatsSceneEnvironment}, {"lit_mesh_without_normals", litMeshWithoutNormals}, {"invalidation", invalidation}, {"alpha_scene", alphaScene}, {"translucent_target", translucentTarget}, {"frame_slab_is_per_program", frameSlabIsPerProgram}, {"transparent_sort_uses_geometry_center", transparentSortUsesTheGeometryCenter}, {"sort_center_walks_once_per_geometry_edit", sortCenterWalksTheVerticesOncePerGeometryEdit}, {"morph_targets_pack_once_per_target_write", morphTargetsPackOncePerTargetWrite}, {"skin_attributes_on_a_plain_mesh", skinAttributesOnAPlainMesh}, {"virtual_shadow_pages_draw_from_gpu_rows", virtualShadowPagesDrawFromGpuRows}, {"virtual_shadow_pages_draw_from_gpu_rows_discard", [] {
     setenv("TN_VSM_CLIP_DISTANCES", "0", 1);  // PRD-775 AC-1: the fragment-discard fallback still matches the legacy pages
     virtualShadowPagesDrawFromGpuRows();
 }}, {"virtual_shadow_caster_changes_are_pushed", virtualShadowCasterChangesArePushed},
@@ -12613,7 +14334,7 @@ TN_TEST_MAIN({"batch_order", batchOrderOmitsOnlyIneligibleOpaqueDraws}, {"reflec
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder})
+             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
 
 
 

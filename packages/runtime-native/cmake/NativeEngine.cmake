@@ -359,6 +359,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_bone_reach_bounds_hold_posed_vertices=bone_reach_bounds_hold_posed_vertices
         native_engine_rigid_rig_keeps_its_reach_bounds=rigid_rig_keeps_its_reach_bounds
         native_engine_gpu_joint_production=gpu_joint_production
+        native_engine_gpu_joint_multi_primitive_shared_skeleton=gpu_joint_multi_primitive_shared_skeleton
+        native_engine_gpu_joint_batch_frustum_and_spot_cull=gpu_joint_batch_frustum_and_spot_cull
         native_engine_unchanged_frame_storage=unchanged_frame_storage
         native_engine_points_rewrite_keeps_one_buffer=points_rewrite_keeps_one_buffer
         native_engine_instance_upload_is_stable_across_a_camera_turn=instance_upload_is_stable_across_a_camera_turn
@@ -405,6 +407,13 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_steady_cache_invalidation=steady_cache_invalidation
         native_engine_render_target=render_target
         native_engine_single_mesh_rtt_skips_scene_overhead_and_preserves_draw=single_mesh_rtt_skips_scene_overhead_and_preserves_draw
+        native_engine_gpu_cull_obb_frustum=gpu_cull_obb_frustum
+        native_engine_fast_quad_rtt_shared_encoder=fast_quad_rtt_shared_encoder
+        native_engine_virtual_shadow_mover_pages_cull_rigid_and_instanced_movers=virtual_shadow_mover_pages_cull_rigid_and_instanced_movers
+        native_engine_virtual_shadow_empty_mover_pass_dropped_for_web=virtual_shadow_empty_mover_pass_dropped_for_web
+        native_engine_skin_identity_bind_parity=skin_identity_bind_parity
+        native_engine_instanced_lod_carrier_casts_unified_static_shadow=instanced_lod_carrier_casts_unified_static_shadow
+        native_engine_vsm_mover_gpu_joint_rigs_cull_finer_core=vsm_mover_gpu_joint_rigs_cull_finer_core
         native_engine_array_render_target=array_render_target
         native_engine_target_samples_late_traa_output=target_samples_late_traa_output
         native_engine_float_render_target=float_render_target_keeps_float32
@@ -475,9 +484,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_late_program_builds_only_after_reveal=late_program_builds_only_after_reveal
         native_engine_maps_share_one_pipeline=maps_share_one_pipeline
         native_engine_serial_uniforms_share_one_pipeline=serial_uniforms_share_one_pipeline
-        native_engine_mirror_programs_precompiled=mirror_programs_precompiled)
+        native_engine_mirror_programs_precompiled=mirror_programs_precompiled
+        native_engine_auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error=auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error
+        native_engine_vsm_mover_and_spot_use_auto_shadow_lod=vsm_mover_and_spot_use_auto_shadow_lod)
     # The skinned cases drive the player's SkinnedCrowd scene.
-    target_link_libraries(tn-native-engine-render-database-test PRIVATE tn_engine_renderer tn_host_services tn_engine_player)
+    target_link_libraries(tn-native-engine-render-database-test PRIVATE tn_engine_renderer tn_host_services tn_engine_player tn_engine_batch)
     target_compile_definitions(tn-native-engine-render-database-test PRIVATE
         TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.187.0"
         TN_NATIVE_LIT_OUT="${CMAKE_CURRENT_BINARY_DIR}/native-lit-render.rgba")

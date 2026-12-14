@@ -607,6 +607,7 @@ GpuStatus Renderer::readMrtPixels(std::string_view slot, uint32_t x, uint32_t y,
 
 GpuStatus Renderer::readRgba16(WGPUTexture texture, ReadbackCallback done, uint32_t texelBytes, uint32_t layer,
                                uint32_t level) {
+    flushTargetEncoder();
     if (!done) return GpuStatus::OutOfRange;
     if (!texture) return GpuStatus::InvalidHandle;
     if (layer >= wgpuTextureGetDepthOrArrayLayers(texture) || level >= wgpuTextureGetMipLevelCount(texture))

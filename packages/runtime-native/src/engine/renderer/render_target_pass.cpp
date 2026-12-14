@@ -1,6 +1,8 @@
 #include "engine/renderer/render_target_pass.h"
 
 #include "engine/renderer/render_database.h"
+#include "engine/scene/camera.h"
+#include "engine/scene/material.h"
 
 #include <algorithm>
 #include <bit>
@@ -86,8 +88,12 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
         target.gpu = std::move(gpu);
     }
     auto& gpu = *static_cast<TargetGpu*>(target.gpu.get());
-    gpu.renderer->setSize(target.width, target.height);  // a no-op at the same extent
+    if (target.width != gpu.renderer->targetWidth() || target.height != gpu.renderer->targetHeight()) {
+        gpu.renderer->flushTargetEncoder();
+        gpu.renderer->setSize(target.width, target.height);
+    }
     if (target.layers > 1 && (!gpu.array || gpu.arrayWidth != target.width || gpu.arrayHeight != target.height)) {
+        gpu.renderer->flushTargetEncoder();
         gpu.releaseArray();
         gpu.levels = mipFiltered(*target.texture)
                          ? uint32_t(std::floor(std::log2(double(std::max(target.width, target.height))))) + 1 : 1;
@@ -101,6 +107,15 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
         gpu.arrayWidth = target.width; gpu.arrayHeight = target.height;
     }
     return gpu;
+}
+
+WGPUTextureView renderedTargetView(RenderTarget& target) {
+    if (target.layers > 1 || !target.gpu) return nullptr;
+    auto& gpu = *static_cast<TargetGpu*>(target.gpu.get());
+    if (!gpu.rendered || target.width != gpu.renderer->targetWidth() ||
+        target.height != gpu.renderer->targetHeight())
+        return nullptr;
+    return gpu.renderer->sceneColorView();
 }
 
 }  // namespace
@@ -135,6 +150,80 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     gpu.database->autoClear = autoClear;
     gpu.renderer->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
     gpu.renderer->setPostSource(&main);
+
+    Mesh* quadMesh = (!deferred && target.layers == 1 && !target.depthTexture && target.more.empty() &&
+                      root.children.empty())
+                     ? dynamic_cast<Mesh*>(&root)
+                     : nullptr;
+    if (quadMesh && (dynamic_cast<const SkinnedMesh*>(quadMesh) || dynamic_cast<const InstancedMesh*>(quadMesh) ||
+                     quadMesh->parent != nullptr || !quadMesh->visible() || quadMesh->onBeforeRender ||
+                     !quadMesh->geometry || !quadMesh->material || !quadMesh->materials.empty() ||
+                     !quadMesh->morphTargetInfluences.empty() || quadMesh->geometry->groups.size() > 1 ||
+                     quadMesh->geometry->instanced || quadMesh->material->type != MaterialType::Basic ||
+                     quadMesh->material->alphaTest != 0.0 || !quadMesh->material->visible ||
+                     quadMesh->material->lineMaterial || quadMesh->material->pointsMaterial ||
+                     quadMesh->material->spriteMaterial || !quadMesh->material->maps.empty())) {
+        quadMesh = nullptr;
+    }
+    if (quadMesh && gpu.renderer->canFastQuad()) {
+        auto& fq = gpu.renderer->fastQuad();
+        const auto* texList = gpu.database->simpleMaterialTextures(*quadMesh->material);
+        bool hit = texList != nullptr && fq.valid && autoClear && fq.autoClear && clear == fq.clear &&
+                   !gpu.renderer->hasKeepContents() && quadMesh == fq.mesh && quadMesh->id() == fq.meshId &&
+                   quadMesh->geometry.get() == fq.geometry && quadMesh->geometry->id == fq.geometryId &&
+                   quadMesh->geometry->revision() == fq.geometryRevision &&
+                   quadMesh->material.get() == fq.material && quadMesh->material->id == fq.materialId &&
+                   quadMesh->material->version() == fq.materialVersion &&
+                   &camera == fq.camera && camera.id() == fq.cameraId && camera.parent == nullptr &&
+                   gpu.renderer->targetWidth() == fq.width && gpu.renderer->targetHeight() == fq.height &&
+                   gpu.renderer->sceneFormat() == fq.sceneFormat &&
+                   gpu.renderer->currentSceneView() == fq.sceneView &&
+                   gpu.renderer->currentDepthView() == fq.depthView &&
+                   gpu.renderer->currentSourceScene() == fq.sourceScene &&
+                   gpu.renderer->currentSourceDepth() == fq.sourceDepth &&
+                   gpu.renderer->currentGroupEpoch() == fq.groupEpoch &&
+                   gpu.renderer->texturesCurrentGeneration() == gpu.renderer->texturesSeenGeneration() &&
+                   (!fq.probesPostTexture || gpu.renderer->currentPostViewsStamp() == fq.postStamp) &&
+                   texList->size() == fq.nodeTextures.size();
+        if (hit) {
+            if (quadMesh->matrixWorldAutoUpdate) quadMesh->updateMatrixWorldSelf();
+            if (camera.parent == nullptr && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
+            const Material& mat = *quadMesh->material;
+            hit = camera.coordinateSystem == CoordinateSystem::WebGPU &&
+                  quadMesh->matrixWorld.elements == fq.meshMatrix &&
+                  camera.matrixWorldInverse.elements == fq.cameraWorldInverse &&
+                  camera.projectionMatrix.elements == fq.cameraProjection &&
+                  float(mat.color.r) == fq.diffuse[0] && float(mat.color.g) == fq.diffuse[1] &&
+                  float(mat.color.b) == fq.diffuse[2] && float(mat.opacity) == fq.opacity;
+        }
+        for (std::size_t i = 0; hit && i < fq.vertexStores.size(); ++i)
+            hit = fq.vertexStores[i].store->version() == fq.vertexStores[i].version;
+        if (hit && fq.indexStore)
+            hit = fq.indexStore->version() == fq.indexVersion;
+        for (std::size_t i = 0; hit && i < fq.nodeTextures.size(); ++i) {
+            const Texture* tex = (*texList)[i].second;
+            const auto& ref = fq.nodeTextures[i];
+            if (tex != ref.texture || !tex) {
+                hit = false;
+                break;
+            }
+            if (ref.isRenderTarget) {
+                const auto rt = std::static_pointer_cast<RenderTarget>(tex->renderTarget.lock());
+                if (!rt || renderedTargetView(*rt) != ref.view) {
+                    hit = false;
+                    break;
+                }
+            } else if (tex->version() != ref.version) {
+                hit = false;
+            }
+        }
+        if (hit && gpu.renderer->encodeFastQuad(*quadMesh, clear)) {
+            gpu.rendered = true;
+            return {};
+        }
+    }
+
+    main.flushTargetEncoder();
     if (deferred) {
         std::vector<std::function<void()>> jobs;
         struct Reset {
@@ -146,6 +235,25 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
         main.deferTarget(&target, target.gpu, std::move(jobs));
     } else {
         gpu.database->render(*gpu.renderer, root, camera, clear);
+        if (quadMesh && gpu.renderer->canFastQuad() && gpu.database->diagnostics().empty() &&
+            gpu.renderer->diagnostics().empty()) {
+            if (const auto* texList = gpu.database->simpleMaterialTextures(*quadMesh->material)) {
+                std::vector<std::pair<const Texture*, WGPUTextureView>> views;
+                views.reserve(texList->size());
+                bool ok = true;
+                for (const auto& [label, tex] : *texList) {
+                    (void)label;
+                    if (!tex) { ok = false; break; }
+                    WGPUTextureView v = nullptr;
+                    if (const auto rt = std::static_pointer_cast<RenderTarget>(tex->renderTarget.lock())) {
+                        v = renderedTargetView(*rt);
+                        if (!v) { ok = false; break; }
+                    }
+                    views.emplace_back(tex, v);
+                }
+                if (ok) gpu.renderer->captureFastQuad(*quadMesh, camera, clear, autoClear, views);
+            }
+        }
     }
     gpu.rendered = true;
     if (target.layers > 1)
@@ -163,6 +271,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
 
 void clearRenderTarget(Renderer& main, RenderTarget& target, std::array<double, 4> clear, bool color, bool depth) {
     if (!color && !depth) return;
+    main.flushTargetEncoder();
     main.flushDeferred(&target);  // a planned draw lands before the clear, as it was issued
     TargetGpu& gpu = gpuOf(main, target);
     gpu.renderer->keepContents(!color, !depth);
@@ -175,6 +284,7 @@ WGPUTextureView renderTargetView(Renderer& main, RenderTarget& target) {
     TargetGpu& gpu = gpuOf(main, target);
     if (target.layers > 1) return gpu.arrayView;  // its layers hold what each draw copied; an undrawn layer reads zero
     if (!gpu.rendered) {
+        main.flushTargetEncoder();
         gpu.renderer->render({}, CameraState{}, LightState{}, {0, 0, 0, 0});
         gpu.rendered = true;
     }
@@ -191,6 +301,7 @@ GpuStatus readRenderTarget(RenderTarget& target, uint32_t x, uint32_t y, uint32_
     if (!done) return GpuStatus::OutOfRange;
     if (!target.gpu) return GpuStatus::InvalidHandle;
     auto& gpu = *static_cast<TargetGpu*>(target.gpu.get());
+    gpu.renderer->flushTargetEncoder();
     const bool layered = target.layers > 1;
     if ((!layered && (layer != 0 || level != 0)) || (layered && (layer >= target.layers || level >= gpu.levels)))
         return GpuStatus::OutOfRange;

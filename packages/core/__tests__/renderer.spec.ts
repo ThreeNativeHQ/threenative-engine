@@ -2583,6 +2583,81 @@ describe("createRenderer", () => {
     },
   );
 
+  it("does not read scene.matrix or scene.matrixWorld during unscoped warmUpWorldPass", async () => {
+    const canvas = testCanvas();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { gpu: {} },
+    });
+    const color = new Color(0x000000);
+    const raw = {
+      autoClear: false,
+      compute: () => undefined,
+      dispose: () => undefined,
+      domElement: canvas,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      getClearAlpha: () => 1,
+      getClearColor: (target: Color) => target.copy(color),
+      getMRT: () => null,
+      getPixelRatio: () => 1,
+      getDrawingBufferSize: (size: { set: (w: number, h: number) => unknown }) =>
+        size.set(320, 180),
+      getOutputRenderTarget: () => null,
+      getRenderObjectFunction: () => null,
+      getRenderTarget: () => null,
+      getScissorTest: () => false,
+      init: async () => undefined,
+      outputColorSpace: "srgb",
+      render: vi.fn(),
+      setClearColor: () => undefined,
+      setMRT: () => undefined,
+      setPixelRatio: () => undefined,
+      setRenderObjectFunction: () => undefined,
+      setRenderTarget: () => undefined,
+      setScissorTest: () => undefined,
+      setSize: () => undefined,
+      xr: { enabled: false },
+    };
+
+    try {
+      const renderer = await createRenderer({ canvas, webgpuFactory: () => raw });
+      const authoredScene = new Scene();
+      const authoredCamera = new PerspectiveCamera();
+      const worldPass = pass(authoredScene, authoredCamera);
+      renderer.setOutputNode(worldPass.add(pass(new Scene(), new PerspectiveCamera())), worldPass);
+
+      const originalMatrix = authoredScene.matrix;
+      const originalMatrixWorld = authoredScene.matrixWorld;
+      let matrixReads = 0;
+      let matrixWorldReads = 0;
+      Object.defineProperty(authoredScene, "matrix", {
+        configurable: true,
+        get: () => {
+          matrixReads += 1;
+          return originalMatrix;
+        },
+      });
+      Object.defineProperty(authoredScene, "matrixWorld", {
+        configurable: true,
+        get: () => {
+          matrixWorldReads += 1;
+          return originalMatrixWorld;
+        },
+      });
+
+      renderer.warmUpWorldPass?.(authoredScene, authoredCamera);
+      expect(raw.render).toHaveBeenCalledTimes(1);
+      expect(matrixReads).toBe(0);
+      expect(matrixWorldReads).toBe(0);
+      renderer.dispose();
+    } finally {
+      if (descriptor === undefined) Reflect.deleteProperty(globalThis, "navigator");
+      else Object.defineProperty(globalThis, "navigator", descriptor);
+    }
+  });
+
   it("rejects an output graph with multiple passes when no world pass is named", async () => {
     const canvas = testCanvas();
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");

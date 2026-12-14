@@ -10,6 +10,7 @@
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/renderer/projection/plan.h"
 #include "engine/renderer/shadows/virtual/atlas.h"
+#include "engine/renderer/shadows/shadow_lod_auto.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -478,6 +479,43 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
     return copy.store.get();
 }
 
+const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
+    const std::shared_ptr<const BufferGeometry>& geometry,
+    const BufferAttribute* skinIndex,
+    const BufferAttribute* skinWeight) {
+    if (!geometry || !geometry->index || !geometry->index->store || !geometry->drawRange.full() ||
+        !geometry->morphPositions.empty() || geometry->index->count() < 6144) {
+        return nullptr;
+    }
+    if (autoShadowLods_.size() >= autoShadowLodSweepAt_) {
+        for (auto it = autoShadowLods_.begin(); it != autoShadowLods_.end();)
+            it = it->second.owner.expired() ? autoShadowLods_.erase(it) : std::next(it);
+        autoShadowLodSweepAt_ = std::max<std::size_t>(64, autoShadowLods_.size() * 2);
+    }
+    const auto posAttr = geometry->getAttribute("position");
+    const uint64_t rev = geometry->revision();
+    const uint32_t idxVer = geometry->index->version();
+    const uint32_t posVer = posAttr ? posAttr->version() : 0;
+    const bool skinned = skinIndex != nullptr && skinWeight != nullptr;
+    const uint32_t skinIdxVer = skinIndex ? skinIndex->version() : 0;
+    const uint32_t skinWtVer = skinWeight ? skinWeight->version() : 0;
+
+    AutoShadowLodEntry& entry = autoShadowLods_[geometry.get()];
+    if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
+        entry.posVersion != posVer || entry.skinned != skinned ||
+        (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
+        entry.owner = geometry;
+        entry.revision = rev;
+        entry.indexVersion = idxVer;
+        entry.posVersion = posVer;
+        entry.skinned = skinned;
+        entry.skinIndexVersion = skinIdxVer;
+        entry.skinWeightVersion = skinWtVer;
+        entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+    }
+    return entry.chain.rungs.empty() ? nullptr : &entry.chain;
+}
+
 RenderDatabase::Record* RenderDatabase::findRecord(const Object3D& object, bool insert) {
     constexpr uint64_t kIdSlots = uint64_t(1) << 20;  // ponytail: later ids keep the hash; a map if games pass it
     const uint64_t id = object.id();
@@ -499,26 +537,40 @@ RenderDatabase::Record* RenderDatabase::findRecord(const Object3D& object, bool 
     return found;
 }
 
+namespace {
+
+bool isLodShadowCarrier(const Mesh& mesh) {
+    if (typeid(mesh) != typeid(InstancedMesh)) return false;
+    const auto& inst = static_cast<const InstancedMesh&>(mesh);
+    return inst.lodShadowGeometry && mesh.geometry && !mesh.geometry->drawRange.full() &&
+           mesh.geometry->drawRange.count == 0;
+}
+
+} // namespace
+
 RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, bool materialize) {
     return record(mesh, *findRecord(mesh, true), materialize);
 }
 
 RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool materialize) {
     const Material* material = mesh.material.get();
-    const uint64_t geometryRevision = mesh.geometry ? mesh.geometry->revision() : 0;
+    const bool lodCarrier = isLodShadowCarrier(mesh);
+    const std::shared_ptr<BufferGeometry>& effectiveGeom =
+        lodCarrier ? static_cast<const InstancedMesh&>(mesh).lodShadowGeometry : mesh.geometry;
+    const uint64_t geometryRevision = effectiveGeom ? effectiveGeom->revision() : 0;
     const uint32_t materialVersion = material ? material->version() : 0;
     // Copies whose geometry bytes are equal draw from one of them (projection::contentClassOf), so their
     // buffers are the same stores and the batch passes below fold them into one instanced draw. A rig
     // keeps its own: the skinned lane groups by geometry identity, as core's does.
-    const bool merges = mesh.geometry && typeid(mesh) != typeid(SkinnedMesh);
-    const BufferGeometry* drawn = merges ? projection::contentClassOf(mesh.geometry).drawn : mesh.geometry.get();
-    const bool cached = r.drawable && r.meshId == mesh.id() && r.geometry == mesh.geometry &&
+    const bool merges = effectiveGeom && typeid(mesh) != typeid(SkinnedMesh);
+    const BufferGeometry* drawn = merges ? projection::contentClassOf(effectiveGeom).drawn : effectiveGeom.get();
+    const bool cached = r.drawable && r.meshId == mesh.id() && r.geometry == effectiveGeom &&
                         r.geometryRevision == geometryRevision && r.material.get() == material &&
                         r.materialVersion == materialVersion && r.canonical.get() == drawn;
     auto& diagnostic = Material::diagnostics();
     if (!cached) {
         // Resetting the record can release the geometry this group or mesh shares its buffers with.
-        auto canonical = merges ? projection::canonicalGeometry(mesh.geometry) : mesh.geometry;
+        auto canonical = merges ? projection::canonicalGeometry(effectiveGeom) : effectiveGeom;
         Material::DiagnosticTimer rebuildTimer(diagnostic.enabled, diagnostic.recordCpuNs);
         if (diagnostic.enabled) ++diagnostic.recordRebuilds;
         ++rebuilds_;
@@ -546,12 +598,12 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.lastDirtyCastShadow = lastDirtyCastShadow;
         r.lastDirtyLayers = lastDirtyLayers;
         r.meshId = mesh.id();
-        r.geometry = mesh.geometry;
+        r.geometry = effectiveGeom;
         r.canonical = std::move(canonical);
         r.geometryRevision = geometryRevision;
         r.material = mesh.material;
         r.materialVersion = materialVersion;
-        if (!mesh.geometry || !material)
+        if (!effectiveGeom || !material)
             return r;
         // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface
         // under it, and named: the programs never read those fields. Skipping the mesh hid about 1 in 10
@@ -609,7 +661,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
         r.draw->item.matrixWorld = toArray(mesh.matrixWorld);
         r.draw->item.renderOrder = mesh.renderOrder();
         // A game moves an InstancedBufferGeometry's instanceCount every frame (Midway's particles).
-        if (mesh.geometry && mesh.geometry->instanced) geometryInputsOf(*mesh.geometry, r.draw->item, mesh.type() == "SkinnedMesh");
+        if (effectiveGeom && effectiveGeom->instanced) geometryInputsOf(*effectiveGeom, r.draw->item, mesh.type() == "SkinnedMesh");
         indirectOf(mesh, r.draw->item);
         return r;
     }
@@ -751,10 +803,11 @@ void RenderDatabase::trackDirty(const Mesh& mesh, Record& r, std::string_view ty
     if (trackDirtyBounds_ && shadowCaster) {
         if (type == "InstancedMesh") {
             const auto& inst = static_cast<const InstancedMesh&>(mesh);
+            const auto& effectiveGeom = isLodShadowCarrier(mesh) ? inst.lodShadowGeometry : mesh.geometry;
             if (inst.boundingBox) {
                 newBounds = *inst.boundingBox;
-            } else if (mesh.geometry && mesh.geometry->boundingBox) {
-                newBounds = *mesh.geometry->boundingBox;
+            } else if (effectiveGeom && effectiveGeom->boundingBox) {
+                newBounds = *effectiveGeom->boundingBox;
                 newBounds.applyMatrix4(mesh.matrixWorld);
             }
         } else if (mesh.geometry) {
@@ -866,8 +919,28 @@ DrawItem& RenderDatabase::refresh(const Mesh& mesh, Record& r) {
     d.mainPass = true;
     // A draw slots into a batch only through batchMeshes(), which stamps the batch's chain: anything reaching
     // here is not a batch row, and must not keep the chain a previous frame's row left on this record's item.
-    d.shadowLodChain = nullptr;
-    d.shadowLodMaxScale = 0.0;
+    if (isLodShadowCarrier(mesh)) {
+        const auto& inst = static_cast<const InstancedMesh&>(mesh);
+        if (!inst.lodShadowRungs.empty() && inst.lodShadowRungs.size() == inst.lodShadowErrors.size()) {
+            if (r.draw->lodShadowChain.rungs != inst.lodShadowRungs ||
+                r.draw->lodShadowChain.errors != inst.lodShadowErrors) {
+                r.draw->lodShadowChain.rungs = inst.lodShadowRungs;
+                r.draw->lodShadowChain.errors = inst.lodShadowErrors;
+            }
+            d.shadowLodChain = &r.draw->lodShadowChain;
+            d.shadowLodMaxScale = inst.lodShadowMaxScale;
+        } else {
+            d.shadowLodChain = nullptr;
+            d.shadowLodMaxScale = 0.0;
+        }
+    } else {
+        d.shadowLodChain = nullptr;
+        d.shadowLodMaxScale = 0.0;
+    }
+    const bool isSkinned = mesh.type() == "SkinnedMesh";
+    d.autoShadowLodChain = (d.castShadow && d.drawRange.full() && d.topology == WGPUPrimitiveTopology_TriangleList && r.canonical)
+        ? autoShadowLodFor(r.canonical, isSkinned ? r.skinIndex : nullptr, isSkinned ? r.skinWeight : nullptr)
+        : nullptr;
     return d;
 }
 
@@ -1135,6 +1208,15 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         } else if (!lightsOnly && (type == "Mesh" || type == "InstancedMesh" || type == "SkinnedMesh" || type == "Sprite" || type == "Line" ||
             type == "LineSegments" || type == "LineLoop" || type == "Points")) {
             const auto& mesh = static_cast<const Mesh&>(object);
+            if (type == "InstancedMesh") {
+                const auto& inst = static_cast<const InstancedMesh&>(mesh);
+                if (inst.lodShadowSuppressed && inst.parent && inst.parent->type() == "InstancedMesh" &&
+                    isLodShadowCarrier(static_cast<const Mesh&>(*inst.parent))) {
+                    shadowCaster = false;
+                } else if (isLodShadowCarrier(mesh)) {
+                    mainPass = false;
+                }
+            }
             bool reflectorSkip = false;
             if (reflecting_ && activeReflector_) {
                 if (activeReflector_->excludeInstancedAndSkinned &&
@@ -1327,6 +1409,8 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                                     auto* matrices = reinterpret_cast<float*>(saved.instances->data());
                                     for (int k = 0; k < 16; ++k) matrices[k] = float(placement->matrixWorld.elements[k]);
                                     saved.instances->needsUpdate();
+                                    const double gpuMaxScale = placement->matrixWorld.getMaxScaleOnAxis();
+                                    if (gpuMaxScale > d.shadowLodMaxScale) d.shadowLodMaxScale = gpuMaxScale;
                                     d.sortOrigin = {d.matrixWorld[12], d.matrixWorld[13], d.matrixWorld[14]};
                                     d.matrixWorld = Matrix4{}.elements;
                                     d.bindMatrix = d.bindMatrixInverse = Matrix4{}.elements;
@@ -1351,6 +1435,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             DrawItem& d = items.back();
                             d.topology = type == "LineSegments" ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_LineStrip;
                             d.castShadow = false;  // ponytail: three's shadow pass draws lines; no corpus line casts one
+                            d.autoShadowLodChain = nullptr;
                             if (!mainPass) items.pop_back();
                         }
                         if (type == "Points") {
@@ -1358,6 +1443,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             // three's WebGPU topology for a Points object (WebGPUUtils.getPrimitiveTopology:
                             // `object.isPoints` is PointList), which rasterizes one pixel per vertex.
                             d.topology = WGPUPrimitiveTopology_PointList;
+                            d.autoShadowLodChain = nullptr;
                             d.castShadow = false;  // three's shadow pass draws points; no corpus point casts one
                             // Upstream's node path samples no map at all (no `materialMap` accessor exists: a
                             // PointsMaterial becomes a PointsNodeMaterial, StandardNodeLibrary.js:84), so a
@@ -1652,10 +1738,35 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     }
     absorbed_.assign(items.size(), false);
     merged_.clear();
-    for (const std::vector<std::size_t>& g : batchGroupsList_) {
+    std::unordered_map<uint32_t, std::size_t> claimedGpuRigBatch;
+    for (std::vector<std::size_t>& g : batchGroupsList_) {
         const bool skinned = items[g.front()].skinnedRig != nullptr;
         if (!skinned && g.size() < kMinBatchMembers)
             continue;
+        if (items[g.front()].gpuJoints) {
+            std::sort(g.begin(), g.end(), [&](std::size_t a, std::size_t b) {
+                return items[a].gpuJointRig < items[b].gpuJointRig;
+            });
+            constexpr std::size_t kNone = ~std::size_t(0);
+            std::size_t existingIdx = kNone;
+            bool conflict = false;
+            for (std::size_t i : g) {
+                const auto it = claimedGpuRigBatch.find(items[i].gpuJointRig);
+                if (it != claimedGpuRigBatch.end()) {
+                    if (existingIdx == kNone) existingIdx = it->second;
+                    else if (existingIdx != it->second) { conflict = true; break; }
+                }
+            }
+            if (existingIdx != kNone) {
+                const auto& existingSeq = merged_[existingIdx].gpuJointRigs;
+                if (conflict || g.size() != existingSeq.size()) continue;
+                bool exact = true;
+                for (std::size_t k = 0; k < g.size(); ++k) {
+                    if (items[g[k]].gpuJointRig != existingSeq[k]) { exact = false; break; }
+                }
+                if (!exact) continue;
+            }
+        }
         ++batchGroups_;
         const auto slot = batchSlot(uint64_t{1} << 63 | uint64_t(&g - batchGroupsList_.data()));
         SkinnedPalette* palette = nullptr;
@@ -1672,19 +1783,23 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         }
         while (batchStores_.size() <= slot) batchStores_.push_back(std::make_shared<BufferStore>(Scalar::F32, 0));
         BufferStore& store = *batchStores_[slot];
-        if (store.count() != g.size() * 16)
+        const bool matrixResized = store.count() != g.size() * 16;
+        if (matrixResized)
             store.resize(g.size() * 16);
-        auto* matrices = reinterpret_cast<float*>(store.data());
+        auto* matrices = reinterpret_cast<float*>(matrixResized ? store.data() : store.writableBytesNoDirty());
         std::size_t matrixOffset = 0;
         const bool uniform = std::any_of(g.begin(), g.end(), [&](std::size_t i) {
             return items[i].materialKey != items[g.front()].materialKey;
         });
         if (batchColors_.size() <= slot) batchColors_.resize(slot + 1);
         if (uniform && !batchColors_[slot]) batchColors_[slot] = std::make_shared<BufferStore>(Scalar::F32, 0);
-        if (uniform && batchColors_[slot]->count() != g.size() * 3) batchColors_[slot]->resize(g.size() * 3);
-        auto* colors = uniform ? reinterpret_cast<float*>(batchColors_[slot]->data()) : nullptr;
+        const bool colorResized = uniform && batchColors_[slot]->count() != g.size() * 3;
+        if (colorResized) batchColors_[slot]->resize(g.size() * 3);
+        auto* colors = uniform ? reinterpret_cast<float*>(colorResized ? batchColors_[slot]->data() : batchColors_[slot]->writableBytesNoDirty()) : nullptr;
         std::size_t colorOffset = 0;
         uint32_t paletteSlot = 0;
+        bool anyMatrixChanged = false;
+        bool anyColorChanged = false;
         for (std::size_t i : g) {
             const Object3D* placement = nullptr;
             if (palette) {
@@ -1711,21 +1826,59 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
                                      : palette ? identity
                                                : items[i].matrixWorld;
             if (items[i].gpuJoints) {
-                const auto* saved = reinterpret_cast<const float*>(items[i].instanceMatrices->data());
+                const auto* saved = reinterpret_cast<const float*>(std::as_const(*items[i].instanceMatrices).data());
                 for (int k = 0; k < 16; ++k) transform[k] = saved[k];
             }
-            for (double e : transform)
-                matrices[matrixOffset++] = static_cast<float>(e);
-            if (colors) for (float c : items[i].material->color) colors[colorOffset++] = c;
+            for (double e : transform) {
+                const float v = static_cast<float>(e);
+                if (matrixResized) {
+                    matrices[matrixOffset++] = v;
+                } else {
+                    if (matrices[matrixOffset] != v) {
+                        matrices[matrixOffset] = v;
+                        anyMatrixChanged = true;
+                    }
+                    ++matrixOffset;
+                }
+            }
+            if (colors) {
+                for (float c : items[i].material->color) {
+                    if (colorResized) {
+                        colors[colorOffset++] = c;
+                    } else {
+                        if (colors[colorOffset] != c) {
+                            colors[colorOffset] = c;
+                            anyColorChanged = true;
+                        }
+                        ++colorOffset;
+                    }
+                }
+            }
             absorbed_[i] = true;
         }
-        store.needsUpdate();
+        if (matrixResized) store.needsUpdate();
+        else if (anyMatrixChanged) store.markAllDirty();
+        if (colorResized) batchColors_[slot]->needsUpdate();
+        else if (anyColorChanged) batchColors_[slot]->markAllDirty();
         // Every member is absorbed; move the first directly into the output, with no temporary push copy.
         static_assert(std::is_nothrow_move_constructible_v<DrawItem>);
+        double groupMaxScale = 0.0;
+        for (std::size_t k : g) {
+            double s = items[k].shadowLodMaxScale;
+            if (s <= 0.0) {
+                Matrix4 m;
+                m.elements = items[k].matrixWorld;
+                s = m.getMaxScaleOnAxis();
+            }
+            if (s > groupMaxScale) groupMaxScale = s;
+        }
         DrawItem& d = merged_.emplace_back(std::move(items[g.front()]));
+        if (groupMaxScale > 0.0) d.shadowLodMaxScale = groupMaxScale;
         if (d.gpuJoints) {
             d.gpuJointRigs.clear();
             for (std::size_t i : g) d.gpuJointRigs.push_back(items[i].gpuJointRig);
+            const std::size_t mergedIdx = merged_.size() - 1;
+            for (uint32_t rigIdx : d.gpuJointRigs) claimedGpuRigBatch.try_emplace(rigIdx, mergedIdx);
         }
         if (batchCaches_.size() <= slot) batchCaches_.resize(slot + 1);
         d.cache = &batchCaches_[slot];
@@ -1734,7 +1887,6 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         d.instanceMatrices = &store;
         d.instanceCount = static_cast<uint32_t>(g.size());
         if (uniform) {
-            batchColors_[slot]->needsUpdate();
             d.instanceColors = batchColors_[slot].get();
             while (batchParams_.size() <= slot) batchParams_.push_back(std::make_unique<shader::StandardMaterial>());
             auto& params = *batchParams_[slot];
@@ -1852,7 +2004,18 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         }
         store.needsUpdate();
         // Every member is absorbed; move the first (the farthest) directly into the output, as the opaque groups do.
+        double runMaxScale = 0.0;
+        for (std::size_t k : run) {
+            double s = items[k].shadowLodMaxScale;
+            if (s <= 0.0) {
+                Matrix4 m;
+                m.elements = items[k].matrixWorld;
+                s = m.getMaxScaleOnAxis();
+            }
+            if (s > runMaxScale) runMaxScale = s;
+        }
         DrawItem& d = merged_.emplace_back(std::move(items[run.front()]));
+        if (runMaxScale > 0.0) d.shadowLodMaxScale = runMaxScale;
         const Matrix& fm = d.matrixWorld;
         std::array<double, 3> origin{fm[12], fm[13], fm[14]};
         if (!d.sortOrigin && d.sortCenter) {
@@ -1987,7 +2150,8 @@ void RenderDatabase::addBatchMesh(const Mesh& mesh, Record& record, bool mainPas
     // The row reads its chain at the widest member scale: one rung serves every caster of the batch. Three square
     // roots per member per frame, so the record keeps the answer until the member's revision moves.
     target.lodChain = lodChain;
-    if (lodChain != nullptr) {
+    if (lodChain != nullptr ||
+        (shadowCaster && autoShadowLodFor(record.canonical, nullptr, nullptr) != nullptr)) {
         const uint32_t rev = static_cast<uint32_t>(mesh.revision());
         if (!record.maxScaleValid || record.maxScaleRevision != rev) {
             record.cachedMaxScale = mesh.matrixWorld.getMaxScaleOnAxis();
@@ -2215,10 +2379,8 @@ void RenderDatabase::batchMeshes(std::vector<DrawItem>& items) {
         }
         // A shadow batch carries the AutoLOD chain its members share, so a page draws the row's chain without a
         // per-caster lookup; every other draw leaves both fields clear (refresh resets them).
-        if (group.lodChain != nullptr) {
-            d.shadowLodChain = group.lodChain;
-            d.shadowLodMaxScale = group.lodMaxScale;
-        }
+        if (group.lodChain != nullptr) d.shadowLodChain = group.lodChain;
+        if (group.lodMaxScale > 0.0) d.shadowLodMaxScale = std::max(d.shadowLodMaxScale, group.lodMaxScale);
         d.sortOrigin = {d.matrixWorld[12], d.matrixWorld[13], d.matrixWorld[14]};
         d.matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         d.instanceMatrices = &matrices;
@@ -2327,7 +2489,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     frustum_.setFromProjectionMatrix(projectionView, camera.coordinateSystem, camera.reversedDepth());
     // A childless plain mesh drawn alone (a render target's full-screen quad) has no light, shadow or batch partner:
     // the passes that only find those are skipped while the state they would clear is already clear.
-    const bool standalone = !targetScene && !shadowMapEnabled && scene.children.empty() &&
+    const bool standalone = !targetScene && scene.children.empty() &&
                             dynamic_cast<const Mesh*>(&scene) && !dynamic_cast<const SkinnedMesh*>(&scene);
     if (!standalone || !shadowFrustums_.empty() || !virtualControls_.empty() || !shadowByLight_.empty() ||
         anyControlPinOrTrack_ || anyControlLods_ || shadowPointLightActive_)
@@ -2703,7 +2865,7 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     };
     const auto previousJoints = gpuJoints_;
     // A childless plain mesh drawn alone (a render target's full-screen quad) holds no rig, light or mirror.
-    const bool standaloneMesh = !reflecting_ && !shadowMapEnabled && scene.children.empty() &&
+    const bool standaloneMesh = !reflecting_ && scene.children.empty() &&
                                 dynamic_cast<const Mesh*>(&scene) && !dynamic_cast<const SkinnedMesh*>(&scene);
     if (!standaloneMesh || gpuJoints_ || renderer.currentGpuJoints())
         gpuJoints_ = renderer.prepareGpuJoints(scene, reflecting_ ? gpuJoints_ : nullptr);
@@ -2720,7 +2882,11 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     // No light and no atlas held: the sync would neither drop nor build one.
     if (!standaloneMesh || !lights_.direct.empty() || hadVirtual)
         renderer.syncVirtualShadows(lights_, mainView ? 1.0 / camera.projectionMatrix.elements[0] : 0.0);
-    if (!hadVirtual && renderer.hasVirtualShadows()) prepare(scene, camera, lights_, nullptr, true);
+    if (!hadVirtual && renderer.hasVirtualShadows()) {
+        gpuPreparing_ = true;
+        try { prepare(scene, camera, lights_, nullptr, true); } catch (...) { gpuPreparing_ = false; throw; }
+        gpuPreparing_ = false;
+    }
     const auto preparedScene = profiling ? Clock::now() : Clock::time_point{};
     // Frame-pumped PMREM (PRD-573): until every environment this frame samples is fully baked,
     // advance one retained packet and skip the frame. No partial target is published and the covered
@@ -2752,7 +2918,7 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     const auto* world = dynamic_cast<const Scene*>(&scene);
     if (world && world->background) clear = {world->background->r, world->background->g, world->background->b, 1};
     const bool keep = !autoClear && !(world && world->background);
-    renderer.keepContents(keep, keep);
+    renderer.keepContents(keep, keep, !autoClear);
     const auto prepared = cpuMs ? Clock::now() : Clock::time_point{};
     chargeScene();
     uint64_t result;
