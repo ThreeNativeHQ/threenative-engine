@@ -398,6 +398,24 @@ function pointerLockDocument(): PointerLockDocument | undefined {
   return candidate as PointerLockDocument;
 }
 
+const POINTER_LOCK_MARKER = "TN_POINTER_LOCK_UNSUPPORTED";
+
+/**
+ * True on a page whose browser has no Pointer Lock API at all: iPhone Safari, and WebKit's mobile
+ * profile. There a capture or release is a no-op reported once, not a throw: Midway's start button
+ * called `releaseMouse()` and an iPhone never left the briefing. A wrong target on a browser that
+ * can lock still throws.
+ */
+function pointerLockUnsupported(): boolean {
+  const document = pointerLockDocument();
+  if (document === undefined || typeof document.exitPointerLock === "function") return false;
+  reportMarkerOnce(
+    POINTER_LOCK_MARKER,
+    "this browser has no Pointer Lock API, so captureMouse and releaseMouse do nothing here.",
+  );
+  return true;
+}
+
 const browserGamepads: InputPlatformSource = () =>
   (globalThis.navigator as Navigator | undefined)?.getGamepads?.() ?? [];
 
@@ -720,7 +738,7 @@ export class InputMap {
    * `raw.pointer.captured` false and warns once as `TN_POINTER_LOCK_REFUSED:`, never a rejection.
    */
   captureMouse(): void {
-    if (this.raw.pointer.captured) return;
+    if (this.raw.pointer.captured || pointerLockUnsupported()) return;
     const result = captureMouse(this.#pointerTarget);
     if (result === undefined) {
       this.#syncCaptured(true);
@@ -743,6 +761,10 @@ export class InputMap {
     const target = (document ?? this.#pointerTarget) as PointerLockTarget;
     const exit = target.exitPointerLock;
     if (typeof exit !== "function") {
+      if (pointerLockUnsupported()) {
+        this.#syncCaptured(false);
+        return;
+      }
       throw new Error("Pointer capture release is unavailable on the input target.");
     }
     const result = exit.call(target);

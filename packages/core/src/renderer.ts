@@ -2592,8 +2592,10 @@ async function openRenderer(
         refused += ` ${await whileReloading()}.`;
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
-        : webglRefusal?.includes("= Disabled")
-          ? "The browser has turned graphics acceleration off for this device, so neither WebGPU nor WebGL can start. Turn graphics acceleration on in the browser settings, update the graphics driver, and restart the browser."
+        : // Chrome's prefix for every page it gives no GPU: a blocklisted GPU ("= Disabled") and,
+          // measured on Chrome 151, the "graphics acceleration" setting turned off.
+          webglRefusal?.startsWith("Could not create a WebGL context")
+          ? 'The browser is not giving this page graphics acceleration, so neither WebGPU nor WebGL can start. In Chrome, Edge or Brave open Settings > System, turn on "Use graphics acceleration when available" and click Relaunch. If it is already on, update the graphics driver.'
           : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
       const webglFailure =
         webglUnavailable || !(error instanceof Error) ? "" : ` WebGL2 failed: ${error.message}`;
