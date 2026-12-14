@@ -1,8 +1,3 @@
-declare module "xatlasjs/dist/node/xatlas.js" {
-  const createXAtlasModule: (options?: Record<string, unknown>) => Promise<unknown>;
-  export default createXAtlasModule;
-}
-
 declare module "xatlasjs/dist/node/api.mjs" {
   export function Api(
     createXAtlasModule: (options?: Record<string, unknown>) => Promise<unknown>,

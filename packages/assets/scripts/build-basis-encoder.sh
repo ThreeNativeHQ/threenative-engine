@@ -3,8 +3,10 @@ set -euo pipefail
 
 readonly PINNED_COMMIT="1b33fd5098c6e7b58324146b8f5518cbb4cdfb72"
 readonly EMSDK_IMAGE="emscripten/emsdk@sha256:27bc6267cb285223b8aebb7627bfebae7cb3ad2aaa0d5923b8aa5321793033e8"
-readonly EXPECTED_JS_SHA256="059621ec63379c496ac93814f53afc6c7065ecdf6291b2ac8db951cb7bac4c64"
-readonly EXPECTED_WASM_SHA256="f020c8ed7d2ccadf752c0e64b86195f09e0bfeacc2de3d94b28c89ea72ce5bd5"
+# The threaded build (Node pthreads) encodes large textures on several cores with the same bytes
+# as one thread, so it replaces the non-threaded build (PRD-983).
+readonly EXPECTED_THREADS_JS_SHA256="2e8a6982c7767e93033faaaae7254faf0bcf10f678e33497688c62aabce8fb53"
+readonly EXPECTED_THREADS_WASM_SHA256="c0c71d78f2bfa89fcadd92982763d6e817dd759c70e61fe64d19d086eafc48f6"
 readonly PACKAGE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ -z "${BASIS_UNIVERSAL_DIR:-}" ]]; then
@@ -21,6 +23,7 @@ trap 'rm -rf "${BUILD_ROOT}"' EXIT
 mkdir -p "${BUILD_ROOT}/source"
 git -C "${BASIS_UNIVERSAL_DIR}" archive "${PINNED_COMMIT}" | tar -x -C "${BUILD_ROOT}/source"
 patch -s -d "${BUILD_ROOT}/source" -p1 < "${PACKAGE_ROOT}/scripts/basis-encoder-16m.patch"
+patch -s -d "${BUILD_ROOT}/source" -p1 < "${PACKAGE_ROOT}/scripts/basis-encoder-node-threads.patch"
 
 docker run --rm \
   --env "HOST_GID=$(id -g)" \
@@ -36,12 +39,12 @@ docker run --rm \
       -DKTX2_ZSTANDARD=ON \
       -DSUPPORT_ASTCENC=OFF \
       -DCMAKE_EXE_LINKER_FLAGS="-s EXPORT_ES6=1"
-    cmake --build /src/build --target basis_encoder.js -j"$(nproc)"
+    cmake --build /src/build --target basis_encoder_threads.js -j"$(nproc)"
     chown -R "${HOST_UID}:${HOST_GID}" /src/build'
 
-echo "${EXPECTED_JS_SHA256}  ${BUILD_ROOT}/source/build/basis_encoder.js" | sha256sum --check
-echo "${EXPECTED_WASM_SHA256}  ${BUILD_ROOT}/source/build/basis_encoder.wasm" | sha256sum --check
-for artifact in basis_encoder.js basis_encoder.wasm; do
+echo "${EXPECTED_THREADS_JS_SHA256}  ${BUILD_ROOT}/source/build/basis_encoder_threads.js" | sha256sum --check
+echo "${EXPECTED_THREADS_WASM_SHA256}  ${BUILD_ROOT}/source/build/basis_encoder_threads.wasm" | sha256sum --check
+for artifact in basis_encoder_threads.js basis_encoder_threads.wasm; do
   cp "${BUILD_ROOT}/source/build/${artifact}" "${PACKAGE_ROOT}/vendor/basis-encoder/${artifact}"
   chmod 0644 "${PACKAGE_ROOT}/vendor/basis-encoder/${artifact}"
 done
