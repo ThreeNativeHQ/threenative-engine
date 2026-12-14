@@ -2,32 +2,32 @@
 # Native coverage — 2026-08-28
 
 Configuration: `tn-linux-coverage` with clang source-based coverage. Executed
-53 native contract targets; 3 configured
+54 native contract targets; 3 configured
 targets could not be built and are named below.
 
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
 | `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1467 | 1300 | 88.62% |
-| `src/canvas/` | 1335 | 1113 | 83.37% |
+| `src/audio/` | 1841 | 1603 | 87.07% |
+| `src/canvas/` | 1377 | 1139 | 82.72% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 55070 | 45724 | 83.03% |
-| `src/fs/` | 235 | 189 | 80.43% |
-| `src/http/` | 410 | 377 | 91.95% |
+| `src/engine/` | 55257 | 45930 | 83.12% |
+| `src/fs/` | 236 | 197 | 83.47% |
+| `src/http/` | 630 | 581 | 92.22% |
 | `src/js/` | 2838 | 2230 | 78.58% |
-| `src/platform/` | 1617 | 1094 | 67.66% |
+| `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2449 | 1877 | 76.64% |
+| `src/runtime.cpp` | 2542 | 1941 | 76.36% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
-| `src/vfs/` | 254 | 210 | 82.68% |
-| `src/webgpu/` | 10057 | 7725 | 76.81% |
+| `src/vfs/` | 267 | 223 | 83.52% |
+| `src/webgpu/` | 10057 | 7734 | 76.90% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
-| `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **80542** | **65643** | **81.50%** |
+| `src/workers/` | 615 | 524 | 85.20% |
+| **TOTAL** | **81494** | **66494** | **81.59%** |
 
-Source digest: `sha256:5fd5edb9e3e5955008465a11a3a37406f32fc3b649eec2945059ae07417e800f`
+Source digest: `sha256:ea85eddf91c24fbeb5211aa7bea5f7e65bc3e154010c155c1fc5e08cdc9576ad`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -40,8 +40,8 @@ change requires this opt-in command to refresh the record.
 | `src/canvas/` | 78.37% |
 | `src/cli/` | 70.94% |
 | `src/engine/` | 82.22% |
-| `src/fs/` | 75.43% |
-| `src/http/` | 86.95% |
+| `src/fs/` | 78.47% |
+| `src/http/` | 87.22% |
 | `src/js/` | 74.50% |
 | `src/platform/` | 65.40% |
 | `src/raytracing/` | 81.55% |
@@ -49,7 +49,7 @@ change requires this opt-in command to refresh the record.
 | `src/screenshot_gate.cpp` | 88.89% |
 | `src/storage/` | 86.54% |
 | `src/utils/` | 0.00% |
-| `src/vfs/` | 77.68% |
+| `src/vfs/` | 78.52% |
 | `src/webgpu/` | 72.01% |
 | `src/webtransport/` | 72.50% |
 | `src/workers/` | 80.69% |
@@ -61,6 +61,7 @@ change requires this opt-in command to refresh the record.
 - `src/adapters/v8/math_bridge.cpp`
 - `src/adapters/v8/tsl.cpp`
 - `src/debug/debug_server.cpp`
+- `src/engine/player/scriptw_render.cpp`
 - `src/engine/player/v8_main.cpp`
 - `src/engine/wasm/web_host.cpp`
 - `src/engine/world/physics_sync.cpp`
