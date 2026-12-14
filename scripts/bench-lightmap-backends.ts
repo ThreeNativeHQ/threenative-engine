@@ -78,9 +78,9 @@ function writePng(file: string, pixels: Uint8Array, width: number, height: numbe
 }
 
 const release = await takeSlot(gi ? 120 : 30);
+// Cold compile in an empty cache, then every timed run reuses that binary.
+const coldCache = mkdtempSync(path.join(tmpdir(), "tn-lightmap-bench-"));
 try {
-  // Cold compile in an empty cache, then every timed run reuses that binary.
-  const coldCache = mkdtempSync(path.join(tmpdir(), "tn-lightmap-bench-"));
   process.env.XDG_CACHE_HOME = coldCache;
   const compileStart = performance.now();
   await cudaLightmapBinary();
@@ -190,7 +190,6 @@ try {
     console.log(JSON.stringify(row));
     rows.push(row);
   }
-  rmSync(coldCache, { force: true, recursive: true });
   const report = {
     coldCompileMs: Math.round(coldCompileMs),
     device: rows[0]?.device,
@@ -200,5 +199,6 @@ try {
   console.log(JSON.stringify({ coldCompileMs: report.coldCompileMs, device: report.device }));
   if (out !== undefined) writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
 } finally {
+  rmSync(coldCache, { force: true, recursive: true });
   release();
 }

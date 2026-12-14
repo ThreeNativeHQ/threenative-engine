@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Document } from "@gltf-transform/core";
 import { KHRLightsPunctual } from "@gltf-transform/extensions";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import type { IAssetPassOutput } from "../src/compile.js";
 import {
   cudaLightmapBinary,
@@ -395,7 +395,7 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
   beforeAll(() => {
     if (!available) throw new Error("TN_REQUIRE_CUDA=1 but nvcc or /dev/nvidiactl is missing.");
     previous = process.env.XDG_CACHE_HOME;
-    cache = mkdtempSync(path.join(tmpdir(), "tn-lightmap-cuda-"));
+    cache = makeTempDirSync("tn-lightmap-cuda-");
     process.env.XDG_CACHE_HOME = cache;
   });
 
@@ -510,7 +510,7 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
 
   it("falls back on a wrong GPU answer under auto and refuses it under cuda", async () => {
     // A kernel that answers fluently and wrongly: every texel valid, white, owned by triangle 0.
-    const cache = mkdtempSync(path.join(tmpdir(), "tn-lightmap-liar-"));
+    const cache = makeTempDirSync("tn-lightmap-liar-");
     try {
       const env = { ...process.env, XDG_CACHE_HOME: cache };
       const binary = await cudaLightmapBinary(env);
