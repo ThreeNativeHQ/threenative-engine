@@ -57,6 +57,7 @@ export function resetLaunchFailures(): void {
   memoryRemedy = undefined;
   refusal = NEVER;
   finalRefused = undefined;
+  reloadCommitted = false;
 }
 
 /** True once startup revealed the world: a failure after it is gameplay, never a reason to change engines. */
@@ -365,6 +366,14 @@ export function failOverToThreeEngine(
   );
 }
 
+/** This page asked the browser to reload it into the fallback: what still runs here draws on an engine that failed. */
+let reloadCommitted = false;
+
+/** True once this page committed to its fallback reload; its frame loop stops drawing on the failed engine. */
+export function pageReloadCommitted(): boolean {
+  return reloadCommitted;
+}
+
 /** A worker's route to its page for WebGL2 fallback reloads: a worker has neither `location.reload` nor `sessionStorage`. */
 let routeWebglFallback: ReloadRoute | undefined;
 
@@ -396,6 +405,7 @@ export function reloadPageIntoWebglFallback(
     return false;
   }
   report(line);
+  reloadCommitted = true;
   reload.call(page.location);
   return true;
 }
