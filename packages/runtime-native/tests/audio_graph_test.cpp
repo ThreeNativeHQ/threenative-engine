@@ -116,6 +116,23 @@ int main() {
         }
     }
 
+    // A rate that ramps up from 0 inside one block holds the read head at 0, then plays the rest of the block.
+    {
+        auto source = context.createBufferSource();
+        auto ramp = context.createBuffer(1, 16, 44100.0f);
+        for (int i = 0; i < 16; ++i) ramp->getChannelData(0)[i] = static_cast<float>(i);
+        source->setBuffer(ramp);
+        source->playbackRate().setValueAtTime(0.0f, 0.0);
+        source->playbackRate().linearRampToValueAtTime(1.0f, 4.0 / 44100.0);
+        source->start();
+        float output[16] = {};
+        source->process(output, 8, 2);
+        if (!(output[14] > 0.0f)) {
+            std::cerr << "a playbackRate ramp from 0 dropped the rest of the block: last frame " << output[14] << '\n';
+            return 1;
+        }
+    }
+
     mystral::audio::AudioParam ramp(0.0f);
     ramp.setValueAtTime(0.0f, 0.0);
     ramp.linearRampToValueAtTime(1.0f, 1.0);

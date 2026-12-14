@@ -672,7 +672,8 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
 
     for (size_t frame = firstFrame; frame < numFrames; frame++) {
         if (!constantRate) rate = playbackRate_.valueAtTime(currentTime + frame * secondsPerFrame);
-        if (!std::isfinite(rate) || rate <= 0) break;
+        // A held rate holds the read head for this frame only; a ramp out of 0 plays the rest of the block.
+        if (!std::isfinite(rate) || rate <= 0) continue;
         if (playbackPosition_ >= static_cast<double>(bufferLength)) {
             if (loop_) {
                 const size_t loopStartSample = std::min(bufferLength - 1,
