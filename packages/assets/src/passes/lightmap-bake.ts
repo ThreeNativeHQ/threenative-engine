@@ -5,14 +5,14 @@ import { BufferAttribute, BufferGeometry, DoubleSide, Ray, Vector3 } from "three
 type Vec2 = readonly [number, number];
 type Vec3 = readonly [number, number, number];
 
-interface ITriangle {
+export interface ITriangle {
   readonly material: string;
   readonly normals: readonly [Vec3, Vec3, Vec3];
   readonly positions: readonly [Vec3, Vec3, Vec3];
   readonly uv: readonly [Vec2, Vec2, Vec2];
 }
 
-interface IPunctualLight {
+export interface IPunctualLight {
   readonly color: Vec3;
   readonly direction: Vec3;
   readonly innerConeAngle: number;
@@ -23,7 +23,14 @@ interface IPunctualLight {
   readonly type: "directional" | "point" | "spot";
 }
 
+/** Where the texels are shaded. `cpu` is the default and the reference; `cuda` is opt-in. */
+export type LightmapBackend = "cpu" | "cuda";
+
 export interface ILightmapBakeResult {
+  /** The backend that actually shaded the texels; an explicit `cuda` never reports a CPU bake. */
+  readonly backend: LightmapBackend;
+  /** The CUDA device that ran the bake; absent for the CPU. */
+  readonly device?: string;
   readonly dilatedTexels: number;
   readonly height: number;
   readonly materialTargets: readonly string[];
@@ -412,26 +419,45 @@ function dilate(
   return filled;
 }
 
+/** World-space triangles and punctual lights the bake reads; shared by both backends. */
+export function lightmapSceneInputs(document: Document): {
+  readonly lights: IPunctualLight[];
+  readonly triangles: ITriangle[];
+} {
+  const nodes = reachableNodes(document);
+  return { lights: sceneLights(nodes), triangles: sceneTriangles(document, nodes) };
+}
+
 export async function bakeStaticLightmap(
   document: Document,
   width: number,
   height: number,
   padding: number,
+  backend: LightmapBackend = "cpu",
 ): Promise<ILightmapBakeResult> {
-  const nodes = reachableNodes(document);
-  const triangles = sceneTriangles(document, nodes);
-  const lights = sceneLights(nodes);
+  const { lights, triangles } = lightmapSceneInputs(document);
   if (lights.length === 0) {
     throw new Error(
       "TN_ASSETS_LIGHTMAP_LIGHTS_MISSING: the static scene contains no punctual light.",
     );
   }
-  const occlusion = await buildOcclusionIndex(triangles);
-  const raster = rasterize(triangles, lights, occlusion, width, height);
-  occlusion.dispose();
+  let raster: { occludedTexels: number; pixels: Uint8Array; valid: Uint8Array };
+  let device: string | undefined;
+  if (backend === "cuda") {
+    const { rasterizeCuda } = await import("./lightmap-bake-cuda.js");
+    const cuda = await rasterizeCuda(triangles, lights, width, height);
+    raster = cuda;
+    device = cuda.device;
+  } else {
+    const occlusion = await buildOcclusionIndex(triangles);
+    raster = rasterize(triangles, lights, occlusion, width, height);
+    occlusion.dispose();
+  }
   const validTexels = raster.valid.reduce((sum, value) => sum + (value === 1 ? 1 : 0), 0);
   const dilatedTexels = dilate(raster.pixels, raster.valid, width, height, padding);
   return {
+    backend,
+    ...(device === undefined ? {} : { device }),
     dilatedTexels,
     height,
     materialTargets: [...new Set(triangles.map((triangle) => triangle.material))].sort(),

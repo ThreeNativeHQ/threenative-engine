@@ -661,7 +661,16 @@ export function parseLightmap(raw: unknown): ILightmapPassOptions {
       "TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.padding must be a positive integer.",
     );
   }
-  return { atlasSize: raw.atlasSize as number, padding: raw.padding as number };
+  if (raw.backend !== undefined && raw.backend !== "cpu" && raw.backend !== "cuda") {
+    throw new Error(
+      'TN_ASSETS_CONFIG_INVALID: assets.models.lightmap.backend must be "cpu" or "cuda".',
+    );
+  }
+  return {
+    atlasSize: raw.atlasSize as number,
+    ...(raw.backend === undefined ? {} : { backend: raw.backend }),
+    padding: raw.padding as number,
+  };
 }
 
 export function parseModelPasses(raw: unknown): IModelPassesOptions {

@@ -100,7 +100,9 @@ export type { ILightmapPassOptions } from "./passes/lightmap.js";
  * Generates lightmap UVs and bakes a static GLB's lightmap atlas.
  * @situation add baked static lighting to a model
  * @situation generate TEXCOORD_1 data for a lightmapped scene
+ * @situation bake a large lightmap faster on an NVIDIA GPU with CUDA
  * @constraint the input must be a static self-contained GLB with at least one punctual light
+ * @constraint `backend: "cuda"` is development-time only: it needs nvcc and an NVIDIA GPU on the build machine, writes the same portable KTX2 as the CPU, and fails the build instead of falling back
  * @example const pass = lightmapPass({ atlasSize: 1024, padding: 2 });
  */
 export { lightmapPass } from "./passes/lightmap.js";

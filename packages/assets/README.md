@@ -191,6 +191,24 @@ fail closed on KTX2 because those native hosts do not yet carry a decoder.
 | Negative control | Setting `material.lightMap = null` made `staticLightReady` and the win assertion fail. |
 | Native status | Linux desktop rendered the packed GLB/KTX2 with a clean playtest; Android/iOS still fail closed because their hosts have no KTX2 decoder. |
 
+### Optional CUDA bake backend (development time)
+
+`lightmap: { atlasSize, padding, backend: "cuda" }` shades the atlas on an NVIDIA GPU instead of the
+CPU. It is for the machine that cooks the assets, not for players: the output is the same standard
+GLB and KTX2, byte for byte, and every player platform loads it as before. The CPU stays the
+default and the reference.
+
+- The first CUDA bake compiles the kernel with the machine's own `nvcc` (`CUDA_PATH`, `CUDA_HOME`,
+  `PATH`, `/usr/local/cuda` or `/opt/cuda`) into `$XDG_CACHE_HOME/threenative/lightmap-cuda/`
+  (default `~/.cache/...`). Later bakes reuse it. It needs a GPU of sm_75 (Turing) or newer.
+- When `nvcc`, the driver or the GPU is missing, or the kernel fails, the build stops with a
+  `TN_ASSETS_LIGHTMAP_CUDA_*` error that names the reason. A `"cuda"` request never falls back
+  to the CPU in silence. Remove `backend` (or set `"cpu"`) to bake on the CPU.
+- The kernel repeats the CPU arithmetic in double precision. It computes the same direct
+  Lambert light and shadow visibility, not multi-bounce GI.
+- Re-measure with `pnpm exec tsx scripts/bench-lightmap-backends.ts`. It takes the shared GPU
+  measurement slot.
+
 ## Audio conditioning
 
 `AssetKind` classified `.ogg`, `.wav` and `.mp3` as audio from the beginning and nothing acted on

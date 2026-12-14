@@ -128,6 +128,12 @@ export interface IThreeNativeModelsConfig {
   /** Standard glTF TEXCOORD_1 atlas generation for offline static-light assets. */
   readonly lightmap?: {
     readonly atlasSize: number;
+    /**
+     * Where the bake shades texels: `"cpu"` (default, the reference) or `"cuda"`, an opt-in
+     * development-time accelerator that needs the CUDA toolkit and an NVIDIA GPU on the build
+     * machine. Both write the same portable `.ktx2`; `"cuda"` fails the build when CUDA is missing.
+     */
+    readonly backend?: "cpu" | "cuda";
     readonly padding: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;

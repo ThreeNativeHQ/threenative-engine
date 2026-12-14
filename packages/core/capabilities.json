@@ -251,18 +251,24 @@
     {
       "aliases": [],
       "constraints": [
-        "the input must be a static self-contained GLB with at least one punctual light"
+        "the input must be a static self-contained GLB with at least one punctual light",
+        "`backend: \"cuda\"` is development-time only: it needs nvcc and an NVIDIA GPU on the build machine, writes the same portable KTX2 as the CPU, and fails the build instead of falling back"
       ],
       "example": "const pass = lightmapPass({ atlasSize: 1024, padding: 2 });",
       "importPath": "@threenative/assets",
       "kind": "function",
       "overrides": [],
       "package": "@threenative/assets",
-      "members": ["options.atlasSize: number", "options.padding: number"],
+      "members": [
+        "options.atlasSize: number",
+        "options.backend?: LightmapBackend",
+        "options.padding: number"
+      ],
       "signature": "export function lightmapPass(options: ILightmapPassOptions): IAssetPass { … }",
       "situations": [
         "add baked static lighting to a model",
-        "generate TEXCOORD_1 data for a lightmapped scene"
+        "generate TEXCOORD_1 data for a lightmapped scene",
+        "bake a large lightmap faster on an NVIDIA GPU with CUDA"
       ],
       "summary": "Generates lightmap UVs and bakes a static GLB's lightmap atlas.",
       "supersedes": [],

@@ -101,6 +101,16 @@ describe("lightmapPass", () => {
     expect(basis.cacheKey).toBe(JSON.stringify(options));
     expect(createLightmapPass(options, false).cacheKey).toBe(basis.cacheKey);
     expect(createLightmapPass(options, true).cacheKey).not.toBe(basis.cacheKey);
+    // An explicit CPU backend is the default, so existing cook-cache entries stay valid; CUDA
+    // output carries its own backend metadata, so it gets its own key.
+    expect(lightmapPass({ ...options, backend: "cpu" }).cacheKey).toBe(basis.cacheKey);
+    expect(JSON.parse(lightmapPass({ ...options, backend: "cuda" }).cacheKey ?? "{}")).toEqual({
+      ...options,
+      backend: "cuda",
+    });
+    expect(() => lightmapPass({ ...options, backend: "optix" as never })).toThrow(
+      /TN_ASSETS_LIGHTMAP_CONFIG_INVALID: backend/u,
+    );
   });
 
   it("writes TEXCOORD_1 for every baked primitive and preserves TEXCOORD_0", async () => {

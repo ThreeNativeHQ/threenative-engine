@@ -142,6 +142,8 @@ export interface IThreeNativeModelsConfig {
       };
   readonly lightmap?: {
     readonly atlasSize: number;
+    /** `"cpu"` (default) or the opt-in development-time `"cuda"` bake backend. */
+    readonly backend?: "cpu" | "cuda";
     readonly padding: number;
   };
   readonly passes?: IThreeNativeModelPassesConfig;
@@ -1264,7 +1266,7 @@ export const MODELS_CONFIG_KEYS = [
   "textures",
   "virtual",
 ] as const;
-export const LIGHTMAP_CONFIG_KEYS = ["atlasSize", "padding"] as const;
+export const LIGHTMAP_CONFIG_KEYS = ["atlasSize", "backend", "padding"] as const;
 export const MODEL_PASS_KEYS: readonly string[] = [
   "dedup",
   "meshopt",
@@ -1315,8 +1317,16 @@ function validateModels(raw: unknown): NonNullable<IResolvedThreeNativeConfig["a
     if (atlasSize % 4 !== 0) {
       fail("TN_CONFIG_ASSETS_INVALID", "assets.models.lightmap.atlasSize must be a multiple of 4.");
     }
+    if (
+      rawLightmap.backend !== undefined &&
+      rawLightmap.backend !== "cpu" &&
+      rawLightmap.backend !== "cuda"
+    ) {
+      fail("TN_CONFIG_ASSETS_INVALID", 'assets.models.lightmap.backend must be "cpu" or "cuda".');
+    }
     lightmap = {
       atlasSize,
+      ...(rawLightmap.backend === undefined ? {} : { backend: rawLightmap.backend }),
       padding: positiveInteger(
         rawLightmap.padding,
         1,

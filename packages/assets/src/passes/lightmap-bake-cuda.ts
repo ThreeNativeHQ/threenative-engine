@@ -1,0 +1,332 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  constants,
+  accessSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { LIGHTMAP_CUDA_SOURCE } from "./lightmap-bake-kernel.js";
+import type { IPunctualLight, ITriangle } from "./lightmap-bake.js";
+
+/**
+ * Optional development-time CUDA backend for the static lightmap bake (PRD-981).
+ *
+ * The CPU baker in `lightmap-bake.ts` stays the default and the reference. This backend runs the
+ * same texel walk on an NVIDIA GPU: per-triangle coverage, then one thread per texel write that
+ * shades every light and casts its shadow ray through a BVH. The kernel repeats the CPU arithmetic
+ * operation for operation in double precision, compiled with `-fmad=false` because JavaScript never
+ * fuses a multiply-add, so its output matches the CPU bake byte for byte on the parity fixtures.
+ *
+ * Nothing here is a runtime dependency: players load the same standard `.ktx2`. The kernel is
+ * compiled once per source/toolkit pair with the machine's own `nvcc` into a private cache and run
+ * as a child process with a fixed argument list (no shell). Every failure throws a named error;
+ * an explicit CUDA request never falls back to the CPU in silence.
+ */
+
+const execFileAsync = promisify(execFile);
+const COMPILE_TIMEOUT_MS = 180_000;
+const BAKE_TIMEOUT_MS = 30 * 60_000;
+const STDERR_LIMIT = 16_384;
+const INPUT_MAGIC = 0x4d4c4e54; // "TNLM"
+const OUTPUT_MAGIC = 0x4f4c4e54; // "TNLO"
+const PROTOCOL_VERSION = 1;
+const TRIANGLE_DOUBLES = 24;
+const LIGHT_BYTES = 8 + 13 * 8;
+const OUTPUT_HEADER_BYTES = 4 + 4 + 8 + 8 + 8 + 256;
+// sm_75 (Turing) is the oldest architecture CUDA 13 still targets; the embedded PTX lets the
+// driver JIT the same kernel for any newer GPU.
+const NVCC_ARCH = ["-gencode", "arch=compute_75,code=[sm_75,compute_75]"];
+
+export interface ICudaLightmapRaster {
+  readonly device: string;
+  readonly deviceBytes: number;
+  readonly kernelMs: number;
+  readonly occludedTexels: number;
+  readonly pixels: Uint8Array;
+  readonly valid: Uint8Array;
+}
+
+export function cudaUnavailable(reason: string): Error {
+  return new Error(
+    `TN_ASSETS_LIGHTMAP_CUDA_UNAVAILABLE: lightmap backend "cuda" was requested but ${reason}. Remove assets.models.lightmap.backend (or set it to "cpu") to bake on the CPU.`,
+  );
+}
+
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const STANDARD_NVCC = ["/usr/local/cuda/bin/nvcc", "/opt/cuda/bin/nvcc"];
+
+/** The toolkit's own `nvcc`: CUDA_PATH/CUDA_HOME, then PATH, then the standard install roots. */
+export function resolveNvcc(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbacks: readonly string[] = STANDARD_NVCC,
+): string | null {
+  const roots = [env.CUDA_PATH, env.CUDA_HOME].filter(
+    (value): value is string => typeof value === "string" && path.isAbsolute(value),
+  );
+  const candidates = [
+    ...roots.map((root) => path.join(root, "bin", "nvcc")),
+    ...(env.PATH ?? "")
+      .split(path.delimiter)
+      .filter((entry) => path.isAbsolute(entry))
+      .map((entry) => path.join(entry, "nvcc")),
+    ...fallbacks,
+  ];
+  return candidates.find(isExecutable) ?? null;
+}
+
+function cacheRoot(env: NodeJS.ProcessEnv): string {
+  const base =
+    typeof env.XDG_CACHE_HOME === "string" && path.isAbsolute(env.XDG_CACHE_HOME)
+      ? env.XDG_CACHE_HOME
+      : path.join(homedir(), ".cache");
+  return path.join(base, "threenative", "lightmap-cuda");
+}
+
+const versions = new Map<string, Promise<string>>();
+const building = new Map<string, Promise<string>>();
+
+function nvccVersion(nvcc: string): Promise<string> {
+  let pending = versions.get(nvcc);
+  if (pending === undefined) {
+    pending = execFileAsync(nvcc, ["--version"], { timeout: 30_000 }).then(
+      (result) => result.stdout,
+      (error: unknown) => {
+        versions.delete(nvcc);
+        throw cudaUnavailable(`'${nvcc} --version' failed (${errorText(error)})`);
+      },
+    );
+    versions.set(nvcc, pending);
+  }
+  return pending;
+}
+
+async function compileKernel(nvcc: string, binary: string): Promise<string> {
+  const directory = path.dirname(binary);
+  mkdirSync(directory, { mode: 0o700, recursive: true });
+  const unique = `${String(process.pid)}-${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
+  const source = path.join(directory, `lightmap-bake-${unique}.cu`);
+  const output = path.join(directory, `lightmap-bake-${unique}.tmp`);
+  writeFileSync(source, LIGHTMAP_CUDA_SOURCE, { mode: 0o600 });
+  try {
+    await execFileAsync(
+      nvcc,
+      ["-O3", "-std=c++17", "-fmad=false", ...NVCC_ARCH, "-o", output, source],
+      { maxBuffer: 4 * 1024 * 1024, timeout: COMPILE_TIMEOUT_MS },
+    );
+    // A rename is atomic: a concurrent worker sees no binary or a whole one, never a partial file.
+    renameSync(output, binary);
+  } catch (error) {
+    rmSync(output, { force: true });
+    throw cudaUnavailable(`nvcc could not compile the bake kernel (${errorText(error)})`);
+  } finally {
+    rmSync(source, { force: true });
+  }
+  return binary;
+}
+
+/** Compiles (or reuses) the bake kernel for this machine's toolkit. Throws the named reason. */
+export async function cudaLightmapBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbacks: readonly string[] = STANDARD_NVCC,
+): Promise<string> {
+  const nvcc = resolveNvcc(env, fallbacks);
+  if (nvcc === null) {
+    throw cudaUnavailable(
+      "no nvcc was found in CUDA_PATH, CUDA_HOME, PATH, /usr/local/cuda or /opt/cuda",
+    );
+  }
+  const hash = createHash("sha256")
+    .update(LIGHTMAP_CUDA_SOURCE)
+    .update(await nvccVersion(nvcc))
+    .update(NVCC_ARCH.join(" "))
+    .digest("hex")
+    .slice(0, 24);
+  const binary = path.join(cacheRoot(env), hash, "lightmap-bake");
+  if (isExecutable(binary)) return binary;
+  let pending = building.get(binary);
+  if (pending === undefined) {
+    pending = compileKernel(nvcc, binary).finally(() => building.delete(binary));
+    building.set(binary, pending);
+  }
+  return pending;
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    const detail =
+      typeof stderr === "string" && stderr.trim() !== "" ? stderr.trim() : error.message;
+    return detail.slice(0, STDERR_LIMIT);
+  }
+  return String(error);
+}
+
+function lightType(light: IPunctualLight): number {
+  return light.type === "directional" ? 0 : light.type === "point" ? 1 : 2;
+}
+
+/**
+ * Host-endian request (the kernel runs on the same machine): a 6 x u32 header, 24 doubles per
+ * triangle (world positions, world normals, TEXCOORD_1), then per light a u32 type, a u32 pad and
+ * 13 doubles.
+ */
+export function encodeCudaRequest(
+  triangles: readonly ITriangle[],
+  lights: readonly IPunctualLight[],
+  width: number,
+  height: number,
+): Buffer {
+  const headerBytes = 4 * 6;
+  const lightsAt = headerBytes + triangles.length * TRIANGLE_DOUBLES * 8;
+  const bytes = new ArrayBuffer(lightsAt + lights.length * LIGHT_BYTES);
+  new Uint32Array(bytes, 0, 6).set([
+    INPUT_MAGIC,
+    PROTOCOL_VERSION,
+    width,
+    height,
+    triangles.length,
+    lights.length,
+  ]);
+  const doubles = new Float64Array(bytes, headerBytes, triangles.length * TRIANGLE_DOUBLES);
+  for (const [index, triangle] of triangles.entries()) {
+    doubles.set(
+      [...triangle.positions.flat(), ...triangle.normals.flat(), ...triangle.uv.flat()],
+      index * TRIANGLE_DOUBLES,
+    );
+  }
+  for (const [index, light] of lights.entries()) {
+    const at = lightsAt + index * LIGHT_BYTES;
+    new Uint32Array(bytes, at, 2).set([lightType(light), 0]);
+    new Float64Array(bytes, at + 8, 13).set([
+      ...light.color,
+      ...light.direction,
+      ...light.position,
+      light.intensity,
+      light.range ?? -1,
+      // The CPU baker evaluates these cosines in JavaScript; sending them keeps libm out of parity.
+      Math.cos(light.outerConeAngle),
+      Math.cos(light.innerConeAngle),
+    ]);
+  }
+  return Buffer.from(bytes);
+}
+
+export function decodeCudaResponse(
+  output: Buffer,
+  width: number,
+  height: number,
+): ICudaLightmapRaster {
+  const texels = width * height;
+  if (output.length !== OUTPUT_HEADER_BYTES + texels * 5) {
+    throw new Error(
+      `TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned ${String(output.length)} bytes; expected ${String(OUTPUT_HEADER_BYTES + texels * 5)}.`,
+    );
+  }
+  if (output.readUInt32LE(0) !== OUTPUT_MAGIC || output.readUInt32LE(4) !== PROTOCOL_VERSION) {
+    throw new Error("TN_ASSETS_LIGHTMAP_CUDA_FAILED: the bake kernel returned an unknown header.");
+  }
+  const device = output
+    .subarray(32, 32 + 256)
+    .toString("utf8")
+    .replace(/\0[\s\S]*$/u, "");
+  const body = OUTPUT_HEADER_BYTES;
+  return {
+    device,
+    deviceBytes: Number(output.readBigUInt64LE(24)),
+    kernelMs: output.readDoubleLE(16),
+    occludedTexels: Number(output.readBigUInt64LE(8)),
+    pixels: new Uint8Array(output.buffer, output.byteOffset + body, texels * 4).slice(),
+    valid: new Uint8Array(output.buffer, output.byteOffset + body + texels * 4, texels).slice(),
+  };
+}
+
+/** Runs the compiled kernel on one request; exported for the protocol and timeout specs. */
+export function runCudaKernel(
+  binary: string,
+  input: Buffer,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, [], { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const chunks: Buffer[] = [];
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < STDERR_LIMIT) stderr += chunk.toString("utf8");
+    });
+    child.stdin.on("error", () => {
+      // The exit handler reports the kernel's own reason; EPIPE only means it stopped reading.
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(cudaUnavailable(`the bake kernel could not start (${error.message})`));
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(
+          new Error(
+            `TN_ASSETS_LIGHTMAP_CUDA_TIMEOUT: the CUDA bake exceeded ${String(timeoutMs)} ms and was stopped.`,
+          ),
+        );
+        return;
+      }
+      if (code !== 0) {
+        const reason = stderr.trim().slice(0, STDERR_LIMIT) || `exit ${String(code ?? signal)}`;
+        // The kernel names its own errors (TN_ASSETS_LIGHTMAP_CUDA_*); keep them as the message.
+        reject(
+          new Error(
+            reason.startsWith("TN_ASSETS_LIGHTMAP_CUDA_")
+              ? reason
+              : `TN_ASSETS_LIGHTMAP_CUDA_FAILED: ${reason}`,
+          ),
+        );
+        return;
+      }
+      resolve(Buffer.concat(chunks));
+    });
+    child.stdin.end(input);
+  });
+}
+
+/** Rasterizes and shades the atlas on the GPU. Dilation and bookkeeping stay in the caller. */
+export async function rasterizeCuda(
+  triangles: readonly ITriangle[],
+  lights: readonly IPunctualLight[],
+  width: number,
+  height: number,
+  options: { readonly env?: NodeJS.ProcessEnv; readonly timeoutMs?: number } = {},
+): Promise<ICudaLightmapRaster> {
+  const env = options.env ?? process.env;
+  const binary = await cudaLightmapBinary(env);
+  if (!existsSync(binary)) throw cudaUnavailable(`the compiled kernel '${binary}' is missing`);
+  const output = await runCudaKernel(
+    binary,
+    encodeCudaRequest(triangles, lights, width, height),
+    options.timeoutMs ?? BAKE_TIMEOUT_MS,
+    env,
+  );
+  return decodeCudaResponse(output, width, height);
+}
