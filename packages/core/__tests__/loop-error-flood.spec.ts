@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { resetLaunchFailures } from "../src/launch-diagnostics.js";
 import { FixedStepLoop } from "../src/loop.js";
 
 /** Studio trial 2026-11-20T15-30: a half-edited scene threw on every frame. Each error that escaped the
@@ -50,5 +51,48 @@ describe("a frame that throws on every frame", () => {
     expect(state.updates).toBeGreaterThan(before);
     state.error = "RIVALS is not defined";
     expect(frames(21, 30)).toBe(1);
+  });
+});
+
+/** Midway, ocean shader refused: the failed Wasm engine kept drawing until the page went, and each
+ * draw escaped as a page error after the reload into the Three.js engine was already under way. */
+describe("a frame that fails on the Wasm engine before the reveal", () => {
+  it("reloads into the Three.js engine without escaping, then stops drawing", () => {
+    resetLaunchFailures();
+    const reload = vi.fn();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let next: ((time: number) => void) | undefined;
+    let renders = 0;
+    const loop = new FixedStepLoop({
+      cancelFrame: () => undefined,
+      onRender: () => {
+        renders += 1;
+        throw new Error("TN_WASM_DEVICE_ERROR: Error while parsing WGSL");
+      },
+      onUpdate: () => undefined,
+      requestFrame: (callback) => {
+        next = callback;
+        return 1;
+      },
+    });
+    try {
+      loop.start(0);
+      for (let frame = 1; frame <= 10; frame++)
+        expect(() => next?.((frame * 1000) / 60)).not.toThrow();
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(renders).toBe(1);
+      expect(String(warn.mock.calls.at(-1)?.[0])).toMatch(/^TN_ENGINE_FALLBACK: /u);
+    } finally {
+      loop.stop();
+      resetLaunchFailures();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

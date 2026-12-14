@@ -1287,10 +1287,17 @@ describe("createRenderer", () => {
     }
   });
 
-  it("names the browser's own reason when it refuses every WebGL2 context", async () => {
-    // Chrome 151 with the GPU disabled: the creation error fires inside getContext, which returns null.
-    const status =
-      "Could not create a WebGL context, VENDOR = 0xffff, DEVICE = 0xffff, GL_VENDOR = Disabled, GL_RENDERER = Disabled";
+  it.each([
+    [
+      "a blocklisted GPU",
+      "Could not create a WebGL context, VENDOR = 0xffff, DEVICE = 0xffff, GL_VENDOR = Disabled, GL_RENDERER = Disabled",
+    ],
+    [
+      "the hardware acceleration setting turned off",
+      "Could not create a WebGL context, VENDOR = 0x10de, DEVICE = 0x1e87, Sandboxed = no, Optimus = no, AMD switchable = no, Reset notification strategy = 0x0000, ErrorMessage = BindToCurrentSequence failed: .",
+    ],
+  ])("tells the player how to turn graphics acceleration on for %s", async (_case, status) => {
+    // Chrome 151, measured: the creation error fires inside getContext, which returns null.
     const refusing = (): HTMLCanvasElement => {
       const canvas = testCanvas();
       return Object.assign(canvas, {
@@ -1309,7 +1316,7 @@ describe("createRenderer", () => {
       await expect(createRenderer({ canvas })).rejects.toMatchObject({
         code: "TN_NO_RENDERER",
         message: expect.stringMatching(
-          /graphics acceleration.* WebGL2 failed: WebGL2 context unavailable\. The browser said: Could not create a WebGL context, .*GL_VENDOR = Disabled.* WebGPU failed: /,
+          /Use graphics acceleration when available.* WebGL2 failed: WebGL2 context unavailable\. The browser said: Could not create a WebGL context, .* WebGPU failed: /,
         ),
       });
     } finally {
