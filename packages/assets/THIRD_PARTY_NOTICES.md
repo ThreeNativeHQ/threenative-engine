@@ -62,5 +62,5 @@ The rebuild is modified: `scripts/xatlas-thread-count.patch` takes the thread co
 caller, at least 2. `scripts/build-xatlas.sh` builds it with the Emscripten container above, with
 `-O3`, pthreads and no assertions.
 
-- `xatlas.cjs` SHA-256: `83c0706d8138765426f798882912ff430e0e0dfa29e84889cd4d0ae0f548a2ab`
+- `xatlas.cjs` SHA-256: `173b9c5b228655129af7b1ffb02bfbcf45721a1d67a9a21afb4dc09ca1970a30`
 - `xatlas.wasm` SHA-256: `a71411380f486d4bef114d59157d3075f8eb4d099c82d814517264b49b187b78`

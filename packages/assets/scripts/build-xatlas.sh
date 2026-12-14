@@ -5,7 +5,7 @@ set -euo pipefail
 
 readonly PINNED_COMMIT="517dae99cc547213a76ce7cbc1334df12db67c11"
 readonly EMSDK_IMAGE="emscripten/emsdk@sha256:27bc6267cb285223b8aebb7627bfebae7cb3ad2aaa0d5923b8aa5321793033e8"
-readonly EXPECTED_JS_SHA256="83c0706d8138765426f798882912ff430e0e0dfa29e84889cd4d0ae0f548a2ab"
+readonly EXPECTED_JS_SHA256="173b9c5b228655129af7b1ffb02bfbcf45721a1d67a9a21afb4dc09ca1970a30"
 readonly EXPECTED_WASM_SHA256="a71411380f486d4bef114d59157d3075f8eb4d099c82d814517264b49b187b78"
 readonly PACKAGE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -41,7 +41,7 @@ docker run --rm \
       -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s ALLOW_MEMORY_GROWTH=1 -s MODULARIZE=1 -s EXPORT_ES6=0 \
       -s ENVIRONMENT=node -s EXPORT_NAME=createXAtlasModule \
       "-sPTHREAD_POOL_SIZE=Math.max(2,Module.xatlasThreads||2)-1" \
-      "-sEXPORTED_RUNTIME_METHODS=[HEAPF32,HEAPU16,HEAPU32]" "-sEXPORTED_FUNCTIONS=[_free,_malloc]" \
+      "-sEXPORTED_RUNTIME_METHODS=[HEAPF32,HEAPU16,HEAPU32,wasmMemory]" "-sEXPORTED_FUNCTIONS=[_free,_malloc]" \
       -s ASSERTIONS=0 -DNDEBUG \
       -o /src/build/xatlas.js --js-library ./source/web/jslib.js \
       source/web/*.cpp source/xatlas/xatlas.cpp

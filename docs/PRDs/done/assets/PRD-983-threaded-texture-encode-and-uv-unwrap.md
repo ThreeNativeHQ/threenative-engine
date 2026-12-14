@@ -45,7 +45,17 @@ Both upstreams were checked for byte identity before any code changed:
 - **Thread budget:** `cookThreadBudget` gives the main thread the cores, at most 8. A compile pool
   worker gets `floor(cores / concurrency)`, so a 12-worker cook does not start 96 threads.
 - **Fail closed:** without its thread file the Basis module never finishes loading, so a missing
-  `basis_encoder_threads.js` throws `TN_ASSETS_KTX2_ENCODER_MISSING` instead of hanging.
+  `basis_encoder_threads.js` throws `TN_ASSETS_KTX2_ENCODER_MISSING` instead of hanging. A missing
+  `xatlas.wasm` throws `TN_ASSETS_LIGHTMAP_XATLAS_MISSING`.
+- **Heap views (found in review):** `api.mjs` reads the module's exported heap views. An unwrap
+  thread that grows the shared memory leaves this thread's views at the old length, and a read past
+  it returns an empty array. The pass rebuilds the views from the exported `wasmMemory` before
+  `api.mjs` reads or writes, and rejects an unwrap whose index count changed. The Basis glue does
+  not need this: its embind readers refresh their views first, and the encoder reads no view.
+- **16-bit limit (found with the review test):** xatlasjs returns 16-bit indices. An unwrap whose
+  seams push a primitive past 65,536 vertices wrapped its indices into garbage, and the bake then
+  ran for over 30 minutes. HEAD had the same limit. The pass now rejects that unwrap with
+  `TN_ASSETS_LIGHTMAP_GEOMETRY_UNSUPPORTED`.
 
 The bytes do not change, so `KTX2_ENCODER_VERSION` and every cache key stay as they are.
 
@@ -67,6 +77,9 @@ The bytes do not change, so `KTX2_ENCODER_VERSION` and every cache key stay as t
 - [x] The threaded xatlas build is reproducible. proof: `XATLAS_JS_DIR=<517dae99 checkout> bash packages/assets/scripts/build-xatlas.sh`, both hashes `OK` on two builds
 - [x] The lightmap cook keeps HEAD's GLB (which carries the UV2 atlas) and KTX2 bytes, in source and from `dist/`. proof: `cook-threads.spec.ts` and `package-dist.spec.ts`, pins `4b247fca…` and `f23c9f9a…`. `blockAlign: false` turns the GLB pin red, and a removed `dist/xatlas.cjs` turns the dist test red
 - [x] Two concurrent passes on one thread keep their own atlas. proof: `cook-threads.spec.ts`. An `await` inside the atlas window turns it red (`RuntimeError: Aborted()`)
+
+- [x] A large mesh keeps every triangle when an unwrap thread grows the Wasm memory. proof: `lightmap-large-unwrap.spec.ts`, a 33k-vertex grid cooks to HEAD's GLB `3f72c773…` and KTX2 `f83cc970…`. Without the heap-view refresh it fails with `TN_ASSETS_LIGHTMAP_ATLAS_INVALID: … returned 0 indices for 135000`
+- [x] An unwrap past 65,536 vertices fails with a named error instead of a corrupt cook. proof: `lightmap-large-unwrap.spec.ts`, a 215-cell grid is rejected with `TN_ASSETS_LIGHTMAP_GEOMETRY_UNSUPPORTED` in 10 s. Without the guard the cook resolves with wrapped indices
 
 #### Phase 3: Net gain
 
@@ -92,5 +105,8 @@ The bytes do not change, so `KTX2_ENCODER_VERSION` and every cache key stay as t
 - 2026-12-14, implementing agent: the threaded Basis build replaces the single build instead of
   shipping beside it. On one thread it writes the same bytes, so the Basis files grow by 40 KB
   instead of 3.3 MB. The rebuilt xatlas adds 290 KB.
+- 2026-12-14, implementing agent: xatlas runs at least 2 threads, so a pool worker whose share is
+  one core runs one extra thread during an unwrap. This is accepted, because the upstream scheduler
+  corrupts memory with 1.
 - 2026-12-14, implementing agent: the `xatlasjs` dependency stays for `api.mjs`, its JavaScript
   wrapper. Only the Wasm module and its glue are rebuilt.
