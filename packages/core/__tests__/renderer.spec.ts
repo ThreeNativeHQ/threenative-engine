@@ -1697,6 +1697,68 @@ describe("createRenderer", () => {
     }
   });
 
+  it("keeps the Wasm engine's own recoveries ahead of the Three.js engine, the final attempt", async () => {
+    // A page on the Wasm engine: the facade refuses WebGLRenderer, and a reload is the way to Three.js.
+    const stored = new Map<string, string>();
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    vi.stubGlobal("navigator", { gpu: {} });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const oom = "TN_WASM_DEVICE_ERROR: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    const facadeRefusesWebgl = () => {
+      throw new Error("TN_NATIVE_UNCATALOGUED_WEBGLRENDERER: the Wasm engine draws WebGPU only");
+    };
+    const start = (webgpuFactory: (canvas: HTMLCanvasElement) => unknown) =>
+      Promise.race([
+        createRenderer({
+          canvas: testCanvas(),
+          preferWebGPU: true,
+          report: () => undefined,
+          webgl2Factory: facadeRefusesWebgl,
+          webgpuFactory: webgpuFactory as never,
+        }).then(
+          (renderer) => renderer,
+          (error: unknown) => `rejected:${error instanceof Error ? error.message : String(error)}`,
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve("reloading"), 1500)),
+      ]);
+    try {
+      // The memory retry, a native recovery, starts the engine: Three.js is never asked for.
+      let calls = 0;
+      const recovered = await start((canvas) => ({
+        domElement: canvas,
+        dispose: () => undefined,
+        init: () => (calls++ === 0 ? Promise.reject(new Error(oom)) : Promise.resolve()),
+        render: () => undefined,
+        setSize: () => undefined,
+      }));
+      expect(typeof recovered === "string" ? recovered : "started").toBe("started");
+      expect(reload).not.toHaveBeenCalled();
+      expect(stored.has("tnWebglFallback")).toBe(false);
+      (recovered as { dispose(): void }).dispose();
+      // Still full after the retry: the native memory reload comes first...
+      const failing = () => ({
+        dispose: () => undefined,
+        init: () => Promise.reject(new Error(oom)),
+      });
+      expect(await start(failing)).toBe("reloading");
+      expect(stored.has("threenative.gpuMemoryReload")).toBe(true);
+      expect(stored.has("tnWebglFallback")).toBe(false);
+      // ...and on the reloaded page, still full, the Three.js engine is the final attempt.
+      reload.mockClear();
+      expect(await start(failing)).toBe("reloading");
+      expect(stored.get("tnWebglFallback")).toBe("1");
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("routes mid-boot WebGL2 fallback reloads from a worker realm without throwing TN_NO_RENDERER", async () => {
     const { reloadIntoWebglFallback, routeWebglFallbackReload } = await import(
       "../src/launch-diagnostics.js"

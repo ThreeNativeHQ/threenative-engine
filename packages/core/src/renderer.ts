@@ -2573,6 +2573,13 @@ async function openRenderer(
       // The Wasm facade refuses WebGLRenderer even when the browser supports WebGL2.
       const webglUnavailable =
         error instanceof Error && error.message.startsWith("TN_NATIVE_UNCATALOGUED_WEBGLRENDERER:");
+      // The Wasm engine has no WebGL fallback, so a GPU still full after the retry has one native cure
+      // left, the memory reload, and it comes before the Three.js engine (the final attempt).
+      if (
+        webgpuFailure !== undefined &&
+        reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true)
+      )
+        await new Promise(() => undefined);
       if (
         webglUnavailable &&
         webgpuFailure !== undefined &&
@@ -2580,9 +2587,6 @@ async function openRenderer(
       ) {
         await new Promise(() => undefined);
       }
-      // The Wasm engine has no WebGL fallback, so a GPU still full after the retry has one cure left.
-      if (webgpuFailure !== undefined)
-        reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true);
       const guidance = webglUnavailable
         ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
         : webglRefusal?.includes("= Disabled")

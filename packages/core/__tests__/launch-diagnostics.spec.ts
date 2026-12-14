@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ENGINE_FALLBACK_REASON_KEY,
   type ILaunchFailure,
+  failOverToThreeEngine,
+  markLaunchRevealed,
   onLaunchFailure,
   reloadAfterGpuMemoryLoss,
   reportLaunchFailure,
@@ -279,5 +282,90 @@ describe("the reload after the GPU ran out of memory", () => {
     routeGpuMemoryReload(route);
     expect(reloadAfterGpuMemoryLoss(oom)).toBe(true);
     expect(route).toHaveBeenCalledWith(oom);
+  });
+});
+
+describe("the Three.js engine as the final startup attempt", () => {
+  const shader =
+    "TN_WASM_DEVICE_ERROR: 1 error generated while compiling the shader: 1491:515: maximum parser recursive depth reached";
+
+  /** A page on the Wasm engine: `location.reload` and a tab's `sessionStorage`, stubbed on globalThis. */
+  function page() {
+    const stored = new Map<string, string>();
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    return { reload, stored };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    resetLaunchFailures();
+    return () => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    };
+  });
+
+  it("reloads once into the Three.js engine when the Wasm engine fails before the reveal, never in a loop", () => {
+    const { reload, stored } = page();
+    const seen: ILaunchFailure[] = [];
+    onLaunchFailure((failure) => seen.push(failure));
+    reportLaunchFailure({ kind: "start-failed", message: shader });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(stored.get("tnWebglFallback")).toBe("1");
+    expect(stored.get(ENGINE_FALLBACK_REASON_KEY)).toBe(shader);
+    expect(String(vi.mocked(console.warn).mock.calls.at(-1)?.[0])).toMatch(
+      /^TN_ENGINE_FALLBACK: .*Three\.js engine, the final attempt: TN_WASM_DEVICE_ERROR/u,
+    );
+    // The page is going away: no panel for a failure the next engine may not have.
+    expect(seen).toEqual([]);
+    // The same tab failing again (storage survived, the reload did not happen yet) does not reload twice.
+    expect(failOverToThreeEngine(shader)).toBe(false);
+    reportLaunchFailure({ kind: "load-failed", message: `Scene failed: ${shader}` });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(seen.map((failure) => failure.kind)).toEqual(["load-failed"]);
+  });
+
+  it("leaves gameplay failures after the reveal, failures the Wasm engine did not name, and Three.js pages alone", () => {
+    const { reload } = page();
+    expect(failOverToThreeEngine("TypeError: the game's own bug")).toBe(false);
+    markLaunchRevealed();
+    expect(failOverToThreeEngine(shader)).toBe(false);
+    resetLaunchFailures();
+    vi.stubGlobal("__tnWebEngineFallback", "WebGPU device failed on previous attempt");
+    expect(failOverToThreeEngine(shader)).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("lets the GPU-memory reload, the Wasm engine's own remedy, run first", () => {
+    const { reload, stored } = page();
+    const oom = "TN_WASM_DEVICE_LOST: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    expect(failOverToThreeEngine(oom)).toBe(false);
+    stored.set("threenative.gpuMemoryReload", "1");
+    expect(failOverToThreeEngine(oom)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("names both engines' reasons when the Three.js engine fails too", () => {
+    const { reload, stored } = page();
+    stored.set("tnWebglFallback", "1");
+    stored.set(ENGINE_FALLBACK_REASON_KEY, shader);
+    vi.stubGlobal("__tnWebEngineFallback", "WebGPU device failed on previous attempt");
+    const seen: ILaunchFailure[] = [];
+    onLaunchFailure((failure) => seen.push(failure));
+    reportLaunchFailure({
+      kind: "start-failed",
+      message: "The game failed to start: TN_NO_RENDERER: WebGL2 failed: context lost",
+    });
+    expect(reload).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.message).toBe(
+      `The game failed to start: TN_NO_RENDERER: WebGL2 failed: context lost\nThe Wasm engine failed first: ${shader}`,
+    );
   });
 });

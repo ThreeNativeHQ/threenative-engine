@@ -460,9 +460,10 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "    return { ok: false, reason: error instanceof Error ? error.message : String(error) };",
         "  }",
         "};",
-        "const __tnWebGpu = await __tnProbeWebGpu();",
+        "let __tnWebGpu = await __tnProbeWebGpu();",
         "let engine;",
         "if (__tnWebGpu.ok) {",
+        "  try {",
         "  if (globalThis.crossOriginIsolated !== true) await globalThis.__tnIsolation;",
       ];
       const threadsReport = "${globalThis.__tnWebThreads}";
@@ -489,8 +490,30 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
             '  if (!String(globalThis.__tnWebThreads).startsWith("on"))',
             `    console.warn(\`${off(`the engine runs without worker threads (${threadsReport}), so frames cost more.`).replaceAll("`", "\\`")}\`);`,
           ];
+      // The Wasm engine did not download, instantiate or bind: the Three.js engine is the final attempt
+      // (owner, 2026-12-13), once per tab, through the reload core's failOverToThreeEngine uses for later
+      // failures, so no worker or partial state of the failed engine survives. A realm that cannot reload
+      // binds Three.js here, before any game module ran. A strict threads refusal is the game's own
+      // named override and stays a refusal.
       const tail = [
-        "} else {",
+        "  } catch (__tnError) {",
+        "    const __tnReason = __tnError instanceof Error ? __tnError.message : String(__tnError);",
+        `    if (__tnReason.startsWith(${JSON.stringify(THREADS_OFF)})) throw __tnError;`,
+        "    __tnWebGpu = { ok: false, reason: `the Wasm engine did not start: ${__tnReason}` };",
+        "    let __tnReloading = false;",
+        "    try {",
+        '      if (globalThis.sessionStorage?.getItem("tnWebglFallback") !== "1" && typeof globalThis.location?.reload === "function") {',
+        '        globalThis.sessionStorage.setItem("tnWebglFallback", "1");',
+        '        globalThis.sessionStorage.setItem("tnEngineFallbackReason", __tnReason);',
+        "        console.warn(`TN_ENGINE_FALLBACK: the Wasm engine could not start, so this page reloads once into the Three.js engine, the final attempt: ${__tnReason}`);",
+        "        globalThis.location.reload();",
+        "        __tnReloading = true;",
+        "      }",
+        "    } catch {}",
+        "    if (__tnReloading) await new Promise(() => undefined);",
+        "  }",
+        "}",
+        "if (!__tnWebGpu.ok) {",
         "  globalThis.__tnWebEngineFallback = __tnWebGpu.reason;",
         '  globalThis.__TN_ENGINE__ = "threejs";',
         "  const [__tnThree, __tnWebgpu, __tnTslMod] = await Promise.all([",
