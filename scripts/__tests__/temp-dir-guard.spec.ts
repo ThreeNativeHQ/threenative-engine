@@ -330,6 +330,30 @@ const allowedProductionCreators = new Map<string, string>([
     "packages/three-native/tests/compatibility/run-native.ts",
     "The conformance CLI retains captured frames because failed pixel-comparison reports name their paths.",
   ],
+  [
+    "packages/runtime-native/__tests__/scriptw-captures.spec.ts",
+    "The Scriptw capture spec writes its replay rows into one scratch root and removes it in finally.",
+  ],
+  [
+    "packages/runtime-native/__tests__/scriptw-cold.spec.ts",
+    "The Scriptw cold-start spec stages each probe in one scratch folder and removes it in finally.",
+  ],
+  [
+    "packages/runtime-native/__tests__/scriptw-comparison.spec.ts",
+    "The Scriptw comparison spec writes each paired report into one scratch folder and removes it in finally.",
+  ],
+  [
+    "packages/runtime-native/__tests__/scriptw-desktop.spec.ts",
+    "The Scriptw desktop spec stages each kit, pin repository and package in its own scratch folder and removes it in finally; nested HUD staging lives inside that folder.",
+  ],
+  [
+    "packages/runtime-native/__tests__/scriptw-stress.spec.ts",
+    "The Scriptw Stress Lab spec writes each lab run into one scratch folder and removes it in finally.",
+  ],
+  [
+    "packages/runtime-native/__tests__/scriptw-timing.spec.ts",
+    "The Scriptw timing spec stages each timed window in one scratch root and removes it in finally.",
+  ],
 ]);
 
 /** Other specs create and remove temporary projects under packages/ while this walk runs. */

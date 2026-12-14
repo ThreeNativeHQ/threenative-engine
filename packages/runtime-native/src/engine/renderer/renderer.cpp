@@ -1755,6 +1755,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                 });
             },
             recordSampledTargets);
+        lastFrame_.postDraws = effectPasses;
         lastFrame_.draws += effectPasses;
         lastFrame_.triangles += effectPasses;
     }

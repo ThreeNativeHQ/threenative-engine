@@ -2140,9 +2140,13 @@ void RenderDatabase::batchMeshes(std::vector<DrawItem>& items) {
             return h;
         };
         const bool lowDirty = group.dirtyCount <= 32;
+        // A member's move is counted dirty in the one prepare that tracked it. When this slot skipped that prepare (a
+        // second camera, a compile or environment pass grouped the member under another key), its rows missed the
+        // move: only a slot written by the previous prepare may keep or patch its rows.
         const bool maybeSame = lowDirty && !resizedMat && !resizedCol && sc.identity == group.identity &&
                                sc.count == memberCount && sc.uniform == uniform &&
-                               sc.epoch == matrices.epoch();
+                               sc.epoch == matrices.epoch() && sc.frame + 1 == frame_;
+        sc.frame = frame_;
         uint64_t orderHash = 0;
         bool sameOrder = false;
         if (maybeSame) {

@@ -651,6 +651,7 @@ export async function extractUiStylesheets(
   uiDir: string,
   outDir: string,
   projectRoot?: string,
+  profile?: "scriptw",
 ): Promise<string[]> {
   await rm(outDir, { force: true, recursive: true });
   await mkdir(outDir);
@@ -687,7 +688,7 @@ export async function extractUiStylesheets(
   for (const file of sheets) {
     const css = await readFile(file, "utf8");
     await collectStylesheetAssets(uiDir, file, css, assets, projectRoot);
-    findings.push(...(await locateNativeCssViolations(uiDir, file, css, projectRoot)));
+    findings.push(...(await locateNativeCssViolations(uiDir, file, css, projectRoot, profile)));
   }
   // Raster images the UI build emitted: an image imported from JSX is referenced by the bundle, not
   // by any stylesheet, so nothing above names it. They sit in Vite's `assets/`, and stage flat by
@@ -969,8 +970,9 @@ async function locateNativeCssViolations(
   file: string,
   css: string,
   projectRoot?: string,
+  profile?: "scriptw",
 ): Promise<INativeCssFinding[]> {
-  const found = findNativeCssViolations(path.relative(build, file), css);
+  const found = findNativeCssViolations(path.relative(build, file), css, profile);
   if (projectRoot === undefined || found.length === 0) return found;
   const map = await stylesheetTraceMap(build, file, css);
   if (map === undefined) return found;

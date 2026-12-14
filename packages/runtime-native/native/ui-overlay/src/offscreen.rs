@@ -383,6 +383,14 @@ fn web_thread(
         let _ = ready.send(false);
         return;
     }
+    // A replay pins `prefers-reduced-motion` for the page. WebKitGTK answers it from GTK's
+    // `gtk-enable-animations`, which otherwise follows the desktop: 0 is no preference, 1 is reduce.
+    if let (Ok(pin), Some(settings)) = (
+        std::env::var("TN_UI_REDUCED_MOTION"),
+        gtk::Settings::default(),
+    ) {
+        settings.set_gtk_enable_animations(pin != "1");
+    }
     if shared.failed.load(Ordering::Acquire) {
         return;
     }

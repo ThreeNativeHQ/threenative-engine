@@ -45,14 +45,16 @@ export interface IStage {
  * instead of joining a material bucket.
  */
 /** Where the fox starts the route, at its waist. */
-export const STAGE_SPAWN: Readonly<Vector3> = new Vector3(-5, 1.2, 0);
+export function stageSpawn(): Vector3 {
+  return new Vector3(-5, 1.2, 0);
+}
 
 export function buildStage(rng: () => number): IStage {
   const group = new Group();
   const checkpoints: Vector3[] = [];
   const updaters: ((dt: number, time: number) => void)[] = [];
   const goalX = 92;
-  const spawn = STAGE_SPAWN.clone();
+  const spawn = stageSpawn();
 
   const solid = (mesh: Mesh): Mesh => {
     mesh.userData.solid = true;

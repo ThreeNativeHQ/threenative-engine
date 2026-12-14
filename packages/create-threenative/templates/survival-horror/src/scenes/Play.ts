@@ -651,7 +651,14 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const view = (inventory: Inventory): SlotView[] =>
       inventory.slots.map((stack) => ({ ...stack, label: ITEMS[stack.item].label }));
 
-    ctx.state.set({ ...stats, phase: "playing", menu: "none", message: "", messageTime: 0 });
+    ctx.state.set({
+      ...stats,
+      uiReady: ctx.state.getState().uiReady,
+      phase: "playing",
+      menu: "none",
+      message: "",
+      messageTime: 0,
+    });
     // Collect only after the characters and the wing are attached.
     this.#materialLighting = ctx.entities.add(
       "material-lighting",

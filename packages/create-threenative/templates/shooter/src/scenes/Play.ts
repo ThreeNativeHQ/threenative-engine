@@ -119,6 +119,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       }
     | undefined;
 
+  #stopSwell: (() => void) | undefined;
   #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
@@ -157,6 +158,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(): void {
+    this.#stopSwell?.();
+    this.#stopSwell = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
     this.#post?.dispose();
@@ -212,6 +215,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const loading = createLoadingScreen(ctx);
     const materials = createTownMaterials();
     const town: Town = buildTown(materials);
+    this.#stopSwell = ctx.beforeRender(town.updateSwell);
     // The exact half of a sight answer reads the town's own pieces and their world boxes. The
     // engine's auto batch hides the pieces behind merged draws and keeps them; `matrixAutoUpdate`
     // goes off because the town never moves, and the vans carry a parent transform.
@@ -775,11 +779,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       // game's level is supposed to be invisible, so any solid mesh at zero opacity is a defect.
       let invisibleMeshes = 0;
       ctx.scene.traverse((object) => {
-        const mesh = object as { isMesh?: boolean; material?: unknown };
-        if (mesh.isMesh !== true || mesh.material === undefined) return;
+        const mesh = object as Mesh;
+        if (mesh.isMesh !== true) return;
+        if (mesh.material === undefined) return;
         const surfaces = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const surface of surfaces) {
-          const material = surface as { opacity?: number; visible?: boolean };
+        for (const material of surfaces) {
           if (material.visible === false) continue;
           if ((material.opacity ?? 1) <= 0) invisibleMeshes += 1;
         }

@@ -365,6 +365,10 @@ public:
     double loopEnd() const { return loopEnd_; }
     void setLoopEnd(double time) { loopEnd_ = time; }
 
+    // Positive, source-frame steps per output frame. The default remains sample-exact.
+    void setPlaybackRate(double rate) { playbackRate_.setValue(static_cast<float>(rate)); }
+    AudioParam& playbackRate() { return playbackRate_; }
+
     // Playback control
     void start(double when = 0, double offset = 0, double duration = -1);
     void stop(double when = 0);
@@ -383,6 +387,7 @@ private:
     std::atomic<bool> endedPending_{false};
     /** Read head in buffer frames; fractional when the buffer rate differs from the context's. */
     double playbackPosition_ = 0;
+    AudioParam playbackRate_{1.0f};
     double startTime_ = 0;
     std::atomic<double> stopTime_{-1};
     double offsetTime_ = 0;
@@ -424,7 +429,10 @@ public:
     AudioVector3 listenerPosition() const;
     AudioVector3 listenerRight() const;
 
-    // Decode audio data (async in browser, sync here for simplicity)
+    bool hasOutput() const {
+        std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        return audioStream_ != nullptr;
+    }
 
     // Lifecycle
     void resume();

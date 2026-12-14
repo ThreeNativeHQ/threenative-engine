@@ -302,6 +302,7 @@ class RenderDatabase {
         uint64_t orderHash = 0;
         uint32_t count = 0;
         bool uniform = false;
+        uint64_t frame = 0;  // the prepare that last wrote this slot's rows
     };
     std::vector<BatchStoreCache> batchStoreCaches_;
     struct PaletteVersionCache {

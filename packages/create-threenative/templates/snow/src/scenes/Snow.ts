@@ -378,8 +378,9 @@ export class Snow extends Scene<GameState, IPhysicsContext> {
         activeCells: snow.activeCells,
         depth: snow.depth,
         memoryBytes: snow.memoryBytes,
-        pendingRows: surface.pendingRows,
         renderError: surface.renderError(),
+        // renderError flushes the dirty regions. Report the same surface snapshot.
+        pendingRows: surface.pendingRows,
         steps: snow.steps,
       }),
     });

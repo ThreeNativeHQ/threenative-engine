@@ -106,6 +106,17 @@ function testCanvas(width = 1280, height = 720): HTMLCanvasElement & { size: IVi
 }
 
 describe("AutoBatch", () => {
+  it("does not count a second draw of the shape-change tick as a quiet tick", () => {
+    const scene = new Scene();
+    const batch = new AutoBatch(scene, { settleFrames: 3 });
+    batch.settleNow();
+    town(8, scene);
+    for (const tick of [1, 1, 2, 3, 4]) batch.update(tick);
+    expect(draws(scene)).toBe(8);
+    batch.update(5);
+    expect(draws(scene)).toBe(2);
+  });
+
   it("merges static meshes that share a material into one draw each, with nothing called by the game", () => {
     const scene = new Scene();
     const group = new Group();

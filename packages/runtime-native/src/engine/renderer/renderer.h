@@ -540,6 +540,8 @@ public:
      *  textures, geometry copies, and layout and pipeline caches, as three's one renderer does. */
     std::unique_ptr<Renderer> sibling(bool sceneOnly = false) {
         auto child = std::make_unique<Renderer>(instance_, device_, queue_, events_, features_);
+        // Compute stamps births in the owner. A later post or reflection draw must read the same epoch.
+        child->start_ = start_;
         child->sceneOnly_ = sceneOnly;
         child->cpuMetered_ = false;
         child->textures_ = textures_;
@@ -888,6 +890,7 @@ public:
         uint64_t renderId = 0, sceneId = 0, cameraId = 0;
         std::vector<uint64_t> zeroRangeDraws;
         uint32_t draws = 0;
+        uint32_t postDraws = 0;  // Fullscreen effect triangles included in draws.
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
         /** Distinct static virtual shadow levels rendered, including depth clears. */

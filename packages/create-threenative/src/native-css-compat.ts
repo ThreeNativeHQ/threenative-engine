@@ -127,14 +127,133 @@ function mask(css: string): string {
     .replaceAll(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/gu, (m) => m[0] + " ".repeat(m.length - 2) + m[0]);
 }
 
+function scriptwPaint(css: string, property: string, value: string): boolean {
+  if (property === "filter") return scriptwFilter(css, value);
+  if (property === "backdrop-filter" || property === "-webkit-backdrop-filter")
+    return scriptwBlur(css, value);
+  if (property !== "clip-path") return false;
+  if (value === "inset(50%)") return true;
+  const vertices = /^polygon\(([^()]+)\)$/u.exec(value)?.[1]?.split(",");
+  return (
+    !!vertices &&
+    vertices.length >= 3 &&
+    vertices.every((point) => /^(?:0|\d+%)\s+(?:0|\d+%)$/u.test(point.trim()))
+  );
+}
+
+// Tailwind emits every filter slot with an empty fallback. Inspect all
+// assignments to each slot so a second utility cannot add an untested effect.
+function scriptwFilter(css: string, value: string): boolean {
+  if (/^drop-shadow\(0 0 \d+px #[a-f\d]{8}\)$/iu.test(value)) return true;
+  if (
+    !/^(?:var\(--tw-(?:blur|brightness|contrast|grayscale|hue-rotate|invert|saturate|sepia),\)\s+)*var\(--tw-drop-shadow,\)$/u.test(
+      value,
+    )
+  )
+    return false;
+  let gray = false;
+  let bright = false;
+  let shadow = false;
+  let size = false;
+  for (const [, slot, effect] of css.matchAll(
+    /--tw-(blur|brightness|contrast|grayscale|hue-rotate|invert|saturate|sepia|drop-shadow(?:-size|-color)?)\s*:\s*([^;}]+)/gu,
+  )) {
+    const token = effect?.trim();
+    if (token === "initial") continue;
+    if (slot === "brightness" && token === "brightness(110%)") bright = true;
+    else if (slot === "grayscale" && token === "grayscale(100%)") gray = true;
+    else if (slot === "drop-shadow" && token === "var(--tw-drop-shadow-size)") shadow = true;
+    else if (
+      slot === "drop-shadow-size" &&
+      /^drop-shadow\((?:0|\d+px) (?:0|\d+px) (?:0|\d+px) var\(--tw-drop-shadow-color,#(?:[a-f\d]{4}|[a-f\d]{8})\)\)$/iu.test(
+        token ?? "",
+      )
+    )
+      size = true;
+    else return false;
+  }
+  return (
+    (bright && value.includes("var(--tw-brightness,)")) ||
+    (shadow && size) ||
+    (gray && value.includes("var(--tw-grayscale,)"))
+  );
+}
+
+function scriptwBlur(css: string, value: string): boolean {
+  if (/^blur\(\d+px\)$/u.test(value)) return true;
+  if (!/^var\(--tw-backdrop-blur,\)(?:\s+var\(--tw-backdrop-[\w-]+,\))*$/u.test(value))
+    return false;
+  const sizes = new Map<string, string>();
+  for (const [, name, size] of css.matchAll(/(--blur-[\w-]+)\s*:\s*([^;}]+)/gu)) {
+    if (name && size) sizes.set(name, sizes.has(name) ? "" : size.trim());
+  }
+  let found = false;
+  for (const [, slot, effect] of css.matchAll(/--tw-backdrop-([\w-]+)\s*:\s*([^;}]+)/gu)) {
+    if (effect?.trim() === "initial") continue;
+    const size = /^blur\(var\((--blur-[\w-]+)\)\)$/u.exec(effect?.trim() ?? "")?.[1];
+    if (slot !== "blur" || !size || !/^\d+px$/u.test(sizes.get(size) ?? "")) return false;
+    found = true;
+  }
+  return found;
+}
+
+// Keep the desktop spike separate from Core. The native pixel tests exercise
+// these keyframes on the host clock, including Tailwind's --animate-* aliases.
+function scriptwMotion(css: string) {
+  const names = new Set<string>();
+  const offsets = new Set<number>();
+  for (const match of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\}\s*)+)\}/gu)) {
+    const frames = [...(match[2] ?? "").matchAll(/([^{}]*)\{([^{}]*)\}/gu)];
+    if (
+      frames.every(
+        ([, stops, body]) =>
+          stops?.split(",").every((stop) => /^(?:from|to|\d+%)$/u.test(stop.trim())) &&
+          body
+            ?.split(";")
+            .filter((d) => d.trim())
+            .every((d) =>
+              /^\s*(?:opacity|stroke-dashoffset|height|transform|box-shadow)\s*:/u.test(d),
+            ),
+      )
+    ) {
+      names.add(match[1] ?? "");
+      offsets.add(match.index);
+    }
+  }
+  const aliases = new Map<string, string>();
+  for (const [, name, value] of css.matchAll(/(--animate-[\w-]+)\s*:\s*([^;}]+)/gu))
+    if (name && value) aliases.set(name, aliases.has(name) ? "" : value);
+  return {
+    offsets,
+    supports(value: string) {
+      const alias = /^var\((--animate-[\w-]+)\)$/u.exec(value)?.[1];
+      const tokens = (alias ? (aliases.get(alias) ?? "") : value)
+        .replace(/cubic-bezier\(\.4,\s*0,\s*\.6,\s*1\)/gu, "ease-in-out")
+        .trim()
+        .split(/\s+/u);
+      const timing =
+        /^(?:[\d.]+m?s|linear|ease(?:-in-out|-in|-out)?|alternate|infinite|both|forwards)$/u;
+      return (
+        tokens.filter((token) => names.has(token)).length === 1 &&
+        tokens.every((token) => timing.test(token) || names.has(token))
+      );
+    },
+  };
+}
+
 /**
  * Every Core-profile violation in one stylesheet, in source order.
  *
  * A small block scanner, not a CSS parser: it tracks `{`/`}` nesting, reads a prelude (selector or
  * at-rule) before each block, and a declaration before each `;` or `}` inside it.
  */
-export function findNativeCssViolations(file: string, css: string): INativeCssFinding[] {
+export function findNativeCssViolations(
+  file: string,
+  css: string,
+  profile?: "scriptw",
+): INativeCssFinding[] {
   const source = mask(css);
+  const motion = profile === "scriptw" ? scriptwMotion(source) : undefined;
   const findings: INativeCssFinding[] = [];
   const add = (offset: number, what: string, why: string): void => {
     findings.push({ file, ...locate(css, offset), what, why });
@@ -151,7 +270,7 @@ export function findNativeCssViolations(file: string, css: string): INativeCssFi
         start + (source.slice(start, i).length - source.slice(start, i).trimStart().length);
       if (at) {
         const reason = UNSUPPORTED_AT_RULES[at[1]?.toLowerCase() ?? ""];
-        if (reason !== undefined) add(offset, `@${at[1]}`, reason);
+        if (reason !== undefined && !motion?.offsets.has(offset)) add(offset, `@${at[1]}`, reason);
         stack.push({ declarations: /^@(font-face|page|property|counter-style)\b/u.test(prelude) });
       } else {
         for (const [pattern, what, why] of UNSUPPORTED_SELECTORS) {
@@ -175,9 +294,19 @@ export function findNativeCssViolations(file: string, css: string): INativeCssFi
           const offset = start + (declaration.length - declaration.trimStart().length);
           if (!property.startsWith("--")) {
             const reason = UNSUPPORTED_PROPERTIES[property];
-            if (reason !== undefined) add(offset, property, reason);
+            if (
+              reason !== undefined &&
+              !(profile === "scriptw" && scriptwPaint(source, property, value))
+            )
+              add(offset, property, reason);
             for (const [name, test, why] of UNSUPPORTED_VALUES) {
-              if (name === property && test.test(value)) add(offset, `${property}: ${value}`, why);
+              if (
+                name === property &&
+                test.test(value) &&
+                !(name === "animation" && motion?.supports(value)) &&
+                !(profile === "scriptw" && name === "float" && value === "right")
+              )
+                add(offset, `${property}: ${value}`, why);
             }
           }
         }

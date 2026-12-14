@@ -12,6 +12,11 @@
     set: (value) => ctx.__nativeSetLineCap(value),
   });
 
+  Object.defineProperty(ctx, 'globalCompositeOperation', {
+    get: () => ctx.__nativeGetGlobalCompositeOperation(),
+    set: (value) => ctx.__nativeSetGlobalCompositeOperation(String(value)),
+  });
+
   Object.defineProperty(ctx, 'lineJoin', {
     get: () => ctx.__nativeGetLineJoin(),
     set: (value) => ctx.__nativeSetLineJoin(value),

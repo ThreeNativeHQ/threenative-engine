@@ -655,18 +655,31 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
     }
 
     int bufferChannels = buffer_->numberOfChannels();
-    size_t bufferLength = buffer_->length();
+    const size_t bufferLength = buffer_->length();
+    if (!bufferLength) return;
     // Web Audio plays a buffer at its own sample rate whatever the context's: a 48 kHz chunk on a
     // 44.1 kHz context advances 48000/44100 buffer frames per output frame, linearly interpolated.
     // One frame per frame played it about 9% slow and flat, and let a scheduler that assumes
     // `duration = length / sampleRate` overlap the next chunk. A matching rate steps exactly 1.0,
     // so every buffer `decodeAudioData` resampled to the context rate plays sample for sample.
     const double step = static_cast<double>(buffer_->sampleRate()) / contextRate;
+    // `playbackRate` multiplies that step. Automated like a gain: read once for a settled block,
+    // per frame while a ramp moves.
+    const double secondsPerFrame = 1.0 / contextRate;
+    const bool constantRate =
+        playbackRate_.isConstantOver(currentTime, currentTime + numFrames * secondsPerFrame);
+    double rate = playbackRate_.valueAtTime(currentTime);
 
     for (size_t frame = firstFrame; frame < numFrames; frame++) {
+        if (!constantRate) rate = playbackRate_.valueAtTime(currentTime + frame * secondsPerFrame);
+        // A held rate holds the read head for this frame only; a ramp out of 0 plays the rest of the block.
+        if (!std::isfinite(rate) || rate <= 0) continue;
         if (playbackPosition_ >= static_cast<double>(bufferLength)) {
             if (loop_) {
-                playbackPosition_ = loopStart_ * buffer_->sampleRate();
+                const size_t loopStartSample = std::min(bufferLength - 1,
+                    static_cast<size_t>(loopStart_ * buffer_->sampleRate()));
+                playbackPosition_ = loopStartSample +
+                    std::fmod(playbackPosition_ - bufferLength, bufferLength - loopStartSample);
             } else {
                 // End of buffer
                 isPlaying_.store(false, std::memory_order_release);
@@ -685,20 +698,23 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
             }
         }
 
-        const size_t index = static_cast<size_t>(playbackPosition_);
-        const size_t next = index + 1 < bufferLength ? index + 1 : (loop_ ? 0 : index);
-        const float blend = static_cast<float>(playbackPosition_ - static_cast<double>(index));
+        // Retain the fractional phase through rate changes and across loop boundaries.
+        const auto index = static_cast<size_t>(playbackPosition_);
+        const float fraction = static_cast<float>(playbackPosition_ - index);
+        const size_t next = index + 1 < bufferLength ? index + 1 :
+            loop_ ? std::min(bufferLength - 1, static_cast<size_t>(loopStart_ * buffer_->sampleRate())) : index;
+
         // Mix audio into output
         for (int ch = 0; ch < numChannels; ch++) {
             int srcChannel = ch % bufferChannels;
             const float* channelData = buffer_->getChannelData(srcChannel);
             if (channelData) {
-                const float a = channelData[index];
-                output[frame * numChannels + ch] += blend == 0.0f ? a : a + (channelData[next] - a) * blend;
+                output[frame * numChannels + ch] += fraction == 0 ? channelData[index] :
+                    channelData[index] + (channelData[next] - channelData[index]) * fraction;
             }
         }
 
-        playbackPosition_ += step;
+        playbackPosition_ += rate * step;
     }
     AudioNode::process(output, numFrames, numChannels);
 }
@@ -1073,7 +1089,7 @@ namespace {
 /**
  * Linear resample of interleaved float frames.
  *
- * `AudioBufferSourceNode::process` advances the read head one buffer frame per output frame, with
+ * `AudioBufferSourceNode::process` advances the read head one buffer frame per output frame at rate 1, with
  * no rate conversion anywhere in the graph. So a buffer that keeps its own sample rate plays at
  * `bufferRate / contextRate` speed — a 22 050 Hz asset an octave high and half as long, on a
  * 44 100 Hz context. Web Audio says `decodeAudioData` resamples to the context rate, which is

@@ -48,6 +48,19 @@ export const CSS_UI_TAGS = [
   "p",
   "span",
   "button",
+  "canvas",
+  "input",
+  "select",
+  "option",
+  "fieldset",
+  "legend",
+  "details",
+  "summary",
+  "dialog",
+  "table",
+  "tbody",
+  "td",
+  "tr",
   "img",
   "ul",
   "ol",
@@ -59,7 +72,73 @@ export const CSS_UI_TAGS = [
   "b",
   "i",
   "small",
+  "dl",
+  "dt",
+  "dd",
+  "output",
+  "kbd",
+  "br",
+  "svg",
+  "defs",
+  "filter",
+  "feGaussianBlur",
+  "clipPath",
+  "linearGradient",
+  "stop",
+  "title",
+  "g",
+  "text",
+  "path",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "rect",
 ] as const;
+
+/** Geometry and paint attributes for native inline SVG. Only local references. */
+export const CSS_UI_SVG_ATTRIBUTES = {
+  viewBox: "viewBox",
+  offset: "offset",
+  stopColor: "stop-color",
+  clipPath: "clip-path",
+  vectorEffect: "vector-effect",
+  dominantBaseline: "dominant-baseline",
+  preserveAspectRatio: "preserveAspectRatio",
+  filter: "filter",
+  stdDeviation: "stdDeviation",
+  points: "points",
+  d: "d",
+  fill: "fill",
+  stroke: "stroke",
+  opacity: "opacity",
+  width: "width",
+  height: "height",
+  x: "x",
+  x1: "x1",
+  x2: "x2",
+  y: "y",
+  y1: "y1",
+  y2: "y2",
+  r: "r",
+  cx: "cx",
+  cy: "cy",
+  rx: "rx",
+  ry: "ry",
+  transform: "transform",
+  strokeLinecap: "stroke-linecap",
+  strokeLinejoin: "stroke-linejoin",
+  strokeWidth: "stroke-width",
+  textAnchor: "text-anchor",
+  fontSize: "font-size",
+  fontWeight: "font-weight",
+  fillRule: "fill-rule",
+  strokeOpacity: "stroke-opacity",
+  fillOpacity: "fill-opacity",
+  strokeDasharray: "stroke-dasharray",
+  strokeDashoffset: "stroke-dashoffset",
+} as const;
 
 /** One mutation for the CSS engine. The op set is closed and every one of these is legal to send. */
 type CssOp =
@@ -78,6 +157,7 @@ const ROOT_ID = 0;
 /** The event an `on*` prop asks for, and so the event name that comes back over the bridge. */
 const EVENT_PROPS: Readonly<Record<string, string>> = {
   onClick: "click",
+  onChange: "change",
   onPointerDown: "pointerdown",
   onPointerUp: "pointerup",
   onPointerEnter: "pointerenter",
@@ -96,11 +176,16 @@ const PASSTHROUGH_ATTRS: ReadonlySet<string> = new Set([
   "src",
   "alt",
   "title",
+  "min",
+  "max",
+  "step",
+  "value",
 ]);
 
 /** The React props whose names are spelled differently as attributes. */
 const RENAMED_ATTRS: Readonly<Record<string, string>> = {
   className: "class",
+  htmlFor: "for",
   tabIndex: "tabindex",
 };
 
@@ -134,10 +219,31 @@ const UNITLESS_PROPERTIES: ReadonlySet<string> = new Set([
 /** A handler as this host stores it: React's signature, reached through our own event object. */
 type CssHandler = (event: ICssSyntheticEvent) => void;
 
+function eventTarget(
+  element: ICssElement,
+  message: IUiMessage,
+): ICssSyntheticEvent["target"] | undefined {
+  const { id } = element;
+  if (message.type !== "change") return { id };
+  if (typeof message.value !== "number" || !Number.isFinite(message.value)) return undefined;
+  if (element.tag === "select") {
+    const option = element.children.filter(
+      (child): child is ICssElement => child.kind === "element" && child.tag === "option",
+    )[message.value];
+    if (!option) return undefined;
+    const value =
+      option.attrs.get("value") ??
+      option.children.map((child) => (child.kind === "text" ? child.text : "")).join("");
+    return { id, value };
+  }
+  return { id, value: String(message.value) };
+}
+
 /** The only event shape a native control can honestly offer. There is no DOM here to be complete. */
 interface ICssSyntheticEvent {
   readonly type: string;
-  readonly target: { readonly id: number };
+  readonly target: { readonly id: number; readonly value?: string };
+  readonly currentTarget: { readonly id: number; readonly value?: string };
   preventDefault(): void;
   stopPropagation(): void;
 }
@@ -205,14 +311,20 @@ function styleAttribute(style: unknown): string | undefined {
 }
 
 /** One prop as one attribute, or nothing for a prop that crosses as no attribute at all. */
-function attrFor(name: string, value: unknown): readonly [string, string] | undefined {
+function attrFor(
+  name: string,
+  value: unknown,
+  vector: boolean,
+): readonly [string, string] | undefined {
   if (value === null || value === undefined) return undefined;
   if (name.startsWith("data-") || name.startsWith("aria-")) return [name, String(value)];
-  if (name === "disabled") return value ? [name, ""] : undefined;
+  if (name === "disabled" || name === "open") return value ? [name, ""] : undefined;
   if (name === "style") {
     const css = typeof value === "string" ? value : styleAttribute(value);
     return css === undefined ? undefined : [name, css];
   }
+  if (vector && Object.hasOwn(CSS_UI_SVG_ATTRIBUTES, name))
+    return [CSS_UI_SVG_ATTRIBUTES[name as keyof typeof CSS_UI_SVG_ATTRIBUTES], String(value)];
   const named = PASSTHROUGH_ATTRS.has(name) ? name : RENAMED_ATTRS[name];
   return named === undefined ? undefined : [named, String(value)];
 }
@@ -221,10 +333,29 @@ function attrFor(name: string, value: unknown): readonly [string, string] | unde
  * What the props say the engine should hold, as attributes. An allowlist, not a sweep: `children`,
  * an unknown `on*` prop and anything else React owns is absent here rather than crossing as noise.
  */
-function desiredAttrs(props: Record<string, unknown>): Map<string, string> {
+const VECTOR_TAGS: ReadonlySet<string> = new Set([
+  "svg",
+  "defs",
+  "filter",
+  "feGaussianBlur",
+  "clipPath",
+  "linearGradient",
+  "stop",
+  "title",
+  "g",
+  "text",
+  "path",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "rect",
+]);
+function desiredAttrs(props: Record<string, unknown>, vector: boolean): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const [name, value] of Object.entries(props)) {
-    const attr = attrFor(name, value);
+    const attr = attrFor(name, value, vector);
     if (attr !== undefined) attrs.set(attr[0], attr[1]);
   }
   return attrs;
@@ -232,7 +363,7 @@ function desiredAttrs(props: Record<string, unknown>): Map<string, string> {
 
 /** Attributes that differ from what the engine holds, plus a `null` for each one it should drop. */
 function attrOps(element: ICssElement, props: Record<string, unknown>): CssOp[] {
-  const desired = desiredAttrs(props);
+  const desired = desiredAttrs(props, VECTOR_TAGS.has(element.tag));
   const ops: CssOp[] = [];
   for (const [name, value] of desired) {
     if (element.attrs.get(name) === value) continue;
@@ -564,15 +695,20 @@ export function createCssUiRoot(options: ICssUiRootOptions = {}): ICssUiRoot {
       propagationStopped = false;
     }
     if (propagationStopped) return;
-    const handler = root.byId.get(id)?.handlers.get(type);
+    const element = root.byId.get(id);
+    if (!element) return;
+    const handler = element.handlers.get(type);
     if (handler === undefined) return;
+    const target = eventTarget(element, message);
+    if (!target) return;
     try {
       handler({
         preventDefault: () => undefined,
         stopPropagation: () => {
           if (dispatch !== undefined && dispatch === eventDispatch) propagationStopped = true;
         },
-        target: { id },
+        target,
+        currentTarget: target,
         type,
       });
     } catch (error) {

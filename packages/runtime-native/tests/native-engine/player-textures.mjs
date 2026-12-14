@@ -137,6 +137,7 @@ globalThis.tn.__startupError = "TEXTURES_CHECK: the async checks did not finish"
   const textures = new THREE.TextureLoader().setPath("/assets/");
   const loaded = await textures.loadAsync("cockpit/dial.png");
   check(loaded instanceof THREE.Texture && loaded.flipY === true, "texture loader");
+  check(loaded.image && loaded.image === loaded.image, "stable image identity for environment snapshots");
   let called;
   const immediate = textures.load("cockpit/dial.png", (texture) => { called = texture; });
   check(immediate instanceof THREE.Texture && called === undefined, "texture loader returns before onLoad");
