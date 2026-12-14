@@ -317,8 +317,9 @@ const sha12 = (...bodies) => {
 
 export function identifyBuild(modules, scripts, commit) {
   // Extended loads physics after the renderer. Include both, independent of response order.
+  // Each pthread refetches the threads worker script, so hash each URL once.
   const bodies = (entries) =>
-    entries.toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
+    [...new Map(entries)].toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
   return {
     kind: modules.length ? "wasm" : "js",
     sha256: sha12(...bodies(modules), ...bodies(scripts)),
