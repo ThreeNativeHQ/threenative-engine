@@ -223,7 +223,11 @@ export default defineConfig({
       apply: "serve",
       async configureServer(server) {
         if (!audioStreamProof) return;
-        const { startStreamOrigin } = await import("./scripts/stream-origin.mjs");
+        // A computed specifier keeps esbuild from resolving the script while it bundles this
+        // config: consumer proofs copy the config without that sibling and `vite build` must not
+        // fail on a plugin that applies to `serve` only.
+        const streamOrigin = new URL("./scripts/stream-origin.mjs", import.meta.url).href;
+        const { startStreamOrigin } = await import(streamOrigin);
         const origin = await startStreamOrigin({
           dir: resolve(import.meta.dirname, ".stream-fixture"),
           port: streamOriginPort,
