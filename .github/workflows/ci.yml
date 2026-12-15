@@ -1503,8 +1503,11 @@ jobs:
   # enforces it — a required native run that is not `success` fails the verdict, an exempt skip passes.
   native-platforms:
     # PRD-987: the caller's `build-artifacts` uploads the one compiled and packed workspace for
-    # this commit; the native jobs take it instead of each compiling the workspace again.
-    needs: [scope, build-artifacts]
+    # this commit; the native jobs take it instead of each compiling the workspace again. They start
+    # beside it, not behind it: `workspace-dist` waits for the upload after each job's own setup, so
+    # the Android and desktop chains queue before the post-build fan-out (run 49657889784 lost 4.7
+    # minutes to this edge and 4-8 more queueing behind that fan-out).
+    needs: [scope]
     if: >-
       needs.scope.outputs.selection == 'full' &&
       fromJSON(needs.scope.outputs.plan).jobs['native-platforms'].required
