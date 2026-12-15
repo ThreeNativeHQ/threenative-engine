@@ -3,13 +3,13 @@
 // interval exceeds the median idle p99 by more than --tolerance (default 15%). It also prints the V8 GC pauses that
 // landed inside a frame (TN_DEBUG counters, PRD-986 Phase 2).
 //
-// usage: player-load-pacing.mjs <tn-native-engine-player-v8> [--game <bundle.js> --ready <log text>] [--seconds 20]
+// usage: player-load-pacing.mjs <tn-native-engine-player-v8> [--game <bundle.js>] [--seconds 20]
 //        [--runs 2] [--tolerance 0.15] [--priority game|normal] [--json <file>]
 // Without --game it bundles a scene with steady CPU and allocation work. A real window is required (DISPLAY or a
 // Wayland socket on Linux): SDL's dummy driver presents nothing, so it measures no pacing. Exit 75: no display.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -21,7 +21,7 @@ const native = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
-    game: { type: "string" }, ready: { type: "string" }, seconds: { type: "string", default: "20" },
+    game: { type: "string" }, seconds: { type: "string", default: "20" },
     runs: { type: "string", default: "2" }, tolerance: { type: "string", default: "0.15" },
     priority: { type: "string", default: "game" }, json: { type: "string" },
   },
@@ -99,11 +99,11 @@ requestAnimationFrame(work);
 ${probe}`);
   await bundleNativeEngine({ entry, outfile, boot: false, host: true });
 } else {
-  // A real game: the probe rides in a second file the player loads after it (the game keeps its own loop).
-  assert(values.ready === undefined || values.ready.length > 0, "--ready needs text");
-  const combined = resolve(work, "game-with-probe.js");
-  const { readFileSync } = await import("node:fs");
+  // A real game: the probe is appended to a copy beside the bundle, so the game's relative asset paths still
+  // resolve, and the game keeps its own loop.
+  const combined = outfile.replace(/\.m?js$/, "") + ".load-pacing.js";
   writeFileSync(combined, `${readFileSync(outfile, "utf8")}\n;(() => {${probe}})();\n`);
+  process.once("exit", () => rmSync(combined, { force: true }));
   outfile = combined;
 }
 

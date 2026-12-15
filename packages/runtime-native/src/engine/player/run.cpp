@@ -190,7 +190,7 @@ std::vector<std::pair<std::string, std::string>> adapterIdentity() {
     WGPUInstance instance = wgpuCreateInstance(nullptr);
     if (!instance) return {};
     WGPURequestAdapterOptions options = {};
-    options.powerPreference = WGPUPowerPreference_HighPerformance;
+    options.powerPreference = mystral::webgpu::prefersLowPowerAdapter() ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance;
 #if WGPU_USES_CALLBACK_INFO_PATTERN
     WGPURequestAdapterCallbackInfo callback = {};
     callback.mode = WGPUCallbackMode_AllowProcessEvents;
@@ -294,6 +294,9 @@ SurfaceConfig readSurfaceConfig() {
         else if (std::strcmp(text, "game") != 0)
             config.problem = std::string("TN_PLAYER_PRIORITY must be game or normal, got '") + text + "'";
     }
+    if (const char* text = flags::read<flags::PlayerGpu>(); text != nullptr && text[0] != '\0' &&
+        std::strcmp(text, "discrete") != 0 && std::strcmp(text, "integrated") != 0)
+        config.problem = std::string("TN_PLAYER_GPU must be discrete or integrated, got '") + text + "'";
     return config;
 }
 
@@ -411,6 +414,10 @@ bool openWindow(Window& window) {
     window.width = static_cast<uint32_t>(width);
     window.height = static_cast<uint32_t>(height);
     std::printf("TN_PLAYER_WINDOW: title '%s', %dx%d\n", SDL_GetWindowTitle(window.handle), width, height);
+    // PRD-986: which adapter the player asks Dawn for, and whether the game overrode the default.
+    const bool integrated = mystral::webgpu::prefersLowPowerAdapter();
+    std::printf("TN_PLAYER_GPU preference=%s override=%s\n", integrated ? "low-power" : "high-performance",
+                integrated ? "integrated" : "none");
     return true;
 }
 

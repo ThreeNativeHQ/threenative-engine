@@ -2301,6 +2301,7 @@ int main(int argc, char** argv) {
                 {flags::PlayerHeight.name, &flags::read<flags::PlayerHeight>},
                 {flags::PlayerTitle.name, &flags::read<flags::PlayerTitle>},
                 {flags::PlayerPriority.name, &flags::read<flags::PlayerPriority>},
+                {flags::PlayerGpu.name, &flags::read<flags::PlayerGpu>},
                 {flags::PlayerFullscreen.name, &flags::read<flags::PlayerFullscreen>},
                 {flags::PlayerMaximized.name, &flags::read<flags::PlayerMaximized>},
                 {flags::PlayerResizable.name, &flags::read<flags::PlayerResizable>},

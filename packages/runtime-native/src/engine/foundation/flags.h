@@ -49,6 +49,7 @@ inline constexpr Flag PlayerHeight{"TN_PLAYER_HEIGHT", Read::Live};
 inline constexpr Flag PlayerTitle{"TN_PLAYER_TITLE", Read::Live};
 inline constexpr Flag PlayerVsync{"TN_PLAYER_VSYNC", Read::Live};
 inline constexpr Flag PlayerPriority{"TN_PLAYER_PRIORITY", Read::Live};
+inline constexpr Flag PlayerGpu{"TN_PLAYER_GPU", Read::Live};
 inline constexpr Flag PlayerFullscreen{"TN_PLAYER_FULLSCREEN", Read::Live};
 inline constexpr Flag PlayerMaximized{"TN_PLAYER_MAXIMIZED", Read::Live};
 inline constexpr Flag PlayerResizable{"TN_PLAYER_RESIZABLE", Read::Live};
