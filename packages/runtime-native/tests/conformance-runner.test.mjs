@@ -389,6 +389,36 @@ test("the runner applies an active target exclusion before native prerequisites"
   }
 });
 
+test("--only-tests reports every unselected row as not selected, including unimplemented rows", () => {
+  // Both shards used to mark an unimplemented registry row as "Registry row is not implemented",
+  // so merge-reports.mjs saw two shards carrying that row and failed closed as an overlap.
+  const dir = makeTempDirSync("threenative-shard-selection-");
+  try {
+    const out = join(dir, "report.json");
+    const proc = run([
+      "--target",
+      "android-hardware",
+      "--device",
+      "unavailable",
+      "--only-tests",
+      "01-basic-cube",
+      "--out",
+      out,
+    ]);
+    assert.equal(proc.status, 2, proc.stderr || proc.stdout);
+    const report = JSON.parse(readFileSync(out, "utf8"));
+    const selected = report.results.find(({ id }) => id === "01-basic-cube");
+    assert.notEqual(selected?.blockedReason, "Not selected by this bounded execution run.");
+    for (const id of ["100-world-field-hash", "99-scroll-input"]) {
+      const row = report.results.find((entry) => entry.id === id);
+      assert.equal(row?.status, "blocked");
+      assert.equal(row?.blockedReason, "Not selected by this bounded execution run.");
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("both parity ledgers compute their exit cell with the runner's own rule", async () => {
   // The workflow used to restate the rule inline, and the copy knew only `fail` and `blocked`. A
   // report whose Android multitouch proof failed was therefore written down as exit 2 while the

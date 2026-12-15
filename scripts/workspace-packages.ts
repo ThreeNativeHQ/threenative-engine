@@ -287,7 +287,16 @@ function filesWithEnumerationCandidates(root: string): readonly string[] {
   const files: string[] = [];
   const checker = path.resolve(fileURLToPath(import.meta.url));
   function walk(directory: string): void {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      // Unit specs run in parallel and remove temporary fixtures under packages/ while this
+      // repository-wide scan walks them; a vanished path is not a source file to inspect.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    for (const entry of entries) {
       if (entry.isDirectory() && SKIPPED_DIRECTORY_NAMES.has(entry.name)) continue;
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) walk(file);
@@ -452,7 +461,13 @@ function packageEnumerationArray(node: ts.Node): ts.ArrayLiteralExpression | und
 export function findLiteralPackageEnumerationViolations(root = REPO_ROOT): readonly string[] {
   const violations: string[] = [];
   for (const file of filesWithEnumerationCandidates(root)) {
-    const source = fs.readFileSync(file, "utf8");
+    let source: string;
+    try {
+      source = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
     if (!PACKAGE_NAME_TOKEN_PATTERN.test(source)) continue;
     if (isWorkflowFile(file, root)) {
       if (hasWorkflowPackageEnumeration(source))

@@ -3037,7 +3037,13 @@ async function main(argv = process.argv.slice(2)) {
         (entry) => entry.target === target && entry.row === test.id,
       );
       const rowExclusion = activeRowExclusions.get(`${target}\u0000${test.id}`);
-      if (expiredRowExclusion !== undefined) {
+      // Selection wins over every static row state: a shard that was not given this row reports
+      // it as "not selected", so merge-reports.mjs sees exactly one shard carrying real evidence
+      // (an unimplemented or excluded row selected by both halves is not an overlap).
+      if (selectedIds !== null && !selectedIds.includes(test.id)) {
+        result.status = "blocked";
+        result.blockedReason = "Not selected by this bounded execution run.";
+      } else if (expiredRowExclusion !== undefined) {
         result.status = "blocked";
         result.blockedReason =
           `TN_PARITY_EXCLUSION_EXPIRED: ${expiredRowExclusion.id} expired on ${expiredRowExclusion.expires}.`;
@@ -3047,9 +3053,6 @@ async function main(argv = process.argv.slice(2)) {
       } else if (test.status !== "implemented") {
         result.status = dryRun ? "planned" : "blocked";
         if (!dryRun) result.blockedReason = "Registry row is not implemented.";
-      } else if (selectedIds !== null && !selectedIds.includes(test.id)) {
-        result.status = "blocked";
-        result.blockedReason = "Not selected by this bounded execution run.";
       } else if (targetBlocker) {
         result.status = "blocked";
         result.blockedReason = targetBlocker;

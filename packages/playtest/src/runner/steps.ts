@@ -5,6 +5,7 @@ import { PNG } from "pngjs";
 import {
   evaluateRichPlaytestAssertions,
   loadPlaytestScenario,
+  PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
   playtestDiagnostic,
   playtestStepHoldTicks,
   playtestStepWaitTicks,
@@ -340,7 +341,12 @@ export async function runStep(
       ));
     }
     const wait = step.waitForResource;
-    const timeoutMs = step.timeoutMs;
+    // A declared software adapter has a frame budget far slower than a hardware GPU; a state
+    // transition that is only slower under SwiftShader must not fail the scenario's own wait.
+    const timeoutMs =
+      step.timeoutMs === undefined || !software
+        ? step.timeoutMs
+        : step.timeoutMs + PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS;
     if (timeoutMs === undefined) {
       throw new PlaytestBridgeError(playtestDiagnostic(
         "TN_PLAYTEST_OBSERVATION_UNAVAILABLE",

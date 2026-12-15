@@ -9,6 +9,7 @@ import {
   loadPlaytestScenario,
   PLAYTEST_PROTOCOL_LIMITS,
   PLAYTEST_PROTOCOL_VERSION,
+  PLAYTEST_STARTUP_READY_TIMEOUT_MS,
   type IPlaytestObservationSnapshot,
   type IPlaytestScenario,
 } from "../src/index.js";
@@ -2181,6 +2182,26 @@ test("an ordinary navigation failure is not retried and is not relabelled", asyn
     "ERR_CONNECTION_REFUSED",
   );
   expect(goto).toHaveBeenCalledTimes(1);
+});
+
+test("a declared software adapter gives page navigation the startup readiness budget", async () => {
+  const goto = vi.fn(async () => {
+    throw new Error("net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5173");
+  });
+  const page = {
+    goto,
+    waitForLoadState: vi.fn(async () => undefined),
+  } as unknown as Page;
+
+  await expect(openPageAndConnectBridge(
+    page,
+    { ...CONFIG, allowSoftwareAdapter: true, timeoutMs: 15_000 },
+    scenario(undefined),
+  )).rejects.toThrow("ERR_CONNECTION_REFUSED");
+  expect(goto).toHaveBeenCalledWith(
+    CONFIG.url,
+    expect.objectContaining({ timeout: PLAYTEST_STARTUP_READY_TIMEOUT_MS }),
+  );
 });
 
 test("a renderer crash is reported as a crash, not as an unexplained runner error", () => {

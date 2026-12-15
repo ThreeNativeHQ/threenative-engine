@@ -625,6 +625,23 @@ jobs:
           name: native-workspace-packages
           path: .
       - run: rustup target add aarch64-apple-ios-sim
+      # Same caches as the ci.yml iOS lane: the proof run used to compile the iOS simulator physics
+      # crate and re-fetch the iOS archives from scratch on every promotion.
+      - name: Restore iOS native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/native-deps.lock.json') }}
+          restore-keys: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore the iOS simulator Rust physics build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target/aarch64-apple-ios-sim
+          key: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/native/**/Cargo.lock', 'packages/runtime-native/native/**/Cargo.toml', 'packages/runtime-native/native/**/*.rs', 'packages/runtime-native/scripts/build-native-physics.mjs', 'packages/runtime-native/scripts/native-build.mjs') }}
+          restore-keys: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-
       # A step timeout fails the step and lets the `!cancelled()` evidence upload below run; the
       # job's own limit is reported as cancelled, which skipped that upload and kept no log at all.
       - run: node packages/runtime-native/scripts/verify-ios-simulator.mjs

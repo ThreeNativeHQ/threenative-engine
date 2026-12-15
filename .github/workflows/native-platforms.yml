@@ -826,6 +826,11 @@ jobs:
         with:
           name: native-android-prebuilt
           path: packages/runtime-native/android/prebuilt
+      # gradle-wrapper.jar is not checked in (the published package ships it); the producer ran
+      # download-deps --android, which fetches it, but the shards only restore third_party and
+      # the prebuilt runtime, so ./gradlew failed with ClassNotFoundException on both shards.
+      - name: Install the checksum-locked Gradle wrapper
+        run: node packages/runtime-native/scripts/download-deps.mjs --only gradle-wrapper
       - name: Select this Android conformance shard
         env:
           SHARD: ${{ matrix.platform }}
@@ -3017,6 +3022,26 @@ jobs:
         with:
           shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
+          pack-archives: "false"
+      # Cold macOS runners recompiled the iOS simulator physics crate (~20 min) and re-fetched the
+      # iOS third-party archives on every run: the lane had no cache step at all. Key the caches to
+      # the same inputs as the desktop lanes, with the iOS simulator target only in its own key so
+      # it never races the macOS desktop job for the shared physics target directory.
+      - name: Restore iOS native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/native-deps.lock.json') }}
+          restore-keys: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore the iOS simulator Rust physics build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target/aarch64-apple-ios-sim
+          key: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/native/**/Cargo.lock', 'packages/runtime-native/native/**/Cargo.toml', 'packages/runtime-native/native/**/*.rs', 'packages/runtime-native/scripts/build-native-physics.mjs', 'packages/runtime-native/scripts/native-build.mjs') }}
+          restore-keys: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-
       - name: Snapshot iOS archive package outputs
         run: |
           set -euo pipefail

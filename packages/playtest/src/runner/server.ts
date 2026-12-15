@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 
 import {
+  PLAYTEST_STARTUP_READY_TIMEOUT_MS,
   playtestDiagnostic,
   type IPlaytestProtocolDiagnostic,
   type IPlaytestScenario,
@@ -257,12 +258,18 @@ export async function openPageAndConnectBridge(
   scenario: IPlaytestScenario,
 ): Promise<IPlaytestBridgeClient | undefined> {
   await applyNetworkProfile(page, scenario);
+  // Several software-rendered contexts can share one runner; a healthy page load that takes
+  // longer than the page-operation budget is a slower renderer, not an unreachable server.
+  const navigationTimeoutMs =
+    config.allowSoftwareAdapter === true
+      ? Math.max(config.timeoutMs, PLAYTEST_STARTUP_READY_TIMEOUT_MS)
+      : config.timeoutMs;
   const attempts = 3;
   let lastError: Error | undefined;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      await page.goto(config.url, { timeout: config.timeoutMs, waitUntil: "domcontentloaded" });
-      await page.waitForLoadState("load", { timeout: config.timeoutMs }).catch(() => undefined);
+      await page.goto(config.url, { timeout: navigationTimeoutMs, waitUntil: "domcontentloaded" });
+      await page.waitForLoadState("load", { timeout: navigationTimeoutMs }).catch(() => undefined);
       // A forced boot-failure scenario deliberately stops before the runtime bridge can install;
       // the browser DOM and screenshot assertions still run against the rendered failure surface.
       if (scenario.bootFailure !== undefined) return undefined;
