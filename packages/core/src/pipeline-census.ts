@@ -202,6 +202,8 @@ interface IBackendLike {
   get?: (value: unknown) => unknown;
   /** The GPU device the backend delegates to, absent until the backend has initialised. */
   device?: unknown;
+  /** Actual device when the backend's public device entry is a facade. */
+  pipelineCensusDevice?: unknown;
 }
 
 /** The device methods that turn a descriptor into a real GPU object. */
@@ -416,9 +418,12 @@ export class PipelineCensus {
       installed.computeWrapper = wrapper;
       changed = true;
     }
-    if (!changed) this.#unsupported = true;
-    else this.#installed.push(installed);
     this.#ensureDevice(backend);
+    if (changed || this.#devices.some((entry) => entry.backend === backend)) {
+      this.#installed.push(installed);
+    } else {
+      this.#unsupported = true;
+    }
     return () => {
       this.#restoreDevices(backend);
       if (
@@ -450,8 +455,8 @@ export class PipelineCensus {
    * single render creation. A method the device does not have issues no work and is not missing.
    */
   #ensureDevice(backend: IBackendLike): void {
-    if (this.#kind !== "webgpu" || !isObject(backend.device)) return;
-    const device = backend.device;
+    const device = backend.pipelineCensusDevice ?? backend.device;
+    if (this.#kind !== "webgpu" || !isObject(device)) return;
     if (this.#devices.some((entry) => entry.device === device)) return;
     const restore: (() => void)[] = [];
     const refused: string[] = [];

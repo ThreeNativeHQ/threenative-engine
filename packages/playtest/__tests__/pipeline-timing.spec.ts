@@ -443,6 +443,7 @@ describe("pipeline timing capture", () => {
     expect(summary.contributors[0]).toMatchObject({ label: "material:brick", creations: 1 });
     expect(summary.programReasons[0]).toMatchObject({ programIdentity: "shader-pair", reasons: ["map"] });
     expect(summary.warmup.beforeFirstPresent).toBe(1);
+    expect(summary.warmup.coverage).toBe("unavailable");
   });
 
   it("reports node builds and render creations after the warm-up boundary", () => {
@@ -463,6 +464,7 @@ describe("pipeline timing capture", () => {
         pipelineIdentity: "backend-pipeline-3",
         sequence: 3,
         settledMs: 6,
+        nodeBuilds: 0,
       }),
     ];
     const capture = parsePipelineCapture(browserCapture(events, {
@@ -487,7 +489,9 @@ describe("pipeline timing capture", () => {
     }));
     const summary = summarizePipelineCapture(capture);
 
+    expect(summary.complete).toBe(true);
     expect(summary.warmup).toMatchObject({
+      coverage: "incomplete",
       afterWarmUpSettled: 2,
       nodeBuildsAfterWarmUpSettled: 1,
       renderPipelineCreationsAfterWarmUpSettled: 2,

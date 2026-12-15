@@ -398,6 +398,24 @@ describe("pipeline census", () => {
     expect(report.complete).toBe(true);
   });
 
+  it("observes an owned renderer whose GPU device receives all pipeline requests directly", () => {
+    const { device } = webgpuStub();
+    const original = device.createRenderPipeline;
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.installRenderer({ backend: { pipelineCensusDevice: device } });
+    const module = device.createShaderModule({ code: source("owned-device") });
+    device.createRenderPipeline({ vertex: { module } });
+    census.firstPresent();
+
+    expect(census.snapshot()).toMatchObject({
+      complete: true,
+      counts: { creations: 1, deviceCreations: 1, directCreations: 1 },
+      events: [{ pass: "unknown", provenance: { unknown: true } }],
+    });
+    census.dispose();
+    expect(device.createRenderPipeline).toBe(original);
+  });
+
   it("keeps state variants distinct when materials share the same generated program", () => {
     const { backend, pipelines } = webgpuStub();
     const census = createPipelineCensus({ kind: "webgpu" });

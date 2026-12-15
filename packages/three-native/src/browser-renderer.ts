@@ -413,6 +413,8 @@ export function defineWebRenderer(
       trackTimestamp: boolean;
       getTimestampFrames(type: string): number[];
       pipelineCompiles(): number;
+      /** The real browser device for the engine's bounded pipeline census. */
+      readonly pipelineCensusDevice: ICapturedGpuDevice | undefined;
       /**
        * three's GPUSupportedFeatures.has, which core reads to gate its GPU world scene
        * (world-gpu-scene.ts `gpuSceneUnsupported`): the device's own answer, asked of the host.
@@ -496,6 +498,9 @@ export function defineWebRenderer(
         trackTimestamp: Boolean(parameters.trackTimestamp ?? true),
         getTimestampFrames: timestampFrames,
         pipelineCompiles: () => module._tnw_web_frame(WEB_FRAME_FIELD.pipelineCompiles),
+        get pipelineCensusDevice() {
+          return gpuDevice;
+        },
         hasFeature(name: string): boolean {
           if (name === "texture-compression-bc")
             return module._tnw_web_frame(WEB_FRAME_FIELD.textureCompressionBc) === 1;

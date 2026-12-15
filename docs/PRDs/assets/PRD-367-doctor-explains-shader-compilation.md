@@ -129,6 +129,12 @@ pending requests. The warm-up window subtracts those outcomes before reporting s
 creations. The runner's doctor shows both request and recorded-creation counts. PRD-368 can reuse
 the same collector and v1 capture; no persistence changes are included.
 
+The default browser renderer originally hid the browser GPU device behind its compatibility facade.
+Starter's Intel WebGPU run returned a zero-event census and doctor exited 1. The facade now supplies
+its existing device to the bounded collector. Direct calls retain explicit unknown provenance.
+Before the change, the direct-only backend regression observed zero events. The collector and
+browser-renderer specs pass 117 tests with the device seam connected.
+
 The original PRD-360 Bayview folder `sandbox/prd360-bayview-live` is absent. The available
 `threenative-sandbox/fps-framework` copy matches 180 entries in the frozen manifest, differs on 7,
 and lacks 195. The original town identity and its current-run platform claims remain open.
