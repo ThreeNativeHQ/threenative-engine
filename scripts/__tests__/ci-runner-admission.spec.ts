@@ -24,18 +24,18 @@ const here = (namespace: string) =>
 const selected = [
   "ci:test-unit:1/4",
   "native:desktop-parity",
-  "integration:csg",
+  "integration:small",
   `ci:template-nonvisual:${gpuBuckets[0]}`,
   "ci:typecheck",
 ];
 
-it("lists the 46 eligible HEAVY instances as 26 ci + 13 integration + 7 native", () => {
+it("lists the 41 eligible HEAVY instances as 26 ci + 8 integration + 7 native", () => {
   expect(ADMISSION_NAMESPACES).toEqual(["ci", "integration", "native"]);
-  expect(ADMISSION_INVENTORY).toHaveLength(46);
+  expect(ADMISSION_INVENTORY).toHaveLength(41);
   expect(here("ci")).toHaveLength(26);
-  expect(here("integration")).toHaveLength(13);
+  expect(here("integration")).toHaveLength(8);
   expect(here("native")).toHaveLength(7);
-  expect(new Set(ADMISSION_INVENTORY).size).toBe(46);
+  expect(new Set(ADMISSION_INVENTORY).size).toBe(41);
 });
 
 it("counts each matrix leg as its own instance", () => {
@@ -63,7 +63,7 @@ it("admits at most the published slots, in the caller's order, across every work
   expect(admissionPlan(selected, 3)).toEqual([
     "ci:test-unit:1/4",
     "native:desktop-parity",
-    "integration:csg",
+    "integration:small",
   ]);
   expect(admissionPlan(selected, 1)).toEqual(["ci:test-unit:1/4"]);
 });
@@ -165,14 +165,14 @@ it("selects only the plan-required instances, in the inventory's CPU-heavy order
     goldenMatrix: { template: [] },
     templateMatrix: { template: [] },
   };
-  expect(selectInstances(plan, { csg: true, ik: false })).toEqual([
+  expect(selectInstances(plan, { small: true, ik: false })).toEqual([
     "ci:test-unit:1/4",
     "ci:test-unit:2/4",
     "ci:typecheck",
     "ci:strata",
-    "integration:csg",
+    "integration:small",
   ]);
-  expect(selectInstances(plan, {})).not.toContain("integration:csg");
+  expect(selectInstances(plan, {})).not.toContain("integration:small");
 });
 
 it("keeps a plan-required instance with an unroutable matrix leg out of the selection", () => {
@@ -219,12 +219,12 @@ it("never emits a golden-path leg the inventory does not carry", () => {
   expect(admissionPlan(selectInstances(plan, {}), 4)).toEqual([]);
 });
 
-it("normalizes the two integration lanes whose output name differs from the job id", () => {
+it("normalizes the bundled standalone lanes and the capture lane to their job ids", () => {
   const lanes = integrationJobLanes({ "world-capture": true, "fluid-particles": true });
   expect(lanes.capture).toBe(true);
-  expect(lanes["fluid-collision"]).toBe(true);
-  expect(lanes.csg).toBe(false);
-  expect(integrationJobLanes(null).csg).toBe(false);
+  expect(lanes.small).toBe(true);
+  expect(lanes.tone).toBe(false);
+  expect(integrationJobLanes(null).small).toBe(false);
 });
 
 it("rejects malformed JSON, non-arrays, duplicates and unrecognized ids", () => {

@@ -147,7 +147,7 @@ Decided by the executing agent under the owner's blanket instruction to decide o
 ## Blocked on
 
 - Track B policy/tradeoff items #1–#6: decided on 2026-12-15 (see Track B decisions above; #3 applied, others declined/deferred with reasons).
-- Live macOS/Windows/Android/npm-release promotion timing verification for AC-3 — only obtainable from a real `Release 0.3.x` cohort on GitHub Actions. AC-2 is locally proven.
+- Live macOS/Windows/Android/npm-release promotion timing verification for AC-3 — only obtainable from a real `Release 0.3.x` cohort on GitHub Actions. AC-2 is locally proven; PRD-904 Phase 2's one green live `integration` run is the other live-only confirmation.
 
 ## Integration Ledger
 
@@ -156,7 +156,7 @@ Decided by the executing agent under the owner's blanket instruction to decide o
 | PR promotion & tag proof reuse + `release-proof` label gate in `native-release.yml` | `.github/workflows/ci.yml` `scope` -> `scripts/ci/reuse.mjs:555-660`, `.github/workflows/native-release.yml:4-50` | Fixes `parents[2]` tree mismatch & `in_progress` wait; prevents PR cancellation storm | AC-1, AC-3 |
 | Hands-free `npm-release.yml` GPU receipt handoff & flake resilience | `.github/workflows/npm-release.yml`, `scripts/release.ts:669-780`, `.github/actions/playwright-chromium/action.yml` | Eliminates 7/8 `TN_RELEASE_ZERO_BUILD_RECEIPT_REQUIRED` failures, Windows step hangs, and unretried apt 403s | AC-1, AC-3 |
 | Single workspace-pack & parallelized consumers | `.github/workflows/native-release.yml`, `.github/workflows/native-platforms.yml` | Replaces 8+5 separate workspace builds/packs and serialized consumer prep | AC-1, AC-3 |
-| Single-build iOS (done) + 2-shard Desktop parity + Android parity (open) | `packages/runtime-native/scripts/verify-ios-simulator.mjs:332-607`, `.github/workflows/native-platforms.yml:538,1121` | Replaces 7 `cmake` builds with 1; Desktop parity & Android 2-shard jobs ([PRD-904](PRD-904-android-conformance-runs-in-two-shards-on-one-apk.md)) remain to do | AC-2, AC-3 |
+| Single-build iOS + 2-shard Desktop parity + Android parity + bundled standalone integration lanes (local; live runs pending) | `packages/runtime-native/scripts/verify-ios-simulator.mjs:332-607`, `.github/workflows/native-platforms.yml:538,1121`, `.github/workflows/integration.yml` `small` | Replaces 7 `cmake` builds with 1, shards Desktop/Android parity on one host build, and runs the six standalone integration lanes in one setup ([PRD-904](PRD-904-android-conformance-runs-in-two-shards-on-one-apk.md)); live green runs remain for AC-3 | AC-2, AC-3 |
 | Concurrent `--no-screenshots` playtest + 8-bucket templates + parallel `gltf-valid` + zero-poll watch | `packages/playtest/src/runner/runner.ts:1156-1169`, `.github/workflows/ci.yml:991,1758`, `packages/procedural-environment/__tests__/gltf-valid.spec.ts:22-35` | Parallelizes serial scenario loops, batches 37 template setups into `<= 8` buckets, parallelizes 407.5s glTF bake, retires 47.5m `queue-watch` | AC-2, AC-3 |
 
 ## Execution Phases

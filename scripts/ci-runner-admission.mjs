@@ -19,7 +19,7 @@ import { gpuTemplateBucketInventory, templateBucketInventory } from "./ci/templa
 export const ADMISSION_NAMESPACES = Object.freeze(["ci", "integration", "native"]);
 
 // The eligible HEAVY set: every Linux job on the TN_RUNNER heavy switch, per its matrix —
-// 26 ci + 13 integration + 7 native = 46 instances (one template-nonvisual leg per bucket,
+// 26 ci + 8 integration + 7 native = 41 instances (one template-nonvisual leg per bucket,
 // desktop-parity host plus two shards, and strata).
 // The order is the default admission preference (CPU-heavy lanes first); the caller
 // passes its own actual selected order instead.
@@ -43,21 +43,9 @@ const INVENTORY = Object.freeze({
   }),
   integration: Object.freeze(
     Object.fromEntries(
-      [
-        "csg",
-        "ik",
-        "playstation",
-        "decals",
-        "tone",
-        "temporal",
-        "velocity",
-        "animation",
-        "fog",
-        "capture",
-        "fluid-collision",
-        "exposure",
-        "cold-boot",
-      ].map((job) => [job, Object.freeze([null])]),
+      ["small", "tone", "temporal", "velocity", "animation", "fog", "capture", "cold-boot"].map(
+        (job) => [job, Object.freeze([null])],
+      ),
     ),
   ),
   native: Object.freeze({
@@ -88,10 +76,11 @@ const GPU_RUNNER_INSTANCES = new Set([
   ...gpuTemplateBucketInventory().map((bucket) => `ci:template-nonvisual:${bucket}`),
 ]);
 
-// Two integration jobs gate on a lane output whose name differs from the job id.
+// Integration jobs whose owning lane output names differ from the job id. One job now runs the
+// six standalone lanes, so any of its six outputs selects it.
 const INTEGRATION_LANE = Object.freeze({
-  capture: "world-capture",
-  "fluid-collision": "fluid-particles",
+  capture: ["world-capture"],
+  small: ["csg", "ik", "playstation", "decals", "fluid-particles", "exposure"],
 });
 
 // Normalize the integration selector's lane outputs (keyed by output name) to inventory job names.
@@ -99,7 +88,7 @@ export function integrationJobLanes(raw) {
   return Object.fromEntries(
     Object.keys(INVENTORY.integration).map((job) => [
       job,
-      raw?.[INTEGRATION_LANE[job] ?? job] === true,
+      (INTEGRATION_LANE[job] ?? [job]).some((lane) => raw?.[lane] === true),
     ]),
   );
 }
