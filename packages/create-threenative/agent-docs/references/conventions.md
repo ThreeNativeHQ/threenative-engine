@@ -32,6 +32,12 @@ Default: `"auto"`, 0.85 on mobile-low. Override: numeric `resolutionScale`. Repo
 
 WebGPU reports `TN_GPU_CLASS` once per launch. Automatic `render.resolutionScale` starts at 0.85 for `mobile-low`, otherwise 1; a numeric value pins it.
 
+## WebGL2 fallback
+
+Default: WebGL2 only without WebGPU. Override: `webglFallback: false`. Reports: TN_WEBGL_FALLBACK.
+
+The renderer picks once, from capability: no `navigator.gpu` or no adapter runs WebGL2 and reports `TN_RENDERER_FALLBACK`. A WebGPU that is present but fails or times out ends in `TN_NO_RENDERER` with its reason; it never switches API. When the Wasm engine fails to start, the page reloads once into the Three.js engine, on WebGPU when the browser has it (`TN_ENGINE_FALLBACK`), and the next manual reload tries the Wasm engine again. Set `webglFallback: false` for a game too heavy to play on WebGL2: a browser without WebGPU then gets `TN_NO_RENDERER` instead of a slideshow.
+
 <a id="frame-budget"></a>
 ## Budget real time for the look
 

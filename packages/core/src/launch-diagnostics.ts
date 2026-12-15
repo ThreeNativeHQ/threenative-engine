@@ -389,14 +389,17 @@ export function routeWebglFallbackReload(route: ReloadRoute | undefined): void {
 export function reloadPageIntoWebglFallback(
   reason: string,
   report: (line: string) => void = console.warn,
-  line = `TN_RENDERER_FALLBACK_RELOAD: reloading into WebGL2 after WebGPU failed: ${reason}`,
+  line = `TN_RENDERER_FALLBACK_RELOAD: reloading into the Three.js engine after: ${reason}`,
 ): boolean {
   const page = globalThis as {
+    __tnWebEngineFallback?: unknown;
     location?: { reload?: () => void };
     sessionStorage?: Pick<Storage, "getItem" | "setItem">;
   };
   const reload = page.location?.reload;
   if (typeof reload !== "function" || page.sessionStorage === undefined) return false;
+  // The page already runs the fallback and spent the one-shot flag on load (PRD-984): never again.
+  if (typeof page.__tnWebEngineFallback === "string") return false;
   try {
     if (page.sessionStorage.getItem(WEBGL_FALLBACK_RELOAD_KEY) === "1") return false;
     page.sessionStorage.setItem(WEBGL_FALLBACK_RELOAD_KEY, "1");

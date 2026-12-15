@@ -287,6 +287,14 @@ describe("threenative.config.ts", () => {
     });
   });
 
+  it("carries renderer.webglFallback through to the resolved config and refuses a non-boolean (PRD-984)", async () => {
+    const root = await project();
+    await config(root, "export default { renderer: { webglFallback: false } };");
+    await expect(loadConfig(root)).resolves.toMatchObject({ renderer: { webglFallback: false } });
+    await config(root, 'export default { renderer: { webglFallback: "no" } };');
+    await expect(loadConfig(root)).rejects.toThrow("renderer.webglFallback must be a boolean.");
+  });
+
   it("re-exports the core-owned asset config types instead of redeclaring them", async () => {
     const createSource = await readFile(
       path.resolve("packages/create-threenative/src/config.ts"),
