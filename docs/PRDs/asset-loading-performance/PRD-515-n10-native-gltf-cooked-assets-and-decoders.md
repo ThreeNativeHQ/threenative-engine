@@ -1,7 +1,7 @@
 # PRD-515 — Native glTF, cooked assets and decoders (N10)
 
-**Status:** PROPOSED
-**Priority:** P2 — Wave 3: glTF ingest, the cooked package format and the decoders; 7 open boxes.
+**Status:** PARTIAL
+**Priority:** P2 — Wave 3: glTF ingest, the cooked package format and the decoders; 1 open box.
 **Complexity:** 4 — parser reuse, but scene construction, a cooked package format and decoder qualification are all new and face untrusted input
 **Owner:** João
 **Work package:** N10 — [native-engine batch](../native-engine/README.md)
@@ -13,8 +13,8 @@
 
 ## Solution
 
-1. **Parser boundary.** cgltf only parses. Proposed `packages/runtime-native/src/engine/assets/gltf/` builds N06 nodes, meshes and geometry, standard materials (N09), textures (N07) and animation clips (N11a) through the native public API, in the reference `GLTFLoader` hierarchy and naming.
-2. **Cooked package.** Proposed `packages/runtime-native/src/engine/assets/package/` reads a versioned binary package: a manifest with a format version, per-entry SHA-256, decoder requirements, GPU upload sizes and dependencies. `packages/assets` emits it as an additional output of its existing pass chain. A version or hash mismatch is rejected before load (§8.2).
+1. **Parser boundary.** cgltf only parses. `packages/runtime-native/src/engine/assets/gltf/` builds N06 nodes, meshes and geometry, standard materials (N09), textures (N07) and animation clips (N11a) through the native public API, in the reference `GLTFLoader` hierarchy and naming.
+2. **Cooked package.** `packages/runtime-native/src/engine/assets/package.{h,cpp}` reads a versioned binary package: a manifest with a format version, per-entry SHA-256, decoder requirements, GPU upload sizes and dependencies. `packages/assets` emits it as an additional output of its existing pass chain. A version or hash mismatch is rejected before load (§8.2).
 3. **Async semantics.** IO completions go onto the engine event queue and reach the game thread at defined boundaries (§11.1). The engine core has no Promise. Cancelling a load never frees a resource that is still in use (§12).
 4. **Decoders.** Only qualified decoders are added. meshoptimizer is reused if a native copy is already provisioned (§4). KTX2/Basis and Draco stay refused with the existing codes until each passes on the target artifact. An unsupported extension fails with `TN_NATIVE_GLTF_EXTENSION_UNSUPPORTED` naming it.
 5. **Untrusted input.** Every offset, length, stride and accessor bound is checked before access (§7.2). The glTF and package readers get fuzz targets (§17).
@@ -29,26 +29,27 @@
 ## Execution Phases
 
 #### Phase 1: glTF to a native scene
-**Status:** NOT STARTED
-**Files:** proposed `packages/runtime-native/src/engine/assets/gltf/`, `packages/runtime-native/tests/native-engine/assets/`
-- [ ] The glTF sample corpus loads into a native hierarchy whose names, transforms, materials and clip list match the reference `GLTFLoader` dump. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_gltf_hierarchy`
-- [ ] A loaded model renders and matches the upstream capture of the same file. proof: `pnpm parity` case `native-engine-gltf-model`
+**Status:** PARTIAL
+**Files:** `packages/runtime-native/src/engine/assets/gltf/`, `packages/runtime-native/tests/native-engine/assets/`
+- [x] The glTF sample corpus loads into a native hierarchy whose names, transforms, materials and clip list match the reference `GLTFLoader` dump. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_gltf_hierarchy` — 2026-12-15: passed in 0.06 s, `gltf hierarchy: 11 files, 0 differ`, PASS; the 11 corpus files match `gltf_reference.json` (names, parents, transforms, geometry layout, materials, skeletons, clips). `pnpm --workspace-root exec tsx packages/runtime-native/tests/native-engine/assets/gltf-reference.ts --check` → `gltf reference current: 11 files`. `build/tn-linux` is the `tn-linux` preset with `-DTN_ENGINE_ONLY=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF` (no JS engine configured).
+- [ ] A loaded model renders and matches the upstream capture of the same file. proof: `pnpm parity` case `native-engine-gltf-model` — OPEN 2026-12-15: the named parity case does not exist in `packages/runtime-native/conformance/registry.json` (`pnpm parity --target web --only-tests native-engine-gltf-model` → `Unknown --only-tests id(s): native-engine-gltf-model`). The shipped equivalent is `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_render_gltf` (`run-native.ts --renders --only gltf-model-*`, the native render driver against the browser-captured goldens in `packages/three-native/tests/compatibility/goldens/0.187.0`): on this laptop's Intel Iris Xe (Dawn/Vulkan) it fails 5 of 6 fixtures — `gltf-model-webp` matches exactly (0 differing channels), `gltf-model-doorway` differs by exactly one channel LSB on every differing pixel (clear colour blue 71 in the NVIDIA Turing golden vs 72 here; pixelMismatchRatio 0.827 against max 0.01, perceptualDeltaE 0.554 against max 0.02), `specular` 2.8% (background only), and `physical`, `clearcoat`, `physical-maps` 0.78-0.85 with a few model pixels differing up to 44-59. The model draws; the mismatch is a 1-LSB output rounding difference of this adapter against an NVIDIA-captured golden, so the capture needs the coordinator's NVIDIA desktop lane.
 
 #### Phase 2: Cooked packages without JS
-**Status:** NOT STARTED
-**Files:** `packages/assets/src/` (package emitter); proposed `packages/runtime-native/src/engine/assets/package/`
-- [ ] `packages/assets` emits a native package with a manifest, per-entry hashes, decoder requirements and upload sizes. proof: `pnpm exec vitest run packages/assets/__tests__/native-package.spec.ts`
-- [ ] A packaged game loads its cooked assets in a native-engine build whose engine targets link no JS engine. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_cooked_package_load`
-- [ ] A hash or version mismatch is rejected before load with a stable error code. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_cooked_package_reject`
+**Status:** DONE
+**Files:** `packages/assets/src/native-package.ts` and `compile.ts` (package emitter); `packages/runtime-native/src/engine/assets/package.{h,cpp}`, `packages/runtime-native/src/engine/renderer/package_loader.{h,cpp}`
+- [x] `packages/assets` emits a native package with a manifest, per-entry hashes, decoder requirements and upload sizes. proof: `pnpm exec vitest run packages/assets/__tests__/native-package.spec.ts` — 2026-12-15: 22/22 passed (53 s): TNPK v1 header/table with format version, per-entry SHA-256, decoder mask, GPU upload size and dependencies; the TS reader/writer equal the `package.h` constants and the C++ writer's `reference.tnpk` bytes; `compileAssets({ nativePackage: true })` emits `public/native/assets.tnpk` from cooked outputs and web-root files.
+- [x] A packaged game loads its cooked assets in a native-engine build whose engine targets link no JS engine. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_cooked_package_load` — 2026-12-15: passed in 0.17 s, `PASS load` on Dawn/Vulkan adapter `Intel(R) Iris(R) Xe Graphics (RPL-P)`: a TNPK with a buffer, an RGBA8 texture and a scene entry is parsed, verified, uploaded by `loadPackage` and read back byte-identical; a texture whose header disagrees with its pixels is refused with `TN_PACKAGE_ENTRY`. `node packages/runtime-native/scripts/inspect-js-free.mjs --binary packages/runtime-native/build/tn-linux/tn-native-engine-package-load-test` → `JS_FREE_OK ... backend=dawn`.
+- [x] A hash or version mismatch is rejected before load with a stable error code. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_cooked_package_reject` — 2026-12-15: passed in 0.00 s, `PASS reject`: another format version (`TN_PACKAGE_VERSION`), bad magic (`TN_PACKAGE_MAGIC`), truncated header/table (`TN_PACKAGE_TRUNCATED`), a one-bit data change (`TN_PACKAGE_HASH`), missing decoder (`TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED`), bad/self dependency (`TN_PACKAGE_DEPENDENCY`), offset/size outside the file or wrapping and data inside the header (`TN_PACKAGE_RANGE`), and an impossible entry count are each refused before load.
 
 #### Phase 3: Malformed data and the decoder matrix
-**Status:** NOT STARTED
-**Files:** proposed `packages/runtime-native/tests/fuzz/gltf_fuzz.cpp`, `packages/runtime-native/tests/fuzz/package_fuzz.cpp`
-- [ ] The glTF and package fuzz targets run under ASan/UBSan for the CI budget with no crash or sanitizer report. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_asset_fuzz`
-- [ ] The decoder matrix test records every format as qualified or refused per target, and the refusal codes stay in force on mobile. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_decoder_matrix`
+**Status:** DONE
+**Files:** `packages/runtime-native/tests/native-engine/fuzz_gltf.cpp`, `fuzz_package.cpp`, `fuzz_driver.cpp`
+- [x] The glTF and package fuzz targets run under ASan/UBSan for the CI budget with no crash or sanitizer report. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_asset_fuzz` — 2026-12-15: 2/2 passed, `native_engine_asset_fuzz_gltf` 20007 inputs from 7 seeds and `native_engine_asset_fuzz_package` 20001 inputs from 1 seed, no crash at the CI budget (20000). Under ASan/UBSan (`build/native-engine-asan`, `-DTN_ENGINE_CORE_ONLY=ON -DTN_ENGINE_SANITIZE=ON`, gcc 14.2, binaries linked against `libasan.so.8` and `libubsan.so.1`): `ctest --test-dir packages/runtime-native/build/native-engine-asan -R native_engine_asset_fuzz` runs the same counts (1.32 s and 0.09 s), both pass with no sanitizer report.
+- [x] The decoder matrix test records every format as qualified or refused per target, and the refusal codes stay in force on mobile. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_decoder_matrix` — 2026-12-15: passed in 0.00 s, `PASS matrix`: linux rows `buffer (raw bytes) qualified`, `texture (RGBA8) qualified`, `meshopt geometry qualified`, `draco geometry TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED`, `ktx2/basis texture TN_NATIVE_KTX2_UNSUPPORTED`, and `targetDecoders()` pinned to `kDecoderMeshopt`. The same source built for Android x86_64 (NDK 28.2.13676358, `build/android-core-x86_64`) and ran on the `threenative_api35` emulator (Android 15): `decoder-matrix android meshopt geometry qualified`, `draco geometry TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED`, `ktx2/basis texture TN_NATIVE_KTX2_UNSUPPORTED`, PASS.
 
 ## Blocked on
 
+- The phase 1 loaded-model render capture: the committed goldens were captured on an NVIDIA Turing adapter and this laptop's Intel Iris Xe rounds the clear colour one LSB differently (see the open box); it needs the coordinator's NVIDIA desktop run.
 - Qualifying a mobile KTX2 or Draco decoder needs the physical Android device run on the exact installed artifact (owner attaches the device).
 
 ## Decisions
