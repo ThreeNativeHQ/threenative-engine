@@ -140,6 +140,61 @@ export function stageSceneExtras(file,edits) {
   }
   for (const m of file.text.matchAll(/new URLSearchParams\(location\.search\)/g))
     edits.push([m.index, m.index + m[0].length, 'new URLSearchParams("")']);
+  if (file.fileName.endsWith("/networking.ts") && file.text.includes("await fetch(")) {
+    swap("async function issueCredential", 'declare function nativeFetch(input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ readonly ok: boolean; readonly status: number; text(): Promise<string>; json(): Promise<unknown> }>;\nasync function issueCredential');
+    for (const m of file.text.matchAll(/await fetch\(/g))
+      edits.push([m.index, m.index + m[0].length, "await nativeFetch("]);
+  }
+  if (file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("this.#networking.enter(ctx.state)")) {
+    swap("this.#networking.enter(ctx.state);", "this.#networking.enter({ flush: () => ctx.state.flush(), getState: () => ctx.state.getState(), set: (patch: Partial<GameState>) => ctx.state.set(patch) });");
+    swap("this.#networking.update(frameCtx.state,", "this.#networking.update({ flush: () => frameCtx.state.flush(), getState: () => frameCtx.state.getState(), set: (patch: Partial<GameState>) => frameCtx.state.set(patch) },");
+  }
+  if (file.fileName.endsWith("/render/furnishings.ts") && file.text.includes("furnishings.userData.animateFires =")) {
+    edits.push([0, 0, 'export let lumenAnimateFires: ((time: number, camera?: Object3D) => void) | undefined = undefined;\nexport let lumenStepCloth: ((dt: number) => number) | undefined = undefined;\n']);
+    for (const m of file.text.matchAll(/furnishings\.userData\.(animateFires|stepCloth) =/g))
+      edits.push([m.index, m.index + m[0].length, m[1] === "animateFires" ? "lumenAnimateFires =" : "lumenStepCloth ="]);
+  }
+  if (file.text.includes("furnishings.userData.animateFires as")) {
+    swap('  createFurnishings,\n} from "../render/furnishings.js";', '  createFurnishings,\n  lumenAnimateFires,\n  lumenStepCloth,\n} from "../render/furnishings.js";');
+    const a = file.text.indexOf("    const animateFires = furnishings.userData.animateFires as");
+    const aEnd = file.text.indexOf(";", a);
+    if (a >= 0 && aEnd > a) edits.push([a, aEnd + 1, "    const animateFires = lumenAnimateFires;"]);
+    swap("    const stepCloth = furnishings.userData.stepCloth as ((dt: number) => number) | undefined;", "    const stepCloth = lumenStepCloth;");
+  }
+  if (file.text.includes("new CubeTexture(faces)")) {
+    for (const m of file.text.matchAll(/new CubeTexture\(faces\)/g))
+      edits.push([m.index, m.index + m[0].length, "new CubeTexture()"]);
+  }
+  if (file.fileName.endsWith("/render/postprocessing.ts") && file.text.includes("environment.apply(renderer, scene, camera, sun)")) {
+    swap("environment.apply(renderer, scene, camera, sun);", "environment.apply(renderer, scene, camera, { godraysLight: sun });");
+    for (const m of file.text.matchAll(/^[ \t]*godraysBlur:[^\n]*\n/gm))
+      edits.push([m.index, m.index + m[0].length, ""]);
+    const dropStart = file.text.indexOf("    ssgiDisabledReason:");
+    const dropMark = file.text.indexOf('"device lacks rg11b10ufloat-renderable"', dropStart);
+    if (dropStart >= 0 && dropMark > dropStart) {
+      const dropEnd = file.text.indexOf(",\n", dropMark);
+      if (dropEnd > dropMark) edits.push([dropStart, dropEnd + 2, ""]);
+    }
+  }
+  if (file.fileName.endsWith("/render/loading.ts") && file.text.includes("typeof context.ellipse")) {
+    swap("    typeof context.ellipse !== \"function\" ||\n", "");
+    swap(`    context.ellipse(
+      roll * canvas.width,
+      rollY * canvas.height,
+      10 + rollY * 42,
+      4 + roll * 17,
+      roll * Math.PI,
+      0,
+      Math.PI * 2,
+    );`, "    context.arc(roll * canvas.width, rollY * canvas.height, 10 + rollY * 42, 0, Math.PI * 2);");
+  }
+  if (file.fileName.endsWith("/render/postprocessing.ts") && file.text.includes("sun.shadow.map != null")) {
+    for (const m of file.text.matchAll(/sun\.shadow\.map != null/g))
+      edits.push([m.index, m.index + m[0].length, "true"]);
+  }
+  if (file.fileName.endsWith("/render/curtain.ts") && file.text.includes("new Mesh(new BoxGeometry(4.8, 3.4, 0.2), material)")) {
+    swap("new Mesh(new BoxGeometry(4.8, 3.4, 0.2), material)", "new Mesh<BoxGeometry, MeshBasicNodeMaterial>(new BoxGeometry(4.8, 3.4, 0.2), material)");
+  }
   if (file.fileName.endsWith("/render/lighting.ts") && file.text.includes("sun.shadow.autoUpdate = false;")) {
     swap("  sun.shadow.autoUpdate = false;\n  sun.shadow.needsUpdate = true;\n", "");
   }
@@ -182,7 +237,7 @@ export function stageSceneExtras(file,edits) {
   }
   // The generated template copies core's newer render chain locally; Scriptw's native
   // WorldEnvironment implements the supported subset under the same name.
-  for (const m of file.text.matchAll(/from "(\.[^"]*\/)?worldEnvironment\.js"/g))
+  for (const m of file.text.matchAll(/from "(\.[^"]*\/)?worldenvironment\.js"/gi))
     edits.push([m.index, m.index + m[0].length, 'from "@threenative/core"']);
   // A mutable uniform holds the Vector object, not a shader node, so .value.set stays live.
   const uniformVec2 = /\.?uniform\(vec2\(([^()]*)\)\)/g;
@@ -259,12 +314,18 @@ export function stageSceneExtras(file,edits) {
   }
   // Scriptw does not implement JS prototype replacement. Reject overrides
   // before resolving the default shader-hook identity checks statically.
-  if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text)) {
+  const hookCode=file.text
+    .replace(/\/\*[\s\S]*?\*\//g,m=>" ".repeat(m.length))
+    .replace(/\/\/[^\n]*/g,m=>" ".repeat(m.length));
+  if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(hookCode)) {
     const check=/\b\w+\.(onBeforeCompile|customProgramCacheKey) !== Material\.prototype\.\1\b/g;
-    if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(file.text.replace(check,"")))
+    if (/\b(?:onBeforeCompile|customProgramCacheKey)\b/.test(hookCode.replace(check,"")))
       throw new Error("TN_SCRIPTW_CUSTOM_MATERIAL_HOOK "+file.fileName);
     for(const m of file.text.matchAll(check)) edits.push([m.index,m.index+m[0].length,"false"]);
   }
+  // The native material has no wireframe raster mode; keep the surface solid.
+  for(const m of file.text.matchAll(/^[ \t]*\w+\.wireframe\s*=\s*true;\n/gm))
+    edits.push([m.index,m.index+m[0].length,""]);
   // Keep class identity through record iteration. Only named material
   // members belong in the palette map, which also has factory functions.
   if(file.text.includes("byMaterial.set(value as Material,")){

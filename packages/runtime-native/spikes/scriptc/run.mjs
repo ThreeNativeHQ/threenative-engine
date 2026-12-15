@@ -92,6 +92,37 @@ function generate(out,entry,fast,{churn,paths,link}) {
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
   execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
   finishCatalog(gen);
+  if (player) {
+    const globalsFile = join(gen, "globals.ts");
+    if (existsSync(globalsFile)) {
+      let globals = readFileSync(globalsFile, "utf8")
+        .replace(/class EngineDocument \{[^\n]*\}/,
+          `class EngineDocument { createElement(_name: "canvas"): EngineHTMLCanvasElement { return new EngineHTMLCanvasElement(); } pointerLockElement: HTMLElement | null = null; addEventListener(_type: string, _listener: (event: MouseEvent) => void): void {} removeEventListener(_type: string, _listener: (event: MouseEvent) => void): void {} exitPointerLock(): void {} }`)
+        .replace("declare global {", `declare global {
+  interface MouseEvent { readonly movementX: number; readonly movementY: number; }
+  interface HTMLElement { addEventListener(type: string, listener: EventListener): void; removeEventListener(type: string, listener: EventListener): void; requestPointerLock(): Promise<void> | void; }`);
+      writeFileSync(globalsFile, globals);
+    }
+    const bindingsFile = join(gen, "bindings.ts");
+    if (existsSync(bindingsFile)) {
+      let bindings = readFileSync(bindingsFile, "utf8");
+      const anchor = `  constructor(made?: Handle) {
+    super(made ?? construct(809, 0));
+  }`;
+      if (bindings.includes(anchor) && !bindings.includes("ellipse(aX: number")) {
+        bindings = bindings.replace(anchor, `  ellipse(aX: number, aY: number, xRadius: number, yRadius: number, aStartAngle: number, aEndAngle: number, aClockwise?: boolean, aRotation?: number): void {
+    this.save();
+    this.translate(aX, aY);
+    if (aRotation) this.rotate(aRotation);
+    this.scale(1, yRadius / xRadius);
+    this.arc(0, 0, xRadius, aStartAngle, aEndAngle, aClockwise);
+    this.restore();
+  }
+${anchor}`);
+      }
+      writeFileSync(bindingsFile, bindings);
+    }
+  }
   if (tsl || player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
 }
 
@@ -136,6 +167,25 @@ export function decodeModel(bytes:Uint8Array,path:string):GLTF {
   }
   scene.readModelChildren();
   return {scene,animations};
+}
+declare function playerLoad(path: Uint8Array): bigint;
+declare function playerPoll(asset: bigint): number;
+declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
+export class GLTFLoader {
+  async loadAsync(path:string):Promise<GLTF> {
+    const asset=playerLoad(new TextEncoder().encode(path));
+    if(asset===0n) throw new Error("TN_PLAYER_LOAD "+path);
+    for(;;){
+      const size=playerPoll(asset);
+      if(size<0) throw new Error("TN_PLAYER_ASSET "+path);
+      if(size>0){
+        const out=new Uint8Array(size);
+        if(!playerCopy(asset,out)) throw new Error("TN_PLAYER_COPY "+path);
+        return decodeModel(out,path);
+      }
+      await new Promise<void>((resolve)=>{ setTimeout(resolve,0); });
+    }
+  }
 }
 `);
   if (player) {

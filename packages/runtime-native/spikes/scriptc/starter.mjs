@@ -76,10 +76,7 @@ export function stageControls(out,packages,core,context,timers=false){
   text=`${randomGenerator}\nexport * from "./extras.js";
 export type {IInputBindingDescription} from "./context.js";
 ${text
-  .replaceAll("readonly random: () => number;","readonly random: () => number;readonly randomState:()=>number;")
-  .replace("this.random = createRandom(config.seed);","const tracked=trackedRandom(config.seed);this.random=tracked.draw;this.randomState=tracked.state;")
-  .replace("this.random = game.random;","this.random = game.random;this.randomState=game.randomState;")
-  .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
+        .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
       raycastMany(ray:{origin:Vector3;direction:Vector3;far:number;targets:import("three").Mesh[]}){
         let best:{distance:number}|undefined;
         for(const target of ray.targets){

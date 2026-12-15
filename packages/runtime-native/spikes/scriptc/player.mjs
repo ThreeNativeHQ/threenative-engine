@@ -387,6 +387,9 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   typed?'export * from "./tracers.js";export {softCircleDataTexture} from "./particles.js";import type {ColorGradeOptions} from "./filmic.js";':"",
   tileFields?'export * from "./grass-field.js"; export * from "./scatter-field.js";':"",
   'export * from "player-random";',
+  'export { reconcileMirroredClips } from "./mirror-clips.js";',
+  'export function debugValue(name: string): string | undefined { return debugFlag(name) ? "1" : undefined; }',
+  'export async function fetchAsset(assets: import("player-context").Assets, path: string): Promise<{ readonly ok: boolean; readonly status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer> }> { const bytes = await assets.load(path); let text = ""; for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i] ?? 0); return { ok: true, status: 200, json: async () => JSON.parse(text), arrayBuffer: async () => bytes.buffer as ArrayBuffer }; }',
   'export * from "player-flight";',
   'export * from "player-path";',
   'export * from "player-shake";',
@@ -583,6 +586,53 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "three/examples/jsm/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
  };
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
+ paths["@threenative/core/net"]=[join(packages,"runtime-native/spikes/scriptc/net.ts")];
+ writeFileSync(join(out,"mirror-clips.ts"),`import type { AnimationClip, Bone, Object3D } from "three";
+export function reconcileMirroredClips(root: Object3D, clips: readonly AnimationClip[]): boolean {
+  if (clips.length === 0) return false;
+  const bones = new Map<string, Bone>();
+  root.traverse((object) => {
+    if ((object as Bone).isBone === true) bones.set(object.name, object as Bone);
+  });
+  if (bones.size === 0) return false;
+  let voters = 0, mirrored = 0;
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf(".");
+      if (track.name.slice(dot + 1) !== "position") continue;
+      const bone = bones.get(track.name.slice(0, dot));
+      if (bone === undefined) continue;
+      const bindZ = bone.position.z;
+      if (Math.abs(bindZ) < 1e-6) continue;
+      const values = track.values;
+      let sum = 0, count = 0;
+      for (let index = 2; index < values.length; index += 3) { sum += values[index] ?? 0; count += 1; }
+      if (count === 0) continue;
+      const meanZ = sum / count;
+      if (Math.abs(meanZ) < Math.abs(bindZ) * 0.25) continue;
+      voters += 1;
+      if (Math.abs(meanZ + bindZ) < Math.abs(meanZ - bindZ)) mirrored += 1;
+    }
+  }
+  if (voters < 4 || mirrored / voters < 0.8) return false;
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf(".");
+      const property = track.name.slice(dot + 1);
+      const values = track.values;
+      if (property === "position") {
+        for (let index = 2; index < values.length; index += 3) values[index] = -(values[index] ?? 0);
+      } else if (property === "quaternion") {
+        for (let index = 0; index < values.length; index += 4) {
+          values[index] = -(values[index] ?? 0);
+          values[index + 1] = -(values[index + 1] ?? 0);
+        }
+      }
+    }
+  }
+  return true;
+}
+`);
  if(kit.spells) paths["@threenative/core/spells"]=[join(out,"spells/index.ts")];
  if(kit.storage) {
   const backend=join(packages,"backend/src");

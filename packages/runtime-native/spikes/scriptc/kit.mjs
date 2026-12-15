@@ -705,7 +705,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const initial = ts.isConditionalExpression(start)
     ? `(${start.condition.getText()} ? ${field(scenes,start.whenTrue.text).getText()}.initialState : ${field(scenes,start.whenFalse.text).getText()}.initialState)`
     : `${field(scenes, start.text).getText()}.initialState`;
-  const input = field(config, "input");
+  const input = config.properties.find((p) => p.name?.text === "input");
   const edits = [
     [call.expression.end, config.getStart(), "("],
     [
@@ -718,13 +718,16 @@ export function nativeKit(out, entry, packages, lifecycle) {
       scenes.end,
       `[${scenes.properties.map((p) => `{name:${JSON.stringify(p.name.text)},create:()=>new ${p.initializer.getText()}(${JSON.stringify(p.name.text)})}`)}],initialState:${initial}`,
     ],
-    [
-      input.getStart(),
-      input.end,
-      `[${input.properties.map((p) => ts.isSpreadAssignment(p)
+    ...(input ? (() => { const value = input.initializer ?? input; return [[
+      value.getStart(),
+      value.end,
+      `[${value.properties.map((p) => ts.isSpreadAssignment(p)
         ? `...Object.entries(${p.expression.getText()}).map(([name,binding])=>({name,binding}))`
         : `{name:${JSON.stringify(p.name.text)},binding:${p.initializer.getText()}}`)}]`,
-    ],
+    ]]; })() : (() => {
+      const tail = file.text.slice(0, config.getEnd() - 1).trimEnd();
+      return [[config.getEnd() - 1, config.getEnd() - 1, `${tail.endsWith(",") ? "" : ","} input: [] `]];
+    })()),
   ];
   const source = dirname(game.fileName);
   const root = join(out, "kit");

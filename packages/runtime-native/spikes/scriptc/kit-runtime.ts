@@ -1202,6 +1202,7 @@ export class RendererDomElement {
   }
   addEventListener(_type: string, _listener: EventListener): void {}
   removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}
   dispatchEvent(_event: Event): boolean {
     return true;
   }

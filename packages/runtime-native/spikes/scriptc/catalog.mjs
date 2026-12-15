@@ -26,8 +26,16 @@ export function scriptwCatalog(out, three) {
     .find((e) => e.name === "BufferGeometry")
     .methods.find((m) => m.name === "getAttribute").overloads[0].returns = "BufferAttribute";
   const entry = (name) => entries.find((e) => e.name === name);
-  entry("VectorKeyframeTrack").fields.push({ name: "values", type: "number[]", mutable: false });
+  for (const track of ["NumberKeyframeTrack", "QuaternionKeyframeTrack", "VectorKeyframeTrack"]) {
+    const item = entry(track);
+    for (const field of item.fields) if (field.name === "values" || field.name === "times") field.type = "number[]";
+    if (!item.fields.some((field) => field.name === "values"))
+      item.fields.push({ name: "values", type: "number[]", mutable: false });
+  }
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
+  for (const name of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"])
+    if (!entry("Material").fields.some((field) => field.name === name))
+      entry("Material").fields.push({ name, type: "Texture | null", mutable: true, lifetime: "owned", status: { kind: "supported" } });
   // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
   entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
